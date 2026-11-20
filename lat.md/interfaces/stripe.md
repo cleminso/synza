@@ -1,0 +1,374 @@
+# Stripe
+
+This contract defines Stripe mappings, verification, and failure behavior. It records intended scope, not implemented support or tested compatibility.
+
+Linked domain contracts own billing policy. The scope, operation paths, and notification set below are agreed targets, not implementation claims. Changing them requires an explicit contract revision.
+
+[[stripeNotifications|Stripe notifications]] owns selected incoming events, observation refresh, and development delivery retry. This page owns outbound operations, verification, and provider retry rules.
+
+## Table of contents
+
+Read the operation contract, its provider constraints, and its acceptance examples.
+
+- [Integration scope and API version](#integration-scope-and-api-version)
+- [Catalog publication](#catalog-publication)
+- [Customer lifecycle](#customer-lifecycle)
+  - [Customer removal](#customer-removal)
+- [Subscription operations](#subscription-operations)
+  - [Future intent and upgrade conflicts](#future-intent-and-upgrade-conflicts)
+  - [Same-Plan resume](#same-plan-resume)
+  - [External subscription changes](#external-subscription-changes)
+- [Payment coverage evidence](#payment-coverage-evidence)
+- [Operation identity and correlation](#operation-identity-and-correlation)
+- [Remote execution and local acceptance](#remote-execution-and-local-acceptance)
+- [Financial records and host interaction](#financial-records-and-host-interaction)
+- [Implementation research](#implementation-research)
+- [Related work](#related-work)
+
+## Integration scope and API version
+
+One logical billing store serves one Stripe account and one mode or sandbox. API requests and snapshot event rendering use `2026-10-28.endive`.
+
+Pin the API version explicitly; do not infer it from the SDK or automatically follow later releases. [Stripe versioning](https://docs.stripe.com/api/versioning) defines request and webhook version selection. This contract does not establish tested SDK compatibility.
+
+All Synza runtimes sharing the billing store use the same account and mode or sandbox. Different scopes require separate stores. [[storage#Store options|Store requirements]] still apply, including one process per embedded SQLite directory.
+
+The host configures one snapshot webhook registration, one signing secret, and one route through `billing.handler(request)`. Verify the raw body with that secret. [[stripeNotifications#Notifications and reconciliation|Notifications]] owns the event list. Thin notifications are not used.
+
+The host owns credentials and registration configuration. Build the public webhook URL from the explicit deployed API origin, configured root path, and `/webhook`. The default path is `/synza/webhook` under [[billingApi#Client commands|HTTP routing]]. Do not discover the public URL from request headers or register it automatically.
+
+Credential rotation within the same scope is allowed. Synza does not promise persistent destination binding or automatic mismatch detection. Exact configuration property names remain implementation work.
+
+Initial subscription operations use `charge_automatically` and the Stripe `card` payment-method type. Configure cards explicitly; do not inherit Dashboard-enabled payment methods. `send_invoice`, non-card methods, and delayed-payment methods are outside this scope. This restriction does not remove local financial-summary reads or observation of provider records.
+
+## Catalog publication
+
+Resource sharing, publication readiness, and incomplete-publication behavior are agreed. Matching evidence and recovery mechanisms need implementation and verification.
+
+### Agreed rule
+
+Follow [[catalog#Catalog validation|validation]], [[catalog#Pricing, currency, and amount units|price normalization]], and [[catalog#Version publication|version identity and retention]]. [[catalog#Purchase version selection|Catalog]] owns purchase target selection and capture.
+
+Use one Stripe Product per logical paid Plan. Exact Plan versions may share a Price only when all relevant Stripe billing terms match, not only the amount. Separate Stripe Products are unnecessary solely to preserve local version history.
+
+Publication is one-way: local declarations and resolved merchant tax policy define offer terms. Create or update the Product, reuse or create a matching Price, then store their IDs against the exact local version. Stripe reads resolve configured defaults, verify execution, or recover results; they do not reinterpret captured versions.
+
+Independent Plans may execute Stripe publication calls in parallel. Within each Plan, the Product step precedes the Price step, including Price reuse. Parallel calls do not bypass validation or local acceptance.
+
+[[stripeExecution#Publication coordination|Publication coordination]] owns overlapping publishers and shared Product writes. No cross-run queue or latest-name guarantee is selected.
+
+A paid target version becomes purchase-ready only after [[storage#Jazz transaction acceptance|Jazz acceptance]] of its complete Product/Price mapping with established matching billing terms. Keep the previous ready version available while its successor is incomplete.
+
+[[catalog#Purchase version selection|Catalog]] owns current-version selection. A name-only synchronization attempt does not clear an existing accepted mapping.
+
+Matching evidence covers Product association, amount, currency, recurrence, the supported pricing model, and effective tax treatment. Resolve applicable defaults instead of treating missing or unspecified tax values as proof of matching treatment.
+
+Follow the merchant's configured Stripe tax treatment under [[catalog#Tax treatment|versioned tax terms]]. Resolve account-level Automatic behavior to inclusive or exclusive for the configured currency. Set explicit `tax_behavior` on new Prices and capture it in the exact Plan version. Block paid publication if treatment cannot be established.
+
+Do not override merchant configuration with a universal exclusive default. Selecting tax behavior does not enable automatic tax calculation or authorize changes to existing Prices.
+
+Publication readiness does not establish [[provider#Verification and uncertain outcomes|payment or accepted access]].
+
+Check publication completeness separately from declaration changes. Repeating unchanged declarations must not skip incomplete publication.
+
+Use sufficient authenticated API responses or retained mapping evidence to establish matching terms. This does not require an extra GET after every successful creation. [[stripe#Remote execution and local acceptance|Remote recovery]] owns unknown creation outcomes and uncertain local acceptance.
+
+### Stripe behavior
+
+Stripe Products describe offers. Prices describe their amount, currency, and recurrence. One Price can serve multiple purchases; one Product can have several Prices.
+
+[Stripe's catalog model](https://docs.stripe.com/products-prices/how-products-and-prices-work) recommends distinct Products for distinct customer options. Its [portal integration guide](https://docs.stripe.com/customer-management/integrate-customer-portal) identifies amount, currency, and interval as fixed Price attributes.
+
+[Stripe tax settings](https://docs.stripe.com/tax/products-prices-tax-codes-tax-behavior#set-default-tax-behavior) can supply default tax behavior when a Price has no explicit behavior.
+
+Stripe recommends account-level Automatic behavior: exclusive for USD/CAD and inclusive for other currencies. This is separate from enabling Checkout `automatic_tax`.
+
+### Acceptance examples
+
+Use these cases to check the selected mapping and publication contract.
+
+- Change only a Feature limit. Apply the [[catalog#Version publication|version rule]]; matching billing terms permit reuse of the mapped Price.
+- Change the normalized amount. Preserve existing assignment mappings while publishing the target billing terms.
+- Change the resolved tax treatment. Create a new exact version; do not rewrite the previous version or its Price.
+- Cannot resolve the merchant's tax treatment. Keep publication incomplete rather than guess.
+- Create a Product, then fail before Price publication. The successor remains incomplete. Recovery reuses or resolves that Product before continuing the Price step.
+- Repeat publication with unchanged declarations after that failure. Resume incomplete work rather than reporting that nothing needs publication.
+- Lose the original request context after an interrupted creation. Do not restart with a fresh create merely because the mapping is absent. Reconciliation may require manual work and may leave publication blocked.
+- Two publishers find no Product for different versions of the same logical Plan. That absence alone must not authorize two independent Product creations.
+- Pro v3 becomes ready before Pro v2 finishes. Later completion of v2 does not make it current.
+
+For creation-response loss or Stripe success followed by local rejection or uncertainty, use the [[stripe#Remote execution and local acceptance#Acceptance examples|remote recovery examples]].
+
+**Checkout across publication:** assume the [[subscriptions#Accepted access|acceptance requirements]] are satisfied when Checkout completes.
+
+1. Capture Pro v2 and its terms, then create Checkout using Price A.
+2. Publish purchase-ready Pro v3 using Price B.
+3. Complete the original Checkout. Synza assigns v2.
+4. After the assignment ends and no unresolved purchase remains, an eligible new purchase selects v3. Reselecting occupied Pro preserves v2.
+
+The result is unchanged if v3 shares Price A but changes allowance terms. A shared Stripe Price does not substitute another local version.
+
+## Customer lifecycle
+
+Synchronize accepted local Customer details with the intended Stripe association without creating duplicate provider Customers.
+
+### Agreed rule
+
+Follow [[provider#Customer synchronization|association and synchronization obligations]] and [[setupCustomer#Failure boundaries|setup failure boundaries]]. [[customers#Setup and profile|Customers]] owns local profile semantics.
+
+Reserve metadata keys beginning with `synza_` for internal references. Reject host collisions at the Stripe adapter boundary before provider mutation, not during provider-independent core setup.
+
+The host owns keys supplied in its metadata map. Replacing that local map does not replace all Stripe metadata:
+
+- Send current host-owned keys and values.
+- Explicitly clear previously confirmed host-owned keys removed from the current map.
+- Preserve unrelated remote keys and internal references. Do not clear the whole remote map.
+- Advance [[stripeSchema#Stripe tables#Customer association|profile checkpoints]] only after confirmed success. Reconcile uncertain writes without assuming the checkpoint advanced.
+
+External writers must avoid owned keys. An empty string clears a Stripe key; the local host value remains unchanged. Set required correlation metadata explicitly on each relevant object rather than assuming inheritance.
+
+Merchant-enabled billing-profile edits remain provider-side. They do not overwrite the host's authoritative Synza Customer profile. Later outbound host synchronization can replace overlapping provider fields; this is not bidirectional profile synchronization.
+
+### Stripe behavior
+
+Stripe [metadata updates](https://docs.stripe.com/metadata) merge supplied keys. Removing a key requires an empty-string value; clearing the map requires an empty-string metadata value. Metadata does not generally copy between related objects.
+
+### Acceptance examples
+
+Use profile changes and concurrent setup to test the association contract.
+
+- Remove a previously synchronized host metadata key while unrelated remote keys exist. Clear only the removed owned key.
+- Supply a host key beginning with `synza_`. Reject provider synchronization without changing accepted core profile values or internal references.
+- Request synchronization twice for the same accepted Customer. Resolve the same association; test response loss through the [[stripe#Remote execution and local acceptance#Acceptance examples|remote recovery cases]].
+
+### Customer removal
+
+[[customers#Removal|Customer removal]] owns local disablement and deletion. This mapping defines the Stripe cleanup required before local removal can complete.
+
+- Expire open Checkout Sessions. Reconcile sessions that complete before expiration and any resulting purchases without reactivating local access.
+- Cancel active or not-started Subscription Schedules without a final invoice or proration.
+- Delete the Stripe Customer to cancel its paid subscriptions immediately. Verify the required cleanup results; a submitted deletion request alone is insufficient.
+- Do not issue automatic refunds or additional invoice-create, invoice-pay, or invoice-void actions.
+
+Retain correlation and recovery evidence until all required cleanup is verified. [[stripeExecution#Customer removal coordination|Removal coordination]] owns partial completion and retries. Stripe Customer deletion does not establish physical erasure of Stripe or Jazz storage.
+
+## Subscription operations
+
+Map each agreed Synza transition to supported Stripe operations. Allowance replacement does not determine monetary proration.
+
+### Agreed rule
+
+Use [[subscriptions#Plan selection|selection rules]], [[subscriptions#Cross-currency replacement|currency replacement]], and [[subscriptions#Scheduled activation|activation timing]]. [[selectPlan|Plan selection]] owns their execution sequence.
+
+| Operation | Selected Stripe path |
+| --- | --- |
+| New paid purchase, including Free-to-paid and different-Plan cross-currency replacement | Subscription-mode Checkout with cards explicitly selected, creating a new Stripe Subscription. Capture the exact target before Checkout. A saved card does not select a separate direct subscription-creation path. |
+| Immediate paid upgrade in the same currency and billing interval | Confirm release of an attached schedule and clearing of pending cancellation before updating the existing provider Subscription with `payment_behavior: "pending_if_incomplete"` and `proration_behavior: "always_invoice"`. Retain the billing anchor. |
+| Scheduled same-currency paid-to-paid change, including billing-interval changes | Stripe Subscription Schedule. Stripe executes the future phase; Synza retains local intent and verifies the result. Do not use local timed provider updates as an alternative execution path. |
+| Paid-to-Free | Release an attached schedule, then set `cancel_at_period_end: true` and retain a local Free target. Verify the resulting cancellation schedule and apply the existing scheduled-activation rules. Do not cancel the paid subscription immediately as a substitute for period-end cancellation. |
+
+[[subscriptions#Immediate upgrade charges|Immediate upgrade charging]] owns the unpaid-source gate and proration rule. Keep the source assignment until target activation is accepted. Verify qualifying settlement and applied target terms separately; a returned Subscription, paid invoice marker, or pending-update notification alone is insufficient. If an update creates no invoice or no pending update, the same verification gate still applies.
+
+Schedules do not grant target access or override [[subscriptions#Scheduled activation|activation timing]]. Synza accepts activation from verified facts, not merely because a local timer or scheduled boundary was reached.
+
+Cross-currency replacement follows [[provider#Cross-currency verification|verification sequencing]] and [[subscriptions#Cross-currency replacement|overlap and compensation rules]]. It does not use a Subscription Schedule, even when the interval changes.
+
+### Future intent and upgrade conflicts
+
+[[subscriptions#Plan selection|Plan selection]] owns which requests replace future intent. Stripe cleanup must be confirmed before the dependent mutation proceeds.
+
+One ordinary same-currency, same-interval host upgrade call includes schedule release and cancellation clearing internally. Confirm both required results before the payment-gated update. Clear each corresponding local future intent only after its provider cleanup is confirmed. Cross-currency replacement rejects conflicting future work; it does not use this cleanup path.
+
+Cleanup and upgrade are not atomic. If cleanup fails, do not send the upgrade. If its outcome is unknown, reconcile it first and preserve confirmed progress. Once cleanup is confirmed, a failed upgrade payment does not restore the prior future intent; the old Plan renews unless another accepted action changes it.
+
+For a replacement scheduled lower-paid target, update the schedule to the new paid target at the original boundary. For a replacement Free target, release the schedule and confirm period-end cancellation at that same boundary. Do not preserve a superseded future phase.
+
+While a same-currency upgrade remains pending, reject a different Plan request until that operation is resolved. Retry or payment continuation belongs to the existing operation; it does not authorize a new operation after an unknown result.
+
+### Same-Plan resume
+
+[[subscriptions#Same-Plan resume|Subscriptions]] owns resume semantics. Selecting the current Plan releases its scheduled Plan replacement and clears cancellation, as applicable. With nothing pending, it is a no-op; do not clear unresolved payment operations.
+
+Use the returned Stripe state to confirm the required result. Do not require an extra fetch after every successful response. Reconcile missing, conflicting, or unknown evidence before accepting resume. This mapping does not replace the local assignment, version, or allowances.
+
+### External subscription changes
+
+[[subscriptions#Accepted access|Subscriptions]] owns acceptance of external changes. Synchronize Stripe status and dates without treating every provider edit as a supported local Plan transition.
+
+Accept verified period-end cancellation. Accept its reversal when no conflicting scheduled work exists. Verify immediate termination as the end of source coverage and new allowance earning; preserve accounting history and unrelated Entitlements.
+
+External Plan replacements and externally authored schedule phases are unsupported by Synza's Stripe integration. Do not promise exact-version import or automatic correction back to local terms. Continue verification of Synza-initiated operations and their captured scheduled targets.
+
+### Stripe behavior
+
+Stripe supports [pending updates](https://docs.stripe.com/billing/subscriptions/pending-updates) with `payment_behavior: "pending_if_incomplete"` for supported collection and payment methods. Updates that produce no invoice do not necessarily create a pending update.
+
+[Stripe prorations](https://docs.stripe.com/billing/subscriptions/prorations) can credit unused service that was not paid. Follow the domain's unpaid-invoice gate rather than assuming all credited time was settled.
+
+[Subscription schedules](https://docs.stripe.com/billing/subscriptions/subscription-schedules) apply future phases. When a schedule is attached, Stripe recommends modifying it through the schedule API rather than making competing direct subscription updates.
+
+For [[provider#Cross-currency verification|source cancellation verification]], establish the resulting `cancel_at_period_end: true` state. Stripe's [cancellation contract](https://docs.stripe.com/billing/subscriptions/cancel) distinguishes stopping a pending cancellation from reactivating an already canceled subscription.
+
+### Acceptance examples
+
+Use Stripe-specific edge cases alongside the existing domain examples.
+
+- Return a pending update requiring customer action. Evaluate its evidence under [[stripe#Payment coverage evidence|coverage verification]] before local replacement.
+- Request an immediate prorated upgrade with an unpaid current invoice. Block the upgrade until that invoice is resolved.
+- Request an ordinary same-currency, same-interval upgrade with an attached schedule and pending cancellation. Confirm required cleanup before the pending update; do not preserve the superseded future phase.
+- Confirm cleanup, then fail upgrade payment. Keep the old Plan without restoring its former scheduled target.
+- Replace a scheduled lower-paid target with another lower-paid target or Free. Retain the original boundary and verify the selected schedule or cancellation mapping.
+- Resume with sufficient returned Stripe state. Accept without a redundant fetch; reconcile an unknown result without creating another operation.
+- Confirm target payment but not source cancellation during currency replacement. Apply the existing [[subscriptions#Cross-currency replacement|pending-replacement rule]].
+
+## Payment coverage evidence
+
+Establish payment and applied terms for the intended Customer, change, and period. Do not use one status-to-access conversion.
+
+### Agreed rule
+
+Apply [[provider#Verification and uncertain outcomes|provider verification]] and [[subscriptions#Qualifying settlement|settlement qualification]]. [[subscriptions#Accepted access|Subscriptions]] owns acceptance; [[subscriptions#Scheduled activation without grace|verified coverage]] owns access when confirmation is missing.
+
+Verify that settlement covers the intended invoice obligation, not only that one InvoicePayment is paid. Check applied credits or discounts when no positive collection is required. Available cash funds must be applied to the intended obligation before they qualify.
+
+For later-verified source coverage, apply the existing [[subscriptions#Accepted access|acceptance requirements]] to the intended terms and period. Payment alone does not establish uninterrupted eligibility or authorize changes to accepted reports.
+
+### Stripe behavior
+
+Stripe's [ACH subscription guide](https://docs.stripe.com/billing/subscriptions/ach-debit?platform=web&payment-ui=stripe-hosted) explains that a subscription can become `active` while its initial payment is processing. ACH and its async Checkout notifications are outside the selected card-only scope; this provider example does not add support.
+
+With [pending updates](https://docs.stripe.com/billing/subscriptions/pending-updates), payment and application of changed terms can complete separately. A paused-subscription resumption can apply an update without successful payment. Neither fact alone proves the full intended result.
+
+[Customer invoice balance](https://docs.stripe.com/billing/customer/balance) adjustments differ from cash balances. Stripe can mark an invoice paid while moving a minimum-charge debt forward. Neither that marker nor payment recorded outside Stripe establishes qualifying settlement.
+
+### Acceptance examples
+
+Use separate payment and terms evidence to test the acceptance gate.
+
+- Receive Checkout completion without sufficient settlement evidence. Do not treat the returned interaction as accepted activation.
+- Verify an invoice payment for a different Customer or target. Reject it as evidence for the intended change.
+- Receive payment confirmation before the pending target terms are applied. Keep the two verification results distinct.
+- Verify authorized discounts or applied invoice credits covering the obligation with no further collection required. Accept settlement only with the intended target terms verified.
+- Receive a paid marker for an externally marked-paid invoice or minimum-charge debt carry-forward. Do not activate automatically from that marker.
+
+## Operation identity and correlation
+
+Resolve remote actions and deliveries to their original local intent. Keep business-operation, Stripe-request, and delivery identities distinct.
+
+### Agreed rule
+
+[[subscriptions#Assignment identity|Subscriptions]] owns assignment identity. [[catalog#Purchase version selection|Catalog]] owns purchase version capture. [[provider#Cross-currency verification|Currency verification]] owns cross-currency evidence; [[purchases#Reentry and replay|Purchases]] owns purchase reentry.
+
+[[storage#Purchase admission|Jazz purchase admission]] precedes Stripe subscription creation. [[subscriptions#Purchase occupancy|Logical-Plan occupancy]] applies across versions, Groups, and request keys.
+
+### Stripe behavior
+
+Stripe [metadata](https://docs.stripe.com/metadata) can carry application references, but related objects do not generally inherit them. An event's subscription ID therefore does not automatically identify the original Synza operation or exact Plan version.
+
+### Acceptance examples
+
+Use assignments that share a remote subscription to test correlation.
+
+- Deliver an older invoice after the same Stripe subscription has moved to another local assignment. Resolve the invoice's intended operation and coverage, not merely the newest local row.
+- Retry a different-Plan cross-currency purchase after Checkout creation. Check the [[purchases#Reentry and replay|reentry contract]] against the retained correlation.
+
+## Remote execution and local acceptance
+
+Stripe execution and Jazz acceptance can finish differently. Retry and reconcile without duplicating effects or misclassifying uncertainty.
+
+### Agreed rule
+
+Follow [[storage#Jazz transaction acceptance|Jazz acceptance]], [[setupCustomer#Failure boundaries|local and remote boundaries]], and [[stripeExecution#Completion and recovery|completion correlation]]. These contracts do not define a distributed transaction.
+
+[[stripeExecution#Completion and recovery#Catalog recovery limits|Catalog recovery limits]] govern interrupted publication. [[stripeSchema#Stripe tables#Retained request context|Stripe schema]] defines retained context on existing resource rows.
+
+Use Stripe SDK network retries with `maxNetworkRetries: 3` under the original-request rules below.
+
+Retries across SDK calls or process restarts require the original key, parameters, and retry-window origin. If these are unavailable or the original request age is uncertain, reconcile the outcome instead of retrying.
+
+Limit unresolved API v1 POST retries to the first 24 hours with the original key and parameters. Restart does not reset that original window. After that, reconcile the outcome before repeating the operation. A key is not lasting evidence that the business operation completed.
+
+[[stripeExecution#Processing and recovery decisions|Stripe execution]] owns processing claims and retry exhaustion. Claim ownership protects local acceptance, not Stripe mutations. Preserve the original operation and request context; lease expiry, interruption, or retry exhaustion does not prove remote failure or permit replacement effects.
+
+### Stripe behavior
+
+Stripe's [API error and idempotency contract](https://docs.stripe.com/error-low-level#idempotency) requires the same key and parameters when retrying an unresolved API v1 POST.
+
+Stripe retains API v1 keys for at least 24 hours and can remove them afterward.
+
+A Stripe `500` can leave effects and remain cached under its idempotency key. A same-key `409` can mean another request is still executing. Neither status alone establishes a confirmed failure or permits creation with a new key. See [Stripe error handling](https://docs.stripe.com/error-low-level) and [idempotent requests](https://docs.stripe.com/api/idempotent_requests).
+
+### Acceptance examples
+
+Test remote uncertainty separately from confirmed local rejection.
+
+- Stripe creates a Customer, Product, or Price but its response is lost. Recover the original creation result before another create attempt.
+- A Jazz transaction reports a confirmed conflict after Stripe work succeeds. Reevaluate local acceptance without repeating the remote step.
+- Jazz acceptance times out. Determine whether the original acceptance succeeded before reporting a final outcome or issuing replacement effects.
+- A delayed completion arrives after another pending request was accepted. Match the original step; do not clear the newer request.
+
+## Financial records and host interaction
+
+Synchronize financial records and support the host's selected interactions. Portal capabilities do not select Synza's allowed billing transitions.
+
+### Agreed rule
+
+[[storage#Billing state|Storage]] owns core authority. [[billingReads#Financial reads|Financial reads]] and [[billingApi#Billing interaction results|interaction results]] own the public surface; [[openCustomerPortal|the portal journey]] owns entry-point sequencing.
+
+Hosts can read invoice history, invoice-owned payment summaries, and saved-payment-method summaries from Synza/Jazz without calling Stripe. Payment summaries describe InvoicePayment allocations, not independent payment management. [[stripeSchema#Stripe tables|Stripe schema]] records the selected fields and synchronization ownership.
+
+The invoice workflow refreshes its payment summaries; no independently synchronized payment resource is selected. [[stripeNotifications#Notifications and reconciliation|Notifications]] owns the refresh triggers and their limits. Local inspection shows the last accepted synchronized state, not guaranteed current Stripe state.
+
+Use the merchant's default Stripe portal configuration. The host controls enabled portal features and payment-method settings within the selected card-only scope. Synza does not require a portal configuration ID, inspect feature settings at runtime, reject a configuration because of its feature choices, or rewrite merchant settings. This requires merchant portal setup, not automatic provisioning or new host infrastructure.
+
+Provider-enabled subscription actions do not establish support for every resulting local transition. [[stripe#Subscription operations#External subscription changes|External-change mapping]] defines the supported observations. Warn that direct Plan edits can cause a billing/access mismatch. Observe provider changes through normal webhook processing; do not infer accepted assignments or access solely from portal navigation. The host does not implement provider-webhook synchronization or its business logic in application callbacks.
+
+Use `paymentUrl` for new-purchase Checkout and `invoice.hostedUrl` for hosted payment continuation on existing subscriptions. Include the optional inline invoice and `requiredAction` metadata when available under [[billingApi#Billing interaction results|Host results]]. Hosted payment confirmation requires no Stripe.js integration. Continue payment on the existing invoice, not by repeating the upgrade. Missing usable continuation follows the agreed failure rules.
+
+Portal card changes do not prove settlement or promise an immediate invoice retry. The host must keep portal and hosted-invoice payment options and effective defaults within the card-only scope; Checkout restrictions alone do not configure those pages. No direct financial-mutation API is added under [[billingReads#Financial reads|Billing reads]].
+
+### Stripe behavior
+
+Stripe portal capabilities do not define Synza acceptance policy.
+
+[Portal sessions](https://docs.stripe.com/api/customer_portal/sessions/create?api-version=2026-10-28.endive) provide temporary URLs for a Stripe Customer. Omitting `configuration` selects the merchant default. [Portal configuration](https://docs.stripe.com/api/customer_portal/configurations/create?api-version=2026-10-28.endive) controls available actions and payment-method configuration.
+
+[Portal limitations](https://docs.stripe.com/customer-management#limitations) restrict subscription updates and cancellation when an update is scheduled. This is not a blanket restriction on opening the portal or managing invoices and cards.
+
+The [hosted invoice page](https://docs.stripe.com/billing/invoices/hosted) handles card authentication and payment, but its URL can be absent before finalization or expire later. A pending upgrade can expire and its invoice can be voided before a link expires. A Customer's default method can also be offered even when excluded by invoice payment-method configuration. A URL or configuration flag alone is not proof of a payable invoice, card-only defaults, or settlement.
+
+### Acceptance examples
+
+Use portal and financial updates to test authorization and acceptance boundaries.
+
+- Create a portal session for a resolved Customer. Return the [[billingApi#Client commands|agreed navigation result]] without treating session creation as a billing transition.
+- Receive a payment-method update without a Plan change. Update the selected financial record, not a local assignment.
+- Open a portal for a Customer with an attached schedule. Do not reject portal entry merely because Stripe restricts subscription changes there.
+- Receive a required card-authentication action for an upgrade. Return the existing invoice's usable hosted URL and keep local access governed by verified coverage and target acceptance.
+- Lose the portal-session response after local Customer setup was accepted. Report the unknown provider outcome without claiming local rollback or returning a fabricated URL.
+
+## Implementation research
+
+Establish these mappings against the selected API and SDK versions. Escalate only when a provider constraint changes an agreed outcome or host obligation.
+
+| Area | Work to verify |
+| --- | --- |
+| Publication | Evidence for matching billing terms and complete mappings, including unchanged declarations. |
+| Customer synchronization and removal | Field clearing, metadata updates, concurrent association, uncertain creation, Checkout expiration, schedule cancellation, Customer deletion, and late-completion cleanup. |
+| Subscription operations | Verify Checkout, pending updates, schedule replacement/release, cancellation clearing, and period-end cancellation, including partial cleanup and returned-state evidence. Do not add direct creation or broader collection/payment methods. |
+| Payment evidence | Customer, item, Price, invoice, payment, and period evidence for each operation, including interrupted states such as `past_due` and terminal unpaid Checkout. |
+| Correlation | Associations and metadata needed to recover the original Customer, assignment, captured target, and operation. |
+| Notifications | Verify durable facts, resource retrieval, and duplicate, delayed, and reordered processing for the selected event list. |
+| Financial records | API mappings, pagination, non-regressing refresh, and reconciliation for invoice-owned payment summaries and the other selected fields in [[stripeSchema#Stripe tables]]. |
+
+[[stripeExecution|Stripe execution]] owns coordination and recovery design. [[stripeSchema#Stripe tables|Stripe schema]] owns records, fields, and encoding. Neither requires a new journal or coordination table by default.
+
+## Related work
+
+Business outcomes are agreed. Interface completion, technical evidence mappings, and implementation work remain with their owners.
+
+- [[subscriptions|Subscriptions]] owns the agreed selection, resume, external-change, and late-coverage rules.
+- [[purchases#Reentry and replay|Purchases]] defines purchase reentry. [[billingApi#Interface completion|Interface completion]] covers remaining public types and wiring; [[billingApi#Customer resolution|Customer resolution]] settles conflicting HTTP IDs.
+- [[customers#Removal|Customers]] owns removal and local retention boundaries. [[customers#Public Customer ID|Customer identity]] owns public ID rules.
+
+[[stripeExecution#Implementation work|Stripe execution]] owns implementation of agreed processing, recovery, and blocked-work diagnostics.

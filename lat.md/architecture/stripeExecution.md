@@ -1,0 +1,136 @@
+# Stripe execution
+
+This contract assigns coordination and recovery responsibilities across Stripe and Jazz. It selects internal queued webhook processing, not a complete implementation.
+
+## Table of contents
+
+Read the execution boundaries before choosing mechanisms.
+
+- [Publication coordination](#publication-coordination)
+- [Completion and recovery](#completion-and-recovery)
+  - [Catalog recovery limits](#catalog-recovery-limits)
+- [Subscription change coordination](#subscription-change-coordination)
+- [Customer removal coordination](#customer-removal-coordination)
+- [Processing and recovery decisions](#processing-and-recovery-decisions)
+- [Implementation work](#implementation-work)
+
+## Publication coordination
+
+Coordinate shared Product work at billing scope + Stripe destination + logical Plan, across exact versions, before sending that work.
+
+A cross-version lookup alone does not authorize independent Product writes. This applies to creation and name-only updates. The mechanism for overlapping publishers remains to be selected; no cross-run queue, dispatch order, or latest-name guarantee is implied.
+
+[[stripe#Catalog publication|Stripe publication]] owns Product-before-Price sequencing, matching terms, and accepted readiness. [[catalog#Purchase version selection|Catalog]] owns which ready version is current.
+
+[[stripeExecution#Completion and recovery#Catalog recovery limits|Catalog recovery limits]] defines best-effort context capture. [[stripeSchema#Stripe tables#Publication recovery data|Stripe schema]] owns its representation.
+
+## Completion and recovery
+
+Match each completion to its original request. Distinguish confirmed failure from missing evidence and unknown execution.
+
+- A pending request identifies its destination, operation kind or route, key, API version, and original parameters. Product updates also identify the target Product.
+- Retries reuse the same `requestId` entry. Keep distinct unresolved steps as separate entries.
+- Match completion by `requestId`, not array position. An old completion must not replace or clear another request's pending work.
+- Accept retained-request changes atomically with related local state under [[storage#Jazz transaction acceptance|Jazz acceptance]].
+- Retain facts supporting confirmed failure and facts still needed to recover an outcome. Remove entries only when no longer needed for classification or recovery; no permanent request history is required.
+- Provider request-step retention is separate from [[purchases#Retention and closure|purchase-key replay retention]]. Pruning resolved request steps must preserve captured operation intent and terminal replay evidence.
+- A timeout or expired retry window does not resolve an outcome or permit removal of needed evidence. No fixed entry cap or expiry is selected.
+- Missing local mapping or lost request context does not establish noncreation. Publication may remain blocked pending manual reconciliation.
+
+[[stripeSchema#Stripe tables#Retained request context|Stripe schema]] owns request encoding. [[storage#Jazz transaction acceptance|Jazz acceptance]] owns local conflict handling. [[stripe#Remote execution and local acceptance|Stripe]] owns provider retry semantics and uncertainty examples. [[allowances#Report identity and replay|Usage replay]] remains separate from delivery deduplication.
+
+### Catalog recovery limits
+
+Catalog publication context is recorded best-effort. Product and Price calls require no mandatory pre-call Jazz acceptance of that context.
+
+This exception does not change shared Product coordination, accepted verified mappings before purchase readiness, payment verification, or captured Checkout terms.
+
+A crash can lose context that was not retained. Automatic recovery across restart is not guaranteed. Manual reconciliation may be inconclusive and leave publication blocked. Missing evidence establishes neither noncreation nor confirmed failure.
+
+For an unknown Product or Price creation outcome, establish the original result before starting a new create operation.
+
+Retain available facts until no longer needed to classify or recover the outcome. [[stripeSchema#Stripe tables#Publication recovery data|Stripe schema]] inventories their representation; it does not impose another persistence gate.
+
+[[stripe#Remote execution and local acceptance|Stripe retry rules]] require the original context for unresolved retries. [[stripeExecution#Processing and recovery decisions|Processing and recovery decisions]] owns the recovery entry point.
+
+## Subscription change coordination
+
+[[stripe#Subscription operations#Future intent and upgrade conflicts|Stripe change mappings]] own provider sequencing. Synza coordinates each dependent step under the original operation, not as separate host resume and upgrade calls.
+
+[[storage#Purchase admission|Purchase admission]] confirms local identity and occupancy before provider creation. Different keys cannot bypass logical-Plan occupancy or unresolved Group conflicts.
+
+For ordinary same-currency, same-interval upgrades, retain confirmed schedule-release and cancellation-clearing progress separately from payment. Accept local future-intent changes only after provider cleanup is confirmed. Interrupted work must not restore cleared intent or blindly repeat cleanup.
+
+No transaction spans provider cleanup, payment, and local acceptance. A failed prerequisite blocks the dependent upgrade; an unknown prerequisite requires reconciliation. Match delayed completions to their original step, including when cleanup succeeded but payment or local acceptance did not.
+
+[[stripe#Subscription operations#Same-Plan resume|Resume verification]] can use sufficient returned Stripe state. Additional provider reads serve missing, conflicting, or unknown evidence, not a mandatory post-mutation fetch. Preserve pending-operation identity when continuing or reconciling an upgrade; a different Plan request cannot replace unresolved work.
+
+[[subscriptions#Cross-currency replacement|Cross-currency replacement]] rejects conflicting future work instead of clearing it. Retain the new target subscription, verified terms and settlement, and confirmed source period-end cancellation separately. Payment alone does not permit local replacement; unknown cancellation remains pending under the original operation.
+
+## Customer removal coordination
+
+[[customers#Removal|Customer removal]] owns disablement and final local deletion. Synza coordinates provider cleanup while the Customer remains disabled.
+
+Confirm local disablement before provider cleanup. Reject new billing effects while retaining historical and replay state needed during removal. Correlate late Checkout or purchase completions with cleanup work, never with local reactivation.
+
+[[stripe#Customer lifecycle#Customer removal|Stripe removal]] owns provider actions. Retain original operation identities, correlation evidence, and confirmed step results until every required cleanup result is verified. Failed or unknown cleanup leaves the Customer disabled; retries continue the same removal operation and preserve confirmed progress.
+
+Only after verified cleanup can final local removal delete the full Customer billing and replay state, without an application-level removed-ID reservation. [[storage#Customer removal acceptance|Storage]] owns local deletion acceptance and technical storage limits; Jazz soft-deletion history does not reserve that public ID or promise physical erasure.
+
+Customer removal does not delete shared webhook records. Their [[stripeExecution#Processing and recovery decisions|retention contract]] preserves duplicate-processing evidence independently of Customer-owned replay history.
+
+## Processing and recovery decisions
+
+Synza owns a Jazz-backed durable webhook queue and its asynchronous processor. [[deployment|Deployment]] owns execution targets and platform activation. These are contracts, not implemented behavior.
+
+The Stripe integration owns the inbox, scheduling, snapshot codecs, and processor. Synza core receives provider-independent verified evidence; it does not depend on Stripe event types or queue states.
+
+Keep durable inbound receipt separate from [[appEvents|best-effort host callbacks]]. That interface owns outgoing notification behavior; the internal inbox does not guarantee callback delivery.
+
+This follows [Stripe's guidance](https://docs.stripe.com/webhooks#handle-events-asynchronously): acknowledge promptly and process through a queue. Keeping that queue internal preserves a simple host integration without queue infrastructure or consumer APIs.
+
+- **Ingress:** apply [[setup#Integration configuration and lifecycle#Synza lifecycle|lifecycle admission]] before accepting webhook work; processor-loop unavailability returns HTTP 503. For admitted requests, verify the raw-body signature and configured destination, then confirm durable acceptance of deduplicated, recoverable pending work before returning HTTP 200. Return HTTP 400 for malformed input or invalid signatures, and `5xx` for failed or uncertain durable receipt. Process accepted work asynchronously; acknowledgment confirms durable receipt, not completed billing effects.
+- **Duplicates:** while lifecycle admission permits webhook requests, return HTTP 200 for an already accepted event only when its recoverable work is durable or its processing is complete. An in-flight claim alone proves neither condition.
+- **Acceptance:** workers verify current claim ownership and accept local effects, processing status `processed`, and `processedAt` atomically under [[storage#Jazz transaction acceptance|Jazz acceptance]]. Confirmed failed attempts record an error without successful completion. Stripe calls and host notifications are outside that atomic boundary.
+- **Recovery:** when invoked, Synza retries or reconciles incomplete operation and webhook work within the selected bounds. Unresolved outcomes may remain blocked; eventual completion is not promised. A new host-facing billing recovery method is not required.
+- **Retention:** webhook records have no automatic expiry or cleanup, including after Customer removal. Preserve accepted event identity and completion evidence for duplicate protection, and required recovery facts while work is unfinished. Claim expiry and retry budgets are not retention limits. Removing a record removes its event-level duplicate protection.
+
+Optional diagnostics follow the same no-expiry policy; [[stripeSchema#Stripe tables#Webhook event|Stripe schema]] owns diagnostic exclusions and representation.
+
+Each processing claim uses a fresh ownership token and claim time. Expiry derives from that time plus one uniform internal lease duration; changing the duration changes expiry for outstanding claims. Expiry permits replacement; it does not prove the previous worker stopped. Every completion or failure write checks current ownership. Claim replacement preserves the original receipt identity and `receivedAt`; it cannot authorize duplicate remote effects.
+
+Each accepted claim or reclaim moves eligible work to `processing`, increments `attemptCount` once, and clears the previous error. A successful attempt accepts local effects and `processed` together. A confirmed failed attempt returns to `pending` only when retry is safe and within budget; otherwise it becomes `blocked`. Leaving `processing` clears ownership. [[stripeSchema#Stripe tables#Webhook event|Webhook schema]] owns required and absent fields for each state.
+
+Processing retries, Stripe SDK retries, and Stripe redelivery are separate. Retry confirmed transient failures only where doing so preserves the original operation. Stripe mutations retain the original request identity, key, and parameters under [[stripe#Remote execution and local acceptance|the retry-window rules]]. Lease expiry, interruption, and retry exhaustion prove neither remote failure nor permission to replace an operation. Reconcile uncertain remote outcomes and uncertain local acceptance rather than blindly repeating effects.
+
+Claim duration, retry budgets, concurrency, and cleanup bounds stay internal. Select finite bounds and verify their interaction against supported operation paths, indexed due-work discovery, and crash tests. Retry exhaustion stops automatic attempts and preserves blocked work and recovery evidence; it does not authorize deletion.
+
+[[stripeSchema#Stripe tables#Webhook event|Stripe schema]] defines processing fields. Delivery verification and ordering follow [[stripeNotifications#Notifications and reconciliation|Stripe notification rules]]; correlation follows [[stripe#Operation identity and correlation|its operation contract]].
+
+For the selected backend, Synza starts and stops its internal processor through the host's normal lifecycle. It discovers unfinished webhook work at startup, including work accepted before a crash could dispatch its wake-up. Reuse the existing webhook-event resource for durable pending work; no host-supplied queue is required. [[setup#Integration configuration and lifecycle|Setup and lifecycle]] owns the public surface and lifecycle obligations.
+
+Verify restart recovery by stopping after confirmed durable webhook receipt but before dispatch, reopening the same persistent SQLite store, and demonstrating startup discovery of recoverable pending work. Memory or an isolated scheduling check cannot establish this result.
+
+Persistent Jazz storage does not supply execution after an HTTP response. [[vercelAdapter|Proposed Vercel support]] separates Function ingress from Daemon processing. It is not verified support or a selected generic queue framework.
+
+Persist an internal, versioned processing envelope derived locally from the verified snapshot before acknowledging receipt. Keep required snapshot facts and correlation identities separate from redacted diagnostics. Do not perform provider reads or mutations merely to prepare ingress. Retain sufficient recovery facts for each [[stripeNotifications#Notifications and reconciliation|selected event]]; current-resource reads cannot reconstruct omitted history. Event-ID retrieval alone is not durable recovery input.
+
+[[stripeSchema#Stripe tables#Webhook event|Webhook schema]] defines scheduling and claim fields, not a complete durable inbox. Exact envelope fields, codecs, and compatibility fixtures remain implementation work; demonstrate recovery coverage for every supported event before freezing its encoding. [Stripe webhook guidance](https://docs.stripe.com/webhooks) defines signature verification, duplicate deliveries, and prompt acknowledgment.
+
+Persist unresolved or blocked work with its operation/event identity, stable reason code, and sanitized diagnostics. Logs supplement that durable record; they are not its replacement. Exclude credentials, raw signed bodies, and unfiltered provider errors. Operator intervention remains available when automatic reconciliation cannot establish an outcome; this requires visibility, not public queue, retry, or recovery controls. Development replay follows [[stripeNotifications#Development delivery retry|the CLI contract]].
+
+Catalog publication follows [[stripeExecution#Completion and recovery#Catalog recovery limits|its recovery limits]].
+
+## Implementation work
+
+Demonstrate the agreed guarantees without treating every representation choice as a product decision.
+
+- Enforce shared Product coordination across overlapping publishers.
+- Accept current-version selection while preserving Group/default constraints.
+- Correlate repeated processing, retained request facts, and completions.
+- Preserve partial subscription-cleanup progress and verify prerequisite results before upgrades. Reconcile resume from sufficient returned state without mandatory extra reads.
+- Coordinate disabled-Customer cleanup, late purchase completions, and the verified gate before final local deletion.
+- Select remaining reconciliation bounds and error encodings. Implement the selected [[stripe#Remote execution and local acceptance|SDK retry bound]] and [[stripeSchema#Stripe tables#Retained request context|request encoding]].
+- Implement internal webhook processing, indexed startup/due-work discovery, and shutdown integration. Validate finite processing bounds, versioned input codecs and recovery fixtures, and durable blocked-outcome diagnostics.
+
+Use the [[stripeNotifications#Notifications and reconciliation#Acceptance examples|delivery examples]] and [[stripe#Remote execution and local acceptance#Acceptance examples|remote recovery examples]] to check the chosen mechanisms. Escalate a design choice if it changes the guarantees above.

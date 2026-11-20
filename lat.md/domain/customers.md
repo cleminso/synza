@@ -1,0 +1,75 @@
+# Customers
+
+Customer is Synza's billing identity. The host application chooses whether it represents a person or organization.
+
+## Table of contents
+
+Customer identity, setup, and removal rules are agreed contracts, not implementation evidence.
+
+- [Identity](#identity)
+- [Public Customer ID](#public-customer-id)
+- [Setup and profile](#setup-and-profile)
+- [Free defaults](#free-defaults)
+- [Removal](#removal)
+
+## Identity
+
+Synza uses Customer without a separate Billing owner entity.
+
+- Subscriptions, entitlements, and payment methods belong to a Customer.
+- A provider customer record is distinct from Synza's Customer identity.
+- The Caller requests an action. The host controls who may manage the affected Customer's billing.
+
+See [[authorization|Authorization]] for authentication, action authorization, and data permissions.
+
+## Public Customer ID
+
+The host supplies a stable, opaque string as the public `customerId`, unique within one logical billing store.
+
+- The host chooses its person or organization mapping. Synza does not derive it automatically from a login subject or Jazz account UUID.
+- A Jazz UUID can be the supplied value; Synza treats it as opaque.
+- Linking login identities does not, by itself, change the Customer ID.
+- All runtimes sharing that store share the namespace. Separate stores may use the same IDs. There is no implicit person, organization, or tenant namespace; the host prevents collisions.
+- Require a non-empty, well-formed Unicode string. Reject unpaired UTF-16 surrogates and Unicode control characters (`General_Category=Cc`), including NUL.
+- Compare IDs exactly. Preserve case and whitespace; do not trim or normalize Unicode. No fixed Customer-ID length limit is selected; request and storage limits remain operational constraints.
+- IDs are immutable. Synza provides no rename or alias operation. Host identity changes do not transfer billing records; the host maintains any mapping it needs.
+
+[[schema#Core tables#Customer identifiers|Schema]] owns native row representation; [[storage#Customer identifiers|Storage]] owns uniqueness acceptance. [[billingApi#Customer resolution|Billing API]] owns how calls supply or resolve the public ID.
+
+## Setup and profile
+
+Customer setup creates a missing Customer or updates an existing one.
+
+Reject setup while [[customers#Removal|removal]] is in progress. Explicit upsert and automatic HTTP setup follow the same restriction.
+
+- Existing Customers retain their identity and billing records.
+- Profile synchronization uses authoritative Customer details supplied by the host. For organization billing, these are the organization's details, not automatically the Caller's profile.
+- Omitted or explicitly undefined profile fields preserve existing values. Supplied `email` and `name` strings replace their values; an empty string clears the field. Reject field-level null values.
+- Supplied `metadata` is a string-to-string map that replaces the whole map; it is not implicitly merged. An empty map clears local metadata. These rules apply to explicit upsert and identification results.
+
+[[setupCustomer|Set up a customer]] connects these rules to explicit upsert and automatic HTTP setup. [[allowances#Safety requirements|Allowances]] owns allocation preservation.
+
+## Free defaults
+
+Each upsert checks configured Free defaults per group without replacing existing billing work.
+
+- A current or scheduled Subscription occupies its group and remains unchanged. Provider payment problems do not, by themselves, free the group.
+- An unoccupied group receives its configured Free default unless unresolved billing work conflicts. Ended history does not permanently block a new default assignment.
+- Group occupancy does not itself prove payment or access eligibility.
+- Default initialization also respects [[subscriptions#Purchase occupancy|logical-Plan occupancy]] across versions and Group changes.
+
+[[subscriptions|Subscriptions]] owns assignment lifecycle. A new default assignment creates [[allowances#Safety requirements|new allocations]], rather than restoring old balances.
+
+## Removal
+
+Removal stops new billing activity, completes provider cleanup, then deletes the local Customer and its billing records. It does not retain a removed-Customer identity or reserve the public ID.
+
+- Once removal intent is accepted locally, deny new feature access, reports, purchases, and setup for that Customer. Permit authorized history reads, replay of existing report decisions, and removal recovery while those records remain.
+- Immediately cancel paid Subscriptions and delete the provider Customer through the [[stripe#Customer lifecycle|integration cleanup contract]]. Removal issues no automatic refunds or separate invoice create, pay, or void requests.
+- Pending purchases and scheduled changes must not reactivate the Customer. Reconcile late completion without restoring access.
+- Failed or unknown cleanup leaves the Customer disabled and retains recovery evidence. Retrying continues the same removal operation; it does not begin another cleanup operation.
+- Complete removal only after required provider cleanup is confirmed and deletion of the local Customer, profile, Subscriptions, Entitlements, report decisions, and Customer-owned provider records is accepted. This deletes billing and replay history, not the shared catalog or unrelated Customers.
+- After completion, removal of the absent Customer fails as not found. Later setup with the same public ID creates a new Customer, with new billing identity and no inherited history or replay protection.
+- The host owns identity assignment and authorization. Synza does not enforce permanent ID non-reuse or retain a reservation record. Removal provides no restore operation.
+
+[[removeCustomer|Remove a customer]] owns the journey; [[storage#Customer removal acceptance|Storage]] owns local acceptance. Logical deletion does not promise physical erasure from Jazz replicas or provider archives. [[billingApi#Server-only Customer methods|Billing API]] owns the removal result and shared error contract.
