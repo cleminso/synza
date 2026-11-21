@@ -1,0 +1,20 @@
+{
+  "name": "synza",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./effect": "./src/effect.ts",
+    "./schema": "./src/schema.ts",
+    "./client": "./src/client.ts"
+  },
+  "devDependencies": {
+    "effect": "catalog:",
+    "jazz-tools": "catalog:"
+  },
+  "peerDependencies": {
+    "effect": "catalog:",
+    "jazz-tools": "catalog:"
+  }
+}

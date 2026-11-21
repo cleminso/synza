@@ -1,0 +1,37 @@
+{
+  "name": "synza",
+  "private": true,
+  "description": "",
+  "author": "cleminso",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cleminso/synza"
+  },
+  "workspaces": [
+    "packages/*",
+    "e2e"
+  ],
+  "type": "module",
+  "scripts": {
+    "check": "tsrs --noEmit && effect-tsgo diagnostics --project tsconfig.json --strict && pnpm lint && lat check",
+    "fmt": "vp fmt",
+    "lint": "vp lint packages e2e"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "catalog:",
+    "@types/node": "catalog:",
+    "effect": "catalog:",
+    "lat.md": "catalog:",
+    "tsrs": "0.18.0-ts7.1.0-dev.20260929",
+    "typescript": "^7.0.2",
+    "vite-plus": "catalog:"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "^26.13.1",
+      "onFail": "error"
+    }
+  },
+  "packageManager": "pnpm@12.21.0"
+}

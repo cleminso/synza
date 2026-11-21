@@ -1,0 +1,23 @@
+{
+  "name": "@synza/stripe",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./effect": "./src/effect.ts"
+  },
+  "dependencies": {
+    "synza": "workspace:*"
+  },
+  "devDependencies": {
+    "effect": "catalog:",
+    "jazz-tools": "catalog:",
+    "stripe": "catalog:"
+  },
+  "peerDependencies": {
+    "effect": "catalog:",
+    "jazz-tools": "catalog:",
+    "stripe": "catalog:"
+  }
+}
