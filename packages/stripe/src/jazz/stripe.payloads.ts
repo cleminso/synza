@@ -1,4 +1,53 @@
-import * as Schema from "effect/Schema";
+import { Schema } from "effect";
+
+/** Stored JSON uses canonical UTC ISO text, not native Date values. */
+const requestTimestampPattern =
+  /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/;
+const requestTimestamp = Schema.String.check(
+  Schema.isPattern(requestTimestampPattern, {
+    toJsonSchema: () => ({
+      format: "date-time",
+      pattern: requestTimestampPattern.source,
+    }),
+  }),
+);
+
+// @lat: [[stripeSchema#Stripe tables#Retained request context]]
+/** Recovery-needed requests, not history. Reuse and match entries by requestId, not position. */
+export const RequestStepSchema = Schema.Struct({
+  /** Stable local request identity, distinct from the owning operation. */
+  requestId: Schema.String.check(Schema.isUUID()),
+  /** Known result; an HTTP 500 or 409 alone does not confirm failure. */
+  outcome: Schema.Literals(["unresolved", "verifiedResult", "confirmedFailure"]),
+  /** Original destination account; never API credentials. */
+  accountId: Schema.optionalKey(Schema.String),
+  /** Original destination mode; absence does not mean test mode. */
+  livemode: Schema.optionalKey(Schema.Boolean),
+  /** Original HTTP method. */
+  method: Schema.optionalKey(Schema.String),
+  /** Original API route, including the update target. */
+  route: Schema.optionalKey(Schema.String),
+  /** Original retry key, not lasting operation-completion evidence. */
+  idempotencyKey: Schema.optionalKey(Schema.String),
+  /** API version used by the original request. */
+  apiVersion: Schema.optionalKey(Schema.String),
+  /** Exact original Stripe wire parameters, not current profile or Plan values. */
+  parameters: Schema.optionalKey(Schema.JsonObject),
+  /** Original retry-window origin; restart does not reset it. */
+  firstAttemptAt: Schema.optionalKey(requestTimestamp),
+  /** Resource targeted by this request, when applicable. */
+  targetResourceId: Schema.optionalKey(Schema.String),
+  /** Resource observed even before local mapping acceptance. */
+  observedResourceId: Schema.optionalKey(Schema.String),
+  /** Time the retained outcome was established. */
+  outcomeObservedAt: Schema.optionalKey(requestTimestamp),
+  /** Provider error code; not sufficient to classify failure by itself. */
+  errorCode: Schema.optionalKey(Schema.String),
+  /** Sanitized diagnostic, never credentials or a raw signed body. */
+  error: Schema.optionalKey(Schema.String),
+});
+export type RequestStep = typeof RequestStepSchema.Type;
+export const RetainedRequestsSchema = Schema.Array(RequestStepSchema);
 
 // @lat: [[billingApi#Purchase request identity and reentry]]
 /** Lasting caller intent, separate from prunable provider request steps. */

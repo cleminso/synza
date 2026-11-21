@@ -8,6 +8,8 @@ Read the trust boundary, then follow the owning contracts.
 
 - [Trust boundary](#trust-boundary)
 - [Execution layers](#execution-layers)
+  - [Domain building blocks](#domain-building-blocks)
+  - [Operation structure](#operation-structure)
 - [Jazz and deployment boundaries](#jazz-and-deployment-boundaries)
 - [Allowance responsibility](#allowance-responsibility)
 - [Responsibilities](#responsibilities)
@@ -43,6 +45,34 @@ Trusted server calls bypass HTTP. The [[billingApi#Execution surfaces|Promise an
 Implement server billing operations once in Effect. The Promise surface executes those operations through a thin wrapper; it does not add a separate billing or transaction path. Domain contracts own business decisions. Effect coordinates execution, dependencies, and failures. [[storage#Jazz transaction acceptance|Storage]] owns authority acceptance and conflict handling.
 
 Effect HTTP APIs remain an implementation candidate for the HTTP boundary, not a selected router. They do not require trusted server calls to use HTTP internally.
+
+### Domain building blocks
+
+Use domain concepts to describe required behavior, not as a checklist. A responsibility does not need every building block. These concepts do not select Alchemy's runtime or an event-sourced store.
+
+| Concept | Use in Synza |
+| --- | --- |
+| Model | Domain types, invariants, and decisions in business terms. A model needs neither a base class nor a runtime registry. |
+| Command | A state-changing intent implemented by an operation. A command file does not require a message envelope, dispatcher, or command bus. |
+| Aggregate | A consistency boundary for related facts and rules. Choose it from invariants, not one class or table per business noun. |
+| Event | An accepted business fact. Keep it separate from provider notifications ([[stripeNotifications]]) and host callbacks ([[appEvents]]). Their contracts own verification and delivery. |
+| View or query | A result derived from accepted billing state. Reading Jazz state does not require a separate event-derived store. |
+| Projection | A stored read model derived from accepted changes. Add one only for a concrete read requirement; its name establishes no replay or delivery guarantee. |
+| Policy | A business rule. Use decision functions for pure rules. An event-triggered policy processor is a separate execution responsibility. |
+| API | Caller-facing input, result, and error contracts over shared operations. [[billingApi]] owns these contracts. |
+
+Pure decision functions use supplied facts and return decisions or refusals without database or provider I/O. Effect operations obtain facts and coordinate execution under the layers above. [[storage#Jazz transaction acceptance|Storage]] owns atomic acceptance; [[provider#Verification and uncertain outcomes|integrations]] own provider evidence.
+
+### Operation structure
+
+Keep an operation's contract and decisions easy to find. The following reading order is optional; it does not require extra files, classes, or exported types.
+
+1. Input and result types.
+2. Owned errors.
+3. Exported operation.
+4. Private decision functions and execution helpers.
+
+Keep helpers near their callers when that reads better. Export a decision when another caller needs the same rule. Separate domain decisions from I/O, not into a required set of template classes.
 
 ## Jazz and deployment boundaries
 

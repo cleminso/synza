@@ -17,7 +17,8 @@ Synza provides synchronous `feature` and `plan` declarations. A declared Feature
 ```ts
 const messages = feature({
   id: "messages",
-  type: "metered",
+  kind: "metered",
+  unit: "message",
 });
 
 const pro = plan({
@@ -30,6 +31,8 @@ const pro = plan({
 ```
 
 The example shows the agreed base shape. Its IDs and values are illustrative.
+
+Feature declaration inputs, callable metadata, and inclusions use `kind` to distinguish Boolean and metered Features.
 
 Metered inclusions configure the limit and reset interval and accept `replacementPolicy?: "fresh" | "continue"`. Omission means Fresh. Renewal has no selector. [[catalog#Plan feature terms|Catalog terms]] owns defaults and versioning; [[allowances|Allowances]] owns outcomes.
 

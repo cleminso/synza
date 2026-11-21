@@ -18,7 +18,7 @@ Read the execution boundaries before choosing mechanisms.
 
 Coordinate shared Product work at billing scope + Stripe destination + logical Plan, across exact versions, before sending that work.
 
-A cross-version lookup alone does not authorize independent Product writes. This applies to creation and name-only updates. The mechanism for overlapping publishers remains to be selected; no cross-run queue, dispatch order, or latest-name guarantee is implied.
+Accept a non-expiring ownership claim on the version mapping before sending Product work. Check all mappings for the logical Plan in the same serializable transaction. A competing publisher stops instead of writing. This covers creation and name-only updates. A claim protects the dependent Price work too. No cross-run queue, dispatch order, or latest-name guarantee is implied.
 
 [[stripe#Catalog publication|Stripe publication]] owns Product-before-Price sequencing, matching terms, and accepted readiness. [[catalog#Purchase version selection|Catalog]] owns which ready version is current.
 
@@ -47,7 +47,17 @@ This exception does not change shared Product coordination, accepted verified ma
 
 A crash can lose context that was not retained. Automatic recovery across restart is not guaranteed. Manual reconciliation may be inconclusive and leave publication blocked. Missing evidence establishes neither noncreation nor confirmed failure.
 
+Stop the former publisher before reconciling its claim. Verify the original request identity, destination, and expected terms on the observed Stripe resource before accepting its mapping checkpoint and releasing the claim. Reconciliation does not send a replacement request or mark the version ready. If evidence is missing, the claim stays blocked.
+
 For an unknown Product or Price creation outcome, establish the original result before starting a new create operation.
+
+This recovery example starts with a paid Plan version that is not purchase-ready:
+
+1. Accept the Product result and retain its `verifiedResult` request entry.
+2. Fail to capture the dependent Price request. Send that request and lose its response.
+3. Stop the publisher, then reconcile the older verified Product request.
+
+Reconciliation fails with `BLOCKED`. Keep the claim and leave the version unready. A later attempt to publish this logical Plan remains blocked and sends no Product or Price write.
 
 Retain available facts until no longer needed to classify or recover the outcome. [[stripeSchema#Stripe tables#Publication recovery data|Stripe schema]] inventories their representation; it does not impose another persistence gate.
 

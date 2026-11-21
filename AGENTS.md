@@ -12,24 +12,27 @@ Start with [lat.md/lat.md](lat.md/lat.md).
 
 - Read the owning contracts before planning changes. Distinguish agreed behavior, proposals, implementation, and verified behavior.
 - Follow established contracts. Ask the user about unresolved or conflicting business rules. Obtain approval before changing an agreed rule.
-- Build only what the approved scope needs. Prefer direct code and descriptive domain names.
+- Build only what the approved scope needs. Use one domain term per concept in Synza APIs, models, and storage. Name identifiers and amounts to make their role and units clear.
+- Use `<name>.<kind>.ts` when the kind helps explain the file. Keep related behavior together; naming alone does not justify splitting files.
 - Organize code by domain responsibility. Choose boundaries from actual dependencies and ownership.
+- Choose domain building blocks from required behavior and guarantees, not from an architectural checklist. Follow the [execution boundaries](lat.md/architecture/boundaries.md#domain-building-blocks); do not impose a fixed module template.
 - Extract shared code when repeated behavior has the same meaning.
-- Before completion, review affected functions and callers for unclear expressions, duplication, unused code, and unnecessary abstractions.
-- Verify changed behavior. Report checks performed, failures, and evidence limits.
+- Before completion, trace affected operations and callers. Check for unclear expressions, duplication, unused code or error variants, redundant wrappers, and unnecessary abstractions. Distinguish style preferences from defects.
+- For behavioral fixes, reproduce the defect before editing. Derive expected results from owning contracts, not the implementation. For coordination and recovery changes, inject failures between dependent steps and during evidence persistence, then verify reentry across changed boundaries. Assert preserved state and the absence of forbidden effects.
+- While the test strategy is deferred, verify changes with disposable probes. Report compiler, local execution, and real integration results separately, including failures. Name test doubles and unverified guarantees. Obtain approval before adding retained tests or fixtures. Discuss an `e2e` strategy when the main modules exist.
 
 ## Effect and Jazz
 
-- Choose Effect composition from the required behavior, dependencies, failures, and resource lifetimes.
-- Before adding custom machinery, inspect suitable project, Effect, and Jazz APIs.
-- Verify reference APIs against installed versions. Reference projects are evidence, not templates.
-- Prefer native capabilities when their types and behavior match.
-- Preserve type inference, failure meaning, interruption, and resource ownership.
+- Choose Effect composition from behavior, dependencies, failures, and resource lifetimes. Use `Effect.fn` or `Effect.fnUntraced` for reusable generator functions. Use `Effect.gen` for effect values and inline callbacks; keep pure decisions as ordinary functions separate from database and provider I/O.
+- Before custom validation, retry, guard, or resource code, inspect suitable project utilities and installed Effect and Jazz APIs.
+- Verify reference APIs against installed versions. Reference projects are evidence, not templates. Distinguish dependency versions, protocol version pins, and tested compatibility.
+- Prefer native APIs after establishing semantic equivalence, including null handling, type inference and narrowing, validation, failure meaning, identity, interruption, and resource ownership.
 - Follow Lat contracts for authorization, transaction acceptance, remote effects, and uncertain outcomes.
 
 ## Documentation and progress
 
 - Lat owns contracts. Todo owns durable open work, blockers, and validation gaps. Link to owning documents instead of repeating rules.
+- Link non-obvious business logic to its owning Lat contract with `// @lat: [[topic#Heading]]` references. Add short comments that explain the reason, business constraints, or important trade-offs. Explain why, not what the code does. Scope guarantee claims to the code being described. Keep the full contract in Lat.
 - Load the `lat-md` skill before changing Lat. Update affected contracts and run `lat check`.
 - Load the `todo` skill when recording progress or assessing readiness.
 - Before planning implementation, follow the [implementation guide](todo.md/index.md) for focus order and cross-package work.

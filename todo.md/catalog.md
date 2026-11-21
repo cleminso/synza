@@ -22,28 +22,31 @@ Existing assignments must keep their exact versions. Incomplete publication must
 
 ## Work
 
-Start with declarations. The steps below belong to one complete scope; finishing an early step does not make Catalog complete.
+Core retention and the Stripe publication library are implemented. Sandbox and cross-process verification remain open. `synza push` stays deferred.
 
 - [ ] [ready] Implement the complete Catalog capability.
-  - Next action: implement synchronous `feature` and `plan` declarations and their inferred types.
-  - Complete when: a host can use the public interface to publish Free and paid versions; repeat, concurrent, incomplete, and uncertain publication satisfy the owning contracts, with explicit verification evidence.
+  - Next action: verify the Stripe publication library in an approved sandbox and against overlapping processes.
+  - Complete when: a host can use `synza push` to preview and publish Free and paid versions; repeat, concurrent, incomplete, and uncertain publication satisfy the owning contracts, with explicit verification evidence.
   - Steps, in dependency order. Mark each complete only with supporting evidence:
-    - [ ] Implement the [declaration interface](../lat.md/interfaces/declarations.md), callable Feature inclusions, and usable public exports.
-    - [ ] Implement [catalog validation and normalization](../lat.md/domain/catalog.md): Feature kinds, units, inclusion terms, resolved defaults, Groups, prices, currency, and tax treatment. Reject invalid declarations before effects.
+    - [x] [done] Expose synchronous `feature` and `plan` declarations with callable Feature inclusions and inferred IDs through the [package root](../packages/synza/src/index.ts).
+    - [x] [done] [Validate and normalize](../packages/synza/src/catalog/catalog.declarations.ts) declarations. Core retention checks catalog conflicts, currency, and supplied tax treatment before opening a Jazz transaction.
+    - [x] [done] [Retain exact versions](../packages/synza/src/catalog/retainCatalogVersions.command.ts) in accepted Jazz transactions. Compare normalized terms and apply name-only updates without a new version. This internal operation does not publish versions.
     - [ ] Establish [Stripe publication evidence](../lat.md/interfaces/stripe.md#catalog-publication): installed SDK/API compatibility, tax resolution, and exact Price matching. Unresolved tax treatment must prevent paid publication.
-    - [ ] Implement retained exact versions, term comparison, display-only updates, and accepted local catalog writes using the existing [billing schema](../packages/synza/src/jazz/billing.schema.ts).
-    - [ ] Select and verify [shared Product coordination](../lat.md/architecture/stripeExecution.md#publication-coordination) across overlapping publishers and versions.
-    - [ ] Implement [Stripe publication](../lat.md/interfaces/stripe.md#catalog-publication): complete Product work before creating or reusing matching Prices; resume incomplete publication even when declarations are unchanged.
-    - [ ] Implement [publication recovery limits](../lat.md/architecture/stripeExecution.md#completion-and-recovery): retained remote progress, original-request reconciliation, and confirmed versus unknown outcomes. Do not add automatic catalog recovery.
-    - [ ] Implement [purchase-ready version selection](../lat.md/domain/catalog.md#purchase-version-selection) only after required [Jazz acceptance](../lat.md/architecture/storage.md#jazz-transaction-acceptance). Completion order must not override version order or Group/default constraints.
-    - [ ] Connect the capability to a usable public invocation after the user settles [publication invocation](../lat.md/journeys/publishCatalog.md#goal-and-invocation). Do not assume startup publication or invent a public command. If the chosen invocation requires broader lifecycle work, agree that scope before adding it.
-    - [ ] Verify declarations, inferred types, synchronous rejection, version retention, repeat/concurrent publication, Price reuse, incomplete successors, and uncertain remote/local outcomes through the public interface.
-  - Decision dependency: publication invocation remains unresolved. It gates public integration, not declaration work. Keep the decision in its Lat owner.
+      - Implemented: tax resolution, exact Price matching, and rejection of unresolved intended tax before Product or Price writes and paid readiness.
+      - Remaining: record the tax-source, override, missing-setting, and exact-match rejection cases. Assert no Product or Price write or paid readiness when intended tax is unresolved. Verify consumed request and response fields for the pinned API, then confirm provider behavior in an approved sandbox. CLI and separate-process checks have separate completion criteria.
+    - [x] [done] Implement [shared Product coordination](../lat.md/architecture/stripeExecution.md#publication-coordination) with a non-expiring claim. Separate-process verification remains open.
+    - [x] [done] [Publish Product and Price mappings](../packages/stripe/src/catalog/publishCatalog.command.ts) through the Stripe library. Reuse matching Prices and continue incomplete versions.
+    - [x] [done] Preserve remote progress and support read-only reconciliation of an unresolved request. Missing evidence or only verified results leave the claim blocked.
+    - [x] [done] [Accept readiness and select the highest ready version](../packages/synza/src/catalog/catalogReadiness.ts) with Jazz transactions and Group/default checks. Stripe rereads retained mapping evidence in the same transaction.
+    - [ ] [deferred] Implement [catalog preview and publication through `synza push`](../lat.md/journeys/publishCatalog.md#goal-and-invocation) during CLI work.
+    - [ ] [deferred] Verify publication through `synza push` once CLI wiring exists.
 
 ## Evidence
 
-Catalog table and payload declarations exist. Runtime publication and public declaration exports are not implemented.
+Public declarations, internal version retention, and the Stripe publication library have local verification evidence. CLI publication is not implemented.
 
-- Reuse the [core schema](../packages/synza/src/jazz/billing.schema.ts), [core payloads](../packages/synza/src/jazz/billing.payloads.ts), and [Stripe schema](../packages/stripe/src/jazz/stripe.schema.ts) where they fit the contracts.
-- Validation: no Catalog runtime or compiler verification has been run. Existing schema declarations do not establish a usable capability.
-- Verification method does not require introducing a retained test suite. Record source, compiler, runtime, and provider evidence separately.
+- Compiler: `pnpm check` passed. Disposable probes checked host-handle compatibility and rejection of non-JSON request parameters.
+- Core runtime: disposable Jazz memory and SQLite probes passed for public imports, validation, normalization, retention, single-authority concurrency, rollback, and reopen. Retained Feature conflicts were rejected before Stripe calls.
+- Stripe local checks: the installed SDK with local HTTP responses covered request fields, the version header, repeat publication, Price reuse, overlapping publishers, atomic readiness, Group default transfer, and malformed evidence.
+- Recovery correction supersedes the earlier saved-verified-result check. Database and Stripe doubles verified read-only reconciliation of unresolved Product and Price requests. Verified-only, duplicate, conflicting, or changed evidence keeps claims blocked. These checks cover retained state, not live request loss or cross-process acceptance.
+- Limits: no retained test suite, separate-process concurrency check, or live Stripe sandbox verification. Local HTTP responses do not prove live provider behavior.

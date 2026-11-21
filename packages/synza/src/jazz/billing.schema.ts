@@ -1,4 +1,4 @@
-import * as Schema from "effect/Schema";
+import { Schema } from "effect";
 import { schema as s } from "jazz-tools";
 import {
   AcceptedCoverageSchema,

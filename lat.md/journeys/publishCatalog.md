@@ -18,10 +18,10 @@ Follow declaration evaluation, provider publication, and accepted readiness as s
 The host supplies declarations. Synza evaluates their terms and uses the bound integration to publish required provider resources.
 
 - **Goal:** make exact validated Plan versions purchase-ready without changing existing assignments.
-- **Trigger:** publication is invoked for the supplied catalog. The exact invocation trigger and entry point remain unresolved.
+- **Trigger:** the host runs `synza push` as an explicit deployment step.
 - **Completion:** required publication evidence and local readiness are accepted, or publication remains explicitly incomplete, failed, or blocked.
 
-This journey adds no public publication command and does not select automatic publication during startup. [[setup|Setup and lifecycle]] does not settle that invocation choice.
+Before publishing, `synza push` shows planned catalog changes and unfinished publication work, even when declarations are unchanged. It then publishes Free and paid Plan versions. Application startup does not publish the catalog.
 
 ## Prerequisites
 
@@ -71,6 +71,6 @@ Stripe work and Jazz acceptance do not form one transaction. Preserve known prog
 
 The sequence describes agreed contracts, not implemented or tested publication behavior.
 
-Exact invocation remains unresolved. [[stripeExecution#Publication coordination|Coordination]] still needs a mechanism; no cross-run queue, dispatch order, or latest-name guarantee is selected.
+Preview flags and confirmation behavior remain unspecified. [[stripeExecution#Publication coordination|Coordination]] blocks overlapping Stripe writes; it selects no cross-run queue, dispatch order, or latest-name guarantee.
 
 [[stripe#Implementation research|Stripe research]] owns matching and recovery evidence. This journey changes no records, fields, or persistence gates.

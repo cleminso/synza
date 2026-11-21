@@ -1,70 +1,18 @@
-import * as Schema from "effect/Schema";
+import { Schema } from "effect";
 import { schema as s } from "jazz-tools";
 import {
   CapturedIntentSchema,
   CardSummarySchema,
   ItemPeriodsSchema,
   PaymentSummariesSchema,
+  RetainedRequestsSchema,
 } from "./stripe.payloads.ts";
 
 // Consumers validate the full native card projection with this schema before writes.
 export { CardSummarySchema };
 
-/** Stored JSON uses canonical UTC ISO text, not native Date values. */
-const requestTimestampPattern =
-  /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/;
-const requestTimestamp = Schema.String.check(
-  Schema.isPattern(requestTimestampPattern, {
-    toJsonSchema: () => ({
-      format: "date-time",
-      pattern: requestTimestampPattern.source,
-    }),
-  }),
-);
-
-// @lat: [[stripeSchema#Stripe tables#Retained request context]]
-/** Recovery-needed requests, not history. Reuse and match entries by requestId, not position. */
 const retainedRequests = () =>
-  s
-    .json(
-      Schema.toStandardJSONSchemaV1(
-        Schema.Array(
-          Schema.Struct({
-            /** Stable local request identity, distinct from the owning operation. */
-            requestId: Schema.String.check(Schema.isUUID()),
-            /** Known result; an HTTP 500 or 409 alone does not confirm failure. */
-            outcome: Schema.Literals(["unresolved", "verifiedResult", "confirmedFailure"]),
-            /** Original destination account; never API credentials. */
-            accountId: Schema.optionalKey(Schema.String),
-            /** Original destination mode; absence does not mean test mode. */
-            livemode: Schema.optionalKey(Schema.Boolean),
-            /** Original HTTP method. */
-            method: Schema.optionalKey(Schema.String),
-            /** Original API route, including the update target. */
-            route: Schema.optionalKey(Schema.String),
-            /** Original retry key, not lasting operation-completion evidence. */
-            idempotencyKey: Schema.optionalKey(Schema.String),
-            /** API version used by the original request. */
-            apiVersion: Schema.optionalKey(Schema.String),
-            /** Exact original Stripe wire parameters, not current profile or Plan values. */
-            parameters: Schema.optionalKey(Schema.JsonObject),
-            /** Original retry-window origin; restart does not reset it. */
-            firstAttemptAt: Schema.optionalKey(requestTimestamp),
-            /** Resource targeted by this request, when applicable. */
-            targetResourceId: Schema.optionalKey(Schema.String),
-            /** Resource observed even before local mapping acceptance. */
-            observedResourceId: Schema.optionalKey(Schema.String),
-            /** Time the retained outcome was established. */
-            outcomeObservedAt: Schema.optionalKey(requestTimestamp),
-            /** Provider error code; not sufficient to classify failure by itself. */
-            errorCode: Schema.optionalKey(Schema.String),
-            /** Sanitized diagnostic, never credentials or a raw signed body. */
-            error: Schema.optionalKey(Schema.String),
-          }),
-        ),
-      ),
-    )
-    .optional();
+  s.json(Schema.toStandardJSONSchemaV1(RetainedRequestsSchema)).optional();
 
 // Lookup indexes and relationships do not enforce uniqueness or ownership.
 // Provider observations do not grant Core access or prove qualifying settlement.
@@ -344,6 +292,7 @@ export const stripeTables = {
     .compositeIndex(["status", "nextAttemptAt"])
     .compositeIndex(["status", "claimedAt"]),
 
+  // @lat: [[stripeSchema#Stripe tables#Plan version mapping]]
   /** Exact-version Product and Price mappings with retained publication recovery facts. */
   synza_stripe_product: s
     .table(

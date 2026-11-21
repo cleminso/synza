@@ -305,12 +305,14 @@ Keep publication mapping and recovery in the planned `synza_stripe_product` vers
 | `planVersionId` | UUID reference | Synza relation | Exact core Plan version. |
 | `stripeProductId` | String or null | `Product.id` | Confirmed Product association, retained even if Price work fails. |
 | `stripePriceId` | String or null | `Price.id` | Confirmed Price association for that version. |
+| `publicationClaim` | UUID or null | Synza coordination | Non-expiring ownership token. Claim admission checks all versions of the logical Plan. |
+| `publicationScope` | String or null | Verified Stripe account and mode | Prevent a different destination from reusing or changing the mapping. |
 
 Commercial terms, including resolved [[catalog#Tax treatment|tax treatment]], remain in the core Plan version. Readiness can derive from the [[stripe#Catalog publication|accepted verified mapping]].
 
 Retain matching facts that cannot be reconstructed from core terms. A complete duplicate billing-terms snapshot is not required.
 
-[[stripe#Integration scope and API version|Stripe integration]] owns the host-configured destination. This does not add duplicate per-version destination fields.
+The host configures the destination under [[stripe#Integration scope and API version|Stripe integration]]. Each version mapping retains its verified account and mode scope to reject cross-destination reuse.
 
 ### Publication recovery data
 

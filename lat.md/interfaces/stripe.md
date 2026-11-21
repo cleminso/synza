@@ -63,7 +63,9 @@ A paid target version becomes purchase-ready only after [[storage#Jazz transacti
 
 Matching evidence covers Product association, amount, currency, recurrence, the supported pricing model, and effective tax treatment. Resolve applicable defaults instead of treating missing or unspecified tax values as proof of matching treatment.
 
-Follow the merchant's configured Stripe tax treatment under [[catalog#Tax treatment|versioned tax terms]]. Resolve account-level Automatic behavior to inclusive or exclusive for the configured currency. Set explicit `tax_behavior` on new Prices and capture it in the exact Plan version. Block paid publication if treatment cannot be established.
+Use explicit merchant tax behavior when supplied. Otherwise read `defaults.tax_behavior` under the pinned API version. `inferred_by_currency` means exclusive for USD and inclusive for EUR, regardless of customer location. Block paid publication if neither source establishes the intended treatment.
+
+Set explicit `tax_behavior` on new Prices and capture it in the exact Plan version under [[catalog#Tax treatment|versioned tax terms]]. An existing Price's explicit setting overrides its account default. For an unspecified Price, use the Stripe account default to verify the match, not the explicit Synza setting.
 
 Do not override merchant configuration with a universal exclusive default. Selecting tax behavior does not enable automatic tax calculation or authorize changes to existing Prices.
 
@@ -72,6 +74,10 @@ Publication readiness does not establish [[provider#Verification and uncertain o
 Check publication completeness separately from declaration changes. Repeating unchanged declarations must not skip incomplete publication.
 
 Use sufficient authenticated API responses or retained mapping evidence to establish matching terms. This does not require an extra GET after every successful creation. [[stripe#Remote execution and local acceptance|Remote recovery]] owns unknown creation outcomes and uncertain local acceptance.
+
+The server-side `@synza/stripe` library exposes `publishCatalog` for trusted deployment code. Supply host-managed Jazz, its generated app with the core and Stripe tables and permissions, and a Stripe SDK client. Synza does not close the supplied Jazz instance. The `/effect` export runs the same operation. This library does not implement `synza push` or startup publication.
+
+Use `reconcileCatalogRequest` only after stopping the publisher that owns the blocked claim. Supply the exact Plan version ID, original request ID, and observed Stripe resource ID. The function verifies the resource and records progress without publishing or sending a Stripe write.
 
 ### Stripe behavior
 
