@@ -294,6 +294,8 @@ Retries across SDK calls or process restarts require the original key, parameter
 
 Limit unresolved API v1 POST retries to the first 24 hours with the original key and parameters. Restart does not reset that original window. After that, reconcile the outcome before repeating the operation. A key is not lasting evidence that the business operation completed.
 
+For Customer operations, check the original cutoff at the transport boundary before each SDK POST attempt, including internal retries. A blocked attempt does not resolve any earlier attempt.
+
 [[stripeExecution#Processing and recovery decisions|Stripe execution]] owns processing claims and retry exhaustion. Claim ownership protects local acceptance, not Stripe mutations. Preserve the original operation and request context; lease expiry, interruption, or retry exhaustion does not prove remote failure or permit replacement effects.
 
 ### Stripe behavior

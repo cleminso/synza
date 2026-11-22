@@ -1,6 +1,6 @@
 import { Data, Effect } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
-import { catalogTransaction } from "./catalogTransaction.ts";
+import { billingTransaction } from "../jazz/billingTransaction.ts";
 import type {
   CatalogTables,
   PlanFields,
@@ -14,11 +14,15 @@ export class CatalogReadinessError extends Data.TaggedError("CatalogReadinessErr
 
 /** Return the highest accepted ready version for each logical Plan. */
 export function currentReadyVersions(db: JazzDb, tables: CatalogTables) {
-  return catalogTransaction(db, (tx) => tx.all(tables.synza_products)).pipe(
-    Effect.map((rows) => [
-      ...highestVersionByPlan(rows.filter((row) => row.publishedAt !== null)).values(),
-    ]),
+  return billingTransaction(db, (tx) => tx.all(tables.synza_products)).pipe(
+    Effect.map(selectReadyVersions),
   );
+}
+
+export function selectReadyVersions<A extends RetainedPlanVersion & { publishedAt: Date | null }>(
+  rows: readonly A[],
+) {
+  return [...highestVersionByPlan(rows.filter((row) => row.publishedAt !== null)).values()];
 }
 
 // @lat: [[catalog#Purchase version selection]]
@@ -44,7 +48,7 @@ export function acceptReadyVersions<E>(
     version: PlanFields & { id: string },
   ) => Effect.Effect<void, E>,
 ) {
-  return catalogTransaction(db, (tx) =>
+  return billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const rows = yield* tx.all(tables.synza_products);
       const byId = new Map(rows.map((row) => [row.id, row]));

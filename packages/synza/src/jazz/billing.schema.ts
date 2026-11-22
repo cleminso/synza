@@ -28,6 +28,8 @@ export const billingTables = {
           .optional(),
         /** Customer business order; unchanged on replay. */
         billingSequence: s.bigint().default(0n),
+        /** Pending removal identity; kept until owned records are deleted. */
+        removalId: s.uuid().optional(),
         /** First accepted local creation. */
         recordedAt: s.timestamp(),
         /** Most recent accepted local write. */
@@ -212,7 +214,7 @@ export const billingTables = {
         predecessorEntitlement: s.rel("synza_entitlements", "predecessorEntitlementId"),
       },
     )
-    .indexOnly(["subscriptionId"])
+    .indexOnly(["subscriptionId", "customerId"])
     .compositeIndex(["customerId", "featureId"])
     .compositeIndex(["subscriptionId", "featureId"]),
 

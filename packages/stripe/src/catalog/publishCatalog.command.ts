@@ -5,7 +5,7 @@ import type { JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
 import type { PlanDeclaration } from "synza";
 import {
-  catalogTransaction,
+  billingTransaction,
   retainCatalogVersions,
   validateCatalog,
   validateRetainedFeatures,
@@ -19,7 +19,7 @@ import {
   claimPublication,
   ownedMapping,
   publicationDatabase,
-  stripeDestination,
+  catalogDestination,
   stripeRead,
   type Destination,
   type MappingInsert,
@@ -61,7 +61,7 @@ export const publishCatalog = Effect.fnUntraced(function* (options: Inputs) {
   // @lat: [[catalog#Catalog validation]]
   // Reject existing conflicts before Stripe reads. Retention rechecks under its own transaction.
   if (paid) yield* validateRetainedFeatures(db, app, plans);
-  const destination = paid ? yield* stripeDestination(stripe) : undefined;
+  const destination = paid ? yield* catalogDestination(stripe) : undefined;
   const taxTreatment = destination
     ? yield* resolveStripeTaxTreatment(stripe, currency, options.taxTreatment)
     : undefined;
@@ -133,7 +133,7 @@ const publishPaidVersion = Effect.fnUntraced(function* (
 // Keep other unresolved requests; replacing one step must not erase their recovery evidence.
 function checkpoint(publication: Publication, update: MappingUpdate, request?: RequestStep) {
   const { db, app, mappingId, claim } = publication;
-  return catalogTransaction(db, (tx) =>
+  return billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const row = yield* ownedMapping(tx, app, mappingId, claim);
       const retained = request
@@ -205,9 +205,10 @@ const writeStripeCatalog = Effect.fnUntraced(function* <
   // @lat: [[stripeExecution#Completion and recovery#Catalog recovery limits]]
   // Ownership is mandatory; request context capture is best-effort.
   yield* Effect.ignore(checkpoint(publication, {}, step));
-  yield* catalogTransaction(db, (tx) => ownedMapping(tx, app, mappingId, claim));
+  yield* billingTransaction(db, (tx) => ownedMapping(tx, app, mappingId, claim));
   const resource = yield* Effect.tryPromise({
-    try: () => operation.send(requestParameters, { ...catalogRequestOptions, idempotencyKey: requestId }),
+    try: () =>
+      operation.send(requestParameters, { ...catalogRequestOptions, idempotencyKey: requestId }),
     // A final response cannot rule out effects from an earlier SDK attempt.
     catch: (cause) =>
       new CatalogPublicationError({

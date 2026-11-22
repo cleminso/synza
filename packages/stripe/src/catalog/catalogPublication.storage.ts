@@ -6,12 +6,13 @@ import { JazzBackend } from "jazz-tools/effect/backend";
 import type Stripe from "stripe";
 import {
   acceptReadyVersions,
-  catalogTransaction,
+  billingTransaction,
   type CatalogTables,
   type RetainedPlanVersion,
 } from "synza/effect";
 import { RetainedRequestsSchema, type RequestStep } from "../jazz/stripe.payloads.ts";
 import { catalogRequestOptions } from "../internal/stripeRequest.ts";
+import { stripeDestination, type StripeDestination } from "../internal/stripeDestination.ts";
 
 type Mapping = {
   id: string;
@@ -51,12 +52,7 @@ export type PublicationTables = CatalogTables & {
 };
 
 export class CatalogPublicationError extends Data.TaggedError("CatalogPublicationError")<{
-  readonly code:
-    | "BLOCKED"
-    | "CONFLICT"
-    | "STRIPE_READ"
-    | "INVALID_EVIDENCE"
-    | "SETUP";
+  readonly code: "BLOCKED" | "CONFLICT" | "STRIPE_READ" | "INVALID_EVIDENCE" | "SETUP";
   readonly message: string;
   readonly cause?: unknown;
 }> {}
@@ -93,26 +89,19 @@ export const publicationDatabase = Effect.fnUntraced(function* (jazz: Jazz) {
   return yield* JazzBackend.fromJazz(jazz).authority;
 });
 
-export type Destination = { accountId: string; livemode: boolean; scope: string };
+export type Destination = StripeDestination;
 
-export const stripeDestination = Effect.fnUntraced(function* (stripe: Stripe) {
-  const account = yield* stripeRead("Could not establish the Stripe account.", () =>
-    stripe.accounts.retrieve(null, {}, catalogRequestOptions),
+export const catalogDestination = Effect.fnUntraced(function* (stripe: Stripe) {
+  return yield* stripeDestination(stripe, catalogRequestOptions).pipe(
+    Effect.mapError(
+      (error) =>
+        new CatalogPublicationError({
+          code: error.code,
+          message: error.message,
+          ...(error.code === "STRIPE_READ" ? { cause: error.cause } : {}),
+        }),
+    ),
   );
-  const balance = yield* stripeRead("Could not establish the Stripe mode.", () =>
-    stripe.balance.retrieve({}, catalogRequestOptions),
-  );
-  if (!account.id || typeof balance.livemode !== "boolean") {
-    return yield* new CatalogPublicationError({
-      code: "INVALID_EVIDENCE",
-      message: "Stripe destination is unknown.",
-    });
-  }
-  return {
-    accountId: account.id,
-    livemode: balance.livemode,
-    scope: `${account.id}:${balance.livemode}`,
-  };
 });
 
 // @lat: [[stripeExecution#Publication coordination]]
@@ -124,7 +113,7 @@ export function claimPublication(
   scope: string,
   claim: string,
 ) {
-  return catalogTransaction(db, (tx) =>
+  return billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const mappings = tables.synza_stripe_product;
       const rows = yield* tx.all(mappings);

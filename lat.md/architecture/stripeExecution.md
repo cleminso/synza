@@ -87,6 +87,8 @@ Confirm local disablement before provider cleanup. Reject new billing effects wh
 
 Only after verified cleanup can final local removal delete the full Customer billing and replay state, without an application-level removed-ID reservation. [[storage#Customer removal acceptance|Storage]] owns local deletion acceptance and technical storage limits; Jazz soft-deletion history does not reserve that public ID or promise physical erasure.
 
+Do not start cleanup while Customer creation is unknown or the original synchronization sender can still issue requests. An elapsed retry window is not proof that a sender stopped. Keep the Customer disabled if proof is missing.
+
 Customer removal does not delete shared webhook records. Their [[stripeExecution#Processing and recovery decisions|retention contract]] preserves duplicate-processing evidence independently of Customer-owned replay history.
 
 ## Processing and recovery decisions

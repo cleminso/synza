@@ -35,6 +35,10 @@ export const RequestStepSchema = Schema.Struct({
   parameters: Schema.optionalKey(Schema.JsonObject),
   /** Original retry-window origin; restart does not reset it. */
   firstAttemptAt: Schema.optionalKey(requestTimestamp),
+  /** The original synchronization sender returned and cannot issue another SDK attempt. */
+  senderFinishedAt: Schema.optionalKey(requestTimestamp),
+  /** Distinguish owned empty values from removed keys with the same wire value. */
+  ownedEmptyMetadataKeys: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Resource targeted by this request, when applicable. */
   targetResourceId: Schema.optionalKey(Schema.String),
   /** Resource observed even before local mapping acceptance. */
@@ -48,6 +52,16 @@ export const RequestStepSchema = Schema.Struct({
 });
 export type RequestStep = typeof RequestStepSchema.Type;
 export const RetainedRequestsSchema = Schema.Array(RequestStepSchema);
+
+// @lat: [[stripeExecution#Customer removal coordination]]
+// Inventory survives deletion of the remote Customer. Results stay in retainedRequests.
+export const RemovalCleanupSchema = Schema.Struct({
+  discoveryComplete: Schema.Boolean,
+  checkoutSessionIds: Schema.Array(Schema.String),
+  scheduleIds: Schema.Array(Schema.String),
+  subscriptionIds: Schema.Array(Schema.String),
+});
+export type RemovalCleanup = typeof RemovalCleanupSchema.Type;
 
 // @lat: [[billingApi#Purchase request identity and reentry]]
 /** Lasting caller intent, separate from prunable provider request steps. */

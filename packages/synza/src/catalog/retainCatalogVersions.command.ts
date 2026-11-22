@@ -1,7 +1,7 @@
 import { Effect, Option } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
-import { catalogTransaction } from "./catalogTransaction.ts";
+import { billingTransaction } from "../jazz/billingTransaction.ts";
 import {
   CatalogValidationError,
   type BillingInterval,
@@ -81,7 +81,7 @@ export function validateRetainedFeatures(
   tables: Pick<CatalogTables, "synza_features">,
   plans: readonly PlanDeclaration[],
 ) {
-  return catalogTransaction(db, (tx) =>
+  return billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const seen = new Set<string>();
       for (const plan of plans) {
@@ -128,7 +128,7 @@ export const retainCatalogVersions = Effect.fnUntraced(function* (
     },
   });
 
-  return yield* catalogTransaction(db, (tx) =>
+  return yield* billingTransaction(db, (tx) =>
     retainVersions(tx, tables, plans, currency, taxTreatment),
   );
 });

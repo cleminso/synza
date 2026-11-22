@@ -5,6 +5,7 @@ import {
   CardSummarySchema,
   ItemPeriodsSchema,
   PaymentSummariesSchema,
+  RemovalCleanupSchema,
   RetainedRequestsSchema,
 } from "./stripe.payloads.ts";
 
@@ -49,6 +50,8 @@ export const stripeTables = {
         frozenTime: s.timestamp().optional(),
         /** Recovery-needed creation and synchronization requests with frozen parameters. */
         retainedRequests: retainedRequests(),
+        /** Complete inventory must be accepted before remote Customer deletion. */
+        removalCleanup: s.json(Schema.toStandardJSONSchemaV1(RemovalCleanupSchema)).optional(),
         /** First accepted local creation. */
         recordedAt: s.timestamp(),
         /** Most recent accepted local write. */

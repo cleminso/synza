@@ -105,6 +105,7 @@ The declarations select a representation. They do not establish implemented capt
 | `syncedName` | String or null | Synza outbound checkpoint targeting `Customer.name` | Last name value confirmed by successful outbound profile synchronization. |
 | `syncedMetadata` | String map or null | Synza outbound checkpoint targeting `Customer.metadata` | Last owned metadata values confirmed by successful outbound profile synchronization. |
 | `profileSyncedAt` | Timestamp or null | Synza synchronization acceptance | Identify an established outbound profile checkpoint and skip unchanged synchronization work. |
+| `removalCleanup` | JSON or null | Stripe discovery and retained operation links | Store Checkout Session, schedule, and Subscription IDs and whether discovery completed. |
 | `defaultPaymentMethodId` | String or null | `Customer.invoice_settings.default_payment_method` | Inspect the Customer-level invoice default. |
 | `testClockId` | String or null | `Customer.test_clock` | Associated Stripe TestClock ID when testing uses a clock. |
 | `frozenTime` | Timestamp or null | `TestClock.frozen_time` | Inspect the last observed simulated provider time. |
@@ -114,6 +115,10 @@ Optional provider synchronization sends accepted core profile values to Stripe. 
 `syncedEmail`, `syncedName`, and `syncedMetadata` are outbound checkpoints, not current Stripe observations. A null `profileSyncedAt` means no confirmed checkpoint; confirmed values may include cleared fields.
 
 Advance checkpoints only after confirmed provider success. For uncertain requests, preserve the previous checkpoint, original request identity, and frozen parameters until reconciliation.
+
+Keep confirmed cleanup results in `retainedRequests`, not `removalCleanup`. Accept newly discovered Subscription IDs with the evidence that found them. Retain this inventory through remote Customer deletion so recovery need not rediscover deleted resources.
+
+Discovery excludes unrelated expired Checkout Sessions, terminal schedules, and terminal Subscriptions from new cleanup work. Keep completed Checkout Sessions for purchase reconciliation. Preserve all operation-linked and previously retained IDs, including terminal resources.
 
 [[stripe#Customer lifecycle|Customer synchronization]] defines owned metadata updates and clearing. Checkpoints do not detect later provider-side edits. TestClock fields apply only to testing.
 

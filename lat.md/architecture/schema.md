@@ -92,7 +92,7 @@ The row UUID supports internal billing relationships. It is not the Caller's Jaz
 
 [[storage#Customer identifiers|Storage]] owns uniqueness acceptance. Identifiers are not credentials.
 
-Represent pending removal durably so admission and recovery can resolve it. Exact fields and cleanup checkpoints remain representation work. Final [[customers#Removal|Customer removal]] logically deletes its owned billing records and leaves no public-ID reservation; it does not delete shared catalog data.
+The Customer row stores `removalId` while removal is pending. Final [[customers#Removal|Customer removal]] logically deletes its owned billing records and leaves no public-ID reservation; it does not delete shared catalog data.
 
 Customer-owned provider associations, operations, invoice projections, and payment-method projections follow that deletion scope. Shared webhook records follow [[stripeExecution#Processing and recovery decisions|their separate retention contract]]. Logical deletion does not promise physical erasure of Jazz history.
 

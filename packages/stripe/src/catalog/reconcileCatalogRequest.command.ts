@@ -1,7 +1,7 @@
 import { Effect, Equal } from "effect";
 import type { Jazz } from "jazz-tools/backend";
 import type Stripe from "stripe";
-import { catalogTransaction } from "synza/effect";
+import { billingTransaction } from "synza/effect";
 import type { RequestStep } from "../jazz/stripe.payloads.ts";
 import { catalogRequestOptions, stripeApiVersion } from "../internal/stripeRequest.ts";
 import { matchesStripePrice, type PriceTerms } from "./stripePriceTerms.ts";
@@ -10,7 +10,7 @@ import {
   decodeRetainedRequests,
   ownedMapping,
   publicationDatabase,
-  stripeDestination,
+  catalogDestination,
   stripeRead,
   type PublicationTables,
   type MappingInsert,
@@ -28,7 +28,7 @@ export const reconcileCatalogRequest = Effect.fnUntraced(function* (options: {
 }) {
   const { app, jazz, stripe, planVersionId, requestId, resourceId } = options;
   const db = yield* publicationDatabase(jazz);
-  const destination = yield* stripeDestination(stripe);
+  const destination = yield* catalogDestination(stripe);
   const mappings = app.synza_stripe_product;
   const [mapping] = yield* db.all(mappings.where({ planVersionId }));
   const requests = yield* decodeRetainedRequests(mapping?.retainedRequests ?? null);
@@ -60,7 +60,7 @@ export const reconcileCatalogRequest = Effect.fnUntraced(function* (options: {
     livemode: destination.livemode,
   });
   const claim = mapping.publicationClaim;
-  yield* catalogTransaction(db, (tx) =>
+  yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const row = yield* ownedMapping(tx, app, mapping.id, claim);
       const retained = row.retainedRequests ?? [];

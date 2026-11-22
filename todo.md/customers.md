@@ -3,12 +3,13 @@
 Complete Customer identity, setup, provider synchronization, and removal. The host owns identity mapping and action authorization.
 
 - [ ] [ready] Implement the agreed Customer lifecycle.
-  - Next action: implement public-ID and profile validation, then accepted identity uniqueness.
+  - Next action: verify the Customer adapter in an approved Stripe sandbox and verify overlapping clients against a shared authority.
   - Steps:
-    - [ ] Implement exact public-ID validation, profile replacement/clearing rules, and concurrent identity acceptance.
-    - [ ] Accept Customer, profile, and eligible Free defaults atomically; preserve existing billing work, reject setup during removal, and reconcile uncertain acceptance.
-    - [ ] Implement provider association reuse and requested synchronization after local acceptance. Reconcile unknown creation, preserve unrelated provider metadata, and advance checkpoints only after confirmed success.
-    - [ ] Implement durable removal intent, verified provider cleanup, and atomic final deletion of owned records. Preserve original-operation evidence through failures and late completions.
+    - [x] [done] Implement exact public-ID validation, profile replacement and clearing, and serializable identity acceptance.
+    - [x] [done] Accept Customer, profile, and eligible Free defaults atomically. Preserve existing billing work, reject setup during removal, and reconcile uncertain local acceptance.
+    - [x] [done] Synchronize after local acceptance. Reuse associations, retain unknown creation evidence, preserve unrelated Stripe metadata, and checkpoint only confirmed results.
+    - [x] [done] Accept durable removal intent, retain the Stripe cleanup inventory and step evidence, and require verified cleanup before atomic local deletion.
+    - [ ] Connect late purchase and notification recovery through [Stripe execution](stripeExecution.md) and [Subscriptions](subscriptions.md). Unresolved work blocks removal until it can be reconciled.
     - [ ] Connect upsert/removal and authorized automatic HTTP setup through [Billing API](billingApi.md); use its get/list summaries without duplicating read policy.
     - [ ] Verify concurrent setup/defaults, profile clearing, metadata ownership, lost responses, removal races, partial cleanup, uncertain final deletion, and fresh ID reuse after completion.
   - Complete when: hosts can set up and remove Customers through the public surfaces, with correct Free defaults and provider coordination, without duplicate identities or premature deletion.
@@ -19,4 +20,10 @@ Dependencies: [Catalog](catalog.md) terms, [Subscriptions](subscriptions.md) ass
 
 Limits: no permanent ID reservation, automatic refunds, physical-erasure guarantee, or public removal-recovery method.
 
-Evidence: [Customer schema](../packages/synza/src/jazz/billing.schema.ts) and [provider association schema](../packages/stripe/src/jazz/stripe.schema.ts) exist; Customer lifecycle execution is absent. Runtime and provider verification have not run.
+Evidence: [Synza Customer upsert](../packages/synza/src/customers/upsertCustomer.command.ts), [Synza Customer removal](../packages/synza/src/customers/deleteCustomer.command.ts), and the [Stripe adapter](../packages/stripe/src/customers/customerProvider.ts) run over a supplied Jazz authority. They are not wired to `createSynza`.
+
+- Compiler: `pnpm check`. Disposable type probes accept native Jazz-generated handles and reject invalid command payloads and missing Customer adapters.
+- Local runtime: disposable Jazz memory probes covered concurrent setup, Free defaults, allocation preservation, profile clearing, uncertain authority verdicts, and ID reuse.
+- Provider double: the installed Stripe SDK against local HTTP covered metadata ownership, lost creation and deletion responses, failed checkpoint persistence, removal during synchronization, incomplete discovery, late Checkout completion, and the exact retry cutoff. A SQLite reopen preserved cleanup evidence.
+- Correction probes: the installed Effect runtime and Stripe SDK with stateful Jazz and transport doubles verify zero-write rejection without Customer adapters, provider occupancy without profile synchronization, retained verified synchronization results, frozen-profile recovery, cooperative interruption, failed evidence persistence, and default allocation preservation. These probes do not establish Jazz durability.
+- Unverified: real Stripe behavior, separate-process acceptance, and recovery of an unfinished sender after a crash. Missing evidence blocks deletion; it does not prove noncreation.
