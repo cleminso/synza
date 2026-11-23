@@ -180,11 +180,11 @@ catalogs:
       specifier: ^26.6.6
       version: 26.6.6
     effect:
-      specifier: ^4.1.4
-      version: 4.1.4
+      specifier: ^4.1.5
+      version: 4.1.5
     jazz-tools:
-      specifier: 2.0.0-alpha.70
-      version: 2.0.0-alpha.70
+      specifier: 2.0.0-beta.1
+      version: 2.0.0-beta.1
     lat.md:
       specifier: 0.13.3
       version: 0.13.3
@@ -213,7 +213,7 @@ importers:
         version: 26.6.6
       effect:
         specifier: 'catalog:'
-        version: 4.1.4
+        version: 4.1.5
       lat.md:
         specifier: 'catalog:'
         version: 0.13.3
@@ -235,10 +235,10 @@ importers:
     devDependencies:
       effect:
         specifier: 'catalog:'
-        version: 4.1.4
+        version: 4.1.5
       jazz-tools:
         specifier: 'catalog:'
-        version: 2.0.0-alpha.70(effect@4.1.4)(ws@8.23.0)
+        version: 2.0.0-beta.1(effect@4.1.5)(ws@8.23.0)
       stripe:
         specifier: 'catalog:'
         version: 23.2.0(@types/node@26.6.6)
@@ -247,10 +247,10 @@ importers:
     devDependencies:
       effect:
         specifier: 'catalog:'
-        version: 4.1.4
+        version: 4.1.5
       jazz-tools:
         specifier: 'catalog:'
-        version: 2.0.0-alpha.70(effect@4.1.4)(ws@8.23.0)
+        version: 2.0.0-beta.1(effect@4.1.5)(ws@8.23.0)
 
 packages:
 
@@ -471,30 +471,30 @@ packages:
   '@folder/xdg@4.0.1':
     resolution: {integrity: sha512-mIBEyXvNK6sX341FOR6ZyGBmq84sSSkG2ocwTDmi4kJfAF6z8W//6aeMAi6vD/FuTcd4q0Px0HMVyP3ggOT/bg==}
 
-  '@garden-co/jazz-napi-darwin-arm64@2.0.0-alpha.70':
-    resolution: {integrity: sha512-cRkKoeH1OXdskw+K8KFRdd44ZOGeY+uvNCZWmUv+t/5+Ze+djR3NqyEIVMd6OK2vmbEZ+uCN5O0Al1RELkUd7A==}
+  '@garden-co/jazz-napi-darwin-arm64@2.0.0-beta.1':
+    resolution: {integrity: sha512-gJIDVM88u2GUyTHjH8x6QbSDe0UfD2FjiSz+57ETZxazohxJBl3NIZiLASDpy3rWPVZBeVlKI9npCsRBirrZYQ==}
     cpu: [arm64]
     os: [darwin]
 
-  '@garden-co/jazz-napi-darwin-x64@2.0.0-alpha.70':
-    resolution: {integrity: sha512-/FqgGwZ4/BBYgc7CS2R/hk5SsFqmI16gAPJTGFHKLjcnqQqgCcJaPBzPtx6JsJJjCYIhpLgA3BYp8fLWrGSYjA==}
+  '@garden-co/jazz-napi-darwin-x64@2.0.0-beta.1':
+    resolution: {integrity: sha512-mvQkcANX23i6S1ynEATveNMfI/cm5+b5GYRBGNNMgPn7SRy/uqHSo5Dwtc71Z33/1c8T4rMqjYYjZFAxsHFRKg==}
     cpu: [x64]
     os: [darwin]
 
-  '@garden-co/jazz-napi-linux-arm64-gnu@2.0.0-alpha.70':
-    resolution: {integrity: sha512-K5dgeLhQK294Kgz3iFjCAGHMLXCBuIrauSNLEmsFpqDyflD3Y5LkNTZZoA5ncamG0wbpCe/O+vge8saubnvSrA==}
+  '@garden-co/jazz-napi-linux-arm64-gnu@2.0.0-beta.1':
+    resolution: {integrity: sha512-8YHqw2eMQSEE2whnQoLWxbGtFr7PkuJ4c+AXuUCsRbHGk7hD2JaqNwqpP1B1eZc77HUSwMjFM/FsFCrKL4kpSQ==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@garden-co/jazz-napi-linux-x64-gnu@2.0.0-alpha.70':
-    resolution: {integrity: sha512-XseUOg1pDJ1hxzn5lrD0MYNljKDowh+KO1IKBc9DZgPtUW8TLuCzHhXqGyc+GJq199ToCtSvOANTf6cVO/hONQ==}
+  '@garden-co/jazz-napi-linux-x64-gnu@2.0.0-beta.1':
+    resolution: {integrity: sha512-GMxKLKRxGOHWmrs2zZ0dcKcNsm8oAZrVtoHRi8lxvlZ6s3AotZ77Z6vw2MMXHUXu0Wu5QRY/eadJRhYykF2uUA==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@garden-co/jazz-napi-win32-x64-msvc@2.0.0-alpha.70':
-    resolution: {integrity: sha512-KiMQrNDs5XfcdvilMfdSyLY3/YU5dlIagNN76Y7Igwt1yuVDmDQT4Kora7WUyuGkUxf73uZLJpHe7HGlu2Arzg==}
+  '@garden-co/jazz-napi-win32-x64-msvc@2.0.0-beta.1':
+    resolution: {integrity: sha512-4gyeZiQ+L4FdPl/E9/61QNGrncEcvAfuINpCIfER/hUqA0NnzCp/UN0+d1TRvnbwTThNerbkR2ZulVaHPNQz7g==}
     cpu: [x64]
     os: [win32]
 
@@ -1712,8 +1712,8 @@ packages:
   ee-first@1.1.1:
     resolution: {integrity: sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow==}
 
-  effect@4.1.4:
-    resolution: {integrity: sha512-Tgrv/9FN+TZYyOn8XSli+fVqAfwDrDAkiX5Uu9vztINb675VTQdhD0gWI5Kzvhlh9QqzjZvw72iugqw5pwoghQ==}
+  effect@4.1.5:
+    resolution: {integrity: sha512-xyR20KhQI0vg2gD8ILUSQRTTESEYJ0JKdP+QD8J37xbwPTqXRxFM/l0+vUVD9fuSvoYruoTqyt33C4FZv1s4TQ==}
 
   emojilib@2.4.0:
     resolution: {integrity: sha512-5U0rVMU5Y2n2+ykNLQqMoqklN9ICBT/KsvC1Gz6vqHbz2AXXGkG+Pm5rMWk/8Vjrr/mY9985Hi8DYzn1F09Nyw==}
@@ -1971,11 +1971,11 @@ packages:
   isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
 
-  jazz-napi@2.0.0-alpha.70:
-    resolution: {integrity: sha512-temGyG39RdmykJZKVB+ejKPKsv/qoqBR/b/1XcAvcp7XsR7owI1WZn1N3h8VNPwiYAs7CmUHRl5c6gOFED1wnw==}
+  jazz-napi@2.0.0-beta.1:
+    resolution: {integrity: sha512-i5SoEF5Wnkhw3ILl5TFfqks4vKa0avp0zppEtfnvkvGXFksn8jzjdlDtgiQdu5jaXZKRshdwwyFWSW30QZQA6A==}
 
-  jazz-tools@2.0.0-alpha.70:
-    resolution: {integrity: sha512-PKRmZe8J/arjY5iTALNPbrCtvULJvoa10lOFyuPan4s56mDPuUVPuqPxtkgu0iaNdhUTP3ed8n3twW1vDYZOBQ==}
+  jazz-tools@2.0.0-beta.1:
+    resolution: {integrity: sha512-1bMX10i3XyeaUobVg5vBG19NLV3vcVd9iIaWE5TQitCj2MbeT26gwL7QVDYrfu8aGO8e3kpDrFwfpm8eOnMLwQ==}
     engines: {node: '>=22.18'}
     hasBin: true
     peerDependencies:
@@ -1986,7 +1986,7 @@ packages:
       expo: '>=54'
       expo-crypto: '>=14.0.0'
       expo-secure-store: '>=14.0.0'
-      jazz-rn: 2.0.0-alpha.70
+      jazz-rn: 2.0.0-beta.1
       prosemirror-model: ^1.22.0
       prosemirror-state: ^1.4.0
       prosemirror-view: ^1.33.0
@@ -2032,8 +2032,8 @@ packages:
       ws:
         optional: true
 
-  jazz-wasm@2.0.0-alpha.70:
-    resolution: {integrity: sha512-f5w2ZXPhxMeny+TnY6O6vE4FTzRfbSMom+WVlGFgt9pWpHus+8SDsGuwYQ1on7ZNZ/XPNBuirLnEE06vNcORYw==}
+  jazz-wasm@2.0.0-beta.1:
+    resolution: {integrity: sha512-oZV9bjARGUwsPt1jiPFxGjSf4RjTIUWrqtoijl/AAkWWzEAVxRfHwxX1d5en1IvhAXX6VfPoPJHA6n/iGXuFHg==}
 
   jose@6.2.18:
     resolution: {integrity: sha512-doV4thUwgkrycJH4yLeqwTGIIZphHl+pk7CPReuMIhYhncmgzdko85MaCG4YQFTxqMFr1/oEH32tZuKKovcDEg==}
@@ -2861,10 +2861,12 @@ packages:
   yuku-core@0.19.0:
     resolution: {integrity: sha512-kYK9e1XdfirNhkipzW0wmMcSWcVF/CWnuugodfVYRCUwvoBefweL9HzB96OiKEhsx78V5WbUxbJqlizMX869Qg==}
     engines: {node: '>=14.18.0'}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   yuku-parser@0.19.0:
     resolution: {integrity: sha512-XrBh9ZiQK5mJVRxZBAvD6LwRyAYrK3MFtH3+onyuxFL5hFD44EC3QOmIC1FjTj6H2MMwq46/NAI+NZxLZPZgxg==}
     engines: {node: '>=14.18.0'}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   zod-to-json-schema@3.25.2:
     resolution: {integrity: sha512-O/PgfnpT1xKSDeQYSCfRI5Gy3hPf91mKVDuYLUHZJMiDFptvP41MSnWofm8dnCm0256ZNfZIM7DSzuSMAFnjHA==}
@@ -3010,19 +3012,19 @@ snapshots:
       write: 2.0.0
       yaml: 2.9.1
 
-  '@garden-co/jazz-napi-darwin-arm64@2.0.0-alpha.70':
+  '@garden-co/jazz-napi-darwin-arm64@2.0.0-beta.1':
     optional: true
 
-  '@garden-co/jazz-napi-darwin-x64@2.0.0-alpha.70':
+  '@garden-co/jazz-napi-darwin-x64@2.0.0-beta.1':
     optional: true
 
-  '@garden-co/jazz-napi-linux-arm64-gnu@2.0.0-alpha.70':
+  '@garden-co/jazz-napi-linux-arm64-gnu@2.0.0-beta.1':
     optional: true
 
-  '@garden-co/jazz-napi-linux-x64-gnu@2.0.0-alpha.70':
+  '@garden-co/jazz-napi-linux-x64-gnu@2.0.0-beta.1':
     optional: true
 
-  '@garden-co/jazz-napi-win32-x64-msvc@2.0.0-alpha.70':
+  '@garden-co/jazz-napi-win32-x64-msvc@2.0.0-beta.1':
     optional: true
 
   '@hono/node-server@2.1.9(hono@4.13.19)':
@@ -3946,7 +3948,7 @@ snapshots:
 
   ee-first@1.1.1: {}
 
-  effect@4.1.4: {}
+  effect@4.1.5: {}
 
   emojilib@2.4.0: {}
 
@@ -4298,16 +4300,16 @@ snapshots:
 
   isexe@2.0.0: {}
 
-  jazz-napi@2.0.0-alpha.70:
+  jazz-napi@2.0.0-beta.1:
     optionalDependencies:
-      '@garden-co/jazz-napi-darwin-arm64': 2.0.0-alpha.70
-      '@garden-co/jazz-napi-darwin-x64': 2.0.0-alpha.70
-      '@garden-co/jazz-napi-linux-arm64-gnu': 2.0.0-alpha.70
-      '@garden-co/jazz-napi-linux-x64-gnu': 2.0.0-alpha.70
-      '@garden-co/jazz-napi-win32-x64-msvc': 2.0.0-alpha.70
+      '@garden-co/jazz-napi-darwin-arm64': 2.0.0-beta.1
+      '@garden-co/jazz-napi-darwin-x64': 2.0.0-beta.1
+      '@garden-co/jazz-napi-linux-arm64-gnu': 2.0.0-beta.1
+      '@garden-co/jazz-napi-linux-x64-gnu': 2.0.0-beta.1
+      '@garden-co/jazz-napi-win32-x64-msvc': 2.0.0-beta.1
     optional: true
 
-  jazz-tools@2.0.0-alpha.70(effect@4.1.4)(ws@8.23.0):
+  jazz-tools@2.0.0-beta.1(effect@4.1.5)(ws@8.23.0):
     dependencies:
       '@noble/curves': 2.0.1
       '@noble/hashes': 2.0.1
@@ -4321,19 +4323,19 @@ snapshots:
       '@standard-schema/spec': 1.1.0
       esbuild: 0.27.7
       fs-native-extensions: 1.5.0
-      jazz-wasm: 2.0.0-alpha.70
+      jazz-wasm: 2.0.0-beta.1
       jose: 6.2.18
       tr46: 5.1.1
       web-streams-polyfill: 4.5.1
       whatwg-url-without-unicode: 8.0.0-3
     optionalDependencies:
-      effect: 4.1.4
-      jazz-napi: 2.0.0-alpha.70
+      effect: 4.1.5
+      jazz-napi: 2.0.0-beta.1
       ws: 8.23.0
     transitivePeerDependencies:
       - bare-url
 
-  jazz-wasm@2.0.0-alpha.70: {}
+  jazz-wasm@2.0.0-beta.1: {}
 
   jose@6.2.18: {}
 
