@@ -1,8 +1,9 @@
-import { Data, Effect, Predicate } from "effect";
+import { Data, Effect, Predicate, Schema } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import type { CatalogTables } from "../catalog/retainCatalogVersions.command.ts";
 import type { CoverageInterval } from "../jazz/billing.payloads.ts";
+import { billingStorageErrorCode } from "../error/billingError.ts";
 
 export class CustomerError extends Data.TaggedError("CustomerError")<{
   readonly code:
@@ -115,31 +116,30 @@ export function customerStorageError(error: {
   readonly operation?: string;
   readonly code?: string;
 }) {
-  if (error._tag === "JazzWriteRejected") {
-    const conflict =
-      error.code === "serialization_conflict" || error.code === "transaction_conflict";
-    return new CustomerError({
-      code: conflict ? "CONFLICT" : "INTERNAL_ERROR",
-      message: conflict
+  const code = billingStorageErrorCode(error);
+  return new CustomerError({
+    code,
+    message:
+      code === "CONFLICT"
         ? "Customer state changed concurrently."
-        : "The billing store rejected the write.",
-    });
-  }
-  return error.operation === "serializableTransaction"
-    ? new CustomerError({
-        code: "OUTCOME_UNKNOWN",
-        message: "The billing store did not confirm the outcome.",
-      })
-    : new CustomerError({
-        code: "SERVICE_UNAVAILABLE",
-        message: "The billing store could not complete the operation.",
-      });
+        : code === "INTERNAL_ERROR"
+          ? "The billing store rejected the write."
+          : code === "OUTCOME_UNKNOWN"
+            ? "The billing store did not confirm the outcome."
+            : "The billing store could not complete the operation.",
+  });
 }
 
+// @lat: [[customers#Public Customer ID]]
+// Unicode scalar values compare exactly; only controls and unpaired surrogates are excluded.
+export const CustomerIdSchema = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isPattern(/^(?!.*[\p{Cc}\p{Cs}])/su),
+);
+const isCustomerId = Schema.is(CustomerIdSchema);
+
 export function validateCustomerId(id: string) {
-  // @lat: [[customers#Public Customer ID]]
-  // Unicode scalar values compare exactly; only controls and unpaired surrogates are excluded.
-  if (typeof id !== "string" || id.length === 0 || /[\p{Cc}\p{Cs}]/u.test(id)) {
+  if (!isCustomerId(id)) {
     throw new CustomerError({ code: "INVALID_INPUT", message: "Invalid Customer ID." });
   }
   return id;

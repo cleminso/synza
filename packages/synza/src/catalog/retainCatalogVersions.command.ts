@@ -1,4 +1,4 @@
-import { Effect, Option } from "effect";
+import { DateTime, Effect, Option } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import { billingTransaction } from "../jazz/billingTransaction.ts";
@@ -145,7 +145,7 @@ const retainVersions = Effect.fnUntraced(function* (
     synza_products: products,
     synza_product_features: inclusions,
   } = tables;
-  const now = new Date();
+  const now = yield* DateTime.nowAsDate;
   const timestamps = { recordedAt: now, updatedAt: now };
   const featureRowIds = new Map<string, string>();
   const versions: RetainedPlanVersion[] = [];

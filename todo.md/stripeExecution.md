@@ -19,4 +19,10 @@ Dependencies: [Setup](setup.md) owns lifecycle admission; [Subscriptions](subscr
 
 Exclusions: [Catalog](catalog.md) owns publication, Product coordination, and Catalog recovery. Reuse common request machinery without duplicating those tasks. Host callbacks remain best-effort.
 
-Evidence: [Stripe schema](../packages/stripe/src/jazz/stripe.schema.ts) declares discovery indexes; ingress and processor execution are absent. Runtime and provider verification have not run.
+Evidence: [Stripe schema](../packages/stripe/src/jazz/stripe.schema.ts) declares discovery indexes; ingress and processor execution are absent and unverified.
+
+- [x] [done] Reject invalid calendar instants in retained request evidence before reconciliation accepts another write.
+  - Scope: Customer and Catalog read boundaries; preserve optional fields, existing failure codes, and generated storage definitions.
+  - Evidence: disposable probes cover both read boundaries and transactional revalidation. Malformed evidence retains the claim with zero checkpoint writes. Optional fields and storage schemas remain unchanged; discovery still precedes initial decoding.
+  - Limits: no live Stripe or persistent Jazz recovery verification. Existing malformed records are rejected, not repaired automatically.
+  - Owner: [retained request context](../lat.md/architecture/stripeSchema.md#retained-request-context).

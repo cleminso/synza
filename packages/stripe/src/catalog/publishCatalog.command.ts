@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Effect } from "effect";
+import { Clock, DateTime, Effect } from "effect";
 import type { Jazz } from "jazz-tools/backend";
 import type { JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
@@ -12,7 +12,11 @@ import {
   type RetainedPlanVersion,
 } from "synza/effect";
 import type { RequestStep } from "../jazz/stripe.payloads.ts";
-import { catalogRequestOptions, stripeApiVersion } from "../internal/stripeRequest.ts";
+import {
+  catalogRequestOptions,
+  isWithinStripeRetryWindow,
+  stripeApiVersion,
+} from "../internal/stripeRequest.ts";
 import {
   acceptStripeReadyVersions,
   CatalogPublicationError,
@@ -147,7 +151,7 @@ function checkpoint(publication: Publication, update: MappingUpdate, request?: R
       yield* tx.update(app.synza_stripe_product, mappingId, {
         ...update,
         retainedRequests: retained,
-        updatedAt: new Date(),
+        updatedAt: yield* DateTime.nowAsDate,
       } satisfies Partial<MappingInsert>);
     }),
   );
@@ -157,14 +161,17 @@ function releaseClaim(publication: Publication) {
   return checkpoint(publication, { publicationClaim: null });
 }
 
-function acceptVerifiedMapping(publication: Publication, priceId: string) {
-  return checkpoint(publication, {
+const acceptVerifiedMapping = Effect.fnUntraced(function* (
+  publication: Publication,
+  priceId: string,
+) {
+  return yield* checkpoint(publication, {
     stripePriceId: priceId,
-    mappingVerifiedAt: new Date(),
-    syncedAt: new Date(),
+    mappingVerifiedAt: yield* DateTime.nowAsDate,
+    syncedAt: yield* DateTime.nowAsDate,
     publicationClaim: null,
   });
-}
+});
 
 const writeStripeCatalog = Effect.fnUntraced(function* <
   Resource extends { id: string; livemode: boolean },
@@ -197,7 +204,7 @@ const writeStripeCatalog = Effect.fnUntraced(function* <
     apiVersion: stripeApiVersion,
     idempotencyKey: requestId,
     parameters: requestParameters,
-    firstAttemptAt: new Date().toISOString(),
+    firstAttemptAt: (yield* DateTime.nowAsDate).toISOString(),
     ...(operation.targetResourceId === undefined
       ? {}
       : { targetResourceId: operation.targetResourceId }),
@@ -206,6 +213,14 @@ const writeStripeCatalog = Effect.fnUntraced(function* <
   // Ownership is mandatory; request context capture is best-effort.
   yield* Effect.ignore(checkpoint(publication, {}, step));
   yield* billingTransaction(db, (tx) => ownedMapping(tx, app, mappingId, claim));
+  // Jazz waits can exhaust the window. The supplied client's internal attempts
+  // still need a transport guard; this check cannot constrain its SDK retries.
+  if (!isWithinStripeRetryWindow(step.firstAttemptAt, yield* Clock.currentTimeMillis)) {
+    return yield* new CatalogPublicationError({
+      code: "BLOCKED",
+      message: "Stripe request is outside its original retry window. Reconcile before publishing again.",
+    });
+  }
   const resource = yield* Effect.tryPromise({
     try: () =>
       operation.send(requestParameters, { ...catalogRequestOptions, idempotencyKey: requestId }),
@@ -231,12 +246,12 @@ const writeStripeCatalog = Effect.fnUntraced(function* <
   }
   yield* checkpoint(
     publication,
-    { ...operation.record(resource), syncedAt: new Date() },
+    { ...operation.record(resource), syncedAt: yield* DateTime.nowAsDate },
     {
       ...step,
       outcome: "verifiedResult",
       observedResourceId: resource.id,
-      outcomeObservedAt: new Date().toISOString(),
+      outcomeObservedAt: (yield* DateTime.nowAsDate).toISOString(),
     },
   );
   return resource;
@@ -282,7 +297,10 @@ const ensureProduct = Effect.fnUntraced(function* (publication: Publication, nam
           record: (value) => ({ stripeProductId: value.id }),
           targetResourceId: productId,
         });
-  yield* checkpoint(publication, { stripeProductId: product.id, syncedAt: new Date() });
+  yield* checkpoint(publication, {
+    stripeProductId: product.id,
+    syncedAt: yield* DateTime.nowAsDate,
+  });
   return product;
 });
 

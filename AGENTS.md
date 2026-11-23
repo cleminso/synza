@@ -8,6 +8,15 @@ Start with [lat.md/lat.md](lat.md/lat.md).
 - [Effect and Jazz](#effect-and-jazz)
 - [Documentation and progress](#documentation-and-progress)
 
+## Design Principles
+
+- **YAGNI**: Don't build it until you need it.
+- **DRY**: Extract patterns after second duplication, not before.
+- **Fail Fast**: Explicit errors beat silent failures.
+- **Simple First**: Write the obvious solution, optimize only if needed.
+- **Delete Aggressively**: Less code = fewer bugs.
+- **Semantic names:** Use descriptive variable, parameter, and API endpoint names. Prefer clarity for human and agents over brevity: `waitUntilObjectIsSaved`, not `wait`.
+
 ## Design and code
 
 - Read the owning contracts before planning changes. Distinguish agreed behavior, proposals, implementation, and verified behavior.

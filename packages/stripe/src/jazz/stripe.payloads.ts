@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 
 /** Stored JSON uses canonical UTC ISO text, not native Date values. */
 const requestTimestampPattern =
@@ -52,6 +52,26 @@ export const RequestStepSchema = Schema.Struct({
 });
 export type RequestStep = typeof RequestStepSchema.Type;
 export const RetainedRequestsSchema = Schema.Array(RequestStepSchema);
+
+const decodeRequestDate = Schema.decodeUnknownOption(Schema.DateFromString);
+const retainedRequestTimestamp = requestTimestamp.check(
+  Schema.makeFilter(
+    (value) =>
+      Option.exists(decodeRequestDate(value), (date) => date.toISOString() === value),
+    { message: "Expected a valid canonical UTC instant" },
+  ),
+);
+
+// @lat: [[stripeSchema#Stripe tables#Retained request context]]
+// Read validation must not change the raw schema used to generate Jazz JSON.
+export const RetainedRequestsReadSchema = Schema.Array(
+  Schema.Struct({
+    ...RequestStepSchema.fields,
+    firstAttemptAt: Schema.optionalKey(retainedRequestTimestamp),
+    senderFinishedAt: Schema.optionalKey(retainedRequestTimestamp),
+    outcomeObservedAt: Schema.optionalKey(retainedRequestTimestamp),
+  }),
+);
 
 // @lat: [[stripeExecution#Customer removal coordination]]
 // Inventory survives deletion of the remote Customer. Results stay in retainedRequests.

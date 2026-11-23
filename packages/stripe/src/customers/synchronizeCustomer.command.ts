@@ -1,4 +1,4 @@
-import { Effect, Equivalence } from "effect";
+import { DateTime, Effect, Equivalence, Predicate } from "effect";
 import type Stripe from "stripe";
 import { CustomerError, isCustomerMetadata } from "synza/effect";
 import type { RequestStep } from "../jazz/stripe.payloads.ts";
@@ -41,7 +41,7 @@ export const synchronizeCustomer = Effect.fnUntraced(function* (
       if (!admission.request) return;
 
       const { request } = admission;
-      const stripe = customerStripeClient(options.apiKey, options.stripeConfig, request);
+      const stripe = yield* customerStripeClient(options.apiKey, options.stripeConfig, request);
       const result = yield* Effect.result(
         Effect.tryPromise({
           try: () => {
@@ -130,7 +130,7 @@ const admitSync = Effect.fnUntraced(function* (
       )
         return {};
 
-      const now = new Date();
+      const now = yield* DateTime.nowAsDate;
       const requestId = crypto.randomUUID();
       const removedKeys = Object.keys(previousMetadata).filter(
         (key) => !Object.hasOwn(metadata, key),
@@ -185,7 +185,7 @@ const recordFinishedSender = Effect.fnUntraced(function* (
       // Do not rewrite an already accepted checkpoint or another request.
       const current = association?.retainedRequests[0];
       if (!association || current?.requestId !== request.requestId) return;
-      const now = new Date();
+      const now = yield* DateTime.nowAsDate;
       yield* tx.update(tables.synza_stripe_customer, association.id, {
         retainedRequests: [
           {
@@ -209,8 +209,7 @@ const recordFinishedSender = Effect.fnUntraced(function* (
 
 function isValidationRejection(cause: unknown) {
   return (
-    typeof cause === "object" &&
-    cause !== null &&
+    Predicate.isObjectOrArray(cause) &&
     "type" in cause &&
     cause.type === "StripeInvalidRequestError" &&
     "statusCode" in cause &&
@@ -282,7 +281,7 @@ const acceptSync = Effect.fnUntraced(function* (
       }
       // Removed keys and empty owned values have the same wire representation. Recover ownership
       // from the frozen host map, not the provider response or the newest accepted local profile.
-      const now = new Date();
+      const now = yield* DateTime.nowAsDate;
       yield* tx.update(tables.synza_stripe_customer, association.id, {
         stripeCustomerId,
         syncedEmail: typeof params.email === "string" && params.email !== "" ? params.email : null,

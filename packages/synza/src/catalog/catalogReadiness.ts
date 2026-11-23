@@ -1,4 +1,4 @@
-import { Data, Effect } from "effect";
+import { Data, DateTime, Effect } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import { billingTransaction } from "../jazz/billingTransaction.ts";
 import type {
@@ -73,7 +73,7 @@ export function acceptReadyVersions<E>(
       }
       const error = validateResultingCurrentVersions(rows, requestedVersionIds);
       if (error) return yield* error;
-      const now = new Date();
+      const now = yield* DateTime.nowAsDate;
       for (const row of selected) {
         if (row.publishedAt === null) {
           yield* tx.update(tables.synza_products, row.id, { publishedAt: now, updatedAt: now });

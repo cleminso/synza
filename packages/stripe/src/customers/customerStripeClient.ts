@@ -1,20 +1,20 @@
 import Stripe from "stripe";
-import { catalogRequestOptions } from "../internal/stripeRequest.ts";
+import { Clock, Effect } from "effect";
+import { catalogRequestOptions, isWithinStripeRetryWindow } from "../internal/stripeRequest.ts";
 import type { RequestStep } from "../jazz/stripe.payloads.ts";
-
-const retryWindowMs = 24 * 60 * 60 * 1000;
 
 export const customerRequestOptions = catalogRequestOptions;
 
 // @lat: [[stripe#Remote execution and local acceptance]]
 // The transport runs before every SDK attempt, including retries after backoff.
 // Each guarded client belongs to one frozen request; no shared deadline state.
-export function customerStripeClient(
+export const customerStripeClient = Effect.fnUntraced(function* (
   key: string,
   config: Stripe.StripeConfig | undefined,
   request?: RequestStep,
 ) {
-  const origin = Date.parse(request?.firstAttemptAt ?? "");
+  const clock = yield* Clock.Clock;
+  const firstAttemptAt = request?.firstAttemptAt;
   const transport = config?.httpClient ?? Stripe.createNodeHttpClient(config?.httpAgent);
   return new Stripe(key, {
     ...config,
@@ -24,12 +24,12 @@ export function customerStripeClient(
         : {
             getClientName: () => transport.getClientName(),
             makeRequest: (...args) => {
-              const now = Date.now();
-              if (!Number.isFinite(origin) || now < origin || now >= origin + retryWindowMs) {
+              const now = clock.currentTimeMillisUnsafe();
+              if (!isWithinStripeRetryWindow(firstAttemptAt, now)) {
                 return Promise.reject(new Error("Stripe request deadline exceeded."));
               }
               return transport.makeRequest(...args);
             },
           },
   });
-}
+});

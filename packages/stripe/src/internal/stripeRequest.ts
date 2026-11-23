@@ -8,3 +8,10 @@ export const catalogRequestOptions = {
   apiVersion: stripeApiVersion,
   maxNetworkRetries: 3,
 } as const;
+
+// @lat: [[stripe#Remote execution and local acceptance]]
+// Keep the original window across retries; an invalid or future origin is not safe to resend.
+export function isWithinStripeRetryWindow(firstAttemptAt: string | undefined, now: number) {
+  const origin = Date.parse(firstAttemptAt ?? "");
+  return Number.isFinite(origin) && now >= origin && now < origin + 24 * 60 * 60 * 1000;
+}

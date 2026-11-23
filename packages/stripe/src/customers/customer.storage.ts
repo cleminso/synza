@@ -9,7 +9,7 @@ import {
   type CustomerTables,
 } from "synza/effect";
 import {
-  RetainedRequestsSchema,
+  RetainedRequestsReadSchema,
   RemovalCleanupSchema,
   type RequestStep,
   type RemovalCleanup,
@@ -119,7 +119,7 @@ export const readAssociation = Effect.fnUntraced(function* (
 export function decodeRequests(value: unknown) {
   return value === null
     ? Effect.succeed([] as readonly RequestStep[])
-    : Schema.decodeUnknownEffect(RetainedRequestsSchema)(value).pipe(
+    : Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(value).pipe(
         Effect.mapError(() => unknownOutcome("Stripe request evidence is invalid.")),
       );
 }
@@ -141,7 +141,7 @@ export const requireCustomer = Effect.fnUntraced(function* (
 });
 
 export const connectStripeCustomer = Effect.fnUntraced(function* (options: StripeCustomerOptions) {
-  const stripe = customerStripeClient(options.apiKey, options.stripeConfig);
+  const stripe = yield* customerStripeClient(options.apiKey, options.stripeConfig);
   const { accountId, livemode } = yield* stripeDestination(stripe, customerRequestOptions).pipe(
     Effect.mapError(loadError),
   );

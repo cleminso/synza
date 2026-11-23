@@ -1,4 +1,4 @@
-import { Effect, Option } from "effect";
+import { DateTime, Effect, Option } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 import { billingTransaction } from "../jazz/billingTransaction.ts";
 import { CustomerError, findCustomer, mapStorageError, validateCustomerId } from "./customer.ts";
@@ -30,7 +30,8 @@ export const deleteCustomer = Effect.fnUntraced(function* (
         return yield* new CustomerError({ code: "NOT_FOUND", message: "Customer not found." });
       const removalId = row.removalId ?? crypto.randomUUID();
       if (row.removalId === null) {
-        yield* tx.update(tables.synza_customers, row.id, { removalId, updatedAt: new Date() });
+        const now = yield* DateTime.nowAsDate;
+        yield* tx.update(tables.synza_customers, row.id, { removalId, updatedAt: now });
       }
       attempted = { rowId: row.id, removalId };
       return attempted;

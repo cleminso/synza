@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { DateTime, Effect, Predicate } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 import type { RemovalCleanup, RequestStep } from "../jazz/stripe.payloads.ts";
@@ -204,7 +204,7 @@ export const removeStripeCustomer = Effect.fnUntraced(function* (
         if (subscriptionIds.length !== inventory.subscriptionIds.length) {
           yield* tx.update(tables.synza_stripe_customer, association.id, {
             removalCleanup: { ...inventory, subscriptionIds },
-            updatedAt: new Date(),
+            updatedAt: yield* DateTime.nowAsDate,
           } satisfies Partial<AssociationInsert>);
         }
       }),
@@ -340,7 +340,7 @@ const discoverCleanupInventory = Effect.fnUntraced(function* (
         removalCleanup: inventory,
         // Only resolved sync failures can remain when cleanup starts.
         retainedRequests: [],
-        updatedAt: new Date(),
+        updatedAt: yield* DateTime.nowAsDate,
       } satisfies Partial<AssociationInsert>);
       return inventory;
     }),
@@ -362,8 +362,7 @@ function owned(
 
 function isMissing(error: unknown) {
   return (
-    typeof error === "object" &&
-    error !== null &&
+    Predicate.isObjectOrArray(error) &&
     "statusCode" in error &&
     error.statusCode === 404 &&
     "code" in error &&
@@ -429,7 +428,7 @@ const cleanupStep = Effect.fnUntraced(function* (
           if (!observed && !step.send) {
             return yield* unknownOutcome("Stripe cleanup could not be confirmed.");
           }
-          const now = new Date();
+          const now = yield* DateTime.nowAsDate;
           const requestId = crypto.randomUUID();
           const request: RequestStep = {
             requestId,
@@ -462,7 +461,7 @@ const cleanupStep = Effect.fnUntraced(function* (
         const send = step.send;
         const client =
           step.method === "POST"
-            ? customerStripeClient(options.apiKey, options.stripeConfig, request)
+            ? yield* customerStripeClient(options.apiKey, options.stripeConfig, request)
             : connection.stripe;
         verified = yield* Effect.tryPromise(() =>
           send(client, { ...settings, idempotencyKey: request.idempotencyKey }),
@@ -479,7 +478,7 @@ const cleanupStep = Effect.fnUntraced(function* (
             return yield* unknownOutcome("The original Stripe cleanup request changed.");
           }
           if (current.request.outcome === "verifiedResult") return;
-          const now = new Date();
+          const now = yield* DateTime.nowAsDate;
           yield* tx.update(tables.synza_stripe_customer, current.association.id, {
             retainedRequests: current.association.retainedRequests.map((entry) =>
               entry.requestId === request.requestId

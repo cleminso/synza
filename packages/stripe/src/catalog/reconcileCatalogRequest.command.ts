@@ -1,4 +1,4 @@
-import { Effect, Equal } from "effect";
+import { DateTime, Effect, Equal } from "effect";
 import type { Jazz } from "jazz-tools/backend";
 import type Stripe from "stripe";
 import { billingTransaction } from "synza/effect";
@@ -71,18 +71,21 @@ export const reconcileCatalogRequest = Effect.fnUntraced(function* (options: {
           message: "The outstanding request changed during reconciliation.",
         });
       }
+      const updatedAt = yield* DateTime.nowAsDate;
+      const syncedAt = yield* DateTime.nowAsDate;
+      const outcomeObservedAt = (yield* DateTime.nowAsDate).toISOString();
       yield* tx.update(mappings, row.id, {
         ...checkpoint,
         publicationClaim: null,
-        updatedAt: new Date(),
-        syncedAt: new Date(),
+        updatedAt,
+        syncedAt,
         retainedRequests: retained.map((candidate) =>
           candidate.requestId === requestId
             ? {
                 ...step,
                 outcome: "verifiedResult",
                 observedResourceId: resourceId,
-                outcomeObservedAt: new Date().toISOString(),
+                outcomeObservedAt,
               }
             : candidate,
         ),

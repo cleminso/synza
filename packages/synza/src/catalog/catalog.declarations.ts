@@ -4,10 +4,32 @@ const inclusionTag = Symbol("Synza Plan inclusion");
 const planTag = Symbol("Synza Plan");
 const declaredInclusions = new WeakSet<FeatureInclusion>();
 const declaredPlans = new WeakSet<PlanDeclaration>();
-const isCatalogId = Schema.is(
-  Schema.String.check(Schema.isPattern(/^[a-z0-9_-]{1,64}$/)),
-);
+const isCatalogId = Schema.is(Schema.String.check(Schema.isPattern(/^[a-z0-9_-]{1,64}$/)));
 const resetIntervals = ["day", "week", "month", "year"] as const;
+const isMeteredUnit = Schema.is(Schema.String.check(Schema.isPattern(/\S/)));
+const isAllowanceTerms = Schema.is(
+  Schema.Struct({
+    limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0)),
+    reset: Schema.Literals(resetIntervals),
+    replacementPolicy: Schema.Literals(["fresh", "continue"]),
+  }),
+);
+const isPlanMetadata = Schema.is(
+  Schema.Struct({
+    name: Schema.UndefinedOr(Schema.String),
+    group: Schema.UndefinedOr(Schema.NonEmptyString),
+    isDefault: Schema.Boolean,
+  }),
+);
+const isPrice = Schema.is(
+  Schema.Struct({
+    amount: Schema.Finite.check(
+      Schema.isGreaterThan(0),
+      Schema.isLessThanOrEqualTo(999_999.99),
+    ),
+    interval: Schema.Literals(["month", "year"]),
+  }),
+);
 
 export type ResetInterval = (typeof resetIntervals)[number];
 export type ReplacementPolicy = "fresh" | "continue";
@@ -93,23 +115,38 @@ export function feature(options: {
     return Object.freeze(Object.assign(include, { id, kind }));
   }
 
-  if (kind !== "metered" || typeof unit !== "string" || unit.trim().length === 0) {
-    throw new CatalogValidationError(`Feature "${id}" must be Boolean or metered with an explicit unit.`);
+  if (kind !== "metered" || !isMeteredUnit(unit)) {
+    throw new CatalogValidationError(
+      `Feature "${id}" must be Boolean or metered with an explicit unit.`,
+    );
   }
 
   // @lat: [[catalog#Plan feature terms]]
   // Resolve Fresh before version comparison.
   const include = (terms: AllowanceTerms) => {
-    if (!terms || typeof terms !== "object" ||
-      Object.keys(terms).some((key) => key !== "limit" && key !== "reset" && key !== "replacementPolicy")) {
+    if (
+      !terms ||
+      typeof terms !== "object" ||
+      Object.keys(terms).some(
+        (key) => key !== "limit" && key !== "reset" && key !== "replacementPolicy",
+      )
+    ) {
       throw new CatalogValidationError(`Invalid allowance terms for Feature "${id}".`);
     }
     const { limit, reset, replacementPolicy = "fresh" } = terms;
-    if (!Number.isSafeInteger(limit) || limit <= 0 || !resetIntervals.includes(reset) ||
-      (replacementPolicy !== "fresh" && replacementPolicy !== "continue")) {
+    // Validate captured fields: the input may be an array or inherit its terms.
+    if (!isAllowanceTerms({ limit, reset, replacementPolicy })) {
       throw new CatalogValidationError(`Invalid allowance terms for Feature "${id}".`);
     }
-    return declareInclusion({ [inclusionTag]: true, id, kind, unit, limit, reset, replacementPolicy } as const);
+    return declareInclusion({
+      [inclusionTag]: true,
+      id,
+      kind,
+      unit,
+      limit,
+      reset,
+      replacementPolicy,
+    } as const);
   };
   return Object.freeze(Object.assign(include, { id, kind, unit }));
 }
@@ -128,7 +165,10 @@ export type PlanDeclaration<
 };
 
 // @lat: [[declarations#Validation]]
-export function plan<const Id extends string, const Includes extends readonly FeatureInclusion[]>(options: {
+export function plan<
+  const Id extends string,
+  const Includes extends readonly FeatureInclusion[],
+>(options: {
   readonly id: Id;
   readonly includes: Includes;
   readonly name?: string | undefined;
@@ -140,9 +180,7 @@ export function plan<const Id extends string, const Includes extends readonly Fe
   if (!isCatalogId(id)) {
     throw new CatalogValidationError("Invalid Plan ID.");
   }
-  if ((name !== undefined && typeof name !== "string") ||
-    (group !== undefined && (typeof group !== "string" || group.length === 0)) ||
-    typeof isDefault !== "boolean" || (isDefault && group === undefined)) {
+  if (!isPlanMetadata({ name, group, isDefault }) || (isDefault && group === undefined)) {
     throw new CatalogValidationError(`Invalid name, Group, or default for Plan "${id}".`);
   }
   if (!Array.isArray(includes)) {
@@ -151,7 +189,9 @@ export function plan<const Id extends string, const Includes extends readonly Fe
   const featureIds = new Set<string>();
   for (const inclusion of includes) {
     if (!declaredInclusions.has(inclusion) || featureIds.has(inclusion.id)) {
-      throw new CatalogValidationError(`Plan "${id}" has an invalid or duplicate Feature inclusion.`);
+      throw new CatalogValidationError(
+        `Plan "${id}" has an invalid or duplicate Feature inclusion.`,
+      );
     }
     featureIds.add(inclusion.id);
   }
@@ -170,17 +210,25 @@ export function plan<const Id extends string, const Includes extends readonly Fe
 
 // @lat: [[catalog#Pricing, currency, and amount units]]
 // Use the same whole-cent amount for version comparison and provider requests.
-function normalizePrice(id: string, price: { readonly amount: number; readonly interval: BillingInterval }) {
-  if (!price || typeof price !== "object" ||
-    Object.keys(price).some((key) => key !== "amount" && key !== "interval")) {
+function normalizePrice(
+  id: string,
+  price: { readonly amount: number; readonly interval: BillingInterval },
+) {
+  if (
+    !price ||
+    typeof price !== "object" ||
+    Object.keys(price).some((key) => key !== "amount" && key !== "interval")
+  ) {
     throw new CatalogValidationError(`Invalid price for Plan "${id}".`);
   }
   const { amount, interval } = price;
-  if (!Number.isFinite(amount) || amount <= 0 || amount > 999_999.99 ||
-    (interval !== "month" && interval !== "year")) {
+  if (!isPrice({ amount, interval })) {
     throw new CatalogValidationError(`Invalid price for Plan "${id}".`);
   }
-  const roundedAmount = BigDecimal.round(BigDecimal.fromNumberUnsafe(amount), { scale: 2, mode: "half-ceil" });
+  const roundedAmount = BigDecimal.round(BigDecimal.fromNumberUnsafe(amount), {
+    scale: 2,
+    mode: "half-ceil",
+  });
   const amountMinor = BigDecimal.scale(roundedAmount, 2).value;
   if (amountMinor === 0n) {
     throw new CatalogValidationError(`Price for Plan "${id}" rounds to zero.`);
@@ -201,14 +249,21 @@ export function validateCatalog(declarations: readonly PlanDeclaration[]): void 
     planIds.add(declaration.id);
     if (declaration.isDefault && declaration.group !== undefined) {
       if (defaultGroups.has(declaration.group)) {
-        throw new CatalogValidationError(`Group "${declaration.group}" has more than one default Plan.`);
+        throw new CatalogValidationError(
+          `Group "${declaration.group}" has more than one default Plan.`,
+        );
       }
       defaultGroups.add(declaration.group);
     }
     for (const inclusion of declaration.includes) {
       const prior = features.get(inclusion.id);
-      if (prior && (prior.kind !== inclusion.kind ||
-        (prior.kind === "metered" && inclusion.kind === "metered" && prior.unit !== inclusion.unit))) {
+      if (
+        prior &&
+        (prior.kind !== inclusion.kind ||
+          (prior.kind === "metered" &&
+            inclusion.kind === "metered" &&
+            prior.unit !== inclusion.unit))
+      ) {
         throw new CatalogValidationError(`Conflicting definition for Feature "${inclusion.id}".`);
       }
       features.set(inclusion.id, inclusion);

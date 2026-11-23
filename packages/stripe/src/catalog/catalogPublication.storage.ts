@@ -1,4 +1,4 @@
-import { Data, Effect, Schema } from "effect";
+import { Data, DateTime, Effect, Schema } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { Jazz } from "jazz-tools/backend";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
@@ -10,7 +10,7 @@ import {
   type CatalogTables,
   type RetainedPlanVersion,
 } from "synza/effect";
-import { RetainedRequestsSchema, type RequestStep } from "../jazz/stripe.payloads.ts";
+import { RetainedRequestsReadSchema, type RequestStep } from "../jazz/stripe.payloads.ts";
 import { catalogRequestOptions } from "../internal/stripeRequest.ts";
 import { stripeDestination, type StripeDestination } from "../internal/stripeDestination.ts";
 
@@ -61,7 +61,7 @@ export function decodeRetainedRequests(
   requests: readonly unknown[] | null,
 ): Effect.Effect<readonly RequestStep[] | null, CatalogPublicationError> {
   if (requests === null) return Effect.succeed(null);
-  return Schema.decodeUnknownEffect(RetainedRequestsSchema)(requests).pipe(
+  return Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(requests).pipe(
     Effect.mapError(
       (cause) =>
         new CatalogPublicationError({
@@ -147,7 +147,7 @@ export function claimPublication(
           message: "The Plan has conflicting Stripe Product mappings.",
         });
       }
-      const now = new Date();
+      const now = yield* DateTime.nowAsDate;
       const fields = {
         publicationClaim: claim,
         publicationScope: scope,
