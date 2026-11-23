@@ -50,7 +50,7 @@ A check evaluates current access and available allowance for an existing Custome
 
 [[billingApi#Allowance checks and reporting|Billing API]] owns the optional positive safe-integer `required` threshold, its default, and input shape. [[billingApi#Allowance results|Result encoding]] distinguishes absent metered balance from exhausted eligible allocations. [[storage#Allowance evaluation|Storage]] owns lazy evaluation.
 
-Unknown-Feature check behavior remains undefined. Do not infer it from report-target validation; settle that policy before implementing this case.
+An unknown Feature is invalid check input. Return `INVALID_INPUT`, not an access denial. A known Feature without an eligible Entitlement remains an ordinary denial.
 
 ## Report eligibility
 
@@ -86,7 +86,7 @@ Use Synza's accepted decision instant for new reports, not request arrival, an e
 
 At each eligible reset, discard unused units and make the assigned Plan version's full allocation available for the new period.
 
-The host configures the limit and reset interval. Renewal has no policy selector. These are agreed contracts, not implemented or verified behavior.
+The host configures the limit and reset interval. Renewal has no policy selector. The [implementation ledger](../../todo.md/allowances.md) records execution and verification limits.
 
 ## Consumption ordering
 
@@ -111,7 +111,7 @@ Each Continue successor inherits the cumulative consumption for the same allowan
 
 Use the activation instant accepted by [[subscriptions#Scheduled activation|Subscriptions]] for a scheduled target. Fresh starts its schedule at that instant. Continue applies the inherited current period; an earlier period start does not grant target access before activation.
 
-The target inclusion owns policy selection under [[catalog#Plan feature terms|Catalog terms]]. Omitted replacement policy means Fresh; Continue is opt-in. [[declarations#Interface completion|Declarations]] completes the policy syntax; these outcomes are not implemented exports.
+The target inclusion owns policy selection under [[catalog#Plan feature terms|Catalog terms]]. Omitted replacement policy means Fresh; Continue is opt-in. Accounting exposes a transaction-composable operation; [[subscriptions|Subscriptions]] still owns accepted transition integration.
 
 ## Renewal boundaries
 

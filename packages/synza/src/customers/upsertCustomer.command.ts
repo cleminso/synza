@@ -1,5 +1,7 @@
-import { Effect, Equivalence } from "effect";
+import { DateTime, Effect, Equivalence, Predicate, Schema } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
+import { initialMeteredAllowance } from "../allowances/allowance.ts";
+import { nextSequence } from "../jazz/quantity.ts";
 import { selectReadyVersions } from "../catalog/catalogReadiness.ts";
 import type { PlanFields } from "../catalog/retainCatalogVersions.command.ts";
 import { billingTransaction } from "../jazz/billingTransaction.ts";
@@ -23,17 +25,24 @@ export type UpsertCustomerInput = CustomerProfile & {
   readonly upsertProviderCustomer?: boolean | undefined;
 };
 
+const isCustomerProfile = Schema.is(
+  Schema.Struct({
+    email: Schema.optional(Schema.String),
+    name: Schema.optional(Schema.String),
+  }),
+);
+const isProviderSyncOption = Schema.is(Schema.optional(Schema.Boolean));
+
 export function validateCustomerInput(input: UpsertCustomerInput): UpsertCustomerInput {
-  if (typeof input !== "object" || input === null) {
+  if (!Predicate.isObjectOrArray(input)) {
     throw new CustomerError({ code: "INVALID_INPUT", message: "Invalid Customer input." });
   }
   const { id, email, name, metadata, upsertProviderCustomer } = input;
   validateCustomerId(id);
   if (
-    (email !== undefined && typeof email !== "string") ||
-    (name !== undefined && typeof name !== "string") ||
+    !isCustomerProfile({ email, name }) ||
     (metadata !== undefined && !isCustomerMetadata(metadata)) ||
-    (upsertProviderCustomer !== undefined && typeof upsertProviderCustomer !== "boolean")
+    !isProviderSyncOption(upsertProviderCustomer)
   ) {
     throw new CustomerError({
       code: "INVALID_INPUT",
@@ -70,7 +79,14 @@ const activateDefaults = Effect.fnUntraced(function* (
   const defaults = selectFreeDefaults(versions, occupied);
   if (defaults instanceof CustomerError) return yield* defaults;
   for (const version of defaults) {
-    sequence += 1n;
+    sequence = yield* Effect.try({
+      try: () => nextSequence(sequence),
+      catch: () =>
+        new CustomerError({
+          code: "INTERNAL_ERROR",
+          message: "Customer billing sequence is outside the storage range.",
+        }),
+    });
     const assignment = yield* tx.insert(tables.synza_subscriptions, {
       customerId: customerRowId,
       planVersionId: version.id,
@@ -93,13 +109,7 @@ const activateDefaults = Effect.fnUntraced(function* (
         featureId: term.featureId,
         ...(term.limit === null
           ? {}
-          : {
-              limit: term.limit,
-              baseConsumed: 0n,
-              anchorAt: now,
-              periodId: crypto.randomUUID(),
-              periodOrdinal: 0n,
-            }),
+          : initialMeteredAllowance(term.limit, now, crypto.randomUUID())),
         recordedAt: now,
         updatedAt: now,
       });
@@ -139,7 +149,7 @@ export const upsertCustomer = Effect.fnUntraced(function* (
         message: "Customer removal is in progress.",
       });
     }
-    const now = new Date();
+    const now = yield* DateTime.nowAsDate;
     const patch = {
       ...(email === undefined ? {} : { email: email === "" ? null : email }),
       ...(name === undefined ? {} : { name: name === "" ? null : name }),

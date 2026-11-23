@@ -296,7 +296,9 @@ The target version's [[allowances#Replacement policies|replacement policy]] appl
 
 ## Allowance checks and reporting
 
-The server-side check and report methods use direct object inputs. Their request shapes and [[billingApi#Allowance results|result values]] are agreed targets, not implemented exports.
+Check and report use direct object inputs. Shared operations and direct server exports exist; configured `billing` methods still require [[setup|Setup]] wiring.
+
+The current exports accept `(db, tables, input)`. The root executes Promise wrappers; `/effect` exposes the same operations as Effects. The configured method examples below remain the target host interface.
 
 Assume Customer `user_123` already exists and metered Feature `image_credits` is configured in the catalog. One successful image consumes one unit. The calls below do not create the Customer or register the Feature.
 
@@ -335,7 +337,7 @@ The values and ID format above are illustrative. Do not reuse `image-job-42:cred
 
 A report supplies the Customer, Feature, caller-generated report identity, and optional amount. Policy selection stays in Plan terms. [[allowances#Report identity and replay|Identity and replay]] defines matching intent, conflicts, and historical results.
 
-[[allowances#Report eligibility|Report eligibility]] distinguishes invalid targets from unavailable allowance for new attempts. Unknown or Boolean report targets produce validation errors without binding `attemptId`. A known metered target with insufficient eligible allowance produces a retained refusal. Unknown-Feature check behavior remains open under [[allowances#Check eligibility|the check contract]].
+[[allowances#Report eligibility|Report eligibility]] distinguishes invalid targets from unavailable allowance for new attempts. Unknown or Boolean report targets produce validation errors without binding `attemptId`. A known metered target with insufficient eligible allowance produces a retained refusal. Unknown-Feature checks return `INVALID_INPUT` under [[allowances#Check eligibility|the check contract]].
 
 Distinguish accepted consumption, business refusal, intent conflict, invalid input, authorization failure, operational failure, and uncertain acceptance. [[billingApi#Allowance results|Report results]] return the consumption decision and consumed quantity; a public deduction list is not required.
 

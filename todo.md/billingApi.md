@@ -3,7 +3,7 @@
 Complete the agreed server, HTTP, browser-command, and local-read interfaces. Domain ledgers own billing decisions; this scope owns their public integration.
 
 - [ ] [ready] Implement the agreed Billing API.
-  - Next action: define shared public inputs, results, and errors from the interface contracts.
+  - Next action: complete configured instance wiring over the existing domain operations.
   - Steps:
     - [ ] Implement shared types and errors, native Effect composition, and thin Promise execution over the same operations.
     - [ ] Implement command routing, JSON validation, host identification and action authorization, trusted-ID checks, return-destination validation, and HTTP error encoding.
@@ -17,4 +17,4 @@ Owners: [Billing API](../lat.md/interfaces/billingApi.md), [Billing reads](../la
 
 Dependencies: [Setup](setup.md) supplies the instance; domain ledgers supply mutations and access rules; [Stripe execution](stripeExecution.md) supplies accepted financial observations. Catalog's publication interface remains owned by [Catalog](catalog.md).
 
-Evidence: [Effect](../packages/synza/src/effect.ts) and [client](../packages/synza/src/client.ts) entry files are empty; root execution is absent. Runtime verification has not run.
+Evidence: [Effect](../packages/synza/src/effect.ts) exports Catalog, Customer, and Allowance operations. The [root](../packages/synza/src/index.ts) exports direct Allowance Promise wrappers and `SynzaError`. Allowance input and result types exist. Configured instance, HTTP, and browser integration remain absent. Allowance verification is owned by [Allowances](allowances.md).
