@@ -26,6 +26,10 @@ Verification: disposable native Jazz probes cover deduplication, input/claim che
 
 Remaining: signature-verified HTTP ingress, claim/reclaim, discovery, and processor lifecycle. Full historical event recovery and live Stripe behavior remain unverified.
 
+- [x] [done] Define internal [ingress](../packages/stripe/src/webhook/webhook.ingress.ts) and [processor](../packages/stripe/src/setup/stripe.processor.ts) integration contracts.
+  - Scope: verify before durable receipt; expose processor startup and fatal failure to setup. Reuse receipt, consumer, and transaction acceptance.
+  - Limits: contracts only. No ingress verifier or processor runtime.
+
 - [x] [done] Reject invalid calendar instants in retained request evidence before reconciliation accepts another write.
   - Scope: Customer and Catalog read boundaries; preserve optional fields, existing failure codes, and generated storage definitions.
   - Evidence: disposable probes cover both read boundaries and transactional revalidation. Malformed evidence retains the claim with zero checkpoint writes. Optional fields and storage schemas remain unchanged; discovery still precedes initial decoding.

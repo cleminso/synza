@@ -282,6 +282,8 @@ type Identify = (
 
 The host authenticates, resolves the Customer, and authorizes the action in this callback. It may ignore context fields it does not need. Profile values follow [[customers#Setup and profile|Customer rules]]; the result contains no Caller or permission object.
 
+Routing, validation, identification, and HTTP error encoding remain unimplemented.
+
 Return null for failed identification (`UNAUTHENTICATED`, HTTP 401). Signal action denial with `SynzaError` code `FORBIDDEN` (HTTP 403). Unexpected callback exceptions become `INTERNAL_ERROR` with a safe HTTP 500 message. No separate authorization callback or callback-only error type is required.
 
 Client inputs omit `customerId`; trusted server counterparts add it and bypass `identify`. Both use the same input meanings and result values.

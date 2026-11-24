@@ -18,3 +18,7 @@ Owners: [Billing API](../lat.md/interfaces/billingApi.md), [Billing reads](../la
 Dependencies: [Setup](setup.md) supplies the instance; domain ledgers supply mutations and access rules; [Stripe execution](stripeExecution.md) supplies accepted financial observations. Catalog's publication interface remains owned by [Catalog](catalog.md).
 
 Evidence: [Effect](../packages/synza/src/effect.ts) exports Catalog, Customer, and Allowance operations. The [root](../packages/synza/src/index.ts) exports direct Allowance Promise wrappers and `SynzaError`. Allowance input and result types exist. Configured instance, HTTP, and browser integration remain absent. Allowance verification is owned by [Allowances](allowances.md).
+
+- [x] [done] Define internal [identification and HTTP contracts](../packages/synza/src/http/billing.handler.ts).
+  - Evidence: one `identify` callback. [Bindings](../packages/synza/src/setup/createSynza.ts) share Effect/Promise operations and delegate the original Request.
+  - Limits: HTTP routing, parsing, authorization, and error encoding remain unimplemented. No public exports.

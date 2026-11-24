@@ -66,6 +66,8 @@ Derive optional fields such as blob settings and Vercel workload credentials fro
 
 The root `createSynza(...)` is asynchronous. It initializes resources and starts discovery and processing before returning the billing instance. [[setup#Integration configuration and lifecycle#Synza lifecycle|Synza lifecycle]] owns startup conditions, failure cleanup, and shutdown.
 
+Internal bindings and initialization types do not provide a callable factory or establish readiness.
+
 For supplied Jazz, validate required billing schema compatibility before admission; do not reconfigure the host's store or promise a runtime permissions audit. The host preserves generated permission denials. For a storage configuration object, Synza uses its complete billing app and permissions. Exact generated artifacts and upgrade wiring remain implementation work.
 
 ### Store examples
