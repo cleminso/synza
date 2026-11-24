@@ -148,6 +148,7 @@ Discovery excludes unrelated expired Checkout Sessions, terminal schedules, and 
 | `canceledAt` | Timestamp or null | `Subscription.canceled_at` | Inspect cancellation history, not local assignment end. |
 | `endedAt` | Timestamp or null | `Subscription.ended_at` | Inspect provider termination separately from accepted local end. |
 | `itemPeriods` | Typed item-period collection or null | Synza projection of `Subscription.items.data` | Inspect provider billing-cycle dates. |
+| `appliedTerms` | Typed matching facts or null | Verified Subscription item and Price | Retain the item ID and Price ID for the operation's exact target. Not settlement or access coverage. |
 | `defaultPaymentMethodId` | String or null | `Subscription.default_payment_method` | Inspect the Subscription-level default. |
 | `sourceSubscriptionId` | String or null | Source `Subscription.id` | Identify the original provider Subscription independently of the target. |
 | `sourceCancelAtPeriodEnd` | Boolean or null | Source `Subscription.cancel_at_period_end` | Retain the verified source cancellation setting; absence is not false. |
@@ -158,6 +159,8 @@ Discovery excludes unrelated expired Checkout Sessions, terminal schedules, and 
 Use the native row UUID as the internal operation identity. The supplied or Synza-generated `requestKey` resolves that row through Customer-scoped lookup; it is distinct from a retained request-step UUID or Stripe retry key. Several local assignments may share one Stripe Subscription ID; it is not unique here.
 
 Accept the purchase key binding, captured intent, source assignment when present, and exact target together before provider work. Concurrent creation must not accept two operations for the same Customer and key. Reentry reads this binding before resolving relative return paths or selecting any new source or target. [[purchases|Purchases]] owns intent matching and terminal replay retention; [[billingApi#Return destinations|Return destinations]] owns base capture, destination matching, and current-policy authorization.
+
+Commercial and inclusion terms remain on the referenced exact Plan versions.
 
 [[storage#Purchase admission|Purchase admission]] also checks Customer and logical Plan across keys, versions, and Groups. Resolve assignment versions to logical Plan identity and include scheduled assignments and unresolved operations. Representation and lookup must support this check; an ordinary index does not enforce it.
 
@@ -175,14 +178,14 @@ Keep item periods distinct; they are not one paid-coverage period.
 
 Provider dates are inspection data. In particular, `canceled_at` can identify a cancellation update request rather than the eventual termination instant. They do not replace applied-terms, payment, or source-cancellation verification.
 
-The following facts still need a storage representation:
+Applied terms and qualifying settlement remain distinct acceptance requirements:
 
 | Required fact | Purpose |
 | --- | --- |
-| Applied target terms | Establish that the intended Customer and exact target terms took effect. |
-| Required payment and coverage | Correlate qualifying settlement to the relevant invoice lines, operation, assignment, and service period. |
+| Applied target terms | `appliedTerms` reuses the owning Customer, Subscription, and immutable version references. It does not copy commercial terms. |
+| Required payment and coverage | Correlate qualifying settlement with invoice lines, operation, assignment, and service period. |
 
-Keep these facts distinct and typed. [[stripe#Payment coverage evidence|Verification]] and [[stripeExecution#Completion and recovery|recovery]] define their meaning. Outstanding requests use [[stripeSchema#Stripe tables#Retained request context|retained request context]].
+[[stripe#Payment coverage evidence|Verification]] and [[stripeExecution#Completion and recovery|recovery]] define these facts. Detailed settlement storage awaits a recovery consumer. Outstanding requests use [[stripeSchema#Stripe tables#Retained request context|retained request context]].
 
 Accepted activation, end, and access coverage belong to the core assignment. Seat quantity, trial policy, a duplicate scheduled-Plan pointer, and an overlapping `canceled` flag are not selected.
 
@@ -206,10 +209,13 @@ Accepted activation, end, and access coverage belong to the core assignment. Sea
 | `amountPaid` | Minor-unit integer | `Invoice.amount_paid` | Display the amount credited as paid. |
 | `amountRemaining` | Minor-unit integer | `Invoice.amount_remaining` | Display the outstanding amount. |
 | `paymentSummaries` | Invoice-owned collection of typed entries | Synza projection of `Invoice.payments.data` and the paginated InvoicePayment list | Local inspection of invoice payment allocations; entry fields are defined below. |
+| `lineEvidence` | Typed line collection or null | Verified Invoice lines and Synza attribution | Link each line to its operation, assignment, Subscription, item, Price, exact service period, and proration classification. |
 
 `amountPaid` can include payments outside Stripe and is not sufficient proof of qualifying payment. Do not infer the outstanding amount from `total - amountPaid`.
 
-An invoice can cover several assignments. Do not add a single assignment reference that implies otherwise. Retain line-level operation, assignment, and service-period correlation; its encoding needs representation work. Invoice-level `period_start` and `period_end` are not exact service coverage.
+An invoice can cover several assignments. Do not add a single assignment reference that implies otherwise. Retain line-level operation, assignment, and service-period correlation. Invoice-level `period_start` and `period_end` are not exact service coverage.
+
+Accept line attribution and payment summaries with activation. `syncedAt` records provider verification, not transaction acceptance. Line correlation is not retained settlement proof.
 
 ### Invoice payment summaries
 
@@ -358,7 +364,7 @@ Stripe defines provider field semantics. Synza contracts require exact assignmen
 
 ## Remaining representation work
 
-Complete typed verification and line-level correlation. Validate the declared operation intent/outcome and source-cancellation facts. Implement and verify the selected retained-request representation.
+Complete lifecycle consumers of typed verification and line-level correlation. Validate the declared operation intent/outcome and source-cancellation facts. Implement and verify the selected retained-request representation.
 
 Select API-version-specific payment variants and implement lookup and uniqueness constraints.
 

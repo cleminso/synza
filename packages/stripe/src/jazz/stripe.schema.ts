@@ -7,6 +7,8 @@ import {
   PaymentSummariesSchema,
   RemovalCleanupSchema,
   RetainedRequestsSchema,
+  AppliedTermsSchema,
+  InvoiceLineEvidenceSchema,
 } from "./stripe.payloads.ts";
 
 // Consumers validate the full native card projection with this schema before writes.
@@ -68,7 +70,6 @@ export const stripeTables = {
 
   /**
    * Stripe operations linked to captured exact versions and local assignments.
-   * Draft: applied-terms, settlement, and line-level verification persistence is unfinished.
    * Provider observations and local outcome do not prove eligibility.
    */
   synza_stripe_subscription: s
@@ -131,6 +132,8 @@ export const stripeTables = {
         endedAt: s.timestamp().optional(),
         /** Per-item billing periods; these do not establish paid access coverage. */
         itemPeriods: s.json(Schema.toStandardJSONSchemaV1(ItemPeriodsSchema)).optional(),
+        /** Verified matching facts; immutable version retains the commercial terms. */
+        appliedTerms: s.json(Schema.toStandardJSONSchemaV1(AppliedTermsSchema)).optional(),
         /** Observed Subscription-level invoice default. */
         defaultPaymentMethodId: s.string().optional(),
         /** Source provider Subscription, distinct from the target Subscription above. */
@@ -204,6 +207,8 @@ export const stripeTables = {
         amountRemaining: s.bigint(),
         /** Null means unobserved; an accepted empty collection means no allocations. */
         paymentSummaries: s.json(Schema.toStandardJSONSchemaV1(PaymentSummariesSchema)).optional(),
+        /** Exact line attribution; a provider Subscription can span local assignments. */
+        lineEvidence: s.json(Schema.toStandardJSONSchemaV1(InvoiceLineEvidenceSchema)).optional(),
         /** First accepted local creation. */
         recordedAt: s.timestamp(),
         /** Most recent accepted local write. */

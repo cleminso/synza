@@ -56,8 +56,7 @@ export const RetainedRequestsSchema = Schema.Array(RequestStepSchema);
 const decodeRequestDate = Schema.decodeUnknownOption(Schema.DateFromString);
 const retainedRequestTimestamp = requestTimestamp.check(
   Schema.makeFilter(
-    (value) =>
-      Option.exists(decodeRequestDate(value), (date) => date.toISOString() === value),
+    (value) => Option.exists(decodeRequestDate(value), (date) => date.toISOString() === value),
     { message: "Expected a valid canonical UTC instant" },
   ),
 );
@@ -87,7 +86,7 @@ export type RemovalCleanup = typeof RemovalCleanupSchema.Type;
 /** Lasting caller intent, separate from prunable provider request steps. */
 export const CapturedIntentSchema = Schema.Struct({
   planId: Schema.String,
-  frontendBase: Schema.optionalKey(Schema.String),
+  returnUrlBase: Schema.optionalKey(Schema.String),
   successUrl: Schema.String,
   cancelUrl: Schema.String,
 });
@@ -114,6 +113,42 @@ export const PaymentSummarySchema = Schema.Struct({
 });
 export type PaymentSummary = typeof PaymentSummarySchema.Type;
 export const PaymentSummariesSchema = Schema.Array(PaymentSummarySchema);
+
+// @lat: [[stripeSchema#Stripe tables#Subscription linkage]]
+// The operation already owns the Customer, Subscription, and immutable version.
+// These are matching facts, not another copy of the commercial terms or coverage.
+export const AppliedTermsSchema = Schema.Struct({
+  subscriptionItemId: Schema.NonEmptyString,
+  priceId: Schema.NonEmptyString,
+});
+export type AppliedTerms = typeof AppliedTermsSchema.Type;
+
+const invoiceLine = Schema.Struct({
+  lineId: Schema.NonEmptyString,
+  operationId: Schema.String.check(Schema.isUUID()),
+  assignmentId: Schema.NullOr(Schema.String.check(Schema.isUUID())),
+  subscriptionId: Schema.NonEmptyString,
+  subscriptionItemId: Schema.NonEmptyString,
+  priceId: Schema.NonEmptyString,
+  periodStartsAt: requestTimestamp,
+  periodEndsAt: requestTimestamp,
+  proration: Schema.Boolean,
+});
+// @lat: [[stripeSchema#Stripe tables#Invoice summary]]
+// One invoice may span assignments. Never infer attribution from the newest
+// operation sharing a provider Subscription.
+export const InvoiceLineEvidenceSchema = Schema.Array(invoiceLine);
+export type InvoiceLineEvidence = typeof InvoiceLineEvidenceSchema.Type;
+export const InvoiceLineEvidenceReadSchema = Schema.Array(Schema.Struct({
+  ...invoiceLine.fields,
+  periodStartsAt: retainedRequestTimestamp,
+  periodEndsAt: retainedRequestTimestamp,
+})).check(Schema.makeFilter(
+  (lines) =>
+    new Set(lines.map((line) => line.lineId)).size === lines.length &&
+    lines.every((line) => line.periodStartsAt < line.periodEndsAt),
+  { message: "Expected unique lines and ordered service periods" },
+));
 
 // @lat: [[stripeSchema#Stripe tables#Saved payment method]]
 /** Validate the native card columns together before accepting a projection. */

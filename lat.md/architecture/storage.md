@@ -187,6 +187,8 @@ Concurrent requests must not both pass an empty-slot check. Wait for Jazz author
 
 Completion preserves the admitted identity and rechecks current eligibility and conflicts. Only accepted assignment end and verified operation closure can release occupancy; missing access or provider timeout is insufficient. No transaction spans local admission and provider execution.
 
+Provider-free selection accepts admission, assignment changes, Allowance effects, and outcome atomically.
+
 ## Customer setup acceptance
 
 Related Customer, profile, and default changes produced by one setup must be accepted atomically in Jazz.

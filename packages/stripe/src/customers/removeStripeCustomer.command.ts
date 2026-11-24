@@ -1,7 +1,8 @@
-import { DateTime, Effect, Predicate } from "effect";
+import { DateTime, Effect, Option, Predicate, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 import type { RemovalCleanup, RequestStep } from "../jazz/stripe.payloads.ts";
+import { CapturedIntentSchema } from "../jazz/stripe.payloads.ts";
 import {
   customerRequestOptions as settings,
   customerStripeClient,
@@ -21,8 +22,12 @@ import {
   type StripeCustomerOptions,
 } from "./customer.storage.ts";
 import { destinationFields, reconcileSync } from "./synchronizeCustomer.command.ts";
+import { reconcileCheckoutForRemoval } from "../subscriptions/checkoutPurchase.ts";
+import { checkoutRoute } from "../subscriptions/checkoutPurchase.storage.ts";
+import type { PurchaseOperation } from "../subscriptions/purchase.storage.ts";
 
-type Operation = { customerId: string; removalId: string };
+type CleanupScope = Pick<CustomerConnection, "accountId" | "livemode">;
+type Operation = { customerId: string; removalId: string; scope?: CleanupScope };
 type Inventory = Pick<RemovalCleanup, "checkoutSessionIds" | "scheduleIds" | "subscriptionIds">;
 type Evidence = { readonly subscriptionIds?: readonly string[] };
 type CleanupStep = {
@@ -45,21 +50,64 @@ const terminalScheduleStatuses = ["canceled", "completed", "released", "aborted"
 const terminalSubscriptionStatuses = ["canceled", "incomplete_expired"];
 
 const mergeIds = (...sets: readonly (readonly (string | null)[])[]) =>
-  [...new Set(sets.flat().filter((id): id is string => id !== null))].sort();
+  [...new Set(sets.flat().filter(Predicate.isNotNull))].sort();
 
 const readOperations = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: StripeCustomerOptions["tables"],
   customerId: string,
+  allowCheckoutCleanup = false,
+  scope?: CleanupScope,
+  stripeCustomerId?: string | null,
 ) {
   const rows = yield* tx.all(tables.synza_stripe_subscription.where({ customerId }));
   // @lat: [[stripeExecution#Customer removal coordination]]
   // An unimplemented purchase recovery path cannot be treated as closed.
   for (const row of rows) {
     const requests = yield* decodeRequests(row.retainedRequests);
+    const checkout = requests.find((request) => request.route === checkoutRoute);
+    const stoppedCheckout = allowCheckoutCleanup &&
+      row.requestedTransition === "selectPlan" &&
+      row.checkoutSessionId !== null &&
+      checkout?.outcome === "verifiedResult" &&
+      checkout.observedResourceId === row.checkoutSessionId &&
+      checkout.senderFinishedAt !== undefined;
+    let recoveredCheckout = stoppedCheckout && requests.length === 1;
+    // @lat: [[stripeExecution#Customer removal coordination]]
+    // A stopped SDK sender does not prove Stripe execution has ended. This
+    // exact source-only cancellation cannot create or reactivate resources.
+    // Keep its uncertainty; cleanup must independently prove both Subscriptions
+    // terminal before closing the business operation or deleting its history.
+    if (stoppedCheckout && requests.length === 2 && scope && checkout) {
+      const cancellation = requests.find((request) => request !== checkout);
+      const assignments = yield* tx.all(tables.synza_subscriptions.where({ customerId }));
+      const versions = yield* tx.all(tables.synza_products);
+      const source = assignments.find((assignment) => assignment.id === row.sourceAssignmentId);
+      const sourceVersion = versions.find((version) => version.id === source?.planVersionId);
+      const targetVersion = versions.find((version) => version.id === row.planVersionId);
+      const acceptedSource = rows.some((history) =>
+        history.outcome === "accepted" &&
+        history.resultAssignmentId === source?.id &&
+        history.planVersionId === sourceVersion?.id &&
+        history.subscriptionId === row.sourceSubscriptionId);
+      recoveredCheckout = Boolean(
+        source && sourceVersion && targetVersion && acceptedSource &&
+        sourceVersion.amountMinor !== null && targetVersion.amountMinor !== null &&
+        sourceVersion.planId !== targetVersion.planId &&
+        sourceVersion.currency !== null && targetVersion.currency !== null &&
+        sourceVersion.currency !== targetVersion.currency &&
+        sourceVersion.groupId !== null && sourceVersion.groupId === targetVersion.groupId &&
+        row.subscriptionId && row.sourceSubscriptionId &&
+        row.subscriptionId !== row.sourceSubscriptionId &&
+        checkout.parameters?.customer === stripeCustomerId &&
+        cancellation && cancellation.requestId !== checkout.requestId &&
+        stoppedRequest(checkout, scope) &&
+        stoppedSourceCancellation(cancellation, row, scope),
+      );
+    }
     if (
-      row.outcome === "unresolved" ||
-      requests.some((request) => request.outcome === "unresolved")
+      (row.outcome === "unresolved" && !recoveredCheckout) ||
+      (requests.some((request) => request.outcome === "unresolved") && !recoveredCheckout)
     ) {
       return yield* unknownOutcome(
         "Stripe purchase work must be reconciled before Customer cleanup.",
@@ -68,6 +116,55 @@ const readOperations = Effect.fnUntraced(function* (
   }
   return rows;
 });
+
+function stoppedRequest(request: RequestStep, scope: CleanupScope) {
+  return request.accountId === scope.accountId && request.livemode === scope.livemode &&
+    request.apiVersion === settings.apiVersion && request.method === "POST" &&
+    request.idempotencyKey === request.requestId &&
+    request.firstAttemptAt !== undefined && request.senderFinishedAt !== undefined &&
+    request.firstAttemptAt <= request.senderFinishedAt;
+}
+
+function stoppedSourceCancellation(
+  request: RequestStep,
+  row: PurchaseOperation,
+  scope: CleanupScope,
+) {
+  const parameters = request.parameters;
+  const metadata = parameters?.metadata;
+  return row.sourceSubscriptionId !== null && stoppedRequest(request, scope) &&
+    request.route === routes.subscription(row.sourceSubscriptionId) &&
+    request.targetResourceId === row.sourceSubscriptionId &&
+    (request.observedResourceId === undefined ||
+      request.observedResourceId === row.sourceSubscriptionId) &&
+    parameters !== undefined && Object.keys(parameters).length === 2 &&
+    parameters.cancel_at_period_end === true &&
+    Predicate.isObject(metadata) &&
+    Object.keys(metadata).length === 4 &&
+    metadata.synza_operation_id === row.id &&
+    metadata.synza_plan_version_id === row.planVersionId &&
+    metadata.synza_request_id === request.requestId &&
+    metadata.synza_transition_step === "cancelAtPeriodEnd";
+}
+
+// Final deletion has no provider connection. Only verified Customer deletion
+// establishes the destination; an unknown original request cannot establish it.
+function verifiedCleanupScope(
+  association: NonNullable<Effect.Success<ReturnType<typeof readAssociation>>>,
+): CleanupScope | undefined {
+  const target = association.stripeCustomerId;
+  const requests = association.retainedRequests;
+  const deletions = requests.filter((request) =>
+    matches(request, "DELETE", routes.customer(target ?? ""), target ?? ""));
+  const deletion = deletions[0];
+  if (!target || deletions.length !== 1 || !deletion ||
+    deletion.outcome !== "verifiedResult" || deletion.observedResourceId !== target ||
+    !deletion.accountId || deletion.livemode === undefined ||
+    deletion.apiVersion !== settings.apiVersion ||
+    requests.some((request) => request.accountId !== deletion.accountId ||
+      request.livemode !== deletion.livemode || request.apiVersion !== settings.apiVersion)) return;
+  return { accountId: deletion.accountId, livemode: deletion.livemode };
+}
 
 function inventoryFrom(rows: Effect.Success<ReturnType<typeof readOperations>>): Inventory {
   return {
@@ -86,11 +183,54 @@ const readRemoval = Effect.fnUntraced(function* (
 ) {
   yield* requireCustomer(tx, tables, operation.customerId, operation.removalId);
   const association = yield* readAssociation(tx, tables, operation.customerId);
-  const rows = yield* readOperations(tx, tables, operation.customerId);
+  const scope = operation.scope ?? (association && verifiedCleanupScope(association));
+  if (operation.scope && association?.removalCleanup &&
+    association.retainedRequests.some((request) =>
+      request.accountId !== operation.scope?.accountId ||
+      request.livemode !== operation.scope?.livemode ||
+      request.apiVersion !== settings.apiVersion)) {
+    return yield* unknownOutcome("Stripe cleanup destination changed.");
+  }
+  const rows = yield* readOperations(
+    tx, tables, operation.customerId, true, scope, association?.stripeCustomerId,
+  );
   if (!association?.stripeCustomerId) {
     const scope = { customerId: operation.customerId };
+    // @lat: [[customers#Removal]]
+    // A retained local Free selection has no provider work or association to clean up.
+    // Other operation records still require the original verified association.
+    const versions = rows.length > 0 ? yield* tx.all(tables.synza_products) : [];
+    const assignments =
+      rows.length > 0 ? yield* tx.all(tables.synza_subscriptions.where(scope)) : [];
+    const providerWork = rows.some((row) => {
+      if (
+        row.outcome === "terminalUnpaid" && row.outcomeReason === "REMOVAL_BEFORE_CHECKOUT" &&
+        row.checkoutSessionId === null && row.subscriptionId === null &&
+        row.sourceSubscriptionId === null && row.subscriptionScheduleId === null &&
+        (row.retainedRequests === null ||
+          (Array.isArray(row.retainedRequests) && row.retainedRequests.length === 0))
+      ) return false;
+      const version = versions.find((candidate) => candidate.id === row.planVersionId);
+      const resultMatches = assignments.some(
+        (assignment) =>
+          assignment.id === row.resultAssignmentId &&
+          assignment.planVersionId === row.planVersionId &&
+          assignment.phase !== "scheduled",
+      );
+      const source = assignments.find((assignment) => assignment.id === row.sourceAssignmentId);
+      const sourceVersion = versions.find((candidate) => candidate.id === source?.planVersionId);
+      const sourceMatches =
+        row.sourceAssignmentId === null ||
+        (source !== undefined &&
+          sourceVersion?.amountMinor === null &&
+          (source.id === row.resultAssignmentId ||
+            (source.phase === "ended" &&
+              version?.groupId !== null &&
+              version?.groupId === sourceVersion.groupId)));
+      return !resultMatches || !sourceMatches || !version || !isLocalFreeSelection(row, version);
+    });
     if (
-      rows.length > 0 ||
+      providerWork ||
       (yield* tx.all(tables.synza_stripe_invoice.where(scope))).length > 0 ||
       (yield* tx.all(tables.synza_stripe_payment_method.where(scope))).length > 0
     ) {
@@ -100,13 +240,59 @@ const readRemoval = Effect.fnUntraced(function* (
   return { association, rows };
 });
 
+const decodeIntent = Schema.decodeUnknownOption(CapturedIntentSchema);
+
+function isLocalFreeSelection(
+  row: Effect.Success<ReturnType<typeof readOperations>>[number],
+  version: { planId: string; amountMinor: bigint | null },
+) {
+  const intent = decodeIntent(row.capturedIntent);
+  return (
+    version.amountMinor === null &&
+    row.outcome === "accepted" &&
+    row.requestedTransition === "selectPlan" &&
+    row.requestKey !== null &&
+    row.resultAssignmentId !== null &&
+    row.checkoutSessionId === null &&
+    row.subscriptionScheduleId === null &&
+    row.subscriptionId === null &&
+    row.sourceSubscriptionId === null &&
+    (row.retainedRequests === null ||
+      (Array.isArray(row.retainedRequests) && row.retainedRequests.length === 0)) &&
+    Option.isSome(intent) &&
+    intent.value.planId === version.planId
+  );
+}
+
 export const removeStripeCustomer = Effect.fnUntraced(function* (
   options: StripeCustomerOptions,
   customerId: string,
   removalId: string,
 ) {
   const { db, tables } = options;
-  const operation = { customerId, removalId };
+  const operation: Operation = { customerId, removalId };
+  const association = yield* customerTransaction(db, (tx) => Effect.gen(function* () {
+    yield* requireCustomer(tx, tables, customerId, removalId);
+    return yield* readAssociation(tx, tables, customerId);
+  }));
+  // Establish actual provider scope before admitting the noncreating source
+  // cancellation exception. A local-only removal makes no connection.
+  let connection = association?.stripeCustomerId
+    ? yield* connectStripeCustomer(options)
+    : undefined;
+  if (connection) operation.scope = connection;
+  const purchases = yield* customerTransaction(db, (tx) => Effect.gen(function* () {
+    yield* requireCustomer(tx, tables, customerId, removalId);
+    return yield* tx.all(tables.synza_stripe_subscription.where({ customerId }));
+  }));
+  // Recover original Checkout identities before inventory discovery. Recovery
+  // never creates a Checkout and cannot grant access to the disabled Customer.
+  for (const purchase of purchases) {
+    if (purchase.outcome !== "unresolved") continue;
+    yield* reconcileCheckoutForRemoval(options, purchase.id).pipe(
+      Effect.mapError(() => unknownOutcome("Stripe purchase cleanup needs reconciliation.")),
+    );
+  }
   let state = yield* customerTransaction(db, (tx) => readRemoval(tx, tables, operation));
   if (!state.association) return;
   const sync = state.association.retainedRequests.filter(
@@ -116,7 +302,8 @@ export const removeStripeCustomer = Effect.fnUntraced(function* (
     return yield* unknownOutcome("Customer has multiple retained Stripe synchronization requests.");
   if (!state.association.stripeCustomerId && sync.length === 0) return;
 
-  const connection = yield* connectStripeCustomer(options);
+  connection ??= yield* connectStripeCustomer(options);
+  operation.scope = connection;
   if (sync[0]) {
     yield* reconcileSync(options, connection, customerId, sync[0]);
     state = yield* customerTransaction(db, (tx) => readRemoval(tx, tables, operation));
@@ -244,6 +431,22 @@ export const removeStripeCustomer = Effect.fnUntraced(function* (
       },
     });
   }
+  yield* customerTransaction(db, (tx) => Effect.gen(function* () {
+    const { association, rows } = yield* readRemoval(tx, tables, operation);
+    if (!association || !cleanupIsVerified(association, rows)) {
+      return yield* unknownOutcome("Required Stripe cleanup evidence is incomplete.");
+    }
+    const now = yield* DateTime.nowAsDate;
+    for (const row of rows) {
+      if (row.outcome !== "unresolved") continue;
+      // Removal closes the operation after provider cleanup, not as an unpaid
+      // purchase. A completed payment may exist; no local activation is permitted.
+      yield* tx.update(tables.synza_stripe_subscription, row.id, {
+        outcome: "confirmedFailure", outcomeReason: "CUSTOMER_REMOVED",
+        outcomeRecordedAt: now, updatedAt: now,
+      });
+    }
+  }));
 });
 
 async function listSubscriptions({ stripe, livemode }: CustomerConnection, target: string) {
@@ -505,6 +708,28 @@ function discoveredSubscriptions(inventory: RemovalCleanup, evidence: Evidence |
   return { removalCleanup: { ...inventory, subscriptionIds } };
 }
 
+function cleanupIsVerified(
+  association: NonNullable<Effect.Success<ReturnType<typeof readAssociation>>>,
+  rows: Effect.Success<ReturnType<typeof readOperations>>,
+) {
+  const target = association.stripeCustomerId;
+  const inventory = association.removalCleanup;
+  const requests = association.retainedRequests;
+  if (!target || !inventory?.discoveryComplete || !verifiedCleanupScope(association) ||
+    !ensureKnownWork(inventory, inventoryFrom(rows))) {
+    return false;
+  }
+  const verified = (method: string, route: string, id: string) =>
+    requests.some((request) =>
+      matches(request, method, route, id) &&
+      request.outcome === "verifiedResult" && request.observedResourceId === id);
+  return requests.every((request) => request.outcome === "verifiedResult") &&
+    verified("DELETE", routes.customer(target), target) &&
+    inventory.checkoutSessionIds.every((id) => verified("POST", routes.checkout(id), id)) &&
+    inventory.scheduleIds.every((id) => verified("POST", routes.schedule(id), id)) &&
+    inventory.subscriptionIds.every((id) => verified("GET", routes.subscription(id), id));
+}
+
 export const deleteStripeOwnedRecords = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: StripeCustomerOptions["tables"],
@@ -513,26 +738,11 @@ export const deleteStripeOwnedRecords = Effect.fnUntraced(function* (
 ) {
   const { association, rows } = yield* readRemoval(tx, tables, { customerId, removalId });
   const target = association?.stripeCustomerId;
+  if (rows.some((row) => row.outcome === "unresolved")) {
+    return yield* unknownOutcome("Stripe purchase cleanup is not complete.");
+  }
   if (association && target) {
-    const inventory = association.removalCleanup;
-    const requests = association.retainedRequests;
-    const verified = (method: string, route: string, id: string) =>
-      requests.some(
-        (request) =>
-          matches(request, method, route, id) &&
-          request.outcome === "verifiedResult" &&
-          request.observedResourceId === id,
-      );
-    const linked = inventoryFrom(rows);
-    if (
-      !inventory?.discoveryComplete ||
-      !ensureKnownWork(inventory, linked) ||
-      requests.some((request) => request.outcome !== "verifiedResult") ||
-      !verified("DELETE", routes.customer(target), target) ||
-      !inventory.checkoutSessionIds.every((id) => verified("POST", routes.checkout(id), id)) ||
-      !inventory.scheduleIds.every((id) => verified("POST", routes.schedule(id), id)) ||
-      !inventory.subscriptionIds.every((id) => verified("GET", routes.subscription(id), id))
-    ) {
+    if (!cleanupIsVerified(association, rows)) {
       return yield* unknownOutcome("Required Stripe cleanup evidence is incomplete.");
     }
   } else if (

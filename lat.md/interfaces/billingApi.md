@@ -55,6 +55,8 @@ See [[setupCustomer|Customer setup]] and [[removeCustomer|Remove a customer]] fo
 
 Trusted server counterparts of `subscribe` and `customerPortal` use an explicit `customerId` and require an existing local Customer. A missing Customer causes failure, not automatic setup. Hosts can explicitly upsert before calling them; setup may compose with an enclosing transaction. Check/report likewise require an existing Customer. This does not change automatic HTTP setup.
 
+Direct `@synza/stripe` `subscribe(options, input)` returns a Promise; `/effect` exposes the same operation as an Effect. Hosts supply Jazz, generated tables, return-origin policy, and provider credentials when needed. See the [Subscription ledger](../../todo.md/subscriptions.md) for implemented paths and limits.
+
 Explicit upsert and automatic HTTP setup follow the same [[customers#Setup and profile|profile rules]] and [[customers#Free defaults|default rules]]. Local setup does not require a provider Customer and does not prove payment. The selected [[provider|provider workflow]] creates or synchronizes its Customer association when needed.
 
 Backend-only methods trust the calling application. Pagination and plan filters select data; they are not access controls. [[authorization#Native data access|Authorization]] owns responsibility for exposing results.
@@ -153,7 +155,7 @@ Revalidate and reauthorize the captured destinations under current policy on eve
 
 ## Billing interaction results
 
-`SubscribeResult` describes the local outcome and available payment interaction. Client commands and both server surfaces return the same values. These are target contracts, not implemented exports.
+`SubscribeResult` describes the local outcome and available payment interaction. All execution surfaces share this contract.
 
 ```ts
 interface SubscribeResult {

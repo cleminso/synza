@@ -16,6 +16,7 @@ import {
 } from "../jazz/stripe.payloads.ts";
 import { stripeDestination } from "../internal/stripeDestination.ts";
 import { customerRequestOptions, customerStripeClient } from "./customerStripeClient.ts";
+import type { PurchaseTables } from "../subscriptions/purchase.storage.ts";
 
 type Row = { id: string };
 type CustomerScoped<RowType extends Row, Init = unknown> = TableProxy<RowType, Init> & {
@@ -51,21 +52,12 @@ export type AssociationInsert = Omit<
   retainedRequests?: readonly RequestStep[] | null;
   removalCleanup?: RemovalCleanup | null;
 };
-export type StripeCustomerTables = CustomerTables & {
+export type StripeCustomerTables = CustomerTables &
+  Pick<PurchaseTables, "synza_subscriptions"> & {
   synza_stripe_customer: TableProxy<Association, StoredAssociationInsert> & {
     where(filter: { customerId: string } | { stripeCustomerId: string }): QueryBuilder<Association>;
   };
-  synza_stripe_subscription: CustomerScoped<
-    Row & {
-      planVersionId: string;
-      outcome: "unresolved" | "scheduled" | "accepted" | "confirmedFailure" | "terminalUnpaid";
-      checkoutSessionId: string | null;
-      subscriptionScheduleId: string | null;
-      subscriptionId: string | null;
-      sourceSubscriptionId: string | null;
-      retainedRequests: unknown;
-    }
-  >;
+  synza_stripe_subscription: PurchaseTables["synza_stripe_subscription"];
   synza_stripe_invoice: CustomerScoped<Row>;
   synza_stripe_payment_method: CustomerScoped<Row>;
 };
@@ -140,7 +132,9 @@ export const requireCustomer = Effect.fnUntraced(function* (
   return customer.value;
 });
 
-export const connectStripeCustomer = Effect.fnUntraced(function* (options: StripeCustomerOptions) {
+export const connectStripeCustomer = Effect.fnUntraced(function* (
+  options: Pick<StripeCustomerOptions, "apiKey" | "stripeConfig">,
+) {
   const stripe = yield* customerStripeClient(options.apiKey, options.stripeConfig);
   const { accountId, livemode } = yield* stripeDestination(stripe, customerRequestOptions).pipe(
     Effect.mapError(loadError),
