@@ -1,0 +1,302 @@
+{
+  "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
+  "$generated": {
+    "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
+    "sha256": "99e681ae8984d5ae2a4a66088d4a96d718a7ba5b5b13353b30530dfcde644084"
+  },
+  "tables": {
+    "synza_customers": {
+      "columns": {
+        "customerId": "string",
+        "email": "string?",
+        "name": "string?",
+        "metadata": {
+          "json": { "additionalProperties": { "type": "string" }, "type": "object" },
+          "optional": true
+        },
+        "billingSequence": { "type": "bigint", "default": "0" },
+        "removalId": "uuid?",
+        "recordedAt": "timestamp",
+        "updatedAt": "timestamp"
+      },
+      "indexes": ["customerId", "recordedAt"]
+    },
+    "synza_entitlements": {
+      "columns": {
+        "customerId": "uuid",
+        "subscriptionId": "uuid",
+        "productFeatureId": "uuid",
+        "featureId": "uuid",
+        "predecessorEntitlementId": "uuid?",
+        "limit": "bigint?",
+        "anchorAt": "timestamp?",
+        "periodId": "uuid?",
+        "periodOrdinal": "bigint?",
+        "baseConsumed": "bigint?",
+        "accountingEvents": {
+          "json": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "items": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "properties": {
+                    "boundaryAt": { "type": "string" },
+                    "decisionSequence": { "type": "string" },
+                    "eventId": {
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+                      "type": "string"
+                    },
+                    "periodId": {
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+                      "type": "string"
+                    },
+                    "periodOrdinal": { "type": "string" },
+                    "previousBaseConsumed": { "type": "string" },
+                    "previousLimit": { "type": "string" },
+                    "productFeatureId": {
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+                      "type": "string"
+                    },
+                    "type": { "enum": ["boundary"], "type": "string" }
+                  },
+                  "required": [
+                    "type",
+                    "eventId",
+                    "boundaryAt",
+                    "periodId",
+                    "periodOrdinal",
+                    "productFeatureId",
+                    "decisionSequence",
+                    "previousLimit",
+                    "previousBaseConsumed"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": true,
+                  "properties": {
+                    "allocated": { "type": "string" },
+                    "allocationId": {
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+                      "type": "string"
+                    },
+                    "before": { "type": "string" },
+                    "discardedByReplace": { "type": "string" },
+                    "eventId": {
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+                      "type": "string"
+                    },
+                    "originalBoundaryAt": { "type": "string" },
+                    "type": { "enum": ["allocation"], "type": "string" }
+                  },
+                  "required": [
+                    "type",
+                    "eventId",
+                    "allocationId",
+                    "originalBoundaryAt",
+                    "before",
+                    "discardedByReplace",
+                    "allocated"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": true,
+                  "properties": {
+                    "boundaryAt": { "type": "string" },
+                    "correctsEventId": {
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+                      "type": "string"
+                    },
+                    "decisionSequence": { "type": "string" },
+                    "eventId": {
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+                      "type": "string"
+                    },
+                    "replacementAssignmentId": {
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+                      "type": "string"
+                    },
+                    "type": { "enum": ["correction"], "type": "string" }
+                  },
+                  "required": [
+                    "type",
+                    "eventId",
+                    "boundaryAt",
+                    "correctsEventId",
+                    "replacementAssignmentId",
+                    "decisionSequence"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "default": []
+        },
+        "recordedAt": "timestamp",
+        "updatedAt": "timestamp"
+      },
+      "relations": {
+        "customer": { "rel": "synza_customers", "column": "customerId" },
+        "feature": { "rel": "synza_features", "column": "featureId" },
+        "predecessorEntitlement": {
+          "rel": "synza_entitlements",
+          "column": "predecessorEntitlementId"
+        },
+        "productFeature": { "rel": "synza_product_features", "column": "productFeatureId" },
+        "subscription": { "rel": "synza_subscriptions", "column": "subscriptionId" }
+      },
+      "indexes": [
+        "subscriptionId",
+        "customerId",
+        ["customerId", "featureId"],
+        ["subscriptionId", "featureId"]
+      ]
+    },
+    "synza_features": {
+      "columns": {
+        "featureId": "string",
+        "kind": { "enum": ["boolean", "metered"] },
+        "unit": "string?",
+        "recordedAt": "timestamp",
+        "updatedAt": "timestamp"
+      },
+      "indexes": ["featureId"]
+    },
+    "synza_product_features": {
+      "columns": {
+        "planVersionId": "uuid",
+        "featureId": "uuid",
+        "limit": "bigint?",
+        "resetInterval": { "enum": ["day", "week", "month", "year"], "optional": true },
+        "replacementPolicy": { "enum": ["fresh", "continue"], "optional": true },
+        "recordedAt": "timestamp",
+        "updatedAt": "timestamp"
+      },
+      "relations": {
+        "feature": { "rel": "synza_features", "column": "featureId" },
+        "planVersion": { "rel": "synza_products", "column": "planVersionId" }
+      },
+      "indexes": ["planVersionId", ["planVersionId", "featureId"]]
+    },
+    "synza_products": {
+      "columns": {
+        "planId": "string",
+        "version": "bigint",
+        "name": "string?",
+        "groupId": "string?",
+        "isDefault": { "type": "boolean", "default": false },
+        "amountMinor": "bigint?",
+        "currency": { "enum": ["usd", "eur"], "optional": true },
+        "billingInterval": { "enum": ["month", "year"], "optional": true },
+        "taxTreatment": { "enum": ["inclusive", "exclusive"], "optional": true },
+        "publishedAt": "timestamp?",
+        "recordedAt": "timestamp",
+        "updatedAt": "timestamp"
+      },
+      "indexes": ["planId", ["planId", "version"], ["groupId", "isDefault"]]
+    },
+    "synza_report_receipts": {
+      "columns": {
+        "customerId": "uuid",
+        "attemptId": "string",
+        "featureId": "uuid",
+        "amount": "bigint",
+        "decidedAt": "timestamp",
+        "decisionSequence": "bigint",
+        "success": "boolean",
+        "consumed": "bigint",
+        "deductions": {
+          "json": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "allocationId": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+                  "type": "string"
+                },
+                "entitlementId": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+                  "type": "string"
+                },
+                "periodId": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+                  "type": "string"
+                },
+                "quantity": { "type": "string" }
+              },
+              "required": ["entitlementId", "periodId", "allocationId", "quantity"],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "recordedAt": "timestamp",
+        "updatedAt": "timestamp"
+      },
+      "relations": {
+        "customer": { "rel": "synza_customers", "column": "customerId" },
+        "feature": { "rel": "synza_features", "column": "featureId" }
+      },
+      "indexes": [
+        "customerId",
+        ["customerId", "attemptId"],
+        ["customerId", "decisionSequence"],
+        ["customerId", "featureId", "decidedAt"]
+      ]
+    },
+    "synza_subscriptions": {
+      "columns": {
+        "customerId": "uuid",
+        "planVersionId": "uuid",
+        "sourceAssignmentId": "uuid?",
+        "phase": { "enum": ["scheduled", "assigned", "ended"] },
+        "scheduledFor": "timestamp?",
+        "activationAcceptedAt": "timestamp?",
+        "effectiveAt": "timestamp?",
+        "activationSequence": "bigint?",
+        "endedAt": "timestamp?",
+        "endSequence": "bigint?",
+        "acceptedCoverage": {
+          "json": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "endsAt": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+                "startsAt": { "type": "string" }
+              },
+              "required": ["startsAt", "endsAt"],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "default": []
+        },
+        "recordedAt": "timestamp",
+        "updatedAt": "timestamp"
+      },
+      "relations": {
+        "customer": { "rel": "synza_customers", "column": "customerId" },
+        "planVersion": { "rel": "synza_products", "column": "planVersionId" },
+        "sourceAssignment": { "rel": "synza_subscriptions", "column": "sourceAssignmentId" }
+      },
+      "indexes": ["customerId", "sourceAssignmentId", ["planVersionId", "phase", "customerId"]]
+    }
+  }
+}

@@ -22,7 +22,9 @@ Exclusions: [Catalog](catalog.md) owns publication, Product coordination, and Ca
 
 Implemented: internal [receipt](../packages/stripe/src/webhook/receiveWebhookEvent.ts) and [consumer](../packages/stripe/src/webhook/consumeSubscriptionUpdate.ts) for current-lifecycle `customer.subscription.updated`, using stored input and an existing claim.
 
-Verification: disposable native Jazz probes cover deduplication, input/claim checks, concurrent completion, rollback, and reentry. Generated app handles compile against both operations. Provider HTTP and malformed-input reads use doubles. SQLite close/reopen preserves input; it does not prove processor startup recovery or existing-store migration.
+Retained [receipt checks](../packages/stripe/test/webhook/receiveWebhookEvent.test.ts) cover duplicate-state preservation and conflicting input. [Claim checks](../packages/stripe/test/webhook/consumeSubscriptionUpdate.test.ts) reject replaced tokens before provider calls, callbacks, or billing changes. Both use native Jazz memory and generated tables; transport and callbacks are doubles. Claim transitions are seeded; successful reconciliation and processor recovery are not exercised.
+
+Disposable native Jazz probes cover deduplication, input/claim checks, concurrent completion, rollback, and reentry. Generated app handles compile against both operations. Provider HTTP and malformed-input reads use doubles. SQLite close/reopen preserves input; it does not prove processor startup recovery or existing-store migration.
 
 Remaining: signature-verified HTTP ingress, claim/reclaim, discovery, and processor lifecycle. Full historical event recovery and live Stripe behavior remain unverified.
 

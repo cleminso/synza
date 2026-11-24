@@ -5,6 +5,10 @@ Start with [lat.md/lat.md](lat.md/lat.md).
 ## Contents
 
 - [Design and code](#design-and-code)
+- [Testing](#testing)
+  - [When to add a test](#when-to-add-a-test)
+  - [Assertions and failures](#assertions-and-failures)
+  - [When to stop](#when-to-stop)
 - [Effect and Jazz](#effect-and-jazz)
 - [Documentation and progress](#documentation-and-progress)
 
@@ -27,8 +31,35 @@ Start with [lat.md/lat.md](lat.md/lat.md).
 - Choose domain building blocks from required behavior and guarantees, not from an architectural checklist. Follow the [execution boundaries](lat.md/architecture/boundaries.md#domain-building-blocks); do not impose a fixed module template.
 - Extract shared code when repeated behavior has the same meaning.
 - Before completion, trace affected operations and callers. Check for unclear expressions, duplication, unused code or error variants, redundant wrappers, and unnecessary abstractions. Distinguish style preferences from defects.
-- For behavioral fixes, reproduce the defect before editing. Derive expected results from owning contracts, not the implementation. For coordination and recovery changes, inject failures between dependent steps and during evidence persistence, then verify reentry across changed boundaries. Assert preserved state and the absence of forbidden effects.
-- While the test strategy is deferred, verify changes with disposable probes. Report compiler, local execution, and real integration results separately, including failures. Name test doubles and unverified guarantees. Obtain approval before adding retained tests or fixtures. Discuss an `e2e` strategy when the main modules exist.
+
+## Testing
+
+### When to add a test
+
+Within approved implementation scope, agents may add or update focused tests without separate per-test approval when:
+
+- Fixing a confirmed contract violation.
+- Adding or changing observable behavior.
+- Changing transaction, persistence, retry, or ownership boundaries.
+- Refactoring code whose failure could affect money, access, or replay.
+
+Reuse existing checks and fixtures. New harnesses, dependencies, or broad backfills need approval unless already in scope. Use disposable probes for exploration.
+
+### Assertions and failures
+
+- Each test must protect an agreed Lat guarantee. Link non-obvious assertions to their owning contract.
+- For bug fixes, first confirm a contract violation, then add a failing regression check before changing production code.
+- Classify failures as implementation defects, wrong expectations, or invalid fixtures. Change production only for confirmed in-scope defects. Obtain approval for scope or contract changes.
+- Use runtime tests for executed behavior and compiler checks for type contracts.
+- Assert results, preserved state, and forbidden effects. Avoid private call-sequence assertions and production abstractions added only for mocks.
+- For coordination and recovery, inject failures between dependent steps and during evidence persistence. Verify reentry across changed boundaries and preserved operation identity.
+- Prefer real Jazz storage for storage guarantees. Review test expectations separately from implementation.
+- Keep local checks separate from browser and live-provider e2e. External integrations remain opt-in and require approval.
+- Report compiler, local execution, and real integration results separately. Name test doubles and unverified guarantees.
+
+### When to stop
+
+Stop when focused checks cover the agreed guarantees and required validation passes. Do not expand scope for coverage targets or one test per helper. Report gaps and blockers.
 
 ## Effect and Jazz
 

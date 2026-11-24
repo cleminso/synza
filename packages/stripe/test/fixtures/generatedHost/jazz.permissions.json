@@ -1,0 +1,72 @@
+{
+  "$schema": "https://jazz.tools/schemas/jazz.permissions.v1.json",
+  "$generated": {
+    "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
+    "sha256": "469282425929161009b5eed0ab42bf5179c2ddbedf7b4c2ff2968347fd7be4af"
+  },
+  "tables": {
+    "synza_customers": { "read": "false", "insert": "false", "update": "false", "delete": "false" },
+    "synza_entitlements": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_features": { "read": "false", "insert": "false", "update": "false", "delete": "false" },
+    "synza_product_features": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_products": { "read": "false", "insert": "false", "update": "false", "delete": "false" },
+    "synza_report_receipts": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_stripe_customer": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_stripe_invoice": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_stripe_payment_method": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_stripe_product": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_stripe_subscription": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_stripe_webhook_event": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_subscriptions": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    }
+  }
+}

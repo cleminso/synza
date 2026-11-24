@@ -19,10 +19,10 @@ Owners: [Subscriptions](../lat.md/domain/subscriptions.md), [Purchases](../lat.m
 
 Dependencies: [Catalog](catalog.md) readiness, [Customers](customers.md), [Allowance](allowances.md) accounting, [Stripe recovery](stripeExecution.md), and [Billing API](billingApi.md) integration. Free-default setup remains Customers-owned.
 
-Exclusions: HTTP/browser/configured-instance wiring and retained tests. [Stripe execution](stripeExecution.md) owns delivery processing and recovery; [Setup](setup.md) owns processor lifecycle.
+Exclusions: HTTP, browser, and configured-instance wiring. [Stripe execution](stripeExecution.md) owns delivery processing and recovery; [Setup](setup.md) owns processor lifecycle.
 
 Implemented: [subscribe](../packages/stripe/src/subscriptions/subscribe.command.ts) supports Free selection, initial/Free-to-paid Checkout, same-Plan no-op/resume, paid-to-Free scheduling, and same-currency paid scheduling. [Admission](../packages/stripe/src/subscriptions/admitPurchase.command.ts) captures identity, exact versions, and return destinations. [Checkout verification](../packages/stripe/src/subscriptions/checkoutEvidence.ts) supplies terms and settlement evidence for atomic assignment, Allowance, and invoice acceptance.
 
-Limits: immediate paid upgrades and new or unresolved cross-currency execution are disabled; currency cleanup/recovery remains unaccepted. Scheduled activation, renewal, and general financial-correlation consumers remain unfinished. The native check/report type gap is tracked under [Allowances](allowances.md).
+Limits: immediate paid upgrades and new or unresolved cross-currency execution are disabled; currency cleanup/recovery remains unaccepted. Scheduled activation, renewal, and general financial-correlation consumers remain unfinished.
 
 Verification: disposable native Jazz memory probes cover activation, temporal eligibility, replay, occupancy, rollback, uncertain acceptance, and accounting order. Provider HTTP, transition, and destination doubles were used. Live Stripe and complete lifecycle recovery remain unverified.

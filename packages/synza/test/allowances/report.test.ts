@@ -1,0 +1,252 @@
+import { assert, describe, it } from "@effect/vitest";
+import { Effect } from "effect";
+import { createJazz, memory, sqlite, type JazzStore } from "jazz-tools/backend";
+import { Jazz, type JazzDb } from "jazz-tools/effect";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { check, feature, plan, report, SynzaError } from "synza";
+import {
+  acceptReadyVersions,
+  check as checkEffect,
+  report as reportEffect,
+  retainCatalogVersions,
+  upsertCustomer,
+} from "synza/effect";
+import { app } from "../fixtures/generatedHost/jazz.generated.ts";
+import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
+
+const tables = app;
+const customerId = "usage-customer";
+const messages = feature({ id: "messages", kind: "metered", unit: "message" });
+const images = feature({ id: "images", kind: "metered", unit: "image" });
+
+// No provider assignments exist in these local free-Plan tests. This NOOP
+// provider double does not contact Stripe or establish provider guarantees.
+const provider = {
+  occupiedPlanVersions: () => Effect.succeed([]),
+  synchronize: () => Effect.void,
+  cleanUp: () => Effect.void,
+  deleteOwnedRecords: () => Effect.void,
+};
+
+const openStore = Effect.fnUntraced(function* (store: JazzStore) {
+  // Register cleanup before ready(), so startup failures also close the backend.
+  // Do not use an owning Jazz layer: close failures must remain visible.
+  const backend = yield* Effect.acquireRelease(
+    Effect.sync(() => createJazz({ app, permissions, store })),
+    (value) => Effect.promise(() => value.close()),
+  );
+  yield* Effect.promise(() => backend.ready());
+  return Jazz.fromDb(backend.db);
+});
+
+const accountingState = Effect.fnUntraced(function* (db: JazzDb) {
+  return {
+    customers: yield* db.all(tables.synza_customers.orderBy("id")),
+    assignments: yield* db.all(tables.synza_subscriptions.orderBy("id")),
+    entitlements: yield* db.all(tables.synza_entitlements.orderBy("id")),
+    receipts: yield* db.all(tables.synza_report_receipts.orderBy("id")),
+  };
+});
+
+// @lat: [[customers#Free defaults]]
+// @lat: [[allowances#Renewal boundaries]]
+const seedActiveAllowance = Effect.fnUntraced(function* (db: JazzDb) {
+  const versions = yield* retainCatalogVersions(db, tables, {
+    plans: [
+      plan({
+        id: "free",
+        group: "main",
+        isDefault: true,
+        includes: [messages({ limit: 10, reset: "year" }), images({ limit: 10, reset: "year" })],
+      }),
+    ],
+  });
+  yield* acceptReadyVersions(db, tables, versions, () =>
+    Effect.die(new Error("A free Plan must not require paid-version evidence.")),
+  );
+  yield* upsertCustomer(db, tables, { id: customerId }, provider);
+  const state = yield* accountingState(db);
+  assert.strictEqual(state.customers.length, 1);
+  assert.strictEqual(state.assignments.length, 1);
+  const assignment = state.assignments[0]!;
+  assert.strictEqual(assignment.customerId, state.customers[0]!.id);
+  assert.strictEqual(assignment.planVersionId, versions[0]!.id);
+  assert.strictEqual(assignment.phase, "assigned");
+  assert.isNotNull(assignment.activationAcceptedAt);
+  assert.isNotNull(assignment.activationSequence);
+  assert.isNotNull(assignment.effectiveAt);
+  assert.deepStrictEqual(assignment.acceptedCoverage, [
+    { startsAt: assignment.effectiveAt!.toISOString(), endsAt: null },
+  ]);
+  assert.strictEqual(state.entitlements.length, 2);
+  for (const entitlement of state.entitlements) {
+    assert.strictEqual(entitlement.subscriptionId, assignment.id);
+    assert.strictEqual(entitlement.limit, 10n);
+    assert.strictEqual(entitlement.baseConsumed, 0n);
+    assert.deepStrictEqual(entitlement.anchorAt, assignment.effectiveAt);
+    assert.isString(entitlement.periodId);
+  }
+  assert.deepStrictEqual(
+    yield* checkEffect(db, tables, { customerId, featureId: "messages", required: 10 }),
+    { allowed: true, balance: { remaining: 10n } },
+  );
+});
+
+const assertMessageDeduction = Effect.fnUntraced(function* (
+  db: JazzDb,
+  attemptId: string,
+  quantity: bigint,
+) {
+  const receipts = yield* db.all(tables.synza_report_receipts.where({ attemptId }));
+  assert.strictEqual(receipts.length, 1);
+  const receipt = receipts[0]!;
+  const features = yield* db.all(tables.synza_features.where({ featureId: "messages" }));
+  assert.strictEqual(features.length, 1);
+  assert.strictEqual(receipt.featureId, features[0]!.id);
+  assert.strictEqual(receipt.amount, quantity);
+  assert.strictEqual(receipt.success, true);
+  assert.strictEqual(receipt.consumed, quantity);
+  const entitlements = yield* db.all(
+    tables.synza_entitlements.where({ featureId: receipt.featureId }),
+  );
+  assert.strictEqual(entitlements.length, 1);
+  const entitlement = entitlements[0]!;
+  assert.strictEqual(entitlement.customerId, receipt.customerId);
+  assert.strictEqual(entitlement.baseConsumed, quantity);
+  assert.lengthOf(receipt.deductions, 1);
+  const deduction = receipt.deductions[0]!;
+  assert.strictEqual(deduction.entitlementId, entitlement.id);
+  assert.strictEqual(deduction.periodId, entitlement.periodId);
+  assert.isNotEmpty(deduction.allocationId);
+  assert.strictEqual(deduction.quantity, quantity.toString());
+  return receipt;
+});
+
+describe("Usage report acceptance with native Jazz", () => {
+  // @lat: [[reportUsage#Reporting scenarios#Normalize amount and reject changed intent]]
+  // @lat: [[allowances#Report identity and replay]]
+  it.live("replays omitted amount as explicit 1 and preserves accounting on changed intent", () =>
+    Effect.gen(function* () {
+      const db = yield* openStore(memory());
+      yield* seedActiveAllowance(db);
+      const input = { customerId, featureId: "messages", attemptId: "request-42" };
+      const result = yield* Effect.promise(() => report(db, tables, input));
+      assert.deepStrictEqual(result, { success: true, consumed: 1n });
+      const receipt = yield* assertMessageDeduction(db, input.attemptId, 1n);
+      const accepted = yield* accountingState(db);
+
+      assert.deepStrictEqual(yield* reportEffect(db, tables, { ...input, amount: 1 }), result);
+      assert.deepStrictEqual(yield* accountingState(db), accepted);
+      for (const changed of [
+        { ...input, amount: 2 },
+        { ...input, featureId: "images" },
+      ]) {
+        const error = yield* Effect.promise(() =>
+          report(db, tables, changed).catch((error: unknown) => error),
+        );
+        assert(error instanceof SynzaError);
+        assert.strictEqual(error.code, "CONFLICT");
+        assert.deepStrictEqual(yield* accountingState(db), accepted);
+      }
+      assert.strictEqual(accepted.receipts.length, 1);
+      assert.strictEqual(accepted.receipts[0]!.id, receipt.id);
+      assert.deepStrictEqual(
+        yield* Effect.promise(() => check(db, tables, { customerId, featureId: "messages" })),
+        { allowed: true, balance: { remaining: 9n } },
+      );
+      assert.deepStrictEqual(yield* checkEffect(db, tables, { customerId, featureId: "images" }), {
+        allowed: true,
+        balance: { remaining: 10n },
+      });
+    }),
+  );
+
+  // @lat: [[reportUsage#Reporting scenarios#Competing reports with insufficient allowance]]
+  // @lat: [[storage#Report acceptance]]
+  it.live("accepts only one of two competing 7-unit reports against 10 units", () =>
+    Effect.gen(function* () {
+      const db = yield* openStore(memory());
+      yield* seedActiveAllowance(db);
+      const inputs = ["attempt-a", "attempt-b"].map((attemptId) => ({
+        customerId,
+        featureId: "messages",
+        attemptId,
+        amount: 7,
+      }));
+      const results = yield* Effect.promise(() =>
+        Promise.all(inputs.map((input) => report(db, tables, input))),
+      );
+      assert.strictEqual(results.filter((result) => result.success).length, 1);
+      assert.strictEqual(results.filter((result) => !result.success).length, 1);
+      assert.strictEqual(
+        results.reduce((sum, result) => sum + result.consumed, 0n),
+        7n,
+      );
+      const accepted = yield* accountingState(db);
+      assert.strictEqual(accepted.receipts.length, 2);
+      assert.strictEqual(new Set(accepted.receipts.map((receipt) => receipt.id)).size, 2);
+      for (const [index, input] of inputs.entries()) {
+        const receipt = accepted.receipts.find((row) => row.attemptId === input.attemptId)!;
+        assert.isDefined(receipt);
+        assert.strictEqual(receipt.amount, 7n);
+        assert.deepStrictEqual(
+          { success: receipt.success, consumed: receipt.consumed },
+          results[index],
+        );
+        if (receipt.success) {
+          yield* assertMessageDeduction(db, input.attemptId, 7n);
+        } else {
+          assert.deepStrictEqual(results[index], { success: false, consumed: 0n });
+          assert.deepStrictEqual(receipt.deductions, []);
+        }
+        assert.deepStrictEqual(yield* reportEffect(db, tables, input), results[index]);
+      }
+      assert.deepStrictEqual(yield* accountingState(db), accepted);
+      assert.deepStrictEqual(
+        yield* checkEffect(db, tables, { customerId, featureId: "messages" }),
+        { allowed: true, balance: { remaining: 3n } },
+      );
+    }),
+  );
+
+  // @lat: [[allowances#Report identity and replay]]
+  // @lat: [[storage#Report acceptance]]
+  // A clean same-process reopen tests persistence, not crash recovery.
+  it.live("replays the same receipt after clean SQLite close and same-store reopen", () =>
+    Effect.gen(function* () {
+      const directory = yield* Effect.acquireRelease(
+        Effect.promise(() => mkdtemp(join(tmpdir(), "synza-report-"))),
+        (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
+      );
+      const input = { customerId, featureId: "messages", attemptId: "persistent-report" };
+      const accepted = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const db = yield* openStore(sqlite({ path: directory }));
+          yield* seedActiveAllowance(db);
+          assert.deepStrictEqual(yield* reportEffect(db, tables, input), {
+            success: true,
+            consumed: 1n,
+          });
+          yield* assertMessageDeduction(db, input.attemptId, 1n);
+          return yield* accountingState(db);
+        }),
+      );
+      const db = yield* openStore(sqlite({ path: directory }));
+      assert.deepStrictEqual(yield* accountingState(db), accepted);
+      assert.deepStrictEqual(
+        yield* Effect.promise(() => report(db, tables, { ...input, amount: 1 })),
+        { success: true, consumed: 1n },
+      );
+      assert.deepStrictEqual(yield* accountingState(db), accepted);
+      const receipt = yield* assertMessageDeduction(db, input.attemptId, 1n);
+      assert.strictEqual(receipt.id, accepted.receipts[0]!.id);
+      assert.strictEqual(accepted.receipts.length, 1);
+      assert.deepStrictEqual(
+        yield* Effect.promise(() => check(db, tables, { customerId, featureId: "messages" })),
+        { allowed: true, balance: { remaining: 9n } },
+      );
+    }),
+  );
+});

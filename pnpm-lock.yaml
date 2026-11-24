@@ -176,6 +176,9 @@ catalogs:
     '@effect/tsgo':
       specifier: 0.59.0
       version: 0.59.0
+    '@effect/vitest':
+      specifier: 4.1.5
+      version: 4.1.5
     '@types/node':
       specifier: ^26.6.6
       version: 26.6.6
@@ -197,6 +200,7 @@ catalogs:
 
 overrides:
   vite@*: npm:@voidzero-dev/vite-plus-core@1.3.0
+  vitest@*: 5.0.5
   '@opentelemetry/api': 1.9.1
 
 packageExtensionsChecksum: sha256-qB7XL1dGGkpPqR9VqoNmTJz34G1fOfUS8hcRJ3z44Qw=
@@ -208,6 +212,9 @@ importers:
       '@effect/tsgo':
         specifier: 'catalog:'
         version: 0.59.0
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.1.5(effect@4.1.5)(vitest@5.0.5)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.6
@@ -226,6 +233,9 @@ importers:
       vite-plus:
         specifier: 'catalog:'
         version: 1.3.0(@opentelemetry/api@1.9.1)(@types/node@26.6.6)(@vitest/ui@5.0.5)(esbuild@0.27.7)(typescript@7.0.2)(yaml@2.9.1)
+      vitest:
+        specifier: 5.0.5
+        version: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@26.6.6)(@vitest/browser-preview@5.0.5)(@vitest/ui@5.0.5)(@voidzero-dev/vite-plus-core@1.3.0(@types/node@26.6.6)(esbuild@0.27.7)(typescript@7.0.2)(yaml@2.9.1))
 
   packages/stripe:
     dependencies:
@@ -311,6 +321,12 @@ packages:
   '@effect/tsgo@0.59.0':
     resolution: {integrity: sha512-w7jKzhc4h+3gO/arsVU281xN2btAoh8BiXy6pSuoe4nS38pREw3d1IbPQzbxnC85AHIE5xfJxV0v7iUgNJS79A==}
     hasBin: true
+
+  '@effect/vitest@4.1.5':
+    resolution: {integrity: sha512-18u1013wkJtSelk1ZYLc/5aUnluTQyDfi2hAemkJW1GQ9qXw4mtPSiSf0AXZPhesmGCvG1Dk2C4JYD2sz+R72w==}
+    peerDependencies:
+      effect: ^4.1.5
+      vitest: 5.0.5
 
   '@esbuild/aix-ppc64@0.27.7':
     resolution: {integrity: sha512-EKX3Qwmhz1eMdEJokhALr0YiD0lhQNwDqkPYyPhiSwKrh7/4KRjQc04sZ8db+5DVVnZ1LmbNDI1uAMPEUBnQPg==}
@@ -2925,6 +2941,11 @@ snapshots:
       '@effect/tsgo-linux-x64': 0.59.0
       '@effect/tsgo-win32-arm64': 0.59.0
       '@effect/tsgo-win32-x64': 0.59.0
+
+  '@effect/vitest@4.1.5(effect@4.1.5)(vitest@5.0.5)':
+    dependencies:
+      effect: 4.1.5
+      vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@26.6.6)(@vitest/browser-preview@5.0.5)(@vitest/ui@5.0.5)(@voidzero-dev/vite-plus-core@1.3.0(@types/node@26.6.6)(esbuild@0.27.7)(typescript@7.0.2)(yaml@2.9.1))
 
   '@esbuild/aix-ppc64@0.27.7':
     optional: true

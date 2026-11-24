@@ -10,20 +10,24 @@
     "verbatimModuleSyntax": true,
     "paths": {
       "#synza/*": ["./packages/synza/src/*"],
-      "#stripe/*": ["./packages/stripe/src/*"],
+      "#stripe/*": ["./packages/stripe/src/*"]
     },
     "plugins": [
       {
         "name": "@effect/language-service",
         "effectFn": ["span", "untraced"],
         "inlays": true,
-      },
-    ],
+        // Permit the selected test adapter without relaxing production diagnostics.
+        "overrides": [
+          {
+            "include": ["packages/*/test/**/*.test.ts"],
+            "options": {
+              "allowedUnstableApis": ["@effect/vitest#it"]
+            }
+          }
+        ]
+      }
+    ]
   },
-  "include": [
-    "packages/**/*.ts",
-    "packages/**/*.mts",
-    "e2e/**/*.ts",
-    "vite.config.mts",
-  ],
+  "include": ["packages/**/*.ts", "packages/**/*.mts", "e2e/**/*.ts", "vite.config.mts"]
 }
