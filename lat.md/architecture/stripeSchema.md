@@ -276,6 +276,7 @@ Set `detachedAt` only from verified detachment facts. Accepted detachment is ter
 | --- | --- | --- | --- |
 | `eventId` | String | `Event.id` | Unique delivery-processing identity. |
 | `type` | String | `Event.type` | Identify the notification during inspection and failure diagnosis. |
+| `processingInput` | Versioned JSON or null | Verified snapshot identities and trusted destination | Required for new receipts; null on legacy rows. Separate from diagnostics. |
 | `payload` | Typed normalized event payload or null | Synza normalization of `Event.data.object` and derived actions | Inspect the facts and actions handled for the event, subject to diagnostic redaction and retention. |
 | `status` | `pending`, `processing`, `processed`, or `blocked` | Stripe integration processing state | Separate durable pending work, active claims, accepted completion, and stopped automatic attempts. |
 | `nextAttemptAt` | Timestamp or null | Stripe integration scheduling | Earliest eligible pending attempt; null outside `pending`. |
@@ -287,9 +288,17 @@ Set `detachedAt` only from verified detachment facts. Accepted detachment is ter
 | `processedAt` | Timestamp or null | Synza successful completion | Successful atomic completion time; null until completion is accepted. |
 | `error` | String or null | Synza processing failure | Sanitized diagnostic from the latest failed processing attempt. |
 
-The declarations represent scheduling and ownership, not a complete durable inbox. The processing envelope, ingress, and processor remain unfinished. These Stripe-specific facts belong to the integration, not Synza core.
+Processing input belongs to the Stripe integration, not Synza core.
 
 The agreed processing input is an internal versioned envelope of verified snapshot facts, separate from diagnostic `payload`. Its fields and codecs must preserve sufficient facts for each [[stripeNotifications#Notifications and reconciliation|selected event]]. Implement encoding and compatibility fixtures without storing credentials or raw signed bodies. The supported `blockedReason` codes and diagnostic encoding remain implementation work.
+
+Version `1` stores `{ version: 1, webhookIdentities }` for current-lifecycle `customer.subscription.updated` reconciliation. Identities bind the event, original operation, exact Plan version, Customer, Subscription, API version, and destination. They do not preserve historical state or settlement proof.
+
+Matching duplicate receipts preserve the record. Reject conflicting content, multiple matching rows, missing input, unknown versions, and extra fields without replacing stored evidence.
+
+Apply input validation to legacy `processed` rows too; rejection does not revoke completion or select an HTTP response. Never rebuild input from diagnostic `payload`. Migrate the column through the owning complete app under [[setup#Integration configuration and lifecycle#Host-managed generation|host generation]].
+
+After provider verification, require stored input to remain unchanged before effects or completion replay. Verify current claim ownership before writing effects and completion.
 
 Write boundaries must enforce the following state rules; column nullability alone does not enforce them:
 

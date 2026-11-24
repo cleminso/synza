@@ -3,8 +3,9 @@
 Complete durable webhook processing and recovery for selected Stripe operations. Domain owners decide billing consequences.
 
 - [ ] [ready] Implement the agreed Stripe processing and recovery paths.
-  - Next action: define versioned recovery inputs for the selected snapshot events.
+  - Next action: implement claim/reclaim transitions over stored work.
   - Steps:
+    - [x] Implement versioned input and internal deduplicated receipt for the current-lifecycle `customer.subscription.updated` subset; consume stored input under an existing claim.
     - [ ] Implement signature-verified ingress and durable, deduplicated recovery envelopes before acknowledgment.
     - [ ] Implement indexed startup/due-work discovery, finite retries, ownership-token claims/reclaims, and atomic local effects/completion.
     - [ ] Implement original-request correlation, selected SDK retry rules, uncertain remote/local outcome reconciliation, and durable blocked diagnostics.
@@ -19,7 +20,11 @@ Dependencies: [Setup](setup.md) owns lifecycle admission; [Subscriptions](subscr
 
 Exclusions: [Catalog](catalog.md) owns publication, Product coordination, and Catalog recovery. Reuse common request machinery without duplicating those tasks. Host callbacks remain best-effort.
 
-Evidence: [Stripe schema](../packages/stripe/src/jazz/stripe.schema.ts) declares discovery indexes; ingress and processor execution are absent and unverified.
+Implemented: internal [receipt](../packages/stripe/src/webhook/receiveWebhookEvent.ts) and [consumer](../packages/stripe/src/webhook/consumeSubscriptionUpdate.ts) for current-lifecycle `customer.subscription.updated`, using stored input and an existing claim.
+
+Verification: disposable native Jazz probes cover deduplication, input/claim checks, concurrent completion, rollback, and reentry. Generated app handles compile against both operations. Provider HTTP and malformed-input reads use doubles. SQLite close/reopen preserves input; it does not prove processor startup recovery or existing-store migration.
+
+Remaining: signature-verified HTTP ingress, claim/reclaim, discovery, and processor lifecycle. Full historical event recovery and live Stripe behavior remain unverified.
 
 - [x] [done] Reject invalid calendar instants in retained request evidence before reconciliation accepts another write.
   - Scope: Customer and Catalog read boundaries; preserve optional fields, existing failure codes, and generated storage definitions.
