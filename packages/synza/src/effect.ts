@@ -11,7 +11,33 @@ export {
   acceptReadyVersions,
   CatalogReadinessError,
   currentReadyVersions,
+  selectReadyVersions,
 } from "./catalog/catalogReadiness.ts";
+export type { PlanFields } from "./catalog/retainCatalogVersions.command.ts";
+export { findCustomer, validateCustomerId } from "./customers/customer.ts";
+export { billingStorageErrorCode } from "./error/billingError.ts";
+export {
+  PurchaseError,
+  captureDestinations,
+  resolveDestinations,
+} from "./subscriptions/purchase.ts";
+export type { PurchaseInput, SubscribeResult } from "./subscriptions/purchase.ts";
+export {
+  activateFreeAssignment,
+  activatePaidAssignment,
+  scheduleAssignment,
+  activateScheduledAssignment,
+  extendAssignmentCoverage,
+  terminateAssignment,
+  clearFutureAssignment,
+} from "./subscriptions/activateFreeAssignment.ts";
+export { assignmentStateAt } from "./subscriptions/assignmentStateAt.ts";
+export type {
+  FreeAssignmentTables,
+  SubscriptionTables,
+  VerifiedAssignmentCoverage,
+  VerifiedSourceCancellation,
+} from "./subscriptions/activateFreeAssignment.ts";
 export { billingTransaction } from "./jazz/billingTransaction.ts";
 export { CustomerError, customerStorageError, isCustomerMetadata } from "./customers/customer.ts";
 export { deleteCustomer } from "./customers/deleteCustomer.command.ts";

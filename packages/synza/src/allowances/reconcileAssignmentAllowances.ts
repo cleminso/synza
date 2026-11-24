@@ -1,7 +1,8 @@
 import { Effect } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import { accountingError, mapAllowanceError } from "./allowance.ts";
-import type { AllowanceTables } from "./allowance.storage.ts";
+import type { AssignmentAllowanceTables } from "./allowance.storage.ts";
+import { SynzaError } from "../error/synzaError.ts";
 import { validateActivationCoverage } from "./accounting.ts";
 import { reconcileEntitlements } from "./evaluation.ts";
 import { nonnegativeCounter } from "../jazz/quantity.ts";
@@ -11,7 +12,7 @@ import { nonnegativeCounter } from "../jazz/quantity.ts";
 // serializable transaction. This seam neither verifies payment nor accepts writes.
 export const reconcileAssignmentAllowances = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: AllowanceTables,
+  tables: AssignmentAllowanceTables,
   options: { readonly assignmentId: string; readonly asOf: Date },
 ) {
   const assignments = yield* tx.all(
@@ -36,8 +37,13 @@ export const reconcileAssignmentAllowances = Effect.fnUntraced(function* (
     }),
   );
   const customer = customers[0];
-  if (customers.length !== 1 || customer === undefined || customer.removalId !== null) {
+  if (customers.length !== 1 || customer === undefined) {
     return yield* Effect.fail(accountingError());
+  }
+  if (customer.removalId !== null) {
+    return yield* Effect.fail(
+      new SynzaError({ code: "CONFLICT", message: "Customer removal is in progress." }),
+    );
   }
   const sequence = yield* Effect.try({
     try: () => {

@@ -3,7 +3,7 @@
 Complete access checks and usage accounting. Subscription activation supplies eligibility facts; this scope does not decide payment acceptance.
 
 - [ ] [ready] Implement the agreed Allowance capability.
-  - Next action: connect verified Subscription changes to the transaction-composable accounting operation.
+  - Next action: make direct check/report accept native generated tables.
   - Steps:
     - [x] Implement Boolean and metered evaluation, exact arithmetic, quantity validation, and consumption ordering.
     - [x] Implement lazy renewal, boundary reconciliation, and Fresh/Continue accounting without rewriting accepted deductions.
@@ -11,6 +11,9 @@ Complete access checks and usage accounting. Subscription activation supplies el
     - [x] Implement lasting report identity, normalized intent, conflicts, and replay before current allowance evaluation.
     - [ ] Connect the shared operations to [Billing API](billingApi.md); preserve one authority-acceptance path.
       - Direct `(db, tables, input)` exports exist on both server surfaces. Configured instance wiring remains with [Setup](setup.md) and Billing API.
+      - [ ] [ready] Correct native generated-handle types for direct check/report.
+        - Complete when: both surfaces accept generated host tables without casts.
+        - Evidence: native generated handles fail assignment at the Entitlement `include` query because the operation types omit required native metadata.
     - [ ] Verify competing consumption, invalid-target correction, retained refusals, historical replay, renewal/replacement ordering, confirmed conflicts, uncertain acceptance, quantity bounds, and actual query work.
       - Local and clean-reopen evidence is below. Physical candidate growth is observed; remote acceptance and production query bounds remain unverified.
   - Complete when: authorized callers can check and report through both server surfaces, and the owning reporting scenarios pass with explicit evidence.

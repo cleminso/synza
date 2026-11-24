@@ -270,6 +270,19 @@ export function reconcileEntitlementAccounting(
   }
   nonnegativeCounter(terms.limit);
   if (terms.resetInterval === null) throw accountingError();
+  const source = options.predecessor;
+  // Validate the same continuation contract at acceptance, even when activation
+  // is future-effective. The temporal guard below still prevents allocation.
+  if (
+    terms.replacementPolicy === "continue" &&
+    source !== undefined &&
+    (source.resetInterval !== terms.resetInterval || source.entitlement.anchorAt === null)
+  ) {
+    throw new SynzaError({
+      code: "INVALID_INPUT",
+      message: "Incompatible allowance continuation.",
+    });
+  }
   if (
     assignment.effectiveAt === null ||
     assignment.activationAcceptedAt === null ||
@@ -303,16 +316,9 @@ export function reconcileEntitlementAccounting(
     let consumed = original.baseConsumed ?? initial.baseConsumed;
     let periodId = initial.periodId;
     let allocationId = periodId;
-    const source = options.predecessor;
     let sourceAllocation: AllocationIdentity | undefined;
     if (terms.replacementPolicy === "continue" && source !== undefined) {
-      if (source.resetInterval !== terms.resetInterval || source.entitlement.anchorAt === null) {
-        throw new SynzaError({
-          code: "INVALID_INPUT",
-          message: "Incompatible allowance continuation.",
-        });
-      }
-      anchor = source.entitlement.anchorAt;
+      anchor = source.entitlement.anchorAt!;
       ordinal = nonnegativeCounter(
         periodOrdinalAt(anchor, terms.resetInterval, assignment.effectiveAt),
       );

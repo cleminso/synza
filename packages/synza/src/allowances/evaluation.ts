@@ -10,7 +10,13 @@ import {
   type MeteredAllowance,
 } from "./accounting.ts";
 import { accountingError } from "./allowance.ts";
-import type { AllowanceTables, Assignment, Entitlement, Inclusion } from "./allowance.storage.ts";
+import type {
+  AllowanceTables,
+  AssignmentAllowanceTables,
+  Assignment,
+  Entitlement,
+  Inclusion,
+} from "./allowance.storage.ts";
 
 export const requireCustomer = Effect.fnUntraced(function* (
   tx: JazzTransaction,
@@ -29,7 +35,7 @@ export const requireCustomer = Effect.fnUntraced(function* (
 // Reads and writes use the caller's transaction. This helper never accepts it.
 export const reconcileEntitlements = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: AllowanceTables,
+  tables: AssignmentAllowanceTables,
   options: {
     readonly entitlements: readonly Entitlement[];
     readonly asOf: Date;
@@ -93,15 +99,18 @@ export const reconcileEntitlements = Effect.fnUntraced(function* (
       inclusion.replacementPolicy === "continue" &&
       assignment.sourceAssignmentId !== null &&
       assignment.effectiveAt !== null &&
-      assignment.effectiveAt <= asOf &&
       assignment.activationSequence !== null
     ) {
       const sourceAssignment = yield* assignmentFor(assignment.sourceAssignmentId);
+      // @lat: [[subscriptions#External changes]]
+      // Verified termination can shorten an already captured predecessor later
+      // in business order. A shared-boundary end still needs the original order.
       if (
         sourceAssignment.endedAt === null ||
         sourceAssignment.endedAt > assignment.effectiveAt ||
         sourceAssignment.endSequence === null ||
-        sourceAssignment.endSequence > assignment.activationSequence
+        (sourceAssignment.endedAt.getTime() === assignment.effectiveAt.getTime() &&
+          sourceAssignment.endSequence > assignment.activationSequence)
       ) {
         return yield* Effect.fail(accountingError());
       }
@@ -116,7 +125,11 @@ export const reconcileEntitlements = Effect.fnUntraced(function* (
       const source = matches[0];
       if (source !== undefined) {
         predecessor = {
-          entitlement: yield* visit(source, assignment.effectiveAt),
+          // Preflight future Continue terms without earning future allocations.
+          entitlement: yield* visit(
+            source,
+            new Date(Math.min(asOf.getTime(), assignment.effectiveAt.getTime())),
+          ),
           resetInterval: (yield* inclusionFor(source.productFeatureId)).resetInterval,
         };
       }
@@ -138,9 +151,24 @@ export const reconcileEntitlements = Effect.fnUntraced(function* (
     completed.set(original.id, reconciled.entitlement);
     return reconciled.entitlement;
   });
-  for (const row of options.entitlements) yield* visit(row, options.asOf);
+  const roots: Entitlement[] = [];
+  for (const row of options.entitlements) {
+    const assignment = yield* assignmentFor(row.subscriptionId);
+    // @lat: [[subscriptions#Same-Plan resume]]
+    // Retired future targets can match the ending query before their original
+    // boundary. They have no eligible interval and must not preflight a restored
+    // source or initialize target accounting.
+    if (
+      assignment.phase === "ended" &&
+      assignment.effectiveAt !== null &&
+      assignment.endedAt?.getTime() === assignment.effectiveAt.getTime()
+    )
+      continue;
+    roots.push(row);
+    yield* visit(row, options.asOf);
+  }
   return {
-    entitlements: options.entitlements.map((row) => completed.get(row.id) ?? row),
+    entitlements: roots.map((row) => completed.get(row.id) ?? row),
     assignmentRows,
     termRows,
     changed,
@@ -157,19 +185,32 @@ export const evaluateAllowances = Effect.fnUntraced(function* (
     readonly sequence: bigint;
   },
 ) {
-  const rows = yield* tx.all(
-    // @lat: [[schema#Representation status#Accounting query validation]]
-    // Require the relation to exclude ended roots, not merely omit their included data.
-    // Ended predecessors and explicit historical repair use their own scoped reads.
-    tables.synza_entitlements
-      .where({
-        customerId: options.customerRowId,
-        featureId: options.featureRowId,
-      })
+  // @lat: [[schema#Representation status#Accounting query validation]]
+  // An early accepted replacement can end its source at a future instant.
+  // Keep that source until its cutoff without loading fully ended history.
+  const roots = tables.synza_entitlements.where({
+    customerId: options.customerRowId,
+    featureId: options.featureRowId,
+  });
+  const assigned = yield* tx.all(
+    roots
       .include({ subscription: tables.synza_subscriptions.where({ phase: "assigned" }) })
       .requireIncludes(),
   );
-  const reconciled = yield* reconcileEntitlements(tx, tables, { ...options, entitlements: rows });
+  const ending = yield* tx.all(
+    roots
+      .include({
+        subscription: tables.synza_subscriptions.where({
+          phase: "ended",
+          endedAt: { gt: options.asOf },
+        }),
+      })
+      .requireIncludes(),
+  );
+  const reconciled = yield* reconcileEntitlements(tx, tables, {
+    ...options,
+    entitlements: [...assigned, ...ending],
+  });
   return yield* Effect.try({
     try: () => {
       const allocations: MeteredAllowance[] = [];

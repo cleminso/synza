@@ -11,10 +11,10 @@ const decodeDate = Schema.decodeUnknownOption(Schema.DateFromString);
 // @lat: [[schema#Representation status#Embedded JSON encoding]]
 // Native parsing permits offsets and rollover dates. Stored instants must round-trip exactly.
 const InstantText = Schema.String.check(
-  Schema.makeFilter<string>((value) => {
-    const date = decodeDate(value);
-    return value.length === 24 && Option.isSome(date) && date.value.toISOString() === value;
-  }),
+  Schema.makeFilter<string>((value) =>
+    value.length === 24 &&
+    Option.exists(decodeDate(value), (date) => date.toISOString() === value),
+  ),
 );
 export const CanonicalInstantSchema = InstantText.pipe(Schema.decodeTo(Schema.DateFromString));
 

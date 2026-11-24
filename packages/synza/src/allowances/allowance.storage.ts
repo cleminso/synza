@@ -76,6 +76,15 @@ type EntitlementQuery = QueryBuilder<Entitlement> & {
     requireIncludes(): QueryBuilder<Entitlement>;
   };
 };
+type EntitlementTable<Query = QueryBuilder<Entitlement>> = Table<
+  Entitlement,
+  Omit<Entitlement, "id" | keyof OptionalEntitlementFields> & Partial<OptionalEntitlementFields>,
+  | { customerId: string }
+  | { customerId: string; featureId: string }
+  | { subscriptionId: string }
+  | { subscriptionId: string; featureId: string },
+  Query
+>;
 export type AllowanceTables = Pick<CustomerTables, "synza_customers"> & {
   readonly synza_features: Table<
     { readonly id: string; readonly featureId: string; readonly kind: "boolean" | "metered" },
@@ -85,25 +94,24 @@ export type AllowanceTables = Pick<CustomerTables, "synza_customers"> & {
   readonly synza_subscriptions: Table<
     Assignment,
     unknown,
-    { customerId: string } | { id: string } | { phase: "assigned" }
+    { customerId: string } | { id: string } | { phase: "assigned" } |
+      { phase: "ended"; endedAt: { gt: Date } }
   >;
   readonly synza_product_features: Table<
     Inclusion,
     unknown,
     { planVersionId: string } | { id: string }
   >;
-  readonly synza_entitlements: Table<
-    Entitlement,
-    Omit<Entitlement, "id" | keyof OptionalEntitlementFields> & Partial<OptionalEntitlementFields>,
-    | { customerId: string }
-    | { customerId: string; featureId: string }
-    | { subscriptionId: string }
-    | { subscriptionId: string; featureId: string },
-    EntitlementQuery
-  >;
+  readonly synza_entitlements: EntitlementTable<EntitlementQuery>;
   readonly synza_report_receipts: Table<
     Receipt,
     Omit<Receipt, "id"> & Recorded,
     { customerId: string; attemptId: string } | { customerId: string }
   >;
 };
+
+// Reconciliation does not use relational includes or reporting receipts.
+export type AssignmentAllowanceTables = Pick<
+  AllowanceTables,
+  "synza_customers" | "synza_subscriptions" | "synza_product_features"
+> & { readonly synza_entitlements: EntitlementTable };
