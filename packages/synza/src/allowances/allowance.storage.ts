@@ -69,13 +69,15 @@ export type Receipt = {
   readonly consumed: bigint;
   readonly deductions: unknown;
 };
-type EntitlementQuery = QueryBuilder<Entitlement> & {
-  include(relations: {
-    readonly subscription: QueryBuilder<Assignment>;
-  }): QueryBuilder<Entitlement> & {
-    requireIncludes(): QueryBuilder<Entitlement>;
+// Infer native relation metadata from the subscription query, not its include consumer.
+type EntitlementQuery<SubscriptionQuery extends QueryBuilder<Assignment>> =
+  QueryBuilder<Entitlement> & {
+    include(relations: {
+      readonly subscription: NoInfer<SubscriptionQuery>;
+    }): QueryBuilder<Entitlement> & {
+      requireIncludes(): QueryBuilder<Entitlement>;
+    };
   };
-};
 type EntitlementTable<Query = QueryBuilder<Entitlement>> = Table<
   Entitlement,
   Omit<Entitlement, "id" | keyof OptionalEntitlementFields> & Partial<OptionalEntitlementFields>,
@@ -85,7 +87,10 @@ type EntitlementTable<Query = QueryBuilder<Entitlement>> = Table<
   | { subscriptionId: string; featureId: string },
   Query
 >;
-export type AllowanceTables = Pick<CustomerTables, "synza_customers"> & {
+// Native callers infer their query type; the default preserves legacy row-only builders.
+export type AllowanceTables<
+  SubscriptionQuery extends QueryBuilder<Assignment> = QueryBuilder<Assignment>,
+> = Pick<CustomerTables, "synza_customers"> & {
   readonly synza_features: Table<
     { readonly id: string; readonly featureId: string; readonly kind: "boolean" | "metered" },
     unknown,
@@ -94,15 +99,18 @@ export type AllowanceTables = Pick<CustomerTables, "synza_customers"> & {
   readonly synza_subscriptions: Table<
     Assignment,
     unknown,
-    { customerId: string } | { id: string } | { phase: "assigned" } |
-      { phase: "ended"; endedAt: { gt: Date } }
+    | { customerId: string }
+    | { id: string }
+    | { phase: "assigned" }
+    | { phase: "ended"; endedAt: { gt: Date } },
+    SubscriptionQuery
   >;
   readonly synza_product_features: Table<
     Inclusion,
     unknown,
     { planVersionId: string } | { id: string }
   >;
-  readonly synza_entitlements: EntitlementTable<EntitlementQuery>;
+  readonly synza_entitlements: EntitlementTable<EntitlementQuery<SubscriptionQuery>>;
   readonly synza_report_receipts: Table<
     Receipt,
     Omit<Receipt, "id"> & Recorded,

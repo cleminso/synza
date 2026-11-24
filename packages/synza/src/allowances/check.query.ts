@@ -1,9 +1,10 @@
 import { DateTime, Effect, Schema } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
+import type { QueryBuilder } from "jazz-tools";
 import { billingTransaction } from "../jazz/billingTransaction.ts";
 import { accountingError, CheckInputSchema, invalidInput, mapAllowanceError } from "./allowance.ts";
 import type { CheckInput, CheckResult } from "./allowance.ts";
-import type { AllowanceTables } from "./allowance.storage.ts";
+import type { AllowanceTables, Assignment } from "./allowance.storage.ts";
 import { evaluateAllowances, requireCustomer } from "./evaluation.ts";
 import { nextSequence, nonnegativeCounter } from "../jazz/quantity.ts";
 
@@ -11,11 +12,9 @@ const decodeInput = Schema.decodeUnknownEffect(CheckInputSchema);
 
 // @lat: [[allowances#Check eligibility]]
 // Maintenance can change periods; this check never reserves or consumes units.
-export const check = Effect.fnUntraced(function* (
-  db: JazzDb,
-  tables: AllowanceTables,
-  suppliedInput: CheckInput,
-) {
+export const check = Effect.fnUntraced(function* <
+  SubscriptionQuery extends QueryBuilder<Assignment>,
+>(db: JazzDb, tables: AllowanceTables<SubscriptionQuery>, suppliedInput: CheckInput) {
   const snapshot = yield* Effect.try({
     try: () => ({ ...suppliedInput }),
     catch: mapAllowanceError,

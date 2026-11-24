@@ -1,9 +1,10 @@
 import { Effect } from "effect";
 import type { Scope } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
+import type { QueryBuilder } from "jazz-tools";
 import { check } from "../allowances/check.query.ts";
 import { report } from "../allowances/report.command.ts";
-import type { AllowanceTables } from "../allowances/allowance.storage.ts";
+import type { AllowanceTables, Assignment } from "../allowances/allowance.storage.ts";
 import type { CustomerProvider, CustomerTables } from "../customers/customer.ts";
 import { upsertCustomer } from "../customers/upsertCustomer.command.ts";
 import { deleteCustomer } from "../customers/deleteCustomer.command.ts";
@@ -12,9 +13,11 @@ import { SynzaError } from "../error/synzaError.ts";
 import { executePromise } from "../error/executePromise.ts";
 import type { PurchaseInput, SubscribeResult } from "../subscriptions/purchase.ts";
 
-export type SynzaContext = {
+export type SynzaContext<
+  SubscriptionQuery extends QueryBuilder<Assignment> = QueryBuilder<Assignment>,
+> = {
   readonly db: JazzDb;
-  readonly tables: CustomerTables & AllowanceTables;
+  readonly tables: CustomerTables & AllowanceTables<SubscriptionQuery>;
 };
 
 // @lat: [[provider#Dedicated integrations]]
@@ -27,12 +30,16 @@ export type SynzaIntegration = {
 // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
 // Contract only. Acquire or borrow storage, check schema compatibility, and await
 // active discovery/processing. No initializer exists; binding does not imply readiness.
-export type SynzaInitialization<E, R = never> = Effect.Effect<SynzaContext, E, R | Scope.Scope>;
+export type SynzaInitialization<
+  E,
+  R = never,
+  SubscriptionQuery extends QueryBuilder<Assignment> = QueryBuilder<Assignment>,
+> = Effect.Effect<SynzaContext<SubscriptionQuery>, E, R | Scope.Scope>;
 
 // @lat: [[boundaries#Execution layers]]
 // Internal binding. Keep Customer and transaction state invocation-local.
-export function bindSynzaOperations(options: {
-  readonly context: SynzaContext;
+export function bindSynzaOperations<SubscriptionQuery extends QueryBuilder<Assignment>>(options: {
+  readonly context: SynzaContext<SubscriptionQuery>;
   readonly integration: SynzaIntegration;
   readonly handler: BillingHttpHandler;
 }) {

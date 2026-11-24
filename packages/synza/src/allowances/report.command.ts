@@ -1,5 +1,6 @@
 import { DateTime, Effect, Schema } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
+import type { QueryBuilder } from "jazz-tools";
 import { SynzaError } from "../error/synzaError.ts";
 import type { Deduction } from "../jazz/billing.payloads.ts";
 import { billingTransaction } from "../jazz/billingTransaction.ts";
@@ -10,7 +11,7 @@ import {
   ReportInputSchema,
 } from "./allowance.ts";
 import type { ReportInput, ReportResult } from "./allowance.ts";
-import type { AllowanceTables, Receipt } from "./allowance.storage.ts";
+import type { AllowanceTables, Assignment, Receipt } from "./allowance.storage.ts";
 import { evaluateAllowances, requireCustomer } from "./evaluation.ts";
 import { nextSequence, nonnegativeCounter } from "../jazz/quantity.ts";
 import { DeductionsReadSchema } from "./allowance.read.ts";
@@ -43,11 +44,9 @@ const receiptResult = Effect.fnUntraced(function* (receipt: Receipt) {
 
 // @lat: [[storage#Report acceptance]]
 // Receipt, renewal, and deductions share authority acceptance. Host work is outside it.
-export const report = Effect.fnUntraced(function* (
-  db: JazzDb,
-  tables: AllowanceTables,
-  suppliedInput: ReportInput,
-) {
+export const report = Effect.fnUntraced(function* <
+  SubscriptionQuery extends QueryBuilder<Assignment>,
+>(db: JazzDb, tables: AllowanceTables<SubscriptionQuery>, suppliedInput: ReportInput) {
   const snapshot = yield* Effect.try({
     try: () => ({ ...suppliedInput }),
     catch: mapAllowanceError,

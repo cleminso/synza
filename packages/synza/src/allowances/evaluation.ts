@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import type { JazzError, JazzTransaction, JazzWriteRejected } from "jazz-tools/effect";
+import type { QueryBuilder } from "jazz-tools";
 import { findCustomer } from "../customers/customer.ts";
 import { SynzaError } from "../error/synzaError.ts";
 import {
@@ -20,7 +21,7 @@ import type {
 
 export const requireCustomer = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: AllowanceTables,
+  tables: Pick<AllowanceTables, "synza_customers">,
   customerId: string,
 ) {
   const customer = yield* findCustomer(tx, tables.synza_customers, customerId);
@@ -175,9 +176,11 @@ export const reconcileEntitlements = Effect.fnUntraced(function* (
   };
 });
 
-export const evaluateAllowances = Effect.fnUntraced(function* (
+export const evaluateAllowances = Effect.fnUntraced(function* <
+  SubscriptionQuery extends QueryBuilder<Assignment>,
+>(
   tx: JazzTransaction,
-  tables: AllowanceTables,
+  tables: AllowanceTables<SubscriptionQuery>,
   options: {
     readonly customerRowId: string;
     readonly featureRowId: string;
