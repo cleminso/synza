@@ -9,6 +9,7 @@ import permissions from "./generatedHost/jazz.permissions.json" with { type: "js
 // Trusted recovery input only; these tests do not verify HTTP signatures.
 export const processingInput = {
   version: 1,
+  kind: "lifecycle",
   webhookIdentities: {
     eventId: "evt_subscription_updated",
     type: "customer.subscription.updated",

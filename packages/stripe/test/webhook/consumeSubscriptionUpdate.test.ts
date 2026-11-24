@@ -5,6 +5,10 @@ import type Stripe from "stripe";
 import { SynzaError } from "synza";
 import { consumeSubscriptionUpdate } from "../../src/webhook/consumeSubscriptionUpdate.ts";
 import { receiveWebhookEvent } from "../../src/webhook/receiveWebhookEvent.ts";
+import {
+  claimWebhookEvent,
+  webhookClaimLeaseMilliseconds,
+} from "../../src/webhook/webhookAttempts.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { billingState, openWebhookStore, processingInput } from "../fixtures/webhook.fixture.ts";
 
@@ -15,25 +19,12 @@ describe("Webhook processing ownership", () => {
       yield* TestClock.setTime(1_000);
       const db = yield* openWebhookStore();
       const { eventRowId } = yield* receiveWebhookEvent({ db, tables: app }, processingInput);
-      // Claims are fixture facts; the claim/reclaim runtime is not under test.
-      yield* db.serializableTransaction((tx) =>
-        tx.update(app.synza_stripe_webhook_event, eventRowId, {
-          status: "processing",
-          claimId: "original-claim",
-          claimedAt: new Date(2_000),
-          nextAttemptAt: null,
-          attemptCount: 1,
-          updatedAt: new Date(2_000),
-        }),
-      );
-      yield* db.serializableTransaction((tx) =>
-        tx.update(app.synza_stripe_webhook_event, eventRowId, {
-          claimId: "replacement-claim",
-          claimedAt: new Date(3_000),
-          attemptCount: 2,
-          updatedAt: new Date(3_000),
-        }),
-      );
+      const original = yield* claimWebhookEvent({ db, tables: app }, { eventRowId });
+      assert.isNotNull(original);
+      yield* TestClock.setTime(1_000 + webhookClaimLeaseMilliseconds);
+      const replacement = yield* claimWebhookEvent({ db, tables: app }, { eventRowId });
+      assert.isNotNull(replacement);
+      assert.notStrictEqual(replacement!.claimId, original!.claimId);
       const before = yield* billingState(db);
       let sends = 0;
       let callbacks = 0;
@@ -45,7 +36,6 @@ describe("Webhook processing ownership", () => {
           return Promise.reject(new Error("Unexpected provider request."));
         },
       };
-      yield* TestClock.setTime(4_000);
       const error = yield* Effect.flip(
         consumeSubscriptionUpdate(
           {
@@ -62,7 +52,7 @@ describe("Webhook processing ownership", () => {
               },
             },
           },
-          { eventRowId, claimId: "original-claim" },
+          original!,
         ),
       );
       assert(error instanceof SynzaError);

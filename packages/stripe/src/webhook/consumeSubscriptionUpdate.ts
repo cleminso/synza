@@ -20,7 +20,7 @@ const unavailableClaim = () =>
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 // Trusted internal consumer, not ingress or unsigned dispatch. Identities come
 // from stored recovery input, never diagnostics or the claimant. The caller
-// supplies an accepted claim; acquisition and processor activation are unfinished.
+// supplies an accepted claim; processor activation is unfinished.
 export const consumeSubscriptionUpdate = Effect.fnUntraced(function* (
   options: Omit<CheckoutOptions, "tables"> & {
     readonly tables: PaidPurchaseTables & WebhookTables;
@@ -36,9 +36,7 @@ export const consumeSubscriptionUpdate = Effect.fnUntraced(function* (
   const transaction = <A, E>(body: (tx: JazzTransaction) => Effect.Effect<A, E>) =>
     billingTransaction(options.db, body).pipe(Effect.mapError(webhookStorageError));
   const readClaim = Effect.fnUntraced(function* (tx: JazzTransaction) {
-    const rows = yield* tx.all(
-      options.tables.synza_stripe_webhook_event.where({ id: eventRowId }),
-    );
+    const rows = yield* tx.all(options.tables.synza_stripe_webhook_event.where({ id: eventRowId }));
     const row = rows[0];
     if (
       !eventRowId ||
@@ -56,19 +54,20 @@ export const consumeSubscriptionUpdate = Effect.fnUntraced(function* (
     if (matching.length !== 1 || matching[0]?.id !== row.id)
       return yield* Effect.fail(unavailableClaim());
     if (row.status === "processed") return { status: "processed" as const, processingInput };
-    if (
-      row.status !== "processing" ||
-      row.claimId !== claimId
-    )
+    if (row.status !== "processing" || row.claimId !== claimId)
       return yield* Effect.fail(unavailableClaim());
     return { status: "processing" as const, processingInput };
   });
   const initial = yield* transaction(readClaim);
   if (initial.status === "processed") return { changed: false };
-  const { webhookIdentities } = initial.processingInput;
+  const { processingInput } = initial;
+  const { webhookIdentities } = processingInput;
   const accept = yield* prepareSubscriptionReconciliation(
     options,
-    { kind: "lifecycle", operationId: webhookIdentities.operationId },
+    {
+      kind: processingInput.kind,
+      operationId: webhookIdentities.operationId,
+    },
     webhookIdentities,
   );
   const accepted = yield* transaction((tx) =>

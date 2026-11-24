@@ -17,6 +17,7 @@ import {
   AppliedTermsSchema,
   CapturedIntentSchema,
   RetainedRequestsReadSchema,
+  RequestStepSchema,
 } from "../jazz/stripe.payloads.ts";
 import {
   operationMetadataKey,
@@ -94,6 +95,61 @@ const readOperation = Effect.fnUntraced(function* (
   const rows = yield* tx.all(tables.synza_stripe_subscription.where({ id: operationId }));
   if (rows.length !== 1 || !rows[0]) return yield* Effect.fail(unknownEvidence());
   return rows[0];
+});
+
+const sameRetainedRequest = Schema.toEquivalence(RequestStepSchema);
+
+// @lat: [[stripe#Operation identity and correlation]]
+// Phase-independent bindings also protect accepted replay. Current eligibility
+// belongs to activation; replay must not restore a retired or replaced target.
+const readScheduledFreeCorrelation = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: PaidPurchaseTables,
+  operation: Effect.Success<ReturnType<typeof readOperation>>,
+  expected: ReconciliationIdentity,
+) {
+  const subscriptions: SubscriptionTables["synza_subscriptions"] = tables.synza_subscriptions;
+  const assignments = yield* tx.all(
+    subscriptions.where({ customerId: operation.customerId }),
+  );
+  const assignment = assignments.find((row) => row.id === operation.resultAssignmentId);
+  const source = assignments.find((row) => row.id === operation.sourceAssignmentId);
+  const versions = yield* tx.all(tables.synza_products);
+  const target = versions.find((row) => row.id === operation.planVersionId);
+  const customers = yield* tx.all(tables.synza_customers.where({ id: operation.customerId }));
+  const associations = yield* tx.all(
+    tables.synza_stripe_customer.where({ customerId: operation.customerId }),
+  );
+  const mappings = source
+    ? yield* tx.all(tables.synza_stripe_product.where({ planVersionId: source.planVersionId }))
+    : [];
+  const intent = yield* Schema.decodeUnknownEffect(CapturedIntentSchema)(
+    operation.capturedIntent,
+  ).pipe(Effect.mapError(unknownEvidence));
+  if (
+    operation.requestedTransition !== "selectPlan" ||
+    (operation.outcome !== "scheduled" && operation.outcome !== "accepted") ||
+    !target || target.amountMinor !== null || target.id !== expected.planVersionId ||
+    target.planId !== intent.planId ||
+    !source || !assignment ||
+    assignment.planVersionId !== target.id ||
+    assignment.sourceAssignmentId !== source.id ||
+    !assignment.scheduledFor || !Number.isFinite(assignment.scheduledFor.getTime()) ||
+    operation.sourceSubscriptionId !== expected.subscriptionId ||
+    customers.length !== 1 ||
+    associations.length !== 1 ||
+    associations[0]?.stripeCustomerId !== expected.stripeCustomerId ||
+    mappings.length !== 1 ||
+    mappings[0]?.publicationScope !== `${expected.accountId}:${expected.livemode}`
+  )
+    return yield* Effect.fail(unknownEvidence());
+  return {
+    customerId: operation.customerId,
+    sourceAssignmentId: source.id,
+    sourcePlanVersionId: source.planVersionId,
+    resultAssignmentId: assignment.id,
+    scheduledFor: assignment.scheduledFor.getTime(),
+  };
 });
 
 const readReconciliation = Effect.fnUntraced(function* (
@@ -321,20 +377,53 @@ const readReconciliation = Effect.fnUntraced(function* (
 // its caller's transaction, which can also fence and complete notification work.
 export const prepareSubscriptionReconciliation = Effect.fnUntraced(function* (
   options: Omit<CheckoutOptions, "tables"> & { readonly tables: PaidPurchaseTables },
-  input: ReconciliationInput,
+  requested: ReconciliationInput | { readonly kind: "scheduledFree"; readonly operationId: string },
   expected?: ReconciliationIdentity,
 ): Effect.fn.Return<
   (tx: JazzTransaction) => Effect.Effect<ReconciliationResult, SynzaError | JazzError>,
   SynzaError
 > {
+  const scheduledFree = requested.kind === "scheduledFree";
+  const input = scheduledFree
+    ? { kind: "scheduled" as const, operationId: requested.operationId }
+    : requested;
   const transaction = <A, E>(body: (tx: JazzTransaction) => Effect.Effect<A, E>) =>
     billingTransaction(options.db, body).pipe(Effect.mapError(publicPurchaseError));
   // Replay precedes provider access and current assignment eligibility. An old
   // accepted key remains accepted after replacement; retired targets never revive.
-  const initial = yield* transaction((tx) => readOperation(tx, options.tables, input.operationId));
-  if (input.kind === "scheduled" && initial.outcome === "accepted")
-    return () => Effect.succeed({ changed: false, result: acceptedResult });
-  const captured = yield* transaction((tx) => readReconciliation(tx, options.tables, input));
+  if (scheduledFree && !expected)
+    return yield* Effect.fail(unknownEvidence());
+  const initial = yield* transaction((tx) => Effect.gen(function* () {
+    const operation = yield* readOperation(tx, options.tables, input.operationId);
+    const correlation = scheduledFree && expected
+      ? yield* readScheduledFreeCorrelation(tx, options.tables, operation, expected)
+      : undefined;
+    const captured = input.kind === "scheduled" && operation.outcome === "accepted"
+      ? undefined
+      : yield* readReconciliation(tx, options.tables, input);
+    return { correlation, captured };
+  }));
+  const revalidateCorrelation = Effect.fnUntraced(function* (tx: JazzTransaction) {
+    if (!initial.correlation || !expected) return;
+    const operation = yield* readOperation(tx, options.tables, input.operationId);
+    const current = yield* readScheduledFreeCorrelation(tx, options.tables, operation, expected);
+    if (
+      current.customerId !== initial.correlation.customerId ||
+      current.sourceAssignmentId !== initial.correlation.sourceAssignmentId ||
+      current.sourcePlanVersionId !== initial.correlation.sourcePlanVersionId ||
+      current.resultAssignmentId !== initial.correlation.resultAssignmentId ||
+      current.scheduledFor !== initial.correlation.scheduledFor
+    )
+      return yield* Effect.fail(conflict());
+  });
+  const captured = initial.captured;
+  if (!captured)
+    return (tx) => Effect.gen(function* () {
+      yield* revalidateCorrelation(tx);
+      const operation = yield* readOperation(tx, options.tables, input.operationId);
+      if (operation.outcome !== "accepted") return yield* Effect.fail(conflict());
+      return { changed: false, result: acceptedResult };
+    });
   // @lat: [[stripe#Operation identity and correlation]]
   // A notification supplies its original identities, not the newest operation
   // sharing a remote Subscription. Conflicts authorize no provider work.
@@ -627,8 +716,24 @@ export const prepareSubscriptionReconciliation = Effect.fnUntraced(function* (
       return yield* Effect.fail(unknownEvidence());
     return (tx) =>
       Effect.gen(function* () {
+        yield* revalidateCorrelation(tx);
         const operation = yield* readOperation(tx, options.tables, input.operationId);
+        // @lat: [[stripeExecution#Completion and recovery]]
+        // Terminal replay must survive resolved provider-request pruning.
         if (operation.outcome === "accepted") return { changed: false, result: acceptedResult };
+        if (scheduledFree) {
+          const currentRequests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
+            operation.retainedRequests,
+          ).pipe(Effect.mapError(unknownEvidence));
+          const currentCancellation = currentRequests.filter(
+            (step) => paidTransitionStep(step) === "cancelAtPeriodEnd",
+          );
+          if (
+            currentCancellation.length !== 1 ||
+            !sameRetainedRequest(currentCancellation[0]!, request[0]!)
+          )
+            return yield* Effect.fail(conflict());
+        }
         const current = yield* readReconciliation(tx, options.tables, input);
         yield* unchanged(captured, current);
         const now = yield* DateTime.nowAsDate;

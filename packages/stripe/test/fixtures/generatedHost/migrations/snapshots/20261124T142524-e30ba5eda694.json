@@ -1980,76 +1980,167 @@
         "column_type": {
           "schema": {
             "$schema": "http://json-schema.org/draft-07/schema#",
-            "additionalProperties": true,
-            "properties": {
-              "version": {
-                "enum": [
-                  1
-                ],
-                "type": "number"
-              },
-              "webhookIdentities": {
+            "anyOf": [
+              {
                 "additionalProperties": true,
                 "properties": {
-                  "accountId": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "apiVersion": {
+                  "kind": {
                     "enum": [
-                      "2026-10-28.endive"
+                      "lifecycle"
                     ],
                     "type": "string"
                   },
-                  "eventId": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "livemode": {
-                    "type": "boolean"
-                  },
-                  "operationId": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "planVersionId": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "stripeCustomerId": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "subscriptionId": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "type": {
+                  "version": {
                     "enum": [
-                      "customer.subscription.updated"
+                      1
                     ],
-                    "type": "string"
+                    "type": "number"
+                  },
+                  "webhookIdentities": {
+                    "additionalProperties": true,
+                    "properties": {
+                      "accountId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "apiVersion": {
+                        "enum": [
+                          "2026-10-28.endive"
+                        ],
+                        "type": "string"
+                      },
+                      "eventId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "livemode": {
+                        "type": "boolean"
+                      },
+                      "operationId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "planVersionId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "stripeCustomerId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "subscriptionId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": {
+                        "enum": [
+                          "customer.subscription.updated"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "eventId",
+                      "type",
+                      "apiVersion",
+                      "accountId",
+                      "livemode",
+                      "subscriptionId",
+                      "stripeCustomerId",
+                      "operationId",
+                      "planVersionId"
+                    ],
+                    "type": "object"
                   }
                 },
                 "required": [
-                  "eventId",
-                  "type",
-                  "apiVersion",
-                  "accountId",
-                  "livemode",
-                  "subscriptionId",
-                  "stripeCustomerId",
-                  "operationId",
-                  "planVersionId"
+                  "version",
+                  "kind",
+                  "webhookIdentities"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "scheduledFree"
+                    ],
+                    "type": "string"
+                  },
+                  "version": {
+                    "enum": [
+                      1
+                    ],
+                    "type": "number"
+                  },
+                  "webhookIdentities": {
+                    "additionalProperties": true,
+                    "properties": {
+                      "accountId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "apiVersion": {
+                        "enum": [
+                          "2026-10-28.endive"
+                        ],
+                        "type": "string"
+                      },
+                      "eventId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "livemode": {
+                        "type": "boolean"
+                      },
+                      "operationId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "planVersionId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "stripeCustomerId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "subscriptionId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": {
+                        "enum": [
+                          "customer.subscription.updated",
+                          "customer.subscription.deleted"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "eventId",
+                      "type",
+                      "apiVersion",
+                      "accountId",
+                      "livemode",
+                      "subscriptionId",
+                      "stripeCustomerId",
+                      "operationId",
+                      "planVersionId"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "version",
+                  "kind",
+                  "webhookIdentities"
                 ],
                 "type": "object"
               }
-            },
-            "required": [
-              "version",
-              "webhookIdentities"
-            ],
-            "type": "object"
+            ]
           },
           "type": "Json"
         },

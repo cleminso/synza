@@ -1,8 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { SynzaError } from "synza";
 import { receiveWebhookEvent } from "../../src/webhook/receiveWebhookEvent.ts";
+import { WebhookProcessingInputSchema } from "../../src/webhook/webhook.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { billingState, openWebhookStore, processingInput } from "../fixtures/webhook.fixture.ts";
 
@@ -53,7 +54,80 @@ const states = [
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 // @lat: [[stripeSchema#Stripe tables#Webhook event]]
 describe("Durable webhook receipt", () => {
-  it.effect.each(states)("preserves a $status receipt on duplicate delivery", (state) =>
+  it.each([
+    {
+      label: "a missing kind",
+      input: { version: 1, webhookIdentities: processingInput.webhookIdentities },
+    },
+    {
+      label: "an unsupported version",
+      input: { version: 2, kind: "scheduledFree", webhookIdentities: processingInput.webhookIdentities },
+    },
+  ])("rejects $label", ({ input }) => {
+    const decode = Schema.decodeUnknownSync(WebhookProcessingInputSchema, {
+      onExcessProperty: "error",
+    });
+    assert.throws(() => decode(input));
+  });
+
+  it.effect.each([{ kind: "lifecycle" }, { kind: "scheduledFree" }] as const)(
+    "rejects a changed kind on a $kind receipt with otherwise equal identities",
+    ({ kind }) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const input = { ...processingInput, kind };
+        yield* receiveWebhookEvent({ db, tables: app }, input);
+        const before = yield* billingState(db);
+        const error = yield* Effect.flip(
+          receiveWebhookEvent(
+            { db, tables: app },
+            { ...input, kind: kind === "lifecycle" ? "scheduledFree" : "lifecycle" },
+          ),
+        );
+        assert(error instanceof SynzaError);
+        assert.strictEqual(error.code, "CONFLICT");
+        assert.deepStrictEqual(yield* billingState(db), before);
+      }),
+  );
+
+  it.effect("retains scheduled-Free input and rejects changed notification identity", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(1_000);
+      const db = yield* openWebhookStore();
+      const input = {
+        version: 1,
+        kind: "scheduledFree",
+        webhookIdentities: {
+          ...processingInput.webhookIdentities,
+          type: "customer.subscription.deleted",
+        },
+      } as const;
+      const receipt = yield* receiveWebhookEvent({ db, tables: app }, input);
+      const before = yield* billingState(db);
+      assert.deepStrictEqual(before.webhookEvents[0]!.processingInput, input);
+      assert.deepStrictEqual(yield* receiveWebhookEvent({ db, tables: app }, input), {
+        ...receipt,
+        duplicate: true,
+      });
+      const error = yield* Effect.flip(
+        receiveWebhookEvent(
+          { db, tables: app },
+          {
+            ...input,
+            webhookIdentities: {
+              ...input.webhookIdentities,
+              type: "customer.subscription.updated",
+            },
+          },
+        ),
+      );
+      assert(error instanceof SynzaError);
+      assert.strictEqual(error.code, "CONFLICT");
+      assert.deepStrictEqual(yield* billingState(db), before);
+    }),
+  );
+
+  it.effect("accepts new work as pending with durable recovery input", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(1_000);
       const db = yield* openWebhookStore();
@@ -71,9 +145,16 @@ describe("Durable webhook receipt", () => {
       assert.deepStrictEqual(row.receivedAt, new Date(1_000));
       assert.deepStrictEqual(row.nextAttemptAt, new Date(1_000));
       assert.deepStrictEqual(stored, { ...empty, webhookEvents: [row] });
+    }),
+  );
 
+  it.effect.each(states)("preserves a $status receipt on duplicate delivery", (state) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(1_000);
+      const db = yield* openWebhookStore();
+      const receipt = yield* receiveWebhookEvent({ db, tables: app }, processingInput);
       yield* db.serializableTransaction((tx) =>
-        tx.update(app.synza_stripe_webhook_event, row.id, {
+        tx.update(app.synza_stripe_webhook_event, receipt.eventRowId, {
           ...state,
           updatedAt: new Date(2_000),
         }),
@@ -81,7 +162,7 @@ describe("Durable webhook receipt", () => {
       const before = yield* billingState(db);
       yield* TestClock.setTime(3_000);
       const duplicate = yield* receiveWebhookEvent({ db, tables: app }, processingInput);
-      assert.deepStrictEqual(duplicate, { eventRowId: row.id, duplicate: true });
+      assert.deepStrictEqual(duplicate, { eventRowId: receipt.eventRowId, duplicate: true });
       assert.deepStrictEqual(yield* billingState(db), before);
     }),
   );

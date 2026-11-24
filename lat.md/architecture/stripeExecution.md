@@ -119,6 +119,10 @@ Processing retries, Stripe SDK retries, and Stripe redelivery are separate. Retr
 
 Claim duration, retry budgets, concurrency, and cleanup bounds stay internal. Select finite bounds and verify their interaction against supported operation paths, indexed due-work discovery, and crash tests. Retry exhaustion stops automatic attempts and preserves blocked work and recovery evidence; it does not authorize deletion.
 
+The current database-only attempt helpers use a uniform 60-second lease, five accepted attempts, and a five-second retry delay. Eligible exhausted work becomes `blocked` without another claim or count increment. Unexpired ownership remains valid.
+
+Only a trusted `transient_read_failure` classification permits another pending attempt within budget. Missing evidence, unknown processing outcomes, and other failures block. Current consumer errors do not prove this retry classification. Uncertain attempt persistence propagates without automatic retry or compensation.
+
 [[stripeSchema#Stripe tables#Webhook event|Stripe schema]] defines processing fields. Delivery verification and ordering follow [[stripeNotifications#Notifications and reconciliation|Stripe notification rules]]; correlation follows [[stripe#Operation identity and correlation|its operation contract]].
 
 For the selected backend, Synza starts and stops its internal processor through the host's normal lifecycle. It discovers unfinished webhook work at startup, including work accepted before a crash could dispatch its wake-up. Reuse the existing webhook-event resource for durable pending work; no host-supplied queue is required. [[setup#Integration configuration and lifecycle|Setup and lifecycle]] owns the public surface and lifecycle obligations.

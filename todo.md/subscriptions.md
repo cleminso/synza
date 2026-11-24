@@ -3,7 +3,7 @@
 Complete Plan selection, accepted assignments, and reconciliation for existing Customers, including the agreed Stripe transition paths.
 
 - [ ] [ready] Implement purchases and the agreed Subscription lifecycle.
-  - Next action: connect scheduled activation and renewal to [Stripe execution](stripeExecution.md).
+  - Next action: connect remaining paid scheduled activation and renewal paths through [Stripe execution](stripeExecution.md).
   - Steps:
     - [x] Implement local request identity, exact-version/source references, destination capture, replay, and occupancy/removal checks.
     - [x] Implement trusted Promise/Effect `subscribe` for initial Free, Free-to-Free replacement, and same-Plan no-op, with atomic assignment and Allowance acceptance.
@@ -21,8 +21,8 @@ Dependencies: [Catalog](catalog.md) readiness, [Customers](customers.md), [Allow
 
 Exclusions: HTTP, browser, and configured-instance wiring. [Stripe execution](stripeExecution.md) owns delivery processing and recovery; [Setup](setup.md) owns processor lifecycle.
 
-Implemented: [subscribe](../packages/stripe/src/subscriptions/subscribe.command.ts) supports Free selection, initial/Free-to-paid Checkout, same-Plan no-op/resume, paid-to-Free scheduling, and same-currency paid scheduling. [Admission](../packages/stripe/src/subscriptions/admitPurchase.command.ts) captures identity, exact versions, and return destinations. [Checkout verification](../packages/stripe/src/subscriptions/checkoutEvidence.ts) supplies terms and settlement evidence for atomic assignment, Allowance, and invoice acceptance.
+Implemented: [subscribe](../packages/stripe/src/subscriptions/subscribe.command.ts) supports Free selection, initial/Free-to-paid Checkout, same-Plan no-op/resume, paid-to-Free scheduling, and same-currency paid scheduling. [Admission](../packages/stripe/src/subscriptions/admitPurchase.command.ts) captures identity, exact versions, and return destinations. [Checkout verification](../packages/stripe/src/subscriptions/checkoutEvidence.ts) supplies terms and settlement evidence for atomic assignment, Allowance, and invoice acceptance. Scheduled-Free notification acceptance reuses reconciliation; [Stripe execution](stripeExecution.md) owns its verification evidence.
 
-Limits: immediate paid upgrades and new or unresolved cross-currency execution are disabled; currency cleanup/recovery remains unaccepted. Scheduled activation, renewal, and general financial-correlation consumers remain unfinished.
+Limits: immediate paid upgrades and new or unresolved cross-currency execution are disabled; currency cleanup/recovery remains unaccepted. Paid scheduled activation, renewal, processor execution, and general financial-correlation consumers remain unfinished.
 
 Verification: disposable native Jazz memory probes cover activation, temporal eligibility, replay, occupancy, rollback, uncertain acceptance, and accounting order. Provider HTTP, transition, and destination doubles were used. Live Stripe and complete lifecycle recovery remain unverified.

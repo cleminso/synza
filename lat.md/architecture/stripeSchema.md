@@ -290,9 +290,15 @@ Set `detachedAt` only from verified detachment facts. Accepted detachment is ter
 
 Processing input belongs to the Stripe integration, not Synza core.
 
-The agreed processing input is an internal versioned envelope of verified snapshot facts, separate from diagnostic `payload`. Its fields and codecs must preserve sufficient facts for each [[stripeNotifications#Notifications and reconciliation|selected event]]. Implement encoding and compatibility fixtures without storing credentials or raw signed bodies. The supported `blockedReason` codes and diagnostic encoding remain implementation work.
+The agreed processing input is an internal versioned envelope of verified snapshot facts, separate from diagnostic `payload`. Its fields and codecs must preserve sufficient facts for each [[stripeNotifications#Notifications and reconciliation|selected event]]. Implement encoding and compatibility fixtures without storing credentials or raw signed bodies. Attempt diagnostics are defined below; remaining event codecs need implementation.
 
-Version `1` stores `{ version: 1, webhookIdentities }` for current-lifecycle `customer.subscription.updated` reconciliation. Identities bind the event, original operation, exact Plan version, Customer, Subscription, API version, and destination. They do not preserve historical state or settlement proof.
+Version `1` stores `{ version: 1, kind, webhookIdentities }`. Required `kind` selects processing. Identities bind the event, original operation, exact Plan version, Customer, Subscription, API version, and destination. They do not preserve historical state or settlement proof.
+
+Kind `lifecycle` supports current-lifecycle `customer.subscription.updated` reconciliation. Kind `scheduledFree` permits Subscription updated or deleted notifications. It uses the same identities. The original operation supplies assignment links, boundary, and retained cancellation evidence; current provider verification gates acceptance.
+
+Scheduled-Free processing rejects paid targets. Revalidate the selected cancellation request and assignment bindings across provider reads. Accepted replay checks original identities without requiring pruned request steps or restoring retired assignments. This is not historical event recovery or general deletion support.
+
+Attempt helpers write fixed sanitized diagnostics. Blocked reasons are `evidence_unavailable`, `outcome_unknown`, `processing_failed`, and `retry_exhausted`. A safe pending retry records the fixed `transient_read_failure` diagnostic without a blocked reason. No raw error or stack is retained.
 
 Matching duplicate receipts preserve the record. Reject conflicting content, multiple matching rows, missing input, unknown versions, and extra fields without replacing stored evidence.
 
@@ -312,7 +318,7 @@ Write boundaries must enforce the following state rules; column nullability alon
 
 Diagnostics support inspection, not replay or billing decisions. An optional diagnostic description may be stored. Exclude credentials, client secrets, raw signed bodies, and unfiltered provider errors. [[authorization#Native data access|Authorization]] denies direct client access.
 
-Retain diagnostics with webhook records without automatic expiry under [[stripeExecution#Processing and recovery decisions|the retention contract]]. Exact diagnostic encoding and Effect error/stack handling remain implementation work; no custom filtering framework is selected. Required recovery input stays separate from optional diagnostics.
+Retain diagnostics with webhook records without automatic expiry under [[stripeExecution#Processing and recovery decisions|the retention contract]]. Diagnostics outside the attempt helpers remain implementation work; no custom filtering framework is selected. Required recovery input stays separate from optional diagnostics.
 
 ### Plan version mapping
 
