@@ -3,9 +3,9 @@ import { Effect, Schema } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 import Stripe from "stripe";
 import { stripeApiVersion } from "../internal/stripeRequest.ts";
-import { operationMetadataKey, resourceId, versionMetadataKey } from "../subscriptions/checkoutPurchase.storage.ts";
+import { operationMetadataKey, requestMetadataKey, resourceId, versionMetadataKey } from "../subscriptions/checkoutPurchase.storage.ts";
 import { receiveWebhookEvent } from "./receiveWebhookEvent.ts";
-import { WebhookProcessingInputSchema } from "./webhook.ts";
+import { ScheduleEventTypeSchema, WebhookProcessingInputSchema } from "./webhook.ts";
 import type { WebhookTables } from "./webhook.storage.ts";
 
 const resourceIdentity = Schema.Union([
@@ -20,6 +20,9 @@ const eventSnapshot = Schema.Struct({
   livemode: Schema.Boolean,
   account: Schema.optional(Schema.NonEmptyString),
   context: Schema.optional(Schema.NonEmptyString),
+  request: Schema.optional(Schema.NullOr(Schema.Struct({
+    idempotency_key: Schema.NullOr(Schema.NonEmptyString),
+  }))),
   data: Schema.Struct({ object: Schema.Unknown }),
 });
 const operationMetadata = Schema.Struct({
@@ -32,6 +35,34 @@ const subscriptionSnapshot = Schema.Struct({
   customer: resourceIdentity,
   livemode: Schema.Boolean,
   metadata: operationMetadata,
+});
+const scheduleSnapshot = Schema.Struct({
+  id: Schema.NonEmptyString,
+  object: Schema.Literal("subscription_schedule"),
+  customer: resourceIdentity,
+  livemode: Schema.Boolean,
+  subscription: Schema.NullOr(resourceIdentity),
+  released_subscription: Schema.NullOr(resourceIdentity),
+  status: Schema.Literals(["not_started", "active", "completed", "released", "canceled"]),
+  end_behavior: Schema.Literals(["release", "cancel"]),
+  canceled_at: Schema.NullOr(Schema.Finite),
+  released_at: Schema.NullOr(Schema.Finite),
+  completed_at: Schema.NullOr(Schema.Finite),
+  metadata: Schema.NullOr(Schema.Record(Schema.String, Schema.String)),
+  phases: Schema.Array(Schema.Struct({
+    start_date: Schema.Finite,
+    end_date: Schema.Finite,
+    items: Schema.Array(Schema.Struct({
+      price: resourceIdentity,
+      quantity: Schema.NullOr(Schema.Int),
+    })),
+    metadata: Schema.NullOr(Schema.Record(Schema.String, Schema.String)),
+  })),
+});
+const scheduleMetadata = (metadata: Readonly<Record<string, string>> | null) => ({
+  operationId: metadata?.[operationMetadataKey] ?? null,
+  planVersionId: metadata?.[versionMetadataKey] ?? null,
+  requestId: metadata?.[requestMetadataKey] ?? null,
 });
 const invoiceSnapshot = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -103,10 +134,41 @@ export function makeStripeWebhookIngress(options: {
       (event.account !== undefined && event.account !== destination.accountId) ||
       (event.context !== undefined && event.context !== destination.accountId)
     ) return new Response(null, { status: 400 });
-    if (event.type !== "invoice.paid" && event.type !== "customer.subscription.updated")
+    const subscriptionEvent =
+      event.type === "customer.subscription.created" ||
+      event.type === "customer.subscription.updated" ||
+      event.type === "customer.subscription.deleted";
+    const scheduleEvent = Schema.is(ScheduleEventTypeSchema)(event.type);
+    if (event.type !== "invoice.paid" && !subscriptionEvent && !scheduleEvent)
       return new Response(null, { status: 422 });
     const decoded = yield* Effect.gen(function* () {
-      if (event.type === "customer.subscription.updated") {
+      if (scheduleEvent) {
+        const schedule = yield* Schema.decodeUnknownEffect(scheduleSnapshot)(event.data.object);
+        if (schedule.livemode !== destination.livemode) return yield* Effect.fail("invalid");
+        return yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema)({
+          version: 1, kind: "schedule",
+          webhookIdentities: {
+            eventId: event.id, type: event.type, apiVersion: event.api_version,
+            ...destination, stripeCustomerId: resourceId(schedule.customer),
+          },
+          requestKey: event.request?.idempotency_key ?? null,
+          schedule: {
+            scheduleId: schedule.id,
+            subscriptionId: resourceId(schedule.subscription) ?? null,
+            releasedSubscriptionId: resourceId(schedule.released_subscription) ?? null,
+            status: schedule.status,
+            endBehavior: schedule.end_behavior,
+            canceledAt: schedule.canceled_at, releasedAt: schedule.released_at, completedAt: schedule.completed_at,
+            metadata: scheduleMetadata(schedule.metadata),
+            phases: schedule.phases.map((phase) => ({
+              startsAt: phase.start_date, endsAt: phase.end_date,
+              items: phase.items.map((item) => ({ priceId: resourceId(item.price), quantity: item.quantity })),
+              metadata: scheduleMetadata(phase.metadata),
+            })),
+          },
+        });
+      }
+      if (subscriptionEvent) {
         const subscription = yield* Schema.decodeUnknownEffect(subscriptionSnapshot)(event.data.object);
         if (subscription.livemode !== destination.livemode) return yield* Effect.fail("invalid");
         // @lat: [[stripe#Operation identity and correlation]]

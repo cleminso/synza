@@ -6,7 +6,9 @@ import { stripeApiVersion } from "../internal/stripeRequest.ts";
 // Shape validation does not verify a signature or reconstruct historical facts.
 export const WebhookIdentitiesSchema = Schema.Struct({
   eventId: Schema.NonEmptyString,
-  type: Schema.Literal("customer.subscription.updated"),
+  type: Schema.Literals([
+    "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted",
+  ]),
   apiVersion: Schema.Literal(stripeApiVersion),
   accountId: Schema.NonEmptyString,
   livemode: Schema.Boolean,
@@ -23,18 +25,6 @@ const lifecycleInput = Schema.Struct({
   version: Schema.Literal(1),
   kind: Schema.Literal("lifecycle"),
   webhookIdentities: WebhookIdentitiesSchema,
-});
-
-// @lat: [[stripeSchema#Stripe tables#Webhook event]]
-// Only this explicit variant can continue a scheduled Free operation. Resolve
-// its assignment and boundary from the original operation, not copied intent.
-const scheduledFreeInput = Schema.Struct({
-  version: Schema.Literal(1),
-  kind: Schema.Literal("scheduledFree"),
-  webhookIdentities: Schema.Struct({
-    ...WebhookIdentitiesSchema.fields,
-    type: Schema.Literals(["customer.subscription.updated", "customer.subscription.deleted"]),
-  }),
 });
 
 const stripeSeconds = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -57,7 +47,52 @@ const invoicePaidInput = Schema.Struct({
     .check(Schema.isMinLength(1)),
 });
 
-export const WebhookProcessingInputSchema = Schema.Union([lifecycleInput, scheduledFreeInput, invoicePaidInput]);
+export const ScheduleEventTypeSchema = Schema.Literals([
+  "subscription_schedule.created", "subscription_schedule.updated", "subscription_schedule.released",
+  "subscription_schedule.completed", "subscription_schedule.canceled", "subscription_schedule.aborted",
+]);
+const scheduleMetadata = Schema.Struct({
+  operationId: Schema.NullOr(Schema.NonEmptyString),
+  planVersionId: Schema.NullOr(Schema.NonEmptyString),
+  requestId: Schema.NullOr(Schema.NonEmptyString),
+});
+const scheduleInput = Schema.Struct({
+  version: Schema.Literal(1),
+  kind: Schema.Literal("schedule"),
+  webhookIdentities: Schema.Struct({
+    eventId: Schema.NonEmptyString,
+    type: ScheduleEventTypeSchema,
+    apiVersion: Schema.Literal(stripeApiVersion),
+    accountId: Schema.NonEmptyString,
+    livemode: Schema.Boolean,
+    stripeCustomerId: Schema.NonEmptyString,
+  }),
+  requestKey: Schema.NullOr(Schema.NonEmptyString),
+  schedule: Schema.Struct({
+    scheduleId: Schema.NonEmptyString,
+    subscriptionId: Schema.NullOr(Schema.NonEmptyString),
+    releasedSubscriptionId: Schema.NullOr(Schema.NonEmptyString),
+    status: Schema.Literals(["not_started", "active", "completed", "released", "canceled"]),
+    endBehavior: Schema.Literals(["release", "cancel"]),
+    canceledAt: Schema.NullOr(stripeSeconds),
+    releasedAt: Schema.NullOr(stripeSeconds),
+    completedAt: Schema.NullOr(stripeSeconds),
+    metadata: scheduleMetadata,
+    phases: Schema.Array(Schema.Struct({
+      startsAt: stripeSeconds,
+      endsAt: stripeSeconds,
+      items: Schema.Array(Schema.Struct({
+        priceId: Schema.NonEmptyString,
+        quantity: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+      })),
+      metadata: scheduleMetadata,
+    }).check(Schema.makeFilter((phase) => phase.endsAt > phase.startsAt))),
+  }),
+});
+
+export const WebhookProcessingInputSchema = Schema.Union([
+  lifecycleInput, invoicePaidInput, scheduleInput,
+]);
 export type WebhookProcessingInput = typeof WebhookProcessingInputSchema.Type;
 
 export const sameWebhookProcessingInput = Schema.toEquivalence(WebhookProcessingInputSchema);

@@ -12,6 +12,7 @@ Read assignment identity and selection rules, then follow scheduled activation a
 - [Conflicting and future changes](#conflicting-and-future-changes)
 - [Same-Plan resume](#same-plan-resume)
 - [External changes](#external-changes)
+- [External schedule closure](#external-schedule-closure)
 - [Immediate upgrade charges](#immediate-upgrade-charges)
 - [Cross-currency replacement](#cross-currency-replacement)
 - [Plan selection examples](#plan-selection-examples)
@@ -108,6 +109,12 @@ Accept verified external period-end cancellation without replacing the assignmen
 Actual immediate termination ends access coverage and new allowance earning at the verified termination instant. Preserve accounting history; unrelated Entitlements remain unchanged.
 
 Synchronize provider status and dates, but do not promise Synza consistency after a direct external Plan edit. Do not import external Plan replacements or future schedule phases as local assignments. Continue supported activation of schedules initiated by Synza under [[subscriptions#Scheduled activation|the existing rules]]. These rules do not promise adoption of new external subscriptions.
+
+## External schedule closure
+
+Verified external schedule closure can retire an unactivated target only when evidence excludes target application and unresolved payment.
+
+Accept retirement and occupancy changes atomically. Preserve purchase replay and verified source coverage. Otherwise, retain blocked intent. Schedule completion or release alone never retires an activated target; verify source termination separately.
 
 ## Immediate upgrade charges
 

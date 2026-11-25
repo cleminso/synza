@@ -61,7 +61,7 @@ describe("Durable webhook receipt", () => {
     },
     {
       label: "an unsupported version",
-      input: { version: 2, kind: "scheduledFree", webhookIdentities: processingInput.webhookIdentities },
+      input: { version: 2, kind: "lifecycle", webhookIdentities: processingInput.webhookIdentities },
     },
   ])("rejects $label", ({ input }) => {
     const decode = Schema.decodeUnknownSync(WebhookProcessingInputSchema, {
@@ -69,63 +69,6 @@ describe("Durable webhook receipt", () => {
     });
     assert.throws(() => decode(input));
   });
-
-  it.effect.each([{ kind: "lifecycle" }, { kind: "scheduledFree" }] as const)(
-    "rejects a changed kind on a $kind receipt with otherwise equal identities",
-    ({ kind }) =>
-      Effect.gen(function* () {
-        const db = yield* openWebhookStore();
-        const input = { ...processingInput, kind };
-        yield* receiveWebhookEvent({ db, tables: app }, input);
-        const before = yield* billingState(db);
-        const error = yield* Effect.flip(
-          receiveWebhookEvent(
-            { db, tables: app },
-            { ...input, kind: kind === "lifecycle" ? "scheduledFree" : "lifecycle" },
-          ),
-        );
-        assert(error instanceof SynzaError);
-        assert.strictEqual(error.code, "CONFLICT");
-        assert.deepStrictEqual(yield* billingState(db), before);
-      }),
-  );
-
-  it.effect("retains scheduled-Free input and rejects changed notification identity", () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(1_000);
-      const db = yield* openWebhookStore();
-      const input = {
-        version: 1,
-        kind: "scheduledFree",
-        webhookIdentities: {
-          ...processingInput.webhookIdentities,
-          type: "customer.subscription.deleted",
-        },
-      } as const;
-      const receipt = yield* receiveWebhookEvent({ db, tables: app }, input);
-      const before = yield* billingState(db);
-      assert.deepStrictEqual(before.webhookEvents[0]!.processingInput, input);
-      assert.deepStrictEqual(yield* receiveWebhookEvent({ db, tables: app }, input), {
-        ...receipt,
-        duplicate: true,
-      });
-      const error = yield* Effect.flip(
-        receiveWebhookEvent(
-          { db, tables: app },
-          {
-            ...input,
-            webhookIdentities: {
-              ...input.webhookIdentities,
-              type: "customer.subscription.updated",
-            },
-          },
-        ),
-      );
-      assert(error instanceof SynzaError);
-      assert.strictEqual(error.code, "CONFLICT");
-      assert.deepStrictEqual(yield* billingState(db), before);
-    }),
-  );
 
   it.effect("accepts new work as pending with durable recovery input", () =>
     Effect.gen(function* () {

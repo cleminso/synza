@@ -39,7 +39,8 @@ export const consumeSubscriptionUpdate = Effect.fnUntraced(function* (
   const initial = yield* transaction((tx) => readWebhookClaim(tx, options.tables, input));
   if (initial.status === "processed") return { changed: false };
   const { processingInput } = initial;
-  if (processingInput.kind === "invoicePaid") return yield* Effect.fail(unavailableClaim());
+  if (processingInput.kind !== "lifecycle")
+    return yield* Effect.fail(unavailableClaim());
   const { webhookIdentities } = processingInput;
   const accept = yield* prepareSubscriptionReconciliation(
     options,

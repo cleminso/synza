@@ -30,6 +30,7 @@ export {
   extendAssignmentCoverage,
   terminateAssignment,
   clearFutureAssignment,
+  retireScheduledAssignment,
 } from "./subscriptions/activateFreeAssignment.ts";
 export { assignmentStateAt } from "./subscriptions/assignmentStateAt.ts";
 export type {

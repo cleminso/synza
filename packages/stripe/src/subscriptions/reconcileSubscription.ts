@@ -115,8 +115,10 @@ const readScheduledCorrelation = Effect.fnUntraced(function* (
   );
   const assignment = assignments.find((row) => row.id === operation.resultAssignmentId);
   const source = assignments.find((row) => row.id === operation.sourceAssignmentId);
-  const versions = yield* tx.all(tables.synza_products);
-  const target = versions.find((row) => row.id === operation.planVersionId);
+  const targets = yield* tx.all(
+    tables.synza_products.where({ id: operation.planVersionId }).orderBy("version", "desc"),
+  );
+  const target = targets[0];
   const customers = yield* tx.all(tables.synza_customers.where({ id: operation.customerId }));
   const associations = yield* tx.all(
     tables.synza_stripe_customer.where({ customerId: operation.customerId }),
@@ -380,33 +382,39 @@ const readReconciliation = Effect.fnUntraced(function* (
 // its caller's transaction, which can also fence and complete notification work.
 export const prepareSubscriptionReconciliation = Effect.fnUntraced(function* (
   options: Omit<CheckoutOptions, "tables"> & { readonly tables: PaidPurchaseTables },
-  requested: ReconciliationInput | { readonly kind: "scheduledFree"; readonly operationId: string },
+  requested: ReconciliationInput,
   expected?: ReconciliationIdentity,
 ): Effect.fn.Return<
   (tx: JazzTransaction) => Effect.Effect<ReconciliationResult, SynzaError | JazzError>,
   SynzaError
 > {
-  const scheduledFree = requested.kind === "scheduledFree";
-  const requestedInput = scheduledFree
-    ? { kind: "scheduled" as const, operationId: requested.operationId }
-    : requested;
   const transaction = <A, E>(body: (tx: JazzTransaction) => Effect.Effect<A, E>) =>
     billingTransaction(options.db, body).pipe(Effect.mapError(publicPurchaseError));
   // Replay precedes provider access and current assignment eligibility. An old
   // accepted key remains accepted after replacement; retired targets never revive.
-  if (scheduledFree && !expected)
-    return yield* Effect.fail(unknownEvidence());
   const initial = yield* transaction((tx) =>
     Effect.gen(function* () {
-      const operation = yield* readOperation(tx, options.tables, requestedInput.operationId);
+      const operation = yield* readOperation(tx, options.tables, requested.operationId);
       // @lat: [[stripeNotifications#Notifications and reconciliation]]
-      // The stored original operation selects paid activation. Accepted operations
-      // retain lifecycle refresh, including later cancellation and termination.
+      // The original operation selects verification, not the newest operation on
+      // its source Subscription. Accepted Free targets retain scheduled replay.
+      const targets =
+        requested.kind === "lifecycle"
+          ? yield* tx.all(
+              options.tables.synza_products
+                .where({ id: operation.planVersionId })
+                .orderBy("version", "desc"),
+            )
+          : [];
+      const target = targets[0];
+      const scheduledFree = requested.kind === "lifecycle" && target?.amountMinor === null;
+      if (scheduledFree && !expected) return yield* Effect.fail(unknownEvidence());
       const scheduledPaid =
-        requestedInput.kind === "lifecycle" && operation.outcome === "scheduled";
-      const input: ReconciliationInput = scheduledPaid
-        ? { kind: "scheduled", operationId: operation.id }
-        : requestedInput;
+        requested.kind === "lifecycle" && !scheduledFree && operation.outcome === "scheduled";
+      const input: ReconciliationInput =
+        scheduledFree || scheduledPaid
+          ? { kind: "scheduled", operationId: operation.id }
+          : requested;
       const captured =
         input.kind === "scheduled" && operation.outcome === "accepted"
           ? undefined
@@ -423,10 +431,10 @@ export const prepareSubscriptionReconciliation = Effect.fnUntraced(function* (
               scheduledFree ? "free" : "paid",
             )
           : undefined;
-      return { input, correlation, captured };
+      return { input, scheduledFree, correlation, captured };
     }),
   );
-  const { input } = initial;
+  const { input, scheduledFree } = initial;
   const revalidateCorrelation = Effect.fnUntraced(function* (tx: JazzTransaction) {
     if (!initial.correlation || !expected) return;
     const operation = yield* readOperation(tx, options.tables, input.operationId);

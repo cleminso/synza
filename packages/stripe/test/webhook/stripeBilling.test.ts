@@ -13,18 +13,18 @@ import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { billingState, openWebhookStore } from "../fixtures/webhook.fixture.ts";
 import { assertRenewedAllowances, makeInvoicePaidTransport, renewalEndsAt, seedInvoicePaid } from "../fixtures/invoicePaid.fixture.ts";
-import { boundary } from "../fixtures/scheduledFree.fixture.ts";
+import { boundary, makeScheduledFreeTransport, seedScheduledFree } from "../fixtures/scheduledFree.fixture.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
 
 const signingSecret = "whsec_runtime_fixture";
-const webhookRequest = (invoice: unknown) => {
+const webhookRequest = (object: unknown, type = "invoice.paid", eventId = "evt_invoice_paid") => {
   const payload = JSON.stringify({
-    id: "evt_invoice_paid",
+    id: eventId,
     object: "event",
-    type: "invoice.paid",
+    type,
     api_version: stripeApiVersion,
     livemode: false,
-    data: { object: invoice },
+    data: { object },
   });
   return new Request("https://app.example/synza/webhook", {
     method: "POST",
@@ -36,6 +36,68 @@ const webhookRequest = (invoice: unknown) => {
 };
 
 describe("Assembled Stripe billing", () => {
+  // @lat: [[subscriptions#Scheduled activation]]
+  it.effect("recovers a signed Free activation after SQLite reopen without subscription reentry", () =>
+    Effect.gen(function* () {
+      const directory = yield* Effect.acquireRelease(
+        Effect.promise(() => mkdtemp(join(tmpdir(), "synza-free-update-"))),
+        (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
+      );
+      const open = Effect.fnUntraced(function* () {
+        const backend = yield* Effect.acquireRelease(
+          Effect.sync(() => createJazz({ app, permissions, store: sqlite({ path: directory }) })),
+          (value) => Effect.promise(() => value.close()),
+        );
+        yield* Effect.promise(() => backend.ready());
+        return Jazz.fromDb(backend.db);
+      });
+      const retained = yield* Effect.scoped(Effect.gen(function* () {
+        const db = yield* open();
+        const seed = yield* seedScheduledFree(db);
+        yield* TestClock.setTime(boundary);
+        const transport = makeScheduledFreeTransport(seed);
+        const ingress = makeStripeWebhookIngress({
+          db, tables: app, apiKey: "unused_test_key", signingSecret,
+          destination: { accountId: "acct_local", livemode: false },
+          stripeConfig: { httpClient: transport.httpClient },
+        });
+        assert.strictEqual((yield* ingress(webhookRequest(
+          transport.subscription, "customer.subscription.updated", seed.input.webhookIdentities.eventId,
+        ))).status, 200);
+        const before = yield* billingState(db);
+        assert.strictEqual(before.webhookEvents[0]!.status, "pending");
+        assert.isEmpty(transport.requests);
+        return { seed, before };
+      }));
+      const db = yield* open();
+      assert.deepStrictEqual(yield* billingState(db), retained.before);
+      const transport = makeScheduledFreeTransport(retained.seed);
+      const runtime = yield* startStripeBilling({
+        db, tables: app, apiKey: "unused_test_key", signingSecret,
+        stripeConfig: { httpClient: transport.httpClient },
+        returnUrlBase: "https://app.example", approvedReturnOrigins: ["https://app.example"],
+      });
+      yield* Stream.runHead(db.stream(app.synza_stripe_webhook_event.where({
+        eventId: retained.seed.input.webhookIdentities.eventId,
+      })).pipe(Stream.filter((rows) => rows[0]?.status === "processed")));
+      const accepted = yield* billingState(db);
+      const target = accepted.subscriptions.find((row) => row.id === retained.seed.targetAssignmentId)!;
+      assert.strictEqual(target.phase, "assigned");
+      assert.strictEqual(target.planVersionId, retained.seed.freeVersionId);
+      assert.deepStrictEqual(target.effectiveAt, new Date(boundary));
+      assert.strictEqual(accepted.subscriptions.find((row) => row.id === retained.seed.sourceAssignmentId)!.phase, "ended");
+      assert.lengthOf(accepted.entitlements.filter((row) => row.subscriptionId === target.id), 2);
+      assert.deepStrictEqual(accepted.reportReceipts, retained.before.reportReceipts);
+      assert.strictEqual(accepted.webhookEvents[0]!.id, retained.before.webhookEvents[0]!.id);
+      assert.deepStrictEqual(accepted.webhookEvents[0]!.processingInput, retained.before.webhookEvents[0]!.processingInput);
+      assert.strictEqual((yield* runtime.effects.handler(webhookRequest(
+        transport.subscription, "customer.subscription.updated", retained.seed.input.webhookIdentities.eventId,
+      ))).status, 200);
+      assert.deepStrictEqual(yield* billingState(db), accepted);
+      assert(transport.requests.every((request) => request.method === "GET"));
+    }),
+  );
+
   // @lat: [[stripeExecution#Processing and recovery decisions]]
   it.effect("renews coverage and Allowances from a signed request without dispatch or subscribe reentry", () =>
     Effect.gen(function* () {

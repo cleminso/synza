@@ -2,6 +2,7 @@ import { Deferred, Effect } from "effect";
 import { SynzaError } from "synza/effect";
 import { consumeSubscriptionUpdate } from "../webhook/consumeSubscriptionUpdate.ts";
 import { consumeInvoicePaid } from "../webhook/consumeInvoicePaid.ts";
+import { consumeScheduleNotification } from "../webhook/consumeScheduleNotification.ts";
 import { discoverWebhookWork, type WebhookDiscoveryTables } from "../webhook/discoverWebhookWork.ts";
 import { claimWebhookEvent, recordWebhookFailure } from "../webhook/webhookAttempts.ts";
 import { WebhookAcceptanceUnknown } from "../webhook/webhookAcceptance.ts";
@@ -48,7 +49,9 @@ export const makeStripeProcessor = Effect.fnUntraced(function* (
     const input = yield* decodeWebhookEventInput(row);
     const consume = input.kind === "invoicePaid"
       ? consumeInvoicePaid(options, claim)
-      : consumeSubscriptionUpdate(options, claim);
+      : input.kind === "schedule"
+        ? consumeScheduleNotification(options, claim)
+        : consumeSubscriptionUpdate(options, claim);
     yield* consume.pipe(Effect.catch((error) => Effect.gen(function* () {
       // @lat: [[stripeExecution#Processing and recovery decisions]]
       // Never write failure over uncertain atomic completion. Reentry uses the

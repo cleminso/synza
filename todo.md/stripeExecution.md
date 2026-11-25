@@ -32,11 +32,16 @@ Dependencies: [Setup](setup.md) owns lifecycle admission; [Subscriptions](subscr
 
 Exclusions: [Catalog](catalog.md) owns publication, Product coordination, and Catalog recovery. Reuse common request machinery without duplicating those tasks. Host callbacks remain best-effort.
 
-Implemented: internal [receipt](../packages/stripe/src/webhook/receiveWebhookEvent.ts) and [consumer](../packages/stripe/src/webhook/consumeSubscriptionUpdate.ts) for lifecycle updates, internal paid scheduled activation, and explicit scheduled-Free updated/deleted notifications, using stored input and accepted claims.
+Implemented: internal [receipt](../packages/stripe/src/webhook/receiveWebhookEvent.ts) and [consumer](../packages/stripe/src/webhook/consumeSubscriptionUpdate.ts) for lifecycle updates and paid/Free scheduled activation, using stored input and accepted claims.
 
 Retained [receipt checks](../packages/stripe/test/webhook/receiveWebhookEvent.test.ts) cover duplicate-state preservation and conflicting input. [Claim checks](../packages/stripe/test/webhook/consumeSubscriptionUpdate.test.ts) reject tokens replaced by accepted reclaim before provider calls, callbacks, or billing changes. These use native Jazz memory and generated tables; transport and callbacks are doubles. [Paid scheduled checks](../packages/stripe/test/webhook/scheduledPaid.test.ts) cover activation, original correlation, retained-request fencing, and atomic rollback.
 
 Disposable native Jazz probes cover deduplication, input/claim checks, concurrent completion, rollback, and reentry. Generated app handles compile against both operations. Provider HTTP and malformed-input reads use doubles. SQLite close/reopen preserves input; it does not prove processor startup recovery or existing-store migration.
+
+- [x] [done] Process Subscription lifecycle and schedule notifications.
+  - Evidence: [lifecycle checks](../packages/stripe/test/webhook/scheduledFree.test.ts), [schedule checks](../packages/stripe/test/webhook/scheduleNotifications.test.ts), and [runtime checks](../packages/stripe/test/webhook/stripeBilling.test.ts) cover routing, verified closure, atomic completion, and SQLite restart.
+  - Validation: `pnpm check`, local tests, and fixture `generate --check` pass.
+  - Limits: Stripe HTTP doubles; newer invoice evidence blocks retirement. Fresh fixture baseline only; no store-upgrade or live-provider verification.
 
 - [x] [done] Connect signed renewal notifications to automatic scoped processing.
   - Evidence: [signed ingress](../packages/stripe/src/webhook/webhook.ingress.ts) accepts supported `invoice.paid` snapshots before acknowledgment. [Indexed discovery](../packages/stripe/src/webhook/discoverWebhookWork.ts), the [processor](../packages/stripe/src/setup/stripe.processor.ts), and [scoped assembly](../packages/stripe/src/setup/stripe.runtime.ts) process receipts without manual dispatch. The [invoice consumer](../packages/stripe/src/webhook/consumeInvoicePaid.ts) accepts verified coverage, Allowances, invoice evidence, and webhook completion atomically.

@@ -2034,7 +2034,9 @@
                       },
                       "type": {
                         "enum": [
-                          "customer.subscription.updated"
+                          "customer.subscription.created",
+                          "customer.subscription.updated",
+                          "customer.subscription.deleted"
                         ],
                         "type": "string"
                       }
@@ -2063,11 +2065,44 @@
               {
                 "additionalProperties": true,
                 "properties": {
+                  "invoiceId": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "kind": {
                     "enum": [
-                      "scheduledFree"
+                      "invoicePaid"
                     ],
                     "type": "string"
+                  },
+                  "lines": {
+                    "items": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "periodEndsAt": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "periodStartsAt": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "subscriptionItemId": {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "subscriptionItemId",
+                        "periodStartsAt",
+                        "periodEndsAt"
+                      ],
+                      "type": "object"
+                    },
+                    "minItems": 1,
+                    "type": "array"
                   },
                   "version": {
                     "enum": [
@@ -2113,8 +2148,7 @@
                       },
                       "type": {
                         "enum": [
-                          "customer.subscription.updated",
-                          "customer.subscription.deleted"
+                          "invoice.paid"
                         ],
                         "type": "string"
                       }
@@ -2136,7 +2170,330 @@
                 "required": [
                   "version",
                   "kind",
-                  "webhookIdentities"
+                  "webhookIdentities",
+                  "invoiceId",
+                  "lines"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "schedule"
+                    ],
+                    "type": "string"
+                  },
+                  "requestKey": {
+                    "anyOf": [
+                      {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "schedule": {
+                    "additionalProperties": true,
+                    "properties": {
+                      "canceledAt": {
+                        "anyOf": [
+                          {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "completedAt": {
+                        "anyOf": [
+                          {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "endBehavior": {
+                        "enum": [
+                          "release",
+                          "cancel"
+                        ],
+                        "type": "string"
+                      },
+                      "metadata": {
+                        "additionalProperties": true,
+                        "properties": {
+                          "operationId": {
+                            "anyOf": [
+                              {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "planVersionId": {
+                            "anyOf": [
+                              {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "requestId": {
+                            "anyOf": [
+                              {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "operationId",
+                          "planVersionId",
+                          "requestId"
+                        ],
+                        "type": "object"
+                      },
+                      "phases": {
+                        "items": {
+                          "additionalProperties": true,
+                          "properties": {
+                            "endsAt": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "items": {
+                              "items": {
+                                "additionalProperties": true,
+                                "properties": {
+                                  "priceId": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "quantity": {
+                                    "anyOf": [
+                                      {
+                                        "maximum": 9007199254740991,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "priceId",
+                                  "quantity"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "metadata": {
+                              "additionalProperties": true,
+                              "properties": {
+                                "operationId": {
+                                  "anyOf": [
+                                    {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "planVersionId": {
+                                  "anyOf": [
+                                    {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "requestId": {
+                                  "anyOf": [
+                                    {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "operationId",
+                                "planVersionId",
+                                "requestId"
+                              ],
+                              "type": "object"
+                            },
+                            "startsAt": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "startsAt",
+                            "endsAt",
+                            "items",
+                            "metadata"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "releasedAt": {
+                        "anyOf": [
+                          {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "releasedSubscriptionId": {
+                        "anyOf": [
+                          {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "scheduleId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "status": {
+                        "enum": [
+                          "not_started",
+                          "active",
+                          "completed",
+                          "released",
+                          "canceled"
+                        ],
+                        "type": "string"
+                      },
+                      "subscriptionId": {
+                        "anyOf": [
+                          {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "scheduleId",
+                      "subscriptionId",
+                      "releasedSubscriptionId",
+                      "status",
+                      "endBehavior",
+                      "canceledAt",
+                      "releasedAt",
+                      "completedAt",
+                      "metadata",
+                      "phases"
+                    ],
+                    "type": "object"
+                  },
+                  "version": {
+                    "enum": [
+                      1
+                    ],
+                    "type": "number"
+                  },
+                  "webhookIdentities": {
+                    "additionalProperties": true,
+                    "properties": {
+                      "accountId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "apiVersion": {
+                        "enum": [
+                          "2026-10-28.endive"
+                        ],
+                        "type": "string"
+                      },
+                      "eventId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "livemode": {
+                        "type": "boolean"
+                      },
+                      "stripeCustomerId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": {
+                        "enum": [
+                          "subscription_schedule.created",
+                          "subscription_schedule.updated",
+                          "subscription_schedule.released",
+                          "subscription_schedule.completed",
+                          "subscription_schedule.canceled",
+                          "subscription_schedule.aborted"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "eventId",
+                      "type",
+                      "apiVersion",
+                      "accountId",
+                      "livemode",
+                      "stripeCustomerId"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "version",
+                  "kind",
+                  "webhookIdentities",
+                  "requestKey",
+                  "schedule"
                 ],
                 "type": "object"
               }

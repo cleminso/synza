@@ -681,6 +681,38 @@ export const clearFutureAssignment = Effect.fnUntraced(function* (
   return source.id;
 });
 
+// @lat: [[subscriptions#External schedule closure]]
+// The caller verifies closure. Retirement must not restore or otherwise change
+// the source, which may already have terminated.
+export const retireScheduledAssignment = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: FreeAssignmentTables,
+  options: {
+    readonly customerRowId: string;
+    readonly assignmentId: string;
+    readonly now: Date;
+  },
+) {
+  const { customer, assignment } = yield* requireAssignment(
+    tx, tables, options.customerRowId, options.assignmentId,
+  );
+  yield* readAssignmentState(assignment, options.now);
+  if (assignment.phase !== "scheduled") return yield* Effect.fail(new SynzaError({
+    code: "CONFLICT", message: "Only an unactivated scheduled assignment can be retired.",
+  }));
+  const sequence = yield* Effect.try({
+    try: () => nextSequence(customer.billingSequence),
+    catch: () => new SynzaError({ code: "INTERNAL_ERROR", message: "Invalid assignment business order." }),
+  });
+  yield* tx.update(tables.synza_customers, customer.id, {
+    billingSequence: sequence, updatedAt: options.now,
+  });
+  yield* tx.update(tables.synza_subscriptions, assignment.id, {
+    phase: "ended", endedAt: options.now, endSequence: sequence, updatedAt: options.now,
+  });
+  return assignment.id;
+});
+
 // @lat: [[subscriptions#External changes]]
 // A verified actual termination cuts eligibility without deleting allocations,
 // deductions, or another assignment's history.

@@ -292,15 +292,15 @@ Processing input belongs to the Stripe integration, not Synza core.
 
 The agreed processing input is an internal versioned envelope of verified snapshot facts, separate from diagnostic `payload`. Its fields and codecs must preserve sufficient facts for each [[stripeNotifications#Notifications and reconciliation|selected event]]. Implement encoding and compatibility fixtures without storing credentials or raw signed bodies. Attempt diagnostics are defined below; remaining event codecs need implementation.
 
-Version `1` stores `{ version: 1, kind, webhookIdentities }` with kind-specific recovery facts. Required `kind` selects processing. Identities bind the event, original operation, exact Plan version, Customer, Subscription, API version, and destination.
+Version `1` stores `{ version: 1, kind, webhookIdentities }` with kind-specific recovery facts. Each kind defines its resource and operation correlation.
 
-Kind `lifecycle` supports `customer.subscription.updated`. The exact original operation selects scheduled paid activation verification or, for accepted operations, current-lifecycle verification. Signed ingress retains Subscription snapshot identities for current-state verification, not historical reconstruction.
+Kind `lifecycle` supports Subscription created, updated, and deleted notifications. The original operation and target select scheduled paid or Free verification, or accepted lifecycle verification. Snapshot identities support current-state verification, not historical reconstruction.
 
-Kind `scheduledFree` permits Subscription updated or deleted notifications. It uses the same identities. The original operation supplies assignment links, boundary, and retained cancellation evidence; current provider verification gates acceptance.
+Kind `schedule` retains Schedule, Customer, and Subscription identities, request correlation, phase terms, and terminal dates for the selected schedule events. Schedule observations do not activate targets. [[subscriptions#External schedule closure|Verified closure]] owns target retirement.
 
 Kind `invoicePaid` adds `invoiceId` and item lines with `subscriptionItemId`, `periodStartsAt`, and `periodEndsAt` in Stripe seconds. The current renewal consumer requires one item line. Invoice parent metadata supplies the original operation and exact version. These facts select historical coverage verification; they do not establish settlement. Signed ingress requires a complete line snapshot. Paginated snapshots and other events remain unsupported by ingress.
 
-Scheduled-Free processing rejects paid targets. Revalidate the selected cancellation request and assignment bindings across provider reads. Accepted replay checks original identities without requiring pruned request steps or restoring retired assignments. This is not historical event recovery or general deletion support.
+For scheduled Free targets, revalidate the original cancellation request and assignment bindings across provider reads. Accepted replay checks original identities without requiring pruned request steps or restoring retired assignments. This is not historical event recovery or general deletion support.
 
 Attempt helpers write fixed sanitized diagnostics. Blocked reasons are `evidence_unavailable`, `outcome_unknown`, `processing_failed`, and `retry_exhausted`. A safe pending retry records the fixed `transient_read_failure` diagnostic without a blocked reason. No raw error or stack is retained.
 

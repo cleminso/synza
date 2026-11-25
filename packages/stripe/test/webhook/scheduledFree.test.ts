@@ -2,13 +2,8 @@ import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { JazzError, type JazzDb } from "jazz-tools/effect";
-import { plan, SynzaError } from "synza";
-import {
-  acceptReadyVersions,
-  check,
-  retainCatalogVersions,
-  terminateAssignment,
-} from "synza/effect";
+import { SynzaError } from "synza";
+import { check, terminateAssignment } from "synza/effect";
 import { RetainedRequestsReadSchema } from "../../src/jazz/stripe.payloads.ts";
 import { consumeSubscriptionUpdate } from "../../src/webhook/consumeSubscriptionUpdate.ts";
 import { receiveWebhookEvent } from "../../src/webhook/receiveWebhookEvent.ts";
@@ -41,74 +36,6 @@ const admit = Effect.fnUntraced(function* (
 // Native Jazz memory, seeded accepted paid evidence, and a Stripe HTTP double.
 // This suite does not prove payment verification, signatures, or processor recovery.
 describe("Scheduled Free notification acceptance", () => {
-  it.effect("rejects a paid scheduled target before provider reads", () =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const seed = yield* seedScheduledFree(db);
-      const versions = yield* retainCatalogVersions(db, app, {
-        taxTreatment: "exclusive",
-        plans: [
-          plan({
-            id: "lowerpaid",
-            group: "main",
-            price: { amount: 10, interval: "month" },
-            includes: [],
-          }),
-        ],
-      });
-      const version = versions[0]!;
-      // A complete paid-target fixture, not a missing-mapping rejection. This
-      // notification variant must not expose the paid reconciliation branch.
-      yield* db.serializableTransaction((tx) =>
-        Effect.gen(function* () {
-          yield* tx.insert(app.synza_stripe_product, {
-            planId: version.planId,
-            planVersionId: version.id,
-            stripeProductId: "prod_lower",
-            stripePriceId: "price_lower",
-            publicationScope: "acct_local:false",
-            mappingVerifiedAt: new Date(scheduledAt),
-            recordedAt: new Date(scheduledAt),
-            updatedAt: new Date(scheduledAt),
-          });
-          yield* tx.update(app.synza_subscriptions, seed.targetAssignmentId, {
-            planVersionId: version.id,
-          });
-          yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
-            planVersionId: version.id,
-            capturedIntent: {
-              planId: version.planId,
-              successUrl: "https://example.test/success",
-              cancelUrl: "https://example.test/cancel",
-            },
-          });
-        }),
-      );
-      yield* acceptReadyVersions(db, app, versions, () => Effect.void);
-      const transport = makeScheduledFreeTransport(seed);
-      const claim = yield* admit(db, {
-        ...seed.input,
-        webhookIdentities: { ...seed.input.webhookIdentities, planVersionId: version.id },
-      });
-      const before = yield* billingState(db);
-      const error = yield* Effect.flip(
-        consumeSubscriptionUpdate(
-          {
-            db,
-            tables: app,
-            apiKey: "unused-local-key",
-            stripeConfig: { httpClient: transport.httpClient },
-          },
-          claim,
-        ),
-      );
-      assert(error instanceof SynzaError);
-      assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
-      assert.deepStrictEqual(yield* billingState(db), before);
-      assert.lengthOf(transport.requests, 0);
-    }),
-  );
-
   it.effect.each(["disabled", "retired"] as const)("does not activate a $0 target", (state) =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
@@ -142,12 +69,14 @@ describe("Scheduled Free notification acceptance", () => {
     }),
   );
 
-  it.effect("requires current provider metadata to match the original cancellation request", () =>
+  it.effect.each(
+    ["synza_request_id", "synza_operation_id", "synza_plan_version_id"] as const,
+  )("requires provider metadata $0 to match the original cancellation", (key) =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
       const seed = yield* seedScheduledFree(db);
       const transport = makeScheduledFreeTransport(seed);
-      transport.subscription.metadata.synza_request_id = crypto.randomUUID();
+      transport.subscription.metadata[key] = crypto.randomUUID();
       const claim = yield* admit(db, seed.input);
       const before = yield* billingState(db);
       const error = yield* Effect.flip(
@@ -168,41 +97,55 @@ describe("Scheduled Free notification acceptance", () => {
     }),
   );
 
-  it.effect("checks original destination identity before accepted replay", () =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const seed = yield* seedScheduledFree(db);
-      const transport = makeScheduledFreeTransport(seed);
-      const options = {
-        db,
-        tables: app,
-        apiKey: "unused-local-key",
-        stripeConfig: { httpClient: transport.httpClient },
-      };
-      const first = yield* admit(db, seed.input);
-      assert.deepStrictEqual(yield* consumeSubscriptionUpdate(options, first), { changed: true });
-      const claim = yield* admit(db, {
-        ...seed.input,
-        webhookIdentities: {
-          ...seed.input.webhookIdentities,
-          eventId: "evt_wrong_replay",
-          accountId: "acct_wrong",
-        },
-      });
-      const before = yield* billingState(db);
-      const reads = transport.requests.length;
-      const error = yield* Effect.flip(consumeSubscriptionUpdate(options, claim));
-      assert(error instanceof SynzaError);
-      assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
-      assert.deepStrictEqual(yield* billingState(db), before);
-      assert.strictEqual(transport.requests.length, reads);
-    }),
+  it.effect(
+    "checks original destination identity before accepted Free replay",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedScheduledFree(db);
+        const transport = makeScheduledFreeTransport(seed);
+        const options = {
+          db,
+          tables: app,
+          apiKey: "unused-local-key",
+          stripeConfig: { httpClient: transport.httpClient },
+        };
+        const first = yield* admit(db, seed.input);
+        assert.deepStrictEqual(yield* consumeSubscriptionUpdate(options, first), { changed: true });
+        const claim = yield* admit(db, {
+          ...seed.input,
+          webhookIdentities: {
+            ...seed.input.webhookIdentities,
+            eventId: "evt_wrong_replay",
+            accountId: "acct_wrong",
+          },
+        });
+        const before = yield* billingState(db);
+        const reads = transport.requests.length;
+        const error = yield* Effect.flip(consumeSubscriptionUpdate(options, claim));
+        assert(error instanceof SynzaError);
+        assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
+        assert.deepStrictEqual(yield* billingState(db), before);
+        assert.strictEqual(transport.requests.length, reads);
+      }),
   );
 
   it.effect.each([
-    { label: "early", now: scheduledAt + 1_000, eventType: "customer.subscription.updated" },
-    { label: "at the boundary", now: boundary, eventType: "customer.subscription.deleted" },
-    { label: "late", now: boundary + 2 * 86_400_000, eventType: "customer.subscription.deleted" },
+    {
+      label: "early",
+      now: scheduledAt + 1_000,
+      eventType: "customer.subscription.updated",
+    },
+    {
+      label: "at the boundary",
+      now: boundary,
+      eventType: "customer.subscription.deleted",
+    },
+    {
+      label: "late",
+      now: boundary + 2 * 86_400_000,
+      eventType: "customer.subscription.deleted",
+    },
   ] as const)(
     "accepts $label without backdating access or repeating replacement",
     ({ now, eventType }) =>
@@ -336,13 +279,15 @@ describe("Scheduled Free notification acceptance", () => {
   );
 
   // @lat: [[stripe#Operation identity and correlation]]
-  it.effect.each([
-    { planVersionId: "00000000-0000-4000-8000-000000000099" },
-    { stripeCustomerId: "cus_wrong" },
-    { subscriptionId: "sub_wrong" },
-    { accountId: "acct_wrong" },
-    { livemode: true },
-  ])("rejects conflicting snapshot identity before provider reads", (changed) =>
+  it.effect.each(
+    [
+      { planVersionId: "00000000-0000-4000-8000-000000000099" },
+      { stripeCustomerId: "cus_wrong" },
+      { subscriptionId: "sub_wrong" },
+      { accountId: "acct_wrong" },
+      { livemode: true },
+    ],
+  )("rejects conflicting snapshot identity before provider reads", (changed) =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
       const seed = yield* seedScheduledFree(db);
@@ -403,7 +348,7 @@ describe("Scheduled Free notification acceptance", () => {
     }),
   );
 
-  it.effect.each(["claim", "input", "kind", "request", "boundary"] as const)(
+  it.effect.each(["claim", "input", "request", "boundary"] as const)(
     "fences changed $0 while provider verification is in flight",
     (changed) =>
       Effect.gen(function* () {
@@ -453,12 +398,6 @@ describe("Scheduled Free notification acceptance", () => {
                   subscriptionId: "sub_changed",
                 },
               },
-            }),
-          );
-        } else if (changed === "kind") {
-          yield* db.serializableTransaction((tx) =>
-            tx.update(app.synza_stripe_webhook_event, claim.eventRowId, {
-              processingInput: { ...seed.input, kind: "lifecycle" },
             }),
           );
         } else if (changed === "request") {
@@ -615,7 +554,7 @@ describe("Scheduled Free notification acceptance", () => {
       }),
   );
 
-  it.effect("keeps version-1 lifecycle dispatch separate from scheduled activation", () =>
+  it.effect("does not relabel a source lifecycle observation as the newest Free target", () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
       const seed = yield* seedScheduledFree(db);
@@ -623,7 +562,11 @@ describe("Scheduled Free notification acceptance", () => {
       const claim = yield* admit(db, {
         version: 1,
         kind: "lifecycle",
-        webhookIdentities: seed.input.webhookIdentities,
+        webhookIdentities: {
+          ...seed.input.webhookIdentities,
+          operationId: seed.sourceOperationId,
+          planVersionId: seed.paidVersionId,
+        },
       });
       const before = yield* billingState(db);
       const error = yield* Effect.flip(
@@ -638,76 +581,124 @@ describe("Scheduled Free notification acceptance", () => {
         ),
       );
       assert(error instanceof SynzaError);
-      assert.strictEqual(error.code, "CONFLICT");
+      assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
       assert.deepStrictEqual(yield* billingState(db), before);
-      assert.lengthOf(transport.requests, 0);
+      assert.strictEqual(transport.mutations, 0);
     }),
   );
 
   // @lat: [[stripeNotifications#Notifications and reconciliation]]
-  it.effect("accepts version-1 lifecycle observations without activating the scheduled target", () =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const seed = yield* seedScheduledFree(db);
-      const transport = makeScheduledFreeTransport({
-        ...seed,
-        operationId: seed.sourceOperationId,
-        freeVersionId: seed.paidVersionId,
-      });
-      const claim = yield* admit(db, {
-        version: 1,
-        kind: "lifecycle",
-        webhookIdentities: {
-          ...seed.input.webhookIdentities,
-          operationId: seed.sourceOperationId,
-          planVersionId: seed.paidVersionId,
-        },
-      });
-      const before = yield* billingState(db);
-      let callbacks = 0;
-      const options = {
-        db,
-        tables: app,
-        apiKey: "unused-local-key",
-        stripeConfig: { httpClient: transport.httpClient },
-        on: {
-          "customer.updated": () => {
-            callbacks++;
+  it.effect.each(["customer.subscription.created", "customer.subscription.updated"] as const)(
+    "keeps unresolved initial Checkout blocked for $0",
+    (type) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedScheduledFree(db);
+        const transport = makeScheduledFreeTransport(seed);
+        yield* db.serializableTransaction((tx) =>
+          tx.update(app.synza_stripe_subscription, seed.sourceOperationId, {
+            outcome: "unresolved",
+            outcomeRecordedAt: null,
+            resultAssignmentId: null,
+          }),
+        );
+        const claim = yield* admit(db, {
+          version: 1,
+          kind: "lifecycle",
+          webhookIdentities: {
+            ...seed.input.webhookIdentities,
+            type,
+            operationId: seed.sourceOperationId,
+            planVersionId: seed.paidVersionId,
           },
-        },
-      };
-      assert.deepStrictEqual(yield* consumeSubscriptionUpdate(options, claim), { changed: true });
-      const accepted = yield* billingState(db);
-      assert.deepStrictEqual(accepted, {
-        ...before,
-        stripeSubscriptions: before.stripeSubscriptions.map((operation) =>
-          operation.id === seed.sourceOperationId
-            ? {
-                ...operation,
-                cancelAtPeriodEnd: true,
-                syncedAt: new Date(scheduledAt),
-                updatedAt: new Date(scheduledAt),
-              }
-            : operation,
-        ),
-        webhookEvents: before.webhookEvents.map((event) => ({
-          ...event,
-          status: "processed" as const,
-          processedAt: new Date(scheduledAt),
-          claimId: null,
-          claimedAt: null,
-          updatedAt: new Date(scheduledAt),
-        })),
-      });
-      assert.strictEqual(callbacks, 1);
-      assert.isAbove(transport.requests.length, 0);
-      assert.strictEqual(transport.mutations, 0);
-      const reads = transport.requests.length;
-      assert.deepStrictEqual(yield* consumeSubscriptionUpdate(options, claim), { changed: false });
-      assert.deepStrictEqual(yield* billingState(db), accepted);
-      assert.strictEqual(transport.requests.length, reads);
-      assert.strictEqual(callbacks, 1);
-    }),
+        });
+        const before = yield* billingState(db);
+        const error = yield* Effect.flip(
+          consumeSubscriptionUpdate(
+            {
+              db,
+              tables: app,
+              apiKey: "unused-local-key",
+              stripeConfig: { httpClient: transport.httpClient },
+            },
+            claim,
+          ),
+        );
+        assert(error instanceof SynzaError);
+        assert.strictEqual(error.code, "CONFLICT");
+        assert.deepStrictEqual(yield* billingState(db), before);
+        assert.lengthOf(transport.requests, 0);
+      }),
+  );
+
+  // @lat: [[stripeNotifications#Notifications and reconciliation]]
+  it.effect(
+    "accepts source lifecycle observations without activating the scheduled target",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedScheduledFree(db);
+        const transport = makeScheduledFreeTransport({
+          ...seed,
+          operationId: seed.sourceOperationId,
+          freeVersionId: seed.paidVersionId,
+        });
+        const claim = yield* admit(db, {
+          version: 1,
+          kind: "lifecycle",
+          webhookIdentities: {
+            ...seed.input.webhookIdentities,
+            operationId: seed.sourceOperationId,
+            planVersionId: seed.paidVersionId,
+          },
+        });
+        const before = yield* billingState(db);
+        let callbacks = 0;
+        const options = {
+          db,
+          tables: app,
+          apiKey: "unused-local-key",
+          stripeConfig: { httpClient: transport.httpClient },
+          on: {
+            "customer.updated": () => {
+              callbacks++;
+            },
+          },
+        };
+        assert.deepStrictEqual(yield* consumeSubscriptionUpdate(options, claim), { changed: true });
+        const accepted = yield* billingState(db);
+        assert.deepStrictEqual(accepted, {
+          ...before,
+          stripeSubscriptions: before.stripeSubscriptions.map((operation) =>
+            operation.id === seed.sourceOperationId
+              ? {
+                  ...operation,
+                  cancelAtPeriodEnd: true,
+                  syncedAt: new Date(scheduledAt),
+                  updatedAt: new Date(scheduledAt),
+                }
+              : operation,
+          ),
+          webhookEvents: before.webhookEvents.map((event) => ({
+            ...event,
+            status: "processed" as const,
+            processedAt: new Date(scheduledAt),
+            claimId: null,
+            claimedAt: null,
+            updatedAt: new Date(scheduledAt),
+          })),
+        });
+        assert.strictEqual(callbacks, 1);
+        assert.isAbove(transport.requests.length, 0);
+        assert.strictEqual(transport.mutations, 0);
+        const reads = transport.requests.length;
+        assert.deepStrictEqual(yield* consumeSubscriptionUpdate(options, claim), {
+          changed: false,
+        });
+        assert.deepStrictEqual(yield* billingState(db), accepted);
+        assert.strictEqual(transport.requests.length, reads);
+        assert.strictEqual(callbacks, 1);
+      }),
   );
 
   it.effect("preserves accepted activation when completion confirmation is lost", () =>

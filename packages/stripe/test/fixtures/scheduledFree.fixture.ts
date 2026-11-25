@@ -221,7 +221,7 @@ export const seedScheduledFree = Effect.fnUntraced(function* (db: JazzDb) {
   );
   const input = {
     version: 1,
-    kind: "scheduledFree",
+    kind: "lifecycle",
     webhookIdentities: {
       eventId: "evt_scheduled_free",
       type: "customer.subscription.updated",
