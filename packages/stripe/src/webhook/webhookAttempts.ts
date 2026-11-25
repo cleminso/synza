@@ -1,9 +1,8 @@
 import { DateTime, Effect, Schema } from "effect";
-import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
+import type { JazzDb } from "jazz-tools/effect";
 import { billingTransaction, SynzaError } from "synza/effect";
 import {
-  decodeWebhookEventInput,
-  hasValidWebhookState,
+  readWebhookEvent,
   webhookStorageError,
   type WebhookTables,
 } from "./webhook.storage.ts";
@@ -31,28 +30,6 @@ const diagnostics = {
 const unavailableClaim = () =>
   new SynzaError({ code: "CONFLICT", message: "Webhook processing ownership is unavailable." });
 
-const readWebhookEvent = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: WebhookTables,
-  eventRowId: string,
-) {
-  const rows = yield* tx.all(tables.synza_stripe_webhook_event.where({ id: eventRowId }));
-  const row = rows[0];
-  if (
-    !eventRowId ||
-    rows.length !== 1 ||
-    !row ||
-    row.id !== eventRowId ||
-    !hasValidWebhookState(row)
-  )
-    return yield* Effect.fail(unavailableClaim());
-  yield* decodeWebhookEventInput(row);
-  const matching = yield* tx.all(tables.synza_stripe_webhook_event.where({ eventId: row.eventId }));
-  if (matching.length !== 1 || matching[0]?.id !== row.id)
-    return yield* Effect.fail(unavailableClaim());
-  return row;
-});
-
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 // Expiry permits replacement, not another remote mutation. This internal claim
 // supports the read-only verification consumer; it does not dispatch any work.
@@ -68,7 +45,7 @@ export const claimWebhookEvent = Effect.fnUntraced(function* (
   const claimId = crypto.randomUUID();
   return yield* billingTransaction(options.db, (tx) =>
     Effect.gen(function* () {
-      const row = yield* readWebhookEvent(tx, options.tables, input.eventRowId);
+      const { row } = yield* readWebhookEvent(tx, options.tables, input.eventRowId);
       const now = yield* DateTime.nowAsDate;
       const eligible =
         row.status === "pending"
@@ -129,7 +106,7 @@ export const recordWebhookFailure = Effect.fnUntraced(function* (
   );
   return yield* billingTransaction(options.db, (tx) =>
     Effect.gen(function* () {
-      const row = yield* readWebhookEvent(tx, options.tables, input.eventRowId);
+      const { row } = yield* readWebhookEvent(tx, options.tables, input.eventRowId);
       if (!input.claimId || row.status !== "processing" || row.claimId !== input.claimId)
         return yield* Effect.fail(unavailableClaim());
       const now = yield* DateTime.nowAsDate;

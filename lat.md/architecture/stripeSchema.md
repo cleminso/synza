@@ -292,9 +292,13 @@ Processing input belongs to the Stripe integration, not Synza core.
 
 The agreed processing input is an internal versioned envelope of verified snapshot facts, separate from diagnostic `payload`. Its fields and codecs must preserve sufficient facts for each [[stripeNotifications#Notifications and reconciliation|selected event]]. Implement encoding and compatibility fixtures without storing credentials or raw signed bodies. Attempt diagnostics are defined below; remaining event codecs need implementation.
 
-Version `1` stores `{ version: 1, kind, webhookIdentities }`. Required `kind` selects processing. Identities bind the event, original operation, exact Plan version, Customer, Subscription, API version, and destination. They do not preserve historical state or settlement proof.
+Version `1` stores `{ version: 1, kind, webhookIdentities }` with kind-specific recovery facts. Required `kind` selects processing. Identities bind the event, original operation, exact Plan version, Customer, Subscription, API version, and destination.
 
-Kind `lifecycle` supports current-lifecycle `customer.subscription.updated` reconciliation. Kind `scheduledFree` permits Subscription updated or deleted notifications. It uses the same identities. The original operation supplies assignment links, boundary, and retained cancellation evidence; current provider verification gates acceptance.
+Kind `lifecycle` supports `customer.subscription.updated`. The exact original operation selects scheduled paid activation verification or, for accepted operations, current-lifecycle verification.
+
+Kind `scheduledFree` permits Subscription updated or deleted notifications. It uses the same identities. The original operation supplies assignment links, boundary, and retained cancellation evidence; current provider verification gates acceptance.
+
+Kind `invoicePaid` adds `invoiceId` and item lines with `subscriptionItemId`, `periodStartsAt`, and `periodEndsAt` in Stripe seconds. The current renewal consumer requires one item line. Invoice parent metadata supplies the original operation and exact version. These facts select historical coverage verification; they do not establish settlement. Signed ingress requires a complete line snapshot. Paginated snapshots and other events remain unsupported by ingress.
 
 Scheduled-Free processing rejects paid targets. Revalidate the selected cancellation request and assignment bindings across provider reads. Accepted replay checks original identities without requiring pruned request steps or restoring retired assignments. This is not historical event recovery or general deletion support.
 

@@ -262,7 +262,7 @@ export const stripeTables = {
     .compositeIndex(["customerId", "detachedAt"]),
 
   // @lat: [[stripeSchema#Stripe tables#Webhook event]]
-  /** Durable receipt, recovery input, scheduling, and ownership; the processor is unfinished. */
+  /** Durable receipt, recovery input, scheduling, and processing ownership. */
   synza_stripe_webhook_event: s
     .table(
       {

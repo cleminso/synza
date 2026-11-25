@@ -1,5 +1,6 @@
-import { Effect, Predicate, Schema } from "effect";
+import { DateTime, Effect, Predicate, Schema } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
+import type { JazzTransaction } from "jazz-tools/effect";
 import { billingStorageErrorCode, SynzaError } from "synza/effect";
 import { WebhookProcessingInputSchema } from "./webhook.ts";
 
@@ -94,6 +95,66 @@ export const decodeWebhookEventInput = Effect.fnUntraced(function* (row: Webhook
       new SynzaError({ code: "CONFLICT", message: "Stored webhook identities differ." }),
     );
   return processingInput;
+});
+
+const unavailableClaim = () => new SynzaError({
+  code: "CONFLICT", message: "Webhook processing ownership is unavailable.",
+});
+
+// @lat: [[stripeExecution#Processing and recovery decisions]]
+// Claims, failures, and consumers share stored-state and canonical-identity checks.
+export const readWebhookEvent = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: WebhookTables,
+  eventRowId: string,
+) {
+  const rows = yield* tx.all(tables.synza_stripe_webhook_event.where({ id: eventRowId }));
+  const row = rows[0];
+  if (!eventRowId || rows.length !== 1 || !row ||
+    row.id !== eventRowId || !hasValidWebhookState(row))
+    return yield* Effect.fail(unavailableClaim());
+  const processingInput = yield* decodeWebhookEventInput(row);
+  const matching = yield* tx.all(tables.synza_stripe_webhook_event.where({ eventId: row.eventId }));
+  if (matching.length !== 1 || matching[0]?.id !== row.id)
+    return yield* Effect.fail(unavailableClaim());
+  return { row, processingInput };
+});
+
+// @lat: [[stripeExecution#Processing and recovery decisions]]
+// Expiry permits reclaim; only an accepted replacement revokes the previous token.
+export const readWebhookClaim = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: WebhookTables,
+  input: { readonly eventRowId: string; readonly claimId: string },
+) {
+  if (!input.claimId)
+    return yield* Effect.fail(unavailableClaim());
+  const { row, processingInput } = yield* readWebhookEvent(tx, tables, input.eventRowId);
+  if (row.status === "processed") return { status: "processed" as const, processingInput };
+  if (row.status !== "processing" || row.claimId !== input.claimId)
+    return yield* Effect.fail(unavailableClaim());
+  return { status: "processing" as const, processingInput };
+});
+
+// @lat: [[stripeExecution#Processing and recovery decisions]]
+// The caller verifies ownership and input, then accepts billing effects and this
+// completion in the same transaction. Keep authority-error mapping at that boundary.
+export const markWebhookProcessed = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: WebhookTables,
+  eventRowId: string,
+) {
+  const now = yield* DateTime.nowAsDate;
+  yield* tx.update(tables.synza_stripe_webhook_event, eventRowId, {
+    status: "processed",
+    processedAt: now,
+    claimId: null,
+    claimedAt: null,
+    nextAttemptAt: null,
+    blockedReason: null,
+    error: null,
+    updatedAt: now,
+  });
 });
 
 export function webhookStorageError(error: unknown): SynzaError {

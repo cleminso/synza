@@ -18,7 +18,7 @@ export const WebhookIdentitiesSchema = Schema.Struct({
 
 // @lat: [[stripeSchema#Stripe tables#Webhook event]]
 // Encoding version and Stripe API version are separate compatibility boundaries.
-// Kind selects processing; both variants use the same encoding version.
+// Kind selects processing; variants use the same encoding version.
 const lifecycleInput = Schema.Struct({
   version: Schema.Literal(1),
   kind: Schema.Literal("lifecycle"),
@@ -37,7 +37,27 @@ const scheduledFreeInput = Schema.Struct({
   }),
 });
 
-export const WebhookProcessingInputSchema = Schema.Union([lifecycleInput, scheduledFreeInput]);
+const stripeSeconds = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+// @lat: [[stripeNotifications#Notifications and reconciliation]]
+// Preserve original subscription-line periods, not the invoice's aggregation window.
+const invoicePaidInput = Schema.Struct({
+  version: Schema.Literal(1),
+  kind: Schema.Literal("invoicePaid"),
+  webhookIdentities: Schema.Struct({
+    ...WebhookIdentitiesSchema.fields,
+    type: Schema.Literal("invoice.paid"),
+  }),
+  invoiceId: Schema.NonEmptyString,
+  lines: Schema.Array(Schema.Struct({
+    subscriptionItemId: Schema.NonEmptyString,
+    periodStartsAt: stripeSeconds,
+    periodEndsAt: stripeSeconds,
+  }).check(Schema.makeFilter((line) => line.periodEndsAt > line.periodStartsAt)))
+    .check(Schema.isMinLength(1)),
+});
+
+export const WebhookProcessingInputSchema = Schema.Union([lifecycleInput, scheduledFreeInput, invoicePaidInput]);
 export type WebhookProcessingInput = typeof WebhookProcessingInputSchema.Type;
 
 export const sameWebhookProcessingInput = Schema.toEquivalence(WebhookProcessingInputSchema);

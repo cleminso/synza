@@ -93,7 +93,7 @@ Customer removal does not delete shared webhook records. Their [[stripeExecution
 
 ## Processing and recovery decisions
 
-Synza owns a Jazz-backed durable webhook queue and its asynchronous processor. [[deployment|Deployment]] owns execution targets and platform activation. These are contracts, not implemented behavior.
+Synza owns a Jazz-backed durable webhook queue and its asynchronous processor. [[deployment|Deployment]] owns execution targets and platform activation. Internal scoped processing exists; public initialization remains unfinished.
 
 The Stripe integration owns the inbox, scheduling, snapshot codecs, and processor. Synza core receives provider-independent verified evidence; it does not depend on Stripe event types or queue states.
 
@@ -123,6 +123,10 @@ The current database-only attempt helpers use a uniform 60-second lease, five ac
 
 Only a trusted `transient_read_failure` classification permits another pending attempt within budget. Missing evidence, unknown processing outcomes, and other failures block. Current consumer errors do not prove this retry classification. Uncertain attempt persistence propagates without automatic retry or compensation.
 
+The processor discovers due work and expired claims in separate bounded, indexed batches, then processes claims sequentially. Uncertain completion preserves the claim for original-event reconciliation; discovery, claim, or failure-persistence errors stop the loop. Public error codes do not establish safe-read retries.
+
+Worker termination diagnostics contain only reason kinds and allowlisted error codes. Clean shutdown stays silent; diagnostics do not change admission, cleanup, or billing outcomes.
+
 [[stripeSchema#Stripe tables#Webhook event|Stripe schema]] defines processing fields. Delivery verification and ordering follow [[stripeNotifications#Notifications and reconciliation|Stripe notification rules]]; correlation follows [[stripe#Operation identity and correlation|its operation contract]].
 
 For the selected backend, Synza starts and stops its internal processor through the host's normal lifecycle. It discovers unfinished webhook work at startup, including work accepted before a crash could dispatch its wake-up. Reuse the existing webhook-event resource for durable pending work; no host-supplied queue is required. [[setup#Integration configuration and lifecycle|Setup and lifecycle]] owns the public surface and lifecycle obligations.
@@ -132,6 +136,8 @@ Verify restart recovery by stopping after confirmed durable webhook receipt but 
 Persistent Jazz storage does not supply execution after an HTTP response. [[vercelAdapter|Proposed Vercel support]] separates Function ingress from Daemon processing. It is not verified support or a selected generic queue framework.
 
 Persist an internal, versioned processing envelope derived locally from the verified snapshot before acknowledging receipt. Keep required snapshot facts and correlation identities separate from redacted diagnostics. Do not perform provider reads or mutations merely to prepare ingress. Retain sufficient recovery facts for each [[stripeNotifications#Notifications and reconciliation|selected event]]; current-resource reads cannot reconstruct omitted history. Event-ID retrieval alone is not durable recovery input.
+
+Current signed ingress accepts only supported `invoice.paid` snapshots. It verifies raw-body signatures, the pinned API version, and the startup destination. Unsupported types return HTTP 422 without receipt; invalid input returns HTTP 400. Other selected event ingress remains unfinished.
 
 [[stripeSchema#Stripe tables#Webhook event|Webhook schema]] defines scheduling and claim fields, not a complete durable inbox. Exact envelope fields, codecs, and compatibility fixtures remain implementation work; demonstrate recovery coverage for every supported event before freezing its encoding. [Stripe webhook guidance](https://docs.stripe.com/webhooks) defines signature verification, duplicate deliveries, and prompt acknowledgment.
 

@@ -2,18 +2,29 @@
 
 Complete durable webhook processing and recovery for selected Stripe operations. Domain owners decide billing consequences.
 
-- [ ] [ready] Implement the agreed Stripe processing and recovery paths.
-  - Next action: connect indexed due-work discovery to the internal attempt helpers and processor lifecycle.
-  - Steps:
-    - [x] Implement versioned input and internal deduplicated receipt for the current-lifecycle `customer.subscription.updated` subset; consume stored input under an existing claim.
-    - [ ] Implement signature-verified ingress and durable, deduplicated recovery envelopes before acknowledgment.
-    - [ ] Implement indexed startup/due-work discovery, finite retries, ownership-token claims/reclaims, and atomic local effects/completion.
-      - Implemented: database-only claim/reclaim and failure transitions. Discovery and processor integration remain open.
-    - [ ] Implement original-request correlation, selected SDK retry rules, uncertain remote/local outcome reconciliation, and durable blocked diagnostics.
-    - [ ] Implement selected notification refreshes and complete financial projections without regressing accepted observations.
-    - [ ] Connect subscription recovery and disabled-Customer cleanup to their domain operations; preserve confirmed progress and original identities.
-    - [ ] Verify persistent SQLite restart before dispatch, supported-event recovery inputs, discovery boundaries, competing/stale claims, reordered deliveries, interrupted acceptance, and blocked-evidence retention.
-  - Complete when: admitted work remains recoverable after restart, selected events produce accepted local effects, and uncertain outcomes do not authorize unsafe repeated remote work. Eventual completion is not promised.
+## Missing implementation
+
+Complete the selected event and recovery paths beyond renewal.
+
+- [ ] [ready] Implement recovery envelopes, signed ingress, and consumers for the remaining selected events. Current signed ingress accepts only supported `invoice.paid` snapshots.
+- [ ] [ready] Implement remaining invoice refreshes, deletion/stale protection, payment-method observations, and payment defaults.
+- [ ] [ready] Complete original-request recovery for remaining remote mutations and disabled-Customer cleanup. Preserve confirmed progress and original identities; [Subscriptions](subscriptions.md) owns transition executors.
+
+## Missing integration
+
+Connect the scoped runtime to complete host initialization.
+
+- [ ] [ready] Connect the [scoped runtime](../packages/stripe/src/setup/stripe.runtime.ts) to public storage initialization, compatibility checks, and host lifecycle under [Setup](setup.md).
+- [ ] [ready] Connect remaining event consumers to automatic processing as they become available.
+
+## Verification
+
+Keep unverified deployment and compatibility guarantees visible.
+
+- [ ] [ready] Verify existing-store envelope upgrades, remaining event recovery inputs, and live-provider behavior after their implementations exist. Live integrations require approval.
+- [ ] [ready] Verify remaining remote-outcome recovery and cleanup paths with competing claims, reordered deliveries, interrupted acceptance, and retained blocked evidence.
+
+Complete when: admitted work remains recoverable after restart, selected events produce accepted local effects, and uncertain outcomes do not authorize unsafe repeated remote work. Eventual completion is not promised.
 
 Owners: [Stripe execution](../lat.md/architecture/stripeExecution.md), [Notifications](../lat.md/interfaces/stripeNotifications.md), [Remote acceptance](../lat.md/interfaces/stripe.md#remote-execution-and-local-acceptance), [Stripe schema](../lat.md/architecture/stripeSchema.md), [Transaction acceptance](../lat.md/architecture/storage.md#jazz-transaction-acceptance).
 
@@ -21,13 +32,24 @@ Dependencies: [Setup](setup.md) owns lifecycle admission; [Subscriptions](subscr
 
 Exclusions: [Catalog](catalog.md) owns publication, Product coordination, and Catalog recovery. Reuse common request machinery without duplicating those tasks. Host callbacks remain best-effort.
 
-Implemented: internal [receipt](../packages/stripe/src/webhook/receiveWebhookEvent.ts) and [consumer](../packages/stripe/src/webhook/consumeSubscriptionUpdate.ts) for current-lifecycle updates and explicit scheduled-Free updated/deleted notifications, using stored input and accepted claims.
+Implemented: internal [receipt](../packages/stripe/src/webhook/receiveWebhookEvent.ts) and [consumer](../packages/stripe/src/webhook/consumeSubscriptionUpdate.ts) for lifecycle updates, internal paid scheduled activation, and explicit scheduled-Free updated/deleted notifications, using stored input and accepted claims.
 
-Retained [receipt checks](../packages/stripe/test/webhook/receiveWebhookEvent.test.ts) cover duplicate-state preservation and conflicting input. [Claim checks](../packages/stripe/test/webhook/consumeSubscriptionUpdate.test.ts) reject tokens replaced by accepted reclaim before provider calls, callbacks, or billing changes. Both use native Jazz memory and generated tables; transport and callbacks are doubles. Successful reconciliation and processor recovery are not exercised.
+Retained [receipt checks](../packages/stripe/test/webhook/receiveWebhookEvent.test.ts) cover duplicate-state preservation and conflicting input. [Claim checks](../packages/stripe/test/webhook/consumeSubscriptionUpdate.test.ts) reject tokens replaced by accepted reclaim before provider calls, callbacks, or billing changes. These use native Jazz memory and generated tables; transport and callbacks are doubles. [Paid scheduled checks](../packages/stripe/test/webhook/scheduledPaid.test.ts) cover activation, original correlation, retained-request fencing, and atomic rollback.
 
 Disposable native Jazz probes cover deduplication, input/claim checks, concurrent completion, rollback, and reentry. Generated app handles compile against both operations. Provider HTTP and malformed-input reads use doubles. SQLite close/reopen preserves input; it does not prove processor startup recovery or existing-store migration.
 
-Remaining: signature-verified HTTP ingress, discovery, and processor lifecycle. Full historical event recovery and live Stripe behavior remain unverified.
+- [x] [done] Connect signed renewal notifications to automatic scoped processing.
+  - Evidence: [signed ingress](../packages/stripe/src/webhook/webhook.ingress.ts) accepts supported `invoice.paid` snapshots before acknowledgment. [Indexed discovery](../packages/stripe/src/webhook/discoverWebhookWork.ts), the [processor](../packages/stripe/src/setup/stripe.processor.ts), and [scoped assembly](../packages/stripe/src/setup/stripe.runtime.ts) process receipts without manual dispatch. The [invoice consumer](../packages/stripe/src/webhook/consumeInvoicePaid.ts) accepts verified coverage, Allowances, invoice evidence, and webhook completion atomically.
+
+Focused evidence: [assembled runtime checks](../packages/stripe/test/webhook/stripeBilling.test.ts) cover signed delivery, duplicate receipt, SQLite close/reopen before dispatch, fatal discovery failure, active-verification shutdown, and preservation of supplied storage. [Invoice checks](../packages/stripe/test/webhook/consumeInvoicePaid.test.ts) cover historical attribution, reordered settlement, ownership/input fencing, rollback, and uncertain-completion replay. Provider HTTP uses a read-only double.
+
+Validation: [Setup](setup.md) records the shared focused checks. Fixture `generate --check` passes.
+
+Limits: public initialization, other signed event ingress, existing-store upgrades, and live Stripe remain unverified or unfinished. The generated fixture proves fresh-store compatibility, not an upgrade path.
+
+- [x] [done] Cover paid activation and processor reentry after uncertain completion.
+  - Evidence: [paid scheduled checks](../packages/stripe/test/webhook/scheduledPaid.test.ts) verify exact target, operation, invoice, and Allowance ownership, retained-request changes during verification, and rollback at completion. [Assembled checks](../packages/stripe/test/webhook/stripeBilling.test.ts) preserve the original unresolved claim, then recover the same event after lease expiry without manual dispatch.
+  - Limits: native Jazz and read-only Stripe HTTP doubles. The unknown-verdict fixture rolls back acceptance; it does not simulate an actual network loss. Paid notification ingress and live Stripe remain unverified.
 
 - [x] [done] Connect durable notifications to scheduled-Free reconciliation.
   - Scope: preserve lifecycle processing, bind the original cancellation request, and accept activation, Allowance effects, and webhook completion atomically. No new scheduler or processor runtime.

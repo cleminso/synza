@@ -1,11 +1,143 @@
 import type { BillingHttpHandler } from "#synza/http/billing.handler.ts";
-import type { SynzaError } from "synza/effect";
+import { Effect, Schema } from "effect";
+import type { JazzDb } from "jazz-tools/effect";
+import Stripe from "stripe";
+import { stripeApiVersion } from "../internal/stripeRequest.ts";
+import { operationMetadataKey, resourceId, versionMetadataKey } from "../subscriptions/checkoutPurchase.storage.ts";
+import { receiveWebhookEvent } from "./receiveWebhookEvent.ts";
+import { WebhookProcessingInputSchema } from "./webhook.ts";
+import type { WebhookTables } from "./webhook.storage.ts";
+
+const resourceIdentity = Schema.Union([
+  Schema.NonEmptyString,
+  Schema.Struct({ id: Schema.NonEmptyString }),
+]);
+const eventSnapshot = Schema.Struct({
+  id: Schema.NonEmptyString,
+  object: Schema.Literal("event"),
+  type: Schema.NonEmptyString,
+  api_version: Schema.Literal(stripeApiVersion),
+  livemode: Schema.Boolean,
+  account: Schema.optional(Schema.NonEmptyString),
+  context: Schema.optional(Schema.NonEmptyString),
+  data: Schema.Struct({ object: Schema.Unknown }),
+});
+const invoiceSnapshot = Schema.Struct({
+  id: Schema.NonEmptyString,
+  object: Schema.Literal("invoice"),
+  customer: resourceIdentity,
+  livemode: Schema.Boolean,
+  status: Schema.Literal("paid"),
+  parent: Schema.Struct({
+    type: Schema.Literal("subscription_details"),
+    subscription_details: Schema.Struct({
+      subscription: resourceIdentity,
+      metadata: Schema.Struct({
+        [operationMetadataKey]: Schema.NonEmptyString,
+        [versionMetadataKey]: Schema.NonEmptyString,
+      }),
+    }),
+  }),
+  lines: Schema.Struct({
+    object: Schema.Literal("list"),
+    has_more: Schema.Literal(false),
+    data: Schema.Array(Schema.Struct({
+      id: Schema.NonEmptyString,
+      object: Schema.Literal("line_item"),
+      parent: Schema.Union([
+        Schema.Struct({
+          type: Schema.Literal("subscription_item_details"),
+          subscription_item_details: Schema.Struct({
+            subscription: Schema.NonEmptyString,
+            subscription_item: Schema.NonEmptyString,
+          }),
+        }),
+        Schema.Struct({ type: Schema.Literal("invoice_item_details") }),
+      ]),
+      period: Schema.Struct({ start: Schema.Finite, end: Schema.Finite }),
+    })),
+  }),
+});
 
 // @lat: [[stripeExecution#Processing and recovery decisions]]
-// Contract only. After admission, verify the raw-body signature, destination,
-// and pinned API version. Derive recovery input locally; await receiveWebhookEvent.
-// HTTP 200 confirms durable receipt, not processing. Receipt uncertainty is 5xx;
-// processor outage is 503.
-// No preparatory Stripe calls. Recovery input covers current-lifecycle updates
-// and explicit scheduled-Free updates/deletions, not the complete event list.
-export type StripeWebhookIngress<E = SynzaError, R = never> = BillingHttpHandler<E, R>;
+// Internal only. Setup owns lifecycle admission and the trusted destination.
+// No provider requests run here. Acknowledgment confirms receipt, not settlement.
+// Only invoice.paid is supported. Other types return 422 without durable receipt.
+// Incomplete line pagination is invalid input: current reads cannot recover history.
+export function makeStripeWebhookIngress(options: {
+  readonly db: JazzDb;
+  readonly tables: WebhookTables;
+  readonly apiKey: string;
+  readonly stripeConfig?: Stripe.StripeConfig | undefined;
+  readonly signingSecret: string;
+  readonly destination: { readonly accountId: string; readonly livemode: boolean };
+}): BillingHttpHandler<never> {
+  const stripe = new Stripe(options.apiKey, options.stripeConfig);
+  return Effect.fnUntraced(function* (request: Request) {
+    if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
+    const verified = yield* Effect.tryPromise({
+      try: async () => {
+        const signature = request.headers.get("stripe-signature");
+        if (!signature || request.bodyUsed) throw new Error("Invalid webhook request.");
+        // Pass the exact unread bytes to the installed SDK; never parse and re-encode.
+        const raw = new Uint8Array(await request.arrayBuffer());
+        return stripe.webhooks.constructEventAsync(raw, signature, options.signingSecret);
+      },
+      catch: () => "invalid" as const,
+    }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(eventSnapshot)), Effect.result);
+    if (verified._tag === "Failure") return new Response(null, { status: 400 });
+    const event = verified.success;
+    const { destination } = options;
+    // Account-scoped events omit account. The signing secret and startup account
+    // bind those deliveries; explicit Connect/context identities must also match.
+    if (
+      event.livemode !== destination.livemode ||
+      (event.account !== undefined && event.account !== destination.accountId) ||
+      (event.context !== undefined && event.context !== destination.accountId)
+    ) return new Response(null, { status: 400 });
+    if (event.type !== "invoice.paid") return new Response(null, { status: 422 });
+    const decoded = yield* Effect.gen(function* () {
+      const invoice = yield* Schema.decodeUnknownEffect(invoiceSnapshot)(event.data.object);
+      if (invoice.livemode !== destination.livemode) return yield* Effect.fail("invalid");
+      const parent = invoice.parent.subscription_details;
+      const subscriptionId = resourceId(parent.subscription);
+      const lineIds = new Set<string>();
+      const lines: Array<{
+        subscriptionItemId: string;
+        periodStartsAt: number;
+        periodEndsAt: number;
+      }> = [];
+      for (const line of invoice.lines.data) {
+        if (lineIds.has(line.id)) return yield* Effect.fail("invalid");
+        lineIds.add(line.id);
+        if (line.parent.type === "invoice_item_details") continue;
+        const details = line.parent.subscription_item_details;
+        if (details.subscription !== subscriptionId) return yield* Effect.fail("invalid");
+        lines.push({
+          subscriptionItemId: details.subscription_item,
+          periodStartsAt: line.period.start,
+          periodEndsAt: line.period.end,
+        });
+      }
+      return yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema)({
+        version: 1,
+        kind: "invoicePaid",
+        webhookIdentities: {
+          eventId: event.id,
+          type: event.type,
+          apiVersion: event.api_version,
+          ...destination,
+          subscriptionId,
+          stripeCustomerId: resourceId(invoice.customer),
+          operationId: parent.metadata[operationMetadataKey],
+          planVersionId: parent.metadata[versionMetadataKey],
+        },
+        invoiceId: invoice.id,
+        lines,
+      });
+    }).pipe(Effect.result);
+    if (decoded._tag === "Failure") return new Response(null, { status: 400 });
+    const receipt = yield* receiveWebhookEvent(options, decoded.success).pipe(Effect.result);
+    return new Response(null, { status: receipt._tag === "Success" ? 200 : 500 });
+  });
+}

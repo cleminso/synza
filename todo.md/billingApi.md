@@ -20,5 +20,5 @@ Dependencies: [Setup](setup.md) supplies the instance; domain ledgers supply mut
 Evidence: [Effect](../packages/synza/src/effect.ts) exports Catalog, Customer, and Allowance operations. The [root](../packages/synza/src/index.ts) exports direct Allowance Promise wrappers and `SynzaError`. Allowance input and result types exist. Configured instance, HTTP, and browser integration remain absent. Allowance verification is owned by [Allowances](allowances.md).
 
 - [x] [done] Define internal [identification and HTTP contracts](../packages/synza/src/http/billing.handler.ts).
-  - Evidence: one `identify` callback. [Bindings](../packages/synza/src/setup/createSynza.ts) share Effect/Promise operations and delegate the original Request.
+  - Evidence: one `identify` callback. [Internal composition](../packages/synza/src/setup/createSynza.ts) shares Effect/Promise operations and delegates the original Request.
   - Limits: HTTP routing, parsing, authorization, and error encoding remain unimplemented. No public exports.
