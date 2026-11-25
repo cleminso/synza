@@ -1,5 +1,4 @@
 import { Effect } from "effect";
-import type { Scope } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 import type { QueryBuilder } from "jazz-tools";
 import { check } from "../allowances/check.query.ts";
@@ -12,6 +11,7 @@ import type { BillingHttpHandler } from "../http/billing.handler.ts";
 import { SynzaError } from "../error/synzaError.ts";
 import { executePromise } from "../error/executePromise.ts";
 import type { PurchaseInput, SubscribeResult } from "../subscriptions/purchase.ts";
+import type { SynzaRuntime } from "./synza.runtime.ts";
 
 export type SynzaContext<
   SubscriptionQuery extends QueryBuilder<Assignment> = QueryBuilder<Assignment>,
@@ -21,44 +21,36 @@ export type SynzaContext<
 };
 
 // @lat: [[provider#Dedicated integrations]]
-// Bind provider operations without importing Stripe or interpreting its facts.
 export type SynzaIntegration = {
   readonly customerProvider: CustomerProvider;
   readonly subscribe: (input: PurchaseInput) => Effect.Effect<SubscribeResult, SynzaError>;
 };
 
-// @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
-// Contract only. Acquire or borrow storage, check schema compatibility, and await
-// active discovery/processing. No initializer exists; binding does not imply readiness.
-export type SynzaInitialization<
-  E,
-  R = never,
-  SubscriptionQuery extends QueryBuilder<Assignment> = QueryBuilder<Assignment>,
-> = Effect.Effect<SynzaContext<SubscriptionQuery>, E, R | Scope.Scope>;
-
 // @lat: [[boundaries#Execution layers]]
-// Internal binding. Keep Customer and transaction state invocation-local.
+// Internal composition only; storage initialization and worker ownership stay outside.
+// Both host surfaces execute the same guarded operations.
 export function bindSynzaOperations<SubscriptionQuery extends QueryBuilder<Assignment>>(options: {
   readonly context: SynzaContext<SubscriptionQuery>;
   readonly integration: SynzaIntegration;
   readonly handler: BillingHttpHandler;
+  readonly runtime: SynzaRuntime;
 }) {
   const { db, tables } = options.context;
   const { customerProvider, subscribe } = options.integration;
-  const handler = options.handler;
+  const { guard, guardHandler } = options.runtime;
   const effects = {
-    check: (input: Parameters<typeof check>[2]) => check(db, tables, input),
-    report: (input: Parameters<typeof report>[2]) => report(db, tables, input),
+    check: (input: Parameters<typeof check>[2]) => guard(check(db, tables, input)),
+    report: (input: Parameters<typeof report>[2]) => guard(report(db, tables, input)),
     upsertCustomer: (input: Parameters<typeof upsertCustomer>[2]) =>
-      upsertCustomer(db, tables, input, customerProvider).pipe(
+      guard(upsertCustomer(db, tables, input, customerProvider).pipe(
         Effect.mapError((error) => new SynzaError(error)),
-      ),
+      )),
     deleteCustomer: (input: Parameters<typeof deleteCustomer>[2]) =>
-      deleteCustomer(db, tables, input, customerProvider).pipe(
+      guard(deleteCustomer(db, tables, input, customerProvider).pipe(
         Effect.mapError((error) => new SynzaError(error)),
-      ),
-    subscribe,
-    handler,
+      )),
+    subscribe: (input: PurchaseInput) => guard(subscribe(input)),
+    handler: guardHandler(options.handler),
   };
   return {
     effects,

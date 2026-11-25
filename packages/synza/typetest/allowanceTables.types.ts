@@ -1,4 +1,3 @@
-import { Effect } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 import { check, report, type AllowanceTables } from "synza";
 import { check as checkEffect, report as reportEffect } from "synza/effect";
@@ -6,9 +5,9 @@ import type { BillingHttpHandler } from "../src/http/billing.handler.ts";
 import {
   bindSynzaOperations,
   type SynzaContext,
-  type SynzaInitialization,
   type SynzaIntegration,
 } from "../src/setup/createSynza.ts";
+import type { SynzaRuntime } from "../src/setup/synza.runtime.ts";
 import { app } from "../test/fixtures/generatedHost/jazz.generated.ts";
 
 type SubscriptionQuery = ReturnType<typeof app.synza_subscriptions.where>;
@@ -43,20 +42,19 @@ export function preservesNativeSetupTypes(
   db: JazzDb,
   integration: SynzaIntegration,
   handler: BillingHttpHandler,
+  runtime: SynzaRuntime,
 ) {
   const tables: AllowanceTables<SubscriptionQuery> = app;
   const context: SynzaContext<SubscriptionQuery> = { db, tables: app };
-  const initialization: SynzaInitialization<never, never, SubscriptionQuery> =
-    Effect.succeed(context);
-  const binding = bindSynzaOperations({ context, integration, handler });
+  const binding = bindSynzaOperations({ context, integration, handler, runtime });
   const inferredBinding = bindSynzaOperations({
     context: { db, tables: app },
     integration,
     handler,
+    runtime,
   });
   return {
     tables,
-    initialization,
     effect: binding.effects.report(input),
     promise: binding.promise.check(input),
     inferredEffect: inferredBinding.effects.check(input),
