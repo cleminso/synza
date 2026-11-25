@@ -6,7 +6,7 @@ Complete durable webhook processing and recovery for selected Stripe operations.
 
 Complete the selected event and recovery paths beyond renewal.
 
-- [ ] [ready] Implement recovery envelopes, signed ingress, and consumers for the remaining selected events. Current signed ingress accepts only supported `invoice.paid` snapshots.
+- [ ] [ready] Implement recovery envelopes, signed ingress, and consumers for the remaining selected events.
 - [ ] [ready] Implement remaining invoice refreshes, deletion/stale protection, payment-method observations, and payment defaults.
 - [ ] [ready] Complete original-request recovery for remaining remote mutations and disabled-Customer cleanup. Preserve confirmed progress and original identities; [Subscriptions](subscriptions.md) owns transition executors.
 
@@ -46,6 +46,11 @@ Focused evidence: [assembled runtime checks](../packages/stripe/test/webhook/str
 Validation: [Setup](setup.md) records the shared focused checks. Fixture `generate --check` passes.
 
 Limits: public initialization, other signed event ingress, existing-store upgrades, and live Stripe remain unverified or unfinished. The generated fixture proves fresh-store compatibility, not an upgrade path.
+
+- [x] [done] Process signed `customer.subscription.updated` through existing lifecycle handling.
+  - Evidence: [ingress checks](../packages/stripe/test/webhook/webhook.ingress.test.ts) and [paid lifecycle checks](../packages/stripe/test/webhook/scheduledPaid.test.ts) cover receipt, activation, SQLite restart, and stale-metadata rejection.
+  - Validation: `pnpm check`, local tests, and fixture `generate --check` pass.
+  - Limits: Jazz/SQLite with Stripe HTTP doubles; no live Stripe or existing-store upgrade verification.
 
 - [x] [done] Cover paid activation and processor reentry after uncertain completion.
   - Evidence: [paid scheduled checks](../packages/stripe/test/webhook/scheduledPaid.test.ts) verify exact target, operation, invoice, and Allowance ownership, retained-request changes during verification, and rollback at completion. [Assembled checks](../packages/stripe/test/webhook/stripeBilling.test.ts) preserve the original unresolved claim, then recover the same event after lease expiry without manual dispatch.

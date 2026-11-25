@@ -1,16 +1,23 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Schema } from "effect";
+import { Deferred, Effect, Fiber, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
-import { JazzError, type JazzDb } from "jazz-tools/effect";
-import type Stripe from "stripe";
+import { createJazz, sqlite } from "jazz-tools/backend";
+import { Jazz, JazzError, type JazzDb } from "jazz-tools/effect";
+import Stripe from "stripe";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { feature, plan, SynzaError } from "synza";
 import { acceptReadyVersions, retainCatalogVersions } from "synza/effect";
 import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
+import { startStripeBilling } from "../../src/setup/stripe.runtime.ts";
 import { RetainedRequestsReadSchema } from "../../src/jazz/stripe.payloads.ts";
 import { consumeSubscriptionUpdate } from "../../src/webhook/consumeSubscriptionUpdate.ts";
 import { receiveWebhookEvent } from "../../src/webhook/receiveWebhookEvent.ts";
 import { claimWebhookEvent } from "../../src/webhook/webhookAttempts.ts";
+import { makeStripeWebhookIngress } from "../../src/webhook/webhook.ingress.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
+import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
 import {
   makeInvoicePaidTransport,
   renewalEndsAt,
@@ -200,6 +207,165 @@ const admit = Effect.fnUntraced(function* (
   const claim = yield* claimWebhookEvent({ db, tables: app }, receipt);
   assert.isNotNull(claim);
   return claim!;
+});
+
+const signingSecret = "whsec_scheduled_paid_fixture";
+function signedUpdate(seed: Effect.Success<ReturnType<typeof seedScheduledPaid>>) {
+  const identities = seed.input.webhookIdentities;
+  const payload = JSON.stringify({
+    id: identities.eventId,
+    object: "event",
+    type: identities.type,
+    api_version: stripeApiVersion,
+    livemode: false,
+    data: { object: {
+      id: identities.subscriptionId,
+      object: "subscription",
+      customer: identities.stripeCustomerId,
+      livemode: false,
+      metadata: {
+        synza_operation_id: identities.operationId,
+        synza_plan_version_id: identities.planVersionId,
+      },
+    } },
+  });
+  return new Request("https://app.example/synza/webhook", {
+    method: "POST", body: payload,
+    headers: {
+      "stripe-signature": Stripe.webhooks.generateTestHeaderString({ payload, secret: signingSecret }),
+    },
+  });
+}
+
+// @lat: [[subscriptions#Scheduled activation]]
+// @lat: [[stripeExecution#Processing and recovery decisions]]
+describe("Signed scheduled paid updates", () => {
+  it.effect("automatically activates the original target prospectively and preserves duplicate state", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedScheduledPaid(db);
+      const transport = makeScheduledPaidTransport(seed);
+      const now = boundary + 86_400_000;
+      yield* TestClock.setTime(now);
+      const runtime = yield* startStripeBilling({
+        db, tables: app, apiKey: "unused_test_key", signingSecret,
+        stripeConfig: { httpClient: transport.httpClient },
+        returnUrlBase: "https://app.example", approvedReturnOrigins: ["https://app.example"],
+      });
+      const before = yield* billingState(db);
+      assert.strictEqual((yield* runtime.effects.handler(signedUpdate(seed))).status, 200);
+      yield* TestClock.adjust("1 second");
+      yield* Stream.runHead(db.stream(app.synza_stripe_webhook_event.where({
+        eventId: seed.input.webhookIdentities.eventId,
+      })).pipe(Stream.filter((rows) => rows[0]?.status === "processed")));
+      const accepted = yield* billingState(db);
+      const target = accepted.subscriptions.find((row) => row.id === seed.targetAssignmentId)!;
+      const source = accepted.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!;
+      assert.strictEqual(target.planVersionId, seed.targetVersionId);
+      assert.strictEqual(target.phase, "assigned");
+      assert.strictEqual(source.phase, "ended");
+      assert.isAtLeast(target.effectiveAt!.getTime(), now);
+      assert.deepStrictEqual(target.activationAcceptedAt, target.effectiveAt);
+      const allowances = accepted.entitlements.filter((row) => row.subscriptionId === target.id);
+      assert.lengthOf(allowances, 2);
+      assert(allowances.every((row) => row.limit === 5n && row.baseConsumed === 0n));
+      assert.lengthOf(accepted.stripeInvoices, 1);
+      assert.strictEqual(accepted.stripeInvoices[0]!.amountPaid, 2000n);
+      assert.strictEqual(accepted.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome, "accepted");
+      assert.deepStrictEqual(accepted.webhookEvents[0]!.processingInput, seed.input);
+      assert.deepStrictEqual(accepted.reportReceipts, before.reportReceipts);
+      const reads = transport.requests.length;
+      assert.strictEqual((yield* runtime.effects.handler(signedUpdate(seed))).status, 200);
+      assert.deepStrictEqual(yield* billingState(db), accepted);
+      assert.strictEqual(transport.requests.length, reads);
+      assert(transport.requests.every((request) => request.method === "GET"));
+    }),
+  );
+
+  it.effect("discovers the original signed update after SQLite reopen without redelivery", () =>
+    Effect.gen(function* () {
+      const directory = yield* Effect.acquireRelease(
+        Effect.promise(() => mkdtemp(join(tmpdir(), "synza-paid-update-"))),
+        (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
+      );
+      const open = Effect.fnUntraced(function* () {
+        const backend = yield* Effect.acquireRelease(
+          Effect.sync(() => createJazz({ app, permissions, store: sqlite({ path: directory }) })),
+          (value) => Effect.promise(() => value.close()),
+        );
+        yield* Effect.promise(() => backend.ready());
+        return Jazz.fromDb(backend.db);
+      });
+      const retained = yield* Effect.scoped(Effect.gen(function* () {
+        const db = yield* open();
+        const seed = yield* seedScheduledPaid(db);
+        yield* TestClock.setTime(boundary);
+        const transport = makeScheduledPaidTransport(seed);
+        const ingress = makeStripeWebhookIngress({
+          db, tables: app, apiKey: "unused_test_key", signingSecret,
+          stripeConfig: { httpClient: transport.httpClient },
+          destination: { accountId: "acct_local", livemode: false },
+        });
+        assert.strictEqual((yield* ingress(signedUpdate(seed))).status, 200);
+        assert.isEmpty(transport.requests);
+        const before = yield* billingState(db);
+        assert.strictEqual(before.webhookEvents[0]!.status, "pending");
+        return { seed, before };
+      }));
+      const db = yield* open();
+      assert.deepStrictEqual(yield* billingState(db), retained.before);
+      const transport = makeScheduledPaidTransport(retained.seed);
+      yield* startStripeBilling({
+        db, tables: app, apiKey: "unused_test_key", signingSecret,
+        stripeConfig: { httpClient: transport.httpClient },
+        returnUrlBase: "https://app.example", approvedReturnOrigins: ["https://app.example"],
+      });
+      yield* Stream.runHead(db.stream(app.synza_stripe_webhook_event.where({
+        eventId: retained.seed.input.webhookIdentities.eventId,
+      })).pipe(Stream.filter((rows) => rows[0]?.status === "processed")));
+      const after = yield* billingState(db);
+      const event = after.webhookEvents[0]!;
+      assert.strictEqual(event.id, retained.before.webhookEvents[0]!.id);
+      assert.deepStrictEqual(event.processingInput, retained.seed.input);
+      assert.deepStrictEqual(event.receivedAt, retained.before.webhookEvents[0]!.receivedAt);
+      assert.strictEqual(event.attemptCount, 1);
+      assert.strictEqual(after.subscriptions.find((row) => row.id === retained.seed.targetAssignmentId)!.phase, "assigned");
+      assert.strictEqual(after.subscriptions.find((row) => row.id === retained.seed.sourceAssignmentId)!.phase, "ended");
+      assert.lengthOf(after.entitlements.filter((row) => row.subscriptionId === retained.seed.targetAssignmentId), 2);
+      assert.lengthOf(after.stripeInvoices, 1);
+      assert(transport.requests.every((request) => request.method === "GET"));
+    }),
+  );
+
+  // @lat: [[stripeNotifications#Notifications and reconciliation]]
+  it.effect("blocks an older signed identity when current metadata has advanced without changing billing", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedScheduledPaid(db);
+      const transport = makeScheduledPaidTransport(seed);
+      transport.settlement.subscription.metadata.synza_operation_id = "operation_later";
+      yield* TestClock.setTime(boundary);
+      const before = yield* billingState(db);
+      const runtime = yield* startStripeBilling({
+        db, tables: app, apiKey: "unused_test_key", signingSecret,
+        stripeConfig: { httpClient: transport.httpClient },
+        returnUrlBase: "https://app.example", approvedReturnOrigins: ["https://app.example"],
+      });
+      assert.strictEqual((yield* runtime.effects.handler(signedUpdate(seed))).status, 200);
+      yield* TestClock.adjust("1 second");
+      yield* Stream.runHead(db.stream(app.synza_stripe_webhook_event.where({
+        eventId: seed.input.webhookIdentities.eventId,
+      })).pipe(Stream.filter((rows) => rows[0]?.status === "blocked")));
+      const blocked = yield* billingState(db);
+      assert.deepStrictEqual({ ...blocked, webhookEvents: [] }, before);
+      assert.deepStrictEqual(blocked.webhookEvents[0]!.processingInput, seed.input);
+      assert.strictEqual(blocked.webhookEvents[0]!.blockedReason, "evidence_unavailable");
+      assert.isNull(blocked.webhookEvents[0]!.processedAt);
+      assert.strictEqual((yield* runtime.effects.handler(signedUpdate(seed))).status, 200);
+      assert.deepStrictEqual(yield* billingState(db), blocked);
+      assert(transport.requests.every((request) => request.method === "GET"));
+    }),
+  );
 });
 
 // @lat: [[subscriptions#Scheduled activation]]

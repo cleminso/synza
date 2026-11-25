@@ -22,6 +22,17 @@ const eventSnapshot = Schema.Struct({
   context: Schema.optional(Schema.NonEmptyString),
   data: Schema.Struct({ object: Schema.Unknown }),
 });
+const operationMetadata = Schema.Struct({
+  [operationMetadataKey]: Schema.NonEmptyString,
+  [versionMetadataKey]: Schema.NonEmptyString,
+});
+const subscriptionSnapshot = Schema.Struct({
+  id: Schema.NonEmptyString,
+  object: Schema.Literal("subscription"),
+  customer: resourceIdentity,
+  livemode: Schema.Boolean,
+  metadata: operationMetadata,
+});
 const invoiceSnapshot = Schema.Struct({
   id: Schema.NonEmptyString,
   object: Schema.Literal("invoice"),
@@ -32,10 +43,7 @@ const invoiceSnapshot = Schema.Struct({
     type: Schema.Literal("subscription_details"),
     subscription_details: Schema.Struct({
       subscription: resourceIdentity,
-      metadata: Schema.Struct({
-        [operationMetadataKey]: Schema.NonEmptyString,
-        [versionMetadataKey]: Schema.NonEmptyString,
-      }),
+      metadata: operationMetadata,
     }),
   }),
   lines: Schema.Struct({
@@ -62,8 +70,8 @@ const invoiceSnapshot = Schema.Struct({
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 // Internal only. Setup owns lifecycle admission and the trusted destination.
 // No provider requests run here. Acknowledgment confirms receipt, not settlement.
-// Only invoice.paid is supported. Other types return 422 without durable receipt.
-// Incomplete line pagination is invalid input: current reads cannot recover history.
+// Lifecycle work verifies current state for the original operation; it is not
+// historical replay. Invoice lines retain history that current reads cannot recover.
 export function makeStripeWebhookIngress(options: {
   readonly db: JazzDb;
   readonly tables: WebhookTables;
@@ -95,8 +103,30 @@ export function makeStripeWebhookIngress(options: {
       (event.account !== undefined && event.account !== destination.accountId) ||
       (event.context !== undefined && event.context !== destination.accountId)
     ) return new Response(null, { status: 400 });
-    if (event.type !== "invoice.paid") return new Response(null, { status: 422 });
+    if (event.type !== "invoice.paid" && event.type !== "customer.subscription.updated")
+      return new Response(null, { status: 422 });
     const decoded = yield* Effect.gen(function* () {
+      if (event.type === "customer.subscription.updated") {
+        const subscription = yield* Schema.decodeUnknownEffect(subscriptionSnapshot)(event.data.object);
+        if (subscription.livemode !== destination.livemode) return yield* Effect.fail("invalid");
+        // @lat: [[stripe#Operation identity and correlation]]
+        // Phase metadata identifies the captured target. Never substitute the
+        // newest operation sharing this Subscription ID during ingress.
+        return yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema)({
+          version: 1,
+          kind: "lifecycle",
+          webhookIdentities: {
+            eventId: event.id,
+            type: event.type,
+            apiVersion: event.api_version,
+            ...destination,
+            subscriptionId: subscription.id,
+            stripeCustomerId: resourceId(subscription.customer),
+            operationId: subscription.metadata[operationMetadataKey],
+            planVersionId: subscription.metadata[versionMetadataKey],
+          },
+        });
+      }
       const invoice = yield* Schema.decodeUnknownEffect(invoiceSnapshot)(event.data.object);
       if (invoice.livemode !== destination.livemode) return yield* Effect.fail("invalid");
       const parent = invoice.parent.subscription_details;

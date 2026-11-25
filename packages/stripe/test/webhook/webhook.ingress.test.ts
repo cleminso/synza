@@ -83,6 +83,103 @@ function signedRequest(event: unknown, options?: { secret?: string; timestamp?: 
   });
 }
 
+function subscriptionSnapshot() {
+  return {
+    ...snapshot(),
+    id: "evt_subscription_updated",
+    type: "customer.subscription.updated" as const,
+    data: {
+      object: {
+        id: "sub_local",
+        object: "subscription",
+        customer: "cus_local",
+        livemode: false,
+        metadata: {
+          synza_operation_id: "operation_local",
+          synza_plan_version_id: "version_local",
+        },
+      },
+    },
+  };
+}
+
+// @lat: [[stripeSchema#Stripe tables#Webhook event]]
+describe("Signed subscription update ingress", () => {
+  it.effect.each(["id", "expanded"] as const)("retains original snapshot identities with %s Customer", (customer) =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      let providerCalls = 0;
+      const handler = makeStripeWebhookIngress({
+        db, tables: app, apiKey: "sk_test_fixture", signingSecret, destination,
+        stripeConfig: { httpClient: Stripe.createFetchHttpClient(async () => {
+          providerCalls++;
+          throw new Error("Ingress must not call Stripe.");
+        }) },
+      });
+      const event = subscriptionSnapshot();
+      const payload = {
+        ...event,
+        data: { object: {
+          ...event.data.object,
+          customer: customer === "expanded" ? { id: "cus_local" } : "cus_local",
+        } },
+      };
+      assert.strictEqual((yield* handler(signedRequest(payload))).status, 200);
+      const before = yield* billingState(db);
+      assert.lengthOf(before.webhookEvents, 1);
+      const receipt = before.webhookEvents[0]!;
+      assert.strictEqual(receipt.status, "pending");
+      assert.deepStrictEqual(receipt.processingInput, {
+        version: 1,
+        kind: "lifecycle",
+        webhookIdentities: {
+          eventId: event.id,
+          type: event.type,
+          apiVersion: stripeApiVersion,
+          ...destination,
+          subscriptionId: "sub_local",
+          stripeCustomerId: "cus_local",
+          operationId: "operation_local",
+          planVersionId: "version_local",
+        },
+      });
+      assert.strictEqual((yield* handler(signedRequest(payload))).status, 200);
+      assert.deepStrictEqual(yield* billingState(db), before);
+      assert.strictEqual(providerCalls, 0);
+    }),
+  );
+
+  it.effect.each([
+    "signature", "version", "account", "context", "mode", "subscriptionMode",
+    "object", "subscription", "customer", "nullCustomer", "metadata", "planVersion",
+  ])("rejects invalid subscription %s without receipt", (kind) =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const handler = makeStripeWebhookIngress({ db, tables: app, ...stripeOptions, signingSecret, destination });
+      const event = subscriptionSnapshot();
+      const subscription = event.data.object;
+      let payload: unknown = event;
+      if (kind === "version") event.api_version = "old_version";
+      if (kind === "mode") event.livemode = true;
+      if (kind === "subscriptionMode") subscription.livemode = true;
+      if (kind === "object") subscription.object = "customer";
+      if (kind === "subscription") subscription.id = "";
+      if (kind === "customer") subscription.customer = "";
+      if (kind === "metadata") subscription.metadata.synza_operation_id = "";
+      if (kind === "planVersion") subscription.metadata.synza_plan_version_id = "";
+      if (kind === "nullCustomer")
+        payload = { ...event, data: { object: { ...subscription, customer: null } } };
+      if (kind === "account") payload = { ...event, account: "acct_other" };
+      if (kind === "context") payload = { ...event, context: "acct_other" };
+      const before = yield* billingState(db);
+      assert.strictEqual((yield* handler(signedRequest(payload,
+        kind === "signature" ? { secret: "wrong" } : undefined,
+      ))).status, 400);
+      assert.deepStrictEqual(yield* billingState(db), before);
+    }),
+  );
+});
+
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 describe("Signed invoice ingress", () => {
   it.effect("stores historical parent identities and line periods before acknowledging; duplicate is durable", () =>

@@ -14,7 +14,7 @@ Complete the remaining agreed transition executors.
 
 Connect existing operations without rebuilding selection or reconciliation.
 
-- [ ] [ready] Connect Checkout, pending-update, schedule, and remaining lifecycle notifications to their existing operations through [Stripe execution](stripeExecution.md). Renewal notification integration is implemented.
+- [ ] [ready] Connect Checkout, pending-update, schedule, and remaining lifecycle notifications to their existing operations through [Stripe execution](stripeExecution.md).
 - [ ] [ready] Connect operations to public configured instances through [Setup](setup.md) and [Billing API](billingApi.md). Their ledgers own that wiring.
 
 ## Verification

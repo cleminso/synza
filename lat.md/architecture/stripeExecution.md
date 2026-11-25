@@ -137,7 +137,7 @@ Persistent Jazz storage does not supply execution after an HTTP response. [[verc
 
 Persist an internal, versioned processing envelope derived locally from the verified snapshot before acknowledging receipt. Keep required snapshot facts and correlation identities separate from redacted diagnostics. Do not perform provider reads or mutations merely to prepare ingress. Retain sufficient recovery facts for each [[stripeNotifications#Notifications and reconciliation|selected event]]; current-resource reads cannot reconstruct omitted history. Event-ID retrieval alone is not durable recovery input.
 
-Current signed ingress accepts only supported `invoice.paid` snapshots. It verifies raw-body signatures, the pinned API version, and the startup destination. Unsupported types return HTTP 422 without receipt; invalid input returns HTTP 400. Other selected event ingress remains unfinished.
+Current signed ingress accepts supported `invoice.paid` and `customer.subscription.updated` snapshots. It verifies raw-body signatures, the pinned API version, and the startup destination. Unsupported types return HTTP 422 without receipt; invalid input returns HTTP 400. Other selected event ingress remains unfinished.
 
 [[stripeSchema#Stripe tables#Webhook event|Webhook schema]] defines scheduling and claim fields, not a complete durable inbox. Exact envelope fields, codecs, and compatibility fixtures remain implementation work; demonstrate recovery coverage for every supported event before freezing its encoding. [Stripe webhook guidance](https://docs.stripe.com/webhooks) defines signature verification, duplicate deliveries, and prompt acknowledgment.
 

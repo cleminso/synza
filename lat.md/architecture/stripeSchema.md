@@ -294,7 +294,7 @@ The agreed processing input is an internal versioned envelope of verified snapsh
 
 Version `1` stores `{ version: 1, kind, webhookIdentities }` with kind-specific recovery facts. Required `kind` selects processing. Identities bind the event, original operation, exact Plan version, Customer, Subscription, API version, and destination.
 
-Kind `lifecycle` supports `customer.subscription.updated`. The exact original operation selects scheduled paid activation verification or, for accepted operations, current-lifecycle verification.
+Kind `lifecycle` supports `customer.subscription.updated`. The exact original operation selects scheduled paid activation verification or, for accepted operations, current-lifecycle verification. Signed ingress retains Subscription snapshot identities for current-state verification, not historical reconstruction.
 
 Kind `scheduledFree` permits Subscription updated or deleted notifications. It uses the same identities. The original operation supplies assignment links, boundary, and retained cancellation evidence; current provider verification gates acceptance.
 
