@@ -373,6 +373,54 @@ describe("Signed scheduled paid updates", () => {
 // Native Jazz memory and Stripe HTTP doubles. No live Stripe, signed ingress,
 // schedule creation, or public processor lifecycle is verified here.
 describe("Scheduled paid lifecycle activation", () => {
+  // @lat: [[stripeNotifications#Notifications and reconciliation]]
+  it.effect("projects defaults onto the target linked during the same lifecycle acceptance", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedScheduledPaid(db);
+      yield* TestClock.setTime(boundary + 86_400_000);
+      const before = (yield* db.all(
+        app.synza_stripe_subscription.where({ id: seed.operationId }),
+      ))[0]!;
+      assert.isNull(before.subscriptionId);
+      const transport = makeScheduledPaidTransport(seed);
+      Object.assign(transport.settlement.subscription, { default_payment_method: "pm_target" });
+      const claim = yield* admit(db, { ...seed.input, observePaymentDefault: true });
+      const options = {
+        db, tables: app, apiKey: "unused-local-key",
+        stripeConfig: { httpClient: transport.httpClient, maxNetworkRetries: 0 },
+      };
+      assert.deepStrictEqual(yield* consumeSubscriptionUpdate(options, claim), { changed: true });
+      const accepted = yield* billingState(db);
+      const target = accepted.subscriptions.find((row) => row.id === seed.targetAssignmentId)!;
+      const source = accepted.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!;
+      assert.strictEqual(target.phase, "assigned");
+      assert.strictEqual(source.phase, "ended");
+      const operation = accepted.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
+      assert.strictEqual(operation.outcome, "accepted");
+      assert.strictEqual(operation.resultAssignmentId, target.id);
+      assert.lengthOf(accepted.stripeInvoices, 1);
+      const invoice = accepted.stripeInvoices[0]!;
+      assert.strictEqual(invoice.customerId, seed.customerRowId);
+      assert.strictEqual(invoice.invoiceId, "in_renewal");
+      assert.strictEqual(invoice.total, 2000n);
+      assert.strictEqual(invoice.amountPaid, 2000n);
+      assert.strictEqual(invoice.amountRemaining, 0n);
+      const targets = yield* db.all(
+        app.synza_stripe_subscription.where({ subscriptionId: seed.subscriptionId }),
+      );
+      assert.isTrue(targets.some((row) => row.id === seed.operationId));
+      for (const target of targets) {
+        assert.strictEqual(target.defaultPaymentMethodId, "pm_target");
+        assert.isString(target.paymentDefaultRevision);
+      }
+      const receipt = (yield* db.all(
+        app.synza_stripe_webhook_event.where({ id: claim.eventRowId }),
+      ))[0]!;
+      assert.strictEqual(receipt.status, "processed");
+    }),
+  );
+
   it.effect("accepts the original target, invoice, Allowances and completion once", () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();

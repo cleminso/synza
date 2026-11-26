@@ -4,10 +4,8 @@ Complete durable webhook processing and recovery for selected Stripe operations.
 
 ## Missing implementation
 
-Complete the selected event and recovery paths beyond renewal.
+Complete remaining remote-mutation recovery.
 
-- [ ] [ready] Implement recovery envelopes, signed ingress, and consumers for the remaining selected events.
-- [ ] [ready] Implement payment-method observations and payment defaults.
 - [ ] [ready] Complete [original-request recovery](../lat.md/interfaces/stripe.md#remote-execution-and-local-acceptance) for remaining remote mutations and disabled-Customer cleanup. [Subscriptions](subscriptions.md) owns transition executors.
 
 ## Missing integration
@@ -15,7 +13,6 @@ Complete the selected event and recovery paths beyond renewal.
 Connect the scoped runtime to complete host initialization.
 
 - [ ] [ready] Connect the [scoped runtime](../packages/stripe/src/setup/stripe.runtime.ts) to public storage initialization, compatibility checks, and host lifecycle under [Setup](setup.md).
-- [ ] [ready] Connect remaining event consumers to automatic processing as they become available.
 
 ## Verification
 
@@ -31,6 +28,10 @@ Owners: [Stripe execution](../lat.md/architecture/stripeExecution.md), [Notifica
 Dependencies: [Setup](setup.md) owns lifecycle admission; [Subscriptions](subscriptions.md) and [Customers](customers.md) own business operations; [Billing API](billingApi.md) owns financial read interfaces.
 
 Exclusions: [Catalog](catalog.md) owns publication, Product coordination, and Catalog recovery. Reuse common request machinery without duplicating those tasks. Host callbacks remain best-effort.
+
+- [x] [done] Synchronize saved methods and Customer and Subscription payment defaults.
+  - Evidence: [method checks](../packages/stripe/test/paymentMethods/paymentMethodObservation.test.ts), [default checks](../packages/stripe/test/paymentMethods/paymentDefaults.test.ts), [signed ingress and SQLite recovery](../packages/stripe/test/webhook/paymentObservationIngress.test.ts), and [joint lifecycle acceptance](../packages/stripe/test/webhook/scheduledPaid.test.ts).
+  - Limits: native Jazz memory and SQLite with Stripe HTTP doubles; fresh-store fixture only. Existing-store envelope migration and live Stripe remain unverified. Excludes public financial reads, payment mutations, and initial inventory backfill.
 
 - [x] [done] Accept [invoice observations](../lat.md/interfaces/stripeNotifications.md#notifications-and-reconciliation) without granting access.
   - Evidence: [reader checks](../packages/stripe/test/invoices/invoiceObservation.test.ts), [projection checks](../packages/stripe/test/invoices/invoiceProjection.test.ts), [refresh recovery](../packages/stripe/test/webhook/invoiceRefresh.test.ts), [signed ingress and restart](../packages/stripe/test/webhook/invoiceObservationIngress.test.ts), and [upgrade applicability](../packages/stripe/test/webhook/invoiceUpgradeObservation.test.ts).
@@ -57,7 +58,7 @@ Retained [receipt checks](../packages/stripe/test/webhook/receiveWebhookEvent.te
 
 Focused evidence: [assembled runtime checks](../packages/stripe/test/webhook/stripeBilling.test.ts) cover signed delivery, duplicate receipt, SQLite close/reopen before dispatch, fatal discovery failure, active-verification shutdown, and preservation of supplied storage. [Invoice checks](../packages/stripe/test/webhook/consumeInvoicePaid.test.ts) cover historical attribution, reordered settlement, ownership/input fencing, rollback, and uncertain-completion replay. Provider HTTP uses a read-only double.
 
-Limits: public initialization, saved-method and payment-default ingress, existing-store upgrades, and live Stripe remain unverified or unfinished. Fresh fixtures do not prove store upgrades.
+Limits: public initialization, existing-store upgrades, and live Stripe remain unverified or unfinished. Fresh fixtures do not prove store upgrades.
 
 - [x] [done] Process signed `customer.subscription.updated` through existing lifecycle handling.
   - Evidence: [ingress checks](../packages/stripe/test/webhook/webhook.ingress.test.ts) and [paid lifecycle checks](../packages/stripe/test/webhook/scheduledPaid.test.ts) cover receipt, activation, SQLite restart, and stale-metadata rejection.

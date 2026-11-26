@@ -8,6 +8,7 @@ export type WebhookEvent = {
   readonly id: string;
   readonly eventId: string;
   readonly type: string;
+  readonly paymentMethodId?: string | null | undefined;
   readonly processingInput: unknown;
   readonly status: "pending" | "processing" | "processed" | "blocked";
   readonly claimId: string | null;
@@ -27,6 +28,7 @@ export type WebhookEvent = {
 type WebhookEventInsert = {
   readonly eventId: string;
   readonly type: string;
+  readonly paymentMethodId?: string | null | undefined;
   readonly processingInput?: unknown;
   readonly status: WebhookEvent["status"];
   readonly claimId?: string | null;
@@ -43,7 +45,8 @@ type WebhookEventInsert = {
 
 export type WebhookTables = {
   readonly synza_stripe_webhook_event: TableProxy<WebhookEvent, WebhookEventInsert> & {
-    where(filter: { id: string } | { eventId: string }): QueryBuilder<WebhookEvent>;
+    where(filter: { id: string } | { eventId: string } |
+      { paymentMethodId: string; type: string }): QueryBuilder<WebhookEvent>;
   };
 };
 
@@ -89,7 +92,9 @@ export const decodeWebhookEventInput = Effect.fnUntraced(function* (row: Webhook
   );
   if (
     row.eventId !== processingInput.webhookIdentities.eventId ||
-    row.type !== processingInput.webhookIdentities.type
+    row.type !== processingInput.webhookIdentities.type ||
+    (row.paymentMethodId ?? null) !==
+      (processingInput.kind === "paymentMethod" ? processingInput.paymentMethodId : null)
   )
     return yield* Effect.fail(
       new SynzaError({ code: "CONFLICT", message: "Stored webhook identities differ." }),

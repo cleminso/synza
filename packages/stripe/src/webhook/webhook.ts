@@ -27,7 +27,55 @@ const lifecycleInput = Schema.Struct({
   version: Schema.Literal(1),
   kind: Schema.Literal("lifecycle"),
   webhookIdentities: WebhookIdentitiesSchema,
+  // Older retained inputs did not request the separate default projection.
+  observePaymentDefault: Schema.optionalKey(Schema.Literal(true)),
 });
+
+export const PaymentMethodEventTypeSchema = Schema.Literals([
+  "payment_method.attached",
+  "payment_method.updated",
+  "payment_method.automatically_updated",
+  "payment_method.detached",
+]);
+const paymentMethodInput = Schema.Struct({
+  version: Schema.Literal(1),
+  kind: Schema.Literal("paymentMethod"),
+  paymentMethodId: Schema.NonEmptyString,
+  detached: Schema.Boolean,
+  webhookIdentities: Schema.Struct({
+    eventId: Schema.NonEmptyString,
+    type: PaymentMethodEventTypeSchema,
+    apiVersion: Schema.Literal(stripeApiVersion),
+    accountId: Schema.NonEmptyString,
+    livemode: Schema.Boolean,
+    stripeCustomerId: Schema.NullOr(Schema.NonEmptyString),
+  }),
+}).check(Schema.makeFilter(
+  (input) => input.detached === (input.webhookIdentities.type === "payment_method.detached"),
+));
+const paymentDefaultInput = Schema.Struct({
+  version: Schema.Literal(1),
+  kind: Schema.Literal("paymentDefault"),
+  resource: Schema.Literals(["customer", "subscription"]),
+  subscriptionId: Schema.NullOr(Schema.NonEmptyString),
+  webhookIdentities: Schema.Struct({
+    eventId: Schema.NonEmptyString,
+    type: Schema.Literals([
+      "customer.updated",
+      "customer.subscription.created",
+      "customer.subscription.updated",
+      "customer.subscription.deleted",
+    ]),
+    apiVersion: Schema.Literal(stripeApiVersion),
+    accountId: Schema.NonEmptyString,
+    livemode: Schema.Boolean,
+    stripeCustomerId: Schema.NonEmptyString,
+  }),
+}).check(Schema.makeFilter(
+  (input) => input.resource === "customer"
+    ? input.subscriptionId === null && input.webhookIdentities.type === "customer.updated"
+    : input.subscriptionId !== null && input.webhookIdentities.type !== "customer.updated",
+));
 
 const checkoutCompletedInput = Schema.Struct({
   version: Schema.Literal(1),
@@ -204,6 +252,8 @@ export const WebhookProcessingInputSchema = Schema.Union([
   checkoutCompletedInput,
   upgradeInput,
   invoiceInput,
+  paymentMethodInput,
+  paymentDefaultInput,
 ]);
 export type WebhookProcessingInput = typeof WebhookProcessingInputSchema.Type;
 

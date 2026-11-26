@@ -13,6 +13,17 @@ import {
   type WebhookTables,
 } from "./webhook.storage.ts";
 
+// Receipt deduplication accepts the additive observation flag without replacing
+// retained work. Worker input comparisons remain exact, including that flag.
+function sameReceiptInput(original: WebhookProcessingInput, current: WebhookProcessingInput) {
+  if (original.kind === "lifecycle" && current.kind === "lifecycle") {
+    const { observePaymentDefault: _original, ...retained } = original;
+    const { observePaymentDefault: _current, ...received } = current;
+    return sameWebhookProcessingInput(retained, received);
+  }
+  return sameWebhookProcessingInput(original, current);
+}
+
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 // Internal receipt of already verified identities. This neither verifies a
 // signature nor admits HTTP traffic. No provider calls or billing effects run here.
@@ -44,7 +55,7 @@ export const receiveWebhookEvent = Effect.fnUntraced(function* (
       const existing = rows[0];
       if (existing) {
         const original = yield* decodeWebhookEventInput(existing);
-        if (!hasValidWebhookState(existing) || !sameWebhookProcessingInput(original, processingInput))
+        if (!hasValidWebhookState(existing) || !sameReceiptInput(original, processingInput))
           return yield* Effect.fail(
             new SynzaError({ code: "CONFLICT", message: "Webhook receipt conflicts with stored work." }),
           );
@@ -56,6 +67,8 @@ export const receiveWebhookEvent = Effect.fnUntraced(function* (
       const row = yield* tx.insert(options.tables.synza_stripe_webhook_event, {
         eventId: webhookIdentities.eventId,
         type: webhookIdentities.type,
+        paymentMethodId: processingInput.kind === "paymentMethod"
+          ? processingInput.paymentMethodId : null,
         processingInput,
         status: "pending",
         nextAttemptAt: now,

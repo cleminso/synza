@@ -47,6 +47,8 @@ export const stripeTables = {
         profileSyncedAt: s.timestamp().optional(),
         /** Observed Customer-level invoice default, not the method used by every payment. */
         defaultPaymentMethodId: s.string().optional(),
+        /** Accepted Customer-default observation; fences provider reads. */
+        paymentDefaultRevision: s.uuid().optional(),
         /** Associated Stripe TestClock, when testing uses one. */
         testClockId: s.string().optional(),
         /** Last observed simulated Stripe time. */
@@ -137,6 +139,8 @@ export const stripeTables = {
         appliedTerms: s.json(Schema.toStandardJSONSchemaV1(AppliedTermsSchema)).optional(),
         /** Observed Subscription-level invoice default. */
         defaultPaymentMethodId: s.string().optional(),
+        /** Accepted target Subscription-default observation; fences provider reads. */
+        paymentDefaultRevision: s.uuid().optional(),
         /** Source provider Subscription, distinct from the target Subscription above. */
         sourceSubscriptionId: s.string().optional(),
         /** Verified source cancellation setting, not target cancellation state. */
@@ -248,6 +252,8 @@ export const stripeTables = {
         cardExpYear: s.int().optional(),
         /** Verified detachment time; null identifies a current saved association. */
         detachedAt: s.timestamp().optional(),
+        /** Accepted saved-method observation; fences provider reads. */
+        observationRevision: s.uuid().optional(),
         /** First accepted local creation. */
         recordedAt: s.timestamp(),
         /** Most recent accepted local write. */
@@ -272,6 +278,8 @@ export const stripeTables = {
         eventId: s.string(),
         /** Provider notification type. */
         type: s.string(),
+        /** Indexed signed method identity; terminal facts survive Customer removal. */
+        paymentMethodId: s.string().optional(),
         /** Versioned recovery input, separate from redacted diagnostics. */
         processingInput: s
           .json(Schema.toStandardJSONSchemaV1(WebhookProcessingInputSchema))
@@ -304,6 +312,7 @@ export const stripeTables = {
       {},
     )
     .indexOnly(["eventId"])
+    .compositeIndex(["paymentMethodId", "type"])
     .compositeIndex(["status", "nextAttemptAt"])
     .compositeIndex(["status", "claimedAt"]),
 

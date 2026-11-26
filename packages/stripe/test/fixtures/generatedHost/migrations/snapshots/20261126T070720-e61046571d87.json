@@ -819,6 +819,13 @@
       },
       {
         "column_type": {
+          "type": "Uuid"
+        },
+        "name": "paymentDefaultRevision",
+        "nullable": true
+      },
+      {
+        "column_type": {
           "type": "Text"
         },
         "name": "testClockId",
@@ -1361,6 +1368,13 @@
       },
       {
         "column_type": {
+          "type": "Uuid"
+        },
+        "name": "observationRevision",
+        "nullable": true
+      },
+      {
+        "column_type": {
           "type": "Timestamp"
         },
         "name": "recordedAt",
@@ -1856,6 +1870,13 @@
       },
       {
         "column_type": {
+          "type": "Uuid"
+        },
+        "name": "paymentDefaultRevision",
+        "nullable": true
+      },
+      {
+        "column_type": {
           "type": "Text"
         },
         "name": "sourceSubscriptionId",
@@ -2087,6 +2108,13 @@
       },
       {
         "column_type": {
+          "type": "Text"
+        },
+        "name": "paymentMethodId",
+        "nullable": true
+      },
+      {
+        "column_type": {
           "schema": {
             "$schema": "http://json-schema.org/draft-07/schema#",
             "anyOf": [
@@ -2098,6 +2126,12 @@
                       "lifecycle"
                     ],
                     "type": "string"
+                  },
+                  "observePaymentDefault": {
+                    "enum": [
+                      true
+                    ],
+                    "type": "boolean"
                   },
                   "version": {
                     "enum": [
@@ -3041,6 +3075,176 @@
                   "deletedInvoice"
                 ],
                 "type": "object"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "detached": {
+                    "type": "boolean"
+                  },
+                  "kind": {
+                    "enum": [
+                      "paymentMethod"
+                    ],
+                    "type": "string"
+                  },
+                  "paymentMethodId": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "version": {
+                    "enum": [
+                      1
+                    ],
+                    "type": "number"
+                  },
+                  "webhookIdentities": {
+                    "additionalProperties": true,
+                    "properties": {
+                      "accountId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "apiVersion": {
+                        "enum": [
+                          "2026-10-28.endive"
+                        ],
+                        "type": "string"
+                      },
+                      "eventId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "livemode": {
+                        "type": "boolean"
+                      },
+                      "stripeCustomerId": {
+                        "anyOf": [
+                          {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "type": {
+                        "enum": [
+                          "payment_method.attached",
+                          "payment_method.updated",
+                          "payment_method.automatically_updated",
+                          "payment_method.detached"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "eventId",
+                      "type",
+                      "apiVersion",
+                      "accountId",
+                      "livemode",
+                      "stripeCustomerId"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "version",
+                  "kind",
+                  "paymentMethodId",
+                  "detached",
+                  "webhookIdentities"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "paymentDefault"
+                    ],
+                    "type": "string"
+                  },
+                  "resource": {
+                    "enum": [
+                      "customer",
+                      "subscription"
+                    ],
+                    "type": "string"
+                  },
+                  "subscriptionId": {
+                    "anyOf": [
+                      {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "version": {
+                    "enum": [
+                      1
+                    ],
+                    "type": "number"
+                  },
+                  "webhookIdentities": {
+                    "additionalProperties": true,
+                    "properties": {
+                      "accountId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "apiVersion": {
+                        "enum": [
+                          "2026-10-28.endive"
+                        ],
+                        "type": "string"
+                      },
+                      "eventId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "livemode": {
+                        "type": "boolean"
+                      },
+                      "stripeCustomerId": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": {
+                        "enum": [
+                          "customer.updated",
+                          "customer.subscription.created",
+                          "customer.subscription.updated",
+                          "customer.subscription.deleted"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "eventId",
+                      "type",
+                      "apiVersion",
+                      "accountId",
+                      "livemode",
+                      "stripeCustomerId"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "version",
+                  "kind",
+                  "resource",
+                  "subscriptionId",
+                  "webhookIdentities"
+                ],
+                "type": "object"
               }
             ]
           },
@@ -3149,6 +3353,10 @@
       }
     ],
     "composite_indexes": [
+      [
+        "paymentMethodId",
+        "type"
+      ],
       [
         "status",
         "claimedAt"

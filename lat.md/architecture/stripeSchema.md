@@ -109,6 +109,7 @@ The declarations select a representation. They do not establish implemented capt
 | `profileSyncedAt` | Timestamp or null | Synza synchronization acceptance | Identify an established outbound profile checkpoint and skip unchanged synchronization work. |
 | `removalCleanup` | JSON or null | Stripe discovery and retained operation links | Store Checkout Session, schedule, and Subscription IDs and whether discovery completed. |
 | `defaultPaymentMethodId` | String or null | `Customer.invoice_settings.default_payment_method` | Inspect the Customer-level invoice default. |
+| `paymentDefaultRevision` | UUID or null | Local accepted default observation | Fence Customer-default provider reads; null supports rows without an accepted default observation. |
 | `testClockId` | String or null | `Customer.test_clock` | Associated Stripe TestClock ID when testing uses a clock. |
 | `frozenTime` | Timestamp or null | `TestClock.frozen_time` | Inspect the last observed simulated provider time. |
 
@@ -152,6 +153,7 @@ Discovery excludes unrelated expired Checkout Sessions, terminal schedules, and 
 | `itemPeriods` | Typed item-period collection or null | Synza projection of `Subscription.items.data` | Inspect provider billing-cycle dates. |
 | `appliedTerms` | Typed matching facts or null | Verified Subscription item and Price | Retain the item ID and Price ID for the operation's exact target. Not settlement or access coverage. |
 | `defaultPaymentMethodId` | String or null | `Subscription.default_payment_method` | Inspect the Subscription-level default. |
+| `paymentDefaultRevision` | UUID or null | Local accepted default observation | Fence target Subscription-default reads and operation fanout. |
 | `sourceSubscriptionId` | String or null | Source `Subscription.id` | Identify the original provider Subscription independently of the target. |
 | `sourceCancelAtPeriodEnd` | Boolean or null | Source `Subscription.cancel_at_period_end` | Retain the verified source cancellation setting; absence is not false. |
 | `sourceCancelAt` | Timestamp or null | Source `Subscription.cancel_at` | Inspect the observed source cancellation boundary. |
@@ -268,12 +270,15 @@ Verify supported payment-source variants against the selected Stripe API version
 | `cardExpMonth` | Integer or null | `PaymentMethod.card.exp_month` | Display the expiry month. |
 | `cardExpYear` | Integer or null | `PaymentMethod.card.exp_year` | Display the expiry year. |
 | `detachedAt` | Timestamp or null | Synza observation of verified detachment | Exclude a detached association from the saved-method list without losing its reference. |
+| `observationRevision` | UUID or null | Local accepted method observation | Fence method reads prepared before a competing write. |
 
 The four card fields are present together or null together; non-card methods have nulls. Validate with `CardSummarySchema` before writes because column nullability cannot enforce the group. No other type-specific summary is selected.
 
 Defaults belong to the Customer or Subscription. An invoice can override either default, so these IDs do not necessarily identify the method used for a payment. [[stripeNotifications#Notifications and reconciliation|Selected notifications]] refresh Customer invoice payment defaults and Subscription payment defaults.
 
 Set `detachedAt` only from verified detachment facts. Accepted detachment is terminal; later deliveries must not clear it. It marks the association, not Customer deletion. [[customers#Removal|Customer removal]] governs deletion and history.
+
+Shared receipts retain ownerless terminal evidence under [[stripeNotifications#Notifications and reconciliation|notification acceptance rules]].
 
 ### Webhook event
 
@@ -283,6 +288,7 @@ Set `detachedAt` only from verified detachment facts. Accepted detachment is ter
 | --- | --- | --- | --- |
 | `eventId` | String | `Event.id` | Unique delivery-processing identity. |
 | `type` | String | `Event.type` | Identify the notification during inspection and failure diagnosis. |
+| `paymentMethodId` | String or null | Signed payment-method recovery input | Index terminal detachment independently of processing status or Customer ownership. |
 | `processingInput` | Versioned JSON or null | Verified snapshot identities, trusted destination, and required recovery facts | Recovery envelope for every supported event. Separate from diagnostics. |
 | `payload` | Typed normalized event payload or null | Synza normalization of `Event.data.object` and derived actions | Inspect the facts and actions handled for the event, subject to diagnostic redaction and retention. |
 | `status` | `pending`, `processing`, `processed`, or `blocked` | Stripe integration processing state | Separate durable pending work, active claims, accepted completion, and stopped automatic attempts. |
@@ -304,6 +310,10 @@ Version `1` stores `{ version: 1, kind, webhookIdentities }` with kind-specific 
 All kinds use `processingInput` and share receipt identity, claims, retries, and atomic completion. Missing or invalid input cannot authorize processing.
 
 Kind `lifecycle` supports Subscription created, updated, and deleted notifications. The original operation and target select scheduled paid or Free verification, or accepted lifecycle verification. Snapshot identities support current-state verification, not historical reconstruction.
+
+New lifecycle inputs use `observePaymentDefault` when the signed Subscription includes default facts. Accept the default projection with applicable business effects and receipt completion. Older inputs remain valid without this flag. Duplicate receipt comparison permits this additive flag without replacing stored work or claims; worker input fencing remains exact.
+
+Kind `paymentMethod` retains PaymentMethod ID, detachment, nullable Customer identity, and signed destination. Its indexed receipt identity must match the envelope. Kind `paymentDefault` selects Customer or Subscription default observation using provider identities without inventing business correlation. Missing Subscription metadata permits observation only; existing correlated business work keeps its own acceptance gate.
 
 Kind `checkoutCompleted` retains original operation, exact Plan version, request, Checkout Session, Customer, Subscription, API version, and destination identities. Missing correlation blocks processing. See [[stripeExecution#Processing and recovery decisions]].
 
@@ -390,6 +400,7 @@ Lookup paths follow the selected reads and correlation requirements. An ordinary
 - Invoice history: identify by unique Stripe Invoice ID; list by Customer and Stripe creation time.
 - Invoice payment summaries: resolve through the owning invoice and identify entries by Stripe InvoicePayment ID. Underlying payment IDs are not unique. No independent payment lookup or synchronization resource is selected.
 - Saved methods: identify the saved association by Stripe PaymentMethod ID; list current associations by Customer, excluding verified detachments.
+- Terminal method evidence: query shared receipts by `(paymentMethodId, type)` and validate their signed recovery facts. Processing status does not remove terminal evidence.
 - Webhook delivery: enforce unique Stripe Event identity and claim ownership through accepted transaction reads and writes. Event type, processing state, and timestamps support diagnostic inspection.
 - Webhook discovery: query `pending` work with `nextAttemptAt` at or before the cutoff through `(status, nextAttemptAt)`. Query `processing` claims with `claimedAt <= now - leaseDuration` separately through `(status, claimedAt)`. Order pending batches by `nextAttemptAt` and reclaim batches by `claimedAt`, then native row ID. Discovery does not grant ownership; recheck eligibility in the claiming transaction.
 

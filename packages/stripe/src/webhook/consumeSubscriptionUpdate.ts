@@ -6,6 +6,9 @@ import type { PaidPurchaseTables } from "../subscriptions/continuePaidPurchase.t
 import { prepareSubscriptionReconciliation } from "../subscriptions/reconcileSubscription.ts";
 import type { SubscriptionCallbacks } from "../subscriptions/subscribe.command.ts";
 import { notifySubscriptionChange } from "../subscriptions/subscriptionCallbacks.ts";
+import {
+  preparePaymentDefaultObservation, retryPaymentDefaultObservation, type PaymentDefaultTables,
+} from "../payment-method/paymentDefaults.ts";
 import { sameWebhookProcessingInput } from "./webhook.ts";
 import { webhookCompletionError } from "./webhookAcceptance.ts";
 import {
@@ -24,7 +27,7 @@ const unavailableClaim = () =>
 // supplies an accepted claim; the scoped processor owns automatic dispatch.
 export const consumeSubscriptionUpdate = Effect.fnUntraced(function* (
   options: Omit<CheckoutOptions, "tables"> & {
-    readonly tables: PaidPurchaseTables & WebhookTables;
+    readonly tables: PaidPurchaseTables & WebhookTables & PaymentDefaultTables;
     readonly on?: SubscriptionCallbacks | undefined;
   },
   input: {
@@ -42,6 +45,12 @@ export const consumeSubscriptionUpdate = Effect.fnUntraced(function* (
   if (processingInput.kind !== "lifecycle")
     return yield* Effect.fail(unavailableClaim());
   const { webhookIdentities } = processingInput;
+  const defaults = processingInput.observePaymentDefault
+    ? yield* preparePaymentDefaultObservation(options, {
+        resource: "subscription", subscriptionId: webhookIdentities.subscriptionId,
+        webhookIdentities,
+      })
+    : undefined;
   const accept = yield* prepareSubscriptionReconciliation(
     options,
     {
@@ -61,7 +70,7 @@ export const consumeSubscriptionUpdate = Effect.fnUntraced(function* (
           new SynzaError({ code: "CONFLICT", message: "Stored webhook input changed." }),
         );
       if (current.status === "processed") return { changed: false, customerId: null };
-      const result = yield* accept(tx);
+      const result = defaults ? yield* defaults.accept(tx, accept(tx)) : yield* accept(tx);
       const operations = yield* tx.all(
         options.tables.synza_stripe_subscription.where({ id: webhookIdentities.operationId }),
       );
@@ -79,4 +88,4 @@ export const consumeSubscriptionUpdate = Effect.fnUntraced(function* (
   if (accepted.changed && accepted.customerId !== null)
     yield* notifySubscriptionChange(on, accepted.customerId);
   return { changed: accepted.changed };
-});
+}, retryPaymentDefaultObservation);

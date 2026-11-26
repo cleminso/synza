@@ -58,6 +58,12 @@ Retrieve related resources for current-state verification, not as substitutes fo
 
 Resolve a detached PaymentMethod's existing local associations by scoped PaymentMethod ID; do not require the former Customer in that snapshot. Retain verified detachment even if attachment has not been processed. Delayed attachment or update deliveries must not restore the association. [[stripeSchema#Stripe tables#Saved payment method|Saved-method representation]] owns the terminal detachment field.
 
+Retain terminal detachment in the signed recovery envelope. Index its PaymentMethod ID on the shared receipt. Every saved-method acceptance checks this evidence, including pending and blocked receipts. An ownerless detachment creates no Customer or saved-method row. Customer removal does not remove this shared evidence.
+
+Refresh Customer invoice defaults separately from Subscription defaults. For a verified Subscription, update every correctly Customer-bound operation whose target `subscriptionId` matches. A `sourceSubscriptionId` match alone does not select a target projection. Preserve captured intent, terminal outcomes, assignments, and outbound profile checkpoints.
+
+Capture the saved-method or default owner's local revision before provider reads. Acceptance checks the revision, ownership, and complete target-operation membership. Advance revisions with accepted observations. Changed preparation requires fresh provider reads outside database-only retries. Receipt claim ownership and event timestamps do not establish cross-event freshness.
+
 Retain a terminal marker for a signed deleted draft. Preserve its required summary facts before acknowledgment; stale deliveries must not restore it. Capture an invoice-local revision before provider financial reads. All projection writers must check and advance it. A stale preparation requires fresh provider reads outside database-only retries.
 
 Checkout expiration, abandonment, and timeouts do not prove terminal unpaid closure under [[provider#Verification and uncertain outcomes|verification rules]].

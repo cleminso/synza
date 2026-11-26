@@ -3,6 +3,9 @@ import { SynzaError } from "synza/effect";
 import { consumeSubscriptionUpdate } from "../webhook/consumeSubscriptionUpdate.ts";
 import { consumeInvoicePaid } from "../webhook/consumeInvoicePaid.ts";
 import { consumeInvoiceObservation } from "../webhook/consumeInvoiceObservation.ts";
+import {
+  consumePaymentMethodObservation, consumePaymentDefaultObservation,
+} from "../webhook/consumePaymentObservation.ts";
 import { consumeCheckoutCompleted } from "../webhook/consumeCheckoutCompleted.ts";
 import { consumeUpgradeNotification } from "../webhook/consumeUpgradeNotification.ts";
 import { consumeScheduleNotification } from "../webhook/consumeScheduleNotification.ts";
@@ -28,7 +31,8 @@ export type StripeProcessor<E = SynzaError> = {
 
 export const makeStripeProcessor = Effect.fnUntraced(function* (
   options: Parameters<typeof consumeSubscriptionUpdate>[0] & {
-    readonly tables: WebhookDiscoveryTables;
+    readonly tables: WebhookDiscoveryTables &
+      Parameters<typeof consumePaymentMethodObservation>[0]["tables"];
   },
 ): Effect.fn.Return<StripeProcessor> {
   const ready = yield* Deferred.make<void, SynzaError>();
@@ -65,7 +69,11 @@ export const makeStripeProcessor = Effect.fnUntraced(function* (
       );
     const input = yield* decodeWebhookEventInput(row);
     const consume =
-      input.kind === "invoice"
+      input.kind === "paymentMethod"
+        ? consumePaymentMethodObservation(options, claim)
+        : input.kind === "paymentDefault"
+        ? consumePaymentDefaultObservation(options, claim)
+        : input.kind === "invoice"
         ? consumeInvoiceObservation(options, claim)
         : input.kind === "upgrade"
         ? consumeUpgradeNotification(options, claim)
