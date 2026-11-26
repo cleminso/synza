@@ -296,6 +296,8 @@ Version `1` stores `{ version: 1, kind, webhookIdentities }` with kind-specific 
 
 Kind `lifecycle` supports Subscription created, updated, and deleted notifications. The original operation and target select scheduled paid or Free verification, or accepted lifecycle verification. Snapshot identities support current-state verification, not historical reconstruction.
 
+Kind `checkoutCompleted` retains original operation, exact Plan version, request, Checkout Session, Customer, Subscription, API version, and destination identities. Missing correlation blocks processing. See [[stripeExecution#Processing and recovery decisions]].
+
 Kind `schedule` retains Schedule, Customer, and Subscription identities, request correlation, phase terms, and terminal dates for the selected schedule events. Schedule observations do not activate targets. [[subscriptions#External schedule closure|Verified closure]] owns target retirement.
 
 Kind `invoicePaid` adds `invoiceId` and item lines with `subscriptionItemId`, `periodStartsAt`, and `periodEndsAt` in Stripe seconds. The current renewal consumer requires one item line. Invoice parent metadata supplies the original operation and exact version. These facts select historical coverage verification; they do not establish settlement. Signed ingress requires a complete line snapshot. Paginated snapshots and other events remain unsupported by ingress.

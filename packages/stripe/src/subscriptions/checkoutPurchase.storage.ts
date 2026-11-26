@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option, Schema, Struct } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 import {
@@ -10,10 +10,11 @@ import type { StripeCustomerTables } from "../customers/customer.storage.ts";
 import {
   CapturedIntentSchema,
   RetainedRequestsReadSchema,
+  RequestStepSchema,
   type RequestStep,
 } from "../jazz/stripe.payloads.ts";
 import { stripeApiVersion } from "../internal/stripeRequest.ts";
-import { publicPurchaseError, type PurchaseTables } from "./purchase.storage.ts";
+import { publicPurchaseError, type PurchaseOperation, type PurchaseTables } from "./purchase.storage.ts";
 import type { InvoiceEvidenceTables } from "./invoiceEvidence.storage.ts";
 
 export type CheckoutTables = PurchaseTables & FreeAssignmentTables & StripeCustomerTables &
@@ -39,6 +40,22 @@ export const productMetadataKey = "synza_product_id";
 export const checkoutError = (message: string) =>
   new SynzaError({ code: "OUTCOME_UNKNOWN", message });
 export const uncertainCheckout = (message: string) => Effect.fail(checkoutError(message));
+
+export const sameCheckoutRequest = Schema.toEquivalence(RequestStepSchema.mapFields(Struct.pick([
+  "requestId", "accountId", "livemode", "method", "route", "apiVersion",
+  "idempotencyKey", "firstAttemptAt", "parameters", "ownedEmptyMetadataKeys",
+])));
+
+// @lat: [[stripeExecution#Customer removal coordination]]
+// Request acceptance precedes provider work. No request or target resource can remain
+// when removal classifies a Checkout purchase as never sent.
+export function isUnsentCheckout(operation: PurchaseOperation) {
+  return operation.outcome === "unresolved" && operation.requestedTransition === "selectPlan" &&
+    operation.checkoutSessionId === null && operation.subscriptionId === null &&
+    operation.subscriptionScheduleId === null && operation.resultAssignmentId === null &&
+    (operation.retainedRequests === null ||
+      (Array.isArray(operation.retainedRequests) && operation.retainedRequests.length === 0));
+}
 
 export function checkoutTransaction<A, E>(
   options: Pick<CheckoutOptions, "db">,

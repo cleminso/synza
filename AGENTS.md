@@ -81,5 +81,5 @@ Stop when focused checks cover the agreed guarantees and required validation pas
 - Reuse existing ledgers. Obtain approval before adding a new responsibility. Create a ledger only when durable work needs tracking, not for every contract.
 - Keep each work item in one ledger. Record its state, completion condition, evidence, and validation limits. Update or close it when resolved.
 - Keep contract questions in Lat. Todo links to them and tracks the work needed to resolve them.
-- Do not record routine edits or session logs.
+- Keep documentation to durable contracts, outcomes, evidence links, blockers, and validation limits. Report test counts, command results, review status, and routine session details in responses only.
 - Write documentation in terse Simplified Technical English. Preserve technical identifiers.

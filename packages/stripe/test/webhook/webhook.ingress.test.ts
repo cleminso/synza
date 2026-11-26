@@ -103,6 +103,58 @@ function subscriptionSnapshot() {
   };
 }
 
+function checkoutSnapshot() {
+  return {
+    ...snapshot(), id: "evt_checkout", type: "checkout.session.completed",
+    data: { object: {
+      id: "cs_local", object: "checkout.session", mode: "subscription", status: "complete",
+      customer: { id: "cus_local" }, subscription: { id: "sub_local" }, livemode: false,
+      client_reference_id: "operation_local",
+      metadata: {
+        synza_operation_id: "operation_local", synza_plan_version_id: "version_local",
+        synza_request_id: "request_local",
+      },
+    } },
+  };
+}
+
+// @lat: [[stripeNotifications#Notifications and reconciliation]]
+describe("Signed Checkout completion ingress", () => {
+  it.effect("retains original Checkout correlation without provider calls", () => Effect.gen(function* () {
+    const db = yield* openWebhookStore();
+    const handler = makeStripeWebhookIngress({ db, tables: app, ...stripeOptions, signingSecret, destination });
+    const event = checkoutSnapshot();
+    assert.strictEqual((yield* handler(signedRequest(event))).status, 200);
+    const before = yield* billingState(db);
+    assert.lengthOf(before.webhookEvents, 1);
+    assert.deepStrictEqual(before.webhookEvents[0]!.processingInput, {
+      version: 1, kind: "checkoutCompleted", checkoutSessionId: "cs_local", requestId: "request_local",
+      webhookIdentities: {
+        eventId: "evt_checkout", type: "checkout.session.completed", apiVersion: stripeApiVersion,
+        ...destination, stripeCustomerId: "cus_local", subscriptionId: "sub_local",
+        operationId: "operation_local", planVersionId: "version_local",
+      },
+    });
+    assert.strictEqual((yield* handler(signedRequest(event))).status, 200);
+    assert.deepStrictEqual(yield* billingState(db), before);
+  }));
+
+  it.effect.each(["reference", "mode", "request", "status", "destination"] as const)(
+    "rejects invalid Checkout %s without receipt", (field) => Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const handler = makeStripeWebhookIngress({ db, tables: app, ...stripeOptions, signingSecret, destination });
+      const event = checkoutSnapshot();
+      if (field === "reference") event.data.object.client_reference_id = "other_operation";
+      if (field === "mode") event.data.object.mode = "payment";
+      if (field === "request") event.data.object.metadata.synza_request_id = "";
+      if (field === "status") event.data.object.status = "open";
+      if (field === "destination") event.data.object.livemode = true;
+      assert.strictEqual((yield* handler(signedRequest(event))).status, 400);
+      assert.isEmpty((yield* billingState(db)).webhookEvents);
+    }),
+  );
+});
+
 // @lat: [[stripeSchema#Stripe tables#Webhook event]]
 describe("Signed subscription update ingress", () => {
   it.effect.each(["customer.subscription.created", "customer.subscription.deleted"] as const)(

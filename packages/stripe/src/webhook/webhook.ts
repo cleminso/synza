@@ -27,6 +27,17 @@ const lifecycleInput = Schema.Struct({
   webhookIdentities: WebhookIdentitiesSchema,
 });
 
+const checkoutCompletedInput = Schema.Struct({
+  version: Schema.Literal(1),
+  kind: Schema.Literal("checkoutCompleted"),
+  webhookIdentities: Schema.Struct({
+    ...WebhookIdentitiesSchema.fields,
+    type: Schema.Literal("checkout.session.completed"),
+  }),
+  checkoutSessionId: Schema.NonEmptyString,
+  requestId: Schema.NonEmptyString,
+});
+
 const stripeSeconds = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 // @lat: [[stripeNotifications#Notifications and reconciliation]]
@@ -91,7 +102,7 @@ const scheduleInput = Schema.Struct({
 });
 
 export const WebhookProcessingInputSchema = Schema.Union([
-  lifecycleInput, invoicePaidInput, scheduleInput,
+  lifecycleInput, invoicePaidInput, scheduleInput, checkoutCompletedInput,
 ]);
 export type WebhookProcessingInput = typeof WebhookProcessingInputSchema.Type;
 

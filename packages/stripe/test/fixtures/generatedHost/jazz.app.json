@@ -2,7 +2,7 @@
   "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "71887d6011a05340204d5b6555df3777dd2bce09d4ba5357bcdc0c907646bd34"
+    "sha256": "de3bbb08f5aa11ab3809e179813acd1e20826295b1d604544f430397ba192656"
   },
   "tables": {
     "synza_customers": {
@@ -961,6 +961,49 @@
                   }
                 },
                 "required": ["version", "kind", "webhookIdentities", "requestKey", "schedule"],
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "checkoutSessionId": { "minLength": 1, "type": "string" },
+                  "kind": { "enum": ["checkoutCompleted"], "type": "string" },
+                  "requestId": { "minLength": 1, "type": "string" },
+                  "version": { "enum": [1], "type": "number" },
+                  "webhookIdentities": {
+                    "additionalProperties": true,
+                    "properties": {
+                      "accountId": { "minLength": 1, "type": "string" },
+                      "apiVersion": { "enum": ["2026-10-28.endive"], "type": "string" },
+                      "eventId": { "minLength": 1, "type": "string" },
+                      "livemode": { "type": "boolean" },
+                      "operationId": { "minLength": 1, "type": "string" },
+                      "planVersionId": { "minLength": 1, "type": "string" },
+                      "stripeCustomerId": { "minLength": 1, "type": "string" },
+                      "subscriptionId": { "minLength": 1, "type": "string" },
+                      "type": { "enum": ["checkout.session.completed"], "type": "string" }
+                    },
+                    "required": [
+                      "eventId",
+                      "type",
+                      "apiVersion",
+                      "accountId",
+                      "livemode",
+                      "subscriptionId",
+                      "stripeCustomerId",
+                      "operationId",
+                      "planVersionId"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "version",
+                  "kind",
+                  "webhookIdentities",
+                  "checkoutSessionId",
+                  "requestId"
+                ],
                 "type": "object"
               }
             ]

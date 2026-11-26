@@ -1,6 +1,7 @@
 import { DateTime, Effect, Option, Predicate, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
+import { SynzaError } from "synza/effect";
 import type { RemovalCleanup, RequestStep } from "../jazz/stripe.payloads.ts";
 import { CapturedIntentSchema } from "../jazz/stripe.payloads.ts";
 import {
@@ -22,8 +23,8 @@ import {
   type StripeCustomerOptions,
 } from "./customer.storage.ts";
 import { destinationFields, reconcileSync } from "./synchronizeCustomer.command.ts";
-import { reconcileCheckoutForRemoval } from "../subscriptions/checkoutPurchase.ts";
-import { checkoutRoute } from "../subscriptions/checkoutPurchase.storage.ts";
+import { acceptUnsentCheckoutRemoval, reconcileCheckoutForRemoval } from "../subscriptions/checkoutPurchase.ts";
+import { checkoutRoute, isUnsentCheckout, readCheckoutPurchase } from "../subscriptions/checkoutPurchase.storage.ts";
 import type { PurchaseOperation } from "../subscriptions/purchase.storage.ts";
 
 type CleanupScope = Pick<CustomerConnection, "accountId" | "livemode">;
@@ -65,6 +66,12 @@ const readOperations = Effect.fnUntraced(function* (
   // An unimplemented purchase recovery path cannot be treated as closed.
   for (const row of rows) {
     const requests = yield* decodeRequests(row.retainedRequests);
+    if (allowCheckoutCleanup && isUnsentCheckout(row)) {
+      yield* readCheckoutPurchase(tx, tables, row.id).pipe(
+        Effect.mapError((error) => error instanceof SynzaError ? unknownOutcome(error.message) : error),
+      );
+      continue;
+    }
     const checkout = requests.find((request) => request.route === checkoutRoute);
     const stoppedCheckout = allowCheckoutCleanup &&
       row.requestedTransition === "selectPlan" &&
@@ -203,6 +210,7 @@ const readRemoval = Effect.fnUntraced(function* (
     const assignments =
       rows.length > 0 ? yield* tx.all(tables.synza_subscriptions.where(scope)) : [];
     const providerWork = rows.some((row) => {
+      if (isUnsentCheckout(row) && row.sourceSubscriptionId === null) return false;
       if (
         row.outcome === "terminalUnpaid" && row.outcomeReason === "REMOVAL_BEFORE_CHECKOUT" &&
         row.checkoutSessionId === null && row.subscriptionId === null &&
@@ -269,8 +277,46 @@ export const removeStripeCustomer = Effect.fnUntraced(function* (
   customerId: string,
   removalId: string,
 ) {
+  const accept = yield* prepareStripeCustomerRemoval(options, customerId, removalId);
+  yield* customerTransaction(options.db, accept);
+});
+
+// @lat: [[stripeExecution#Customer removal coordination]]
+// Cleanup owns its retained remote requests. Purchase closure can join a
+// notification's final transaction; provider-record deletion remains core-owned.
+export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
+  options: StripeCustomerOptions,
+  customerId: string,
+  removalId: string,
+) {
   const { db, tables } = options;
   const operation: Operation = { customerId, removalId };
+  const accept = Effect.fnUntraced(function* (tx: JazzTransaction) {
+    const { association, rows } = yield* readRemoval(tx, tables, operation);
+    if (association?.stripeCustomerId) {
+      if (!cleanupIsVerified(association, rows))
+        return yield* unknownOutcome("Required Stripe cleanup evidence is incomplete.");
+    } else if (association?.removalCleanup ||
+      association?.retainedRequests.some((request) => request.outcome !== "confirmedFailure")) {
+      return yield* unknownOutcome("Stripe Customer creation is unconfirmed.");
+    }
+    const now = yield* DateTime.nowAsDate;
+    for (const row of rows) {
+      if (row.outcome !== "unresolved") continue;
+      if (isUnsentCheckout(row)) {
+        yield* acceptUnsentCheckoutRemoval(tx, tables, row.id).pipe(
+          Effect.mapError((error) => error instanceof SynzaError ? unknownOutcome(error.message) : error),
+        );
+      } else {
+        // Payment may exist. Only verified cleanup closes a sent purchase; it
+        // must not be relabeled as terminal unpaid or regain local access.
+        yield* tx.update(tables.synza_stripe_subscription, row.id, {
+          outcome: "confirmedFailure", outcomeReason: "CUSTOMER_REMOVED",
+          outcomeRecordedAt: now, updatedAt: now,
+        });
+      }
+    }
+  });
   const association = yield* customerTransaction(db, (tx) => Effect.gen(function* () {
     yield* requireCustomer(tx, tables, customerId, removalId);
     return yield* readAssociation(tx, tables, customerId);
@@ -294,13 +340,13 @@ export const removeStripeCustomer = Effect.fnUntraced(function* (
     );
   }
   let state = yield* customerTransaction(db, (tx) => readRemoval(tx, tables, operation));
-  if (!state.association) return;
+  if (!state.association) return accept;
   const sync = state.association.retainedRequests.filter(
     (request) => !state.association?.removalCleanup && request.outcome !== "confirmedFailure",
   );
   if (sync.length > 1)
     return yield* unknownOutcome("Customer has multiple retained Stripe synchronization requests.");
-  if (!state.association.stripeCustomerId && sync.length === 0) return;
+  if (!state.association.stripeCustomerId && sync.length === 0) return accept;
 
   connection ??= yield* connectStripeCustomer(options);
   operation.scope = connection;
@@ -431,22 +477,7 @@ export const removeStripeCustomer = Effect.fnUntraced(function* (
       },
     });
   }
-  yield* customerTransaction(db, (tx) => Effect.gen(function* () {
-    const { association, rows } = yield* readRemoval(tx, tables, operation);
-    if (!association || !cleanupIsVerified(association, rows)) {
-      return yield* unknownOutcome("Required Stripe cleanup evidence is incomplete.");
-    }
-    const now = yield* DateTime.nowAsDate;
-    for (const row of rows) {
-      if (row.outcome !== "unresolved") continue;
-      // Removal closes the operation after provider cleanup, not as an unpaid
-      // purchase. A completed payment may exist; no local activation is permitted.
-      yield* tx.update(tables.synza_stripe_subscription, row.id, {
-        outcome: "confirmedFailure", outcomeReason: "CUSTOMER_REMOVED",
-        outcomeRecordedAt: now, updatedAt: now,
-      });
-    }
-  }));
+  return accept;
 });
 
 async function listSubscriptions({ stripe, livemode }: CustomerConnection, target: string) {

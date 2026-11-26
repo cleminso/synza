@@ -32,6 +32,10 @@ Dependencies: [Setup](setup.md) owns lifecycle admission; [Subscriptions](subscr
 
 Exclusions: [Catalog](catalog.md) owns publication, Product coordination, and Catalog recovery. Reuse common request machinery without duplicating those tasks. Host callbacks remain best-effort.
 
+- [x] [done] Process signed Checkout completion and continue retained removal cleanup without activating disabled Customers.
+  - Evidence: [consumer](../packages/stripe/src/webhook/consumeCheckoutCompleted.ts), [Checkout checks](../packages/stripe/test/webhook/checkoutCompleted.test.ts), [ingress checks](../packages/stripe/test/webhook/webhook.ingress.test.ts).
+  - Limits: Jazz/SQLite with Stripe HTTP doubles; fresh fixture only. Existing-store upgrades and live Stripe remain unverified.
+
 Implemented: internal [receipt](../packages/stripe/src/webhook/receiveWebhookEvent.ts) and [consumer](../packages/stripe/src/webhook/consumeSubscriptionUpdate.ts) for lifecycle updates and paid/Free scheduled activation, using stored input and accepted claims.
 
 Retained [receipt checks](../packages/stripe/test/webhook/receiveWebhookEvent.test.ts) cover duplicate-state preservation and conflicting input. [Claim checks](../packages/stripe/test/webhook/consumeSubscriptionUpdate.test.ts) reject tokens replaced by accepted reclaim before provider calls, callbacks, or billing changes. These use native Jazz memory and generated tables; transport and callbacks are doubles. [Paid scheduled checks](../packages/stripe/test/webhook/scheduledPaid.test.ts) cover activation, original correlation, retained-request fencing, and atomic rollback.

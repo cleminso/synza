@@ -2,6 +2,7 @@ import { Deferred, Effect } from "effect";
 import { SynzaError } from "synza/effect";
 import { consumeSubscriptionUpdate } from "../webhook/consumeSubscriptionUpdate.ts";
 import { consumeInvoicePaid } from "../webhook/consumeInvoicePaid.ts";
+import { consumeCheckoutCompleted } from "../webhook/consumeCheckoutCompleted.ts";
 import { consumeScheduleNotification } from "../webhook/consumeScheduleNotification.ts";
 import { discoverWebhookWork, type WebhookDiscoveryTables } from "../webhook/discoverWebhookWork.ts";
 import { claimWebhookEvent, recordWebhookFailure } from "../webhook/webhookAttempts.ts";
@@ -47,7 +48,9 @@ export const makeStripeProcessor = Effect.fnUntraced(function* (
         code: "OUTCOME_UNKNOWN", message: "Claimed webhook input is unavailable.",
       }));
     const input = yield* decodeWebhookEventInput(row);
-    const consume = input.kind === "invoicePaid"
+    const consume = input.kind === "checkoutCompleted"
+      ? consumeCheckoutCompleted(options, claim)
+      : input.kind === "invoicePaid"
       ? consumeInvoicePaid(options, claim)
       : input.kind === "schedule"
         ? consumeScheduleNotification(options, claim)

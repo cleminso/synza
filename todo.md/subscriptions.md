@@ -8,13 +8,13 @@ Complete the remaining agreed transition executors.
 
 - [ ] [ready] Implement immediate paid upgrades, including future-intent cleanup, prorated pending updates, and verified payment/applied-term acceptance.
 - [ ] [ready] Complete and enable cross-currency admission, continuation, source cancellation, and verified terminal closure. Preserve original identities and confirmed progress.
-- [ ] [ready] Connect disabled-Customer purchase completions to [Stripe cleanup](stripeExecution.md), not activation.
+- [ ] [ready] Complete disabled-Customer recovery for remaining purchase paths through [Stripe cleanup](stripeExecution.md), not activation.
 
 ## Missing integration
 
 Connect existing operations without rebuilding selection or reconciliation.
 
-- [ ] [ready] Connect Checkout and pending-update notifications to their existing operations through [Stripe execution](stripeExecution.md).
+- [ ] [ready] Connect pending-update notifications after the immediate-upgrade executor is available. [Stripe execution](stripeExecution.md) owns notification processing.
 - [ ] [ready] Connect operations to public configured instances through [Setup](setup.md) and [Billing API](billingApi.md). Their ledgers own that wiring.
 
 ## Verification

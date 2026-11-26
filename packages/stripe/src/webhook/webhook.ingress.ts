@@ -36,6 +36,20 @@ const subscriptionSnapshot = Schema.Struct({
   livemode: Schema.Boolean,
   metadata: operationMetadata,
 });
+const checkoutSnapshot = Schema.Struct({
+  id: Schema.NonEmptyString,
+  object: Schema.Literal("checkout.session"),
+  mode: Schema.Literal("subscription"),
+  status: Schema.Literal("complete"),
+  customer: resourceIdentity,
+  subscription: resourceIdentity,
+  livemode: Schema.Boolean,
+  client_reference_id: Schema.NonEmptyString,
+  metadata: Schema.Struct({
+    ...operationMetadata.fields,
+    [requestMetadataKey]: Schema.NonEmptyString,
+  }),
+});
 const scheduleSnapshot = Schema.Struct({
   id: Schema.NonEmptyString,
   object: Schema.Literal("subscription_schedule"),
@@ -139,9 +153,27 @@ export function makeStripeWebhookIngress(options: {
       event.type === "customer.subscription.updated" ||
       event.type === "customer.subscription.deleted";
     const scheduleEvent = Schema.is(ScheduleEventTypeSchema)(event.type);
-    if (event.type !== "invoice.paid" && !subscriptionEvent && !scheduleEvent)
+    const checkoutEvent = event.type === "checkout.session.completed";
+    if (event.type !== "invoice.paid" && !subscriptionEvent && !scheduleEvent && !checkoutEvent)
       return new Response(null, { status: 422 });
     const decoded = yield* Effect.gen(function* () {
+      if (checkoutEvent) {
+        const session = yield* Schema.decodeUnknownEffect(checkoutSnapshot)(event.data.object);
+        if (session.livemode !== destination.livemode ||
+          session.client_reference_id !== session.metadata[operationMetadataKey])
+          return yield* Effect.fail("invalid");
+        return yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema)({
+          version: 1, kind: "checkoutCompleted",
+          checkoutSessionId: session.id, requestId: session.metadata[requestMetadataKey],
+          webhookIdentities: {
+            eventId: event.id, type: event.type, apiVersion: event.api_version,
+            ...destination, stripeCustomerId: resourceId(session.customer),
+            subscriptionId: resourceId(session.subscription),
+            operationId: session.metadata[operationMetadataKey],
+            planVersionId: session.metadata[versionMetadataKey],
+          },
+        });
+      }
       if (scheduleEvent) {
         const schedule = yield* Schema.decodeUnknownEffect(scheduleSnapshot)(event.data.object);
         if (schedule.livemode !== destination.livemode) return yield* Effect.fail("invalid");
