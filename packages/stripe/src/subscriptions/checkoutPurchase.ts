@@ -22,6 +22,7 @@ import { publicPurchaseError } from "./purchase.storage.ts";
 import { resolveCapturedSelection } from "./admitPurchase.command.ts";
 import { verifyCheckoutActivation } from "./checkoutEvidence.ts";
 import { recordVerifiedInvoice } from "./invoiceEvidence.storage.ts";
+import { readInvoiceRevision } from "../invoice/invoiceProjection.storage.ts";
 import { readPaidPurchase, type PaidPurchaseTables } from "./continuePaidPurchase.ts";
 import { continuePaidTransition, type PaidTransitionContext } from "./paidTransition.ts";
 import { makePaidTransitionStore } from "./paidTransition.storage.ts";
@@ -195,6 +196,8 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
     planVersionId: state.operation.planVersionId, stripeCustomerId, productId, priceId,
     terms: { productId, amountMinor, currency, interval: billingInterval, taxTreatment },
     now,
+    beforeInvoiceRead: (invoiceId) =>
+      checkoutTransaction(options, (tx) => readInvoiceRevision(tx, options.tables, invoiceId)),
     authorizedDiscountIds: parameters.discounts?.flatMap((discount) =>
       [discount.coupon, discount.promotion_code].filter((id): id is string => id !== undefined),
     ) ?? [],
@@ -265,6 +268,7 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
     yield* recordVerifiedInvoice(tx, options.tables, {
       customerRowId: current.customer.id, operationId, assignmentId,
       now: activationAt, invoice: evidence.invoice,
+      expectedRevision: evidence.invoiceRevision,
     });
     yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
       checkoutSessionId: session.id, subscriptionId: resourceId(session.subscription)!,

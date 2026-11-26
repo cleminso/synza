@@ -299,7 +299,7 @@ export function makeUpgradeTransport(seed: UpgradeSeed) {
     id: "inpay_upgrade",
     invoice: invoice.id,
     status: "open",
-    amount_paid: 0,
+    amount_paid: null as number | null,
     amount_requested: 1355,
     payment: { type: "charge", charge: "ch_upgrade" },
   };
@@ -558,7 +558,7 @@ export function makeUpgradeTransport(seed: UpgradeSeed) {
       payment.id = "inpay_upgrade_2";
       payment.invoice = invoice.id;
       payment.status = "open";
-      payment.amount_paid = 0;
+      payment.amount_paid = null;
       payment.payment.charge = "ch_upgrade_2";
       charge.id = "ch_upgrade_2";
     },

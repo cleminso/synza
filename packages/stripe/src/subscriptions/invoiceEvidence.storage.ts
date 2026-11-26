@@ -1,7 +1,13 @@
 import { Effect, Schema } from "effect";
-import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
 import { SynzaError } from "synza/effect";
+import {
+  assertInvoiceRevision,
+  writeInvoiceProjection,
+  type InvoiceProjection,
+  type InvoiceProjectionTables,
+  type InvoiceRevision,
+} from "../invoice/invoiceProjection.storage.ts";
 import {
   InvoiceLineEvidenceReadSchema,
   PaymentSummariesSchema,
@@ -9,50 +15,12 @@ import {
   type PaymentSummary,
 } from "../jazz/stripe.payloads.ts";
 
-export type VerifiedInvoice = {
-  readonly invoiceId: string;
-  readonly number: string | null;
-  readonly description: string | null;
-  readonly hostedUrl: string | null;
-  readonly createdAt: Date;
-  readonly periodStartAt: Date;
-  readonly periodEndAt: Date;
+export type VerifiedInvoice = InvoiceProjection & {
   readonly status: "paid";
-  readonly currency: string;
-  readonly total: bigint;
-  readonly amountPaid: bigint;
-  readonly amountRemaining: bigint;
   readonly paymentSummaries: readonly PaymentSummary[];
   readonly lineEvidence: InvoiceLineEvidence;
-  readonly syncedAt: Date;
 };
-type InvoiceRow = {
-  id: string;
-  customerId: string;
-  lineEvidence: unknown;
-};
-// Native insert optionality differs from a fully verified observation. Keep
-// proof requirements on VerifiedInvoice, not the generated table's insert type.
-type InvoiceInsert = Pick<VerifiedInvoice,
-  "invoiceId" | "createdAt" | "periodStartAt" | "periodEndAt" |
-  "currency" | "total" | "amountPaid" | "amountRemaining"
-> & {
-  customerId: string;
-  recordedAt: Date;
-  updatedAt: Date;
-  number?: string | null | undefined;
-  description?: string | null | undefined;
-  hostedUrl?: string | null | undefined;
-  status?: "draft" | "open" | "paid" | "uncollectible" | "void" | null | undefined;
-  paymentSummaries?: unknown;
-  lineEvidence?: unknown;
-  syncedAt?: Date | null | undefined;
-};
-export type InvoiceEvidenceTables = {
-  synza_stripe_invoice: TableProxy<InvoiceRow, InvoiceInsert> & {
-    where(filter: { invoiceId: string }): QueryBuilder<InvoiceRow>;
-  };
-};
+export type InvoiceEvidenceTables = InvoiceProjectionTables;
 
 const invalidEvidence = () => new SynzaError({
   code: "OUTCOME_UNKNOWN",
@@ -71,6 +39,7 @@ export const recordVerifiedInvoice = Effect.fnUntraced(function* (
     readonly assignmentId: string;
     readonly now: Date;
     readonly invoice: VerifiedInvoice;
+    readonly expectedRevision: InvoiceRevision;
   },
 ) {
   const { invoice } = options;
@@ -91,9 +60,8 @@ export const recordVerifiedInvoice = Effect.fnUntraced(function* (
       line.assignmentId !== null && line.assignmentId !== options.assignmentId) ||
     new Set(payments.map((payment) => payment.invoicePaymentId)).size !== payments.length
   ) return yield* Effect.fail(invalidEvidence());
-  const rows = yield* tx.all(tables.synza_stripe_invoice.where({ invoiceId: invoice.invoiceId }));
-  const existing = rows[0];
-  if (rows.length > 1 || (existing && existing.customerId !== options.customerRowId)) {
+  const existing = yield* assertInvoiceRevision(tx, tables, invoice.invoiceId, options.expectedRevision);
+  if (existing && existing.customerId !== options.customerRowId) {
     return yield* Effect.fail(invalidEvidence());
   }
   const attributed = lines.map((line) => line.operationId === options.operationId
@@ -115,16 +83,11 @@ export const recordVerifiedInvoice = Effect.fnUntraced(function* (
       next.periodEndsAt === line.periodEndsAt))
     ) return yield* Effect.fail(invalidEvidence());
   }
-  const values = {
-    ...invoice,
-    customerId: options.customerRowId,
+  yield* writeInvoiceProjection(tx, tables, {
+    customerRowId: options.customerRowId,
+    invoice: { ...invoice, syncedAt },
     lineEvidence: attributed,
-    updatedAt: options.now,
-    syncedAt,
-  };
-  if (existing) {
-    yield* tx.update(tables.synza_stripe_invoice, existing.id, values);
-  } else {
-    yield* tx.insert(tables.synza_stripe_invoice, { ...values, recordedAt: options.now });
-  }
+    expectedRevision: options.expectedRevision,
+    now: options.now,
+  });
 });

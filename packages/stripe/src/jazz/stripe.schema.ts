@@ -216,6 +216,8 @@ export const stripeTables = {
         updatedAt: s.timestamp(),
         /** Last accepted invoice and payment projection refresh. */
         syncedAt: s.timestamp().optional(),
+        /** Accepted projection token; fences provider reads prepared before another write. */
+        observationRevision: s.uuid().optional(),
       },
       {
         /** Core Customer owning this invoice history. */
@@ -270,8 +272,10 @@ export const stripeTables = {
         eventId: s.string(),
         /** Provider notification type. */
         type: s.string(),
-        /** Versioned recovery input, separate from redacted diagnostics; null on legacy rows. */
-        processingInput: s.json(Schema.toStandardJSONSchemaV1(WebhookProcessingInputSchema)).optional(),
+        /** Versioned recovery input, separate from redacted diagnostics. */
+        processingInput: s
+          .json(Schema.toStandardJSONSchemaV1(WebhookProcessingInputSchema))
+          .optional(),
         /** Redacted normalized event data for diagnostics, never secrets or a raw signed body. */
         payload: s.json(Schema.toStandardJSONSchemaV1(Schema.JsonObject)).optional(),
         /** Local scheduling state; neither receipt nor an active claim proves completion. */

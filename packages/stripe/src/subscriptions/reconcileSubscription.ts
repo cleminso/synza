@@ -29,6 +29,7 @@ import {
 } from "./checkoutPurchase.storage.ts";
 import type { PaidPurchaseTables } from "./continuePaidPurchase.ts";
 import { recordVerifiedInvoice } from "./invoiceEvidence.storage.ts";
+import { readInvoiceRevision } from "../invoice/invoiceProjection.storage.ts";
 import { paidTransitionStep } from "./paidTransition.storage.ts";
 import { publicPurchaseError } from "./purchase.storage.ts";
 import { hasLiveScheduledAssignment } from "./admitPurchase.command.ts";
@@ -525,6 +526,7 @@ export const prepareSubscriptionReconciliation = Effect.fnUntraced(function* (
   options: Omit<CheckoutOptions, "tables"> & { readonly tables: PaidPurchaseTables },
   requested: ReconciliationInput,
   expected?: ReconciliationIdentity,
+  beforeProviderReads?: Effect.Effect<void, SynzaError>,
 ): Effect.fn.Return<
   (tx: JazzTransaction) => Effect.Effect<ReconciliationResult, SynzaError | JazzError>,
   SynzaError
@@ -624,6 +626,7 @@ export const prepareSubscriptionReconciliation = Effect.fnUntraced(function* (
       captured.scope !== `${expected.accountId}:${expected.livemode}`)
   )
     return yield* Effect.fail(unknownEvidence());
+  if (beforeProviderReads) yield* beforeProviderReads;
   const stripe = yield* customerStripeClient(options.apiKey, options.stripeConfig);
   const destination = yield* stripeDestination(stripe, customerRequestOptions).pipe(
     Effect.mapError(unknownEvidence),
@@ -658,6 +661,9 @@ export const prepareSubscriptionReconciliation = Effect.fnUntraced(function* (
   if (input.kind === "coverage") {
     if (input.subscriptionItemId !== captured.sourceTerms.subscriptionItemId)
       return yield* Effect.fail(unknownEvidence());
+    const expectedInvoiceRevision = yield* transaction((tx) =>
+      readInvoiceRevision(tx, options.tables, input.invoiceId),
+    );
     const evidence = yield* verifySubscriptionEvidence({
       stripe,
       operationId: input.operationId,
@@ -710,6 +716,7 @@ export const prepareSubscriptionReconciliation = Effect.fnUntraced(function* (
           assignmentId: current.assignment.id,
           now,
           invoice: evidence.invoice,
+          expectedRevision: expectedInvoiceRevision,
         });
         // Historical settlement must not overwrite current cancellation or item
         // observations: it deliberately contains no proof of current applied terms.
@@ -814,6 +821,9 @@ export const prepareSubscriptionReconciliation = Effect.fnUntraced(function* (
       applied.periodEndsAt !== new Date(item.current_period_end * 1000).toISOString()
     )
       return yield* Effect.fail(unknownEvidence());
+    const expectedInvoiceRevision = yield* transaction((tx) =>
+      readInvoiceRevision(tx, options.tables, invoiceId),
+    );
     const evidence = yield* verifySubscriptionEvidence({
       stripe,
       operationId: input.operationId,
@@ -877,6 +887,7 @@ export const prepareSubscriptionReconciliation = Effect.fnUntraced(function* (
           assignmentId,
           now,
           invoice: evidence.invoice,
+          expectedRevision: expectedInvoiceRevision,
         });
         yield* tx.update(options.tables.synza_stripe_subscription, input.operationId, {
           outcome: "accepted",

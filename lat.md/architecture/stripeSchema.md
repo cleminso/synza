@@ -195,6 +195,8 @@ Accepted activation, end, and access coverage belong to the core assignment. Sea
 
 `synza_stripe_invoice` stores Customer invoice history for local reads.
 
+Signed draft deletion uses native Jazz soft deletion. Invoice projection guards include deleted rows and retain their summaries; later observations cannot restore them.
+
 | Field | Type | Source | Purpose |
 | --- | --- | --- | --- |
 | `customerId` | Customer reference | Synza relation resolved using `Invoice.customer` | List this Customer's invoices. |
@@ -212,6 +214,7 @@ Accepted activation, end, and access coverage belong to the core assignment. Sea
 | `amountRemaining` | Minor-unit integer | `Invoice.amount_remaining` | Display the outstanding amount. |
 | `paymentSummaries` | Invoice-owned collection of typed entries | Synza projection of `Invoice.payments.data` and the paginated InvoicePayment list | Local inspection of invoice payment allocations; entry fields are defined below. |
 | `lineEvidence` | Typed line collection or null | Verified Invoice lines and Synza attribution | Link each line to its operation, assignment, Subscription, item, Price, exact service period, and proration classification. |
+| `observationRevision` | UUID or null | Local accepted projection write | Fence provider reads prepared before another invoice write. Null means no revision has been recorded. |
 
 `amountPaid` can include payments outside Stripe and is not sufficient proof of qualifying payment. Do not infer the outstanding amount from `total - amountPaid`.
 
@@ -239,11 +242,13 @@ Persist only `open`, `paid`, or `canceled` for `status`. The Effect Schema valid
 
 Use the invoice currency. An invoice can have several allocations, and a payment can fund several invoices. `paymentId` is not unique; the payment's total received amount cannot replace its allocated amount.
 
-Refresh the invoice and its payment summaries through one workflow and accept the projection together. An unrefreshed collection does not mean no payments.
+An unrefreshed collection does not mean no payments.
 
-[[stripeNotifications#Notifications and reconciliation|Notifications and reconciliation]] owns refresh triggers, resource retrieval, pagination, refresh rules, and reconciliation; their implementation remains incomplete. Duplicate or reordered deliveries must not regress the projection or accepted history.
+[[stripeNotifications#Notifications and reconciliation|Notification rules]] own refresh, pagination, reconciliation, and protection against stale observations.
 
 Local reads show the last accepted projection. Payment verification, original-operation correlation, and accepted assignment coverage remain separate; refresh and verification may call Stripe.
+
+Observation refreshes preserve accepted `lineEvidence`. Verified writers also check ownership and `observationRevision`.
 
 The summary covers invoice allocations, not payment-wide refunds, disputes, or independent payment management.
 
@@ -278,7 +283,7 @@ Set `detachedAt` only from verified detachment facts. Accepted detachment is ter
 | --- | --- | --- | --- |
 | `eventId` | String | `Event.id` | Unique delivery-processing identity. |
 | `type` | String | `Event.type` | Identify the notification during inspection and failure diagnosis. |
-| `processingInput` | Versioned JSON or null | Verified snapshot identities and trusted destination | Required for new receipts; null on legacy rows. Separate from diagnostics. |
+| `processingInput` | Versioned JSON or null | Verified snapshot identities, trusted destination, and required recovery facts | Recovery envelope for every supported event. Separate from diagnostics. |
 | `payload` | Typed normalized event payload or null | Synza normalization of `Event.data.object` and derived actions | Inspect the facts and actions handled for the event, subject to diagnostic redaction and retention. |
 | `status` | `pending`, `processing`, `processed`, or `blocked` | Stripe integration processing state | Separate durable pending work, active claims, accepted completion, and stopped automatic attempts. |
 | `nextAttemptAt` | Timestamp or null | Stripe integration scheduling | Earliest eligible pending attempt; null outside `pending`. |
@@ -292,9 +297,11 @@ Set `detachedAt` only from verified detachment facts. Accepted detachment is ter
 
 Processing input belongs to the Stripe integration, not Synza core.
 
-The agreed processing input is an internal versioned envelope of verified snapshot facts, separate from diagnostic `payload`. Its fields and codecs must preserve sufficient facts for each [[stripeNotifications#Notifications and reconciliation|selected event]]. Implement encoding and compatibility fixtures without storing credentials or raw signed bodies. Attempt diagnostics are defined below; remaining event codecs need implementation.
+Processing envelopes retain sufficient verified snapshot facts for each [[stripeNotifications#Notifications and reconciliation|selected event]], separate from diagnostic `payload`. Exclude credentials and raw signed bodies.
 
 Version `1` stores `{ version: 1, kind, webhookIdentities }` with kind-specific recovery facts. Each kind defines its resource and operation correlation.
+
+All kinds use `processingInput` and share receipt identity, claims, retries, and atomic completion. Missing or invalid input cannot authorize processing.
 
 Kind `lifecycle` supports Subscription created, updated, and deleted notifications. The original operation and target select scheduled paid or Free verification, or accepted lifecycle verification. Snapshot identities support current-state verification, not historical reconstruction.
 
@@ -302,13 +309,17 @@ Kind `checkoutCompleted` retains original operation, exact Plan version, request
 
 Kind `schedule` retains Schedule, Customer, and Subscription identities, request correlation, phase terms, and terminal dates for the selected schedule events. Schedule observations do not activate targets. [[subscriptions#External schedule closure|Verified closure]] owns target retirement.
 
-Kind `invoicePaid` adds `invoiceId` and item lines with `subscriptionItemId`, `periodStartsAt`, and `periodEndsAt` in Stripe seconds. The current renewal consumer requires one item line. Invoice parent metadata supplies the original operation and exact version. These facts select historical coverage verification; they do not establish settlement. Signed ingress requires a complete line snapshot. Paginated snapshots and other events remain unsupported by ingress.
+Kind `invoicePaid` adds `invoiceId` and item lines with `subscriptionItemId`, `periodStartsAt`, and `periodEndsAt` in Stripe seconds. The current renewal consumer requires one item line. Invoice parent metadata supplies the original operation and exact version. These facts select historical coverage verification; they do not establish settlement. Renewal coverage requires a complete line snapshot; paginated historical coverage remains unsupported.
+
+Kind `invoice` retains the invoice ID and signed destination. InvoicePayment snapshots may omit the Customer; resolve it through a guarded invoice read. Signed draft deletion also retains required invoice summary fields because a later provider read cannot recover them. This envelope supplies observations, not assignment or settlement evidence.
+
+Incomplete upgrade-shaped snapshots retain `possibleUpgrade` correlation. An applicable or uncertain Synza upgrade remains blocked without historical line evidence. Recheck observation-only applicability during acceptance.
 
 An unpaid upgrade can leave its target metadata on later source renewal invoices. For `subscription_cycle` only, resolve the exact retained source owner before verifying source coverage. Use frozen upgrade context when present; preparation-only recovery requires one accepted assignment-creating owner, excluding resume aliases. Preserve observed metadata separately from line attribution. Renewal neither activates nor closes the upgrade.
 
 Lifecycle observations with unpaid-upgrade metadata use the same source-owner binding. Verify current source terms before accepting cancellation or termination. Preserve the upgrade outcome and complete the receipt atomically with the source effects. Scheduled-operation dispatch keeps its existing path.
 
-Kind `upgrade` retains Customer and Subscription identities, the observed invoice, signed request key, selected Synza metadata, and signed item and proration-period facts. It covers pending-update applied/expired events and upgrade-specific invoice created, updated, finalized, paid, payment-failed, voided, and marked-uncollectible events. It is not a general invoice refresh. Receipt facts select the retained original request; provider reads still establish settlement and applied terms.
+Kind `upgrade` retains Customer and Subscription identities, the observed invoice, signed request key, selected Synza metadata, and signed item and proration-period facts. It covers pending-update applied/expired events and upgrade-specific invoice created, updated, finalized, paid, payment-failed, voided, and marked-uncollectible events. Receipt facts select the retained original request; provider reads still establish settlement and applied terms.
 
 A verified original-invoice binding can be accepted with receipt completion while settlement or target application remains pending. Keep the purchase unresolved, preserve access and sender-completion evidence, and emit no lifecycle callback. [[stripeExecution#Processing and recovery decisions|Processing acceptance]] owns the atomic boundary.
 
@@ -318,7 +329,7 @@ Attempt helpers write fixed sanitized diagnostics. Blocked reasons are `evidence
 
 Matching duplicate receipts preserve the record. Reject conflicting content, multiple matching rows, missing input, unknown versions, and extra fields without replacing stored evidence.
 
-Apply input validation to legacy `processed` rows too; rejection does not revoke completion or select an HTTP response. Never rebuild input from diagnostic `payload`. Migrate the column through the owning complete app under [[setup#Integration configuration and lifecycle#Host-managed generation|host generation]].
+Validate input for `processed` rows too; rejection does not revoke completion or select an HTTP response. Never rebuild input from diagnostic `payload`. Schema generation belongs to the [[setup#Integration configuration and lifecycle#Host-managed generation|owning complete app]].
 
 After provider verification, require stored input to remain unchanged before effects or completion replay. Verify current claim ownership before writing effects and completion.
 
@@ -399,6 +410,6 @@ Complete lifecycle consumers of typed verification and line-level correlation. V
 
 Select API-version-specific payment variants and implement lookup and uniqueness constraints.
 
-Implement invoice-owned payment-summary refresh under the selected embedded representation and [[stripeNotifications#Notifications and reconciliation|notification and reconciliation rules]]. Validate supported provider variants.
+[Stripe execution work](../../todo.md/stripeExecution.md) tracks remaining observation implementation and verification.
 
 Use [[setupCustomer|Customer setup]], [[reportUsage|Usage reporting]], and [[selectPlan|Plan selection]] to identify reads and writes. [[storage|Storage]] owns atomic acceptance; [[stripeExecution|Stripe execution]] owns provider coordination and recovery.

@@ -314,7 +314,7 @@ describe("Signed upgrade ingress", () => {
     }),
   );
 
-  it.effect.each(["mode", "quantity", "subscription", "pagination"] as const)(
+  it.effect.each(["mode", "subscription"] as const)(
     "rejects unsupported upgrade %s before receipt",
     (field) =>
       Effect.gen(function* () {
@@ -328,11 +328,9 @@ describe("Signed upgrade ingress", () => {
         });
         const event = upgradeSnapshot();
         if (field === "mode") event.data.object.livemode = true;
-        if (field === "quantity") event.data.object.lines.data[0]!.quantity = 2;
         if (field === "subscription")
           event.data.object.lines.data[0]!.parent.subscription_item_details.subscription =
             "sub_other";
-        if (field === "pagination") event.data.object.lines.has_more = true;
         assert.strictEqual((yield* handler(signedRequest(event))).status, 400);
         assert.isEmpty((yield* billingState(db)).webhookEvents);
       }),
@@ -813,7 +811,7 @@ describe("Signed invoice ingress", () => {
         destination,
       });
       assert.strictEqual(
-        (yield* handler(signedRequest({ ...snapshot(), type: "invoice.created" }))).status,
+        (yield* handler(signedRequest({ ...snapshot(), type: "invoice.upcoming" }))).status,
         422,
       );
       assert.strictEqual((yield* billingState(db)).webhookEvents.length, 0);

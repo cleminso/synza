@@ -44,7 +44,9 @@ export const billingState = Effect.fnUntraced(function* (db: JazzDb) {
     reportReceipts: yield* db.all(app.synza_report_receipts.orderBy("id")),
     stripeCustomers: yield* db.all(app.synza_stripe_customer.orderBy("id")),
     stripeSubscriptions: yield* db.all(app.synza_stripe_subscription.orderBy("id")),
-    stripeInvoices: yield* db.all(app.synza_stripe_invoice.orderBy("id")),
+    stripeInvoices: yield* db.all(
+      app.synza_stripe_invoice.includeDeleted().select("*", "$deletedAt").orderBy("id"),
+    ),
     paymentMethods: yield* db.all(app.synza_stripe_payment_method.orderBy("id")),
     stripeProducts: yield* db.all(app.synza_stripe_product.orderBy("id")),
     webhookEvents: yield* db.all(app.synza_stripe_webhook_event.orderBy("id")),

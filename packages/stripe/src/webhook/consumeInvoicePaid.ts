@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import { billingTransaction, SynzaError } from "synza/effect";
+import { prepareInvoiceObservation, retryInvoiceObservation } from "../invoice/prepareInvoiceObservation.ts";
 import type { CheckoutOptions } from "../subscriptions/checkoutPurchase.storage.ts";
 import type { PaidPurchaseTables } from "../subscriptions/continuePaidPurchase.ts";
 import { prepareSubscriptionReconciliation } from "../subscriptions/reconcileSubscription.ts";
@@ -37,6 +38,7 @@ export const consumeInvoicePaid = Effect.fnUntraced(function* (
   if (initial.status === "processed") return { changed: false };
   const { webhookIdentities } = processingInput;
   const line = processingInput.lines[0]!;
+  let observation: Effect.Success<ReturnType<typeof prepareInvoiceObservation>> | undefined;
   const accept = yield* prepareSubscriptionReconciliation(
     options,
     {
@@ -48,7 +50,14 @@ export const consumeInvoicePaid = Effect.fnUntraced(function* (
       periodEndsAt: line.periodEndsAt,
     },
     webhookIdentities,
+    Effect.gen(function* () {
+      observation = yield* prepareInvoiceObservation(options, processingInput);
+    }),
   );
+  if (!observation) return yield* Effect.fail(new SynzaError({
+    code: "OUTCOME_UNKNOWN", message: "Invoice observation preparation is unavailable.",
+  }));
+  const preparedObservation = observation;
   // @lat: [[stripeExecution#Processing and recovery decisions]]
   // Replacement, not lease expiry, fences ownership. Recheck immutable input
   // before replay or acceptance; all billing writes share completion's transaction.
@@ -63,9 +72,9 @@ export const consumeInvoicePaid = Effect.fnUntraced(function* (
           }),
         );
       if (current.status === "processed") return { changed: false };
-      const result = yield* accept(tx);
+      const result = yield* preparedObservation.accept(tx, accept(tx));
       yield* markWebhookProcessed(tx, options.tables, eventRowId);
       return { changed: result.changed };
     }),
   ).pipe(Effect.mapError(webhookCompletionError));
-});
+}, retryInvoiceObservation);

@@ -88,7 +88,10 @@ function assertAccessUnchanged(
   assert.deepStrictEqual(after.subscriptions, before.subscriptions);
   assert.deepStrictEqual(after.entitlements, before.entitlements);
   assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
-  assert.deepStrictEqual(after.stripeInvoices, before.stripeInvoices);
+  // @lat: [[stripeSchema#Stripe tables#Invoice payment summaries]]
+  // Pending invoices can be observed without granting access. Existing source
+  // evidence and its accepted attribution remain unchanged.
+  for (const invoice of before.stripeInvoices) assert.deepInclude(after.stripeInvoices, invoice);
 }
 
 // @lat: [[stripe#Subscription operations]]
@@ -112,6 +115,10 @@ describe("pending upgrade invoice correlation", () => {
       assert.strictEqual(notifications, 0);
       const pending = yield* billingState(db);
       assertAccessUnchanged(before, pending);
+      const observed = pending.stripeInvoices.find((invoice) => invoice.invoiceId === transport.invoice.id)!;
+      assert.strictEqual(observed.status, "open");
+      assert.isNull(observed.lineEvidence);
+      assert.strictEqual(observed.paymentSummaries![0]!.amountPaid, null);
       const operation = yield* readOperation(db, seed.operationId);
       assert.strictEqual(operation.outcome, "unresolved");
       assert.isNull(operation.resultAssignmentId);

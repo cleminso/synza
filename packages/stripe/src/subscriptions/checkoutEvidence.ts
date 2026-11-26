@@ -3,6 +3,7 @@ import type Stripe from "stripe";
 import { SynzaError } from "synza/effect";
 import type { PriceTerms } from "../catalog/stripePriceTerms.ts";
 import type { AppliedTerms } from "../jazz/stripe.payloads.ts";
+import type { InvoiceRevision } from "../invoice/invoiceProjection.storage.ts";
 import {
   verifySubscriptionEvidence,
   type VerifiedSubscriptionEvidence,
@@ -27,6 +28,9 @@ export const verifyCheckoutActivation = Effect.fnUntraced(function* (options: {
   readonly terms: PriceTerms;
   readonly now: Date;
   readonly authorizedDiscountIds: readonly string[];
+  readonly beforeInvoiceRead?:
+    | ((invoiceId: string) => Effect.Effect<InvoiceRevision, SynzaError>)
+    | undefined;
 }): Effect.fn.Return<VerifiedCheckoutActivation | undefined, SynzaError> {
   const verified = yield* verifySubscriptionEvidence({
     ...options, intent: { kind: "checkout", session: options.session },

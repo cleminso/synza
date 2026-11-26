@@ -78,6 +78,55 @@ const upgradeInput = Schema.Struct({
 
 const stripeSeconds = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
+export const InvoiceEventTypeSchema = Schema.Literals([
+  "invoice.created",
+  "invoice.updated",
+  "invoice.finalized",
+  "invoice.deleted",
+  "invoice.paid",
+  "invoice.payment_failed",
+  "invoice.voided",
+  "invoice.marked_uncollectible",
+  "invoice_payment.paid",
+]);
+const invoiceInput = Schema.Struct({
+  version: Schema.Literal(1),
+  kind: Schema.Literal("invoice"),
+  webhookIdentities: Schema.Struct({
+    eventId: Schema.NonEmptyString,
+    type: InvoiceEventTypeSchema,
+    apiVersion: Schema.Literal(stripeApiVersion),
+    accountId: Schema.NonEmptyString,
+    livemode: Schema.Boolean,
+    stripeCustomerId: Schema.NullOr(Schema.NonEmptyString),
+  }),
+  invoiceId: Schema.NonEmptyString,
+  // Incomplete upgrade-shaped snapshots admit observation work, but cannot
+  // authorize business reconciliation when a retained Synza upgrade applies.
+  possibleUpgrade: Schema.optionalKey(
+    Schema.Struct({
+      subscriptionId: Schema.NonEmptyString,
+      requestKey: Schema.NullOr(Schema.NonEmptyString),
+      metadata: Schema.Record(Schema.String, Schema.String),
+    }),
+  ),
+  // Deleted resources cannot be reconstructed with a later provider read.
+  deletedInvoice: Schema.NullOr(
+    Schema.Struct({
+      number: Schema.NullOr(Schema.String),
+      description: Schema.NullOr(Schema.String),
+      hostedUrl: Schema.NullOr(Schema.String),
+      createdAt: stripeSeconds,
+      periodStartAt: stripeSeconds,
+      periodEndAt: stripeSeconds,
+      currency: Schema.NonEmptyString,
+      total: Schema.Int,
+      amountPaid: Schema.Int,
+      amountRemaining: Schema.Int,
+    }),
+  ),
+});
+
 // @lat: [[stripeNotifications#Notifications and reconciliation]]
 // Preserve original subscription-line periods, not the invoice's aggregation window.
 const invoicePaidInput = Schema.Struct({
@@ -154,6 +203,7 @@ export const WebhookProcessingInputSchema = Schema.Union([
   scheduleInput,
   checkoutCompletedInput,
   upgradeInput,
+  invoiceInput,
 ]);
 export type WebhookProcessingInput = typeof WebhookProcessingInputSchema.Type;
 

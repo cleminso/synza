@@ -2,7 +2,7 @@
   "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "7599fa67dd8d44f2965fd367b09156f8825ee866b2ea32e9e14da0f98ff0509a"
+    "sha256": "57648e016d4949186352bfab4f365a719f1891cca023ae244e06f12f3cdf6363"
   },
   "tables": {
     "synza_customers": {
@@ -471,7 +471,8 @@
         },
         "recordedAt": "timestamp",
         "updatedAt": "timestamp",
-        "syncedAt": "timestamp?"
+        "syncedAt": "timestamp?",
+        "observationRevision": "uuid?"
       },
       "relations": { "customer": { "rel": "synza_customers", "column": "customerId" } },
       "indexes": ["invoiceId", ["customerId", "createdAt"]]
@@ -1180,6 +1181,120 @@
                   "metadata",
                   "lines"
                 ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "deletedInvoice": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": true,
+                        "properties": {
+                          "amountPaid": {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          },
+                          "amountRemaining": {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          },
+                          "createdAt": {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "currency": { "minLength": 1, "type": "string" },
+                          "description": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+                          "hostedUrl": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+                          "number": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+                          "periodEndAt": {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "periodStartAt": {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "total": {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "number",
+                          "description",
+                          "hostedUrl",
+                          "createdAt",
+                          "periodStartAt",
+                          "periodEndAt",
+                          "currency",
+                          "total",
+                          "amountPaid",
+                          "amountRemaining"
+                        ],
+                        "type": "object"
+                      },
+                      { "type": "null" }
+                    ]
+                  },
+                  "invoiceId": { "minLength": 1, "type": "string" },
+                  "kind": { "enum": ["invoice"], "type": "string" },
+                  "possibleUpgrade": {
+                    "additionalProperties": true,
+                    "properties": {
+                      "metadata": { "additionalProperties": { "type": "string" }, "type": "object" },
+                      "requestKey": {
+                        "anyOf": [{ "minLength": 1, "type": "string" }, { "type": "null" }]
+                      },
+                      "subscriptionId": { "minLength": 1, "type": "string" }
+                    },
+                    "required": ["subscriptionId", "requestKey", "metadata"],
+                    "type": "object"
+                  },
+                  "version": { "enum": [1], "type": "number" },
+                  "webhookIdentities": {
+                    "additionalProperties": true,
+                    "properties": {
+                      "accountId": { "minLength": 1, "type": "string" },
+                      "apiVersion": { "enum": ["2026-10-28.endive"], "type": "string" },
+                      "eventId": { "minLength": 1, "type": "string" },
+                      "livemode": { "type": "boolean" },
+                      "stripeCustomerId": {
+                        "anyOf": [{ "minLength": 1, "type": "string" }, { "type": "null" }]
+                      },
+                      "type": {
+                        "enum": [
+                          "invoice.created",
+                          "invoice.updated",
+                          "invoice.finalized",
+                          "invoice.deleted",
+                          "invoice.paid",
+                          "invoice.payment_failed",
+                          "invoice.voided",
+                          "invoice.marked_uncollectible",
+                          "invoice_payment.paid"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "eventId",
+                      "type",
+                      "apiVersion",
+                      "accountId",
+                      "livemode",
+                      "stripeCustomerId"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": ["version", "kind", "webhookIdentities", "invoiceId", "deletedInvoice"],
                 "type": "object"
               }
             ]

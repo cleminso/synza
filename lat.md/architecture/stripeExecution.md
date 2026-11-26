@@ -93,7 +93,7 @@ Customer removal does not delete shared webhook records. Their [[stripeExecution
 
 ## Processing and recovery decisions
 
-Synza owns a Jazz-backed durable webhook queue and its asynchronous processor. [[deployment|Deployment]] owns execution targets and platform activation. Internal scoped processing exists; public initialization remains unfinished.
+Synza owns a Jazz-backed durable webhook queue and its asynchronous processor. [[deployment|Deployment]] owns execution targets and platform activation.
 
 The Stripe integration owns the inbox, scheduling, snapshot codecs, and processor. Synza core receives provider-independent verified evidence; it does not depend on Stripe event types or queue states.
 
@@ -137,9 +137,9 @@ Persistent Jazz storage does not supply execution after an HTTP response. [[verc
 
 Persist an internal, versioned processing envelope derived locally from the verified snapshot before acknowledging receipt. Keep required snapshot facts and correlation identities separate from redacted diagnostics. Do not perform provider reads or mutations merely to prepare ingress. Retain sufficient recovery facts for each [[stripeNotifications#Notifications and reconciliation|selected event]]; current-resource reads cannot reconstruct omitted history. Event-ID retrieval alone is not durable recovery input.
 
-Current signed ingress accepts supported `checkout.session.completed`, `invoice.paid`, Subscription created/updated/deleted, pending-update applied/expired, selected schedule snapshots, and upgrade-specific invoice events. It verifies raw-body signatures, the pinned API version, and the startup destination. Unsupported types return HTTP 422 without receipt; invalid input returns HTTP 400. General invoice refresh and other selected event ingress remain unfinished.
+Signed ingress verifies the pinned API version. Unsupported event types return HTTP 422 without receipt. [[stripeNotifications#Notifications and reconciliation|Notification rules]] define selected events.
 
-[[stripeSchema#Stripe tables#Webhook event|Webhook schema]] defines scheduling and claim fields, not a complete durable inbox. Exact envelope fields, codecs, and compatibility fixtures remain implementation work; demonstrate recovery coverage for every supported event before freezing its encoding. [Stripe webhook guidance](https://docs.stripe.com/webhooks) defines signature verification, duplicate deliveries, and prompt acknowledgment.
+[[stripeSchema#Stripe tables#Webhook event|Webhook schema]] defines recovery envelopes, scheduling, and claims. Demonstrate recovery coverage for each supported event. [Stripe execution work](../../todo.md/stripeExecution.md) tracks incomplete support and verification.
 
 Persist unresolved or blocked work with its operation/event identity, stable reason code, and sanitized diagnostics. Logs supplement that durable record; they are not its replacement. Exclude credentials, raw signed bodies, and unfiltered provider errors. Operator intervention remains available when automatic reconciliation cannot establish an outcome; this requires visibility, not public queue, retry, or recovery controls. Development replay follows [[stripeNotifications#Development delivery retry|the CLI contract]].
 
@@ -155,6 +155,5 @@ Demonstrate the agreed guarantees without treating every representation choice a
 - Preserve partial subscription-cleanup progress and verify prerequisite results before upgrades. Reconcile resume from sufficient returned state without mandatory extra reads.
 - Coordinate disabled-Customer cleanup, late purchase completions, and the verified gate before final local deletion.
 - Select remaining reconciliation bounds and error encodings. Implement the selected [[stripe#Remote execution and local acceptance|SDK retry bound]] and [[stripeSchema#Stripe tables#Retained request context|request encoding]].
-- Implement internal webhook processing, indexed startup/due-work discovery, and shutdown integration. Validate finite processing bounds, versioned input codecs and recovery fixtures, and durable blocked-outcome diagnostics.
 
 Use the [[stripeNotifications#Notifications and reconciliation#Acceptance examples|delivery examples]] and [[stripe#Remote execution and local acceptance#Acceptance examples|remote recovery examples]] to check the chosen mechanisms. Escalate a design choice if it changes the guarantees above.

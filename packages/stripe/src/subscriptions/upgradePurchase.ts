@@ -23,6 +23,7 @@ import {
   type PaidPurchaseTables,
 } from "./continuePaidPurchase.ts";
 import { recordVerifiedInvoice } from "./invoiceEvidence.storage.ts";
+import { readInvoiceRevision } from "../invoice/invoiceProjection.storage.ts";
 import {
   continuePaidTransition,
   paidTransitionMetadata,
@@ -575,9 +576,11 @@ export const prepareUpgradeReconciliation = Effect.fnUntraced(function* (
   options: Options,
   operationId: string,
   observation?: UpgradeObservation,
+  beforeProviderReads?: Effect.Effect<void, SynzaError>,
 ) {
   const state = yield* transaction(options, (tx) => readUpgrade(tx, options, operationId));
   const original = yield* decodeUpgrade(state);
+  if (beforeProviderReads) yield* beforeProviderReads;
   const stripe = yield* customerStripeClient(options.apiKey, options.stripeConfig);
   const destination = yield* stripeDestination(stripe, customerRequestOptions).pipe(
     Effect.mapError(unknown),
@@ -585,6 +588,9 @@ export const prepareUpgradeReconciliation = Effect.fnUntraced(function* (
   if (`${original.request.accountId}:${original.request.livemode}` !== destination.scope)
     return yield* Effect.fail(unknown());
   const invoiceId = yield* findOriginalInvoice(stripe, state, original, observation);
+  const expectedInvoiceRevision = yield* transaction(options, (tx) =>
+    readInvoiceRevision(tx, options.tables, invoiceId),
+  );
   const invoice = yield* Effect.tryPromise({
     try: () =>
       stripe.invoices.retrieve(
@@ -799,6 +805,7 @@ export const prepareUpgradeReconciliation = Effect.fnUntraced(function* (
       assignmentId,
       now: at,
       invoice: verified!,
+      expectedRevision: expectedInvoiceRevision,
     });
     yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
       outcome: "accepted",

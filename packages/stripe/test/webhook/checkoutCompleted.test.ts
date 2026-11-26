@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Stream } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { createJazz, sqlite } from "jazz-tools/backend";
 import { Jazz, JazzError, type JazzDb } from "jazz-tools/effect";
@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { SynzaError } from "synza";
 import { activateFreeAssignment } from "synza/effect";
 import { continueCheckoutPurchase } from "../../src/subscriptions/checkoutPurchase.ts";
+import { verifyCheckoutActivation } from "../../src/subscriptions/checkoutEvidence.ts";
 import { consumeCheckoutCompleted } from "../../src/webhook/consumeCheckoutCompleted.ts";
 import { receiveWebhookEvent } from "../../src/webhook/receiveWebhookEvent.ts";
 import { WebhookAcceptanceUnknown } from "../../src/webhook/webhookAcceptance.ts";
@@ -42,6 +43,63 @@ const admit = Effect.fnUntraced(function* (
   assert.isNotNull(claim);
   return claim!;
 });
+
+// @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
+it.effect("interrupts the invoice revision read with its Checkout verification", () =>
+  Effect.gen(function* () {
+    const db = yield* openWebhookStore();
+    const seed = yield* seedCheckoutCompleted(db);
+    const transport = makeCheckoutCompletedTransport(seed);
+    const stripe = new Stripe("unused-local-key", { httpClient: transport.httpClient });
+    const session = yield* Effect.promise(() =>
+      stripe.checkout.sessions.retrieve(seed.checkoutSessionId),
+    );
+    const entered = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const finished = yield* Deferred.make<boolean>();
+    let continued = false;
+    const before = yield* billingState(db);
+    const verification = yield* verifyCheckoutActivation({
+      stripe,
+      session,
+      operationId: seed.operationId,
+      planVersionId: seed.planVersionId,
+      stripeCustomerId: seed.stripeCustomerId,
+      productId: seed.history.stripeProductId,
+      priceId: seed.history.stripePriceId,
+      terms: {
+        productId: seed.history.stripeProductId,
+        amountMinor: 2000n,
+        currency: "usd",
+        interval: "month",
+        taxTreatment: "exclusive",
+      },
+      now: new Date(boundary),
+      authorizedDiscountIds: [],
+      beforeInvoiceRead: Effect.fnUntraced(
+        function* () {
+          yield* Deferred.succeed(entered, undefined);
+          yield* Deferred.await(release);
+          continued = true;
+          return null;
+        },
+        Effect.onExit((exit) =>
+          Deferred.succeed(finished, Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)),
+        ),
+      ),
+    }).pipe(Effect.forkChild);
+    yield* Effect.gen(function* () {
+      yield* Deferred.await(entered);
+      // Let the nested runtime register cancellation before interrupting it.
+      yield* Effect.yieldNow;
+      yield* Fiber.interrupt(verification);
+    }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+    assert.isTrue(yield* Deferred.await(finished));
+    assert.isFalse(continued);
+    assert.deepStrictEqual(yield* billingState(db), before);
+    assert(transport.requests.every((request) => request.method === "GET"));
+  }),
+);
 
 function assertActivated(
   before: Effect.Success<ReturnType<typeof billingState>>,

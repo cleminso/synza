@@ -2,6 +2,7 @@ import { Deferred, Effect } from "effect";
 import { SynzaError } from "synza/effect";
 import { consumeSubscriptionUpdate } from "../webhook/consumeSubscriptionUpdate.ts";
 import { consumeInvoicePaid } from "../webhook/consumeInvoicePaid.ts";
+import { consumeInvoiceObservation } from "../webhook/consumeInvoiceObservation.ts";
 import { consumeCheckoutCompleted } from "../webhook/consumeCheckoutCompleted.ts";
 import { consumeUpgradeNotification } from "../webhook/consumeUpgradeNotification.ts";
 import { consumeScheduleNotification } from "../webhook/consumeScheduleNotification.ts";
@@ -64,7 +65,9 @@ export const makeStripeProcessor = Effect.fnUntraced(function* (
       );
     const input = yield* decodeWebhookEventInput(row);
     const consume =
-      input.kind === "upgrade"
+      input.kind === "invoice"
+        ? consumeInvoiceObservation(options, claim)
+        : input.kind === "upgrade"
         ? consumeUpgradeNotification(options, claim)
         : input.kind === "checkoutCompleted"
           ? consumeCheckoutCompleted(options, claim)

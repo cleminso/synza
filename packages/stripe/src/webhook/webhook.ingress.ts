@@ -1,5 +1,5 @@
 import type { BillingHttpHandler } from "#synza/http/billing.handler.ts";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, Struct } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 import Stripe from "stripe";
 import { stripeApiVersion } from "../internal/stripeRequest.ts";
@@ -12,6 +12,7 @@ import {
 import { receiveWebhookEvent } from "./receiveWebhookEvent.ts";
 import {
   ScheduleEventTypeSchema,
+  InvoiceEventTypeSchema,
   UpgradeEventTypeSchema,
   WebhookProcessingInputSchema,
 } from "./webhook.ts";
@@ -130,6 +131,39 @@ const invoiceSnapshot = Schema.Struct({
     ),
   }),
 });
+const observedInvoiceSnapshot = Schema.Struct({
+  id: Schema.NonEmptyString,
+  object: Schema.Literal("invoice"),
+  customer: resourceIdentity,
+  livemode: Schema.Boolean,
+});
+const deletedInvoiceSnapshot = Schema.Struct({
+  ...observedInvoiceSnapshot.fields,
+  status: Schema.Literal("draft"),
+  number: Schema.NullOr(Schema.String),
+  description: Schema.NullOr(Schema.String),
+  hosted_invoice_url: Schema.NullOr(Schema.String),
+  created: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  period_start: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  period_end: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  currency: Schema.NonEmptyString,
+  total: Schema.Int,
+  amount_paid: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  amount_remaining: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+const invoicePaymentSnapshot = Schema.Struct({
+  id: Schema.NonEmptyString,
+  object: Schema.Literal("invoice_payment"),
+  invoice: resourceIdentity,
+  livemode: Schema.Boolean,
+  status: Schema.Literal("paid"),
+});
+const renewalInvoiceKind = Schema.Struct({
+  parent: Schema.Struct({
+    type: Schema.Literal("subscription_details"),
+    subscription_details: Schema.Struct({ metadata: Schema.Record(Schema.String, Schema.Unknown) }),
+  }),
+});
 const upgradeInvoiceSnapshot = Schema.Struct({
   id: Schema.NonEmptyString,
   object: Schema.Literal("invoice"),
@@ -166,6 +200,7 @@ const upgradeInvoiceKind = Schema.Struct({
   object: Schema.Literal("invoice"),
   billing_reason: Schema.Literal("subscription_update"),
 });
+const upgradeInvoiceIdentity = upgradeInvoiceSnapshot.mapFields(Struct.omit(["lines"]));
 const pendingUpdateSnapshot = Schema.Struct({
   ...subscriptionSnapshot.fields,
   metadata: Schema.Record(Schema.String, Schema.String),
@@ -228,6 +263,13 @@ export function makeStripeWebhookIngress(options: {
     const scheduleEvent = Schema.is(ScheduleEventTypeSchema)(event.type);
     const checkoutEvent = event.type === "checkout.session.completed";
     const upgradeEvent = Schema.is(UpgradeEventTypeSchema)(event.type);
+    const invoiceEvent = Schema.is(InvoiceEventTypeSchema)(event.type);
+    const renewalInvoice =
+      event.type === "invoice.paid" &&
+      !Schema.is(upgradeInvoiceKind)(event.data.object) &&
+      Schema.is(renewalInvoiceKind)(event.data.object) &&
+      (operationMetadataKey in event.data.object.parent.subscription_details.metadata ||
+        versionMetadataKey in event.data.object.parent.subscription_details.metadata);
     const upgradeInvoice = upgradeEvent && Schema.is(upgradeInvoiceKind)(event.data.object);
     const pendingEvent =
       event.type === "customer.subscription.pending_update_applied" ||
@@ -238,14 +280,13 @@ export function makeStripeWebhookIngress(options: {
       !scheduleEvent &&
       !checkoutEvent &&
       !upgradeInvoice &&
-      !pendingEvent
+      !pendingEvent &&
+      !invoiceEvent
     )
       return new Response(null, { status: 422 });
     const decoded = yield* Effect.gen(function* () {
-      if (upgradeInvoice) {
-        const invoice = yield* Schema.decodeUnknownEffect(upgradeInvoiceSnapshot)(
-          event.data.object,
-        );
+      if (upgradeInvoice && Schema.is(upgradeInvoiceSnapshot)(event.data.object)) {
+        const invoice = yield* Schema.decodeEffect(upgradeInvoiceSnapshot)(event.data.object);
         if (invoice.livemode !== destination.livemode) return yield* Effect.fail("invalid");
         const parent = invoice.parent.subscription_details;
         if (
@@ -381,6 +422,79 @@ export function makeStripeWebhookIngress(options: {
             operationId: subscription.metadata[operationMetadataKey],
             planVersionId: subscription.metadata[versionMetadataKey],
           },
+        });
+      }
+      if (invoiceEvent && !renewalInvoice) {
+        if (event.type === "invoice_payment.paid") {
+          const payment = yield* Schema.decodeUnknownEffect(invoicePaymentSnapshot)(
+            event.data.object,
+          );
+          if (payment.livemode !== destination.livemode) return yield* Effect.fail("invalid");
+          return yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema)({
+            version: 1,
+            kind: "invoice",
+            webhookIdentities: {
+              eventId: event.id,
+              type: event.type,
+              apiVersion: event.api_version,
+              ...destination,
+              stripeCustomerId: null,
+            },
+            invoiceId: resourceId(payment.invoice),
+            deletedInvoice: null,
+          });
+        }
+        const invoice = yield* Schema.decodeUnknownEffect(observedInvoiceSnapshot)(
+          event.data.object,
+        );
+        if (invoice.livemode !== destination.livemode) return yield* Effect.fail("invalid");
+        // An upgrade-shaped fallback must retain its correlation. Malformed
+        // parent identity is not permission to discard possible business work.
+        const partialUpgrade = upgradeInvoice
+          ? yield* Schema.decodeUnknownEffect(upgradeInvoiceIdentity)(event.data.object)
+          : undefined;
+        const deleted =
+          event.type === "invoice.deleted"
+            ? yield* Schema.decodeUnknownEffect(deletedInvoiceSnapshot)(event.data.object)
+            : undefined;
+        return yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema)({
+          version: 1,
+          kind: "invoice",
+          webhookIdentities: {
+            eventId: event.id,
+            type: event.type,
+            apiVersion: event.api_version,
+            ...destination,
+            stripeCustomerId: resourceId(invoice.customer),
+          },
+          invoiceId: invoice.id,
+          ...(partialUpgrade
+            ? {
+                possibleUpgrade: {
+                  subscriptionId: resourceId(
+                    partialUpgrade.parent.subscription_details.subscription,
+                  ),
+                  requestKey: event.request?.idempotency_key ?? null,
+                  metadata: upgradeMetadata(
+                    partialUpgrade.parent.subscription_details.metadata ?? {},
+                  ),
+                },
+              }
+            : {}),
+          deletedInvoice: deleted
+            ? {
+                number: deleted.number,
+                description: deleted.description,
+                hostedUrl: deleted.hosted_invoice_url,
+                createdAt: deleted.created,
+                periodStartAt: deleted.period_start,
+                periodEndAt: deleted.period_end,
+                currency: deleted.currency,
+                total: deleted.total,
+                amountPaid: deleted.amount_paid,
+                amountRemaining: deleted.amount_remaining,
+              }
+            : null,
         });
       }
       const invoice = yield* Schema.decodeUnknownEffect(invoiceSnapshot)(event.data.object);

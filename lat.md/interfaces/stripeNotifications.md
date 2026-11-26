@@ -40,6 +40,12 @@ The snapshot registration subscribes to exactly these events for the selected op
 
 Invoice events and `invoice_payment.paid` use the same invoice refresh workflow. Fetch every allocation page when refreshing an existing invoice, and accept the invoice and its payment summaries together. The [InvoicePayment reference](https://docs.stripe.com/api/invoice-payment/object) defines allocation status and invoice-specific paid amounts.
 
+Observation does not require qualifying settlement or assignment attribution. Preserve accepted line attribution. When an event also requires renewal or upgrade reconciliation, accept its observation, applicable business effects, and completion together. Blocked reconciliation can delay the observation.
+
+A `subscription_update` invoice without an applicable retained Synza upgrade has observation work only. Copied metadata cannot replace an upgrade's bound invoice. If an unresolved upgrade still lacks its original invoice and correlation is insufficient, retain the unknown outcome.
+
+An invoice notification without a known local Customer association remains blocked. Do not create a Customer from the notification.
+
 During Customer removal, correlate late completions with retained cleanup work rather than activating purchases. [[stripe#Customer lifecycle#Customer removal|Removal cleanup]] owns the required Stripe actions; notification receipt alone does not complete them.
 
 External allocation creation or cancellation alone has no guaranteed event-driven refresh. Do not assume `invoice.updated` covers every allocation change. Later selected notifications or reconciliation can refresh those facts. Local summaries remain the last accepted observation, not guaranteed-current Stripe state or an allocation-transition history.
@@ -52,7 +58,9 @@ Retrieve related resources for current-state verification, not as substitutes fo
 
 Resolve a detached PaymentMethod's existing local associations by scoped PaymentMethod ID; do not require the former Customer in that snapshot. Retain verified detachment even if attachment has not been processed. Delayed attachment or update deliveries must not restore the association. [[stripeSchema#Stripe tables#Saved payment method|Saved-method representation]] owns the terminal detachment field.
 
-Pagination, deletion representation, and stale-refresh protection remain implementation work. Checkout expiration, abandonment, and timeouts do not prove terminal unpaid closure under [[provider#Verification and uncertain outcomes|verification rules]].
+Retain a terminal marker for a signed deleted draft. Preserve its required summary facts before acknowledgment; stale deliveries must not restore it. Capture an invoice-local revision before provider financial reads. All projection writers must check and advance it. A stale preparation requires fresh provider reads outside database-only retries.
+
+Checkout expiration, abandonment, and timeouts do not prove terminal unpaid closure under [[provider#Verification and uncertain outcomes|verification rules]].
 
 ### Stripe behavior
 

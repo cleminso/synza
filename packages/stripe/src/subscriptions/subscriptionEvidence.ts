@@ -10,6 +10,7 @@ import {
 } from "./checkoutPurchase.storage.ts";
 import type { AppliedTerms, PaymentSummary } from "../jazz/stripe.payloads.ts";
 import type { VerifiedInvoice } from "./invoiceEvidence.storage.ts";
+import type { InvoiceRevision } from "../invoice/invoiceProjection.storage.ts";
 
 export type VerifiedSubscriptionEvidence = {
   readonly subscriptionItemId: string;
@@ -21,6 +22,7 @@ export type VerifiedSubscriptionEvidence = {
   readonly subscriptionScheduleId: string | null;
   readonly status: Stripe.Subscription.Status;
   readonly invoice: VerifiedInvoice;
+  readonly invoiceRevision: InvoiceRevision;
 };
 
 const unknownOutcome = () =>
@@ -423,9 +425,13 @@ export const verifySubscriptionEvidence = Effect.fnUntraced(function* (options: 
   readonly terms: PriceTerms;
   readonly now: Date;
   readonly authorizedDiscountIds: readonly string[];
+  readonly beforeInvoiceRead?:
+    | ((invoiceId: string) => Effect.Effect<InvoiceRevision, SynzaError>)
+    | undefined;
 }): Effect.fn.Return<VerifiedSubscriptionEvidence | undefined, SynzaError> {
+  const runPromise = Effect.runPromiseWith(yield* Effect.context());
   return yield* Effect.tryPromise({
-    try: async (): Promise<VerifiedSubscriptionEvidence | undefined> => {
+    try: async (signal): Promise<VerifiedSubscriptionEvidence | undefined> => {
       const { stripe, terms, operationId, planVersionId, stripeCustomerId } = options;
       const { intent } = options;
       const requestOptions = catalogRequestOptions;
@@ -535,6 +541,10 @@ export const verifySubscriptionEvidence = Effect.fnUntraced(function* (options: 
       const invoiceId =
         intent.kind !== "checkout" ? intent.invoiceId : resourceId(subscription.latest_invoice);
       if (!invoiceId) return undefined;
+      // Keep the nested revision read within verification's interruption boundary.
+      const invoiceRevision = options.beforeInvoiceRead
+        ? await runPromise(options.beforeInvoiceRead(invoiceId), { signal })
+        : null;
       const invoice = await stripe.invoices.retrieve(
         invoiceId,
         { expand: ["amount_paid_off_stripe", "discounts"] },
@@ -692,6 +702,7 @@ export const verifySubscriptionEvidence = Effect.fnUntraced(function* (options: 
       const verifiedAt = options.now.toISOString();
       return {
         verifiedAt,
+        invoiceRevision,
         subscriptionItemId: item.id,
         periodStartsAt,
         periodEndsAt,

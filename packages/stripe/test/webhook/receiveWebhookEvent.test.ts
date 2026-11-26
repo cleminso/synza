@@ -3,7 +3,10 @@ import { Effect, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { SynzaError } from "synza";
 import { receiveWebhookEvent } from "../../src/webhook/receiveWebhookEvent.ts";
-import { WebhookProcessingInputSchema } from "../../src/webhook/webhook.ts";
+import {
+  WebhookProcessingInputSchema,
+  type WebhookProcessingInput,
+} from "../../src/webhook/webhook.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { billingState, openWebhookStore, processingInput } from "../fixtures/webhook.fixture.ts";
 
@@ -88,6 +91,73 @@ describe("Durable webhook receipt", () => {
       assert.deepStrictEqual(row.receivedAt, new Date(1_000));
       assert.deepStrictEqual(row.nextAttemptAt, new Date(1_000));
       assert.deepStrictEqual(stored, { ...empty, webhookEvents: [row] });
+    }),
+  );
+
+  it.effect("stores the whole invoice input and preserves claimed work on duplicate or conflict", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(1_000);
+      const db = yield* openWebhookStore();
+      const empty = yield* billingState(db);
+      const input = {
+        version: 1,
+        kind: "invoice",
+        webhookIdentities: {
+          eventId: "evt_invoice_deleted",
+          type: "invoice.deleted",
+          apiVersion: processingInput.webhookIdentities.apiVersion,
+          accountId: processingInput.webhookIdentities.accountId,
+          livemode: false,
+          stripeCustomerId: processingInput.webhookIdentities.stripeCustomerId,
+        },
+        invoiceId: "in_deleted",
+        deletedInvoice: {
+          number: "DRAFT-RETAINED",
+          description: "Deleted draft summary",
+          hostedUrl: "https://invoice.example.test/draft",
+          createdAt: 100,
+          periodStartAt: 100,
+          periodEndAt: 200,
+          currency: "usd",
+          total: 2000,
+          amountPaid: 0,
+          amountRemaining: 2000,
+        },
+      } as const satisfies WebhookProcessingInput;
+      const receipt = yield* receiveWebhookEvent({ db, tables: app }, input);
+      const stored = yield* billingState(db);
+      assert.lengthOf(stored.webhookEvents, 1);
+      const row = stored.webhookEvents[0]!;
+      assert.deepStrictEqual(receipt, { eventRowId: row.id, duplicate: false });
+      assert.deepStrictEqual(row.processingInput, input);
+      assert.strictEqual(row.status, "pending");
+      assert.strictEqual(row.attemptCount, 0);
+      assert.deepStrictEqual(stored, { ...empty, webhookEvents: [row] });
+
+      yield* db.serializableTransaction((tx) =>
+        tx.update(app.synza_stripe_webhook_event, receipt.eventRowId, {
+          ...states[1],
+          updatedAt: new Date(2_000),
+        }),
+      );
+      const before = yield* billingState(db);
+      yield* TestClock.setTime(3_000);
+      const duplicate = yield* receiveWebhookEvent({ db, tables: app }, input);
+      assert.deepStrictEqual(duplicate, { eventRowId: receipt.eventRowId, duplicate: true });
+      assert.deepStrictEqual(yield* billingState(db), before);
+
+      const error = yield* Effect.flip(
+        receiveWebhookEvent(
+          { db, tables: app },
+          {
+            ...input,
+            deletedInvoice: { ...input.deletedInvoice, description: "Conflicting draft summary" },
+          },
+        ),
+      );
+      assert(error instanceof SynzaError);
+      assert.strictEqual(error.code, "CONFLICT");
+      assert.deepStrictEqual(yield* billingState(db), before);
     }),
   );
 
