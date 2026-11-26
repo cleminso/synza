@@ -1,0 +1,129 @@
+# Architecture refactor
+
+Track the structural refactor across existing responsibilities. Lat owns contracts; the linked ledgers own feature work.
+
+## Contents
+
+- [Scope](#scope)
+- [Agreed direction](#agreed-direction)
+- [Module and file guidance](#module-and-file-guidance)
+- [Audit findings](#audit-findings)
+- [Execution and acceptance](#execution-and-acceptance)
+- [Existing work owners](#existing-work-owners)
+
+## Scope
+
+Rework implemented execution paths, not only folder names. Keep the existing storage model, agreed public API, and business guarantees.
+
+- [x] [done] Rework implemented execution paths under the agreed architecture.
+  - Outcome: core owns purchase admission, replay, transition policy, and local acceptance. Stripe supplies transaction-local facts and provider continuation.
+  - Evidence: [core selection](../packages/synza/src/subscription/subscribe.service.ts), [Free purchase acceptance](../packages/stripe/test/subscription/freePurchase.test.ts), [Customer setup](../packages/synza/test/customer/upsertCustomer.test.ts), [Catalog versions](../packages/synza/test/catalog/versions.test.ts), and [callback identity](../packages/stripe/test/subscription/callbacks.test.ts).
+  - Limits: local Jazz and Stripe transport doubles establish only the exercised guarantees. Live-provider compatibility and the excluded features remain with their existing owners.
+
+- [x] [done] Place Stripe notification consumers with their operation owners.
+  - Scope: group Checkout execution and its consumer under `checkout/`; place subscription, invoice, and saved-method consumers with their owners. Keep cross-domain paid-invoice coordination and delivery machinery under `webhook/`.
+  - Outcome: [schedule reconciliation](../packages/stripe/src/subscription/scheduleReconciliation.service.ts) prepares domain acceptance; its [consumer](../packages/stripe/src/subscription/consumeScheduleNotification.ts) owns claims and atomic receipt completion. Checkout, invoice, and saved-method consumers are beside their operation owners.
+  - Evidence: [schedule checks](../packages/stripe/test/subscription/scheduleNotification.test.ts) cover changed successor evidence, confirmed conflict retries without provider rereads, preserved state, and callback suppression.
+  - Limits: native Jazz checks use Stripe transport doubles. Live-provider behavior remains unverified.
+  - Exclusions: no Payment domain, storage changes, public exports, or new billing behavior.
+
+- [x] [done] Align internal names with their actual responsibilities.
+  - Scope: shared Stripe client and request options, purchase binding, webhook processing schemas, and billing storage errors.
+  - Outcome: callers use the shared [Stripe client](../packages/stripe/src/internal/stripeClient.ts), [request options](../packages/stripe/src/internal/stripeRequest.ts), [purchase binding](../packages/stripe/src/subscription/purchase.binding.ts), [processing schemas](../packages/stripe/src/webhook/processing.schema.ts), and [storage error classifier](../packages/synza/src/error/billingStorageError.ts). Public symbols and runtime behavior are unchanged.
+  - Limits: naming changes do not remove dependency cycles or establish live-provider compatibility.
+  - Exclusions: optional filename normalization, public symbol changes, and dependency-cycle changes.
+
+- [x] [done] Align test placement with the responsibility under test.
+  - Scope: use production responsibility names for test folders; keep domain scenarios intact. Shared delivery checks stay under `webhook/`; runtime admission and processing checks belong under `setup/`.
+  - Outcome: domain suites follow their operation owners. [Delivery checks](../packages/stripe/test/webhook/ingress.test.ts), [runtime admission](../packages/stripe/test/setup/admission.test.ts), and [assembled lifecycle checks](../packages/stripe/test/setup/billingLifecycle.test.ts) have distinct locations. Imports and evidence links use the replacement paths.
+  - Evidence: existing assertions, scenarios, fixture exports, and generated files are preserved. The shared [billing fixture](../packages/stripe/test/fixtures/billing.fixture.ts) supports cross-domain scenarios without importing test modules.
+  - Limits: organization changes add no billing behavior or live-provider verification.
+  - Exclusions: no new test harness, suite splits, source behavior changes, or public symbol changes.
+
+Missing features remain with their existing owners. Public initialization, generation tooling, HTTP/browser commands, public reads, portal execution, cross-currency completion, and Polar implementation are not additions to this structural scope.
+
+Existing internal operation binding is sufficient for the refactor. Public initialization is not a prerequisite.
+
+Synza is not live and has no production data to preserve. Do not add compatibility layers solely to retain obsolete implementation. Ask before destructive local-data operations; no storage redesign or data reset is part of this work.
+
+## Agreed direction
+
+Use the existing [execution boundaries](../lat.md/architecture/boundaries.md) and [provider contract](../lat.md/interfaces/provider.md).
+
+| Agreement                                                                                                                                   | Refactor consequence                                                                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Core defines what must be true. The integration establishes provider-specific evidence. Jazz atomically accepts the permitted local change. | Move misplaced business decisions without moving provider protocol into core.                                                           |
+| Synza is provider agnostic. Stripe is first; Polar is planned.                                                                              | Do not rename Stripe operations into a generic provider API. Derive internal interfaces from business requirements and actual callers.  |
+| One provider is bound per billing instance.                                                                                                 | Mixed-provider billing and migration between providers are separate work.                                                               |
+| Operations expose business decisions.                                                                                                       | Keep business branches explicit and verification and recovery details near their callers.                                               |
+| Strong guarantees do not justify every existing mechanism.                                                                                  | Examine handwritten types, wrappers, repeated rules, and fragmented helpers. Keep only abstractions that enforce a real responsibility. |
+| Purchase reentry and provider-request retry are different.                                                                                  | Core owns captured intent and business replay. The integration preserves original remote request identity and retry constraints.        |
+| Purchase is not another top-level billing entity or architectural layer.                                                                    | Keep purchase work within Subscriptions. Add no workflow engine, command bus, or generic recovery framework.                            |
+| Existing records already separate core assignments from provider work.                                                                      | Correct code ownership without splitting tables or redesigning storage.                                                                 |
+
+The operation sequence is a reading model, not a universal workflow. Provider work can require several steps. Revalidate relevant local facts after provider I/O; sharing a rule does not permit reusing stale authorization.
+
+## Module and file guidance
+
+Choose file boundaries from Synza responsibilities and invariants.
+
+- Existing Entitlement accounting now lives under `packages/synza/src/entitlement/`. This is not a new domain; the [Allowances ledger](allowances.md) retains its work.
+- Payment summaries belong to invoices. Add no standalone Payment domain for this refactor.
+- Use descriptive `.<kind>` filenames. Useful roles include `.model.ts`, `.service.ts`, `.storage.ts`, `.schema.ts`, and `.api.ts`; existing kinds can remain where they explain the code.
+- Do not require the same file set in every folder. A service file groups operations; it does not require an Effect service.
+- Keep small private rules and helpers near their callers. Extract repeated behavior only when it has the same meaning.
+- Keep pure decisions separate from I/O. Use Effect for orchestration, dependencies, failures, and resource lifetime.
+- Use services, Layers, and scopes only where actual dependency composition or ownership needs them. Inspect installed Effect/Jazz APIs before retaining custom machinery.
+- Follow the optional [operation reading order](../lat.md/architecture/boundaries.md#operation-structure): essential input/results, owned failures, exported operation, then relevant decisions and helpers.
+- Make business branches and verification stages explicit. Avoid large predicates, mutable cross-branch state, and repeated option plumbing where a clearer local structure suffices.
+- Refactor ownership, function bodies, and file boundaries together through complete paths. Do not finish a folder reshuffle before addressing contents.
+- Preserve user-owned staged entries and unrelated edits. Change the Git index only when the user explicitly requests that operation.
+
+The [terminology matrix](../lat.md/architecture/boundaries.md#domain-building-blocks) distinguishes responsibility, code role, operation type, and technical primitive. Observation is an operation, not a mandatory layer in every module.
+
+## Audit findings
+
+These findings describe the prior audit, not current defects. Links point to current owners and the structural treatment. Verification remains limited to the evidence above.
+
+| Finding                                                                                                            | Evidence                                                                                                                                                                                                                                                                                                                      | Refactor guidance                                                                                                                                               |
+| ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Provider-neutral transition and admission rules lived in Stripe. Core acceptance repeated some predicates.         | [Core purchase policy](../packages/synza/src/subscription/purchase.policy.ts), [core admission](../packages/synza/src/subscription/purchaseAdmission.service.ts), [assignment lifecycle](../packages/synza/src/subscription/assignment.storage.ts), [Stripe adapter](../packages/stripe/src/subscription/purchase.binding.ts) | Core now owns supplied-fact transition policy and admission. Retain transaction-time checks; admission, acceptance, and defaults are not equivalent validators. |
+| Subscription routing mixed replay, admission, local activation, and dispatch details.                              | [Core selection](../packages/synza/src/subscription/subscribe.service.ts), [Stripe entry point](../packages/stripe/src/subscription/subscribe.command.ts)                                                                                                                                                                     | Core coordinates selection and local acceptance. Stripe binds continuation and callbacks. Verify preserved transaction boundaries.                              |
+| Paid fact loading interleaved storage reads, decoding, and evidence selection.                                     | [`readPaidPurchase`](../packages/stripe/src/subscription/paidPurchase.service.ts), [core policy](../packages/synza/src/subscription/purchase.policy.ts)                                                                                                                                                                       | Separate supplied-fact decisions from I/O where this improves reading.                                                                                          |
+| Subscription verification combined distinct stages in one body.                                                    | [`verifySubscriptionEvidence`](../packages/stripe/src/subscription/evidence.provider.ts)                                                                                                                                                                                                                                      | Name verification stages; do not create one file per stage or collapse distinct evidence requirements.                                                          |
+| Observation preparation and acceptance shared mutable intermediate values.                                         | [`preparePaymentMethodObservation`](../packages/stripe/src/payment-method/defaultObservation.service.ts)                                                                                                                                                                                                                      | Make prepared facts and acceptance conditions clear. Preserve the transaction-local acceptance function.                                                        |
+| Customer defaults constructed assignments and Entitlements separately from ordinary activation.                    | [Customer upsert](../packages/synza/src/customer/upsertCustomer.command.ts), [assignment accounting](../packages/synza/src/entitlement/entitlement.storage.ts)                                                                                                                                                                | Compare semantics before sharing construction. Preserve default selection and occupancy rules.                                                                  |
+| A Free-only filename contained the full assignment lifecycle.                                                      | [Assignment storage](../packages/synza/src/subscription/assignment.storage.ts)                                                                                                                                                                                                                                                | The filename now reflects lifecycle ownership.                                                                                                                  |
+| Financial observations depended on helpers under purchase-specific modules.                                        | [Invoice observation](../packages/stripe/src/invoice/observation.provider.ts), [payment-method observation](../packages/stripe/src/payment-method/defaultObservation.service.ts), [resource helpers](../packages/stripe/src/internal/stripeResource.ts), [error mapping](../packages/stripe/src/internal/stripeError.ts)      | Shared provider helpers now have integration ownership. Verify callers; avoid a generic utility collection.                                                     |
+| Retained-request decoding, request-list updates, identity checks, storage shapes, and Promise conversion repeated. | [Checkout storage](../packages/stripe/src/checkout/purchase.storage.ts), [paid-transition storage](../packages/stripe/src/subscription/paidTransition.storage.ts), [Promise exports](../packages/stripe/src/index.ts)                                                                                                         | Consolidate equivalent mechanics only. Generated Jazz types need compiler evidence before replacing handwritten contracts.                                      |
+
+Existing useful patterns include pure transition decisions, shared allowance accounting, database-only conflict retries, prepared acceptance functions, and callbacks after acceptance. Preserve these capabilities rather than replacing them for naming consistency.
+
+## Execution and acceptance
+
+Use one complete execution path as the unit of work. Preserve the guarantees in [Storage](../lat.md/architecture/storage.md), [Stripe execution](../lat.md/architecture/stripeExecution.md), and [App events](../lat.md/interfaces/appEvents.md).
+
+1. Trace callers and read the owning contracts.
+2. Establish missing contract tests before moving unprotected logic.
+3. Rework decisions, orchestration, internal dependencies, and file placement together.
+4. Switch all affected callers and delete replaced implementations. Leave no permanent parallel paths.
+5. Check preserved state, original operation identity, forbidden effects, interruption, and uncertain acceptance at changed boundaries.
+6. Run required compiler, local, and documentation checks. Review implementation and test assertions separately; resolve confirmed findings and rerun affected checks.
+
+Complete when: implemented paths use the agreed structure, repeated rules have clear owners, obsolete wrappers and paths are removed, and affected guarantees remain protected by passing checks and required review.
+
+Validation limits: the audit establishes source structure, not live-provider compatibility. Existing checks include native Jazz memory/SQLite and Stripe transport doubles. Keep compiler, local execution, browser, and live-provider evidence separate. External integrations require approval.
+
+## Existing work owners
+
+This record owns refactor coordination, not another copy of feature tasks.
+
+- [Catalog](catalog.md)
+- [Customers](customers.md)
+- [Allowances](allowances.md)
+- [Subscriptions](subscriptions.md), including purchase work
+- [Stripe execution](stripeExecution.md)
+- [Setup](setup.md)
+- [Billing API](billingApi.md)
+
+Use the [domain map](../lat.md/domain/domain.md#responsibility-map) and [financial map](../lat.md/interfaces/billingReads.md#financial-responsibilities) for agreed actions, including unimplemented targets. Their linked ledgers own implementation status.

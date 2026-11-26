@@ -2,7 +2,7 @@ import { DateTime, Effect, Predicate, Schema } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
 import { billingStorageErrorCode, SynzaError } from "synza/effect";
-import { WebhookProcessingInputSchema } from "./webhook.ts";
+import { WebhookProcessingInputSchema } from "./processing.schema.ts";
 
 export type WebhookEvent = {
   readonly id: string;

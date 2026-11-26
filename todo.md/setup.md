@@ -23,10 +23,10 @@ Evidence: [billing permission definitions](../packages/synza/src/jazz/billing.pe
 
 - [x] [done] Keep operation binding and processor assembly internal.
   - Evidence: [binding](../packages/synza/src/setup/createSynza.ts), [runtime](../packages/synza/src/setup/synza.runtime.ts), [Stripe assembly](../packages/stripe/src/setup/stripe.runtime.ts), and [public export checks](../packages/synza/test/setup/publicExports.test.ts). Runtime owns processing, admission, and bounded shutdown; supplied Jazz remains host-owned.
-  - Verification: [startup checks](../packages/synza/test/setup/synzaRuntime.test.ts) and [binding checks](../packages/stripe/test/webhook/billingLifecycle.test.ts) cover startup races, cleanup, Effect/Promise parity, denied operations, and admitted-call continuation. Native Jazz/SQLite checks cover borrowed storage; Stripe HTTP uses doubles.
+  - Verification: [startup checks](../packages/synza/test/setup/runtime.test.ts) and [binding checks](../packages/stripe/test/setup/admission.test.ts) cover startup races, cleanup, Effect/Promise parity, denied operations, and admitted-call continuation. Native Jazz/SQLite checks cover borrowed storage; Stripe HTTP uses doubles.
   - Validation: `pnpm check` and all 134 focused webhook and setup tests pass.
   - Limits: public creation, storage initialization, compatibility checks, and host shutdown wiring remain unfinished.
 
 - [x] [done] Sanitize private worker termination diagnostics.
-  - Evidence: [runtime checks](../packages/synza/test/setup/synzaRuntime.test.ts) verify post-readiness admission closure, typed failure and defect classification, unknown-code redaction, shutdown defects, and silent clean interruption.
+  - Evidence: [runtime checks](../packages/synza/test/setup/runtime.test.ts) verify post-readiness admission closure, typed failure and defect classification, unknown-code redaction, shutdown defects, and silent clean interruption.
   - Scope: diagnostics contain only reason kinds and allowlisted error codes. No raw errors, messages, stacks, new public configuration, or changed cleanup outcomes.

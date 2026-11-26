@@ -1,0 +1,54 @@
+import { Effect } from "effect";
+import { createJazz, memory } from "jazz-tools/backend";
+import { Jazz, type JazzDb } from "jazz-tools/effect";
+import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
+import type { WebhookProcessingInput } from "../../src/webhook/processing.schema.ts";
+import { app } from "./generatedHost/jazz.generated.ts";
+import permissions from "./generatedHost/jazz.permissions.json" with { type: "json" };
+
+// Trusted recovery input only; these tests do not verify HTTP signatures.
+export const processingInput = {
+  version: 1,
+  kind: "lifecycle",
+  webhookIdentities: {
+    eventId: "evt_subscription_updated",
+    type: "customer.subscription.updated",
+    apiVersion: stripeApiVersion,
+    accountId: "acct_local",
+    livemode: false,
+    subscriptionId: "sub_local",
+    stripeCustomerId: "cus_local",
+    operationId: "00000000-0000-4000-8000-000000000001",
+    planVersionId: "00000000-0000-4000-8000-000000000002",
+  },
+} as const satisfies WebhookProcessingInput;
+
+export const openWebhookStore = Effect.fnUntraced(function* () {
+  // Register close before readiness. Owning Jazz layers suppress close failures.
+  const backend = yield* Effect.acquireRelease(
+    Effect.sync(() => createJazz({ app, permissions, store: memory() })),
+    (value) => Effect.promise(() => value.close()),
+  );
+  yield* Effect.promise(() => backend.ready());
+  return Jazz.fromDb(backend.db);
+});
+
+export const billingState = Effect.fnUntraced(function* (db: JazzDb) {
+  return {
+    customers: yield* db.all(app.synza_customers.orderBy("id")),
+    features: yield* db.all(app.synza_features.orderBy("id")),
+    products: yield* db.all(app.synza_products.orderBy("id")),
+    productFeatures: yield* db.all(app.synza_product_features.orderBy("id")),
+    subscriptions: yield* db.all(app.synza_subscriptions.orderBy("id")),
+    entitlements: yield* db.all(app.synza_entitlements.orderBy("id")),
+    reportReceipts: yield* db.all(app.synza_report_receipts.orderBy("id")),
+    stripeCustomers: yield* db.all(app.synza_stripe_customer.orderBy("id")),
+    stripeSubscriptions: yield* db.all(app.synza_stripe_subscription.orderBy("id")),
+    stripeInvoices: yield* db.all(
+      app.synza_stripe_invoice.includeDeleted().select("*", "$deletedAt").orderBy("id"),
+    ),
+    paymentMethods: yield* db.all(app.synza_stripe_payment_method.orderBy("id")),
+    stripeProducts: yield* db.all(app.synza_stripe_product.orderBy("id")),
+    webhookEvents: yield* db.all(app.synza_stripe_webhook_event.orderBy("id")),
+  };
+});

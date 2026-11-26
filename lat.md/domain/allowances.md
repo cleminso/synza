@@ -6,6 +6,7 @@ Entitlements are customer feature allocations. Effective access and available al
 
 Consumption, replay, renewal, and replacement outcomes are agreed. Deferred analytics and implementation work are listed below.
 
+- [Actions](#actions)
 - [Allocations and access](#allocations-and-access)
 - [Quantity accounting](#quantity-accounting)
 - [Check eligibility](#check-eligibility)
@@ -20,6 +21,19 @@ Consumption, replay, renewal, and replacement outcomes are agreed. Deferred anal
 - [Safety requirements](#safety-requirements)
 - [Deferred analytics](#deferred-analytics)
 - [Related work](#related-work)
+
+## Actions
+
+These actions cover Entitlement accounting and derived access. The [Allowance ledger](../../todo.md/allowances.md) tracks implementation and verification limits.
+
+| Action | Business result | Owning contract |
+| --- | --- | --- |
+| Check access | Evaluate current eligibility and allowance without consuming or reserving units. | [[allowances#Check eligibility]] |
+| Report consumption | Accept the full quantity or a retained refusal, with lasting replay evidence. | [[allowances#Report eligibility]], [[allowances#Report identity and replay]] |
+| Initialize allocations | Create new Entitlements without resetting existing allocations during setup. | [[allowances#Safety requirements]] |
+| Renew allowance | Process eligible boundaries using the assigned terms and original schedule. | [[allowances#Renewal]], [[allowances#Renewal boundaries]] |
+| Apply replacement accounting | Apply Fresh or Continue while preserving consumption and unrelated allocations. | [[allowances#Replacement policies]] |
+| Reconcile boundary effects | Preserve accepted report results and actual deduction attribution. | [[allowances#Renewal boundaries]] |
 
 ## Allocations and access
 

@@ -18,9 +18,9 @@ import {
   operationMetadataKey,
   requestMetadataKey,
   versionMetadataKey,
-} from "../../src/subscriptions/checkoutPurchase.storage.ts";
-import { transitionStepMetadataKey } from "../../src/subscriptions/paidTransition.storage.ts";
-import type { WebhookProcessingInput } from "../../src/webhook/webhook.ts";
+} from "../../src/checkout/purchase.storage.ts";
+import { transitionStepMetadataKey } from "../../src/subscription/paidTransition.storage.ts";
+import type { WebhookProcessingInput } from "../../src/webhook/processing.schema.ts";
 import { app } from "./generatedHost/jazz.generated.ts";
 
 export const sourceStartsAt: number = Date.parse("2026-01-10T00:00:00.000Z");

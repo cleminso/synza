@@ -30,52 +30,52 @@ Dependencies: [Setup](setup.md) owns lifecycle admission; [Subscriptions](subscr
 Exclusions: [Catalog](catalog.md) owns publication, Product coordination, and Catalog recovery. Reuse common request machinery without duplicating those tasks. Host callbacks remain best-effort.
 
 - [x] [done] Synchronize saved methods and Customer and Subscription payment defaults.
-  - Evidence: [method checks](../packages/stripe/test/paymentMethods/paymentMethodObservation.test.ts), [default checks](../packages/stripe/test/paymentMethods/paymentDefaults.test.ts), [signed ingress and SQLite recovery](../packages/stripe/test/webhook/paymentObservationIngress.test.ts), and [joint lifecycle acceptance](../packages/stripe/test/webhook/scheduledPaid.test.ts).
+  - Evidence: [method checks](../packages/stripe/test/payment-method/observation.test.ts), [default checks](../packages/stripe/test/payment-method/defaultObservation.test.ts), [signed ingress and SQLite recovery](../packages/stripe/test/payment-method/notification.test.ts), and [joint lifecycle acceptance](../packages/stripe/test/subscription/scheduledPaid.test.ts).
   - Limits: native Jazz memory and SQLite with Stripe HTTP doubles; fresh-store fixture only. Existing-store envelope migration and live Stripe remain unverified. Excludes public financial reads, payment mutations, and initial inventory backfill.
 
 - [x] [done] Accept [invoice observations](../lat.md/interfaces/stripeNotifications.md#notifications-and-reconciliation) without granting access.
-  - Evidence: [reader checks](../packages/stripe/test/invoices/invoiceObservation.test.ts), [projection checks](../packages/stripe/test/invoices/invoiceProjection.test.ts), [refresh recovery](../packages/stripe/test/webhook/invoiceRefresh.test.ts), [signed ingress and restart](../packages/stripe/test/webhook/invoiceObservationIngress.test.ts), and [upgrade applicability](../packages/stripe/test/webhook/invoiceUpgradeObservation.test.ts).
+  - Evidence: [reader checks](../packages/stripe/test/invoice/observation.test.ts), [projection checks](../packages/stripe/test/invoice/projection.test.ts), [refresh recovery](../packages/stripe/test/invoice/refresh.test.ts), [signed ingress and restart](../packages/stripe/test/invoice/notification.test.ts), and [upgrade applicability](../packages/stripe/test/invoice/upgradeApplicability.test.ts).
   - Limits: native Jazz memory and SQLite with Stripe HTTP doubles. The generated fixture uses a fresh-store baseline, not an existing-store upgrade path. No live Stripe verification. Saved payment methods and public financial-read APIs are excluded.
 
-- [x] [done] Process signed upgrade notifications ([consumer](../packages/stripe/src/webhook/consumeUpgradeNotification.ts)) and retain removal recovery.
-  - Evidence: [upgrade checks](../packages/stripe/test/webhook/upgradePurchase.test.ts), [pending-correlation checks](../packages/stripe/test/webhook/upgradePending.test.ts), [ingress checks](../packages/stripe/test/webhook/webhook.ingress.test.ts), and [restart check](../packages/stripe/test/webhook/upgradeRestart.test.ts).
+- [x] [done] Process signed upgrade notifications ([consumer](../packages/stripe/src/subscription/consumeUpgradeNotification.ts)) and retain removal recovery.
+  - Evidence: [upgrade checks](../packages/stripe/test/subscription/upgradePurchase.test.ts), [pending-correlation checks](../packages/stripe/test/subscription/upgradePending.test.ts), [ingress checks](../packages/stripe/test/webhook/ingress.test.ts), and [restart check](../packages/stripe/test/subscription/upgradeRestart.test.ts).
   - Limits: fresh test baseline only; no existing-store migration or live Stripe verification. Missing original-invoice correlation remains unknown under [upgrade recovery](../lat.md/interfaces/stripe.md#subscription-operations).
 
 - [x] [done] Process signed Checkout completion and continue retained removal cleanup without activating disabled Customers.
-  - Evidence: [consumer](../packages/stripe/src/webhook/consumeCheckoutCompleted.ts), [Checkout checks](../packages/stripe/test/webhook/checkoutCompleted.test.ts), [ingress checks](../packages/stripe/test/webhook/webhook.ingress.test.ts).
+  - Evidence: [consumer](../packages/stripe/src/checkout/consumeCompletedNotification.ts), [Checkout checks](../packages/stripe/test/checkout/completionNotification.test.ts), [ingress checks](../packages/stripe/test/webhook/ingress.test.ts).
   - Limits: Jazz/SQLite with Stripe HTTP doubles; fresh fixture only. Existing-store upgrades and live Stripe remain unverified.
 
-Implemented: internal [receipt](../packages/stripe/src/webhook/receiveWebhookEvent.ts) and [consumer](../packages/stripe/src/webhook/consumeSubscriptionUpdate.ts) for lifecycle updates and paid/Free scheduled activation, using stored input and accepted claims.
+Implemented: internal [receipt](../packages/stripe/src/webhook/receiveEvent.ts) and [consumer](../packages/stripe/src/subscription/consumeLifecycleNotification.ts) for lifecycle updates and paid/Free scheduled activation, using stored input and accepted claims.
 
-Retained [receipt checks](../packages/stripe/test/webhook/receiveWebhookEvent.test.ts) cover duplicate-state preservation and conflicting input. [Claim checks](../packages/stripe/test/webhook/consumeSubscriptionUpdate.test.ts) reject tokens replaced by accepted reclaim before provider calls, callbacks, or billing changes. These use native Jazz memory and generated tables; transport and callbacks are doubles. [Paid scheduled checks](../packages/stripe/test/webhook/scheduledPaid.test.ts) cover activation, original correlation, retained-request fencing, and atomic rollback.
+Retained [receipt checks](../packages/stripe/test/webhook/receipt.test.ts) cover duplicate-state preservation and conflicting input. [Claim checks](../packages/stripe/test/subscription/lifecycleOwnership.test.ts) reject tokens replaced by accepted reclaim before provider calls, callbacks, or billing changes. These use native Jazz memory and generated tables; transport and callbacks are doubles. [Paid scheduled checks](../packages/stripe/test/subscription/scheduledPaid.test.ts) cover activation, original correlation, retained-request fencing, and atomic rollback.
 
 - [x] [done] Process Subscription lifecycle and schedule notifications.
-  - Evidence: [lifecycle checks](../packages/stripe/test/webhook/scheduledFree.test.ts), [schedule checks](../packages/stripe/test/webhook/scheduleNotifications.test.ts), and [runtime checks](../packages/stripe/test/webhook/stripeBilling.test.ts) cover routing, verified closure, atomic completion, and SQLite restart.
+  - Evidence: [lifecycle checks](../packages/stripe/test/subscription/scheduledFree.test.ts), [schedule checks](../packages/stripe/test/subscription/scheduleNotification.test.ts), and [runtime checks](../packages/stripe/test/setup/billingLifecycle.test.ts) cover routing, verified closure, atomic completion, and SQLite restart.
   - Limits: Stripe HTTP doubles; newer invoice evidence blocks retirement. Fresh fixture baseline only; no store-upgrade or live-provider verification.
 
 - [x] [done] Connect signed renewal notifications to automatic scoped processing.
   - Evidence: [signed ingress](../packages/stripe/src/webhook/webhook.ingress.ts) accepts supported `invoice.paid` snapshots before acknowledgment. [Indexed discovery](../packages/stripe/src/webhook/discoverWebhookWork.ts), the [processor](../packages/stripe/src/setup/stripe.processor.ts), and [scoped assembly](../packages/stripe/src/setup/stripe.runtime.ts) process receipts without manual dispatch. The [invoice consumer](../packages/stripe/src/webhook/consumeInvoicePaid.ts) accepts verified coverage, Allowances, invoice evidence, and webhook completion atomically.
 
-Focused evidence: [assembled runtime checks](../packages/stripe/test/webhook/stripeBilling.test.ts) cover signed delivery, duplicate receipt, SQLite close/reopen before dispatch, fatal discovery failure, active-verification shutdown, and preservation of supplied storage. [Invoice checks](../packages/stripe/test/webhook/consumeInvoicePaid.test.ts) cover historical attribution, reordered settlement, ownership/input fencing, rollback, and uncertain-completion replay. Provider HTTP uses a read-only double.
+Focused evidence: [assembled runtime checks](../packages/stripe/test/setup/billingLifecycle.test.ts) cover signed delivery, duplicate receipt, SQLite close/reopen before dispatch, fatal discovery failure, active-verification shutdown, and preservation of supplied storage. [Invoice checks](../packages/stripe/test/subscription/invoicePaidRenewal.test.ts) cover historical attribution, reordered settlement, ownership/input fencing, rollback, and uncertain-completion replay. Provider HTTP uses a read-only double.
 
 Limits: public initialization, existing-store upgrades, and live Stripe remain unverified or unfinished. Fresh fixtures do not prove store upgrades.
 
 - [x] [done] Process signed `customer.subscription.updated` through existing lifecycle handling.
-  - Evidence: [ingress checks](../packages/stripe/test/webhook/webhook.ingress.test.ts) and [paid lifecycle checks](../packages/stripe/test/webhook/scheduledPaid.test.ts) cover receipt, activation, SQLite restart, and stale-metadata rejection.
+  - Evidence: [ingress checks](../packages/stripe/test/webhook/ingress.test.ts) and [paid lifecycle checks](../packages/stripe/test/subscription/scheduledPaid.test.ts) cover receipt, activation, SQLite restart, and stale-metadata rejection.
   - Limits: Jazz/SQLite with Stripe HTTP doubles; no live Stripe or existing-store upgrade verification.
 
 - [x] [done] Cover paid activation and processor reentry after uncertain completion.
-  - Evidence: [paid scheduled checks](../packages/stripe/test/webhook/scheduledPaid.test.ts) verify exact target, operation, invoice, and Allowance ownership, retained-request changes during verification, and rollback at completion. [Assembled checks](../packages/stripe/test/webhook/stripeBilling.test.ts) preserve the original unresolved claim, then recover the same event after lease expiry without manual dispatch.
+  - Evidence: [paid scheduled checks](../packages/stripe/test/subscription/scheduledPaid.test.ts) verify exact target, operation, invoice, and Allowance ownership, retained-request changes during verification, and rollback at completion. [Assembled checks](../packages/stripe/test/setup/billingLifecycle.test.ts) preserve the original unresolved claim, then recover the same event after lease expiry without manual dispatch.
   - Limits: native Jazz and read-only Stripe HTTP doubles. The unknown-verdict fixture rolls back acceptance; it does not simulate an actual network loss. No live Stripe verification.
 
 - [x] [done] Connect durable notifications to scheduled-Free reconciliation.
   - Scope: preserve lifecycle processing, bind the original cancellation request, and accept activation, Allowance effects, and webhook completion atomically. No new scheduler or processor runtime.
-  - Evidence: [scheduled-Free checks](../packages/stripe/test/webhook/scheduledFree.test.ts) cover prospective activation, Fresh/Continue effects, original correlation, replay after request pruning, competing notifications, stale verification, rollback, and accepted-write/lost-confirmation reentry.
+  - Evidence: [scheduled-Free checks](../packages/stripe/test/subscription/scheduledFree.test.ts) cover prospective activation, Fresh/Continue effects, original correlation, replay after request pruning, competing notifications, stale verification, rollback, and accepted-write/lost-confirmation reentry.
   - Limits: native Jazz memory and a read-only Stripe HTTP double; persistence failures are injected. No live Stripe, processor, persistent restart, or existing-store upgrade verification.
 
-- [x] [done] Accept internal [attempt helpers](../packages/stripe/src/webhook/webhookAttempts.ts).
+- [x] [done] Accept internal [attempt helpers](../packages/stripe/src/webhook/attempts.ts).
   - Scope: accepted claim/reclaim, finite retry and exhaustion, ownership-checked failures, and fixed sanitized diagnostics. No public queue surface or provider calls.
-  - Evidence: [attempt checks](../packages/stripe/test/webhook/webhookAttempts.test.ts) exercise cutoff equality, competition, retained evidence, stale failures, and storage-failure injection.
+  - Evidence: [attempt checks](../packages/stripe/test/webhook/attempts.test.ts) exercise cutoff equality, competition, retained evidence, stale failures, and storage-failure injection.
   - Limits: native memory state checks use injected rejection and lost-confirmation errors. No processor, persistent restart, or live Stripe verification. Safe-read retry classification is a trusted caller obligation, not inferred from current consumer errors.
 
 - [x] [done] Reject invalid calendar instants in retained request evidence before reconciliation accepts another write.

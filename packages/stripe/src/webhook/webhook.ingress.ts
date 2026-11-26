@@ -6,17 +6,17 @@ import { stripeApiVersion } from "../internal/stripeRequest.ts";
 import {
   operationMetadataKey,
   requestMetadataKey,
-  resourceId,
   versionMetadataKey,
-} from "../subscriptions/checkoutPurchase.storage.ts";
-import { receiveWebhookEvent } from "./receiveWebhookEvent.ts";
+} from "../checkout/purchase.storage.ts";
+import { resourceId } from "../internal/stripeResource.ts";
+import { receiveWebhookEvent } from "./receiveEvent.ts";
 import {
   ScheduleEventTypeSchema,
   InvoiceEventTypeSchema,
   UpgradeEventTypeSchema,
   PaymentMethodEventTypeSchema,
   WebhookProcessingInputSchema,
-} from "./webhook.ts";
+} from "./processing.schema.ts";
 import type { WebhookTables } from "./webhook.storage.ts";
 
 const resourceIdentity = Schema.Union([
@@ -316,23 +316,35 @@ export function makeStripeWebhookIngress(options: {
         const method = yield* Schema.decodeUnknownEffect(paymentMethodSnapshot)(event.data.object);
         if (method.livemode !== destination.livemode) return yield* Effect.fail("invalid");
         return yield* Schema.decodeEffect(WebhookProcessingInputSchema)({
-          version: 1, kind: "paymentMethod",
+          version: 1,
+          kind: "paymentMethod",
           paymentMethodId: method.id,
           detached: event.type === "payment_method.detached",
           webhookIdentities: {
-            eventId: event.id, type: event.type, apiVersion: event.api_version,
-            ...destination, stripeCustomerId: resourceId(method.customer) ?? null,
+            eventId: event.id,
+            type: event.type,
+            apiVersion: event.api_version,
+            ...destination,
+            stripeCustomerId: resourceId(method.customer) ?? null,
           },
         });
       }
       if (customerDefaultEvent) {
-        const customer = yield* Schema.decodeUnknownEffect(customerDefaultSnapshot)(event.data.object);
+        const customer = yield* Schema.decodeUnknownEffect(customerDefaultSnapshot)(
+          event.data.object,
+        );
         if (customer.livemode !== destination.livemode) return yield* Effect.fail("invalid");
         return yield* Schema.decodeEffect(WebhookProcessingInputSchema)({
-          version: 1, kind: "paymentDefault", resource: "customer", subscriptionId: null,
+          version: 1,
+          kind: "paymentDefault",
+          resource: "customer",
+          subscriptionId: null,
           webhookIdentities: {
-            eventId: event.id, type: event.type, apiVersion: event.api_version,
-            ...destination, stripeCustomerId: customer.id,
+            eventId: event.id,
+            type: event.type,
+            apiVersion: event.api_version,
+            ...destination,
+            stripeCustomerId: customer.id,
           },
         });
       }
@@ -462,11 +474,16 @@ export function makeStripeWebhookIngress(options: {
           );
           if (subscription.livemode !== destination.livemode) return yield* Effect.fail("invalid");
           return yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema)({
-            version: 1, kind: "paymentDefault", resource: "subscription",
+            version: 1,
+            kind: "paymentDefault",
+            resource: "subscription",
             subscriptionId: subscription.id,
             webhookIdentities: {
-              eventId: event.id, type: event.type, apiVersion: event.api_version,
-              ...destination, stripeCustomerId: resourceId(subscription.customer),
+              eventId: event.id,
+              type: event.type,
+              apiVersion: event.api_version,
+              ...destination,
+              stripeCustomerId: resourceId(subscription.customer),
             },
           });
         }

@@ -14,6 +14,8 @@ Follow the owners, order, and method below.
 
 [Lat](../lat.md/lat.md) owns contracts and unresolved decisions. Responsibility ledgers own scope, tasks, dependencies, and verification evidence. Link to those owners rather than copy their content here.
 
+The [architecture refactor record](architectureRefactor.md) captures cross-responsibility agreements, audit evidence, and execution guidance. Feature tasks remain in their existing ledgers.
+
 ## Focus order
 
 Use this order for the main work focus.

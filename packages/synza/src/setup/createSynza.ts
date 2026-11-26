@@ -1,16 +1,15 @@
 import { Effect } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 import type { QueryBuilder } from "jazz-tools";
-import { check } from "../allowances/check.query.ts";
-import { report } from "../allowances/report.command.ts";
-import type { AllowanceTables, Assignment } from "../allowances/allowance.storage.ts";
-import type { CustomerProvider, CustomerTables } from "../customers/customer.ts";
-import { upsertCustomer } from "../customers/upsertCustomer.command.ts";
-import { deleteCustomer } from "../customers/deleteCustomer.command.ts";
+import { check, report } from "../entitlement/entitlement.service.ts";
+import type { AllowanceTables, Assignment } from "../entitlement/entitlement.tables.ts";
+import type { CustomerProvider, CustomerTables } from "../customer/customer.ts";
+import { upsertCustomer } from "../customer/upsertCustomer.command.ts";
+import { deleteCustomer } from "../customer/deleteCustomer.command.ts";
 import type { BillingHttpHandler } from "../http/billing.handler.ts";
 import { SynzaError } from "../error/synzaError.ts";
 import { executePromise } from "../error/executePromise.ts";
-import type { PurchaseInput, SubscribeResult } from "../subscriptions/purchase.ts";
+import type { PurchaseInput, SubscribeResult } from "../subscription/purchase.model.ts";
 import type { SynzaRuntime } from "./synza.runtime.ts";
 
 export type SynzaContext<
@@ -42,13 +41,17 @@ export function bindSynzaOperations<SubscriptionQuery extends QueryBuilder<Assig
     check: (input: Parameters<typeof check>[2]) => guard(check(db, tables, input)),
     report: (input: Parameters<typeof report>[2]) => guard(report(db, tables, input)),
     upsertCustomer: (input: Parameters<typeof upsertCustomer>[2]) =>
-      guard(upsertCustomer(db, tables, input, customerProvider).pipe(
-        Effect.mapError((error) => new SynzaError(error)),
-      )),
+      guard(
+        upsertCustomer(db, tables, input, customerProvider).pipe(
+          Effect.mapError((error) => new SynzaError(error)),
+        ),
+      ),
     deleteCustomer: (input: Parameters<typeof deleteCustomer>[2]) =>
-      guard(deleteCustomer(db, tables, input, customerProvider).pipe(
-        Effect.mapError((error) => new SynzaError(error)),
-      )),
+      guard(
+        deleteCustomer(db, tables, input, customerProvider).pipe(
+          Effect.mapError((error) => new SynzaError(error)),
+        ),
+      ),
     subscribe: (input: PurchaseInput) => guard(subscribe(input)),
     handler: guardHandler(options.handler),
   };

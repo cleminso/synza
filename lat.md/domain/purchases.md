@@ -6,10 +6,23 @@ A purchase request identifies one captured selection attempt for a Customer. The
 
 Read identity and capture before replay and closure.
 
+- [Actions](#actions)
 - [Identity and captured intent](#identity-and-captured-intent)
 - [Reentry and replay](#reentry-and-replay)
 - [Retention and closure](#retention-and-closure)
 - [Related contracts](#related-contracts)
+
+## Actions
+
+These actions belong to subscription selection, not a separate public recovery surface. The [Subscription ledger](../../todo.md/subscriptions.md) tracks implementation.
+
+| Action | Business result | Owning contract |
+| --- | --- | --- |
+| Admit an attempt | Bind request identity and captured intent before provider work. | [[purchases#Identity and captured intent]], [[storage#Purchase admission]] |
+| Continue an attempt | Reuse the original source, target, destinations, and provider parameters. | [[purchases#Reentry and replay]] |
+| Replay an outcome | Return retained results without repeating accepted effects. | [[purchases#Reentry and replay]] |
+| Close an unpaid attempt | Release unresolved work only after verified terminal closure. | [[purchases#Retention and closure]], [[subscriptions#Cross-currency replacement]] |
+| Retain replay evidence | Preserve identity and outcome while the same Customer exists. | [[purchases#Retention and closure]] |
 
 ## Identity and captured intent
 

@@ -1,12 +1,15 @@
 import { Effect } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import { billingTransaction, SynzaError } from "synza/effect";
-import { prepareInvoiceObservation, retryInvoiceObservation } from "../invoice/prepareInvoiceObservation.ts";
-import type { CheckoutOptions } from "../subscriptions/checkoutPurchase.storage.ts";
-import type { PaidPurchaseTables } from "../subscriptions/continuePaidPurchase.ts";
-import { prepareSubscriptionReconciliation } from "../subscriptions/reconcileSubscription.ts";
-import { sameWebhookProcessingInput } from "./webhook.ts";
-import { webhookCompletionError } from "./webhookAcceptance.ts";
+import {
+  prepareInvoiceObservation,
+  retryInvoiceObservation,
+} from "../invoice/observation.service.ts";
+import type { CheckoutOptions } from "../checkout/purchase.storage.ts";
+import type { PaidPurchaseTables } from "../subscription/paidPurchase.service.ts";
+import { prepareSubscriptionReconciliation } from "../subscription/reconciliation.service.ts";
+import { sameWebhookProcessingInput } from "./processing.schema.ts";
+import { webhookCompletionError } from "./acceptance.ts";
 import {
   markWebhookProcessed,
   readWebhookClaim,
@@ -32,9 +35,12 @@ export const consumeInvoicePaid = Effect.fnUntraced(function* (
   const initial = yield* transaction((tx) => readWebhookClaim(tx, options.tables, input));
   const { processingInput } = initial;
   if (processingInput.kind !== "invoicePaid" || processingInput.lines.length !== 1)
-    return yield* Effect.fail(new SynzaError({
-      code: "OUTCOME_UNKNOWN", message: "Stored webhook does not establish a supported renewal.",
-    }));
+    return yield* Effect.fail(
+      new SynzaError({
+        code: "OUTCOME_UNKNOWN",
+        message: "Stored webhook does not establish a supported renewal.",
+      }),
+    );
   if (initial.status === "processed") return { changed: false };
   const { webhookIdentities } = processingInput;
   const line = processingInput.lines[0]!;
@@ -54,9 +60,13 @@ export const consumeInvoicePaid = Effect.fnUntraced(function* (
       observation = yield* prepareInvoiceObservation(options, processingInput);
     }),
   );
-  if (!observation) return yield* Effect.fail(new SynzaError({
-    code: "OUTCOME_UNKNOWN", message: "Invoice observation preparation is unavailable.",
-  }));
+  if (!observation)
+    return yield* Effect.fail(
+      new SynzaError({
+        code: "OUTCOME_UNKNOWN",
+        message: "Invoice observation preparation is unavailable.",
+      }),
+    );
   const preparedObservation = observation;
   // @lat: [[stripeExecution#Processing and recovery decisions]]
   // Replacement, not lease expiry, fences ownership. Recheck immutable input

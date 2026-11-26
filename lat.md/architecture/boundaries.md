@@ -50,6 +50,15 @@ Effect HTTP APIs remain an implementation candidate for the HTTP boundary, not a
 
 Use domain concepts to describe required behavior, not as a checklist. A responsibility does not need every building block. These concepts do not select Alchemy's runtime or an event-sourced store.
 
+Responsibility, code role, operation type, and technical mechanism answer different questions. They do not select mandatory folders or file sets.
+
+| Axis | Question | Examples |
+| --- | --- | --- |
+| Responsibility | Who owns these rules and outcomes? | Customers, Catalog, Subscriptions, Allowances |
+| Code role | What does the code do? | Model and rules, orchestration, storage, boundary adaptation |
+| Operation type | What work is performed? | Command, query, observation, reconciliation |
+| Technical primitive | What mechanism supports the work? | Serializable transaction, receipt, request step, claim, revision, scope |
+
 | Concept | Use in Synza |
 | --- | --- |
 | Model | Domain types, invariants, and decisions in business terms. A model needs neither a base class nor a runtime registry. |
@@ -60,8 +69,21 @@ Use domain concepts to describe required behavior, not as a checklist. A respons
 | Projection | A stored read model derived from accepted changes. Add one only for a concrete read requirement; its name establishes no replay or delivery guarantee. |
 | Policy | A business rule. Use decision functions for pure rules. An event-triggered policy processor is a separate execution responsibility. |
 | API | Caller-facing input, result, and error contracts over shared operations. [[billingApi]] owns these contracts. |
+| Observation | Obtain and record selected provider facts without requesting a provider mutation. Identity and ownership checks do not make an observation proof of settlement or access. See [[billingReads#Financial responsibilities]]. |
+| Evidence | Facts used to establish a specific claim, such as applied terms or qualifying settlement. [[provider#Verification and uncertain outcomes]] owns integration obligations. |
+| Verification | Check whether evidence establishes the required claim. Observations also require verification of identity, ownership, and completeness. |
+| Reconciliation | Revisit retained intent and state using available evidence, then determine permitted local changes. See [[reconcileSubscription]] and [[stripeExecution]]. |
+| Acceptance | Confirm related local changes at the Jazz authority after checking the relevant conditions. Provider calls stay outside database-only retries. See [[storage#Jazz transaction acceptance]]. |
+| Orchestration | Coordinate facts, decisions, provider work, and local acceptance in the order required by an operation. This requires no generic workflow engine. |
+| Storage and persistence | Read and retain billing state and recovery evidence. Persistence alone proves neither authority acceptance nor production durability. [[storage]] owns database access and resource ownership. |
+
+An observation can refresh local facts. Synchronization must state its direction; [[provider#Customer synchronization|Customer synchronization]] sends accepted local profile details to the provider. Neither term substitutes for reconciliation.
 
 Pure decision functions use supplied facts and return decisions or refusals without database or provider I/O. Effect operations obtain facts and coordinate execution under the layers above. [[storage#Jazz transaction acceptance|Storage]] owns atomic acceptance; [[provider#Verification and uncertain outcomes|integrations]] own provider evidence.
+
+Core Subscriptions owns purchase transition policy, admission, captured-intent replay, and selection orchestration. Its integration boundary supplies normalized facts and transaction-local storage operations. Provider continuation runs after local acceptance, outside database-only retries.
+
+The Stripe adapter maps existing integration records to this boundary. Stripe retains request identity, SDK calls, evidence verification, notifications, and provider recovery. This ownership split changes neither storage nor the public billing contract.
 
 ### Operation structure
 

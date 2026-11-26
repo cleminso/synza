@@ -6,6 +6,7 @@ Each local Subscription identifies a Customer's assignment to one exact Plan ver
 
 Read assignment identity and selection rules, then follow scheduled activation and no-grace access.
 
+- [Actions](#actions)
 - [Assignment identity](#assignment-identity)
 - [Plan selection](#plan-selection)
 - [Purchase occupancy](#purchase-occupancy)
@@ -22,6 +23,21 @@ Read assignment identity and selection rules, then follow scheduled activation a
 - [Scheduled activation without grace](#scheduled-activation-without-grace)
 - [Late confirmation of existing coverage](#late-confirmation-of-existing-coverage)
 - [Related work](#related-work)
+
+## Actions
+
+These are agreed actions, not a claim of complete execution support. The [Subscription ledger](../../todo.md/subscriptions.md) tracks implementation, including disabled cross-currency execution.
+
+| Action | Business result | Owning contract |
+| --- | --- | --- |
+| Select a Plan | Keep, replace, or schedule an assignment under the selection rules. | [[subscriptions#Plan selection]] |
+| Resume the current Plan | Clear verified future intent without replacing the assignment or resetting allowances. | [[subscriptions#Same-Plan resume]] |
+| Schedule a target | Retain future intent without granting target access. | [[subscriptions#Scheduled activation]] |
+| Accept activation or replacement | Apply verified eligibility and related allowance effects together. | [[subscriptions#Accepted access]] |
+| Replace across currencies | Require target payment and confirmed source period-end cancellation before replacement. | [[subscriptions#Cross-currency replacement]] |
+| Reconcile existing coverage | Establish eligible periods without backdating newly accepted target activation. | [[subscriptions#Late confirmation of existing coverage]], [[reconcileSubscription]] |
+| Accept external cancellation, reversal, or termination | Apply supported coverage changes without importing external Plan replacements. | [[subscriptions#External changes]] |
+| Retire an unactivated scheduled target | Release occupancy only with sufficient terminal evidence. | [[subscriptions#External schedule closure]] |
 
 ## Assignment identity
 

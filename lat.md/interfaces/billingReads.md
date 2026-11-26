@@ -8,6 +8,7 @@ Read query inputs before summary shapes and financial observations.
 
 - [Customer queries](#customer-queries)
 - [Customer summaries](#customer-summaries)
+- [Financial responsibilities](#financial-responsibilities)
 - [Financial reads](#financial-reads)
 - [Shared contracts](#shared-contracts)
 
@@ -83,6 +84,21 @@ Billing-period dates are the last accepted observation for the Stripe item corre
 Return currently eligible Entitlements, including exhausted metered allocations with zero remaining. Exclude superseded, previous-period, and not-yet-active allocations. Apply [[allowances|eligibility rules]], not membership in the returned subscription list alone.
 
 Metered `limit` is the assigned recurring allowance; `remaining` is the allocation's current available units. Boolean presence represents eligible access and has no quantity fields. Do not add carryover, expiry details, or derived usage. Continue retains scoped consumption under [[allowances#Replacement policies|replacement rules]]; it does not roll unused units into another period.
+
+## Financial responsibilities
+
+These actions distinguish provider observations, settlement evidence, and host navigation. They include agreed targets; the linked ledgers own implementation status.
+
+| Responsibility | Concepts and actions | Owning contract | Implementation tracking |
+| --- | --- | --- | --- |
+| Invoice observations | Record invoice summaries, complete payment-allocation summaries, and terminal draft deletion. | [[stripeNotifications#Notifications and reconciliation]], [[stripeSchema#Stripe tables#Invoice summary]] | [Stripe execution](../../todo.md/stripeExecution.md) |
+| Settlement verification | Establish qualifying settlement for the intended operation, terms, and period. | [[subscriptions#Qualifying settlement]], [[stripe#Payment coverage evidence]] | [Subscriptions](../../todo.md/subscriptions.md), [Stripe execution](../../todo.md/stripeExecution.md) |
+| Saved-method observations | Record selected instrument details and terminal detachment. | [[stripeNotifications#Notifications and reconciliation]], [[stripeSchema#Stripe tables#Saved payment method]] | [Stripe execution](../../todo.md/stripeExecution.md) |
+| Payment-default observations | Record Customer invoice defaults and Subscription defaults separately. | [[stripeNotifications#Notifications and reconciliation]] | [Stripe execution](../../todo.md/stripeExecution.md) |
+| Financial queries | List local invoice and saved-method summaries without refreshing the provider. | [[billingReads#Financial reads]] | [Billing API](../../todo.md/billingApi.md) |
+| Portal navigation | Ensure the provider association and return a portal URL without accepting billing activation. | [[openCustomerPortal]], [[stripe#Financial records and host interaction]] | [Billing API](../../todo.md/billingApi.md) |
+
+Payment summaries belong to invoices. They do not establish an independent Payment resource or payment-management API. [[billingApi#Client commands|Billing commands]] and [[setup|Setup]] own public execution and initialization targets.
 
 ## Financial reads
 

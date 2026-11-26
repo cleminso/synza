@@ -20,9 +20,9 @@ Dependencies: [Catalog](catalog.md) terms, [Subscriptions](subscriptions.md) ass
 
 Limits: no permanent ID reservation, automatic refunds, physical-erasure guarantee, or public removal-recovery method.
 
-Evidence: [Synza Customer upsert](../packages/synza/src/customers/upsertCustomer.command.ts), [Synza Customer removal](../packages/synza/src/customers/deleteCustomer.command.ts), and the [Stripe adapter](../packages/stripe/src/customers/customerProvider.ts) run over a supplied Jazz authority. They are not wired to `createSynza`.
+Evidence: [Synza Customer upsert](../packages/synza/src/customer/upsertCustomer.command.ts), [Synza Customer removal](../packages/synza/src/customer/deleteCustomer.command.ts), and the [Stripe adapter](../packages/stripe/src/customer/customer.binding.ts) run over a supplied Jazz authority. They are not wired to `createSynza`.
 
-- Compiler: `pnpm check`. Disposable type probes accept native Jazz-generated handles and reject invalid command payloads and missing Customer adapters.
+- Type evidence: disposable probes accept native Jazz-generated handles and reject invalid command payloads and missing Customer adapters.
 - Local runtime: disposable Jazz memory probes covered concurrent setup, Free defaults, allocation preservation, profile clearing, uncertain authority verdicts, and ID reuse.
 - Provider double: the installed Stripe SDK against local HTTP covered metadata ownership, lost creation and deletion responses, failed checkpoint persistence, removal during synchronization, incomplete discovery, late Checkout completion, and the exact retry cutoff. A SQLite reopen preserved cleanup evidence.
 - Correction probes: the installed Effect runtime and Stripe SDK with stateful Jazz and transport doubles verify zero-write rejection without Customer adapters, provider occupancy without profile synchronization, retained verified synchronization results, frozen-profile recovery, cooperative interruption, failed evidence persistence, and default allocation preservation. These probes do not establish Jazz durability.

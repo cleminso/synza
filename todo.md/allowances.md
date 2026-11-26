@@ -23,13 +23,11 @@ Dependencies: [Catalog](catalog.md) terms, [Customers](customers.md), and [Subsc
 
 Decision: [unknown-Feature checks](../lat.md/domain/allowances.md#check-eligibility) return `INVALID_INPUT`.
 
-Implementation: [accounting decisions](../packages/synza/src/allowances/accounting.ts), [Jazz evaluation](../packages/synza/src/allowances/evaluation.ts), [storage types](../packages/synza/src/allowances/allowance.storage.ts), [assignment reconciliation](../packages/synza/src/allowances/reconcileAssignmentAllowances.ts), [check](../packages/synza/src/allowances/check.query.ts), and [report](../packages/synza/src/allowances/report.command.ts). Reconciliation reads already-verified assignment facts in the caller's transaction. It does not verify payment or accept that transaction.
+Implementation: [accounting decisions](../packages/synza/src/entitlement/accounting.model.ts), [Jazz evaluation and assignment reconciliation](../packages/synza/src/entitlement/entitlement.storage.ts), [storage types](../packages/synza/src/entitlement/entitlement.tables.ts), and [check and report](../packages/synza/src/entitlement/entitlement.service.ts). Reconciliation reads already-verified assignment facts in the caller's transaction. It does not verify payment or accept that transaction.
 
 Read validation preserves generated storage definitions. Malformed accounting evidence returns `INTERNAL_ERROR`. Customer reentry preserves existing periods and history.
 
-Retained [report checks](../packages/synza/test/allowances/report.test.ts) cover normalized replay, unchanged accounting on intent conflicts, competing consumption, and clean SQLite reopen. They use native Jazz and generated tables.
-
-Validation: `pnpm check`, retained tests, and generated-fixture checks pass.
+Retained [report checks](../packages/synza/test/entitlement/report.test.ts) cover normalized replay, unchanged accounting on intent conflicts, competing consumption, and clean SQLite reopen. They use native Jazz and generated tables.
 
 Disposable probe evidence is not retained regression coverage:
 

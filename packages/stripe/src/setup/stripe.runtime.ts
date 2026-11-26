@@ -2,7 +2,8 @@ import { Effect } from "effect";
 import { SynzaError } from "synza/effect";
 import { bindSynzaOperations } from "../../../synza/src/setup/createSynza.ts";
 import { startSynzaRuntime } from "../../../synza/src/setup/synza.runtime.ts";
-import { customerRequestOptions, customerStripeClient } from "../customers/customerStripeClient.ts";
+import { makeStripeClient } from "../internal/stripeClient.ts";
+import { stripeRequestOptions } from "../internal/stripeRequest.ts";
 import { stripeDestination } from "../internal/stripeDestination.ts";
 import { makeStripeWebhookIngress } from "../webhook/webhook.ingress.ts";
 import { bindStripeIntegration } from "./stripe.binding.ts";
@@ -18,11 +19,15 @@ export const startStripeBilling = Effect.fnUntraced(function* (
       readonly tables: Parameters<typeof bindSynzaOperations>[0]["context"]["tables"];
     },
 ) {
-  const stripe = yield* customerStripeClient(options.apiKey, options.stripeConfig);
-  const destination = yield* stripeDestination(stripe, customerRequestOptions).pipe(
-    Effect.mapError(() => new SynzaError({
-      code: "SERVICE_UNAVAILABLE", message: "Stripe destination could not be verified.",
-    })),
+  const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
+  const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
+    Effect.mapError(
+      () =>
+        new SynzaError({
+          code: "SERVICE_UNAVAILABLE",
+          message: "Stripe destination could not be verified.",
+        }),
+    ),
   );
   const ingress = makeStripeWebhookIngress({ ...options, destination });
   const processor = yield* makeStripeProcessor(options);
@@ -31,8 +36,9 @@ export const startStripeBilling = Effect.fnUntraced(function* (
     context: { db: options.db, tables: options.tables },
     integration: bindStripeIntegration(options),
     runtime,
-    handler: (request) => new URL(request.url).pathname === "/synza/webhook"
-      ? ingress(request)
-      : Effect.succeed(new Response(null, { status: 404 })),
+    handler: (request) =>
+      new URL(request.url).pathname === "/synza/webhook"
+        ? ingress(request)
+        : Effect.succeed(new Response(null, { status: 404 })),
   });
 });

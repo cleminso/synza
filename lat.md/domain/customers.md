@@ -6,11 +6,24 @@ Customer is Synza's billing identity. The host application chooses whether it re
 
 Customer identity, setup, and removal rules are agreed contracts, not implementation evidence.
 
+- [Actions](#actions)
 - [Identity](#identity)
 - [Public Customer ID](#public-customer-id)
 - [Setup and profile](#setup-and-profile)
 - [Free defaults](#free-defaults)
 - [Removal](#removal)
+
+## Actions
+
+These actions follow the linked contracts. The [Customer ledger](../../todo.md/customers.md) tracks implementation; [Billing API](../../todo.md/billingApi.md) tracks public reads and wiring.
+
+| Action | Business result | Owning contract |
+| --- | --- | --- |
+| Set up or update a Customer | Retain billing identity and apply supplied profile changes. | [[customers#Setup and profile]] |
+| Initialize Free defaults | Assign eligible defaults without replacing occupied billing work. | [[customers#Free defaults]] |
+| Synchronize the provider Customer | Send accepted local profile details through the bound integration when requested or needed. | [[provider#Customer synchronization]] |
+| Read or list Customers | Return accepted local Customer and billing summaries. | [[billingReads#Customer queries]] |
+| Remove a Customer | Disable new activity, confirm provider cleanup, then delete owned records. | [[customers#Removal]] |
 
 ## Identity
 

@@ -9,7 +9,7 @@ import {
   productMetadataKey,
   requestMetadataKey,
   versionMetadataKey,
-} from "../../src/subscriptions/checkoutPurchase.storage.ts";
+} from "../../src/checkout/purchase.storage.ts";
 import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
 import { app } from "./generatedHost/jazz.generated.ts";
 import { makeInvoicePaidTransport, seedInvoicePaid } from "./invoicePaid.fixture.ts";

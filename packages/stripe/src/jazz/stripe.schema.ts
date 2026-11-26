@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { schema as s } from "jazz-tools";
-import { WebhookProcessingInputSchema } from "../webhook/webhook.ts";
+import { WebhookProcessingInputSchema } from "../webhook/processing.schema.ts";
 import {
   CapturedIntentSchema,
   CardSummarySchema,

@@ -6,6 +6,7 @@ The catalog defines reusable Features, Plans, and versioned offer terms. It desc
 
 The model separates catalog terms from customer state.
 
+- [Actions](#actions)
 - [Features](#features)
 - [Plans and feature terms](#plan-feature-terms)
 - [Pricing, currency, and amount units](#pricing-currency-and-amount-units)
@@ -15,6 +16,19 @@ The model separates catalog terms from customer state.
 - [Groups and defaults](#groups-and-defaults)
 - [Catalog validation](#catalog-validation)
 - [Related work](#related-work)
+
+## Actions
+
+These actions include agreed publication and selection behavior. The [Catalog ledger](../../todo.md/catalog.md) tracks implementation and interface limits.
+
+| Action | Business result | Owning contract |
+| --- | --- | --- |
+| Declare and validate offers | Establish reusable Features and valid Plan terms before writes. | [[catalog#Catalog validation]], [[declarations]] |
+| Retain exact Plan versions | Preserve commercial and inclusion terms without migrating assignments. | [[catalog#Version publication]] |
+| Publish provider resources | Establish matching provider mappings for paid versions. | [[provider#Dedicated integrations]], [[stripe#Catalog publication]] |
+| Accept purchase readiness | Make complete versions selectable while preserving Group/default constraints. | [[catalog#Purchase version selection]] |
+| Select a purchase version | Select the highest-numbered ready version for new work. | [[catalog#Purchase version selection]] |
+| Reconcile interrupted publication | Establish the original provider result without assuming noncreation. | [[stripeExecution#Completion and recovery#Catalog recovery limits]] |
 
 ## Features
 

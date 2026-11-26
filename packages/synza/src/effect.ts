@@ -1,27 +1,17 @@
-export {
-  retainCatalogVersions,
-  validateRetainedFeatures,
-} from "./catalog/retainCatalogVersions.command.ts";
-export { validateCatalog } from "./catalog/catalog.declarations.ts";
-export type {
-  CatalogTables,
-  RetainedPlanVersion,
-} from "./catalog/retainCatalogVersions.command.ts";
-export {
-  acceptReadyVersions,
-  CatalogReadinessError,
-  currentReadyVersions,
-  selectReadyVersions,
-} from "./catalog/catalogReadiness.ts";
-export type { PlanFields } from "./catalog/retainCatalogVersions.command.ts";
-export { findCustomer, validateCustomerId } from "./customers/customer.ts";
-export { billingStorageErrorCode } from "./error/billingError.ts";
+export { retainCatalogVersions, validateRetainedFeatures } from "./catalog/catalog.service.ts";
+export { validateCatalog } from "./catalog/catalog.model.ts";
+export type { CatalogTables } from "./catalog/catalog.storage.ts";
+export type { RetainedPlanVersion, PlanFields } from "./catalog/catalog.model.ts";
+export { acceptReadyVersions, currentReadyVersions } from "./catalog/catalog.service.ts";
+export { CatalogReadinessError, selectReadyVersions } from "./catalog/catalog.model.ts";
+export { findCustomer, validateCustomerId } from "./customer/customer.ts";
+export { billingStorageErrorCode } from "./error/billingStorageError.ts";
 export {
   PurchaseError,
   captureDestinations,
   resolveDestinations,
-} from "./subscriptions/purchase.ts";
-export type { PurchaseInput, SubscribeResult } from "./subscriptions/purchase.ts";
+} from "./subscription/purchase.model.ts";
+export type { PurchaseInput, SubscribeResult } from "./subscription/purchase.model.ts";
 export {
   activateFreeAssignment,
   activatePaidAssignment,
@@ -31,23 +21,27 @@ export {
   terminateAssignment,
   clearFutureAssignment,
   retireScheduledAssignment,
-} from "./subscriptions/activateFreeAssignment.ts";
-export { assignmentStateAt } from "./subscriptions/assignmentStateAt.ts";
+} from "./subscription/assignment.storage.ts";
+export { assignmentStateAt } from "./subscription/assignment.model.ts";
 export type {
-  FreeAssignmentTables,
+  AssignmentTables,
   SubscriptionTables,
   VerifiedAssignmentCoverage,
   VerifiedSourceCancellation,
-} from "./subscriptions/activateFreeAssignment.ts";
+} from "./subscription/assignment.storage.ts";
 export { billingTransaction } from "./jazz/billingTransaction.ts";
-export { CustomerError, customerStorageError, isCustomerMetadata } from "./customers/customer.ts";
-export { deleteCustomer } from "./customers/deleteCustomer.command.ts";
-export { upsertCustomer } from "./customers/upsertCustomer.command.ts";
-export type { CustomerProfile, CustomerRow, CustomerTables } from "./customers/customer.ts";
-export type { UpsertCustomerInput } from "./customers/upsertCustomer.command.ts";
+export { CustomerError, customerStorageError, isCustomerMetadata } from "./customer/customer.ts";
+export { deleteCustomer } from "./customer/deleteCustomer.command.ts";
+export { upsertCustomer } from "./customer/upsertCustomer.command.ts";
+export type { CustomerProfile, CustomerRow, CustomerTables } from "./customer/customer.ts";
+export type { UpsertCustomerInput } from "./customer/upsertCustomer.command.ts";
 export { SynzaError } from "./error/synzaError.ts";
-export { check } from "./allowances/check.query.ts";
-export { report } from "./allowances/report.command.ts";
-export { reconcileAssignmentAllowances } from "./allowances/reconcileAssignmentAllowances.ts";
-export type { CheckInput, CheckResult, ReportInput, ReportResult } from "./allowances/allowance.ts";
-export type { AllowanceTables } from "./allowances/allowance.storage.ts";
+export { check, report } from "./entitlement/entitlement.service.ts";
+export { reconcileAssignmentAllowances } from "./entitlement/entitlement.storage.ts";
+export type {
+  CheckInput,
+  CheckResult,
+  ReportInput,
+  ReportResult,
+} from "./entitlement/entitlement.model.ts";
+export type { AllowanceTables } from "./entitlement/entitlement.tables.ts";

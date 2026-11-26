@@ -1,8 +1,8 @@
-export { publishCatalog } from "./catalog/publishCatalog.command.ts";
-export { reconcileCatalogRequest } from "./catalog/reconcileCatalogRequest.command.ts";
+export { publishCatalog } from "./catalog/publish.command.ts";
+export { reconcileCatalogRequest } from "./catalog/reconcileRequest.command.ts";
 export { currentReadyVersions } from "synza/effect";
-export type { PublicationTables } from "./catalog/catalogPublication.storage.ts";
-export type { StripeCustomerTables } from "./customers/customer.storage.ts";
-export { subscribe } from "./subscriptions/subscribe.command.ts";
-export type { SubscribeTables, SubscriptionCallbacks } from "./subscriptions/subscribe.command.ts";
+export type { PublicationTables } from "./catalog/publication.storage.ts";
+export type { StripeCustomerTables } from "./customer/customer.storage.ts";
+export { subscribe } from "./subscription/subscribe.command.ts";
+export type { SubscribeTables, SubscriptionCallbacks } from "./subscription/subscribe.command.ts";
 export type { PurchaseInput as SubscribeInput, SubscribeResult } from "synza/effect";

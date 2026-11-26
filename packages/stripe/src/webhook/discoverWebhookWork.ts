@@ -1,7 +1,7 @@
 import { DateTime, Effect } from "effect";
 import type { QueryBuilder } from "jazz-tools";
 import type { JazzDb } from "jazz-tools/effect";
-import { webhookClaimLeaseMilliseconds } from "./webhookAttempts.ts";
+import { webhookClaimLeaseMilliseconds } from "./attempts.ts";
 import { webhookStorageError, type WebhookEvent, type WebhookTables } from "./webhook.storage.ts";
 
 type DueWebhookQuery = QueryBuilder<WebhookEvent> & {

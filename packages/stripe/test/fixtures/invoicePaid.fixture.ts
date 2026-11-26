@@ -6,9 +6,9 @@ import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
 import {
   operationMetadataKey,
   versionMetadataKey,
-} from "../../src/subscriptions/checkoutPurchase.storage.ts";
-import type { WebhookProcessingInput } from "../../src/webhook/webhook.ts";
-import type { billingState } from "./webhook.fixture.ts";
+} from "../../src/checkout/purchase.storage.ts";
+import type { WebhookProcessingInput } from "../../src/webhook/processing.schema.ts";
+import type { billingState } from "./billing.fixture.ts";
 import {
   boundary,
   makeScheduledFreeTransport,
@@ -22,9 +22,14 @@ export function assertRenewedAllowances(
   after: Effect.Success<ReturnType<typeof billingState>>,
   seed: Effect.Success<ReturnType<typeof seedInvoicePaid>>,
 ) {
-  const renewed = after.entitlements.filter((row) => row.subscriptionId === seed.sourceAssignmentId);
+  const renewed = after.entitlements.filter(
+    (row) => row.subscriptionId === seed.sourceAssignmentId,
+  );
   const features = new Map(after.features.map((row) => [row.id, row.featureId]));
-  assert.sameMembers(renewed.map((row) => features.get(row.featureId)), ["continued", "fresh"]);
+  assert.sameMembers(
+    renewed.map((row) => features.get(row.featureId)),
+    ["continued", "fresh"],
+  );
   // @lat: [[allowances#Renewal]]
   // Each eligible reset earns the full allocation, including after lost confirmation.
   for (const row of renewed) {
@@ -38,10 +43,15 @@ export function assertRenewedAllowances(
     for (const event of prior.accountingEvents) assert.deepInclude(row.accountingEvents, event);
   }
   assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
-  const future = before.entitlements.filter((row) => row.subscriptionId === seed.targetAssignmentId);
+  const future = before.entitlements.filter(
+    (row) => row.subscriptionId === seed.targetAssignmentId,
+  );
   // The unactivated future target has no Allowances to renew.
   assert.deepStrictEqual(future, []);
-  assert.deepStrictEqual(after.entitlements.filter((row) => row.subscriptionId === seed.targetAssignmentId), future);
+  assert.deepStrictEqual(
+    after.entitlements.filter((row) => row.subscriptionId === seed.targetAssignmentId),
+    future,
+  );
 }
 
 // Reuse native accepted source and allowance history. The future Free target

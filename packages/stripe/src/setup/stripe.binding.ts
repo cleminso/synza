@@ -1,14 +1,14 @@
-import type { SynzaIntegration } from "#synza/setup/createSynza.ts";
-import { stripeCustomerProvider } from "../customers/customerProvider.ts";
-import { subscribe } from "../subscriptions/subscribe.command.ts";
+import type { SynzaIntegration } from "../../../synza/src/setup/createSynza.ts";
+import { stripeCustomerProvider } from "../customer/customer.binding.ts";
+import { subscribe, type SubscribeOptions } from "../subscription/subscribe.command.ts";
 
 // @lat: [[provider#Dedicated integrations]]
 // No resource acquisition or provider calls during binding.
 // Guarded clients stay original-request-local.
 export function bindStripeIntegration(
-  options: Omit<Parameters<typeof subscribe>[0], "apiKey" | "tables"> & {
+  options: Omit<SubscribeOptions, "apiKey" | "tables"> & {
     readonly apiKey: string;
-    readonly tables: Parameters<typeof subscribe>[0]["tables"] &
+    readonly tables: SubscribeOptions["tables"] &
       Parameters<typeof stripeCustomerProvider>[0]["tables"];
   },
 ): SynzaIntegration {

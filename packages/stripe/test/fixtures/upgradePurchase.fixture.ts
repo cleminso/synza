@@ -8,7 +8,7 @@ import { app } from "./generatedHost/jazz.generated.ts";
 import { makeInvoicePaidTransport, seedInvoicePaid } from "./invoicePaid.fixture.ts";
 import { boundary, scheduledAt, sourceStartsAt } from "./scheduledFree.fixture.ts";
 import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
-import type { WebhookProcessingInput } from "../../src/webhook/webhook.ts";
+import type { WebhookProcessingInput } from "../../src/webhook/processing.schema.ts";
 
 // Real accepted storage facts; Stripe settlement is verified through the HTTP double.
 export const seedUpgradePurchase = Effect.fnUntraced(function* (db: JazzDb) {

@@ -1,7 +1,7 @@
 import type { Effect } from "effect";
-import type { CustomerProfile } from "../customers/customer.ts";
+import type { CustomerProfile } from "../customer/customer.ts";
 import type { SynzaError } from "../error/synzaError.ts";
-import type { PurchaseInput } from "../subscriptions/purchase.ts";
+import type { PurchaseInput } from "../subscription/purchase.model.ts";
 
 // @lat: [[billingApi#Customer resolution]]
 // Host identify authenticates, resolves the Customer, and authorizes the action.

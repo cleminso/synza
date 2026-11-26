@@ -3,8 +3,8 @@
 export const stripeApiVersion = "2026-10-28.endive";
 
 // @lat: [[stripe#Remote execution and local acceptance]]
-// Apply Catalog retries per request, without changing the host client or sharing write keys.
-export const catalogRequestOptions = {
+// Apply Stripe retries per request, without changing the host client or sharing write keys.
+export const stripeRequestOptions = {
   apiVersion: stripeApiVersion,
   maxNetworkRetries: 3,
 } as const;

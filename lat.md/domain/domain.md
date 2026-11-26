@@ -6,11 +6,28 @@ This view defines valid billing relationships, decisions, and outcomes. It answe
 
 The topic contracts own business rules. This index owns guidance for writing them.
 
+- [Responsibility map](#responsibility-map)
 - [[customers|Customers]] — Billing identity, ownership, and provider associations.
 - [[catalog|Catalog]] — Features, plans, versions, groups, and plan feature terms.
 - [[subscriptions|Subscriptions]] — Plan assignments and access transitions.
 - [[purchases|Purchases]] — Captured selection intent, operation identity, replay, and retention.
 - [[allowances|Allowances]] — Entitlements, consumption, balances, and reset rules.
+
+## Responsibility map
+
+Use this map to find concepts and actions. The action lookups include agreed targets, not only implemented operations, and link to their implementation ledgers.
+
+| Responsibility | Main concepts | Action lookup |
+| --- | --- | --- |
+| Customers | Customer, profile, Free defaults, removal | [[customers#Actions]] |
+| Catalog | Feature, Plan, Plan version, Group, inclusion terms | [[catalog#Actions]] |
+| Subscriptions | Exact-version assignment, accepted coverage, scheduled target | [[subscriptions#Actions]] |
+| Purchases | Captured selection intent, request identity, retained outcome | [[purchases#Actions]] |
+| Allowances | Entitlement, effective access, usage, balance, reset interval | [[allowances#Actions]] |
+
+These responsibilities do not require separate services or one folder per concept. Purchase work belongs within Subscriptions; it does not introduce another billing entity.
+
+[[billingReads#Financial responsibilities|Financial responsibilities]] covers invoices, payment allocations, and saved methods.
 
 ## Rules
 

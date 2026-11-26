@@ -1,0 +1,136 @@
+import { DateTime, Effect } from "effect";
+import type { JazzDb } from "jazz-tools/effect";
+import { billingTransaction } from "../jazz/billingTransaction.ts";
+import { SynzaError } from "../error/synzaError.ts";
+import { activateFreeAssignment } from "./assignment.storage.ts";
+import {
+  preparePurchase,
+  resolveCapturedSelection,
+  resolvePurchase,
+} from "./purchaseAdmission.service.ts";
+import type { PurchaseInput, SubscribeResult } from "./purchase.model.ts";
+import type {
+  PurchaseCoreTables,
+  PurchaseIntegration,
+  PurchaseOperationFacts,
+  PurchaseSelection,
+} from "./purchaseIntegration.model.ts";
+
+// @lat: [[storage#Purchase admission]]
+// Admission, local activation, allowances, and local outcome share acceptance.
+// Integration continuation runs only after that transaction confirms its identity.
+export const selectSubscription = Effect.fnUntraced(function* <E>(
+  options: {
+    readonly db: JazzDb;
+    readonly tables: PurchaseCoreTables;
+    readonly returnUrlBase?: string | undefined;
+    readonly approvedReturnOrigins: readonly string[];
+    readonly integration: PurchaseIntegration<E>;
+  },
+  input: PurchaseInput,
+) {
+  const prepared = yield* preparePurchase(options, input);
+  const { db, tables, integration } = options;
+  const accepted = yield* billingTransaction(db, (tx) =>
+    Effect.gen(function* () {
+      const resolved = yield* resolvePurchase(tx, tables, prepared, integration);
+      let selection: PurchaseSelection;
+      let retained: PurchaseOperationFacts | undefined;
+      if (resolved.kind === "retained") {
+        const operation = resolved.operation;
+        if (operation.outcome === "accepted" || operation.outcome === "scheduled") {
+          return { kind: "local" as const, changed: false, status: operation.outcome };
+        }
+        if (operation.outcome !== "unresolved") {
+          return yield* Effect.fail(
+            new SynzaError({ code: "CONFLICT", message: "The original purchase is closed." }),
+          );
+        }
+        if (operation.hasBoundSource) {
+          yield* integration.assertExecutable(tx, operation);
+          return { kind: "integration" as const, operationId: operation.id };
+        }
+        const versions = yield* tx.all(tables.synza_products);
+        const target = versions.find((version) => version.id === operation.planVersionId);
+        if (target?.amountMinor != null) {
+          yield* integration.assertExecutable(tx, operation);
+          return { kind: "integration" as const, operationId: operation.id };
+        }
+        if (!operation.localOnly) {
+          return yield* Effect.fail(
+            new SynzaError({
+              code: "SERVICE_UNAVAILABLE",
+              message: "This subscription change requires provider execution.",
+            }),
+          );
+        }
+        selection = yield* resolveCapturedSelection(
+          tx,
+          tables,
+          resolved.customer,
+          operation,
+          operation.capturedIntent,
+          integration,
+        );
+        retained = operation;
+      } else {
+        selection = resolved;
+      }
+
+      const requiresIntegration =
+        !selection.noOp &&
+        (selection.samePlan ||
+          selection.target.amountMinor !== null ||
+          selection.sourceVersion?.amountMinor != null);
+      if (requiresIntegration) {
+        // Unsupported paths must fail before an unresolved operation is written.
+        yield* integration.assertExecutable(tx, selection);
+        const operation = yield* integration.insert(tx, selection, {
+          now: yield* DateTime.nowAsDate,
+          outcome: "unresolved",
+          resultAssignmentId: null,
+        });
+        // Revalidate exact captured evidence through the bound integration.
+        yield* integration.assertExecutable(tx, operation);
+        return { kind: "integration" as const, operationId: operation.id };
+      }
+
+      const now = yield* DateTime.nowAsDate;
+      const resultAssignmentId = selection.noOp
+        ? selection.source?.id
+        : yield* activateFreeAssignment(tx, tables, {
+            customerRowId: selection.customer.id,
+            planVersionId: selection.target.id,
+            sourceAssignmentId: selection.source?.id ?? null,
+            now,
+          });
+      if (!resultAssignmentId) {
+        return yield* Effect.fail(
+          new SynzaError({
+            code: "SERVICE_UNAVAILABLE",
+            message: "This subscription change requires provider execution.",
+          }),
+        );
+      }
+      if (retained) {
+        yield* integration.recordOutcome(tx, retained.id, resultAssignmentId, now);
+      } else {
+        yield* integration.insert(tx, selection, { now, outcome: "accepted", resultAssignmentId });
+      }
+      return { kind: "local" as const, changed: !selection.noOp, status: "accepted" as const };
+    }),
+  );
+  if (accepted.kind === "integration") {
+    const outcome = yield* integration.continuePurchase(accepted.operationId);
+    return { ...outcome, customerId: prepared.request.customerId };
+  }
+  return {
+    customerId: prepared.request.customerId,
+    changed: accepted.changed,
+    result: {
+      status: accepted.status,
+      paymentUrl: null,
+      requiredAction: null,
+    } satisfies SubscribeResult,
+  };
+});

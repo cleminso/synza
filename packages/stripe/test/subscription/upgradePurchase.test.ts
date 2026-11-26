@@ -1,0 +1,1053 @@
+import { assert, describe, it } from "@effect/vitest";
+import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
+import { JazzError, type JazzDb } from "jazz-tools/effect";
+import { TestClock } from "effect/testing";
+import { billingTransaction } from "synza/effect";
+import { subscribe } from "../../src/subscription/subscribe.command.ts";
+import {
+  makeUpgradeTransport,
+  seedUpgradePurchase,
+  upgradeInput,
+} from "../fixtures/upgradePurchase.fixture.ts";
+import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import { app } from "../fixtures/generatedHost/jazz.generated.ts";
+import { sourceStartsAt } from "../fixtures/scheduledFree.fixture.ts";
+import { boundary, scheduledAt } from "../fixtures/scheduledFree.fixture.ts";
+import { consumeUpgradeNotification } from "../../src/subscription/consumeUpgradeNotification.ts";
+import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
+import {
+  claimWebhookEvent,
+  webhookClaimLeaseMilliseconds,
+} from "../../src/webhook/attempts.ts";
+
+const optionsFor = (
+  db: Effect.Success<ReturnType<typeof openWebhookStore>>,
+  transport: ReturnType<typeof makeUpgradeTransport>,
+) => ({
+  db,
+  tables: app,
+  apiKey: "unused-local-key",
+  approvedReturnOrigins: ["https://example.test"],
+  stripeConfig: { httpClient: transport.httpClient },
+});
+const inputFor = (seed: Effect.Success<ReturnType<typeof seedUpgradePurchase>>) => ({
+  customerId: seed.customerId,
+  planId: "higher",
+  requestKey: seed.requestKey,
+  successUrl: "https://example.test/success",
+  cancelUrl: "https://example.test/cancel",
+});
+
+function assertSourceRetained(
+  before: Effect.Success<ReturnType<typeof billingState>>,
+  after: Effect.Success<ReturnType<typeof billingState>>,
+  seed: Effect.Success<ReturnType<typeof seedUpgradePurchase>>,
+) {
+  assert.deepStrictEqual(after.entitlements, before.entitlements);
+  assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
+  assert.isFalse(after.subscriptions.some((row) => row.planVersionId === seed.targetVersionId));
+  assert.deepStrictEqual(
+    after.subscriptions.find((row) => row.id === seed.sourceAssignmentId),
+    before.subscriptions.find((row) => row.id === seed.sourceAssignmentId),
+  );
+  assert.strictEqual(
+    after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
+    "unresolved",
+  );
+}
+
+// @lat: [[subscriptions#Immediate upgrade charges]]
+// Native Jazz stores and SDK HTTP doubles. No live Stripe or signature checks.
+describe("same-currency paid upgrade", () => {
+  it.effect.each(["confirmed", "unconfirmed"] as const)(
+    "requires %s card-only collection before sending the upgrade",
+    (settings) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedUpgradePurchase(db);
+        const transport = makeUpgradeTransport(seed);
+        transport.subscription.payment_settings.payment_method_types = ["card", "us_bank_account"];
+        if (settings === "unconfirmed") {
+          const makeRequest = transport.httpClient.makeRequest;
+          transport.httpClient.makeRequest = async (...args) => {
+            const response = await makeRequest(...args);
+            const body = new URLSearchParams(typeof args[5] === "string" ? args[5] : "");
+            return body.has("payment_settings[payment_method_types][0]")
+              ? {
+                  ...response,
+                  toJSON: async () => ({
+                    ...(await response.toJSON()),
+                    payment_settings: { payment_method_types: ["card", "us_bank_account"] },
+                  }),
+                }
+              : response;
+          };
+        }
+        const before = yield* billingState(db);
+        const result = yield* Effect.result(subscribe(optionsFor(db, transport), inputFor(seed)));
+        const configurations = transport.mutations.filter((request) =>
+          request.body.has("payment_settings[payment_method_types][0]"),
+        );
+        assert.lengthOf(configurations, 1);
+        if (settings === "confirmed") {
+          assert.strictEqual(result._tag, "Success");
+          assert.deepStrictEqual(transport.subscription.payment_settings.payment_method_types, [
+            "card",
+          ]);
+          assert.lengthOf(transport.upgrades, 1);
+        } else {
+          assert.strictEqual(result._tag, "Failure");
+          assert.lengthOf(transport.upgrades, 0);
+        }
+        assertSourceRetained(before, yield* billingState(db), seed);
+      }),
+  );
+
+  it.effect(
+    "continues the captured upgrade without replacing source access before acceptance",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedUpgradePurchase(db);
+        const transport = makeUpgradeTransport(seed);
+        const before = yield* billingState(db);
+        const result = yield* subscribe(optionsFor(db, transport), inputFor(seed));
+        assert.strictEqual(result.status, "interaction_required");
+        assert.isNull(result.paymentUrl);
+        assert.strictEqual(result.invoice?.providerInvoiceId, "in_upgrade");
+        assert.strictEqual(result.invoice?.hostedUrl, transport.invoice.hosted_invoice_url);
+        assert.lengthOf(transport.upgrades, 1);
+        const wire = transport.upgrades[0]!.body;
+        const key = transport.upgrades[0]!.idempotencyKey;
+        assert(typeof key === "string");
+        assert.deepStrictEqual(Object.fromEntries(wire), {
+          payment_behavior: "pending_if_incomplete",
+          proration_behavior: "always_invoice",
+          billing_cycle_anchor: "unchanged",
+          proration_date: String(scheduledAt / 1000),
+          "items[0][id]": seed.subscriptionItemId,
+          "items[0][price]": "price_higher",
+          "items[0][quantity]": "1",
+          "metadata[synza_operation_id]": seed.operationId,
+          "metadata[synza_plan_version_id]": seed.targetVersionId,
+          "metadata[synza_request_id]": key,
+          "metadata[synza_transition_step]": "upgrade",
+        });
+        assert.strictEqual(transport.subscription.billing_cycle_anchor, sourceStartsAt / 1000);
+        const after = yield* billingState(db);
+        assertSourceRetained(before, after, seed);
+        // @lat: [[subscriptions#Conflicting and future changes]]
+        // Clearing cancellation does not depend on upgrade settlement.
+        assert.strictEqual(
+          after.subscriptions.find((row) => row.id === seed.targetAssignmentId)!.phase,
+          "ended",
+        );
+        assert.isFalse(transport.subscription.cancel_at_period_end);
+        const retry = yield* subscribe(optionsFor(db, transport), inputFor(seed));
+        assert.deepStrictEqual(retry, result);
+        assert.lengthOf(transport.upgrades, 1);
+        assert.deepStrictEqual((yield* billingState(db)).reportReceipts, before.reportReceipts);
+      }),
+  );
+
+  for (const first of ["payment", "terms"] as const) {
+    it.effect(`accepts only after both settlement and applied terms, with ${first} first`, () =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedUpgradePurchase(db);
+        const transport = makeUpgradeTransport(seed);
+        const options = optionsFor(db, transport);
+        const before = yield* billingState(db);
+        yield* subscribe(options, inputFor(seed));
+        if (first === "payment") transport.pay();
+        else transport.apply();
+        const incomplete = yield* subscribe(options, inputFor(seed));
+        assert.notStrictEqual(incomplete.status, "accepted");
+        assertSourceRetained(before, yield* billingState(db), seed);
+        if (first === "payment") transport.apply();
+        else transport.pay();
+        const accepted = yield* subscribe(options, inputFor(seed));
+        assert.strictEqual(accepted.status, "accepted");
+        const after = yield* billingState(db);
+        const operation = after.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
+        assert.strictEqual(operation.outcome, "accepted");
+        assert.isNotNull(operation.resultAssignmentId);
+        assert.strictEqual(operation.subscriptionId, seed.subscriptionId);
+        assert.strictEqual(
+          after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!.phase,
+          "ended",
+        );
+        const target = after.subscriptions.find((row) => row.id === operation.resultAssignmentId)!;
+        assert.strictEqual(target.planVersionId, seed.targetVersionId);
+        assert.strictEqual(target.sourceAssignmentId, seed.sourceAssignmentId);
+        assert.strictEqual(transport.subscription.billing_cycle_anchor, sourceStartsAt / 1000);
+        assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
+        const features = new Map(after.features.map((row) => [row.id, row.featureId]));
+        for (const policy of ["fresh", "continued"]) {
+          const prior = before.entitlements.find((row) => features.get(row.featureId) === policy)!;
+          const current = after.entitlements.find(
+            (row) => row.subscriptionId === target.id && features.get(row.featureId) === policy,
+          )!;
+          assert.isDefined(current);
+          assert.strictEqual(current.limit, 20n);
+          if (policy === "continued") {
+            assert.strictEqual(current.predecessorEntitlementId, prior.id);
+            assert.strictEqual(current.periodId, prior.periodId);
+            assert.deepStrictEqual(current.anchorAt, prior.anchorAt);
+            assert.strictEqual(current.baseConsumed, prior.baseConsumed);
+          } else {
+            assert.notStrictEqual(current.id, prior.id);
+            assert.notStrictEqual(current.periodId, prior.periodId);
+            assert.isNull(current.predecessorEntitlementId);
+            assert.strictEqual(current.baseConsumed, 0n);
+          }
+          const retained = after.entitlements.find((row) => row.id === prior.id)!;
+          for (const event of prior.accountingEvents)
+            assert.deepInclude(retained.accountingEvents, event);
+        }
+        const sends = transport.requests.length;
+        assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "accepted");
+        assert.strictEqual(transport.requests.length, sends);
+        assert.deepStrictEqual(yield* billingState(db), after);
+        assert.lengthOf(transport.upgrades, 1);
+      }),
+    );
+  }
+
+  // @lat: [[stripe#Subscription operations]]
+  it.effect("keeps the original unpaid invoice when latest_invoice changes to a paid invoice", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedUpgradePurchase(db);
+      const transport = makeUpgradeTransport(seed);
+      const options = optionsFor(db, transport);
+      yield* subscribe(options, inputFor(seed));
+      const before = yield* billingState(db);
+      const later = {
+        ...structuredClone(transport.invoice),
+        id: "in_later",
+        status: "paid",
+        amount_remaining: 0,
+        amount_paid: transport.invoice.total,
+      };
+      transport.additionalInvoices.push(later);
+      transport.subscription.latest_invoice = later.id;
+      const pending = yield* subscribe(options, inputFor(seed));
+      assert.strictEqual(pending.status, "interaction_required");
+      assert.strictEqual(pending.invoice?.providerInvoiceId, transport.invoice.id);
+      assertSourceRetained(before, yield* billingState(db), seed);
+      const operation = (yield* db.all(
+        app.synza_stripe_subscription.where({ id: seed.operationId }),
+      ))[0]!;
+      assert.strictEqual(
+        operation.retainedRequests!.find((request) => request.upgradeContext !== undefined)!
+          .observedResourceId,
+        transport.invoice.id,
+      );
+      transport.pay();
+      transport.apply();
+      assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "accepted");
+      const accepted = yield* billingState(db);
+      assert.isFalse(accepted.stripeInvoices.some((row) => row.invoiceId === later.id));
+      assert.lengthOf(transport.upgrades, 1);
+    }),
+  );
+
+  it.effect("blocks every cleanup and upgrade mutation when the source invoice is unpaid", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedUpgradePurchase(db);
+      const transport = makeUpgradeTransport(seed);
+      transport.source.invoice.status = "open";
+      transport.source.invoice.amount_paid = 0;
+      transport.source.invoice.amount_remaining = 2000;
+      transport.source.payment.status = "open";
+      transport.source.payment.amount_paid = 0;
+      transport.subscription.schedule = transport.schedule.id;
+      const before = yield* billingState(db);
+      yield* Effect.flip(subscribe(optionsFor(db, transport), inputFor(seed)));
+      assert.lengthOf(transport.mutations, 0);
+      assert.deepStrictEqual(yield* billingState(db), before);
+    }),
+  );
+
+  it.effect("keeps confirmed cleanup when upgrade payment fails and rejects another Plan", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedUpgradePurchase(db);
+      const transport = makeUpgradeTransport(seed);
+      const options = optionsFor(db, transport);
+      const before = yield* billingState(db);
+      yield* subscribe(options, inputFor(seed));
+      transport.payment.status = "open";
+      const result = yield* subscribe(options, inputFor(seed));
+      assert.notStrictEqual(result.status, "accepted");
+      assert.isFalse(transport.subscription.cancel_at_period_end);
+      const after = yield* billingState(db);
+      assertSourceRetained(before, after, seed);
+      assert.strictEqual(
+        after.subscriptions.find((row) => row.id === seed.targetAssignmentId)!.phase,
+        "ended",
+      );
+      const writes = transport.mutations.length;
+      yield* Effect.flip(
+        subscribe(options, {
+          ...inputFor(seed),
+          planId: "free",
+          requestKey: crypto.randomUUID(),
+        }),
+      );
+      assert.strictEqual(transport.mutations.length, writes);
+      assert.deepStrictEqual(yield* billingState(db), after);
+    }),
+  );
+
+  it.effect(
+    "recovers a lost response only when the invoice carries original target-request metadata",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedUpgradePurchase(db);
+        const transport = makeUpgradeTransport(seed);
+        // Explicit positive correlation variant; the default freezes source metadata.
+        transport.invoiceMetadataMode = "target";
+        const options = optionsFor(db, transport);
+        transport.afterUpgrade = async () => {
+          throw new Error("Lost upgrade response.");
+        };
+        yield* Effect.flip(subscribe(options, inputFor(seed)));
+        const attempts = transport.upgrades.length;
+        assert.isAbove(attempts, 0);
+        const original = transport.upgrades[0]!;
+        assert.isDefined(original.idempotencyKey);
+        for (const attempt of transport.upgrades) {
+          assert.strictEqual(attempt.idempotencyKey, original.idempotencyKey);
+          assert.strictEqual(attempt.body.toString(), original.body.toString());
+          assert.strictEqual(attempt.path, original.path);
+        }
+        transport.afterUpgrade = undefined;
+        const result = yield* subscribe(options, inputFor(seed));
+        assert.notStrictEqual(result.status, "accepted");
+        assert.lengthOf(transport.upgrades, attempts);
+        const operations = yield* db.all(
+          app.synza_stripe_subscription.where({ requestKey: seed.requestKey }),
+        );
+        assert.lengthOf(operations, 1);
+        assert.strictEqual(operations[0]!.id, seed.operationId);
+        transport.pay();
+        transport.apply();
+        assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "accepted");
+        assert.lengthOf(transport.upgrades, attempts);
+      }),
+  );
+
+  it.effect("blocks the upgrade when prerequisite cancellation cleanup is not confirmed", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedUpgradePurchase(db);
+      const transport = makeUpgradeTransport(seed);
+      transport.beforeMutation = async (_path, body) => {
+        if (body.get("cancel_at_period_end") === "false") throw new Error("Cleanup unavailable.");
+      };
+      const before = yield* billingState(db);
+      yield* Effect.flip(subscribe(optionsFor(db, transport), inputFor(seed)));
+      assert.lengthOf(transport.upgrades, 0);
+      assertSourceRetained(before, yield* billingState(db), seed);
+      assert.isTrue(transport.subscription.cancel_at_period_end);
+      assert.isAbove(transport.mutations.length, 0);
+      const operation = (yield* db.all(
+        app.synza_stripe_subscription.where({ id: seed.operationId }),
+      ))[0]!;
+      const request = operation.retainedRequests!.find(
+        (request) => request.parameters?.cancel_at_period_end === false,
+      );
+      assert.isDefined(request?.senderFinishedAt);
+      assert.strictEqual(request?.outcome, "unresolved");
+      assert.strictEqual(request?.requestId, transport.mutations.at(-1)!.idempotencyKey);
+    }),
+  );
+
+  // @lat: [[stripeExecution#Completion and recovery]]
+  it.effect("retains sender completion before interruption stops dependent upgrade work", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedUpgradePurchase(db);
+      const transport = makeUpgradeTransport(seed);
+      const entered = yield* Deferred.make<void>();
+      const response = yield* Deferred.make<void>();
+      const runPromise = Effect.runPromiseWith(yield* Effect.context());
+      transport.beforeMutation = async (_path, body) => {
+        if (body.get("cancel_at_period_end") !== "false") return;
+        await runPromise(
+          Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(response))),
+        );
+      };
+      const before = yield* billingState(db);
+      const exit = yield* Effect.gen(function* () {
+        const sender = yield* subscribe(optionsFor(db, transport), inputFor(seed)).pipe(
+          Effect.forkChild,
+        );
+        yield* Deferred.await(entered);
+        const inFlight = (yield* db.all(
+          app.synza_stripe_subscription.where({ id: seed.operationId }),
+        ))[0]!;
+        const unfinished = inFlight.retainedRequests!.find(
+          (request) => request.parameters?.cancel_at_period_end === false,
+        );
+        assert.isDefined(unfinished);
+        assert.isUndefined(unfinished!.senderFinishedAt);
+        assert.strictEqual(unfinished!.requestId, transport.mutations.at(-1)!.idempotencyKey);
+        const interrupted = yield* Fiber.interrupt(sender).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* Deferred.succeed(response, undefined);
+        yield* Fiber.join(interrupted);
+        return yield* Fiber.await(sender);
+      }).pipe(Effect.ensuring(Deferred.succeed(response, undefined)));
+      assert(Exit.isFailure(exit));
+      assert(Cause.hasInterruptsOnly(exit.cause));
+      const operation = (yield* db.all(
+        app.synza_stripe_subscription.where({ id: seed.operationId }),
+      ))[0]!;
+      const request = operation.retainedRequests!.find(
+        (request) => request.parameters?.cancel_at_period_end === false,
+      );
+      assert.isDefined(request?.senderFinishedAt);
+      assert.strictEqual(request?.outcome, "unresolved");
+      assert.strictEqual(request?.requestId, transport.mutations.at(-1)!.idempotencyKey);
+      assert.lengthOf(transport.upgrades, 0);
+      assertSourceRetained(before, yield* billingState(db), seed);
+    }),
+  );
+
+  it.effect("does not infer terminal closure from an elapsed pending-update deadline", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedUpgradePurchase(db);
+      const transport = makeUpgradeTransport(seed);
+      const options = optionsFor(db, transport);
+      yield* subscribe(options, inputFor(seed));
+      // Keep the current paid source period open while the pending update expires.
+      transport.subscription.pending_update!.expires_at = scheduledAt / 1000 + 1;
+      yield* TestClock.setTime(scheduledAt + 2000);
+      const result = yield* Effect.result(subscribe(options, inputFor(seed)));
+      if (result._tag === "Success") assert.notStrictEqual(result.success.status, "accepted");
+      const operation = (yield* db.all(
+        app.synza_stripe_subscription.where({ id: seed.operationId }),
+      ))[0]!;
+      assert.strictEqual(operation.outcome, "unresolved");
+      assert.lengthOf(transport.upgrades, 1);
+      assert.isBelow(scheduledAt + 2000, boundary);
+    }),
+  );
+
+  it.effect("rejects customer removal before any provider request", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedUpgradePurchase(db);
+      yield* billingTransaction(db, (tx) =>
+        tx.update(app.synza_customers, seed.customerRowId, {
+          removalId: crypto.randomUUID(),
+        }),
+      );
+      const transport = makeUpgradeTransport(seed);
+      const before = yield* billingState(db);
+      yield* Effect.flip(subscribe(optionsFor(db, transport), inputFor(seed)));
+      assert.lengthOf(transport.requests, 0);
+      assert.deepStrictEqual(yield* billingState(db), before);
+    }),
+  );
+
+  it.effect("accepts webhook settlement once and replays the claim without provider work", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedUpgradePurchase(db);
+      const transport = makeUpgradeTransport(seed);
+      const options = optionsFor(db, transport);
+      yield* subscribe(options, inputFor(seed));
+      transport.pay();
+      transport.apply();
+      const input = upgradeInput(seed, transport);
+      const receipt = yield* receiveWebhookEvent(options, input);
+      const claim = (yield* claimWebhookEvent(options, receipt))!;
+      assert.isNotNull(claim);
+      const before = yield* billingState(db);
+      assert.deepStrictEqual(yield* consumeUpgradeNotification(options, claim), { changed: true });
+      const after = yield* billingState(db);
+      assert.strictEqual(
+        after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
+        "accepted",
+      );
+      assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
+      assert.strictEqual(
+        after.webhookEvents.find((row) => row.eventId === input.webhookIdentities.eventId)!.status,
+        "processed",
+      );
+      const requests = transport.requests.length;
+      assert.deepStrictEqual(yield* consumeUpgradeNotification(options, claim), { changed: false });
+      assert.strictEqual(transport.requests.length, requests);
+      assert.deepStrictEqual(yield* billingState(db), after);
+      assert.lengthOf(transport.upgrades, 1);
+    }),
+  );
+
+  it.effect(
+    "rolls back settled replacement, allowances, invoice and outcome when receipt completion fails",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedUpgradePurchase(db);
+        const transport = makeUpgradeTransport(seed);
+        const options = optionsFor(db, transport);
+        yield* subscribe(options, inputFor(seed));
+        transport.pay();
+        transport.apply();
+        const receipt = yield* receiveWebhookEvent(options, upgradeInput(seed, transport));
+        const claim = (yield* claimWebhookEvent(options, receipt))!;
+        const before = yield* billingState(db);
+        let injected = false;
+        const failing: JazzDb = {
+          ...db,
+          serializableTransaction: (body) =>
+            db.serializableTransaction((tx) =>
+              body({
+                ...tx,
+                update: Effect.fnUntraced(function* (table, id, data, writeOptions) {
+                  yield* tx.update(table, id, data, writeOptions);
+                  if (id === receipt.eventRowId) {
+                    injected = true;
+                    return yield* new JazzError({
+                      operation: "update",
+                      cause: "Lost settled receipt completion.",
+                    });
+                  }
+                }),
+              }),
+            ),
+        };
+        yield* Effect.flip(consumeUpgradeNotification({ ...options, db: failing }, claim));
+        assert.isTrue(injected);
+        assert.deepStrictEqual(yield* billingState(db), before);
+        assert.deepStrictEqual(yield* consumeUpgradeNotification(options, claim), {
+          changed: true,
+        });
+        const after = yield* billingState(db);
+        const operation = after.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
+        assert.strictEqual(operation.outcome, "accepted");
+        assert.isNotNull(operation.resultAssignmentId);
+        assert.lengthOf(
+          after.subscriptions.filter((row) => row.planVersionId === seed.targetVersionId),
+          1,
+        );
+        assert.lengthOf(
+          after.entitlements.filter((row) => row.subscriptionId === operation.resultAssignmentId),
+          2,
+        );
+        assert.lengthOf(
+          after.stripeInvoices.filter((row) => row.invoiceId === "in_upgrade"),
+          1,
+        );
+        assert.strictEqual(
+          after.webhookEvents.find((row) => row.id === receipt.eventRowId)!.status,
+          "processed",
+        );
+        assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
+        assert.deepStrictEqual(yield* consumeUpgradeNotification(options, claim), {
+          changed: false,
+        });
+        assert.deepStrictEqual(yield* billingState(db), after);
+        assert.lengthOf(transport.upgrades, 1);
+      }),
+  );
+
+  it.effect(
+    "uses the original invoice when invoice.paid carries a different continuation request",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedUpgradePurchase(db);
+        const transport = makeUpgradeTransport(seed);
+        const options = optionsFor(db, transport);
+        yield* subscribe(options, inputFor(seed));
+        transport.pay();
+        transport.apply();
+        const input = { ...upgradeInput(seed, transport), requestKey: crypto.randomUUID() };
+        const receipt = yield* receiveWebhookEvent(options, input);
+        const claim = (yield* claimWebhookEvent(options, receipt))!;
+        assert.deepStrictEqual(yield* consumeUpgradeNotification(options, claim), {
+          changed: true,
+        });
+        assert.lengthOf(transport.upgrades, 1);
+        assert.strictEqual(
+          (yield* db.all(app.synza_stripe_subscription.where({ id: seed.operationId })))[0]!
+            .outcome,
+          "accepted",
+        );
+      }),
+  );
+
+  it.effect("rejects a replaced upgrade webhook claim before any provider read", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedUpgradePurchase(db);
+      const transport = makeUpgradeTransport(seed);
+      const options = optionsFor(db, transport);
+      yield* subscribe(options, inputFor(seed));
+      const receipt = yield* receiveWebhookEvent(options, upgradeInput(seed, transport));
+      const claim = (yield* claimWebhookEvent(options, receipt))!;
+      yield* TestClock.setTime(scheduledAt + webhookClaimLeaseMilliseconds);
+      const replacement = yield* claimWebhookEvent(options, receipt);
+      assert.isNotNull(replacement);
+      assert.notStrictEqual(replacement!.claimId, claim.claimId);
+      const before = yield* billingState(db);
+      const requests = transport.requests.length;
+      yield* Effect.flip(consumeUpgradeNotification(options, claim));
+      assert.strictEqual(transport.requests.length, requests);
+      assert.deepStrictEqual(yield* billingState(db), before);
+    }),
+  );
+
+  it.effect("does not accept payment after customer removal starts during webhook reads", () =>
+    Effect.gen(function* () {
+      const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+      const db = yield* openWebhookStore();
+      const seed = yield* seedUpgradePurchase(db);
+      const transport = makeUpgradeTransport(seed);
+      const options = optionsFor(db, transport);
+      yield* subscribe(options, inputFor(seed));
+      transport.pay();
+      transport.apply();
+      const receipt = yield* receiveWebhookEvent(options, upgradeInput(seed, transport));
+      const claim = (yield* claimWebhookEvent(options, receipt))!;
+      transport.beforeInvoiceRead = async () => {
+        transport.beforeInvoiceRead = undefined;
+        await runPromise(
+          billingTransaction(db, (tx) =>
+            tx.update(app.synza_customers, seed.customerRowId, { removalId: crypto.randomUUID() }),
+          ),
+        );
+      };
+      const before = yield* billingState(db);
+      yield* Effect.flip(consumeUpgradeNotification(options, claim));
+      const after = yield* billingState(db);
+      assert.deepStrictEqual(after.subscriptions, before.subscriptions);
+      assert.deepStrictEqual(after.entitlements, before.entitlements);
+      assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
+      assert.strictEqual(
+        after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
+        "unresolved",
+      );
+      assert.notStrictEqual(
+        after.webhookEvents.find((row) => row.id === receipt.eventRowId)?.status,
+        "processed",
+      );
+    }),
+  );
+
+  it.effect.each(["outcome", "receipt"] as const)(
+    "accepts exact unpaid void and webhook completion atomically across a failed %s write",
+    (failedWrite) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedUpgradePurchase(db);
+        const transport = makeUpgradeTransport(seed);
+        const options = optionsFor(db, transport);
+        yield* subscribe(options, inputFor(seed));
+        transport.invoice.status = "void";
+        transport.invoice.status_transitions.voided_at = scheduledAt / 1000 + 1;
+        transport.payment.status = "canceled";
+        transport.subscription.pending_update = null;
+        yield* TestClock.setTime(scheduledAt + 2000);
+        const input = upgradeInput(seed, transport);
+        const expired = {
+          ...input,
+          webhookIdentities: {
+            ...input.webhookIdentities,
+            type: "customer.subscription.pending_update_expired" as const,
+          },
+        };
+        const receipt = yield* receiveWebhookEvent(options, expired);
+        const claim = (yield* claimWebhookEvent(options, receipt))!;
+        const before = yield* billingState(db);
+        let injected = false;
+        const failing: JazzDb = {
+          ...db,
+          serializableTransaction: (body) =>
+            db.serializableTransaction((tx) =>
+              body({
+                ...tx,
+                update: Effect.fnUntraced(function* (table, id, data, writeOptions) {
+                  yield* tx.update(table, id, data, writeOptions);
+                  if (id === (failedWrite === "outcome" ? seed.operationId : receipt.eventRowId)) {
+                    injected = true;
+                    return yield* new JazzError({
+                      operation: "update",
+                      cause: "Lost terminal acceptance.",
+                    });
+                  }
+                }),
+              }),
+            ),
+        };
+        yield* Effect.flip(consumeUpgradeNotification({ ...options, db: failing }, claim));
+        assert.isTrue(injected);
+        assert.deepStrictEqual(yield* billingState(db), before);
+        assert.deepStrictEqual(yield* consumeUpgradeNotification(options, claim), {
+          changed: false,
+        });
+        const after = yield* billingState(db);
+        assert.strictEqual(
+          after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
+          "terminalUnpaid",
+        );
+        assert.strictEqual(
+          after.webhookEvents.find((row) => row.id === receipt.eventRowId)!.status,
+          "processed",
+        );
+        assert.deepStrictEqual(after.subscriptions, before.subscriptions);
+        assert.deepStrictEqual(after.entitlements, before.entitlements);
+        assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
+        const requests = transport.requests.length;
+        assert.deepStrictEqual(yield* consumeUpgradeNotification(options, claim), {
+          changed: false,
+        });
+        assert.strictEqual(transport.requests.length, requests);
+        const closed = yield* Effect.flip(subscribe(options, inputFor(seed)));
+        assert.strictEqual(closed.code, "CONFLICT");
+        assert.lengthOf(transport.upgrades, 1);
+      }),
+  );
+
+  it.effect.each([
+    "openAllocation",
+    "pendingUpdate",
+    "differentSource",
+    "quantity",
+    "changedPeriod",
+    "unfinishedSender",
+  ] as const)("does not close a void invoice with %s evidence still unresolved", (remaining) =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedUpgradePurchase(db);
+      const transport = makeUpgradeTransport(seed);
+      const options = optionsFor(db, transport);
+      yield* subscribe(options, inputFor(seed));
+      transport.invoice.status = "void";
+      transport.invoice.status_transitions.voided_at = scheduledAt / 1000;
+      transport.payment.status = remaining === "openAllocation" ? "open" : "canceled";
+      if (remaining !== "pendingUpdate") transport.subscription.pending_update = null;
+      if (remaining === "differentSource") transport.apply();
+      if (remaining === "quantity") transport.subscription.items.data[0]!.quantity = 2;
+      if (remaining === "changedPeriod")
+        transport.subscription.items.data[0]!.current_period_start += 1;
+      if (remaining === "unfinishedSender") {
+        const operation = (yield* db.all(
+          app.synza_stripe_subscription.where({ id: seed.operationId }),
+        ))[0]!;
+        yield* db.serializableTransaction((tx) =>
+          tx.update(app.synza_stripe_subscription, seed.operationId, {
+            retainedRequests: operation.retainedRequests!.map((request) => {
+              const unfinished = { ...request };
+              delete unfinished.senderFinishedAt;
+              return unfinished;
+            }),
+          }),
+        );
+        yield* TestClock.setTime(scheduledAt + 25 * 60 * 60 * 1000);
+      }
+      const before = yield* billingState(db);
+      const mutations = transport.mutations.length;
+      const result = yield* Effect.result(subscribe(options, inputFor(seed)));
+      if (result._tag === "Success") assert.notStrictEqual(result.success.status, "accepted");
+      const operation = (yield* db.all(
+        app.synza_stripe_subscription.where({ id: seed.operationId }),
+      ))[0]!;
+      assert.strictEqual(operation.outcome, "unresolved");
+      assertSourceRetained(before, yield* billingState(db), seed);
+      assert.strictEqual(transport.mutations.length, mutations);
+      assert.lengthOf(transport.upgrades, 1);
+    }),
+  );
+
+  it.effect(
+    "retains verified target cancellation and schedule facts without repeating cleanup",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedUpgradePurchase(db);
+        const transport = makeUpgradeTransport(seed);
+        const options = optionsFor(db, transport);
+        yield* subscribe(options, inputFor(seed));
+        const mutations = transport.mutations.length;
+        transport.pay();
+        transport.apply();
+        // Future intent changed after the original update; acceptance records
+        // verified provider facts instead of assuming cleanup still describes them.
+        transport.subscription.cancel_at_period_end = true;
+        transport.subscription.cancel_at = boundary / 1000;
+        transport.subscription.schedule = transport.schedule.id;
+        assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "accepted");
+        const operation = (yield* db.all(
+          app.synza_stripe_subscription.where({ id: seed.operationId }),
+        ))[0]!;
+        assert.isTrue(operation.cancelAtPeriodEnd);
+        assert.strictEqual(operation.subscriptionScheduleId, transport.schedule.id);
+        assert.strictEqual(operation.subscriptionId, seed.subscriptionId);
+        assert.strictEqual(transport.mutations.length, mutations);
+        assert.isTrue(transport.subscription.cancel_at_period_end);
+        assert.strictEqual(transport.subscription.schedule, transport.schedule.id);
+        assert.lengthOf(transport.upgrades, 1);
+      }),
+  );
+
+  it.effect("recovers a failed invoice checkpoint from explicit target-request metadata", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedUpgradePurchase(db);
+      const transport = makeUpgradeTransport(seed);
+      transport.invoiceMetadataMode = "target";
+      let injected = false;
+      const failing: JazzDb = {
+        ...db,
+        serializableTransaction: (body) =>
+          db.serializableTransaction((tx) =>
+            body({
+              ...tx,
+              update: Effect.fnUntraced(function* (table, id, data, writeOptions) {
+                yield* tx.update(table, id, data, writeOptions);
+                if (id === seed.operationId && !injected) {
+                  const operation = (yield* tx.all(
+                    app.synza_stripe_subscription.where({ id }),
+                  ))[0]!;
+                  if (
+                    operation.retainedRequests?.some(
+                      (request) => request.observedResourceId === "in_upgrade",
+                    )
+                  ) {
+                    injected = true;
+                    return yield* new JazzError({
+                      operation: "update",
+                      cause: "Lost original invoice checkpoint.",
+                    });
+                  }
+                }
+              }),
+            }),
+          ),
+      };
+      yield* Effect.flip(subscribe(optionsFor(failing, transport), inputFor(seed)));
+      assert.isTrue(injected);
+      assert.lengthOf(transport.upgrades, 1);
+      const interrupted = (yield* db.all(
+        app.synza_stripe_subscription.where({ id: seed.operationId }),
+      ))[0]!;
+      const request = interrupted.retainedRequests!.find(
+        (value) => value.upgradeContext !== undefined,
+      )!;
+      assert.isDefined(request.senderFinishedAt);
+      assert.isUndefined(request.observedResourceId);
+      transport.pay();
+      transport.apply();
+      assert.strictEqual(
+        (yield* subscribe(optionsFor(db, transport), inputFor(seed))).status,
+        "accepted",
+      );
+      const accepted = (yield* db.all(
+        app.synza_stripe_subscription.where({ id: seed.operationId }),
+      ))[0]!;
+      const recovered = accepted.retainedRequests!.find(
+        (value) => value.requestId === request.requestId,
+      )!;
+      assert.strictEqual(recovered.observedResourceId, "in_upgrade");
+      assert.strictEqual(recovered.idempotencyKey, request.idempotencyKey);
+      assert.deepStrictEqual(recovered.parameters, request.parameters);
+      assert.lengthOf(transport.upgrades, 1);
+    }),
+  );
+
+  it.effect("uses the first upgrade invoice as paid source proof for the next upgrade", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedUpgradePurchase(db);
+      const transport = makeUpgradeTransport(seed);
+      const options = optionsFor(db, transport);
+      transport.acceptImmediately = true;
+      assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "accepted");
+      const first = yield* billingState(db);
+      const firstOperation = first.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
+      transport.prepareNext();
+      transport.acceptImmediately = false;
+      const nextInput = { ...inputFor(seed), planId: "highest", requestKey: crypto.randomUUID() };
+      assert.strictEqual((yield* subscribe(options, nextInput)).status, "interaction_required");
+      const pending = yield* billingState(db);
+      assert.deepStrictEqual(pending.entitlements, first.entitlements);
+      assert.deepStrictEqual(pending.reportReceipts, first.reportReceipts);
+      assert.strictEqual(
+        pending.subscriptions.find((row) => row.id === firstOperation.resultAssignmentId)!.phase,
+        "assigned",
+      );
+      transport.pay();
+      transport.apply();
+      assert.strictEqual((yield* subscribe(options, nextInput)).status, "accepted");
+      const after = yield* billingState(db);
+      const second = after.stripeSubscriptions.find(
+        (row) => row.requestKey === nextInput.requestKey,
+      )!;
+      assert.strictEqual(second.planVersionId, seed.highestVersionId);
+      assert.strictEqual(second.sourceAssignmentId, firstOperation.resultAssignmentId);
+      assert.strictEqual(second.subscriptionId, seed.subscriptionId);
+      const request = second.retainedRequests!.find((value) => value.upgradeContext !== undefined)!;
+      assert.strictEqual(request.upgradeContext!.sourceInvoiceId, "in_upgrade");
+      assert.strictEqual(request.upgradeContext!.sourceOperationId, seed.operationId);
+      assert.strictEqual(transport.subscription.billing_cycle_anchor, sourceStartsAt / 1000);
+      assert.deepStrictEqual(after.reportReceipts, first.reportReceipts);
+      assert.lengthOf(transport.upgrades, 2);
+      const requests = transport.requests.length;
+      assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "accepted");
+      assert.strictEqual(transport.requests.length, requests);
+      assert.deepStrictEqual(yield* billingState(db), after);
+    }),
+  );
+
+  it.effect(
+    "requires original signed request proof when the invoice checkpoint and target metadata are absent",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedUpgradePurchase(db);
+        const transport = makeUpgradeTransport(seed);
+        const options = optionsFor(db, transport);
+        let injected = false;
+        const failing: JazzDb = {
+          ...db,
+          serializableTransaction: (body) =>
+            db.serializableTransaction((tx) =>
+              body({
+                ...tx,
+                update: Effect.fnUntraced(function* (table, id, data, writeOptions) {
+                  yield* tx.update(table, id, data, writeOptions);
+                  if (id === seed.operationId && !injected) {
+                    const operation = (yield* tx.all(
+                      app.synza_stripe_subscription.where({ id }),
+                    ))[0]!;
+                    if (
+                      operation.retainedRequests?.some(
+                        (request) => request.observedResourceId === "in_upgrade",
+                      )
+                    ) {
+                      injected = true;
+                      return yield* new JazzError({
+                        operation: "update",
+                        cause: "Lost causal invoice checkpoint.",
+                      });
+                    }
+                  }
+                }),
+              }),
+            ),
+        };
+        yield* Effect.flip(subscribe({ ...options, db: failing }, inputFor(seed)));
+        assert.isTrue(injected);
+        const interrupted = (yield* db.all(
+          app.synza_stripe_subscription.where({ id: seed.operationId }),
+        ))[0]!;
+        const request = interrupted.retainedRequests!.find(
+          (value) => value.upgradeContext !== undefined,
+        )!;
+        assert.isUndefined(request.observedResourceId);
+        assert.isDefined(request.senderFinishedAt);
+        // Stripe may freeze the source metadata on the invoice before updating
+        // the Subscription. Economic line matching does not prove request identity.
+        assert.notStrictEqual(
+          transport.invoice.parent.subscription_details.metadata.synza_request_id,
+          request.requestId,
+        );
+        transport.pay();
+        transport.apply();
+        const before = yield* billingState(db);
+        const unknown = yield* Effect.flip(subscribe(options, inputFor(seed)));
+        assert.strictEqual(unknown.code, "OUTCOME_UNKNOWN");
+        assert.deepStrictEqual(yield* billingState(db), before);
+        assert.lengthOf(transport.upgrades, 1);
+
+        const observation = upgradeInput(seed, transport);
+        const laterPayment = { ...observation, requestKey: crypto.randomUUID() };
+        const lateReceipt = yield* receiveWebhookEvent(options, laterPayment);
+        const lateClaim = (yield* claimWebhookEvent(options, lateReceipt))!;
+        const blocked = yield* Effect.flip(consumeUpgradeNotification(options, lateClaim));
+        assert.strictEqual(blocked.code, "OUTCOME_UNKNOWN");
+        const pending = yield* billingState(db);
+        assert.deepStrictEqual(pending.subscriptions, before.subscriptions);
+        assert.deepStrictEqual(pending.entitlements, before.entitlements);
+        assert.deepStrictEqual(pending.reportReceipts, before.reportReceipts);
+        assert.notStrictEqual(
+          pending.webhookEvents.find((row) => row.id === lateReceipt.eventRowId)!.status,
+          "processed",
+        );
+        assert.strictEqual(
+          pending.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
+          "unresolved",
+        );
+
+        const originalObservation = {
+          ...observation,
+          requestKey: request.requestId,
+          webhookIdentities: { ...observation.webhookIdentities, eventId: crypto.randomUUID() },
+        };
+        const receipt = yield* receiveWebhookEvent(options, originalObservation);
+        const claim = (yield* claimWebhookEvent(options, receipt))!;
+        assert.deepStrictEqual(yield* consumeUpgradeNotification(options, claim), {
+          changed: true,
+        });
+        const accepted = yield* billingState(db);
+        assert.strictEqual(
+          accepted.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
+          "accepted",
+        );
+        assert.deepStrictEqual(accepted.reportReceipts, before.reportReceipts);
+        assert.lengthOf(transport.upgrades, 1);
+        assert.deepStrictEqual(yield* consumeUpgradeNotification(options, lateClaim), {
+          changed: false,
+        });
+        assert.deepStrictEqual((yield* billingState(db)).entitlements, accepted.entitlements);
+        assert.lengthOf(transport.upgrades, 1);
+      }),
+  );
+
+  it.effect(
+    "retains sender completion without activation when removal starts during the upgrade",
+    () =>
+      Effect.gen(function* () {
+        const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+        const db = yield* openWebhookStore();
+        const seed = yield* seedUpgradePurchase(db);
+        const transport = makeUpgradeTransport(seed);
+        transport.acceptImmediately = true;
+        transport.afterUpgrade = () =>
+          runPromise(
+            billingTransaction(db, (tx) =>
+              tx.update(app.synza_customers, seed.customerRowId, {
+                removalId: crypto.randomUUID(),
+              }),
+            ),
+          );
+        const before = yield* billingState(db);
+        yield* Effect.flip(subscribe(optionsFor(db, transport), inputFor(seed)));
+        const after = yield* billingState(db);
+        const operation = after.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
+        const request = operation.retainedRequests!.find(
+          (value) => value.upgradeContext !== undefined,
+        )!;
+        assert.isDefined(request.senderFinishedAt);
+        assert.strictEqual(operation.outcome, "unresolved");
+        assert.isNull(operation.resultAssignmentId);
+        assert.deepStrictEqual(after.entitlements, before.entitlements);
+        assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
+        assert.deepStrictEqual(
+          after.subscriptions.find((row) => row.id === seed.sourceAssignmentId),
+          before.subscriptions.find((row) => row.id === seed.sourceAssignmentId),
+        );
+        assert.lengthOf(transport.upgrades, 1);
+      }),
+  );
+});
