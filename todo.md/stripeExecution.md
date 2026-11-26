@@ -32,6 +32,10 @@ Dependencies: [Setup](setup.md) owns lifecycle admission; [Subscriptions](subscr
 
 Exclusions: [Catalog](catalog.md) owns publication, Product coordination, and Catalog recovery. Reuse common request machinery without duplicating those tasks. Host callbacks remain best-effort.
 
+- [x] [done] Process signed upgrade notifications ([consumer](../packages/stripe/src/webhook/consumeUpgradeNotification.ts)) and retain removal recovery.
+  - Evidence: [upgrade checks](../packages/stripe/test/webhook/upgradePurchase.test.ts), [pending-correlation checks](../packages/stripe/test/webhook/upgradePending.test.ts), [ingress checks](../packages/stripe/test/webhook/webhook.ingress.test.ts), and [restart check](../packages/stripe/test/webhook/upgradeRestart.test.ts).
+  - Limits: fresh test baseline only; no existing-store migration or live Stripe verification. Missing original-invoice correlation remains unknown under [upgrade recovery](../lat.md/interfaces/stripe.md#subscription-operations).
+
 - [x] [done] Process signed Checkout completion and continue retained removal cleanup without activating disabled Customers.
   - Evidence: [consumer](../packages/stripe/src/webhook/consumeCheckoutCompleted.ts), [Checkout checks](../packages/stripe/test/webhook/checkoutCompleted.test.ts), [ingress checks](../packages/stripe/test/webhook/webhook.ingress.test.ts).
   - Limits: Jazz/SQLite with Stripe HTTP doubles; fresh fixture only. Existing-store upgrades and live Stripe remain unverified.

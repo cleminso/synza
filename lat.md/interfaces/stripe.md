@@ -175,6 +175,10 @@ Use [[subscriptions#Plan selection|selection rules]], [[subscriptions#Cross-curr
 
 [[subscriptions#Immediate upgrade charges|Immediate upgrade charging]] owns the unpaid-source gate and proration rule. Keep the source assignment until target activation is accepted. Verify qualifying settlement and applied target terms separately; a returned Subscription, paid invoice marker, or pending-update notification alone is insufficient. If an update creates no invoice or no pending update, the same verification gate still applies.
 
+The immediate-upgrade executor freezes the proration instant and source evidence before updating one existing item. Configure card collection separately when required. Continue payment on the original invoice without repeating the upgrade. A verified unpaid void closes the operation only after its sender stopped, no live payment allocation remains, and the unchanged source terms are observed without a pending update. Expiry alone does not establish this result.
+
+Recovery requires a causal link to the original invoice: a retained response result, original-request event evidence, or matching invoice target metadata. If the response and checkpoint are lost and invoice metadata retains source values, a later payment request does not supply that link. Keep the outcome unknown, even after payment; matching proration amounts or current Subscription state is insufficient.
+
 Schedules do not grant target access or override [[subscriptions#Scheduled activation|activation timing]]. Synza accepts activation from verified facts, not merely because a local timer or scheduled boundary was reached.
 
 Cross-currency replacement follows [[provider#Cross-currency verification|verification sequencing]] and [[subscriptions#Cross-currency replacement|overlap and compensation rules]]. It does not use a Subscription Schedule, even when the interval changes.

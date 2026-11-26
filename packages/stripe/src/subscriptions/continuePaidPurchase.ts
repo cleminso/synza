@@ -16,18 +16,21 @@ import {
   AppliedTermsSchema,
   CapturedIntentSchema,
   InvoiceLineEvidenceReadSchema,
+  RetainedRequestsReadSchema,
 } from "../jazz/stripe.payloads.ts";
 import { resolveCapturedSelection } from "./admitPurchase.command.ts";
 import { continuePaidTransition, type PaidTransitionContext } from "./paidTransition.ts";
 import {
   makePaidTransitionStore,
   paidTransitionError,
+  paidTransitionStep,
   type PaidTransitionClearance,
 } from "./paidTransition.storage.ts";
 import { publicPurchaseError, type PurchaseOperation } from "./purchase.storage.ts";
 import type { CheckoutOptions, CheckoutTables } from "./checkoutPurchase.storage.ts";
+import { continueUpgradePurchase } from "./upgradePurchase.ts";
 
-type SourceInvoice = { id: string; customerId: string; lineEvidence: unknown };
+type SourceInvoice = { id: string; invoiceId: string; customerId: string; lineEvidence: unknown };
 export type PaidPurchaseTables = {
   synza_stripe_invoice: TableProxy<SourceInvoice, unknown> & {
     where(filter: { customerId: string }): QueryBuilder<SourceInvoice>;
@@ -37,19 +40,28 @@ export type PaidPurchaseTables = {
 
 /** Cross-currency payment is verified by Checkout before source cancellation. */
 export function paidPurchaseKind(
-  source: { planId: string; amountMinor: bigint | null; currency: string | null; billingInterval: string | null },
-  target: { planId: string; amountMinor: bigint | null; currency: string | null; billingInterval: string | null },
+  source: {
+    planId: string;
+    amountMinor: bigint | null;
+    currency: string | null;
+    billingInterval: string | null;
+  },
+  target: {
+    planId: string;
+    amountMinor: bigint | null;
+    currency: string | null;
+    billingInterval: string | null;
+  },
   resume: boolean,
-): "resume" | "free" | "schedule" | "crossCurrencyCancellation" | undefined {
+): "resume" | "free" | "schedule" | "upgrade" | "crossCurrencyCancellation" | undefined {
   if (source.amountMinor === null) return;
   if (resume) return "resume";
   if (target.amountMinor === null) return "free";
   if (source.currency !== target.currency) {
-    return source.planId !== target.planId
-      ? "crossCurrencyCancellation" : undefined;
+    return source.planId !== target.planId ? "crossCurrencyCancellation" : undefined;
   }
   if (source.billingInterval === target.billingInterval && target.amountMinor > source.amountMinor)
-    return;
+    return "upgrade";
   return "schedule";
 }
 
@@ -86,16 +98,20 @@ export const readPaidPurchase = Effect.fnUntraced(function* (
   const sourceVersion = versions.find((row) => row.id === source?.planVersionId);
   const target = versions.find((row) => row.id === operation.planVersionId);
   const now = yield* DateTime.nowAsDate;
-  const kind = sourceVersion && target
-    ? paidPurchaseKind(sourceVersion, target, operation.requestedTransition === "resume")
-    : undefined;
+  const kind =
+    sourceVersion && target
+      ? paidPurchaseKind(sourceVersion, target, operation.requestedTransition === "resume")
+      : undefined;
   if (
     !source ||
     !sourceVersion ||
     !target ||
     (assignmentStateAt(source, now) !== "current" &&
-      !(kind === "crossCurrencyCancellation" &&
-        source.phase === "ended" && selection.source?.id === source.id)) ||
+      !(
+        kind === "crossCurrencyCancellation" &&
+        source.phase === "ended" &&
+        selection.source?.id === source.id
+      )) ||
     !operation.sourceSubscriptionId
   ) {
     return yield* Effect.fail(paidTransitionError("The captured paid source is unavailable."));
@@ -126,13 +142,24 @@ export const readPaidPurchase = Effect.fnUntraced(function* (
     const evidence = yield* Schema.decodeUnknownEffect(InvoiceLineEvidenceReadSchema)(
       invoice.lineEvidence,
     ).pipe(Effect.mapError(() => paidTransitionError("Source invoice evidence is invalid.")));
-    lines.push(...evidence);
+    lines.push(...evidence.map((line) => ({ ...line, invoiceId: invoice.invoiceId })));
   }
-  const facts: Array<{ itemId: string; priceId: string; boundary: number }> = [];
+  const facts: Array<{
+    itemId: string;
+    priceId: string;
+    boundary: number;
+    periodStartsAt: number;
+    invoiceId: string;
+    operationId: string;
+  }> = [];
   for (const row of linked) {
-    const applied = yield* Schema.decodeUnknownEffect(AppliedTermsSchema)(
-      row.appliedTerms,
-    ).pipe(Effect.mapError(() => paidTransitionError("Source applied terms are invalid.")));
+    const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
+      row.retainedRequests ?? [],
+    ).pipe(Effect.mapError(() => paidTransitionError("Source request evidence is invalid.")));
+    const upgrade = requests.find((request) => paidTransitionStep(request) === "upgrade");
+    const applied = yield* Schema.decodeUnknownEffect(AppliedTermsSchema)(row.appliedTerms).pipe(
+      Effect.mapError(() => paidTransitionError("Source applied terms are invalid.")),
+    );
     const periods = lines.filter(
       (value) =>
         value.operationId === row.id &&
@@ -140,14 +167,26 @@ export const readPaidPurchase = Effect.fnUntraced(function* (
         value.subscriptionId === operation.sourceSubscriptionId &&
         value.subscriptionItemId === applied.subscriptionItemId &&
         value.priceId === applied.priceId &&
-        !value.proration &&
+        (!value.proration ||
+          (upgrade?.upgradeContext !== undefined &&
+            upgrade.observedResourceId === value.invoiceId &&
+            upgrade.upgradeContext.periodEndsAt === Date.parse(value.periodEndsAt) / 1000)) &&
         Date.parse(value.periodStartsAt) <= operation.recordedAt.getTime() &&
         operation.recordedAt.getTime() < Date.parse(value.periodEndsAt),
     );
     for (const period of periods) {
       const boundary = Date.parse(period.periodEndsAt) / 1000;
       if (!Number.isSafeInteger(boundary)) continue;
-      facts.push({ itemId: applied.subscriptionItemId, priceId: applied.priceId, boundary });
+      facts.push({
+        itemId: applied.subscriptionItemId,
+        priceId: applied.priceId,
+        boundary,
+        periodStartsAt: period.proration
+          ? upgrade!.upgradeContext!.periodStartsAt
+          : Date.parse(period.periodStartsAt) / 1000,
+        invoiceId: period.invoiceId,
+        operationId: row.id,
+      });
     }
   }
   const fact = facts[0];
@@ -165,7 +204,9 @@ export const readPaidPurchase = Effect.fnUntraced(function* (
     );
   }
   if (source.phase === "ended" && source.endedAt?.getTime() !== fact.boundary * 1000) {
-    return yield* Effect.fail(paidTransitionError("The captured source termination differs from its original boundary."));
+    return yield* Effect.fail(
+      paidTransitionError("The captured source termination differs from its original boundary."),
+    );
   }
   const associations = yield* tx.all(
     tables.synza_stripe_customer.where({ customerId: operation.customerId }),
@@ -186,12 +227,12 @@ export const readPaidPurchase = Effect.fnUntraced(function* (
     return yield* Effect.fail(paidTransitionError("Source provider linkage is incomplete."));
   }
   const targetMappings =
-    kind === "schedule"
+    kind === "schedule" || kind === "upgrade"
       ? yield* tx.all(tables.synza_stripe_product.where({ planVersionId: target.id }))
       : [];
   const mapping = targetMappings[0];
   if (
-    kind === "schedule" &&
+    (kind === "schedule" || kind === "upgrade") &&
     (targetMappings.length !== 1 ||
       !mapping?.mappingVerifiedAt ||
       !mapping.stripePriceId ||
@@ -204,11 +245,13 @@ export const readPaidPurchase = Effect.fnUntraced(function* (
     operation,
     source,
     target,
+    sourceVersion,
     kind,
     fact,
     stripeCustomerId: association.stripeCustomerId,
     scope: sourceMapping.publicationScope,
     targetPriceId: mapping?.stripePriceId ?? undefined,
+    sourceProductId: sourceMapping.stripeProductId,
   };
 });
 
@@ -241,7 +284,7 @@ const readFuturePurchases = Effect.fnUntraced(function* (
   });
 });
 
-const clearLocalFuture = Effect.fnUntraced(function* (
+export const clearLocalFuture = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: PaidPurchaseTables,
   operation: PurchaseOperation,
@@ -292,8 +335,11 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
   const transaction = <A, E>(body: (tx: JazzTransaction) => Effect.Effect<A, E>) =>
     billingTransaction(options.db, body).pipe(Effect.mapError(publicPurchaseError));
   const captured = yield* transaction((tx) => readPaidPurchase(tx, options.tables, operationId));
+  if (captured.kind === "upgrade") return yield* continueUpgradePurchase(options, operationId);
   if (captured.kind === "crossCurrencyCancellation") {
-    return yield* Effect.fail(paidTransitionError("Checkout must verify the target before source cancellation."));
+    return yield* Effect.fail(
+      paidTransitionError("Checkout must verify the target before source cancellation."),
+    );
   }
   const stripe = yield* customerStripeClient(options.apiKey, options.stripeConfig);
   const destination = yield* stripeDestination(stripe, customerRequestOptions).pipe(

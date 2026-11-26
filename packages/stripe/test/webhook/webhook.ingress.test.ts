@@ -50,18 +50,20 @@ function snapshot() {
         lines: {
           object: "list",
           has_more: false,
-          data: [{
-            id: "il_local",
-            object: "line_item",
-            parent: {
-              type: "subscription_item_details",
-              subscription_item_details: {
-                subscription: "sub_local",
-                subscription_item: "si_local",
+          data: [
+            {
+              id: "il_local",
+              object: "line_item",
+              parent: {
+                type: "subscription_item_details",
+                subscription_item_details: {
+                  subscription: "sub_local",
+                  subscription_item: "si_local",
+                },
               },
+              period: { start: 100, end: 200 },
             },
-            period: { start: 100, end: 200 },
-          }],
+          ],
         },
       },
     },
@@ -105,121 +107,401 @@ function subscriptionSnapshot() {
 
 function checkoutSnapshot() {
   return {
-    ...snapshot(), id: "evt_checkout", type: "checkout.session.completed",
-    data: { object: {
-      id: "cs_local", object: "checkout.session", mode: "subscription", status: "complete",
-      customer: { id: "cus_local" }, subscription: { id: "sub_local" }, livemode: false,
-      client_reference_id: "operation_local",
-      metadata: {
-        synza_operation_id: "operation_local", synza_plan_version_id: "version_local",
-        synza_request_id: "request_local",
+    ...snapshot(),
+    id: "evt_checkout",
+    type: "checkout.session.completed",
+    data: {
+      object: {
+        id: "cs_local",
+        object: "checkout.session",
+        mode: "subscription",
+        status: "complete",
+        customer: { id: "cus_local" },
+        subscription: { id: "sub_local" },
+        livemode: false,
+        client_reference_id: "operation_local",
+        metadata: {
+          synza_operation_id: "operation_local",
+          synza_plan_version_id: "version_local",
+          synza_request_id: "request_local",
+        },
       },
-    } },
+    },
+  };
+}
+
+function upgradeSnapshot() {
+  const event = snapshot();
+  return {
+    ...event,
+    id: "evt_upgrade",
+    type: "invoice.paid",
+    request: { idempotency_key: "payment_continuation" },
+    data: {
+      object: {
+        ...event.data.object,
+        billing_reason: "subscription_update",
+        parent: {
+          type: "subscription_details",
+          subscription_details: {
+            subscription: "sub_local",
+            metadata: { synza_operation_id: "original_source" },
+          },
+        },
+        lines: {
+          object: "list",
+          has_more: false,
+          data: [
+            {
+              id: "il_credit",
+              amount: -600,
+              quantity: 1,
+              parent: {
+                type: "subscription_item_details",
+                subscription_item_details: {
+                  subscription: "sub_local",
+                  subscription_item: "si_local",
+                  proration: true,
+                },
+              },
+              pricing: { type: "price_details", price_details: { price: "price_source" } },
+              period: { start: 150, end: 200 },
+            },
+            {
+              id: "il_debit",
+              amount: 1200,
+              quantity: 1,
+              parent: {
+                type: "subscription_item_details",
+                subscription_item_details: {
+                  subscription: "sub_local",
+                  subscription_item: "si_local",
+                  proration: true,
+                },
+              },
+              pricing: { type: "price_details", price_details: { price: "price_target" } },
+              period: { start: 150, end: 200 },
+            },
+          ],
+        },
+      },
+    },
   };
 }
 
 // @lat: [[stripeNotifications#Notifications and reconciliation]]
+describe("Signed upgrade ingress", () => {
+  it.effect(
+    "retains signed proration facts and does not rewrite original metadata or payment request identity",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const handler = makeStripeWebhookIngress({
+          db,
+          tables: app,
+          ...stripeOptions,
+          signingSecret,
+          destination,
+        });
+        const event = upgradeSnapshot();
+        assert.strictEqual((yield* handler(signedRequest(event))).status, 200);
+        const before = yield* billingState(db);
+        assert.deepStrictEqual(before.webhookEvents[0]!.processingInput, {
+          version: 1,
+          kind: "upgrade",
+          webhookIdentities: {
+            eventId: "evt_upgrade",
+            type: "invoice.paid",
+            apiVersion: stripeApiVersion,
+            ...destination,
+            stripeCustomerId: "cus_local",
+            subscriptionId: "sub_local",
+          },
+          invoiceId: "in_local",
+          requestKey: "payment_continuation",
+          metadata: { synza_operation_id: "original_source" },
+          lines: [
+            {
+              subscriptionItemId: "si_local",
+              proration: true,
+              periodStartsAt: 150,
+              periodEndsAt: 200,
+            },
+            {
+              subscriptionItemId: "si_local",
+              proration: true,
+              periodStartsAt: 150,
+              periodEndsAt: 200,
+            },
+          ],
+        });
+        assert.strictEqual((yield* handler(signedRequest(event))).status, 200);
+        assert.deepStrictEqual(yield* billingState(db), before);
+      }),
+  );
+
+  it.effect.each([
+    "customer.subscription.pending_update_applied",
+    "customer.subscription.pending_update_expired",
+  ] as const)("retains a recoverable %s receipt without provider reads", (type) =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const handler = makeStripeWebhookIngress({
+        db,
+        tables: app,
+        ...stripeOptions,
+        signingSecret,
+        destination,
+      });
+      const subscription = subscriptionSnapshot();
+      const event = {
+        ...subscription,
+        type,
+        data: {
+          object: {
+            ...subscription.data.object,
+            latest_invoice: "in_upgrade",
+            pending_update: null,
+          },
+        },
+      };
+      assert.strictEqual((yield* handler(signedRequest(event))).status, 200);
+      const state = yield* billingState(db);
+      assert.deepStrictEqual(state.webhookEvents[0]!.processingInput, {
+        version: 1,
+        kind: "upgrade",
+        invoiceId: "in_upgrade",
+        requestKey: null,
+        lines: [],
+        metadata: subscription.data.object.metadata,
+        webhookIdentities: {
+          eventId: subscription.id,
+          type,
+          apiVersion: stripeApiVersion,
+          ...destination,
+          stripeCustomerId: "cus_local",
+          subscriptionId: "sub_local",
+        },
+      });
+    }),
+  );
+
+  it.effect("accepts signed upgrade recovery facts without unused invoice fields", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const handler = makeStripeWebhookIngress({
+        db, tables: app, ...stripeOptions, signingSecret, destination,
+      });
+      const snapshot = upgradeSnapshot();
+      const event = {
+        ...snapshot,
+        data: { object: {
+          ...snapshot.data.object,
+          lines: {
+            ...snapshot.data.object.lines,
+            data: snapshot.data.object.lines.data.map((line) => ({
+              quantity: line.quantity, parent: line.parent, period: line.period,
+            })),
+          },
+        } },
+      };
+      assert.strictEqual((yield* handler(signedRequest(event))).status, 200);
+      const input = (yield* billingState(db)).webhookEvents[0]!.processingInput;
+      assert(input?.kind === "upgrade");
+      assert.deepStrictEqual(input.lines[0], {
+        subscriptionItemId: "si_local", proration: true, periodStartsAt: 150, periodEndsAt: 200,
+      });
+    }),
+  );
+
+  it.effect.each(["mode", "quantity", "subscription", "pagination"] as const)(
+    "rejects unsupported upgrade %s before receipt",
+    (field) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const handler = makeStripeWebhookIngress({
+          db,
+          tables: app,
+          ...stripeOptions,
+          signingSecret,
+          destination,
+        });
+        const event = upgradeSnapshot();
+        if (field === "mode") event.data.object.livemode = true;
+        if (field === "quantity") event.data.object.lines.data[0]!.quantity = 2;
+        if (field === "subscription")
+          event.data.object.lines.data[0]!.parent.subscription_item_details.subscription =
+            "sub_other";
+        if (field === "pagination") event.data.object.lines.has_more = true;
+        assert.strictEqual((yield* handler(signedRequest(event))).status, 400);
+        assert.isEmpty((yield* billingState(db)).webhookEvents);
+      }),
+  );
+});
+
+// @lat: [[stripeNotifications#Notifications and reconciliation]]
 describe("Signed Checkout completion ingress", () => {
-  it.effect("retains original Checkout correlation without provider calls", () => Effect.gen(function* () {
-    const db = yield* openWebhookStore();
-    const handler = makeStripeWebhookIngress({ db, tables: app, ...stripeOptions, signingSecret, destination });
-    const event = checkoutSnapshot();
-    assert.strictEqual((yield* handler(signedRequest(event))).status, 200);
-    const before = yield* billingState(db);
-    assert.lengthOf(before.webhookEvents, 1);
-    assert.deepStrictEqual(before.webhookEvents[0]!.processingInput, {
-      version: 1, kind: "checkoutCompleted", checkoutSessionId: "cs_local", requestId: "request_local",
-      webhookIdentities: {
-        eventId: "evt_checkout", type: "checkout.session.completed", apiVersion: stripeApiVersion,
-        ...destination, stripeCustomerId: "cus_local", subscriptionId: "sub_local",
-        operationId: "operation_local", planVersionId: "version_local",
-      },
-    });
-    assert.strictEqual((yield* handler(signedRequest(event))).status, 200);
-    assert.deepStrictEqual(yield* billingState(db), before);
-  }));
+  it.effect("retains original Checkout correlation without provider calls", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const handler = makeStripeWebhookIngress({
+        db,
+        tables: app,
+        ...stripeOptions,
+        signingSecret,
+        destination,
+      });
+      const event = checkoutSnapshot();
+      assert.strictEqual((yield* handler(signedRequest(event))).status, 200);
+      const before = yield* billingState(db);
+      assert.lengthOf(before.webhookEvents, 1);
+      assert.deepStrictEqual(before.webhookEvents[0]!.processingInput, {
+        version: 1,
+        kind: "checkoutCompleted",
+        checkoutSessionId: "cs_local",
+        requestId: "request_local",
+        webhookIdentities: {
+          eventId: "evt_checkout",
+          type: "checkout.session.completed",
+          apiVersion: stripeApiVersion,
+          ...destination,
+          stripeCustomerId: "cus_local",
+          subscriptionId: "sub_local",
+          operationId: "operation_local",
+          planVersionId: "version_local",
+        },
+      });
+      assert.strictEqual((yield* handler(signedRequest(event))).status, 200);
+      assert.deepStrictEqual(yield* billingState(db), before);
+    }),
+  );
 
   it.effect.each(["reference", "mode", "request", "status", "destination"] as const)(
-    "rejects invalid Checkout %s without receipt", (field) => Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const handler = makeStripeWebhookIngress({ db, tables: app, ...stripeOptions, signingSecret, destination });
-      const event = checkoutSnapshot();
-      if (field === "reference") event.data.object.client_reference_id = "other_operation";
-      if (field === "mode") event.data.object.mode = "payment";
-      if (field === "request") event.data.object.metadata.synza_request_id = "";
-      if (field === "status") event.data.object.status = "open";
-      if (field === "destination") event.data.object.livemode = true;
-      assert.strictEqual((yield* handler(signedRequest(event))).status, 400);
-      assert.isEmpty((yield* billingState(db)).webhookEvents);
-    }),
+    "rejects invalid Checkout %s without receipt",
+    (field) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const handler = makeStripeWebhookIngress({
+          db,
+          tables: app,
+          ...stripeOptions,
+          signingSecret,
+          destination,
+        });
+        const event = checkoutSnapshot();
+        if (field === "reference") event.data.object.client_reference_id = "other_operation";
+        if (field === "mode") event.data.object.mode = "payment";
+        if (field === "request") event.data.object.metadata.synza_request_id = "";
+        if (field === "status") event.data.object.status = "open";
+        if (field === "destination") event.data.object.livemode = true;
+        assert.strictEqual((yield* handler(signedRequest(event))).status, 400);
+        assert.isEmpty((yield* billingState(db)).webhookEvents);
+      }),
   );
 });
 
 // @lat: [[stripeSchema#Stripe tables#Webhook event]]
 describe("Signed subscription update ingress", () => {
   it.effect.each(["customer.subscription.created", "customer.subscription.deleted"] as const)(
-    "retains original identities for %s", (type) => Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const handler = makeStripeWebhookIngress({ db, tables: app, ...stripeOptions, signingSecret, destination });
-      assert.strictEqual((yield* handler(signedRequest({ ...subscriptionSnapshot(), type }))).status, 200);
-      const state = yield* billingState(db);
-      assert.lengthOf(state.webhookEvents, 1);
-      assert.strictEqual(state.webhookEvents[0]!.processingInput!.webhookIdentities.type, type);
-      assert.strictEqual(state.webhookEvents[0]!.status, "pending");
-    }),
+    "retains original identities for %s",
+    (type) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const handler = makeStripeWebhookIngress({
+          db,
+          tables: app,
+          ...stripeOptions,
+          signingSecret,
+          destination,
+        });
+        assert.strictEqual(
+          (yield* handler(signedRequest({ ...subscriptionSnapshot(), type }))).status,
+          200,
+        );
+        const state = yield* billingState(db);
+        assert.lengthOf(state.webhookEvents, 1);
+        assert.strictEqual(state.webhookEvents[0]!.processingInput!.webhookIdentities.type, type);
+        assert.strictEqual(state.webhookEvents[0]!.status, "pending");
+      }),
   );
 
-  it.effect.each(["id", "expanded"] as const)("retains original snapshot identities with %s Customer", (customer) =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      let providerCalls = 0;
-      const handler = makeStripeWebhookIngress({
-        db, tables: app, apiKey: "sk_test_fixture", signingSecret, destination,
-        stripeConfig: { httpClient: Stripe.createFetchHttpClient(async () => {
-          providerCalls++;
-          throw new Error("Ingress must not call Stripe.");
-        }) },
-      });
-      const event = subscriptionSnapshot();
-      const payload = {
-        ...event,
-        data: { object: {
-          ...event.data.object,
-          customer: customer === "expanded" ? { id: "cus_local" } : "cus_local",
-        } },
-      };
-      assert.strictEqual((yield* handler(signedRequest(payload))).status, 200);
-      const before = yield* billingState(db);
-      assert.lengthOf(before.webhookEvents, 1);
-      const receipt = before.webhookEvents[0]!;
-      assert.strictEqual(receipt.status, "pending");
-      assert.deepStrictEqual(receipt.processingInput, {
-        version: 1,
-        kind: "lifecycle",
-        webhookIdentities: {
-          eventId: event.id,
-          type: event.type,
-          apiVersion: stripeApiVersion,
-          ...destination,
-          subscriptionId: "sub_local",
-          stripeCustomerId: "cus_local",
-          operationId: "operation_local",
-          planVersionId: "version_local",
-        },
-      });
-      assert.strictEqual((yield* handler(signedRequest(payload))).status, 200);
-      assert.deepStrictEqual(yield* billingState(db), before);
-      assert.strictEqual(providerCalls, 0);
-    }),
+  it.effect.each(["id", "expanded"] as const)(
+    "retains original snapshot identities with %s Customer",
+    (customer) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        let providerCalls = 0;
+        const handler = makeStripeWebhookIngress({
+          db,
+          tables: app,
+          apiKey: "sk_test_fixture",
+          signingSecret,
+          destination,
+          stripeConfig: {
+            httpClient: Stripe.createFetchHttpClient(async () => {
+              providerCalls++;
+              throw new Error("Ingress must not call Stripe.");
+            }),
+          },
+        });
+        const event = subscriptionSnapshot();
+        const payload = {
+          ...event,
+          data: {
+            object: {
+              ...event.data.object,
+              customer: customer === "expanded" ? { id: "cus_local" } : "cus_local",
+            },
+          },
+        };
+        assert.strictEqual((yield* handler(signedRequest(payload))).status, 200);
+        const before = yield* billingState(db);
+        assert.lengthOf(before.webhookEvents, 1);
+        const receipt = before.webhookEvents[0]!;
+        assert.strictEqual(receipt.status, "pending");
+        assert.deepStrictEqual(receipt.processingInput, {
+          version: 1,
+          kind: "lifecycle",
+          webhookIdentities: {
+            eventId: event.id,
+            type: event.type,
+            apiVersion: stripeApiVersion,
+            ...destination,
+            subscriptionId: "sub_local",
+            stripeCustomerId: "cus_local",
+            operationId: "operation_local",
+            planVersionId: "version_local",
+          },
+        });
+        assert.strictEqual((yield* handler(signedRequest(payload))).status, 200);
+        assert.deepStrictEqual(yield* billingState(db), before);
+        assert.strictEqual(providerCalls, 0);
+      }),
   );
 
   it.effect.each([
-    "signature", "version", "account", "context", "mode", "subscriptionMode",
-    "object", "subscription", "customer", "nullCustomer", "metadata", "planVersion",
+    "signature",
+    "version",
+    "account",
+    "context",
+    "mode",
+    "subscriptionMode",
+    "object",
+    "subscription",
+    "customer",
+    "nullCustomer",
+    "metadata",
+    "planVersion",
   ])("rejects invalid subscription %s without receipt", (kind) =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
-      const handler = makeStripeWebhookIngress({ db, tables: app, ...stripeOptions, signingSecret, destination });
+      const handler = makeStripeWebhookIngress({
+        db,
+        tables: app,
+        ...stripeOptions,
+        signingSecret,
+        destination,
+      });
       const event = subscriptionSnapshot();
       const subscription = event.data.object;
       let payload: unknown = event;
@@ -236,122 +518,179 @@ describe("Signed subscription update ingress", () => {
       if (kind === "account") payload = { ...event, account: "acct_other" };
       if (kind === "context") payload = { ...event, context: "acct_other" };
       const before = yield* billingState(db);
-      assert.strictEqual((yield* handler(signedRequest(payload,
-        kind === "signature" ? { secret: "wrong" } : undefined,
-      ))).status, 400);
+      assert.strictEqual(
+        (yield* handler(
+          signedRequest(payload, kind === "signature" ? { secret: "wrong" } : undefined),
+        )).status,
+        400,
+      );
       assert.deepStrictEqual(yield* billingState(db), before);
     }),
   );
 });
 
 const scheduleEvents = [
-  "subscription_schedule.created", "subscription_schedule.updated",
-  "subscription_schedule.released", "subscription_schedule.completed",
-  "subscription_schedule.canceled", "subscription_schedule.aborted",
+  "subscription_schedule.created",
+  "subscription_schedule.updated",
+  "subscription_schedule.released",
+  "subscription_schedule.completed",
+  "subscription_schedule.canceled",
+  "subscription_schedule.aborted",
 ] as const;
 
-function scheduleSnapshot(type: typeof scheduleEvents[number]) {
+function scheduleSnapshot(type: (typeof scheduleEvents)[number]) {
   const released = type === "subscription_schedule.released";
-  const canceled = type === "subscription_schedule.canceled" || type === "subscription_schedule.aborted";
+  const canceled =
+    type === "subscription_schedule.canceled" || type === "subscription_schedule.aborted";
   const completed = type === "subscription_schedule.completed";
   return {
-    ...snapshot(), id: `evt_${type}`, type,
+    ...snapshot(),
+    id: `evt_${type}`,
+    type,
     request: { id: "req_local", idempotency_key: "request_local" },
-    data: { object: {
-      id: "sub_sched_local", object: "subscription_schedule", customer: "cus_local", livemode: false,
-      subscription: released ? null : "sub_local",
-      released_subscription: released ? "sub_local" : null,
-      status: released ? "released" : canceled ? "canceled" : completed ? "completed" : "active",
-      end_behavior: "release",
-      canceled_at: canceled ? 150 : null,
-      released_at: released ? 150 : null,
-      completed_at: completed ? 300 : null,
-      metadata: {},
-      phases: [{
-        start_date: 100, end_date: 200,
-        items: [{ price: { id: "price_local" }, quantity: 1 }],
-        metadata: {
-          synza_operation_id: "operation_local", synza_plan_version_id: "version_local",
-          synza_request_id: "request_local",
-        },
-      }],
-    } },
+    data: {
+      object: {
+        id: "sub_sched_local",
+        object: "subscription_schedule",
+        customer: "cus_local",
+        livemode: false,
+        subscription: released ? null : "sub_local",
+        released_subscription: released ? "sub_local" : null,
+        status: released ? "released" : canceled ? "canceled" : completed ? "completed" : "active",
+        end_behavior: "release",
+        canceled_at: canceled ? 150 : null,
+        released_at: released ? 150 : null,
+        completed_at: completed ? 300 : null,
+        metadata: {},
+        phases: [
+          {
+            start_date: 100,
+            end_date: 200,
+            items: [{ price: { id: "price_local" }, quantity: 1 }],
+            metadata: {
+              synza_operation_id: "operation_local",
+              synza_plan_version_id: "version_local",
+              synza_request_id: "request_local",
+            },
+          },
+        ],
+      },
+    },
   };
 }
 
 // @lat: [[stripeNotifications#Notifications and reconciliation]]
 describe("Signed schedule ingress", () => {
-  it.effect.each(scheduleEvents)("retains recoverable %s snapshots without provider calls", (type) =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const handler = makeStripeWebhookIngress({ db, tables: app, ...stripeOptions, signingSecret, destination });
-      const event = scheduleSnapshot(type);
-      assert.strictEqual((yield* handler(signedRequest(event))).status, 200);
-      const before = yield* billingState(db);
-      assert.lengthOf(before.webhookEvents, 1);
-      const input = before.webhookEvents[0]!.processingInput;
-      assert(input?.kind === "schedule");
-      assert.strictEqual(input.requestKey, "request_local");
-      assert.strictEqual(input.schedule.scheduleId, "sub_sched_local");
-      assert.strictEqual(input.schedule.releasedSubscriptionId, event.data.object.released_subscription);
-      assert.strictEqual(input.schedule.status, event.data.object.status);
-      assert.strictEqual(input.schedule.canceledAt, event.data.object.canceled_at);
-      assert.strictEqual(input.schedule.releasedAt, event.data.object.released_at);
-      assert.strictEqual(input.schedule.completedAt, event.data.object.completed_at);
-      assert.deepStrictEqual(input.schedule.metadata, { operationId: null, planVersionId: null, requestId: null });
-      assert.deepStrictEqual(input.schedule.phases, [{
-        startsAt: 100, endsAt: 200, items: [{ priceId: "price_local", quantity: 1 }],
-        metadata: { operationId: "operation_local", planVersionId: "version_local", requestId: "request_local" },
-      }]);
-      assert.strictEqual((yield* handler(signedRequest(event))).status, 200);
-      assert.deepStrictEqual(yield* billingState(db), before);
-    }),
+  it.effect.each(scheduleEvents)(
+    "retains recoverable %s snapshots without provider calls",
+    (type) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const handler = makeStripeWebhookIngress({
+          db,
+          tables: app,
+          ...stripeOptions,
+          signingSecret,
+          destination,
+        });
+        const event = scheduleSnapshot(type);
+        assert.strictEqual((yield* handler(signedRequest(event))).status, 200);
+        const before = yield* billingState(db);
+        assert.lengthOf(before.webhookEvents, 1);
+        const input = before.webhookEvents[0]!.processingInput;
+        assert(input?.kind === "schedule");
+        assert.strictEqual(input.requestKey, "request_local");
+        assert.strictEqual(input.schedule.scheduleId, "sub_sched_local");
+        assert.strictEqual(
+          input.schedule.releasedSubscriptionId,
+          event.data.object.released_subscription,
+        );
+        assert.strictEqual(input.schedule.status, event.data.object.status);
+        assert.strictEqual(input.schedule.canceledAt, event.data.object.canceled_at);
+        assert.strictEqual(input.schedule.releasedAt, event.data.object.released_at);
+        assert.strictEqual(input.schedule.completedAt, event.data.object.completed_at);
+        assert.deepStrictEqual(input.schedule.metadata, {
+          operationId: null,
+          planVersionId: null,
+          requestId: null,
+        });
+        assert.deepStrictEqual(input.schedule.phases, [
+          {
+            startsAt: 100,
+            endsAt: 200,
+            items: [{ priceId: "price_local", quantity: 1 }],
+            metadata: {
+              operationId: "operation_local",
+              planVersionId: "version_local",
+              requestId: "request_local",
+            },
+          },
+        ]);
+        assert.strictEqual((yield* handler(signedRequest(event))).status, 200);
+        assert.deepStrictEqual(yield* billingState(db), before);
+      }),
   );
 
-  it.effect.each(["mode", "phase", "abortedStatus"] as const)("rejects invalid schedule %s without receipt", (kind) =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const handler = makeStripeWebhookIngress({ db, tables: app, ...stripeOptions, signingSecret, destination });
-      const event = scheduleSnapshot("subscription_schedule.updated");
-      if (kind === "mode") event.data.object.livemode = true;
-      if (kind === "phase") event.data.object.phases[0]!.end_date = 50;
-      if (kind === "abortedStatus") event.data.object.status = "aborted";
-      assert.strictEqual((yield* handler(signedRequest(event))).status, 400);
-      assert.isEmpty((yield* billingState(db)).webhookEvents);
-    }),
+  it.effect.each(["mode", "phase", "abortedStatus"] as const)(
+    "rejects invalid schedule %s without receipt",
+    (kind) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const handler = makeStripeWebhookIngress({
+          db,
+          tables: app,
+          ...stripeOptions,
+          signingSecret,
+          destination,
+        });
+        const event = scheduleSnapshot("subscription_schedule.updated");
+        if (kind === "mode") event.data.object.livemode = true;
+        if (kind === "phase") event.data.object.phases[0]!.end_date = 50;
+        if (kind === "abortedStatus") event.data.object.status = "aborted";
+        assert.strictEqual((yield* handler(signedRequest(event))).status, 400);
+        assert.isEmpty((yield* billingState(db)).webhookEvents);
+      }),
   );
 });
 
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 describe("Signed invoice ingress", () => {
-  it.effect("stores historical parent identities and line periods before acknowledging; duplicate is durable", () =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const handler = makeStripeWebhookIngress({ db, tables: app, ...stripeOptions, signingSecret, destination });
-      assert.strictEqual((yield* handler(signedRequest(snapshot()))).status, 200);
-      const state = yield* billingState(db);
-      assert.strictEqual(state.webhookEvents.length, 1);
-      assert.deepStrictEqual(state.webhookEvents[0]!.processingInput, {
-        version: 1,
-        kind: "invoicePaid",
-        webhookIdentities: {
-          eventId: "evt_invoice_paid",
-          type: "invoice.paid",
-          apiVersion: stripeApiVersion,
-          ...destination,
-          subscriptionId: "sub_local",
-          stripeCustomerId: "cus_local",
-          operationId: "operation_local",
-          planVersionId: "version_local",
-        },
-        invoiceId: "in_local",
-        lines: [{ subscriptionItemId: "si_local", periodStartsAt: 100, periodEndsAt: 200 }],
-      });
-      assert.strictEqual(state.webhookEvents[0]!.status, "pending");
-      assert.strictEqual(state.stripeInvoices.length, 0);
-      assert.strictEqual((yield* handler(signedRequest(snapshot()))).status, 200);
-      assert.deepStrictEqual(yield* billingState(db), state);
-    }),
+  it.effect(
+    "stores historical parent identities and line periods before acknowledging; duplicate is durable",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const handler = makeStripeWebhookIngress({
+          db,
+          tables: app,
+          ...stripeOptions,
+          signingSecret,
+          destination,
+        });
+        assert.strictEqual((yield* handler(signedRequest(snapshot()))).status, 200);
+        const state = yield* billingState(db);
+        assert.strictEqual(state.webhookEvents.length, 1);
+        assert.deepStrictEqual(state.webhookEvents[0]!.processingInput, {
+          version: 1,
+          kind: "invoicePaid",
+          webhookIdentities: {
+            eventId: "evt_invoice_paid",
+            type: "invoice.paid",
+            apiVersion: stripeApiVersion,
+            ...destination,
+            subscriptionId: "sub_local",
+            stripeCustomerId: "cus_local",
+            operationId: "operation_local",
+            planVersionId: "version_local",
+          },
+          invoiceId: "in_local",
+          lines: [{ subscriptionItemId: "si_local", periodStartsAt: 100, periodEndsAt: 200 }],
+        });
+        assert.strictEqual(state.webhookEvents[0]!.status, "pending");
+        assert.strictEqual(state.stripeInvoices.length, 0);
+        assert.strictEqual((yield* handler(signedRequest(snapshot()))).status, 200);
+        assert.deepStrictEqual(yield* billingState(db), state);
+      }),
   );
 
   it.effect.each([
@@ -360,7 +699,13 @@ describe("Signed invoice ingress", () => {
   ])("rejects $name without durable work", ({ options }) =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
-      const handler = makeStripeWebhookIngress({ db, tables: app, ...stripeOptions, signingSecret, destination });
+      const handler = makeStripeWebhookIngress({
+        db,
+        tables: app,
+        ...stripeOptions,
+        signingSecret,
+        destination,
+      });
       assert.strictEqual((yield* handler(signedRequest(snapshot(), options))).status, 400);
       assert.strictEqual((yield* billingState(db)).webhookEvents.length, 0);
     }),
@@ -368,58 +713,90 @@ describe("Signed invoice ingress", () => {
 
   it.effect.each(["expanded", "emptyCustomer", "emptySubscription", "missingSubscription"])(
     "preserves required expandable identities: %s",
-    (kind) => Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const handler = makeStripeWebhookIngress({ db, tables: app, ...stripeOptions, signingSecret, destination });
-      const event = snapshot();
-      const invoice = event.data.object;
-      const payload = {
-        ...event,
-        data: {
-          object: {
-            ...invoice,
-            customer: { id: kind === "emptyCustomer" ? "" : "cus_local" },
-            parent: {
-              ...invoice.parent,
-              subscription_details: {
-                ...invoice.parent.subscription_details,
-                subscription: kind === "missingSubscription"
-                  ? null : { id: kind === "emptySubscription" ? "" : "sub_local" },
+    (kind) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const handler = makeStripeWebhookIngress({
+          db,
+          tables: app,
+          ...stripeOptions,
+          signingSecret,
+          destination,
+        });
+        const event = snapshot();
+        const invoice = event.data.object;
+        const payload = {
+          ...event,
+          data: {
+            object: {
+              ...invoice,
+              customer: { id: kind === "emptyCustomer" ? "" : "cus_local" },
+              parent: {
+                ...invoice.parent,
+                subscription_details: {
+                  ...invoice.parent.subscription_details,
+                  subscription:
+                    kind === "missingSubscription"
+                      ? null
+                      : { id: kind === "emptySubscription" ? "" : "sub_local" },
+                },
               },
             },
           },
-        },
-      };
-      assert.strictEqual((yield* handler(signedRequest(payload))).status, kind === "expanded" ? 200 : 400);
-      const state = yield* billingState(db);
-      assert.lengthOf(state.webhookEvents, kind === "expanded" ? 1 : 0);
-      if (kind === "expanded") {
-        const stored = state.webhookEvents[0]!.processingInput!;
-        assert.strictEqual(stored.webhookIdentities.stripeCustomerId, "cus_local");
-        assert.strictEqual(stored.webhookIdentities.subscriptionId, "sub_local");
-      }
-    }),
+        };
+        assert.strictEqual(
+          (yield* handler(signedRequest(payload))).status,
+          kind === "expanded" ? 200 : 400,
+        );
+        const state = yield* billingState(db);
+        assert.lengthOf(state.webhookEvents, kind === "expanded" ? 1 : 0);
+        if (kind === "expanded") {
+          const stored = state.webhookEvents[0]!.processingInput!;
+          assert.strictEqual(stored.webhookIdentities.stripeCustomerId, "cus_local");
+          assert.strictEqual(stored.webhookIdentities.subscriptionId, "sub_local");
+        }
+      }),
   );
 
   it.effect.each([
-    "version", "account", "mode", "invoiceMode", "pagination", "metadata", "linePeriod",
-    "lineSubscription", "missingLines", "malformed",
+    "version",
+    "account",
+    "mode",
+    "invoiceMode",
+    "pagination",
+    "metadata",
+    "linePeriod",
+    "lineSubscription",
+    "missingLines",
+    "malformed",
   ])("rejects invalid snapshot: %s", (kind) =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
-      const handler = makeStripeWebhookIngress({ db, tables: app, ...stripeOptions, signingSecret, destination });
+      const handler = makeStripeWebhookIngress({
+        db,
+        tables: app,
+        ...stripeOptions,
+        signingSecret,
+        destination,
+      });
       const event = snapshot();
       if (kind === "version") event.api_version = "old_version";
       if (kind === "mode") event.livemode = true;
       if (kind === "invoiceMode") event.data.object.livemode = true;
       if (kind === "pagination") event.data.object.lines.has_more = true;
-      if (kind === "metadata") event.data.object.parent.subscription_details.metadata.synza_operation_id = "";
+      if (kind === "metadata")
+        event.data.object.parent.subscription_details.metadata.synza_operation_id = "";
       if (kind === "linePeriod") event.data.object.lines.data[0]!.period.start = 100.5;
       if (kind === "lineSubscription")
-        event.data.object.lines.data[0]!.parent.subscription_item_details.subscription = "sub_other";
+        event.data.object.lines.data[0]!.parent.subscription_item_details.subscription =
+          "sub_other";
       if (kind === "missingLines") event.data.object.lines.data = [];
-      const payload = kind === "account" ? { ...event, account: "acct_other" } :
-        kind === "malformed" ? { ...event, data: null } : event;
+      const payload =
+        kind === "account"
+          ? { ...event, account: "acct_other" }
+          : kind === "malformed"
+            ? { ...event, data: null }
+            : event;
       assert.strictEqual((yield* handler(signedRequest(payload))).status, 400);
       assert.strictEqual((yield* billingState(db)).webhookEvents.length, 0);
     }),
@@ -428,8 +805,17 @@ describe("Signed invoice ingress", () => {
   it.effect("returns 422 for unsupported signed events without recording completion", () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
-      const handler = makeStripeWebhookIngress({ db, tables: app, ...stripeOptions, signingSecret, destination });
-      assert.strictEqual((yield* handler(signedRequest({ ...snapshot(), type: "invoice.created" }))).status, 422);
+      const handler = makeStripeWebhookIngress({
+        db,
+        tables: app,
+        ...stripeOptions,
+        signingSecret,
+        destination,
+      });
+      assert.strictEqual(
+        (yield* handler(signedRequest({ ...snapshot(), type: "invoice.created" }))).status,
+        422,
+      );
       assert.strictEqual((yield* billingState(db)).webhookEvents.length, 0);
     }),
   );
@@ -437,7 +823,13 @@ describe("Signed invoice ingress", () => {
   it.effect("returns 500 on conflicting receipt and preserves accepted input", () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
-      const handler = makeStripeWebhookIngress({ db, tables: app, ...stripeOptions, signingSecret, destination });
+      const handler = makeStripeWebhookIngress({
+        db,
+        tables: app,
+        ...stripeOptions,
+        signingSecret,
+        destination,
+      });
       assert.strictEqual((yield* handler(signedRequest(snapshot()))).status, 200);
       const before = yield* billingState(db);
       const changed = snapshot();
@@ -447,48 +839,83 @@ describe("Signed invoice ingress", () => {
     }),
   );
 
-  it.effect("does not acknowledge an uncertain receipt; redelivery preserves the committed identity", () =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      // Real commit, then a simulated lost durability response at the storage boundary.
-      const uncertainDb = {
-        ...db,
-        serializableTransaction: ((body) =>
-          db.serializableTransaction(body).pipe(Effect.flatMap(() =>
-            Effect.fail(new JazzError({ operation: "serializableTransaction", cause: "lost response" })),
-          ))) satisfies typeof db.serializableTransaction,
-      };
-      const handler = makeStripeWebhookIngress({
-        db: uncertainDb, tables: app, ...stripeOptions, signingSecret, destination,
-      });
-      assert.strictEqual((yield* handler(signedRequest(snapshot()))).status, 500);
-      const committed = yield* billingState(db);
-      assert.strictEqual(committed.webhookEvents.length, 1);
-      const recovered = makeStripeWebhookIngress({ db, tables: app, ...stripeOptions, signingSecret, destination });
-      assert.strictEqual((yield* recovered(signedRequest(snapshot()))).status, 200);
-      assert.deepStrictEqual(yield* billingState(db), committed);
-    }),
+  it.effect(
+    "does not acknowledge an uncertain receipt; redelivery preserves the committed identity",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        // Real commit, then a simulated lost durability response at the storage boundary.
+        const uncertainDb = {
+          ...db,
+          serializableTransaction: ((body) =>
+            db
+              .serializableTransaction(body)
+              .pipe(
+                Effect.flatMap(() =>
+                  Effect.fail(
+                    new JazzError({ operation: "serializableTransaction", cause: "lost response" }),
+                  ),
+                ),
+              )) satisfies typeof db.serializableTransaction,
+        };
+        const handler = makeStripeWebhookIngress({
+          db: uncertainDb,
+          tables: app,
+          ...stripeOptions,
+          signingSecret,
+          destination,
+        });
+        assert.strictEqual((yield* handler(signedRequest(snapshot()))).status, 500);
+        const committed = yield* billingState(db);
+        assert.strictEqual(committed.webhookEvents.length, 1);
+        const recovered = makeStripeWebhookIngress({
+          db,
+          tables: app,
+          ...stripeOptions,
+          signingSecret,
+          destination,
+        });
+        assert.strictEqual((yield* recovered(signedRequest(snapshot()))).status, 200);
+        assert.deepStrictEqual(yield* billingState(db), committed);
+      }),
   );
 
   it.effect.each(["missingSignature", "readBody", "changedBody", "invalidJson"])(
     "rejects unusable raw request: %s",
-    (kind) => Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const handler = makeStripeWebhookIngress({ db, tables: app, ...stripeOptions, signingSecret, destination });
-      let request = signedRequest(snapshot());
-      if (kind === "missingSignature") request.headers.delete("stripe-signature");
-      if (kind === "readBody") yield* Effect.promise(() => request.text());
-      if (kind === "changedBody")
-        request = new Request(request.url, { method: "POST", body: "{}", headers: request.headers });
-      if (kind === "invalidJson") {
-        const payload = "{";
-        request = new Request(request.url, {
-          method: "POST", body: payload,
-          headers: { "stripe-signature": stripe.webhooks.generateTestHeaderString({ payload, secret: signingSecret }) },
+    (kind) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const handler = makeStripeWebhookIngress({
+          db,
+          tables: app,
+          ...stripeOptions,
+          signingSecret,
+          destination,
         });
-      }
-      assert.strictEqual((yield* handler(request)).status, 400);
-      assert.strictEqual((yield* billingState(db)).webhookEvents.length, 0);
-    }),
+        let request = signedRequest(snapshot());
+        if (kind === "missingSignature") request.headers.delete("stripe-signature");
+        if (kind === "readBody") yield* Effect.promise(() => request.text());
+        if (kind === "changedBody")
+          request = new Request(request.url, {
+            method: "POST",
+            body: "{}",
+            headers: request.headers,
+          });
+        if (kind === "invalidJson") {
+          const payload = "{";
+          request = new Request(request.url, {
+            method: "POST",
+            body: payload,
+            headers: {
+              "stripe-signature": stripe.webhooks.generateTestHeaderString({
+                payload,
+                secret: signingSecret,
+              }),
+            },
+          });
+        }
+        assert.strictEqual((yield* handler(request)).status, 400);
+        assert.strictEqual((yield* billingState(db)).webhookEvents.length, 0);
+      }),
   );
 });

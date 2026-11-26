@@ -3,7 +3,11 @@ import type Stripe from "stripe";
 import { SynzaError } from "synza/effect";
 import { resolveStripeTaxTreatment, type PriceTerms } from "../catalog/stripePriceTerms.ts";
 import { catalogRequestOptions } from "../internal/stripeRequest.ts";
-import { operationMetadataKey, resourceId, versionMetadataKey } from "./checkoutPurchase.storage.ts";
+import {
+  operationMetadataKey,
+  resourceId,
+  versionMetadataKey,
+} from "./checkoutPurchase.storage.ts";
 import type { AppliedTerms, PaymentSummary } from "../jazz/stripe.payloads.ts";
 import type { VerifiedInvoice } from "./invoiceEvidence.storage.ts";
 
@@ -29,24 +33,24 @@ function requireEvidence(condition: unknown): asserts condition {
   if (!condition) throw unknownOutcome();
 }
 
-function amount(value: number | null | undefined): bigint {
+export function amount(value: number | null | undefined): bigint {
   requireEvidence(typeof value === "number" && Number.isSafeInteger(value) && value >= 0);
   return BigInt(value);
 }
 
-function signedAmount(value: number): bigint {
+export function signedAmount(value: number): bigint {
   requireEvidence(Number.isSafeInteger(value));
   return BigInt(value);
 }
 
-function instant(seconds: number): string {
+export function instant(seconds: number): string {
   requireEvidence(Number.isSafeInteger(seconds) && seconds >= 0);
   const date = new Date(seconds * 1000);
   requireEvidence(Number.isFinite(date.getTime()));
   return date.toISOString();
 }
 
-async function completeList<T extends { readonly id: string }>(list: AsyncIterable<T>) {
+export async function completeList<T extends { readonly id: string }>(list: AsyncIterable<T>) {
   const result: T[] = [];
   const ids = new Set<string>();
   // Native SDK iteration follows every page. Duplicate evidence is not additional coverage.
@@ -69,9 +73,18 @@ function matchesOperation(
   );
 }
 
-export async function verifyPrice(stripe: Stripe, price: Stripe.Price, priceId: string, terms: PriceTerms) {
-  requireEvidence(price.tax_behavior === "inclusive" || price.tax_behavior === "exclusive" ||
-    price.tax_behavior === "unspecified" || price.tax_behavior === null);
+export async function verifyPrice(
+  stripe: Stripe,
+  price: Stripe.Price,
+  priceId: string,
+  terms: PriceTerms,
+) {
+  requireEvidence(
+    price.tax_behavior === "inclusive" ||
+      price.tax_behavior === "exclusive" ||
+      price.tax_behavior === "unspecified" ||
+      price.tax_behavior === null,
+  );
   requireEvidence(
     price.id === priceId &&
       resourceId(price.product) === terms.productId &&
@@ -92,12 +105,17 @@ export async function verifyPrice(stripe: Stripe, price: Stripe.Price, priceId: 
   );
   // Publication permits unspecified Prices only through the account default.
   // Resolve the same effective treatment; this does not enable tax collection.
-  const treatment = await Effect.runPromise(resolveStripeTaxTreatment(
-    stripe,
-    terms.currency,
-    price.tax_behavior === "inclusive" ? "inclusive"
-      : price.tax_behavior === "exclusive" ? "exclusive" : undefined,
-  ));
+  const treatment = await Effect.runPromise(
+    resolveStripeTaxTreatment(
+      stripe,
+      terms.currency,
+      price.tax_behavior === "inclusive"
+        ? "inclusive"
+        : price.tax_behavior === "exclusive"
+          ? "exclusive"
+          : undefined,
+    ),
+  );
   requireEvidence(treatment === terms.taxTreatment);
 }
 
@@ -108,16 +126,24 @@ async function appliedItem(
   terms: PriceTerms,
 ) {
   requireEvidence(
-    subscription.pending_update !== undefined && subscription.trial_start !== undefined &&
-      subscription.trial_end !== undefined && subscription.pause_collection !== undefined,
+    subscription.pending_update !== undefined &&
+      subscription.trial_start !== undefined &&
+      subscription.trial_end !== undefined &&
+      subscription.pause_collection !== undefined,
   );
   if (
-    subscription.status !== "active" || subscription.pending_update !== null ||
-    subscription.trial_start !== null || subscription.trial_end !== null ||
+    subscription.status !== "active" ||
+    subscription.pending_update !== null ||
+    subscription.trial_start !== null ||
+    subscription.trial_end !== null ||
     subscription.pause_collection !== null
-  ) return undefined;
+  )
+    return undefined;
   const items = await completeList(
-    stripe.subscriptionItems.list({ subscription: subscription.id, limit: 100 }, catalogRequestOptions),
+    stripe.subscriptionItems.list(
+      { subscription: subscription.id, limit: 100 },
+      catalogRequestOptions,
+    ),
   );
   requireEvidence(items.length === 1);
   const item = items[0]!;
@@ -145,25 +171,34 @@ export const verifyAppliedSubscriptionTerms = Effect.fnUntraced(function* (optio
   readonly terms: PriceTerms;
   readonly billingCycleAnchor: number;
   readonly now: Date;
-}): Effect.fn.Return<{
-  readonly appliedTerms: AppliedTerms;
-  readonly periodStartsAt: string;
-  readonly periodEndsAt: string;
-  readonly cancelAtPeriodEnd: boolean;
-  readonly subscriptionScheduleId: string | null;
-  readonly status: "active";
-} | undefined, SynzaError> {
+}): Effect.fn.Return<
+  | {
+      readonly appliedTerms: AppliedTerms;
+      readonly periodStartsAt: string;
+      readonly periodEndsAt: string;
+      readonly cancelAtPeriodEnd: boolean;
+      readonly subscriptionScheduleId: string | null;
+      readonly status: "active";
+    }
+  | undefined,
+  SynzaError
+> {
   return yield* Effect.tryPromise({
     try: async () => {
       requireEvidence(
-        Number.isFinite(options.now.getTime()) && options.terms.amountMinor > 0n &&
-          options.subscriptionId.length > 0 && options.subscriptionItemId.length > 0 &&
-          options.operationId.length > 0 && options.planVersionId.length > 0 &&
+        Number.isFinite(options.now.getTime()) &&
+          options.terms.amountMinor > 0n &&
+          options.subscriptionId.length > 0 &&
+          options.subscriptionItemId.length > 0 &&
+          options.operationId.length > 0 &&
+          options.planVersionId.length > 0 &&
           typeof options.livemode === "boolean",
       );
       instant(options.billingCycleAnchor);
       const subscription = await options.stripe.subscriptions.retrieve(
-        options.subscriptionId, {}, catalogRequestOptions,
+        options.subscriptionId,
+        {},
+        catalogRequestOptions,
       );
       requireEvidence(
         subscription.id === options.subscriptionId &&
@@ -175,8 +210,10 @@ export const verifyAppliedSubscriptionTerms = Effect.fnUntraced(function* (optio
       );
       const item = await appliedItem(options.stripe, subscription, options.priceId, options.terms);
       if (!item) return undefined;
-      requireEvidence(item.id === options.subscriptionItemId &&
-        typeof subscription.cancel_at_period_end === "boolean");
+      requireEvidence(
+        item.id === options.subscriptionItemId &&
+          typeof subscription.cancel_at_period_end === "boolean",
+      );
       return {
         appliedTerms: { subscriptionItemId: item.id, priceId: options.priceId },
         periodStartsAt: instant(item.current_period_start),
@@ -212,6 +249,146 @@ function verifyCardReceipt(
   );
 }
 
+// Only settlement is shared. Callers retain their own invoice and line predicates.
+export async function verifyInvoiceSettlement(options: {
+  readonly stripe: Stripe;
+  readonly invoice: Stripe.Invoice;
+  readonly stripeCustomerId: string;
+  readonly currency: string;
+  readonly livemode: boolean;
+  readonly total: bigint;
+  readonly discountAmount: bigint;
+  /** Already deducted from total; the caller verifies its native source provenance. */
+  readonly creditedProrationAmount?: bigint | undefined;
+}): Promise<PaymentSummary[]> {
+  const { stripe, invoice, stripeCustomerId, currency, livemode, total, discountAmount } = options;
+  const creditedProrationAmount = options.creditedProrationAmount ?? 0n;
+  requireEvidence(creditedProrationAmount >= 0n);
+  const invoiceId = invoice.id;
+  const requestOptions = catalogRequestOptions;
+  let appliedCredit = 0n;
+  let balanceCredit = 0n;
+  const balanceTransactions = await completeList(
+    stripe.customers.listBalanceTransactions(stripeCustomerId, { limit: 100 }, requestOptions),
+  );
+  for (const transaction of balanceTransactions) {
+    requireEvidence(
+      resourceId(transaction.customer) === stripeCustomerId && transaction.livemode === livemode,
+    );
+    if (resourceId(transaction.invoice) !== invoiceId) continue;
+    requireEvidence(transaction.currency === currency && transaction.type === "applied_to_invoice");
+    balanceCredit += amount(transaction.amount);
+  }
+  // A positive starting balance is older debt, not this invoice's obligation.
+  const startingBalance = signedAmount(invoice.starting_balance);
+  requireEvidence(
+    startingBalance <= 0n &&
+      balanceCredit <= -startingBalance &&
+      invoice.ending_balance !== null &&
+      signedAmount(invoice.ending_balance) === startingBalance + balanceCredit,
+  );
+  appliedCredit += balanceCredit;
+  const creditNotes = await completeList(
+    stripe.creditNotes.list({ invoice: invoiceId, limit: 100 }, requestOptions),
+  );
+  let prePaymentCredit = 0n;
+  for (const note of creditNotes) {
+    requireEvidence(
+      resourceId(note.invoice) === invoiceId &&
+        resourceId(note.customer) === stripeCustomerId &&
+        note.livemode === livemode &&
+        note.currency === currency,
+    );
+    if (note.status === "void") continue;
+    requireEvidence(
+      note.status === "issued" &&
+        amount(note.post_payment_amount) === 0n &&
+        amount(note.out_of_band_amount ?? 0) === 0n &&
+        note.refunds.length === 0 &&
+        note.customer_balance_transaction === null,
+    );
+    const value = amount(note.pre_payment_amount);
+    requireEvidence(value === amount(note.total));
+    prePaymentCredit += value;
+  }
+  requireEvidence(
+    prePaymentCredit === amount(invoice.pre_payment_credit_notes_amount) &&
+      amount(invoice.post_payment_credit_notes_amount) === 0n,
+  );
+  appliedCredit += prePaymentCredit;
+  const invoicePayments = await completeList(
+    stripe.invoicePayments.list({ invoice: invoiceId, limit: 100 }, requestOptions),
+  );
+  let paid = 0n;
+  const receiptIds = new Set<string>();
+  const paymentSummaries: PaymentSummary[] = [];
+  for (const payment of invoicePayments) {
+    requireEvidence(
+      resourceId(payment.invoice) === invoiceId &&
+        payment.currency === currency &&
+        payment.livemode === livemode,
+    );
+    requireEvidence(
+      payment.status === "paid" || payment.status === "open" || payment.status === "canceled",
+    );
+    const paymentId = resourceId(
+      payment.payment.type === "payment_intent"
+        ? payment.payment.payment_intent
+        : payment.payment.type === "charge"
+          ? payment.payment.charge
+          : payment.payment.payment_record,
+    );
+    requireEvidence(paymentId);
+    paymentSummaries.push({
+      invoicePaymentId: payment.id,
+      paymentType: payment.payment.type,
+      paymentId,
+      status: payment.status === "paid" ? "paid" : payment.status === "open" ? "open" : "canceled",
+      amountPaid: payment.amount_paid === null ? null : amount(payment.amount_paid).toString(),
+    });
+    if (payment.status === "open" || payment.status === "canceled") continue;
+    const allocation = amount(payment.amount_paid);
+    requireEvidence(allocation > 0n && allocation <= amount(payment.amount_requested));
+    let paymentIntentId: string | undefined;
+    let chargeId: string | undefined;
+    if (payment.payment.type === "payment_intent") {
+      paymentIntentId = resourceId(payment.payment.payment_intent);
+      requireEvidence(paymentIntentId);
+      const intent = await stripe.paymentIntents.retrieve(paymentIntentId, {}, requestOptions);
+      requireEvidence(
+        intent.id === paymentIntentId &&
+          intent.livemode === livemode &&
+          resourceId(intent.customer) === stripeCustomerId &&
+          intent.currency === currency &&
+          intent.status === "succeeded" &&
+          amount(intent.amount_received) >= allocation,
+      );
+      chargeId = resourceId(intent.latest_charge);
+    } else {
+      requireEvidence(payment.payment.type === "charge");
+      chargeId = resourceId(payment.payment.charge);
+    }
+    requireEvidence(chargeId && !receiptIds.has(chargeId));
+    const charge = await stripe.charges.retrieve(chargeId, {}, requestOptions);
+    requireEvidence(
+      charge.id === chargeId &&
+        (paymentIntentId
+          ? resourceId(charge.payment_intent) === paymentIntentId
+          : charge.payment_intent === null),
+    );
+    verifyCardReceipt(charge, stripeCustomerId, currency, livemode, allocation);
+    receiptIds.add(chargeId);
+    paid += allocation;
+  }
+  requireEvidence(
+    paid === amount(invoice.amount_paid) &&
+      paid === amount(invoice.amount_due) &&
+      paid + appliedCredit === total &&
+      (paid > 0n || appliedCredit > 0n || discountAmount > 0n || creditedProrationAmount > 0n),
+  );
+  return paymentSummaries;
+}
+
 // @lat: [[stripe#Payment coverage evidence]]
 // @lat: [[subscriptions#Qualifying settlement]]
 // The caller binds the original operation and assignment before provider reads.
@@ -230,6 +407,13 @@ export const verifySubscriptionEvidence = Effect.fnUntraced(function* (options: 
         /** Exact service-period bounds from the intended coverage, in Stripe seconds. */
         readonly periodStartsAt: number;
         readonly periodEndsAt: number;
+        /** Observed upgrade metadata, after its retained source owner is resolved. */
+        readonly invoiceCorrelation?:
+          | {
+              readonly operationId: string;
+              readonly planVersionId: string;
+            }
+          | undefined;
       };
   readonly operationId: string;
   readonly planVersionId: string;
@@ -255,7 +439,11 @@ export const verifySubscriptionEvidence = Effect.fnUntraced(function* (options: 
       let subscriptionId: string;
       let livemode: boolean;
       if (intent.kind === "checkout") {
-        const session = await stripe.checkout.sessions.retrieve(intent.session.id, {}, requestOptions);
+        const session = await stripe.checkout.sessions.retrieve(
+          intent.session.id,
+          {},
+          requestOptions,
+        );
         requireEvidence(
           session.id === intent.session.id &&
             typeof session.livemode === "boolean" &&
@@ -266,8 +454,10 @@ export const verifySubscriptionEvidence = Effect.fnUntraced(function* (options: 
             session.currency === terms.currency,
         );
         const observedSubscriptionId = resourceId(session.subscription);
-        requireEvidence(intent.session.subscription == null ||
-          resourceId(intent.session.subscription) === observedSubscriptionId);
+        requireEvidence(
+          intent.session.subscription == null ||
+            resourceId(intent.session.subscription) === observedSubscriptionId,
+        );
         // Expiration does not establish failure of a previously observed payment.
         if ((session.status === "open" || session.status === "expired") && !observedSubscriptionId)
           return undefined;
@@ -276,20 +466,20 @@ export const verifySubscriptionEvidence = Effect.fnUntraced(function* (options: 
         livemode = session.livemode;
       } else {
         requireEvidence(
-          intent.subscriptionId.length > 0 && intent.invoiceId.length > 0 &&
-            intent.subscriptionItemId.length > 0 && typeof intent.livemode === "boolean",
+          intent.subscriptionId.length > 0 &&
+            intent.invoiceId.length > 0 &&
+            intent.subscriptionItemId.length > 0 &&
+            typeof intent.livemode === "boolean",
         );
-        requireEvidence(intent.assignmentId.length > 0 && intent.periodStartsAt < intent.periodEndsAt);
+        requireEvidence(
+          intent.assignmentId.length > 0 && intent.periodStartsAt < intent.periodEndsAt,
+        );
         instant(intent.periodStartsAt);
         instant(intent.periodEndsAt);
         subscriptionId = intent.subscriptionId;
         livemode = intent.livemode;
       }
-      const subscription = await stripe.subscriptions.retrieve(
-        subscriptionId,
-        {},
-        requestOptions,
-      );
+      const subscription = await stripe.subscriptions.retrieve(subscriptionId, {}, requestOptions);
       requireEvidence(
         subscription.id === subscriptionId &&
           subscription.livemode === livemode &&
@@ -327,18 +517,23 @@ export const verifySubscriptionEvidence = Effect.fnUntraced(function* (options: 
         const price = await stripe.prices.retrieve(options.priceId, {}, requestOptions);
         await verifyPrice(stripe, price, options.priceId, terms);
         requireEvidence(price.livemode === livemode);
-        item = { id: intent.subscriptionItemId,
-          current_period_start: intent.periodStartsAt, current_period_end: intent.periodEndsAt };
+        item = {
+          id: intent.subscriptionItemId,
+          current_period_start: intent.periodStartsAt,
+          current_period_end: intent.periodEndsAt,
+        };
       }
       const periodStartsAt = instant(item.current_period_start);
       const periodEndsAt = instant(item.current_period_end);
       requireEvidence(item.current_period_start < item.current_period_end);
       const now = options.now.getTime();
-      if (intent.kind === "checkout" &&
-        (now < item.current_period_start * 1000 || now >= item.current_period_end * 1000))
+      if (
+        intent.kind === "checkout" &&
+        (now < item.current_period_start * 1000 || now >= item.current_period_end * 1000)
+      )
         return undefined;
-      const invoiceId = intent.kind !== "checkout"
-        ? intent.invoiceId : resourceId(subscription.latest_invoice);
+      const invoiceId =
+        intent.kind !== "checkout" ? intent.invoiceId : resourceId(subscription.latest_invoice);
       if (!invoiceId) return undefined;
       const invoice = await stripe.invoices.retrieve(
         invoiceId,
@@ -353,7 +548,17 @@ export const verifySubscriptionEvidence = Effect.fnUntraced(function* (options: 
           invoice.currency === terms.currency &&
           invoice.parent?.type === "subscription_details" &&
           resourceId(parent?.subscription) === subscriptionId &&
-          matchesOperation(parent?.metadata ?? null, operationId, planVersionId) &&
+          matchesOperation(
+            parent?.metadata ?? null,
+            intent.kind === "coverage"
+              ? (intent.invoiceCorrelation?.operationId ?? operationId)
+              : operationId,
+            intent.kind === "coverage"
+              ? (intent.invoiceCorrelation?.planVersionId ?? planVersionId)
+              : planVersionId,
+          ) &&
+          (!(intent.kind === "coverage" && intent.invoiceCorrelation) ||
+            invoice.billing_reason === "subscription_cycle") &&
           (invoice.billing_reason === "subscription_create" ||
             invoice.billing_reason === "subscription_cycle"),
       );
@@ -406,9 +611,7 @@ export const verifySubscriptionEvidence = Effect.fnUntraced(function* (options: 
       // Grant credits have a different ledger. Do not infer their application from totals.
       requireEvidence(
         (line.pretax_credit_amounts ?? []).every((credit) => credit.type === "discount") &&
-          (invoice.total_pretax_credit_amounts ?? []).every(
-            (credit) => credit.type === "discount",
-          ),
+          (invoice.total_pretax_credit_amounts ?? []).every((credit) => credit.type === "discount"),
       );
       const discountObjects = new Map<string, Stripe.Discount>();
       for (const discount of [...invoice.discounts, ...line.discounts]) {
@@ -421,9 +624,7 @@ export const verifySubscriptionEvidence = Effect.fnUntraced(function* (options: 
         const id = resourceId(applied.discount);
         requireEvidence(id && !discountTotals.has(id));
         const discount =
-          typeof applied.discount === "string"
-            ? discountObjects.get(id)
-            : applied.discount;
+          typeof applied.discount === "string" ? discountObjects.get(id) : applied.discount;
         requireEvidence(
           discount &&
             !discount.deleted &&
@@ -464,133 +665,28 @@ export const verifySubscriptionEvidence = Effect.fnUntraced(function* (options: 
       requireEvidence(
         lineTax === invoiceTax && total === terms.amountMinor - discountAmount + exclusiveTax,
       );
-      const lineEvidence: VerifiedInvoice["lineEvidence"] = [{
-        lineId: line.id, operationId,
-        assignmentId: intent.kind === "coverage" ? intent.assignmentId : null, subscriptionId,
-        subscriptionItemId: item.id, priceId: options.priceId,
-        periodStartsAt, periodEndsAt,
-        proration: false,
-      }];
-      let appliedCredit = 0n;
-      let balanceCredit = 0n;
-      const balanceTransactions = await completeList(
-        stripe.customers.listBalanceTransactions(stripeCustomerId, { limit: 100 }, requestOptions),
-      );
-      for (const transaction of balanceTransactions) {
-        requireEvidence(
-          resourceId(transaction.customer) === stripeCustomerId &&
-            transaction.livemode === livemode,
-        );
-        if (resourceId(transaction.invoice) !== invoiceId) continue;
-        requireEvidence(
-          transaction.currency === terms.currency &&
-            transaction.type === "applied_to_invoice",
-        );
-        const value = amount(transaction.amount);
-        balanceCredit += value;
-      }
-      // A positive starting balance is older debt, not this invoice's obligation.
-      const startingBalance = signedAmount(invoice.starting_balance);
-      requireEvidence(
-        startingBalance <= 0n &&
-          balanceCredit <= -startingBalance &&
-          invoice.ending_balance !== null &&
-          signedAmount(invoice.ending_balance) === startingBalance + balanceCredit,
-      );
-      appliedCredit += balanceCredit;
-      const creditNotes = await completeList(
-        stripe.creditNotes.list({ invoice: invoiceId, limit: 100 }, requestOptions),
-      );
-      let prePaymentCredit = 0n;
-      for (const note of creditNotes) {
-        requireEvidence(
-          resourceId(note.invoice) === invoiceId &&
-            resourceId(note.customer) === stripeCustomerId &&
-            note.livemode === livemode &&
-            note.currency === terms.currency,
-        );
-        if (note.status === "void") continue;
-        requireEvidence(
-          note.status === "issued" &&
-            amount(note.post_payment_amount) === 0n &&
-            amount(note.out_of_band_amount ?? 0) === 0n &&
-            note.refunds.length === 0 &&
-            note.customer_balance_transaction === null,
-        );
-        const value = amount(note.pre_payment_amount);
-        requireEvidence(value === amount(note.total));
-        prePaymentCredit += value;
-      }
-      requireEvidence(
-        prePaymentCredit === amount(invoice.pre_payment_credit_notes_amount) &&
-          amount(invoice.post_payment_credit_notes_amount) === 0n,
-      );
-      appliedCredit += prePaymentCredit;
-      const invoicePayments = await completeList(
-        stripe.invoicePayments.list({ invoice: invoiceId, limit: 100 }, requestOptions),
-      );
-      let paid = 0n;
-      const receiptIds = new Set<string>();
-      const paymentSummaries: PaymentSummary[] = [];
-      for (const payment of invoicePayments) {
-        requireEvidence(
-          resourceId(payment.invoice) === invoiceId &&
-            payment.currency === terms.currency &&
-            payment.livemode === livemode,
-        );
-        requireEvidence(payment.status === "paid" || payment.status === "open" ||
-          payment.status === "canceled");
-        const paymentId = resourceId(
-          payment.payment.type === "payment_intent" ? payment.payment.payment_intent
-            : payment.payment.type === "charge" ? payment.payment.charge
-              : payment.payment.payment_record,
-        );
-        requireEvidence(paymentId);
-        paymentSummaries.push({
-          invoicePaymentId: payment.id, paymentType: payment.payment.type, paymentId,
-          status: payment.status === "paid" ? "paid" : payment.status === "open" ? "open" : "canceled",
-          amountPaid: payment.amount_paid === null ? null : amount(payment.amount_paid).toString(),
-        });
-        if (payment.status === "open" || payment.status === "canceled") continue;
-        const allocation = amount(payment.amount_paid);
-        requireEvidence(allocation > 0n && allocation <= amount(payment.amount_requested));
-        let paymentIntentId: string | undefined;
-        let chargeId: string | undefined;
-        if (payment.payment.type === "payment_intent") {
-          paymentIntentId = resourceId(payment.payment.payment_intent);
-          requireEvidence(paymentIntentId);
-          const intent = await stripe.paymentIntents.retrieve(paymentIntentId, {}, requestOptions);
-          requireEvidence(
-            intent.id === paymentIntentId &&
-              intent.livemode === livemode &&
-              resourceId(intent.customer) === stripeCustomerId &&
-              intent.currency === terms.currency &&
-              intent.status === "succeeded" &&
-              amount(intent.amount_received) >= allocation,
-          );
-          chargeId = resourceId(intent.latest_charge);
-        } else {
-          requireEvidence(payment.payment.type === "charge");
-          chargeId = resourceId(payment.payment.charge);
-        }
-        requireEvidence(chargeId && !receiptIds.has(chargeId));
-        const charge = await stripe.charges.retrieve(chargeId, {}, requestOptions);
-        requireEvidence(
-          charge.id === chargeId &&
-            (paymentIntentId
-              ? resourceId(charge.payment_intent) === paymentIntentId
-              : charge.payment_intent === null),
-        );
-        verifyCardReceipt(charge, stripeCustomerId, terms.currency, livemode, allocation);
-        receiptIds.add(chargeId);
-        paid += allocation;
-      }
-      requireEvidence(
-        paid === amount(invoice.amount_paid) &&
-          paid === amount(invoice.amount_due) &&
-          paid + appliedCredit === total &&
-          (paid > 0n || appliedCredit > 0n || discountAmount > 0n),
-      );
+      const lineEvidence: VerifiedInvoice["lineEvidence"] = [
+        {
+          lineId: line.id,
+          operationId,
+          assignmentId: intent.kind === "coverage" ? intent.assignmentId : null,
+          subscriptionId,
+          subscriptionItemId: item.id,
+          priceId: options.priceId,
+          periodStartsAt,
+          periodEndsAt,
+          proration: false,
+        },
+      ];
+      const paymentSummaries = await verifyInvoiceSettlement({
+        stripe,
+        invoice,
+        stripeCustomerId,
+        currency: terms.currency,
+        livemode,
+        total,
+        discountAmount,
+      });
       requireEvidence(typeof subscription.cancel_at_period_end === "boolean");
       const subscriptionScheduleId = resourceId(subscription.schedule) ?? null;
       const verifiedAt = options.now.toISOString();
@@ -599,18 +695,24 @@ export const verifySubscriptionEvidence = Effect.fnUntraced(function* (options: 
         subscriptionItemId: item.id,
         periodStartsAt,
         periodEndsAt,
-        appliedTerms: intent.kind !== "coverage"
-          ? { subscriptionItemId: item.id, priceId: options.priceId } : null,
+        appliedTerms:
+          intent.kind !== "coverage"
+            ? { subscriptionItemId: item.id, priceId: options.priceId }
+            : null,
         cancelAtPeriodEnd: subscription.cancel_at_period_end,
         subscriptionScheduleId,
         status: subscription.status,
         invoice: {
-          invoiceId, number: invoice.number, description: invoice.description,
+          invoiceId,
+          number: invoice.number,
+          description: invoice.description,
           hostedUrl: invoice.hosted_invoice_url ?? null,
           createdAt: new Date(instant(invoice.created)),
           periodStartAt: new Date(instant(invoice.period_start)),
           periodEndAt: new Date(instant(invoice.period_end)),
-          status: "paid", currency: invoice.currency, total,
+          status: "paid",
+          currency: invoice.currency,
+          total,
           amountPaid: amount(invoice.amount_paid),
           amountRemaining: amount(invoice.amount_remaining),
           paymentSummaries,

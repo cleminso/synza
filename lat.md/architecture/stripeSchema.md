@@ -89,6 +89,8 @@ Customer associations, subscription operations, and version mappings each use on
 
 Grouping removes the need to keep a separate parameter map aligned with request entries. Write paths must validate entry shape, timestamps, and parameter values before acceptance. Missing facts remain absent; they do not establish failure or permit retry.
 
+Upgrade requests retain `upgradeContext` separately from Stripe wire parameters. It freezes the selected source operation and invoice, original billing period, and numeric billing anchor. Existing operation and assignment links supply source identities. `targetResourceId` is the Subscription; `observedResourceId` is the original upgrade invoice. Later `latest_invoice` observations do not replace that binding.
+
 [[stripeExecution#Completion and recovery|Completion and recovery]] owns matching, retention, and accepted updates. [[stripe#Remote execution and local acceptance|Stripe retries]] owns retry eligibility. [[stripeExecution#Completion and recovery#Catalog recovery limits|Catalog recovery limits]] remain unchanged.
 
 The declarations select a representation. They do not establish implemented capture, retry, reconciliation, or persistence across restart.
@@ -301,6 +303,14 @@ Kind `checkoutCompleted` retains original operation, exact Plan version, request
 Kind `schedule` retains Schedule, Customer, and Subscription identities, request correlation, phase terms, and terminal dates for the selected schedule events. Schedule observations do not activate targets. [[subscriptions#External schedule closure|Verified closure]] owns target retirement.
 
 Kind `invoicePaid` adds `invoiceId` and item lines with `subscriptionItemId`, `periodStartsAt`, and `periodEndsAt` in Stripe seconds. The current renewal consumer requires one item line. Invoice parent metadata supplies the original operation and exact version. These facts select historical coverage verification; they do not establish settlement. Signed ingress requires a complete line snapshot. Paginated snapshots and other events remain unsupported by ingress.
+
+An unpaid upgrade can leave its target metadata on later source renewal invoices. For `subscription_cycle` only, resolve the exact retained source owner before verifying source coverage. Use frozen upgrade context when present; preparation-only recovery requires one accepted assignment-creating owner, excluding resume aliases. Preserve observed metadata separately from line attribution. Renewal neither activates nor closes the upgrade.
+
+Lifecycle observations with unpaid-upgrade metadata use the same source-owner binding. Verify current source terms before accepting cancellation or termination. Preserve the upgrade outcome and complete the receipt atomically with the source effects. Scheduled-operation dispatch keeps its existing path.
+
+Kind `upgrade` retains Customer and Subscription identities, the observed invoice, signed request key, selected Synza metadata, and signed item and proration-period facts. It covers pending-update applied/expired events and upgrade-specific invoice created, updated, finalized, paid, payment-failed, voided, and marked-uncollectible events. It is not a general invoice refresh. Receipt facts select the retained original request; provider reads still establish settlement and applied terms.
+
+A verified original-invoice binding can be accepted with receipt completion while settlement or target application remains pending. Keep the purchase unresolved, preserve access and sender-completion evidence, and emit no lifecycle callback. [[stripeExecution#Processing and recovery decisions|Processing acceptance]] owns the atomic boundary.
 
 For scheduled Free targets, revalidate the original cancellation request and assignment bindings across provider reads. Accepted replay checks original identities without requiring pruned request steps or restoring retired assignments. This is not historical event recovery or general deletion support.
 

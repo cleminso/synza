@@ -7,6 +7,7 @@ import {
   RequestStepSchema,
   RetainedRequestsReadSchema,
   type RequestStep,
+  type UpgradeContext,
 } from "../jazz/stripe.payloads.ts";
 import {
   publicPurchaseError,
@@ -15,10 +16,22 @@ import {
 } from "./purchase.storage.ts";
 
 const sameOriginalPaidRequest = Schema.toEquivalence(
-  RequestStepSchema.mapFields(Struct.pick([
-    "requestId", "accountId", "livemode", "method", "route", "idempotencyKey",
-    "apiVersion", "parameters", "firstAttemptAt", "targetResourceId", "ownedEmptyMetadataKeys",
-  ])),
+  RequestStepSchema.mapFields(
+    Struct.pick([
+      "requestId",
+      "accountId",
+      "livemode",
+      "method",
+      "route",
+      "idempotencyKey",
+      "apiVersion",
+      "parameters",
+      "firstAttemptAt",
+      "targetResourceId",
+      "ownedEmptyMetadataKeys",
+      "upgradeContext",
+    ]),
+  ),
 );
 
 export type PaidTransitionStep =
@@ -51,9 +64,13 @@ export function paidTransitionStep(request: RequestStep): PaidTransitionStep | u
   if (!Predicate.isObjectOrArray(metadata) || !(transitionStepMetadataKey in metadata)) return;
   const step = metadata[transitionStepMetadataKey];
   if (
-    step === "clearCancellation" || step === "configureCardCollection" || step === "upgrade" ||
-    step === "updateSchedule" || step === "cancelAtPeriodEnd"
-  ) return step;
+    step === "clearCancellation" ||
+    step === "configureCardCollection" ||
+    step === "upgrade" ||
+    step === "updateSchedule" ||
+    step === "cancelAtPeriodEnd"
+  )
+    return step;
 }
 
 /** Each method accepts only database work. Provider calls run between these methods. */
@@ -64,6 +81,7 @@ export type PaidTransitionStore = {
     route: string,
     targetResourceId: string | undefined,
     parameters: (requestId: string) => unknown,
+    upgradeContext?: UpgradeContext,
   ) => Effect.Effect<{ readonly request: RequestStep; readonly send: boolean }, SynzaError>;
   readonly claimRetry: (request: RequestStep) => Effect.Effect<RequestStep | undefined, SynzaError>;
   readonly finish: (request: RequestStep) => Effect.Effect<void, SynzaError>;
@@ -92,21 +110,42 @@ export function makePaidTransitionStore(options: {
 }): PaidTransitionStore {
   const transaction = <A, E>(body: (tx: JazzTransaction) => Effect.Effect<A, E>) =>
     billingTransaction(options.db, body).pipe(Effect.mapError(publicPurchaseError));
-  const read = Effect.fnUntraced(function* (tx: JazzTransaction, allowDisabledForSenderFinish = false) {
-    const rows = yield* tx.all(options.tables.synza_stripe_subscription.where({ id: options.operationId }));
+  const read = Effect.fnUntraced(function* (
+    tx: JazzTransaction,
+    allowDisabledForSenderFinish = false,
+  ) {
+    const rows = yield* tx.all(
+      options.tables.synza_stripe_subscription.where({ id: options.operationId }),
+    );
     const operation = rows[0];
-    if (rows.length !== 1 || !operation || operation.outcome !== "unresolved") {
+    if (
+      rows.length !== 1 ||
+      !operation ||
+      (!allowDisabledForSenderFinish && operation.outcome !== "unresolved")
+    ) {
       return yield* Effect.fail(paidTransitionError("The original paid transition is not open."));
     }
-    const customers = yield* tx.all(options.tables.synza_customers.where({ id: operation.customerId }));
-    if (customers.length !== 1 || (!allowDisabledForSenderFinish && customers[0]?.removalId !== null)) {
-      return yield* Effect.fail(new SynzaError({ code: "CONFLICT", message: "Customer removal is in progress." }));
+    const customers = yield* tx.all(
+      options.tables.synza_customers.where({ id: operation.customerId }),
+    );
+    if (
+      customers.length !== 1 ||
+      (!allowDisabledForSenderFinish && customers[0]?.removalId !== null)
+    ) {
+      return yield* Effect.fail(
+        new SynzaError({ code: "CONFLICT", message: "Customer removal is in progress." }),
+      );
     }
-    const requests = operation.retainedRequests === null
-      ? []
-      : yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(operation.retainedRequests).pipe(
-          Effect.mapError(() => paidTransitionError("Paid transition request evidence is invalid.")),
-        );
+    const requests =
+      operation.retainedRequests === null
+        ? []
+        : yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
+            operation.retainedRequests,
+          ).pipe(
+            Effect.mapError(() =>
+              paidTransitionError("Paid transition request evidence is invalid."),
+            ),
+          );
     return { operation, requests };
   });
   const findOriginal = (requests: readonly RequestStep[], original: RequestStep) => {
@@ -115,100 +154,164 @@ export function makePaidTransitionStore(options: {
   };
   return {
     read: () => transaction(read),
-    prepare: (step, route, targetResourceId, parameters) => transaction((tx) => Effect.gen(function* () {
-      const { requests } = yield* read(tx);
-      const matches = requests.filter((request) => paidTransitionStep(request) === step);
-      if (matches.length > 1) return yield* Effect.fail(paidTransitionError("The paid transition has conflicting requests."));
-      const original = matches[0];
-      if (original) {
-        if (
-          original.route !== route || original.targetResourceId !== targetResourceId ||
-          original.accountId !== options.accountId || original.livemode !== options.livemode
-        ) return yield* Effect.fail(paidTransitionError("The original paid request belongs to another target."));
-        return { request: original, send: false };
-      }
-      if (requests.some((request) => request.outcome === "unresolved")) {
-        return yield* Effect.fail(paidTransitionError("An earlier provider step requires reconciliation."));
-      }
-      const requestId = crypto.randomUUID();
-      const originalParameters = yield* Effect.try({
-        try: () => parameters(requestId),
-        catch: (error) => error instanceof SynzaError ? error
-          : paidTransitionError("Provider parameters cannot be prepared."),
-      });
-      const frozen = yield* Schema.decodeUnknownEffect(Schema.JsonObject)(originalParameters).pipe(
-        Effect.mapError(() => paidTransitionError("Provider parameters cannot be retained.")),
-      );
-      const now = yield* DateTime.nowAsDate;
-      const request: RequestStep = {
-        requestId, outcome: "unresolved", method: "POST", route,
-        accountId: options.accountId, livemode: options.livemode,
-        idempotencyKey: requestId, apiVersion: customerRequestOptions.apiVersion,
-        firstAttemptAt: now.toISOString(), parameters: frozen,
-        ...(targetResourceId === undefined ? {} : { targetResourceId }),
-      };
-      yield* tx.update(options.tables.synza_stripe_subscription, options.operationId, {
-        retainedRequests: [...requests, request], updatedAt: now,
-      });
-      return { request, send: true };
-    })),
-    claimRetry: (original) => transaction((tx) => Effect.gen(function* () {
-      const { requests } = yield* read(tx);
-      const request = findOriginal(requests, original);
-      const now = yield* DateTime.nowAsDate;
-      if (
-        !request || request.outcome !== "unresolved" || !request.senderFinishedAt ||
-        !isWithinStripeRetryWindow(request.firstAttemptAt, now.getTime())
-      ) return undefined;
-      const claimed = { ...request };
-      delete claimed.senderFinishedAt;
-      yield* tx.update(options.tables.synza_stripe_subscription, options.operationId, {
-        retainedRequests: requests.map((item) => item.requestId === request.requestId ? claimed : item),
-        updatedAt: now,
-      });
-      return claimed;
-    })),
-    finish: (original) => transaction((tx) => Effect.gen(function* () {
-      // @lat: [[stripeExecution#Customer removal coordination]]
-      // Disable blocks billing, not proof that an already admitted sender stopped.
-      // This exception changes only bookkeeping on that exact retained request.
-      const { requests } = yield* read(tx, true);
-      const request = findOriginal(requests, original);
-      if (
-        !request || !sameOriginalPaidRequest(request, original) ||
-        request.accountId !== options.accountId || request.livemode !== options.livemode ||
-        request.method !== "POST" || request.apiVersion !== customerRequestOptions.apiVersion ||
-        request.idempotencyKey !== request.requestId || !request.firstAttemptAt || !request.parameters ||
-        !paidTransitionStep(request)
-      ) return yield* Effect.fail(paidTransitionError("The original paid request is unavailable or inconsistent."));
-      const now = yield* DateTime.nowAsDate;
-      yield* tx.update(options.tables.synza_stripe_subscription, options.operationId, {
-        retainedRequests: requests.map((item) => item.requestId === request.requestId
-          ? { ...item, senderFinishedAt: now.toISOString() } : item),
-        updatedAt: now,
-      });
-    })),
-    confirm: (original, observedResourceId, clearance) => transaction((tx) => Effect.gen(function* () {
-      const { operation, requests } = yield* read(tx);
-      const request = findOriginal(requests, original);
-      if (!request || request.outcome === "confirmedFailure") {
-        return yield* Effect.fail(paidTransitionError("The original paid request cannot accept this result."));
-      }
-      if (request.observedResourceId !== undefined && request.observedResourceId !== observedResourceId) {
-        return yield* Effect.fail(paidTransitionError("The original paid request has conflicting results."));
-      }
-      if (request.outcome === "verifiedResult") return;
-      // @lat: [[subscriptions#Conflicting and future changes]]
-      // This checkpoint survives subsequent failed payment. It is not rolled back
-      // with the eventual upgrade outcome or deferred until target activation.
-      if (clearance) yield* options.acceptClearance(tx, operation, clearance);
-      const now = yield* DateTime.nowAsDate;
-      yield* tx.update(options.tables.synza_stripe_subscription, options.operationId, {
-        retainedRequests: requests.map((item) => item.requestId === request.requestId
-          ? { ...item, outcome: "verifiedResult", observedResourceId, outcomeObservedAt: now.toISOString() }
-          : item),
-        updatedAt: now,
-      });
-    })),
+    prepare: (step, route, targetResourceId, parameters, upgradeContext) =>
+      transaction((tx) =>
+        Effect.gen(function* () {
+          const { requests } = yield* read(tx);
+          const matches = requests.filter((request) => paidTransitionStep(request) === step);
+          if (matches.length > 1)
+            return yield* Effect.fail(
+              paidTransitionError("The paid transition has conflicting requests."),
+            );
+          const original = matches[0];
+          if (original) {
+            if (
+              original.route !== route ||
+              original.targetResourceId !== targetResourceId ||
+              original.accountId !== options.accountId ||
+              original.livemode !== options.livemode
+            )
+              return yield* Effect.fail(
+                paidTransitionError("The original paid request belongs to another target."),
+              );
+            return { request: original, send: false };
+          }
+          if (requests.some((request) => request.outcome === "unresolved")) {
+            return yield* Effect.fail(
+              paidTransitionError("An earlier provider step requires reconciliation."),
+            );
+          }
+          const requestId = crypto.randomUUID();
+          const originalParameters = yield* Effect.try({
+            try: () => parameters(requestId),
+            catch: (error) =>
+              error instanceof SynzaError
+                ? error
+                : paidTransitionError("Provider parameters cannot be prepared."),
+          });
+          const frozen = yield* Schema.decodeUnknownEffect(Schema.JsonObject)(
+            originalParameters,
+          ).pipe(
+            Effect.mapError(() => paidTransitionError("Provider parameters cannot be retained.")),
+          );
+          const now = yield* DateTime.nowAsDate;
+          const request: RequestStep = {
+            requestId,
+            outcome: "unresolved",
+            method: "POST",
+            route,
+            accountId: options.accountId,
+            livemode: options.livemode,
+            idempotencyKey: requestId,
+            apiVersion: customerRequestOptions.apiVersion,
+            firstAttemptAt: now.toISOString(),
+            parameters: frozen,
+            ...(targetResourceId === undefined ? {} : { targetResourceId }),
+            ...(upgradeContext === undefined ? {} : { upgradeContext }),
+          };
+          yield* tx.update(options.tables.synza_stripe_subscription, options.operationId, {
+            retainedRequests: [...requests, request],
+            updatedAt: now,
+          });
+          return { request, send: true };
+        }),
+      ),
+    claimRetry: (original) =>
+      transaction((tx) =>
+        Effect.gen(function* () {
+          const { requests } = yield* read(tx);
+          const request = findOriginal(requests, original);
+          const now = yield* DateTime.nowAsDate;
+          if (
+            !request ||
+            request.outcome !== "unresolved" ||
+            !request.senderFinishedAt ||
+            !isWithinStripeRetryWindow(request.firstAttemptAt, now.getTime())
+          )
+            return undefined;
+          const claimed = { ...request };
+          delete claimed.senderFinishedAt;
+          yield* tx.update(options.tables.synza_stripe_subscription, options.operationId, {
+            retainedRequests: requests.map((item) =>
+              item.requestId === request.requestId ? claimed : item,
+            ),
+            updatedAt: now,
+          });
+          return claimed;
+        }),
+      ),
+    finish: (original) =>
+      transaction((tx) =>
+        Effect.gen(function* () {
+          // @lat: [[stripeExecution#Customer removal coordination]]
+          // Disable blocks billing, not proof that an already admitted sender stopped.
+          // This exception changes only bookkeeping on that exact retained request.
+          const { requests } = yield* read(tx, true);
+          const request = findOriginal(requests, original);
+          if (
+            !request ||
+            !sameOriginalPaidRequest(request, original) ||
+            request.accountId !== options.accountId ||
+            request.livemode !== options.livemode ||
+            request.method !== "POST" ||
+            request.apiVersion !== customerRequestOptions.apiVersion ||
+            request.idempotencyKey !== request.requestId ||
+            !request.firstAttemptAt ||
+            !request.parameters ||
+            !paidTransitionStep(request)
+          )
+            return yield* Effect.fail(
+              paidTransitionError("The original paid request is unavailable or inconsistent."),
+            );
+          const now = yield* DateTime.nowAsDate;
+          yield* tx.update(options.tables.synza_stripe_subscription, options.operationId, {
+            retainedRequests: requests.map((item) =>
+              item.requestId === request.requestId
+                ? { ...item, senderFinishedAt: now.toISOString() }
+                : item,
+            ),
+            updatedAt: now,
+          });
+        }),
+      ),
+    confirm: (original, observedResourceId, clearance) =>
+      transaction((tx) =>
+        Effect.gen(function* () {
+          const { operation, requests } = yield* read(tx);
+          const request = findOriginal(requests, original);
+          if (!request || request.outcome === "confirmedFailure") {
+            return yield* Effect.fail(
+              paidTransitionError("The original paid request cannot accept this result."),
+            );
+          }
+          if (
+            request.observedResourceId !== undefined &&
+            request.observedResourceId !== observedResourceId
+          ) {
+            return yield* Effect.fail(
+              paidTransitionError("The original paid request has conflicting results."),
+            );
+          }
+          if (request.outcome === "verifiedResult") return;
+          // @lat: [[subscriptions#Conflicting and future changes]]
+          // This checkpoint survives subsequent failed payment. It is not rolled back
+          // with the eventual upgrade outcome or deferred until target activation.
+          if (clearance) yield* options.acceptClearance(tx, operation, clearance);
+          const now = yield* DateTime.nowAsDate;
+          yield* tx.update(options.tables.synza_stripe_subscription, options.operationId, {
+            retainedRequests: requests.map((item) =>
+              item.requestId === request.requestId
+                ? {
+                    ...item,
+                    outcome: "verifiedResult",
+                    observedResourceId,
+                    outcomeObservedAt: now.toISOString(),
+                  }
+                : item,
+            ),
+            updatedAt: now,
+          });
+        }),
+      ),
   };
 }

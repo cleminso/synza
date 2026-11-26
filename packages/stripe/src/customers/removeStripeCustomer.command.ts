@@ -3,7 +3,7 @@ import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 import { SynzaError } from "synza/effect";
 import type { RemovalCleanup, RequestStep } from "../jazz/stripe.payloads.ts";
-import { CapturedIntentSchema } from "../jazz/stripe.payloads.ts";
+import { CapturedIntentSchema, UpgradeParametersSchema } from "../jazz/stripe.payloads.ts";
 import {
   customerRequestOptions as settings,
   customerStripeClient,
@@ -66,6 +66,8 @@ const readOperations = Effect.fnUntraced(function* (
   // An unimplemented purchase recovery path cannot be treated as closed.
   for (const row of rows) {
     const requests = yield* decodeRequests(row.retainedRequests);
+    if (allowCheckoutCleanup && scope &&
+      (yield* stoppedUpgrade(tx, tables, row, rows, requests, scope))) continue;
     if (allowCheckoutCleanup && isUnsentCheckout(row)) {
       yield* readCheckoutPurchase(tx, tables, row.id).pipe(
         Effect.mapError((error) => error instanceof SynzaError ? unknownOutcome(error.message) : error),
@@ -124,6 +126,99 @@ const readOperations = Effect.fnUntraced(function* (
   return rows;
 });
 
+const decodeUpgradeParameters = Schema.decodeUnknownOption(
+  UpgradeParametersSchema, { onExcessProperty: "error" },
+);
+
+// @lat: [[stripeExecution#Customer removal coordination]]
+// These exact stopped mutations only affect existing resources. Their original
+// results remain uncertain; Customer deletion and terminal source verification
+// must still precede business closure. No upgrade reconciliation runs here.
+const stoppedUpgrade = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: StripeCustomerOptions["tables"],
+  row: PurchaseOperation,
+  rows: readonly PurchaseOperation[],
+  requests: readonly RequestStep[],
+  scope: CleanupScope,
+) {
+  if (row.requestedTransition !== "selectPlan" || !row.requestKey ||
+    !row.sourceAssignmentId || !row.sourceSubscriptionId ||
+    row.checkoutSessionId !== null || row.subscriptionScheduleId !== null ||
+    (row.subscriptionId !== null && row.subscriptionId !== row.sourceSubscriptionId)) return false;
+  const assignments = yield* tx.all(tables.synza_subscriptions.where({ customerId: row.customerId }));
+  const versions = yield* tx.all(tables.synza_products);
+  const source = assignments.find((assignment) => assignment.id === row.sourceAssignmentId);
+  const sourceVersion = versions.find((version) => version.id === source?.planVersionId);
+  const target = versions.find((version) => version.id === row.planVersionId);
+  const intent = decodeIntent(row.capturedIntent);
+  const original = rows.filter((history) =>
+    history.id !== row.id && history.outcome === "accepted" &&
+    history.resultAssignmentId === source?.id && history.planVersionId === sourceVersion?.id &&
+    history.subscriptionId === row.sourceSubscriptionId);
+  // Resume can add accepted history for the same assignment and Subscription.
+  // Its presence must not hide the original owner named by upgrade context.
+  if (!source || !sourceVersion || !target || original.length === 0 ||
+    sourceVersion.amountMinor === null || target.amountMinor === null ||
+    target.amountMinor <= sourceVersion.amountMinor || sourceVersion.planId === target.planId ||
+    sourceVersion.currency === null || sourceVersion.currency !== target.currency ||
+    sourceVersion.billingInterval === null || sourceVersion.billingInterval !== target.billingInterval ||
+    sourceVersion.groupId === null || sourceVersion.groupId !== target.groupId ||
+    Option.isNone(intent) || intent.value.planId !== target.planId) return false;
+  const seen = new Set<string>();
+  for (const request of requests) {
+    if (!stoppedRequest(request, scope)) return false;
+    const parameters = request.parameters;
+    const targetId = request.targetResourceId;
+    if (!parameters || !targetId) return false;
+    if (request.route === `/v1/subscription_schedules/${targetId}/release`) {
+      if (seen.has("release") || request.upgradeContext !== undefined ||
+        Object.keys(parameters).length !== 1 || parameters.preserve_cancel_date !== true ||
+        (request.observedResourceId !== undefined && request.observedResourceId !== targetId) ||
+        !(request.outcome === "verifiedResult" && request.observedResourceId === targetId) &&
+          !rows.some((history) => history.subscriptionScheduleId === targetId &&
+            history.sourceSubscriptionId === row.sourceSubscriptionId)) return false;
+      seen.add("release");
+      continue;
+    }
+    if (request.route !== routes.subscription(row.sourceSubscriptionId) ||
+      targetId !== row.sourceSubscriptionId) return false;
+    const metadata = parameters.metadata;
+    if (!Predicate.isObject(metadata) || Object.keys(metadata).length !== 4 ||
+      metadata.synza_operation_id !== row.id || metadata.synza_plan_version_id !== row.planVersionId ||
+      metadata.synza_request_id !== request.requestId) return false;
+    const step = metadata.synza_transition_step;
+    if (typeof step !== "string" || seen.has(step)) return false;
+    seen.add(step);
+    if (step === "upgrade") {
+      const decoded = decodeUpgradeParameters(parameters);
+      const context = request.upgradeContext;
+      if (Option.isNone(decoded) || !context ||
+        !original.some((history) => history.id === context.sourceOperationId) ||
+        !context.sourceInvoiceId || context.periodStartsAt >= context.periodEndsAt ||
+        context.billingCycleAnchor > context.periodStartsAt ||
+        decoded.value.proration_date < context.periodStartsAt ||
+        decoded.value.proration_date >= context.periodEndsAt ||
+        !decoded.value.items[0].id ||
+        !decoded.value.items[0].price ||
+        (request.observedResourceId !== undefined &&
+          (!request.observedResourceId.startsWith("in_") ||
+            request.observedResourceId === context.sourceInvoiceId))) return false;
+      continue;
+    }
+    if (request.upgradeContext !== undefined ||
+      (request.observedResourceId !== undefined && request.observedResourceId !== targetId) ||
+      Object.keys(parameters).length !== 2) return false;
+    if (step === "clearCancellation" && parameters.cancel_at_period_end === false) continue;
+    const payment = parameters.payment_settings;
+    if (step === "configureCardCollection" && Predicate.isObject(payment) &&
+      Object.keys(payment).length === 1 && Array.isArray(payment.payment_method_types) &&
+      payment.payment_method_types.length === 1 && payment.payment_method_types[0] === "card") continue;
+    return false;
+  }
+  return new Set(requests.map((request) => request.requestId)).size === requests.length;
+});
+
 function stoppedRequest(request: RequestStep, scope: CleanupScope) {
   return request.accountId === scope.accountId && request.livemode === scope.livemode &&
     request.apiVersion === settings.apiVersion && request.method === "POST" &&
@@ -176,7 +271,15 @@ function verifiedCleanupScope(
 function inventoryFrom(rows: Effect.Success<ReturnType<typeof readOperations>>): Inventory {
   return {
     checkoutSessionIds: mergeIds(rows.map((row) => row.checkoutSessionId)),
-    scheduleIds: mergeIds(rows.map((row) => row.subscriptionScheduleId)),
+    scheduleIds: mergeIds(
+      rows.map((row) => row.subscriptionScheduleId),
+      rows.flatMap((row) => Array.isArray(row.retainedRequests)
+        ? (row.retainedRequests as readonly RequestStep[]).flatMap((request) =>
+          request.targetResourceId &&
+            request.route === `/v1/subscription_schedules/${request.targetResourceId}/release`
+            ? [request.targetResourceId] : [])
+        : []),
+    ),
     subscriptionIds: mergeIds(
       rows.flatMap((row) => [row.subscriptionId, row.sourceSubscriptionId]),
     ),
@@ -303,7 +406,8 @@ export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
     const now = yield* DateTime.nowAsDate;
     for (const row of rows) {
       if (row.outcome !== "unresolved") continue;
-      if (isUnsentCheckout(row)) {
+      if (isUnsentCheckout(row) && !(operation.scope &&
+        (yield* stoppedUpgrade(tx, tables, row, rows, [], operation.scope)))) {
         yield* acceptUnsentCheckoutRemoval(tx, tables, row.id).pipe(
           Effect.mapError((error) => error instanceof SynzaError ? unknownOutcome(error.message) : error),
         );
@@ -335,6 +439,10 @@ export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
   // never creates a Checkout and cannot grant access to the disabled Customer.
   for (const purchase of purchases) {
     if (purchase.outcome !== "unresolved") continue;
+    if (operation.scope && (yield* customerTransaction(db, (tx) => Effect.gen(function* () {
+      const requests = yield* decodeRequests(purchase.retainedRequests);
+      return yield* stoppedUpgrade(tx, tables, purchase, purchases, requests, operation.scope!);
+    })))) continue;
     yield* reconcileCheckoutForRemoval(options, purchase.id).pipe(
       Effect.mapError(() => unknownOutcome("Stripe purchase cleanup needs reconciliation.")),
     );

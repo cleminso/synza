@@ -13,8 +13,33 @@ const requestTimestamp = Schema.String.check(
 );
 
 // @lat: [[stripeSchema#Stripe tables#Retained request context]]
+// Upgrade recovery binds the original source obligation and billing clock,
+// independently of mutable Subscription state and later invoice observations.
+export const UpgradeContextSchema = Schema.Struct({
+  sourceOperationId: Schema.String,
+  sourceInvoiceId: Schema.String,
+  periodStartsAt: Schema.Int,
+  periodEndsAt: Schema.Int,
+  billingCycleAnchor: Schema.Int,
+});
+export type UpgradeContext = typeof UpgradeContextSchema.Type;
+
+export const UpgradeParametersSchema = Schema.Struct({
+  payment_behavior: Schema.Literal("pending_if_incomplete"),
+  proration_behavior: Schema.Literal("always_invoice"),
+  billing_cycle_anchor: Schema.Literal("unchanged"),
+  proration_date: Schema.Int,
+  items: Schema.Tuple([
+    Schema.Struct({ id: Schema.String, price: Schema.String, quantity: Schema.Literal(1) }),
+  ]),
+  metadata: Schema.Record(Schema.String, Schema.String),
+});
+
+// @lat: [[stripeSchema#Stripe tables#Retained request context]]
 /** Recovery-needed requests, not history. Reuse and match entries by requestId, not position. */
 export const RequestStepSchema = Schema.Struct({
+  /** Local source evidence; never sent as Stripe wire parameters. */
+  upgradeContext: Schema.optionalKey(UpgradeContextSchema),
   /** Stable local request identity, distinct from the owning operation. */
   requestId: Schema.String.check(Schema.isUUID()),
   /** Known result; an HTTP 500 or 409 alone does not confirm failure. */
@@ -139,16 +164,20 @@ const invoiceLine = Schema.Struct({
 // operation sharing a provider Subscription.
 export const InvoiceLineEvidenceSchema = Schema.Array(invoiceLine);
 export type InvoiceLineEvidence = typeof InvoiceLineEvidenceSchema.Type;
-export const InvoiceLineEvidenceReadSchema = Schema.Array(Schema.Struct({
-  ...invoiceLine.fields,
-  periodStartsAt: retainedRequestTimestamp,
-  periodEndsAt: retainedRequestTimestamp,
-})).check(Schema.makeFilter(
-  (lines) =>
-    new Set(lines.map((line) => line.lineId)).size === lines.length &&
-    lines.every((line) => line.periodStartsAt < line.periodEndsAt),
-  { message: "Expected unique lines and ordered service periods" },
-));
+export const InvoiceLineEvidenceReadSchema = Schema.Array(
+  Schema.Struct({
+    ...invoiceLine.fields,
+    periodStartsAt: retainedRequestTimestamp,
+    periodEndsAt: retainedRequestTimestamp,
+  }),
+).check(
+  Schema.makeFilter(
+    (lines) =>
+      new Set(lines.map((line) => line.lineId)).size === lines.length &&
+      lines.every((line) => line.periodStartsAt < line.periodEndsAt),
+    { message: "Expected unique lines and ordered service periods" },
+  ),
+);
 
 // @lat: [[stripeSchema#Stripe tables#Saved payment method]]
 /** Validate the native card columns together before accepting a projection. */

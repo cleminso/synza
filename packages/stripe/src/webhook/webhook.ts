@@ -7,7 +7,9 @@ import { stripeApiVersion } from "../internal/stripeRequest.ts";
 export const WebhookIdentitiesSchema = Schema.Struct({
   eventId: Schema.NonEmptyString,
   type: Schema.Literals([
-    "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted",
+    "customer.subscription.created",
+    "customer.subscription.updated",
+    "customer.subscription.deleted",
   ]),
   apiVersion: Schema.Literal(stripeApiVersion),
   accountId: Schema.NonEmptyString,
@@ -38,6 +40,42 @@ const checkoutCompletedInput = Schema.Struct({
   requestId: Schema.NonEmptyString,
 });
 
+export const UpgradeEventTypeSchema = Schema.Literals([
+  "customer.subscription.pending_update_applied",
+  "customer.subscription.pending_update_expired",
+  "invoice.created",
+  "invoice.updated",
+  "invoice.finalized",
+  "invoice.paid",
+  "invoice.payment_failed",
+  "invoice.voided",
+  "invoice.marked_uncollectible",
+]);
+const upgradeInput = Schema.Struct({
+  version: Schema.Literal(1),
+  kind: Schema.Literal("upgrade"),
+  webhookIdentities: Schema.Struct({
+    eventId: Schema.NonEmptyString,
+    type: UpgradeEventTypeSchema,
+    apiVersion: Schema.Literal(stripeApiVersion),
+    accountId: Schema.NonEmptyString,
+    livemode: Schema.Boolean,
+    stripeCustomerId: Schema.NonEmptyString,
+    subscriptionId: Schema.NonEmptyString,
+  }),
+  requestKey: Schema.NullOr(Schema.NonEmptyString),
+  invoiceId: Schema.NullOr(Schema.NonEmptyString),
+  metadata: Schema.Record(Schema.String, Schema.String),
+  lines: Schema.Array(
+    Schema.Struct({
+      subscriptionItemId: Schema.NonEmptyString,
+      proration: Schema.Boolean,
+      periodStartsAt: Schema.Int,
+      periodEndsAt: Schema.Int,
+    }),
+  ),
+});
+
 const stripeSeconds = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 // @lat: [[stripeNotifications#Notifications and reconciliation]]
@@ -50,17 +88,22 @@ const invoicePaidInput = Schema.Struct({
     type: Schema.Literal("invoice.paid"),
   }),
   invoiceId: Schema.NonEmptyString,
-  lines: Schema.Array(Schema.Struct({
-    subscriptionItemId: Schema.NonEmptyString,
-    periodStartsAt: stripeSeconds,
-    periodEndsAt: stripeSeconds,
-  }).check(Schema.makeFilter((line) => line.periodEndsAt > line.periodStartsAt)))
-    .check(Schema.isMinLength(1)),
+  lines: Schema.Array(
+    Schema.Struct({
+      subscriptionItemId: Schema.NonEmptyString,
+      periodStartsAt: stripeSeconds,
+      periodEndsAt: stripeSeconds,
+    }).check(Schema.makeFilter((line) => line.periodEndsAt > line.periodStartsAt)),
+  ).check(Schema.isMinLength(1)),
 });
 
 export const ScheduleEventTypeSchema = Schema.Literals([
-  "subscription_schedule.created", "subscription_schedule.updated", "subscription_schedule.released",
-  "subscription_schedule.completed", "subscription_schedule.canceled", "subscription_schedule.aborted",
+  "subscription_schedule.created",
+  "subscription_schedule.updated",
+  "subscription_schedule.released",
+  "subscription_schedule.completed",
+  "subscription_schedule.canceled",
+  "subscription_schedule.aborted",
 ]);
 const scheduleMetadata = Schema.Struct({
   operationId: Schema.NullOr(Schema.NonEmptyString),
@@ -89,20 +132,28 @@ const scheduleInput = Schema.Struct({
     releasedAt: Schema.NullOr(stripeSeconds),
     completedAt: Schema.NullOr(stripeSeconds),
     metadata: scheduleMetadata,
-    phases: Schema.Array(Schema.Struct({
-      startsAt: stripeSeconds,
-      endsAt: stripeSeconds,
-      items: Schema.Array(Schema.Struct({
-        priceId: Schema.NonEmptyString,
-        quantity: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-      })),
-      metadata: scheduleMetadata,
-    }).check(Schema.makeFilter((phase) => phase.endsAt > phase.startsAt))),
+    phases: Schema.Array(
+      Schema.Struct({
+        startsAt: stripeSeconds,
+        endsAt: stripeSeconds,
+        items: Schema.Array(
+          Schema.Struct({
+            priceId: Schema.NonEmptyString,
+            quantity: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+          }),
+        ),
+        metadata: scheduleMetadata,
+      }).check(Schema.makeFilter((phase) => phase.endsAt > phase.startsAt)),
+    ),
   }),
 });
 
 export const WebhookProcessingInputSchema = Schema.Union([
-  lifecycleInput, invoicePaidInput, scheduleInput, checkoutCompletedInput,
+  lifecycleInput,
+  invoicePaidInput,
+  scheduleInput,
+  checkoutCompletedInput,
+  upgradeInput,
 ]);
 export type WebhookProcessingInput = typeof WebhookProcessingInputSchema.Type;
 
