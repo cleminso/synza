@@ -84,6 +84,9 @@ export const report = Effect.fnUntraced(function* <
     Effect.mapError(() => invalidInput("Invalid allowance input.")),
   );
   const amount = BigInt(input.amount ?? 1);
+  // @lat: [[allowances#Report decision time]]
+  // Sample at the first new decision; conflict retries retain time, not transaction facts.
+  const decisionTime = yield* Effect.cached(DateTime.nowAsDate);
   let attempted: { customerRowId: string; featureRowId: string } | undefined;
   return yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
@@ -121,7 +124,7 @@ export const report = Effect.fnUntraced(function* <
       if (!feature || feature.kind !== "metered") {
         return yield* Effect.fail(invalidInput("Reports require a known metered Feature."));
       }
-      const now = yield* DateTime.nowAsDate;
+      const now = yield* decisionTime;
       const sequence = yield* Effect.try({
         try: () => nextSequence(customer.billingSequence),
         catch: mapAllowanceError,
