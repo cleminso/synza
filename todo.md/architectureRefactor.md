@@ -8,6 +8,9 @@ Track the structural refactor across existing responsibilities. Lat owns contrac
 - [Agreed direction](#agreed-direction)
 - [Module and file guidance](#module-and-file-guidance)
 - [Audit findings](#audit-findings)
+- [First complexity audit](#first-complexity-audit)
+- [Second architecture audit](#second-architecture-audit)
+- [Purchase dependency proposal](#purchase-dependency-proposal)
 - [Execution and acceptance](#execution-and-acceptance)
 - [Existing work owners](#existing-work-owners)
 
@@ -98,6 +101,100 @@ These findings describe the prior audit, not current defects. Links point to cur
 | Retained-request decoding, request-list updates, identity checks, storage shapes, and Promise conversion repeated. | [Checkout storage](../packages/stripe/src/checkout/purchase.storage.ts), [paid-transition storage](../packages/stripe/src/subscription/paidTransition.storage.ts), [Promise exports](../packages/stripe/src/index.ts)                                                                                                         | Consolidate equivalent mechanics only. Generated Jazz types need compiler evidence before replacing handwritten contracts.                                      |
 
 Existing useful patterns include pure transition decisions, shared allowance accounting, database-only conflict retries, prepared acceptance functions, and callbacks after acceptance. Preserve these capabilities rather than replacing them for naming consistency.
+
+## First complexity audit
+
+This audit examines remaining complexity after the ownership refactor. Findings do not reopen its completed scope or approve implementation.
+
+Observed dependencies:
+
+- Compiler-resolved imports confirm one runtime cycle group: [purchase binding](../packages/stripe/src/subscription/purchase.binding.ts), [Checkout execution](../packages/stripe/src/checkout/purchase.service.ts), [paid execution](../packages/stripe/src/subscription/paidPurchase.service.ts), and [upgrade execution](../packages/stripe/src/subscription/upgradePurchase.service.ts).
+- Including type dependencies adds the subscribe command, callbacks, and reconciliation to that group. [Allowance models](../packages/synza/src/entitlement/entitlement.model.ts), [accounting](../packages/synza/src/entitlement/accounting.model.ts), and [reads](../packages/synza/src/entitlement/entitlement.read.ts) form a separate type-involving cycle, not a runtime cycle.
+- Stripe imports Synza; no production Synza import resolves to Stripe. Internal cross-package imports are permitted; their existence alone is not a defect.
+
+Related reduction proposals:
+
+| Work group | Evidence | Direction and limits |
+| --- | --- | --- |
+| Purchase dependencies | Purchase binding maps durable facts and dispatches executors. Those executors import selection adaptation back from the binding. Paid and upgrade execution also import each other. | Separate transactional readers and acceptance helpers from dispatch first. A merged executor is not justified by current evidence. |
+| Same-phase facts | [Admission](../packages/synza/src/subscription/purchaseAdmission.service.ts) and `readPaidPurchase` reload versions, assignments, and operation history without intervening writes. | Reuse plain facts within that unchanged transaction phase. Preserve predicate reads, replay precedence, error order, and decision instants. Reread after relevant writes or provider work and on each transaction retry. No shared cache or generic transaction context. |
+| Frozen requests and removal | Extend the retained-request finding above. [Upgrade routing](../packages/stripe/src/subscription/upgradeNotificationBinding.ts), reconciliation, and [Customer removal](../packages/stripe/src/customer/removeStripeCustomer.command.ts) interpret related wire shapes. Removal decodes requests but returns raw rows for later classification. | Share exact request-shape interpretation and retain decoded facts. Keep send permission, causal correlation, source attribution, sender completion, and removal permission distinct. |
+| Preparation and observations | [Invoice observation](../packages/stripe/src/invoice/observation.service.ts) and saved-method observations repeat connection and active-Customer association checks. Purchase verification sometimes reloads supplied provider observations. | Name preparation stages and share equivalent mechanisms. Remove a provider read only when the supplied observation proves the same claim. Preserve domain errors, revision fences, and acceptance-time checks. |
+
+Conditional or rejected reductions:
+
+- Reusing ordinary Free activation for Customer defaults is unproved. Verify sequence ownership, uncertain-acceptance evidence, and allocation equivalence before replacing the setup path.
+- Shared webhook completion is optional, lower-priority restructuring. Share only an identical claim/input/completion protocol; keep consumer policies and provider work outside it.
+- Accounting lookup and decoded-fact reuse may reduce repeated history scans. Preserve all allocation effects and accepted deductions; equivalence remains unproved.
+- No large native Effect replacement is established. Keep conflict-only `billingTransaction`, uncertain-completion classification, resource ownership, and native query metadata. More services or Layers are not a reduction by themselves.
+
+Contract-gap work has separate owners: [report decision time](allowances.md), [trusted-command callback shutdown](setup.md), and [Free-default callbacks](customers.md). Establish retained failing checks before fixes; keep fixes separate from structural reductions.
+
+Sequence: confirm the gaps, then address purchase dependencies, same-phase fact reuse, frozen-request interpretation, and explicit preparation stages. Before structural edits, present the complete move-or-keep map required by [Design and code](../AGENTS.md#design-and-code).
+
+Limits: the import graph establishes dependency structure, not semantic equivalence. Proposals preserve the host API, provider independence, storage, and billing guarantees. Disposable probes are not retained regression coverage. Local Jazz and Stripe doubles do not establish live-provider compatibility. The Effect architecture audit remains separate.
+
+## Second architecture audit
+
+Derive Effect structure from owned decisions, capabilities, atomic acceptance, and resource lifetimes. This agreed direction does not approve production changes.
+
+Use the [responsibility map](../lat.md/domain/domain.md#responsibility-map) and [building blocks](../lat.md/architecture/boundaries.md#domain-building-blocks), not a service-per-domain template.
+
+| Mechanism | Use |
+| --- | --- |
+| Pure function | Decide from supplied facts without I/O or clock lookup. |
+| Explicit parameter | Carry request identity, decision time, evidence, and transaction handles. |
+| Capability record | Expose required behavior. Keep `CustomerProvider` and `PurchaseIntegration`; no mandatory new Context registrations. |
+| Context service | Supply capabilities when concrete Effect consumers need contextual selection or shared resolution. |
+| Layer | Assemble dependencies or acquire owned resources; do not run billing decisions or cache transaction facts. |
+
+Keep startup, instance resources, workers, commands, transaction attempts, and callback waits distinct. Preserve the [lifecycle contract](../lat.md/interfaces/setup.md#synza-lifecycle). Command/storage shutdown coordination remains unresolved; it does not block isolated purchase work.
+
+Qualifications:
+
+- Replay skips current billing eligibility, not authorization, intent matching, required correlation, or destination-policy checks.
+- Core owns provider-independent callback trigger rules. Stripe may report accepted changes. No event bus is required.
+- Financial observations and callbacks are responsibilities, not mandatory new modules or services.
+- Free-to-paid Checkout illustrates admission, frozen request, provider work, verification, atomic acceptance, and callback dispatch. Other scenarios retain their own order and acceptance boundaries.
+
+Native choices: compose the [evidence-verification chain](../packages/stripe/src/subscription/evidence.provider.ts) directly instead of nesting `runPromise`. Preserve errors and interruption semantics; Effect interruption does not prove remote cancellation. Keep selective conflict retry, non-owning Jazz bridges, and bounded worker cleanup. Neither plain `forkScoped`, owning Jazz Layers, nor `ManagedRuntime` disposal is a proven lifecycle replacement.
+
+[Alchemy](https://alchemy.run/domain/what-is-ddd/) supports decisions and capabilities, not adoption of its event-sourced runtime. Services and Layers establish neither atomic acceptance nor durable recovery.
+
+Keep the [three contract fixes](#first-complexity-audit) separate from structural reductions. Host contracts, provider independence, and storage remain unchanged.
+
+## Purchase dependency proposal
+
+Proposed first structural slice: remove the purchase runtime cycle by separating transaction-local work from dispatch. Implementation requires approval.
+
+Paths in the source map are relative to `packages/stripe/src/`.
+
+| Source | Move or keep |
+| --- | --- |
+| `subscription/purchase.storage.ts` | Keep row/table contracts. Move and export `purchaseOperationFacts`, `readSourceOperation`, `makePurchaseStore`, and Stripe `resolveCapturedSelection` from the binding. Export its shared error as `incompletePurchaseEvidenceError`, preserving code/message. Keep `operationIdentityFacts` and `openOperationFacts` private. |
+| New `subscription/paidPurchase.storage.ts` | Move `PaidPurchaseTables`, `readPaidPurchase`, original-period evidence helpers, `readFuturePurchases`, and `clearLocalFuture` from paid execution. Export the table type and three operations; keep evidence helpers private. |
+| `subscription/purchase.binding.ts` | Keep `makePurchaseIntegration`, admission writes, execution checks, and dispatch. Import moved helpers. |
+| `subscription/paidPurchase.service.ts` | Keep `continuePaidPurchase` and its provider/final-acceptance bodies. Import moved readers and clearance. Keep its one-way upgrade dispatch. |
+| `subscription/upgradePurchase.service.ts`, `checkout/purchase.service.ts` | Keep executors and exports. Redirect selection, paid-reader, clearance, and table-type imports as applicable. |
+| `subscription/{subscribe.command,consumeLifecycleNotification,consumeUpgradeNotification,upgradeNotificationBinding,reconciliation.service,scheduleReconciliation.service}.ts`, `checkout/consumeCompletedNotification.ts`, `webhook/consumeInvoicePaid.ts` | Redirect `PaidPurchaseTables` imports only. |
+| All other source in `packages/*` | Keep, including core policy/acceptance, provider protocols, evidence verification, callbacks, Customer removal, and setup. |
+
+Use `PurchaseTables & SubscriptionTables` for the moved selection adapter; do not import paid-storage types back into purchase storage. Compiler checks must preserve generated-table compatibility. Existing command/binding/callback type cycles are not this slice's target.
+
+Target dependency direction: binding → Checkout; binding → paid execution → upgrade execution; executors → paid storage → purchase storage. Storage must not import executors or binding. Remove moved definitions from their old owners; add no compatibility re-exports.
+
+| Other affected surface | Move or keep |
+| --- | --- |
+| `packages/*/test/**`, `packages/synza/typetest/**` | Keep suites, assertions, imports, and scenario ownership. The `freePurchase.test.ts` factory import stays because the binding factory stays. |
+| Both packages' `test/fixtures/**`, including generated hosts, permissions, app data, and migration snapshots | Keep fixture exports and data. Do not regenerate. |
+| `packages/*/src/{index,effect,schema}.ts`, manifests, lockfile, `tsconfig.json`, `vite.config.mts` | Keep public exports, dependencies, aliases, and discovery. Add no public storage exports. |
+| Documentation and `@lat` references | Retarget this record's `readPaidPurchase` evidence link when its definition moves. Preserve historical findings and add the resulting graph evidence. Keep existing test links, contract references, and helper-attached comments. Other references remain valid because binding and executor paths stay. |
+
+Preserve function bodies except the error-factory name and selection table annotation. Keep read/validation order, clocks, transaction boundaries, post-write/provider rereads, request identities, and sanitized errors unchanged. This slice removes dependencies; it claims no line-count reduction.
+
+Verify compiler-resolved runtime cycle removal, compiler/type checks, native Node imports, and local scenarios for admission/replay, Checkout completion, upgrades, scheduling, renewal, removal, and restart. Preserve atomic billing/receipt acceptance and forbidden provider effects. Review implementation and any changed test assertions separately.
+
+Sequence: establish failing checks and separate fixes under [Allowances](allowances.md), [Customers](customers.md), and [Setup](setup.md); then implement this slice under [Subscriptions](subscriptions.md) with [Stripe execution](stripeExecution.md). Defer fact reuse, frozen-request consolidation, preparation changes, and optional webhook/accounting work to separate proposals. Full shutdown coordination blocks only dependent lifecycle changes.
 
 ## Execution and acceptance
 

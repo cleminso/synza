@@ -26,13 +26,18 @@ Start with [lat.md/lat.md](lat.md/lat.md).
 - Read the owning contracts before planning changes. Distinguish agreed behavior, proposals, implementation, and verified behavior.
 - Follow established contracts. Ask the user about unresolved or conflicting business rules. Obtain approval before changing an agreed rule.
 - Build only what the approved scope needs. Use one domain term per concept in Synza APIs, models, and storage. Name identifiers and amounts to make their role and units clear.
-- Use `<name>.<kind>.ts` when the kind helps explain the file. Keep related behavior together; naming alone does not justify splitting files.
-- Organize code by domain responsibility. Choose boundaries from actual dependencies and ownership.
-- Choose domain building blocks from required behavior and guarantees, not from an architectural checklist. Follow the [execution boundaries](lat.md/architecture/boundaries.md#domain-building-blocks); do not impose a fixed module template.
+- Use folder-relative filenames, descriptive exports, recognizable entry points, and useful `<name>.<kind>.ts` suffixes. Repeat domain terms only for clarity. Keep related behavior together; naming does not justify splits.
+- Before assigning code or test ownership, read the [Responsibility map](lat.md/domain/domain.md#responsibility-map) and follow its action links. Use contracts and actual dependencies.
+- Before choosing modules or abstractions, read [Domain building blocks](lat.md/architecture/boundaries.md#domain-building-blocks). Use required behavior and guarantees, not fixed templates.
+- Before broad structural changes, present a complete move-or-keep map covering affected source, tests, fixtures, generated files, exports, configuration, and documentation references.
+- Distinguish ownership moves from simplification. Support simplification claims with removed dependencies, cycles, duplication, or wrappers.
 - Extract shared code when repeated behavior has the same meaning.
 - Before completion, trace affected operations and callers. Check for unclear expressions, duplication, unused code or error variants, redundant wrappers, and unnecessary abstractions. Distinguish style preferences from defects.
 
 ## Testing
+
+- Place tests by their protected guarantee. Match source responsibility folders, including notification-driven domain tests. Do not split cohesive suites to mirror source files.
+- For rename/move-only changes, preserve assertions, scenarios, fixture exports, and generated data. Update imports, discovery, diagnostics, and evidence links together.
 
 ### When to add a test
 
@@ -51,6 +56,7 @@ Reuse existing checks and fixtures. New harnesses, dependencies, or broad backfi
 - For bug fixes, first confirm a contract violation, then add a failing regression check before changing production code.
 - Classify failures as implementation defects, wrong expectations, or invalid fixtures. Change production only for confirmed in-scope defects. Obtain approval for scope or contract changes.
 - Use runtime tests for executed behavior and compiler checks for type contracts.
+- Verify changed import resolution in the compiler and affected runtimes/builds. TypeScript path mappings alone do not establish runtime support.
 - Assert results, preserved state, and forbidden effects. Avoid private call-sequence assertions and production abstractions added only for mocks.
 - For coordination and recovery, inject failures between dependent steps and during evidence persistence. Verify reentry across changed boundaries and preserved operation identity.
 - Prefer real Jazz storage for storage guarantees. Review test expectations separately from implementation.

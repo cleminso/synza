@@ -7,6 +7,11 @@ Complete Customer identity, setup, provider synchronization, and removal. The ho
   - Steps:
     - [x] [done] Implement exact public-ID validation, profile replacement and clearing, and serializable identity acceptance.
     - [x] [done] Accept Customer, profile, and eligible Free defaults atomically. Preserve existing billing work, reject setup during removal, and reconcile uncertain local acceptance.
+    - [ ] [ready] Dispatch the [App event](../lat.md/interfaces/appEvents.md#trigger-scope) for newly accepted Free defaults.
+      - Evidence: [Customer setup](../packages/synza/src/customer/upsertCustomer.command.ts) accepts default assignments, but neither it nor [operation binding](../packages/synza/src/setup/createSynza.ts) dispatches their callback. Atomic acceptance above does not establish notification.
+      - Next action: add failing checks for first setup, repeated setup, profile-only changes, and multiple defaults. Keep the fix separate from structural reductions.
+      - Complete when: newly accepted defaults attempt `customer.updated` after confirmed acceptance, without notifications for unchanged setup or profile-only edits. Verify callback failure isolation and the path where later provider synchronization fails.
+      - Limits: source evidence only; no runtime proof or retained regression coverage for this gap.
     - [x] [done] Synchronize after local acceptance. Reuse associations, retain unknown creation evidence, preserve unrelated Stripe metadata, and checkpoint only confirmed results.
     - [x] [done] Accept durable removal intent, retain the Stripe cleanup inventory and step evidence, and require verified cleanup before atomic local deletion.
     - [ ] Connect late purchase and notification recovery through [Stripe execution](stripeExecution.md) and [Subscriptions](subscriptions.md). Unresolved work blocks removal until it can be reconciled.
