@@ -65,22 +65,7 @@ it.live.each(["direct", "effect", "promise"] as const)(
   "%s notifies the validated Customer when the caller mutates its request during acceptance",
   (surface) =>
     Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const versions = yield* retainCatalogVersions(db, app, {
-        plans: [plan({ id: "free", includes: [feature({ id: "access", kind: "boolean" })()] })],
-      });
-      yield* acceptReadyVersions(db, app, versions, () => Effect.die("Unexpected paid mapping."));
-      yield* upsertCustomer(
-        db,
-        app,
-        { id: "original-customer" },
-        {
-          occupiedPlanVersions: () => Effect.succeed([]),
-          synchronize: () => Effect.die("Unexpected provider synchronization."),
-          cleanUp: () => Effect.die("Unexpected provider cleanup."),
-          deleteOwnedRecords: () => Effect.die("Unexpected provider deletion."),
-        },
-      );
+      const db = yield* seed();
       const request = {
         customerId: "original-customer",
         planId: "free",

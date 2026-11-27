@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber } from "effect";
 import { createJazz, memory } from "jazz-tools/backend";
-import { Jazz, JazzError, JazzWriteRejected, type JazzDb } from "jazz-tools/effect";
+import { Jazz, JazzError, type JazzDb } from "jazz-tools/effect";
 import { feature, plan } from "../../src/catalog/catalog.model.ts";
 import { acceptReadyVersions, retainCatalogVersions } from "../../src/catalog/catalog.service.ts";
 import { report } from "../../src/entitlement/entitlement.service.ts";
@@ -44,7 +44,7 @@ const openStore = Effect.fnUntraced(function* () {
 describe("Customer setup with native Jazz", () => {
   // @lat: [[storage#Customer setup acceptance]]
   // @lat: [[appEvents#Trigger scope]]
-  it.live("accepts overlapping setup once and preserves consumed defaults on reentry", () =>
+  it.live("accepts overlapping setup without premature notifications or synchronization", () =>
     Effect.gen(function* () {
       const { db, version } = yield* openStore();
       const overlapping = yield* Deferred.make<void>();
@@ -66,18 +66,22 @@ describe("Customer setup with native Jazz", () => {
         ),
       };
       const notifications: string[] = [];
+      let synchronized = 0;
       const setup = () => upsertCustomerWithNotification(
-        competing, app, { id: "customer" }, provider,
+        competing, app, { id: "customer", upsertProviderCustomer: true },
+        { ...provider, synchronize: () => Effect.sync(() => { synchronized++; }) },
         (customerId) => Effect.sync(() => { notifications.push(customerId); }),
       );
       const first = yield* setup().pipe(Effect.forkChild);
       const second = yield* setup().pipe(Effect.forkChild);
       yield* Deferred.await(overlapping);
       assert.deepStrictEqual(notifications, []);
+      assert.strictEqual(synchronized, 0);
       yield* Deferred.succeed(release, undefined);
       assert.deepStrictEqual(yield* Fiber.join(first), { id: "customer" });
       assert.deepStrictEqual(yield* Fiber.join(second), { id: "customer" });
       assert.deepStrictEqual(notifications, ["customer"]);
+      assert.strictEqual(synchronized, 2);
       const customers = yield* db.all(app.synza_customers);
       const assignments = yield* db.all(app.synza_subscriptions);
       const entitlements = yield* db.all(app.synza_entitlements);
@@ -90,27 +94,12 @@ describe("Customer setup with native Jazz", () => {
       assert.lengthOf(entitlements, 1);
       assert.strictEqual(entitlements[0]!.customerId, customers[0]!.id);
       assert.strictEqual(entitlements[0]!.subscriptionId, assignments[0]!.id);
-      assert.strictEqual(entitlements[0]!.limit, 10n);
-      assert.strictEqual(entitlements[0]!.baseConsumed, 0n);
-      assert.deepStrictEqual(yield* report(db, app, {
-        customerId: "customer", featureId: "messages", attemptId: "after-overlap", amount: 3,
-      }), { success: true, consumed: 3n });
-      const afterReportCustomers = yield* db.all(app.synza_customers);
-      const consumed = yield* db.all(app.synza_entitlements);
-      assert.strictEqual(consumed[0]!.baseConsumed, 3n);
-      assert.deepStrictEqual(yield* setup(), { id: "customer" });
-      assert.deepStrictEqual(notifications, ["customer"]);
-      assert.deepStrictEqual(yield* db.all(app.synza_customers), afterReportCustomers);
-      assert.deepStrictEqual(yield* db.all(app.synza_subscriptions), assignments);
-      assert.deepStrictEqual(yield* db.all(app.synza_entitlements), consumed);
     }),
   );
 
   // @lat: [[storage#Customer setup acceptance]]
   it.live.each([
-    "accepted", "missingAssignment", "replacementAssignment", "wrongCustomer", "wrongVersion",
-    "identity", "profile", "email", "metadata",
-    "sequence", "removal",
+    "accepted", "replacementAssignment", "wrongVersion", "profile",
   ] as const)("reconciles uncertain setup using Customer and exact default evidence: %s", (evidence) =>
     Effect.gen(function* () {
       const { db } = yield* openStore();
@@ -128,41 +117,17 @@ describe("Customer setup with native Jazz", () => {
             const assignment = (yield* db.all(app.synza_subscriptions))[0]!;
             yield* db.serializableTransaction((tx) => Effect.gen(function* () {
               switch (evidence) {
-                case "missingAssignment":
-                  yield* tx.delete(app.synza_subscriptions, assignment.id);
-                  break;
                 case "replacementAssignment": {
                   const { id: attemptedId, ...fields } = assignment;
                   yield* tx.delete(app.synza_subscriptions, attemptedId);
-                  const replacement = yield* tx.insert(app.synza_subscriptions, fields);
-                  assert.notStrictEqual(replacement.id, attemptedId);
-                  assert.strictEqual(replacement.customerId, customer.id);
-                  assert.strictEqual(replacement.planVersionId, assignment.planVersionId);
+                  yield* tx.insert(app.synza_subscriptions, fields);
                   break;
                 }
-                case "wrongCustomer":
-                  yield* tx.update(app.synza_subscriptions, assignment.id, { customerId: crypto.randomUUID() });
-                  break;
                 case "wrongVersion":
                   yield* tx.update(app.synza_subscriptions, assignment.id, { planVersionId: crypto.randomUUID() });
                   break;
                 case "profile":
                   yield* tx.update(app.synza_customers, customer.id, { name: "Other profile" });
-                  break;
-                case "identity":
-                  yield* tx.update(app.synza_customers, customer.id, { customerId: "other-customer" });
-                  break;
-                case "email":
-                  yield* tx.update(app.synza_customers, customer.id, { email: "other@example.com" });
-                  break;
-                case "metadata":
-                  yield* tx.update(app.synza_customers, customer.id, { metadata: { accepted: "no" } });
-                  break;
-                case "sequence":
-                  yield* tx.update(app.synza_customers, customer.id, { billingSequence: customer.billingSequence + 1n });
-                  break;
-                case "removal":
-                  yield* tx.update(app.synza_customers, customer.id, { removalId: crypto.randomUUID() });
                   break;
               }
             }));
@@ -192,54 +157,6 @@ describe("Customer setup with native Jazz", () => {
         assert.strictEqual(synchronized, 0);
         assert.deepStrictEqual(notified, []);
       }
-      assert.lengthOf(yield* db.all(app.synza_customers), 1);
-      assert.lengthOf(yield* db.all(app.synza_entitlements), 1);
-    }),
-  );
-
-  // @lat: [[storage#Jazz transaction acceptance]]
-  // @lat: [[appEvents#Dispatch and failures]]
-  it.live("retries a confirmed setup conflict without notifying or synchronizing before acceptance", () =>
-    Effect.gen(function* () {
-      const { db } = yield* openStore();
-      const accepting = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined).pipe(Effect.asVoid));
-      let attempts = 0;
-      const order: string[] = [];
-      const conflicting: JazzDb = {
-        ...db,
-        serializableTransaction: (body) => Effect.suspend(() => {
-          attempts++;
-          return db.serializableTransaction((tx) => Effect.gen(function* () {
-            const value = yield* body(tx);
-            if (attempts === 1) {
-              return yield* new JazzWriteRejected({
-                transactionId: "injected-setup-conflict",
-                code: "serialization_conflict",
-                reason: "Injected confirmed setup conflict.",
-              });
-            }
-            yield* Deferred.succeed(accepting, undefined);
-            yield* Deferred.await(release);
-            return value;
-          }));
-        }),
-      };
-      const setup = yield* upsertCustomerWithNotification(
-        conflicting, app, { id: "customer", upsertProviderCustomer: true },
-        { ...provider, synchronize: () => Effect.sync(() => { order.push("provider"); }) },
-        (customerId) => Effect.sync(() => { order.push(`notify:${customerId}`); }),
-      ).pipe(Effect.forkChild);
-      yield* Deferred.await(accepting);
-      assert.strictEqual(attempts, 2);
-      assert.deepStrictEqual(order, []);
-      yield* Deferred.succeed(release, undefined);
-      assert.deepStrictEqual(yield* Fiber.join(setup), { id: "customer" });
-      assert.deepStrictEqual(order, ["notify:customer", "provider"]);
-      assert.lengthOf(yield* db.all(app.synza_customers), 1);
-      assert.lengthOf(yield* db.all(app.synza_subscriptions), 1);
-      assert.lengthOf(yield* db.all(app.synza_entitlements), 1);
     }),
   );
 

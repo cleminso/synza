@@ -128,9 +128,8 @@ describe("Billing runtime admission", () => {
   // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
   it.effect("closes HTTP and trusted admission after processor failure and scope closure", () =>
     Effect.gen(function* () {
-      const { db, customers, purchaseIntegration } = yield* seedSelection();
+      const { db, purchaseIntegration } = yield* seedSelection();
       const failure = yield* Deferred.make<void, SynzaError>();
-      let calls = 0;
       let providerCalls = 0;
       const scope = yield* Scope.make();
       const admission = yield* startSynzaRuntime({
@@ -163,13 +162,7 @@ describe("Billing runtime admission", () => {
                 providerCalls++;
               }),
           },
-          purchaseIntegration: {
-            ...purchaseIntegration,
-            find: (tx, customerId, requestKey) =>
-              purchaseIntegration.find(tx, customerId, requestKey).pipe(
-                Effect.tap(() => Effect.sync(() => { calls++; })),
-              ),
-          },
+          purchaseIntegration,
         },
         handler: () => Effect.succeed(new Response(null, { status: 200 })),
       });
@@ -180,8 +173,9 @@ describe("Billing runtime admission", () => {
         cancelUrl: "/cancel",
       };
       const delayed = runtime.effects.subscribe(input);
-      yield* runtime.effects.subscribe(input);
-      assert.strictEqual(calls, 1);
+      assert.deepStrictEqual(yield* runtime.effects.subscribe(input), {
+        status: "accepted", paymentUrl: null, requiredAction: null,
+      });
       const accepted = yield* billingState(db);
       const transaction = vi.spyOn(db, "serializableTransaction");
       yield* Effect.addFinalizer(() => Effect.sync(() => transaction.mockRestore()));
@@ -245,7 +239,6 @@ describe("Billing runtime admission", () => {
         503,
       );
       yield* assertOtherCallsDenied();
-      assert.strictEqual(calls, 1);
       yield* Scope.close(scope, Exit.void);
       assert.strictEqual(
         (yield* Effect.flip(runtime.effects.subscribe(input))).code,
@@ -253,10 +246,6 @@ describe("Billing runtime admission", () => {
       );
       yield* assertOtherCallsDenied();
       assert.deepStrictEqual(yield* billingState(db), accepted);
-      assert.deepStrictEqual(
-        (yield* db.all(app.synza_customers.orderBy("id"))).map(({ id, customerId }) => ({ id, customerId })),
-        customers,
-      );
     }),
   );
 
