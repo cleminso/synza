@@ -11,7 +11,7 @@ import {
 } from "../jazz/stripe.payloads.ts";
 import { stripeApiVersion } from "../internal/stripeRequest.ts";
 import type { PurchaseOperation, PurchaseTables } from "../subscription/purchase.storage.ts";
-import { stripeOperationError } from "../internal/stripeError.ts";
+import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 import type { InvoiceEvidenceTables } from "../subscription/invoiceEvidence.storage.ts";
 
 export type CheckoutTables = PurchaseTables &
@@ -79,7 +79,7 @@ export function checkoutTransaction<A, E>(
   options: Pick<CheckoutOptions, "db">,
   body: (tx: JazzTransaction) => Effect.Effect<A, E>,
 ) {
-  return billingTransaction(options.db, body).pipe(Effect.mapError(stripeOperationError));
+  return billingTransaction(options.db, body).pipe(Effect.mapError(billingOperationError));
 }
 
 export const readCheckoutPurchase = Effect.fnUntraced(function* (

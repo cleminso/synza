@@ -7,11 +7,13 @@ import {
 } from "../invoice/observation.service.ts";
 import { prepareStripeCustomerRemoval } from "../customer/removeStripeCustomer.command.ts";
 import { bindUpgradeReconciliation } from "./upgradePurchase.service.ts";
-import { stripeOperationError } from "../internal/stripeError.ts";
+import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 import type { CheckoutOptions } from "../checkout/purchase.storage.ts";
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
-import type { SubscriptionCallbacks } from "./subscribe.command.ts";
-import { notifySubscriptionChange } from "./callbacks.service.ts";
+import {
+  notifySubscriptionChange,
+  type SubscriptionCallbacks,
+} from "../../../synza/src/subscription/callbacks.service.ts";
 import { sameWebhookProcessingInput } from "../webhook/processing.schema.ts";
 import { webhookCompletionError } from "../webhook/acceptance.ts";
 import {
@@ -40,7 +42,7 @@ export const consumeUpgradeNotification = Effect.fnUntraced(function* (
   claim: { readonly eventRowId: string; readonly claimId: string },
 ): Effect.fn.Return<{ readonly changed: boolean }, SynzaError> {
   const transaction = <A, E>(body: (tx: JazzTransaction) => Effect.Effect<A, E>) =>
-    billingTransaction(options.db, body).pipe(Effect.mapError(stripeOperationError));
+    billingTransaction(options.db, body).pipe(Effect.mapError(billingOperationError));
   const initial = yield* transaction((tx) => readWebhookClaim(tx, options.tables, claim));
   if (initial.status === "processed") return { changed: false };
   const input = initial.processingInput;
@@ -81,7 +83,7 @@ export const consumeUpgradeNotification = Effect.fnUntraced(function* (
   const cleanup =
     removalId !== null
       ? yield* prepareStripeCustomerRemoval(options, binding.customer.id, removalId).pipe(
-          Effect.mapError(stripeOperationError),
+          Effect.mapError(billingOperationError),
         )
       : undefined;
   const prepared = prepare ? yield* prepare : undefined;

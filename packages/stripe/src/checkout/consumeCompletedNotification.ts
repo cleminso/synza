@@ -13,10 +13,12 @@ import {
   type CheckoutOptions,
 } from "./purchase.storage.ts";
 import type { PaidPurchaseTables } from "../subscription/paidPurchase.storage.ts";
-import { stripeOperationError } from "../internal/stripeError.ts";
+import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 import { resourceId } from "../internal/stripeResource.ts";
-import type { SubscriptionCallbacks } from "../subscription/subscribe.command.ts";
-import { notifySubscriptionChange } from "../subscription/callbacks.service.ts";
+import {
+  notifySubscriptionChange,
+  type SubscriptionCallbacks,
+} from "../../../synza/src/subscription/callbacks.service.ts";
 import {
   sameWebhookProcessingInput,
   type WebhookProcessingInput,
@@ -121,7 +123,7 @@ export const consumeCheckoutCompleted = Effect.fnUntraced(function* (
     | undefined;
   if (removalId !== null || binding.operation.outcome !== "accepted") {
     const connection = yield* connectStripeCustomer(options).pipe(
-      Effect.mapError(stripeOperationError),
+      Effect.mapError(billingOperationError),
     );
     if (
       connection.accountId !== input.webhookIdentities.accountId ||
@@ -137,7 +139,7 @@ export const consumeCheckoutCompleted = Effect.fnUntraced(function* (
         options,
         binding.customer.id,
         removalId,
-      ).pipe(Effect.mapError(stripeOperationError));
+      ).pipe(Effect.mapError(billingOperationError));
       accept = prepared;
     } else {
       // Cross-currency execution remains separately unfinished and disabled.

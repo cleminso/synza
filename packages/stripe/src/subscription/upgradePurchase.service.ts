@@ -36,7 +36,7 @@ import {
   paidTransitionStep,
   type PaidTransitionStore,
 } from "./paidTransition.storage.ts";
-import { stripeOperationError } from "../internal/stripeError.ts";
+import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 import { verifyAppliedSubscriptionTerms } from "./terms.provider.ts";
 import { verifySubscriptionEvidence } from "./evidence.provider.ts";
 import { verifyUpgradeInvoice } from "./upgradeEvidence.provider.ts";
@@ -62,7 +62,7 @@ const unknown = () =>
 const conflict = () =>
   new SynzaError({ code: "CONFLICT", message: "Upgrade ownership or eligibility changed." });
 const transaction = <A, E>(options: Options, body: (tx: JazzTransaction) => Effect.Effect<A, E>) =>
-  billingTransaction(options.db, body).pipe(Effect.mapError(stripeOperationError));
+  billingTransaction(options.db, body).pipe(Effect.mapError(billingOperationError));
 const sameRequest = Schema.toEquivalence(RetainedRequestsReadSchema);
 const readUpgrade = Effect.fnUntraced(function* (
   tx: JazzTransaction,
@@ -425,7 +425,7 @@ export const continueUpgradePurchase = Effect.fnUntraced(function* (
     livemode: destination.livemode,
     acceptClearance: (tx, operation, clearance) =>
       clearLocalFuture(tx, options.tables, operation, clearance).pipe(
-        Effect.mapError(stripeOperationError),
+        Effect.mapError(billingOperationError),
       ),
   });
   if (!state.request) {

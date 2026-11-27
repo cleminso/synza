@@ -64,6 +64,17 @@ export const upsertCustomer = Effect.fnUntraced(function* (
   input: UpsertCustomerInput,
   provider: CustomerProvider,
 ) {
+  return yield* upsertCustomerWithNotification(db, tables, input, provider, () => Effect.void);
+});
+
+// Internal configuration shares the public operation's acceptance and synchronization path.
+export const upsertCustomerWithNotification = Effect.fnUntraced(function* (
+  db: JazzDb,
+  tables: CustomerTables,
+  input: UpsertCustomerInput,
+  provider: CustomerProvider,
+  notifyCustomerUpdated: (customerId: string) => Effect.Effect<void>,
+) {
   const request = yield* Effect.try({
     try: () => validateCustomerInput(input),
     catch: (cause) =>
@@ -80,6 +91,9 @@ export const upsertCustomer = Effect.fnUntraced(function* (
     });
   }
   const accepted = yield* acceptCustomerSetup(db, tables, request, provider);
+  // @lat: [[appEvents#Trigger scope]]
+  // Notify accepted defaults even when later provider synchronization fails.
+  if (accepted.newAssignments.length > 0) yield* notifyCustomerUpdated(accepted.customer.id);
   // @lat: [[setupCustomer#Failure boundaries]]
   // An unconfirmed local acceptance cannot authorize a provider request.
   if (request.upsertProviderCustomer) yield* provider.synchronize(db, accepted.rowId);
@@ -106,6 +120,7 @@ const activateDefaults = Effect.fnUntraced(function* (
   ];
   const defaults = selectFreeDefaults(versions, occupied);
   if (defaults instanceof CustomerError) return yield* defaults;
+  const newAssignments: { readonly id: string; readonly planVersionId: string }[] = [];
   for (const version of defaults) {
     sequence = yield* Effect.try({
       try: () => nextSequence(sequence),
@@ -127,6 +142,7 @@ const activateDefaults = Effect.fnUntraced(function* (
       }),
       recordedAt: now,
     } satisfies DefaultAssignmentInsert);
+    newAssignments.push({ id: assignment.id, planVersionId: version.id });
     const terms = yield* tx.all(tables.synza_product_features.where({ planVersionId: version.id }));
     for (const term of terms) {
       // @lat: [[allowances#Safety requirements]]
@@ -144,7 +160,7 @@ const activateDefaults = Effect.fnUntraced(function* (
       });
     }
   }
-  return sequence;
+  return { billingSequence: sequence, newAssignments };
 });
 
 const acceptCustomerSetup = Effect.fnUntraced(function* (
@@ -178,7 +194,7 @@ const acceptCustomerSetup = Effect.fnUntraced(function* (
         recordedAt: now,
         updatedAt: now,
       } satisfies CustomerInsert));
-    const billingSequence = yield* activateDefaults(
+    const { billingSequence, newAssignments } = yield* activateDefaults(
       tx,
       tables,
       row.id,
@@ -203,6 +219,7 @@ const acceptCustomerSetup = Effect.fnUntraced(function* (
     return {
       rowId: row.id,
       billingSequence,
+      newAssignments,
       customer: {
         id,
         ...(profile.email === null ? {} : { email: profile.email }),
@@ -244,6 +261,24 @@ const acceptCustomerSetup = Effect.fnUntraced(function* (
             !metadataMatches(row.metadata, expected.customer.metadata)
           )
             return yield* error;
+          // @lat: [[storage#Customer setup acceptance]]
+          // Customer state alone cannot prove that this attempt's defaults were accepted.
+          if (expected.newAssignments.length > 0) {
+            const assignments = yield* db
+              .all(tables.synza_subscriptions.where({ customerId: expected.rowId }), { tier: "remote" })
+              .pipe(Effect.mapError(() => error));
+            if (
+              expected.newAssignments.some(
+                (expectedAssignment) =>
+                  !assignments.some(
+                    (assignment) =>
+                      assignment.id === expectedAssignment.id &&
+                      assignment.planVersionId === expectedAssignment.planVersionId,
+                  ),
+              )
+            )
+              return yield* error;
+          }
           return expected;
         }),
     ),

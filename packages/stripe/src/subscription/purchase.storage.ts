@@ -18,7 +18,7 @@ import {
   RetainedRequestsReadSchema,
   type CapturedIntent,
 } from "../jazz/stripe.payloads.ts";
-import { stripeOperationError } from "../internal/stripeError.ts";
+import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 
 export type PurchaseOperation = {
   id: string;
@@ -173,7 +173,7 @@ export function makePurchaseStore(tables: PurchaseTables): PurchaseStore<SynzaEr
     find: (tx, customerId, requestKey) =>
       tx.all(tables.synza_stripe_subscription.where({ customerId, requestKey })).pipe(
         Effect.flatMap((rows) => Effect.forEach(rows, purchaseOperationFacts)),
-        Effect.mapError(stripeOperationError),
+        Effect.mapError(billingOperationError),
       ),
     list: (tx, customerId, excludedOperationId) =>
       tx.all(tables.synza_stripe_subscription.where({ customerId })).pipe(
@@ -183,7 +183,7 @@ export function makePurchaseStore(tables: PurchaseTables): PurchaseStore<SynzaEr
             openOperationFacts,
           ),
         ),
-        Effect.mapError(stripeOperationError),
+        Effect.mapError(billingOperationError),
       ),
     readSource: (tx, customerId, source) =>
       readSourceOperation(tx, tables, customerId, source).pipe(
@@ -196,7 +196,7 @@ export function makePurchaseStore(tables: PurchaseTables): PurchaseStore<SynzaEr
                 ? ("none" as const)
                 : ("unknown" as const),
         })),
-        Effect.mapError(stripeOperationError),
+        Effect.mapError(billingOperationError),
       ),
   };
 }

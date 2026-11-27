@@ -61,8 +61,8 @@ export type PurchaseDecision = {
 };
 
 // @lat: [[provider#Dedicated integrations]]
-// Every method uses the supplied acceptance transaction. No provider work may
-// run here. The adapter normalizes facts; core still decides occupancy and replay.
+// Transaction-local methods use the supplied acceptance transaction without provider I/O.
+// Continuation runs after acceptance. Core owns occupancy and replay decisions.
 export type PurchaseIntegration<E> = {
   readonly find: (
     tx: JazzTransaction,

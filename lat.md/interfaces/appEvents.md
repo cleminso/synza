@@ -66,6 +66,8 @@ Attempt `customer.updated` after a newly accepted subscription lifecycle change 
 
 Included changes are Free-default assignment during setup and accepted subscription scheduling, activation, replacement, or cancellation. Their validity remains owned by [[customers|Customers]] and [[subscriptions|Subscriptions]]; this event does not approve unresolved transitions.
 
+Setup attempts one dispatch when it accepts one or more new defaults. Dispatch runs after confirmed acceptance, outside retries, and before optional provider Customer synchronization. Unchanged setup and profile-only edits do not dispatch.
+
 Do not emit for:
 
 - Profile-only edits or provider Customer synchronization.

@@ -1,19 +1,44 @@
 import { assert, describe, it } from "@effect/vitest";
 import { rejects } from "node:assert/strict";
 import { Deferred, Effect, Exit, Fiber, Scope } from "effect";
-import { SynzaError } from "synza/effect";
+import { feature, plan } from "synza";
+import { acceptReadyVersions, retainCatalogVersions, SynzaError, upsertCustomer } from "synza/effect";
 import { bindSynzaOperations } from "../../../synza/src/setup/createSynza.ts";
 import { startSynzaRuntime } from "../../../synza/src/setup/synza.runtime.ts";
 import { vi } from "vitest";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
-import { openWebhookStore } from "../fixtures/billing.fixture.ts";
+import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import { makePurchaseIntegration } from "../../src/subscription/purchase.binding.ts";
+
+const customerProvider = {
+  occupiedPlanVersions: () => Effect.succeed([]),
+  synchronize: () => Effect.die("Unexpected provider synchronization."),
+  cleanUp: () => Effect.die("Unexpected provider cleanup."),
+  deleteOwnedRecords: () => Effect.die("Unexpected provider deletion."),
+};
+
+const seedSelection = Effect.fnUntraced(function* () {
+  const db = yield* openWebhookStore();
+  const versions = yield* retainCatalogVersions(db, app, {
+    plans: [plan({ id: "plan", includes: [feature({ id: "access", kind: "boolean" })()] })],
+  });
+  yield* acceptReadyVersions(db, app, versions, () => Effect.die("Unexpected paid mapping."));
+  yield* upsertCustomer(db, app, { id: "customer" }, customerProvider);
+  return {
+    db,
+    purchaseIntegration: makePurchaseIntegration({ db, tables: app }),
+    customers: yield* db.all(app.synza_customers.orderBy("id")).pipe(
+      Effect.map((rows) => rows.map(({ id, customerId }) => ({ id, customerId }))),
+    ),
+  };
+});
 
 describe("Billing runtime admission", () => {
   // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
   it.effect.each(["effect", "promise", "http", "promiseHttp"] as const)(
     "preserves an admitted %s result without holding disposal or closing supplied Jazz",
     (surface) => Effect.gen(function* () {
-      const db = yield* openWebhookStore();
+      const { db, customers, purchaseIntegration } = yield* seedSelection();
       const scope = yield* Effect.acquireRelease(Scope.make(), (owned) => Scope.close(owned, Exit.void));
       const entered = yield* Deferred.make<void>();
       const released = yield* Deferred.make<void>();
@@ -35,6 +60,8 @@ describe("Billing runtime admission", () => {
         stop: () => { Deferred.doneUnsafe(stopGate, Effect.void); },
       }).pipe(Scope.provide(scope));
       const runtime = bindSynzaOperations({
+        approvedReturnOrigins: ["https://app.example"],
+        returnUrlBase: "https://app.example",
         runtime: admission,
         context: { db, tables: app },
         integration: {
@@ -44,7 +71,14 @@ describe("Billing runtime admission", () => {
             cleanUp: () => Effect.void,
             deleteOwnedRecords: () => Effect.void,
           },
-          subscribe: () => pending,
+          purchaseIntegration: {
+            ...purchaseIntegration,
+            // Database-only admission can wait; no provider work runs in this transaction.
+            find: (tx, customerId, requestKey) =>
+              purchaseIntegration.find(tx, customerId, requestKey).pipe(
+                Effect.tap(() => pending),
+              ),
+          },
         },
         handler: () => pending.pipe(Effect.as(new Response(null, { status: 200 }))),
       });
@@ -84,14 +118,17 @@ describe("Billing runtime admission", () => {
         assert.strictEqual(result.value, surface === "http" || surface === "promiseHttp" ? 200 : undefined);
       }
       assert.isTrue(Deferred.isDoneUnsafe(released));
-      assert.isEmpty(yield* db.all(app.synza_customers.orderBy("id")));
+      assert.deepStrictEqual(
+        (yield* db.all(app.synza_customers.orderBy("id"))).map(({ id, customerId }) => ({ id, customerId })),
+        customers,
+      );
     }),
   );
 
   // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
   it.effect("closes HTTP and trusted admission after processor failure and scope closure", () =>
     Effect.gen(function* () {
-      const db = yield* openWebhookStore();
+      const { db, customers, purchaseIntegration } = yield* seedSelection();
       const failure = yield* Deferred.make<void, SynzaError>();
       let calls = 0;
       let providerCalls = 0;
@@ -102,6 +139,8 @@ describe("Billing runtime admission", () => {
         stop: () => { Deferred.doneUnsafe(failure, Effect.void); },
       }).pipe(Scope.provide(scope));
       const runtime = bindSynzaOperations({
+        approvedReturnOrigins: ["https://app.example"],
+        returnUrlBase: "https://app.example",
         runtime: admission,
         context: { db, tables: app },
         integration: {
@@ -124,11 +163,13 @@ describe("Billing runtime admission", () => {
                 providerCalls++;
               }),
           },
-          subscribe: () =>
-            Effect.sync(() => {
-              calls++;
-              return { status: "accepted" as const, paymentUrl: null, requiredAction: null };
-            }),
+          purchaseIntegration: {
+            ...purchaseIntegration,
+            find: (tx, customerId, requestKey) =>
+              purchaseIntegration.find(tx, customerId, requestKey).pipe(
+                Effect.tap(() => Effect.sync(() => { calls++; })),
+              ),
+          },
         },
         handler: () => Effect.succeed(new Response(null, { status: 200 })),
       });
@@ -141,6 +182,7 @@ describe("Billing runtime admission", () => {
       const delayed = runtime.effects.subscribe(input);
       yield* runtime.effects.subscribe(input);
       assert.strictEqual(calls, 1);
+      const accepted = yield* billingState(db);
       const transaction = vi.spyOn(db, "serializableTransaction");
       yield* Effect.addFinalizer(() => Effect.sync(() => transaction.mockRestore()));
       const assertOtherCallsDenied = Effect.fnUntraced(function* () {
@@ -210,13 +252,17 @@ describe("Billing runtime admission", () => {
         "SERVICE_UNAVAILABLE",
       );
       yield* assertOtherCallsDenied();
-      assert.isEmpty(yield* db.all(app.synza_customers.orderBy("id")));
+      assert.deepStrictEqual(yield* billingState(db), accepted);
+      assert.deepStrictEqual(
+        (yield* db.all(app.synza_customers.orderBy("id"))).map(({ id, customerId }) => ({ id, customerId })),
+        customers,
+      );
     }),
   );
 
   it.effect("preserves an admitted call when processor failure closes new calls", () =>
     Effect.gen(function* () {
-      const db = yield* openWebhookStore();
+      const { db, purchaseIntegration } = yield* seedSelection();
       const failure = yield* Deferred.make<void, SynzaError>();
       const entered = yield* Deferred.make<void>();
       const finish = yield* Deferred.make<void>();
@@ -227,6 +273,8 @@ describe("Billing runtime admission", () => {
         stop: () => { Deferred.doneUnsafe(failure, Effect.void); },
       });
       const runtime = bindSynzaOperations({
+        approvedReturnOrigins: ["https://app.example"],
+        returnUrlBase: "https://app.example",
         runtime: admission,
         context: { db, tables: app },
         integration: {
@@ -236,12 +284,16 @@ describe("Billing runtime admission", () => {
             cleanUp: () => Effect.void,
             deleteOwnedRecords: () => Effect.void,
           },
-          subscribe: Effect.fnUntraced(function* () {
-            calls++;
-            yield* Deferred.succeed(entered, undefined);
-            yield* Deferred.await(finish);
-            return { status: "accepted" as const, paymentUrl: null, requiredAction: null };
-          }),
+          purchaseIntegration: {
+            ...purchaseIntegration,
+            find: Effect.fnUntraced(function* (tx, customerId, requestKey) {
+              calls++;
+              const found = yield* purchaseIntegration.find(tx, customerId, requestKey);
+              yield* Deferred.succeed(entered, undefined);
+              yield* Deferred.await(finish);
+              return found;
+            }),
+          },
         },
         handler: () => Effect.succeed(new Response(null, { status: 200 })),
       });
@@ -286,6 +338,7 @@ describe("Billing runtime admission", () => {
           stop: () => { Deferred.doneUnsafe(stopGate, Effect.void); },
         }).pipe(Scope.provide(scope));
         const runtime = bindSynzaOperations({
+          approvedReturnOrigins: ["https://app.example"],
           runtime: admission,
           context: { db, tables: app },
           integration: {
@@ -295,12 +348,7 @@ describe("Billing runtime admission", () => {
               cleanUp: () => Effect.void,
               deleteOwnedRecords: () => Effect.void,
             },
-            subscribe: () =>
-              Effect.succeed({
-                status: "accepted" as const,
-                paymentUrl: null,
-                requiredAction: null,
-              }),
+            purchaseIntegration: makePurchaseIntegration({ db, tables: app }),
           },
           handler: () => Effect.succeed(new Response(null, { status: 200 })),
         });

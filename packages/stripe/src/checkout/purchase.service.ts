@@ -11,7 +11,7 @@ import { synchronizeCustomer } from "../customer/syncStripeCustomer.command.ts";
 import { makeStripeClient } from "../internal/stripeClient.ts";
 import type { RequestStep } from "../jazz/stripe.payloads.ts";
 import { isWithinStripeRetryWindow, stripeRequestOptions } from "../internal/stripeRequest.ts";
-import { stripeOperationError } from "../internal/stripeError.ts";
+import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 import { resolveCapturedSelection } from "../subscription/purchase.storage.ts";
 import { verifyCheckoutActivation } from "./evidence.provider.ts";
 import { recordVerifiedInvoice } from "../subscription/invoiceEvidence.storage.ts";
@@ -94,7 +94,7 @@ export const continueCheckoutPurchase = Effect.fnUntraced(function* (
       return yield* uncertainCheckout("Customer removal awaits provider association recovery.");
     }
     yield* synchronizeCustomer(options, initial.customer.id).pipe(
-      Effect.mapError(stripeOperationError),
+      Effect.mapError(billingOperationError),
     );
     association = yield* checkoutTransaction(options, (tx) =>
       readAssociation(tx, options.tables, initial.customer.id),
@@ -105,7 +105,7 @@ export const continueCheckoutPurchase = Effect.fnUntraced(function* (
     return yield* uncertainCheckout("The Stripe Customer association is unavailable.");
   }
   const connection = yield* connectStripeCustomer(options).pipe(
-    Effect.mapError(stripeOperationError),
+    Effect.mapError(billingOperationError),
   );
   const admission = yield* prepareCheckout(options, operationId, stripeCustomerId, connection);
   let session: Stripe.Checkout.Session | undefined;
@@ -816,7 +816,7 @@ export const reconcileCheckoutForRemoval = Effect.fnUntraced(function* (
   if (state.customer.removalId === null) return;
   if (!state.request) return;
   const connection = yield* connectStripeCustomer(options).pipe(
-    Effect.mapError(stripeOperationError),
+    Effect.mapError(billingOperationError),
   );
   if (
     state.request.accountId !== connection.accountId ||

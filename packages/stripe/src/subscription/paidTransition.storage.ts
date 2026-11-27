@@ -9,7 +9,7 @@ import {
   type UpgradeContext,
 } from "../jazz/stripe.payloads.ts";
 import { type PurchaseOperation, type PurchaseTables } from "./purchase.storage.ts";
-import { stripeOperationError } from "../internal/stripeError.ts";
+import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 
 const sameOriginalPaidRequest = Schema.toEquivalence(
   RequestStepSchema.mapFields(
@@ -105,7 +105,7 @@ export function makePaidTransitionStore(options: {
   ) => Effect.Effect<void, SynzaError>;
 }): PaidTransitionStore {
   const transaction = <A, E>(body: (tx: JazzTransaction) => Effect.Effect<A, E>) =>
-    billingTransaction(options.db, body).pipe(Effect.mapError(stripeOperationError));
+    billingTransaction(options.db, body).pipe(Effect.mapError(billingOperationError));
   const read = Effect.fnUntraced(function* (
     tx: JazzTransaction,
     allowDisabledForSenderFinish = false,

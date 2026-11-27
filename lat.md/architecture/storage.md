@@ -198,6 +198,7 @@ Related Customer, profile, and default changes produced by one setup must be acc
 - Read pending removal through the transaction handle and reject setup under [[customers#Removal|the removal restriction]].
 - Confirmed transaction rejection leaves no partial setup writes accepted.
 - If acceptance is uncertain, reconcile local state using the same public Customer ID. Do not assume rollback or choose another ID merely to retry.
+- Before returning reconciled setup success, confirm Customer row identity, public ID, profile, sequence, and removal state. For new defaults, also confirm each attempted assignment ID under the expected Customer and Plan version.
 
 The Customer ID identifies a Customer, not a purchase or provider operation. Setup reconciliation does not replace payment-operation replay protection.
 

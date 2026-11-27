@@ -1,5 +1,16 @@
 import { Effect } from "effect";
-import type { SubscriptionCallbacks } from "./subscribe.command.ts";
+
+type Payload = { readonly customerId: string };
+export type SubscriptionCallbacks = {
+  readonly "customer.updated"?:
+    | ((context: { readonly payload: Payload }) => void | Promise<void>)
+    | undefined;
+  readonly "*"?:
+    | ((context: {
+        readonly event: { readonly name: "customer.updated"; readonly payload: Payload };
+      }) => void | Promise<void>)
+    | undefined;
+};
 
 // @lat: [[appEvents#Dispatch and failures]]
 // Acceptance is already confirmed. Callback failure never reopens billing work.
@@ -15,10 +26,7 @@ export const notifySubscriptionChange = Effect.fnUntraced(function* (
 });
 
 function notify(callback: () => void | Promise<void>) {
-  return Effect.tryPromise({
-    try: async () => {
-      await callback();
-    },
-    catch: () => undefined,
+  return Effect.tryPromise(async () => {
+    await callback();
   }).pipe(Effect.catch(() => Effect.logWarning("Subscription callback failed.")));
 }

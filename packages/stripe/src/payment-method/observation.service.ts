@@ -8,7 +8,7 @@ import { stripeRequestOptions } from "../internal/stripeRequest.ts";
 import { stripeDestination } from "../internal/stripeDestination.ts";
 import { CardSummarySchema } from "../jazz/stripe.payloads.ts";
 import { resourceId } from "../internal/stripeResource.ts";
-import { stripeOperationError } from "../internal/stripeError.ts";
+import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 import { WebhookProcessingInputSchema } from "../webhook/processing.schema.ts";
 import {
   paymentObservationUnknown,
@@ -154,7 +154,7 @@ export const preparePaymentMethodObservation = Effect.fnUntraced(function* (
           : undefined;
       return { row, terminal, owner };
     }),
-  ).pipe(Effect.mapError(stripeOperationError));
+  ).pipe(Effect.mapError(billingOperationError));
   const prepared = yield* Effect.gen(function* () {
     if (initial.terminal) return { terminal: true as const };
     const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
@@ -187,7 +187,7 @@ export const preparePaymentMethodObservation = Effect.fnUntraced(function* (
       initial.owner ??
       (yield* billingTransaction(options.db, (tx) =>
         readPaymentObservationCustomer(tx, options.tables, currentCustomerId),
-      ).pipe(Effect.mapError(stripeOperationError)));
+      ).pipe(Effect.mapError(billingOperationError)));
     if (initial.row && initial.row.customerId !== owner.customerId)
       return yield* Effect.fail(paymentObservationUnknown());
     const projection = yield* Schema.decodeUnknownEffect(CardSummarySchema)({

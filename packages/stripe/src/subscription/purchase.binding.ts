@@ -8,11 +8,13 @@ import {
   purchaseOperationFacts,
   readSourceOperation,
 } from "./purchase.storage.ts";
-import { stripeOperationError } from "../internal/stripeError.ts";
+import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 import { continueCheckoutPurchase } from "../checkout/purchase.service.ts";
 import { continuePaidPurchase } from "./paidPurchase.service.ts";
 import { readPaidPurchase } from "./paidPurchase.storage.ts";
-import type { SubscribeOptions } from "./subscribe.command.ts";
+import type { JazzDb } from "jazz-tools/effect";
+import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
+import type { CheckoutOptions } from "../checkout/purchase.storage.ts";
 
 const unavailable = () =>
   new SynzaError({
@@ -24,7 +26,12 @@ const unavailable = () =>
 // Admission methods join the caller's acceptance transaction. Continuation
 // reads the admitted identity separately, then executes outside database retries.
 export function makePurchaseIntegration(
-  options: Pick<SubscribeOptions, "tables" | "db" | "apiKey" | "stripeConfig">,
+  options: {
+    readonly db: JazzDb;
+    readonly tables: PaidPurchaseTables;
+    readonly apiKey?: string | undefined;
+    readonly stripeConfig?: CheckoutOptions["stripeConfig"] | undefined;
+  },
 ): PurchaseIntegration<SynzaError> {
   const { tables } = options;
   return {
@@ -48,7 +55,7 @@ export function makePurchaseIntegration(
         updatedAt: decision.now,
       });
       return yield* purchaseOperationFacts(row);
-    }, Effect.mapError(stripeOperationError)),
+    }, Effect.mapError(billingOperationError)),
     recordOutcome: (tx, operationId, resultAssignmentId, now) =>
       tx
         .update(tables.synza_stripe_subscription, operationId, {
@@ -57,7 +64,7 @@ export function makePurchaseIntegration(
           outcomeRecordedAt: now,
           updatedAt: now,
         })
-        .pipe(Effect.asVoid, Effect.mapError(stripeOperationError)),
+        .pipe(Effect.asVoid, Effect.mapError(billingOperationError)),
     assertExecutable: Effect.fnUntraced(function* (tx, purchase) {
       if (!options.apiKey) return yield* Effect.fail(unavailable());
       if ("kind" in purchase) {
@@ -77,7 +84,7 @@ export function makePurchaseIntegration(
         const paid = yield* readPaidPurchase(tx, tables, purchase.id);
         if (paid.kind === "crossCurrency") return yield* Effect.fail(unavailable());
       }
-    }, Effect.mapError(stripeOperationError)),
+    }, Effect.mapError(billingOperationError)),
     continuePurchase: Effect.fnUntraced(function* (operationId) {
       const operation = yield* billingTransaction(options.db, (tx) =>
         Effect.gen(function* () {
@@ -86,10 +93,10 @@ export function makePurchaseIntegration(
             return yield* Effect.fail(incompletePurchaseEvidenceError());
           return rows[0];
         }),
-      ).pipe(Effect.mapError(stripeOperationError));
+      ).pipe(Effect.mapError(billingOperationError));
       return yield* operation.sourceSubscriptionId !== null
         ? continuePaidPurchase({ ...options, apiKey: options.apiKey! }, operationId)
         : continueCheckoutPurchase({ ...options, apiKey: options.apiKey! }, operationId);
-    }, Effect.mapError(stripeOperationError)),
+    }, Effect.mapError(billingOperationError)),
   };
 }

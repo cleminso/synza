@@ -4,8 +4,10 @@ import { billingTransaction, SynzaError } from "synza/effect";
 import type { CheckoutOptions } from "../checkout/purchase.storage.ts";
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import { prepareSubscriptionReconciliation } from "./reconciliation.service.ts";
-import type { SubscriptionCallbacks } from "./subscribe.command.ts";
-import { notifySubscriptionChange } from "./callbacks.service.ts";
+import {
+  notifySubscriptionChange,
+  type SubscriptionCallbacks,
+} from "../../../synza/src/subscription/callbacks.service.ts";
 import {
   preparePaymentDefaultObservation,
   retryPaymentDefaultObservation,

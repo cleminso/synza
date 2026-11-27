@@ -1,7 +1,11 @@
 import { Predicate } from "effect";
-import { billingStorageErrorCode, CustomerError, PurchaseError, SynzaError } from "synza/effect";
+import { billingStorageErrorCode } from "./billingStorageError.ts";
+import { CustomerError } from "../customer/customer.ts";
+import { PurchaseError } from "../subscription/purchase.model.ts";
+import { SynzaError } from "./synzaError.ts";
 
-export function stripeOperationError(error: unknown): SynzaError {
+// @lat: [[billingApi#Shared errors]]
+export function billingOperationError(error: unknown): SynzaError {
   if (error instanceof SynzaError) return error;
   if (error instanceof PurchaseError || error instanceof CustomerError)
     return new SynzaError(error);

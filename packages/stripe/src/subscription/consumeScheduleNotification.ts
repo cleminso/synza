@@ -4,8 +4,10 @@ import {
   prepareScheduleReconciliation,
   type ScheduleReconciliationOptions,
 } from "./scheduleReconciliation.service.ts";
-import type { SubscriptionCallbacks } from "./subscribe.command.ts";
-import { notifySubscriptionChange } from "./callbacks.service.ts";
+import {
+  notifySubscriptionChange,
+  type SubscriptionCallbacks,
+} from "../../../synza/src/subscription/callbacks.service.ts";
 import { sameWebhookProcessingInput } from "../webhook/processing.schema.ts";
 import { webhookCompletionError } from "../webhook/acceptance.ts";
 import {

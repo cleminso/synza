@@ -68,7 +68,7 @@ The root `createSynza(...)` is asynchronous. It initializes resources and starts
 
 Initialization callbacks, schema descriptors, operation binding, and processor controls stay internal. They are not host configuration or public package exports.
 
-Internal binding shares Effect/Promise operations over initialized, schema-compatible storage. Runtime owns processor readiness, admission, and cooperative disposal; Stripe owns discovery and dispatch. Public `createSynza` and storage initialization remain unfinished.
+Internal binding follows [[boundaries#Execution layers|core operation ownership]] and shares Effect/Promise operations over initialized, schema-compatible storage. Runtime owns processor readiness, admission, and cooperative disposal; Stripe owns discovery and dispatch. Public `createSynza` and storage initialization remain unfinished.
 
 For supplied Jazz, validate required billing schema compatibility before admission; do not reconfigure the host's store or promise a runtime permissions audit. The host preserves generated permission denials. For a storage configuration object, Synza uses its complete billing app and permissions. Exact generated artifacts and upgrade wiring remain implementation work.
 

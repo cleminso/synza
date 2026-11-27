@@ -7,11 +7,11 @@ Complete Customer identity, setup, provider synchronization, and removal. The ho
   - Steps:
     - [x] [done] Implement exact public-ID validation, profile replacement and clearing, and serializable identity acceptance.
     - [x] [done] Accept Customer, profile, and eligible Free defaults atomically. Preserve existing billing work, reject setup during removal, and reconcile uncertain local acceptance.
-    - [ ] [ready] Dispatch the [App event](../lat.md/interfaces/appEvents.md#trigger-scope) for newly accepted Free defaults.
-      - Evidence: [Customer setup](../packages/synza/src/customer/upsertCustomer.command.ts) accepts default assignments, but neither it nor [operation binding](../packages/synza/src/setup/createSynza.ts) dispatches their callback. Atomic acceptance above does not establish notification.
-      - Next action: add failing checks for first setup, repeated setup, profile-only changes, and multiple defaults. Keep the fix separate from structural reductions.
-      - Complete when: newly accepted defaults attempt `customer.updated` after confirmed acceptance, without notifications for unchanged setup or profile-only edits. Verify callback failure isolation and the path where later provider synchronization fails.
-      - Limits: source evidence only; no runtime proof or retained regression coverage for this gap.
+    - [x] [done] Dispatch the [App event](../lat.md/interfaces/appEvents.md#trigger-scope) for newly accepted Free defaults.
+      - Outcome: the shared [setup pipeline](../packages/synza/src/customer/upsertCustomer.command.ts) follows [callback ordering](../lat.md/interfaces/appEvents.md#trigger-scope) and [uncertain-acceptance checks](../lat.md/architecture/storage.md#customer-setup-acceptance). Both configured server surfaces use it.
+      - Evidence: [Customer checks](../packages/synza/test/customer/upsertCustomer.test.ts) cover native overlap, reentry, and acceptance faults. [Assembled checks](../packages/stripe/test/setup/billingLifecycle.test.ts) cover both surfaces, later defaults, preserved consumption, callback failures, interruption, and provider failure.
+      - Exclusions: accounting and valid event-free allocations are unchanged.
+      - Limits: native Jazz memory and Stripe HTTP doubles only. Live Stripe, separate-process acceptance, and crash delivery remain unverified.
     - [x] [done] Synchronize after local acceptance. Reuse associations, retain unknown creation evidence, preserve unrelated Stripe metadata, and checkpoint only confirmed results.
     - [x] [done] Accept durable removal intent, retain the Stripe cleanup inventory and step evidence, and require verified cleanup before atomic local deletion.
     - [ ] Connect late purchase and notification recovery through [Stripe execution](stripeExecution.md) and [Subscriptions](subscriptions.md). Unresolved work blocks removal until it can be reconciled.
@@ -25,7 +25,7 @@ Dependencies: [Catalog](catalog.md) terms, [Subscriptions](subscriptions.md) ass
 
 Limits: no permanent ID reservation, automatic refunds, physical-erasure guarantee, or public removal-recovery method.
 
-Evidence: [Synza Customer upsert](../packages/synza/src/customer/upsertCustomer.command.ts), [Synza Customer removal](../packages/synza/src/customer/deleteCustomer.command.ts), and the [Stripe adapter](../packages/stripe/src/customer/customer.binding.ts) run over a supplied Jazz authority. They are not wired to `createSynza`.
+Evidence: [Synza Customer upsert](../packages/synza/src/customer/upsertCustomer.command.ts), [Synza Customer removal](../packages/synza/src/customer/deleteCustomer.command.ts), and the [Stripe adapter](../packages/stripe/src/customer/customer.binding.ts) run over a supplied Jazz authority. Internal [operation binding](../packages/synza/src/setup/createSynza.ts) connects guarded Promise and Effect calls. Public initialization remains under [Setup](setup.md).
 
 - Type evidence: disposable probes accept native Jazz-generated handles and reject invalid command payloads and missing Customer adapters.
 - Local runtime: disposable Jazz memory probes covered concurrent setup, Free defaults, allocation preservation, profile clearing, uncertain authority verdicts, and ID reuse.

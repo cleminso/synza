@@ -10,6 +10,7 @@ import { Jazz, JazzError, type JazzDb } from "jazz-tools/effect";
 import { feature, plan } from "synza";
 import { acceptReadyVersions, retainCatalogVersions, upsertCustomer } from "synza/effect";
 import { startStripeBilling } from "../../src/setup/stripe.runtime.ts";
+import type { SubscriptionCallbacks } from "../../src/effect.ts";
 import { makeStripeWebhookIngress } from "../../src/webhook/webhook.ingress.ts";
 import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
@@ -38,6 +39,238 @@ const webhookRequest = (object: unknown, type = "invoice.paid", eventId = "evt_i
 };
 
 describe("Assembled Stripe billing", () => {
+  // @lat: [[appEvents#Trigger scope]]
+  // @lat: [[appEvents#Dispatch and failures]]
+  it.effect.each(["effect", "promise"] as const)(
+    "notifies for initial and later setup defaults, not unchanged upserts on %s",
+    (surface) => Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedInvoicePaid(db);
+      const transport = makeInvoicePaidTransport(seed);
+      const versions = yield* retainCatalogVersions(db, app, {
+        plans: ["main", "extra"].map((group) => plan({
+          id: `default-${group}`, group, isDefault: true,
+          includes: [feature({ id: `messages-${group}`, kind: "metered", unit: "message" })({
+            limit: 10, reset: "year",
+          })],
+        })),
+      });
+      yield* acceptReadyVersions(db, app, versions, () => Effect.die("Unexpected paid mapping."));
+      const observed: Array<Effect.Success<ReturnType<typeof billingState>>> = [];
+      const notifications: unknown[] = [];
+      const runWithServices = Effect.runPromiseWith(yield* Effect.context<never>());
+      const on = {
+        "customer.updated": async (event) => {
+          notifications.push(event);
+          observed.push(await runWithServices(billingState(db)));
+        },
+        "*": (event) => { notifications.push(event); },
+      } satisfies SubscriptionCallbacks;
+      const runtime = yield* startStripeBilling({
+        db, tables: app, apiKey: "unused_test_key", signingSecret,
+        stripeConfig: { httpClient: transport.httpClient },
+        returnUrlBase: "https://app.example", approvedReturnOrigins: ["https://app.example"],
+        on,
+      });
+      on["customer.updated"] = async () => { assert.fail("Setup must retain its configured handler."); };
+      on["*"] = () => { assert.fail("Setup must retain its configured catch-all handler."); };
+      const upsert = (input: Parameters<typeof runtime.effects.upsertCustomer>[0]) =>
+        surface === "effect" ? runtime.effects.upsertCustomer(input)
+          : Effect.promise(() => runtime.promise.upsertCustomer(input));
+      assert.deepStrictEqual(yield* upsert({ id: "setup-callback" }), { id: "setup-callback" });
+      assert.deepStrictEqual(notifications, [
+        { payload: { customerId: "setup-callback" } },
+        { event: { name: "customer.updated", payload: { customerId: "setup-callback" } } },
+      ]);
+      assert.lengthOf(observed, 1);
+      const customer = observed[0]!.customers.find((row) => row.customerId === "setup-callback")!;
+      const assignments = observed[0]!.subscriptions.filter((row) => row.customerId === customer.id);
+      const allowances = observed[0]!.entitlements.filter((row) => row.customerId === customer.id);
+      assert.lengthOf(assignments, 2);
+      assert.sameMembers(assignments.map((row) => row.planVersionId), versions.map((row) => row.id));
+      assert.isTrue(assignments.every((row) => row.phase === "assigned"));
+      assert.lengthOf(allowances, 2);
+      assert.sameMembers(allowances.map((row) => row.subscriptionId), assignments.map((row) => row.id));
+      assert.isTrue(allowances.every((row) => row.limit === 10n && row.baseConsumed === 0n));
+      yield* upsert({ id: "setup-callback" });
+      yield* upsert({ id: "setup-callback", name: "Changed profile" });
+      assert.lengthOf(notifications, 2);
+      const after = yield* billingState(db);
+      assert.deepStrictEqual(after.subscriptions, observed[0]!.subscriptions);
+      assert.deepStrictEqual(after.entitlements, observed[0]!.entitlements);
+
+      const usage = {
+        customerId: "setup-callback", featureId: "messages-main", attemptId: "before-later-default",
+        amount: 3,
+      };
+      assert.deepStrictEqual(yield* (surface === "effect"
+        ? runtime.effects.report(usage)
+        : Effect.promise(() => runtime.promise.report(usage))), { success: true, consumed: 3n });
+      const beforeLaterDefault = yield* billingState(db);
+      const laterVersions = yield* retainCatalogVersions(db, app, {
+        plans: [plan({
+          id: "default-later", group: "later", isDefault: true,
+          includes: [feature({ id: "messages-later", kind: "metered", unit: "message" })({
+            limit: 20, reset: "year",
+          })],
+        })],
+      });
+      yield* acceptReadyVersions(db, app, laterVersions, () => Effect.die("Unexpected paid mapping."));
+      assert.deepStrictEqual(yield* upsert({ id: "setup-callback" }), {
+        id: "setup-callback", name: "Changed profile",
+      });
+      assert.lengthOf(notifications, 4);
+      assert.deepStrictEqual(notifications.slice(2), notifications.slice(0, 2));
+      assert.lengthOf(observed, 2);
+      const laterState = observed[1]!;
+      assert.strictEqual(
+        laterState.customers.find((row) => row.customerId === "setup-callback")!.id,
+        customer.id,
+      );
+      const laterAssignments = laterState.subscriptions.filter((row) => row.customerId === customer.id);
+      const laterAllowances = laterState.entitlements.filter((row) => row.customerId === customer.id);
+      assert.lengthOf(laterAssignments, 3);
+      assert.lengthOf(laterAllowances, 3);
+      for (const assignment of beforeLaterDefault.subscriptions) {
+        assert.deepStrictEqual(laterState.subscriptions.find((row) => row.id === assignment.id), assignment);
+      }
+      for (const allowance of beforeLaterDefault.entitlements) {
+        assert.deepStrictEqual(laterState.entitlements.find((row) => row.id === allowance.id), allowance);
+      }
+      const newAssignment = laterAssignments.find((row) => row.planVersionId === laterVersions[0]!.id)!;
+      assert.strictEqual(newAssignment.phase, "assigned");
+      const newAllowance = laterAllowances.find((row) => row.subscriptionId === newAssignment.id)!;
+      assert.strictEqual(newAllowance.limit, 20n);
+      assert.strictEqual(newAllowance.baseConsumed, 0n);
+      yield* upsert({ id: "setup-callback" });
+      assert.lengthOf(notifications, 4);
+      const repeated = yield* billingState(db);
+      assert.deepStrictEqual(repeated.subscriptions, laterState.subscriptions);
+      assert.deepStrictEqual(repeated.entitlements, laterState.entitlements);
+    }),
+  );
+
+  // @lat: [[appEvents#Dispatch and failures]]
+  // @lat: [[setupCustomer#Failure boundaries]]
+  it.effect("isolates setup callback rejection and notifies before a later provider synchronization failure", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedInvoicePaid(db);
+      const transport = makeInvoicePaidTransport(seed);
+      const versions = yield* retainCatalogVersions(db, app, {
+        plans: [plan({
+          id: "default", group: "setup", isDefault: true,
+          includes: [feature({ id: "setup-access", kind: "boolean" })()],
+        })],
+      });
+      yield* acceptReadyVersions(db, app, versions, () => Effect.die("Unexpected paid mapping."));
+      const order: string[] = [];
+      const httpClient: Stripe.HttpClient = {
+        getClientName: () => "setup-sync-rejection",
+        makeRequest: async (...args) => {
+          const [, , path, method] = args;
+          if (method === "POST" && path === "/v1/customers") {
+            order.push("provider");
+            const value = { error: {
+              type: "invalid_request_error", code: "parameter_invalid_string",
+              message: "Injected Customer profile rejection.",
+            } };
+            return {
+              getStatusCode: () => 400,
+              getHeaders: () => ({}),
+              getRawResponse: () => value,
+              toJSON: async () => value,
+              toStream: () => { throw new Error("Unexpected stream."); },
+            };
+          }
+          return transport.httpClient.makeRequest(...args);
+        },
+      };
+      const runtime = yield* startStripeBilling({
+        db, tables: app, apiKey: "unused_test_key", signingSecret,
+        stripeConfig: { httpClient, maxNetworkRetries: 0 },
+        returnUrlBase: "https://app.example", approvedReturnOrigins: ["https://app.example"],
+        on: {
+          "customer.updated": () => {
+            order.push("named");
+            return Promise.reject(new Error("Injected host callback rejection."));
+          },
+          "*": () => { order.push("catch-all"); },
+        },
+      });
+      const result = yield* Effect.result(runtime.effects.upsertCustomer({
+        id: "setup-sync-failure", email: "accepted@example.com", upsertProviderCustomer: true,
+      }));
+      assert.deepStrictEqual(order, ["named", "catch-all", "provider"]);
+      assert.strictEqual(result._tag, "Failure");
+      if (result._tag === "Failure") assert.strictEqual(result.failure.code, "INVALID_INPUT");
+      const accepted = yield* billingState(db);
+      const customer = accepted.customers.find((row) => row.customerId === "setup-sync-failure")!;
+      assert.strictEqual(customer.email, "accepted@example.com");
+      assert.lengthOf(accepted.subscriptions.filter((row) => row.customerId === customer.id), 1);
+      assert.lengthOf(accepted.entitlements.filter((row) => row.customerId === customer.id), 1);
+      yield* runtime.effects.upsertCustomer({ id: "setup-sync-failure" });
+      assert.deepStrictEqual(order, ["named", "catch-all", "provider"]);
+      assert.deepStrictEqual(yield* billingState(db), accepted);
+    }),
+  );
+
+  // @lat: [[appEvents#Dispatch and failures]]
+  it.effect("preserves accepted setup when interrupted during a pending callback and does not synchronize", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedInvoicePaid(db);
+      const transport = makeInvoicePaidTransport(seed);
+      const versions = yield* retainCatalogVersions(db, app, {
+        plans: [plan({
+          id: "interrupt-default", group: "setup", isDefault: true,
+          includes: [feature({ id: "interrupt-access", kind: "boolean" })()],
+        })],
+      });
+      yield* acceptReadyVersions(db, app, versions, () => Effect.die("Unexpected paid mapping."));
+      const entered = yield* Deferred.make<void>();
+      let releaseCallback!: () => void;
+      const callback = new Promise<void>((resolve) => { releaseCallback = resolve; });
+      yield* Effect.addFinalizer(() => Effect.sync(releaseCallback));
+      let namedCalls = 0;
+      let catchAllCalls = 0;
+      const runtime = yield* startStripeBilling({
+        db, tables: app, apiKey: "unused_test_key", signingSecret,
+        stripeConfig: { httpClient: transport.httpClient },
+        returnUrlBase: "https://app.example", approvedReturnOrigins: ["https://app.example"],
+        on: {
+          "customer.updated": () => {
+            namedCalls++;
+            Deferred.doneUnsafe(entered, Effect.void);
+            return callback;
+          },
+          "*": () => { catchAllCalls++; },
+        },
+      });
+      const host = yield* runtime.effects.upsertCustomer({
+        id: "interrupted-setup", upsertProviderCustomer: true,
+      }).pipe(Effect.forkChild);
+      yield* Deferred.await(entered);
+      const accepted = yield* billingState(db);
+      const customer = accepted.customers.find((row) => row.customerId === "interrupted-setup")!;
+      assert.lengthOf(accepted.subscriptions.filter((row) => row.customerId === customer.id), 1);
+      assert.lengthOf(accepted.entitlements.filter((row) => row.customerId === customer.id), 1);
+      assert.isUndefined(host.pollUnsafe(), "Setup must await the pending callback.");
+      assert.isTrue(transport.requests.every((request) => request.method === "GET"));
+      yield* Fiber.interrupt(host);
+      releaseCallback();
+      yield* Effect.yieldNow;
+      assert.strictEqual(namedCalls, 1);
+      assert.strictEqual(catchAllCalls, 0);
+      assert.deepStrictEqual(yield* billingState(db), accepted);
+      assert.isTrue(transport.requests.every((request) => request.method === "GET"));
+      yield* runtime.effects.upsertCustomer({ id: "interrupted-setup" });
+      assert.strictEqual(namedCalls, 1);
+      assert.strictEqual(catchAllCalls, 0);
+      assert.deepStrictEqual(yield* billingState(db), accepted);
+    }),
+  );
+
   // @lat: [[appEvents#Dispatch and failures]]
   // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
   it.effect.each(["effect", "promise"] as const)(

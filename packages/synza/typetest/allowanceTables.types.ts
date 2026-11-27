@@ -46,12 +46,15 @@ export function preservesNativeSetupTypes(
 ) {
   const tables: AllowanceTables<SubscriptionQuery> = app;
   const context: SynzaContext<SubscriptionQuery> = { db, tables: app };
-  const binding = bindSynzaOperations({ context, integration, handler, runtime });
+  const binding = bindSynzaOperations({
+    context, integration, handler, runtime, approvedReturnOrigins: ["https://app.example"],
+  });
   const inferredBinding = bindSynzaOperations({
     context: { db, tables: app },
     integration,
     handler,
     runtime,
+    approvedReturnOrigins: ["https://app.example"],
   });
   return {
     tables,
@@ -59,6 +62,9 @@ export function preservesNativeSetupTypes(
     promise: binding.promise.check(input),
     inferredEffect: inferredBinding.effects.check(input),
     inferredPromise: inferredBinding.promise.report(input),
+    subscribe: binding.effects.subscribe({
+      customerId: "customer", planId: "plan", successUrl: "/success", cancelUrl: "/cancel",
+    }),
   };
 }
 

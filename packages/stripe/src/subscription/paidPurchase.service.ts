@@ -13,7 +13,7 @@ import { stripeRequestOptions } from "../internal/stripeRequest.ts";
 import { stripeDestination } from "../internal/stripeDestination.ts";
 import { continuePaidTransition, type PaidTransitionContext } from "./paidTransition.provider.ts";
 import { makePaidTransitionStore, paidTransitionError } from "./paidTransition.storage.ts";
-import { stripeOperationError } from "../internal/stripeError.ts";
+import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 import type { CheckoutOptions } from "../checkout/purchase.storage.ts";
 import { continueUpgradePurchase } from "./upgradePurchase.service.ts";
 import {
@@ -28,7 +28,7 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
   operationId: string,
 ): Effect.fn.Return<{ readonly changed: boolean; readonly result: SubscribeResult }, SynzaError> {
   const transaction = <A, E>(body: (tx: JazzTransaction) => Effect.Effect<A, E>) =>
-    billingTransaction(options.db, body).pipe(Effect.mapError(stripeOperationError));
+    billingTransaction(options.db, body).pipe(Effect.mapError(billingOperationError));
   const captured = yield* transaction((tx) => readPaidPurchase(tx, options.tables, operationId));
   if (captured.kind === "upgrade") return yield* continueUpgradePurchase(options, operationId);
   if (captured.kind === "crossCurrency") {
@@ -63,7 +63,7 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
     livemode: destination.livemode,
     acceptClearance: (tx, operation, clearance) =>
       clearLocalFuture(tx, options.tables, operation, clearance).pipe(
-        Effect.mapError(stripeOperationError),
+        Effect.mapError(billingOperationError),
       ),
   });
   const facts = yield* continuePaidTransition({ ...options, stripe, store }, context);

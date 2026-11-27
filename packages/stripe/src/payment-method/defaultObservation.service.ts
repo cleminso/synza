@@ -7,7 +7,7 @@ import { makeStripeClient } from "../internal/stripeClient.ts";
 import { stripeRequestOptions } from "../internal/stripeRequest.ts";
 import { stripeDestination } from "../internal/stripeDestination.ts";
 import { resourceId } from "../internal/stripeResource.ts";
-import { stripeOperationError } from "../internal/stripeError.ts";
+import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 import {
   paymentObservationUnknown,
   readPaymentObservationCustomer,
@@ -111,7 +111,7 @@ export const preparePaymentDefaultObservation = Effect.fnUntraced(function* (
       );
       return { owner, targets };
     }),
-  ).pipe(Effect.mapError(stripeOperationError));
+  ).pipe(Effect.mapError(billingOperationError));
   const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
   const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
     Effect.mapError(paymentObservationUnknown),

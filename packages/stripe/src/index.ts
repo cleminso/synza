@@ -7,7 +7,8 @@ import { executePromise } from "../../synza/src/error/executePromise.ts";
 export { stripePermissions } from "./jazz/stripe.permissions.ts";
 export { stripeTables } from "./jazz/stripe.schema.ts";
 export type { PublicationTables } from "./catalog/publication.storage.ts";
-export type { SubscribeTables, SubscriptionCallbacks } from "./subscription/subscribe.command.ts";
+export type { SubscribeTables } from "./subscription/subscribe.command.ts";
+export type { SubscriptionCallbacks } from "../../synza/src/subscription/callbacks.service.ts";
 export type { PurchaseInput as SubscribeInput, SubscribeResult } from "synza/effect";
 
 export async function subscribe(

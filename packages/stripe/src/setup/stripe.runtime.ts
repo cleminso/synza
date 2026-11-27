@@ -17,6 +17,8 @@ export const startStripeBilling = Effect.fnUntraced(function* (
     Parameters<typeof makeStripeProcessor>[0] & {
       readonly signingSecret: string;
       readonly tables: Parameters<typeof bindSynzaOperations>[0]["context"]["tables"];
+      readonly returnUrlBase?: string | undefined;
+      readonly approvedReturnOrigins: readonly string[];
     },
 ) {
   const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
@@ -35,6 +37,9 @@ export const startStripeBilling = Effect.fnUntraced(function* (
   return bindSynzaOperations({
     context: { db: options.db, tables: options.tables },
     integration: bindStripeIntegration(options),
+    on: options.on,
+    returnUrlBase: options.returnUrlBase,
+    approvedReturnOrigins: options.approvedReturnOrigins,
     runtime,
     handler: (request) =>
       new URL(request.url).pathname === "/synza/webhook"

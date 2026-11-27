@@ -32,7 +32,7 @@ import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import { recordVerifiedInvoice } from "./invoiceEvidence.storage.ts";
 import { readInvoiceRevision } from "../invoice/projection.storage.ts";
 import { paidTransitionStep } from "./paidTransition.storage.ts";
-import { stripeOperationError } from "../internal/stripeError.ts";
+import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 import { hasLiveScheduledAssignment } from "../../../synza/src/subscription/purchaseAdmission.service.ts";
 import { verifyAppliedSubscriptionTerms, verifyPrice } from "./terms.provider.ts";
 import { verifySubscriptionEvidence } from "./evidence.provider.ts";
@@ -530,7 +530,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
   SynzaError
 > {
   const transaction = <A, E>(body: (tx: JazzTransaction) => Effect.Effect<A, E>) =>
-    billingTransaction(options.db, body).pipe(Effect.mapError(stripeOperationError));
+    billingTransaction(options.db, body).pipe(Effect.mapError(billingOperationError));
   // Replay precedes provider access and current assignment eligibility. An old
   // accepted key remains accepted after replacement; retired targets never revive.
   const initial = yield* transaction((tx) =>
@@ -1075,7 +1075,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
                   row.sourceAssignmentId === current.assignment.id &&
                   assignmentStateAt(row, now) === "future",
               ),
-            catch: stripeOperationError,
+            catch: billingOperationError,
           });
           let hasOpenPurchase = false;
           for (const row of current.operations) {
@@ -1092,7 +1092,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
               requests.some((request) => request.outcome === "unresolved") ||
               (yield* Effect.try({
                 try: () => hasLiveScheduledAssignment(row, assignments, now),
-                catch: stripeOperationError,
+                catch: billingOperationError,
               }))
             )
               hasOpenPurchase = true;
@@ -1149,7 +1149,7 @@ export const reconcileSubscription = Effect.fnUntraced(function* (
   input: ReconciliationInput,
 ): Effect.fn.Return<ReconciliationResult, SynzaError> {
   const accept = yield* prepareSubscriptionReconciliation(options, input);
-  return yield* billingTransaction(options.db, accept).pipe(Effect.mapError(stripeOperationError));
+  return yield* billingTransaction(options.db, accept).pipe(Effect.mapError(billingOperationError));
 });
 
 const unchanged = Effect.fnUntraced(function* (

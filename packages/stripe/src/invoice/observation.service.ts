@@ -7,7 +7,7 @@ import { stripeRequestOptions } from "../internal/stripeRequest.ts";
 import type { StripeCustomerTables } from "../customer/customer.storage.ts";
 import { stripeDestination } from "../internal/stripeDestination.ts";
 import { instant, resourceId } from "../internal/stripeResource.ts";
-import { stripeOperationError } from "../internal/stripeError.ts";
+import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 import type { WebhookProcessingInput } from "../webhook/processing.schema.ts";
 import { readInvoiceObservation } from "./observation.provider.ts";
 import {
@@ -64,7 +64,7 @@ export const prepareInvoiceObservation = Effect.fnUntraced(function* (
 ) {
   const originalInvoice = yield* billingTransaction(options.db, (tx) =>
     readInvoiceProjection(tx, options.tables, input.invoiceId),
-  ).pipe(Effect.mapError(stripeOperationError));
+  ).pipe(Effect.mapError(billingOperationError));
   const { stripeCustomerId, stripe } = yield* Effect.gen(function* () {
     const stripeCustomerId = input.webhookIdentities.stripeCustomerId;
     if (originalInvoice?.$deletedAt || input.deletedInvoice)
@@ -119,7 +119,7 @@ export const prepareInvoiceObservation = Effect.fnUntraced(function* (
       if (invoice && invoice.customerId !== customer.id) return yield* Effect.fail(unknown());
       return { customer, invoice };
     }),
-  ).pipe(Effect.mapError(stripeOperationError));
+  ).pipe(Effect.mapError(billingOperationError));
   const expectedRevision = invoiceRevision(initial.invoice);
   const now = yield* DateTime.nowAsDate;
   const projection = yield* Effect.gen(function* (): Effect.fn.Return<

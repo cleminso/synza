@@ -42,6 +42,10 @@ Browser SDK
 
 Trusted server calls bypass HTTP. The [[billingApi#Execution surfaces|Promise and Effect surfaces]] expose the same billing behavior, not separate implementations. [[billingApi#Client commands|Billing API]] owns browser transport and routes. Server router selection remains implementation work. This model explains the target architecture; it does not verify runtime support.
 
+Configured Synza binds core Customer and Subscription operations directly. Integrations supply capabilities, not replacement core commands. Direct Stripe subscription entry points delegate shared orchestration to core.
+
+Customer binding follows `Synza → Synza setup → Stripe provider operations`. Provider work is optional. This shows ownership, not a mandatory setup step for every command.
+
 Implement server billing operations once in Effect. The Promise surface executes those operations through a thin wrapper; it does not add a separate billing or transaction path. Domain contracts own business decisions. Effect coordinates execution, dependencies, and failures. [[storage#Jazz transaction acceptance|Storage]] owns authority acceptance and conflict handling.
 
 Effect HTTP APIs remain an implementation candidate for the HTTP boundary, not a selected router. They do not require trusted server calls to use HTTP internally.

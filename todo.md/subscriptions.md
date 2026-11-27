@@ -31,7 +31,11 @@ Exclusions: HTTP, browser, and configured-instance wiring. [Stripe execution](st
 
 Implemented: [subscribe](../packages/stripe/src/subscription/subscribe.command.ts) supports Free selection, initial/Free-to-paid Checkout, same-Plan no-op/resume, paid-to-Free scheduling, same-currency paid scheduling, and immediate same-interval paid upgrades.
 
-[Core admission](../packages/synza/src/subscription/purchaseAdmission.service.ts) captures identity, exact versions, and return destinations. [Core selection](../packages/synza/src/subscription/subscribe.service.ts) coordinates local acceptance through the [Stripe binding](../packages/stripe/src/subscription/purchase.binding.ts). Provider continuation runs after acceptance.
+[Core admission](../packages/synza/src/subscription/purchaseAdmission.service.ts) captures identity, exact versions, and return destinations. The [Stripe binding](../packages/stripe/src/subscription/purchase.binding.ts) supplies transaction-local facts and provider continuation after acceptance.
+
+- [x] [done] Bind configured subscribe to core with purchase capabilities, not a replacement operation. Preserve direct Stripe exports and shared [error encoding](../packages/synza/src/error/billingOperationError.ts).
+  - Evidence: [callback checks](../packages/stripe/test/subscription/callbacks.test.ts) and [runtime admission](../packages/stripe/test/setup/admission.test.ts).
+  - Limits: local Jazz and provider doubles; live Stripe and cross-process acceptance remain unverified.
 
 Transaction-local [purchase facts](../packages/stripe/src/subscription/purchase.storage.ts) and [paid-source reads and clearance](../packages/stripe/src/subscription/paidPurchase.storage.ts) are separate from executor dispatch. This changes dependencies, not billing behavior.
 

@@ -4,25 +4,34 @@ import type { QueryBuilder } from "jazz-tools";
 import { check, report } from "../entitlement/entitlement.service.ts";
 import type { AllowanceTables, Assignment } from "../entitlement/entitlement.tables.ts";
 import type { CustomerProvider, CustomerTables } from "../customer/customer.ts";
-import { upsertCustomer } from "../customer/upsertCustomer.command.ts";
+import {
+  upsertCustomerWithNotification,
+  type UpsertCustomerInput,
+} from "../customer/upsertCustomer.command.ts";
 import { deleteCustomer } from "../customer/deleteCustomer.command.ts";
 import type { BillingHttpHandler } from "../http/billing.handler.ts";
 import { SynzaError } from "../error/synzaError.ts";
 import { executePromise } from "../error/executePromise.ts";
-import type { PurchaseInput, SubscribeResult } from "../subscription/purchase.model.ts";
+import type { PurchaseInput } from "../subscription/purchase.model.ts";
+import type { PurchaseCoreTables, PurchaseIntegration } from "../subscription/purchaseIntegration.model.ts";
+import { subscribe } from "../subscription/subscribe.service.ts";
+import {
+  notifySubscriptionChange,
+  type SubscriptionCallbacks,
+} from "../subscription/callbacks.service.ts";
 import type { SynzaRuntime } from "./synza.runtime.ts";
 
 export type SynzaContext<
   SubscriptionQuery extends QueryBuilder<Assignment> = QueryBuilder<Assignment>,
 > = {
   readonly db: JazzDb;
-  readonly tables: CustomerTables & AllowanceTables<SubscriptionQuery>;
+  readonly tables: CustomerTables & AllowanceTables<SubscriptionQuery> & PurchaseCoreTables;
 };
 
 // @lat: [[provider#Dedicated integrations]]
 export type SynzaIntegration = {
   readonly customerProvider: CustomerProvider;
-  readonly subscribe: (input: PurchaseInput) => Effect.Effect<SubscribeResult, SynzaError>;
+  readonly purchaseIntegration: PurchaseIntegration<SynzaError>;
 };
 
 // @lat: [[boundaries#Execution layers]]
@@ -33,16 +42,27 @@ export function bindSynzaOperations<SubscriptionQuery extends QueryBuilder<Assig
   readonly integration: SynzaIntegration;
   readonly handler: BillingHttpHandler;
   readonly runtime: SynzaRuntime;
+  readonly on?: SubscriptionCallbacks | undefined;
+  readonly returnUrlBase?: string | undefined;
+  readonly approvedReturnOrigins: readonly string[];
 }) {
   const { db, tables } = options.context;
-  const { customerProvider, subscribe } = options.integration;
+  const { customerProvider, purchaseIntegration } = options.integration;
   const { guard, guardHandler } = options.runtime;
+  const on = options.on ? { ...options.on } : undefined;
+  const subscriptionOptions = {
+    db, tables, integration: purchaseIntegration, on,
+    returnUrlBase: options.returnUrlBase,
+    approvedReturnOrigins: [...options.approvedReturnOrigins],
+  };
   const effects = {
-    check: (input: Parameters<typeof check>[2]) => guard(check(db, tables, input)),
-    report: (input: Parameters<typeof report>[2]) => guard(report(db, tables, input)),
-    upsertCustomer: (input: Parameters<typeof upsertCustomer>[2]) =>
+    check: (input: Parameters<typeof check>[2]) => guard(check<SubscriptionQuery>(db, tables, input)),
+    report: (input: Parameters<typeof report>[2]) => guard(report<SubscriptionQuery>(db, tables, input)),
+    upsertCustomer: (input: UpsertCustomerInput) =>
       guard(
-        upsertCustomer(db, tables, input, customerProvider).pipe(
+        upsertCustomerWithNotification(db, tables, input, customerProvider, (customerId) =>
+          notifySubscriptionChange(on, customerId),
+        ).pipe(
           Effect.mapError((error) => new SynzaError(error)),
         ),
       ),
@@ -52,7 +72,7 @@ export function bindSynzaOperations<SubscriptionQuery extends QueryBuilder<Assig
           Effect.mapError((error) => new SynzaError(error)),
         ),
       ),
-    subscribe: (input: PurchaseInput) => guard(subscribe(input)),
+    subscribe: (input: PurchaseInput) => guard(subscribe(subscriptionOptions, input)),
     handler: guardHandler(options.handler),
   };
   return {
@@ -60,7 +80,7 @@ export function bindSynzaOperations<SubscriptionQuery extends QueryBuilder<Assig
     promise: {
       check: (input: Parameters<typeof check>[2]) => executePromise(effects.check(input)),
       report: (input: Parameters<typeof report>[2]) => executePromise(effects.report(input)),
-      upsertCustomer: (input: Parameters<typeof upsertCustomer>[2]) =>
+      upsertCustomer: (input: UpsertCustomerInput) =>
         executePromise(effects.upsertCustomer(input)),
       deleteCustomer: (input: Parameters<typeof deleteCustomer>[2]) =>
         executePromise(effects.deleteCustomer(input)),

@@ -24,7 +24,7 @@ import {
   type PaidTransitionClearance,
 } from "./paidTransition.storage.ts";
 import type { PurchaseOperation, PurchaseAssignment } from "./purchase.storage.ts";
-import { stripeOperationError } from "../internal/stripeError.ts";
+import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 import type { CheckoutTables } from "../checkout/purchase.storage.ts";
 
 type SourceInvoice = { id: string; invoiceId: string; customerId: string; lineEvidence: unknown };
@@ -126,7 +126,7 @@ export const readPaidPurchase = Effect.fnUntraced(function* (
   }
   const fact = yield* Effect.try({
     try: () => selectOriginalSourcePeriod(operation, source, sourceEvidence, lines),
-    catch: stripeOperationError,
+    catch: billingOperationError,
   });
   if (source.phase === "ended" && source.endedAt?.getTime() !== fact.boundary * 1000) {
     return yield* Effect.fail(
@@ -264,7 +264,7 @@ export const readFuturePurchases = Effect.fnUntraced(function* (
               assignmentStateAt(assignment, now) === "future",
           ),
       ),
-    catch: stripeOperationError,
+    catch: billingOperationError,
   });
 });
 

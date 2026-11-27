@@ -38,6 +38,6 @@ Work by responsibility across packages, using checkable steps.
 - **Package:** the implementation location, chosen by ownership and dependencies.
 - **Done:** the outcome meets its contracts through usable interfaces, with verification evidence.
 
-Follow the [architecture boundaries](../lat.md/architecture/boundaries.md) and package dependency direction. A step may cross packages without changing responsibility ownership.
+Follow the [architecture boundaries](../lat.md/architecture/boundaries.md), including [core operation binding](../lat.md/architecture/boundaries.md#execution-layers), and package dependency direction. A step may cross packages without changing responsibility ownership.
 
 Link unresolved decisions from affected work. Missing implementation is unfinished work, not automatically a blocker.

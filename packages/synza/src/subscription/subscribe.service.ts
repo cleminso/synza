@@ -2,6 +2,8 @@ import { DateTime, Effect } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 import { billingTransaction } from "../jazz/billingTransaction.ts";
 import { SynzaError } from "../error/synzaError.ts";
+import { billingOperationError } from "../error/billingOperationError.ts";
+import { notifySubscriptionChange, type SubscriptionCallbacks } from "./callbacks.service.ts";
 import { activateFreeAssignment } from "./assignment.storage.ts";
 import {
   preparePurchase,
@@ -16,17 +18,33 @@ import type {
   PurchaseSelection,
 } from "./purchaseIntegration.model.ts";
 
+type SubscriptionOptions<E> = {
+  readonly db: JazzDb;
+  readonly tables: PurchaseCoreTables;
+  readonly returnUrlBase?: string | undefined;
+  readonly approvedReturnOrigins: readonly string[];
+  readonly integration: PurchaseIntegration<E>;
+};
+
+// @lat: [[boundaries#Execution layers]]
+// Direct and configured calls share selection, error encoding, and callback decisions.
+export const subscribe = Effect.fnUntraced(function* <E>(
+  options: SubscriptionOptions<E> & { readonly on?: SubscriptionCallbacks | undefined },
+  input: PurchaseInput,
+): Effect.fn.Return<SubscribeResult, SynzaError> {
+  const on = { ...options.on };
+  const outcome = yield* selectSubscription(options, input).pipe(Effect.mapError(billingOperationError));
+  // @lat: [[appEvents#Dispatch and failures]]
+  // Notification is outside retry and acceptance. Failure never reopens work.
+  if (outcome.changed) yield* notifySubscriptionChange(on, outcome.customerId);
+  return outcome.result;
+});
+
 // @lat: [[storage#Purchase admission]]
 // Admission, local activation, allowances, and local outcome share acceptance.
 // Integration continuation runs only after that transaction confirms its identity.
 export const selectSubscription = Effect.fnUntraced(function* <E>(
-  options: {
-    readonly db: JazzDb;
-    readonly tables: PurchaseCoreTables;
-    readonly returnUrlBase?: string | undefined;
-    readonly approvedReturnOrigins: readonly string[];
-    readonly integration: PurchaseIntegration<E>;
-  },
+  options: SubscriptionOptions<E>,
   input: PurchaseInput,
 ) {
   const prepared = yield* preparePurchase(options, input);
