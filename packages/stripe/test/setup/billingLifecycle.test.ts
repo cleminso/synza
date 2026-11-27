@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Cause, Clock, Deferred, Effect, Exit, Fiber, Queue, Scope, Stream } from "effect";
+import { Clock, Deferred, Effect, Exit, Fiber, Queue, Scope, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import Stripe from "stripe";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJazz, sqlite } from "jazz-tools/backend";
 import { Jazz, JazzError, type JazzDb } from "jazz-tools/effect";
+import { feature, plan } from "synza";
+import { acceptReadyVersions, retainCatalogVersions, upsertCustomer } from "synza/effect";
 import { startStripeBilling } from "../../src/setup/stripe.runtime.ts";
 import { makeStripeWebhookIngress } from "../../src/webhook/webhook.ingress.ts";
 import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
@@ -36,6 +38,133 @@ const webhookRequest = (object: unknown, type = "invoice.paid", eventId = "evt_i
 };
 
 describe("Assembled Stripe billing", () => {
+  // @lat: [[appEvents#Dispatch and failures]]
+  // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
+  it.effect.each(["effect", "promise"] as const)(
+    "leaves the trusted named callback caller-owned across shutdown for the %s result",
+    (surface) =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const versions = yield* retainCatalogVersions(db, app, {
+        plans: [plan({ id: "free", includes: [feature({ id: "access", kind: "boolean" })()] })],
+      });
+      yield* acceptReadyVersions(db, app, versions, () => Effect.die("Unexpected paid mapping."));
+      yield* upsertCustomer(db, app, { id: "callback-customer" }, {
+        occupiedPlanVersions: () => Effect.succeed([]),
+        synchronize: () => Effect.die("Unexpected provider synchronization."),
+        cleanUp: () => Effect.die("Unexpected provider cleanup."),
+        deleteOwnedRecords: () => Effect.die("Unexpected provider deletion."),
+      });
+      const seed = yield* seedInvoicePaid(db);
+      const transport = makeInvoicePaidTransport(seed);
+      const entered = yield* Deferred.make<void>();
+      let resolveCallback!: () => void;
+      const callback = new Promise<void>((resolve) => {
+        resolveCallback = resolve;
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(resolveCallback));
+      let namedCalls = 0;
+      let catchAllCalls = 0;
+      const scope = yield* Effect.acquireRelease(Scope.make(), (owned) => Scope.close(owned, Exit.void));
+      const runtime = yield* startStripeBilling({
+        db, tables: app, apiKey: "unused_test_key", signingSecret,
+        stripeConfig: { httpClient: transport.httpClient },
+        returnUrlBase: "https://app.example",
+        approvedReturnOrigins: ["https://app.example"],
+        on: {
+          "customer.updated": () => {
+            namedCalls++;
+            Deferred.doneUnsafe(entered, Effect.void);
+            return callback;
+          },
+          "*": () => { catchAllCalls++; },
+        },
+      }).pipe(Scope.provide(scope));
+      const input = {
+        customerId: "callback-customer", planId: "free", requestKey: "shutdown-callback",
+        successUrl: "/success", cancelUrl: "/cancel",
+      };
+      const operation = surface === "effect" ? runtime.effects.subscribe(input)
+        : Effect.promise(() => runtime.promise.subscribe(input));
+      const host = yield* operation.pipe(
+        Effect.exit,
+        Effect.forkChild,
+      );
+      yield* Deferred.await(entered);
+      const accepted = yield* billingState(db);
+      const customer = accepted.customers.find((row) => row.customerId === "callback-customer")!;
+      assert.isTrue(accepted.subscriptions.some((row) => row.customerId === customer.id));
+      assert.strictEqual(namedCalls, 1);
+      assert.strictEqual(catchAllCalls, 0);
+      yield* Scope.close(scope, Exit.void);
+      yield* Effect.yieldNow;
+      assert.isUndefined(host.pollUnsafe(), "Disposal must not finish the caller-owned callback.");
+      assert.strictEqual(catchAllCalls, 0);
+      resolveCallback();
+      const result = yield* Fiber.join(host);
+      assert.isTrue(Exit.isSuccess(result));
+      if (Exit.isSuccess(result)) assert.deepStrictEqual(result.value, {
+        status: "accepted", paymentUrl: null, requiredAction: null,
+      });
+      assert.strictEqual(namedCalls, 1);
+      assert.strictEqual(catchAllCalls, 1);
+      assert.deepStrictEqual(yield* billingState(db), accepted);
+    }),
+  );
+
+  // @lat: [[subscriptions#Scheduled activation]]
+  it.effect("waits for an active worker callback during disposal without repeating acceptance", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedScheduledFree(db);
+      const transport = makeScheduledFreeTransport(seed);
+      yield* TestClock.setTime(boundary);
+      const entered = yield* Deferred.make<void>();
+      let releaseCallback!: () => void;
+      const callback = new Promise<void>((resolve) => { releaseCallback = resolve; });
+      let namedCalls = 0;
+      let catchAllCalls = 0;
+      const scope = yield* Effect.acquireRelease(Scope.make(), (owned) =>
+        Effect.sync(releaseCallback).pipe(Effect.andThen(Scope.close(owned, Exit.void))));
+      const runtime = yield* startStripeBilling({
+        db, tables: app, apiKey: "unused_test_key", signingSecret,
+        stripeConfig: { httpClient: transport.httpClient },
+        returnUrlBase: "https://app.example",
+        approvedReturnOrigins: ["https://app.example"],
+        on: {
+          "customer.updated": () => {
+            namedCalls++;
+            Deferred.doneUnsafe(entered, Effect.void);
+            return callback;
+          },
+          "*": () => { catchAllCalls++; },
+        },
+      }).pipe(Scope.provide(scope));
+      assert.strictEqual((yield* runtime.effects.handler(webhookRequest(
+        transport.subscription, "customer.subscription.updated", seed.input.webhookIdentities.eventId,
+      ))).status, 200);
+      yield* TestClock.adjust("1 second");
+      yield* Deferred.await(entered);
+      const accepted = yield* billingState(db);
+      assert.strictEqual(accepted.webhookEvents[0]!.status, "processed");
+      const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.exit, Effect.forkChild);
+      yield* Effect.gen(function* () {
+        yield* TestClock.adjust("10 seconds");
+        assert.isUndefined(closing.pollUnsafe(), "The active worker callback must finish.");
+        assert.strictEqual(namedCalls, 1);
+        assert.strictEqual(catchAllCalls, 0);
+        assert.strictEqual((yield* runtime.effects.handler(webhookRequest(
+          transport.subscription, "customer.subscription.updated", seed.input.webhookIdentities.eventId,
+        ))).status, 503);
+      }).pipe(Effect.ensuring(Effect.sync(releaseCallback)));
+      assert.isTrue(Exit.isSuccess(yield* Fiber.join(closing)));
+      assert.strictEqual(namedCalls, 1);
+      assert.strictEqual(catchAllCalls, 1);
+      assert.deepStrictEqual(yield* billingState(db), accepted);
+      assert.strictEqual(accepted.webhookEvents[0]!.attemptCount, 1);
+    }),
+  );
+
   // @lat: [[subscriptions#Scheduled activation]]
   it.effect("recovers a signed Free activation after SQLite reopen without subscription reentry", () =>
     Effect.gen(function* () {
@@ -399,16 +528,19 @@ describe("Assembled Stripe billing", () => {
     }),
   );
 
-  it.effect("stops an active verification on scope closure and preserves its durable work", () =>
+  it.effect("waits for active verification on scope closure and preserves accepted work", () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
       const seed = yield* seedInvoicePaid(db);
       const transport = makeInvoicePaidTransport(seed);
       yield* TestClock.setTime(boundary);
       const verifying = yield* Deferred.make<void>();
+      let releaseVerification!: () => void;
+      const verification = new Promise<void>((resolve) => { releaseVerification = resolve; });
+      yield* Effect.addFinalizer(() => Effect.sync(releaseVerification));
       transport.beforeInvoiceRead = async () => {
         Deferred.doneUnsafe(verifying, Effect.void);
-        await new Promise<void>(() => {});
+        await verification;
       };
       const scope = yield* Scope.make();
       const runtime = yield* startStripeBilling({
@@ -424,19 +556,39 @@ describe("Assembled Stripe billing", () => {
       }))).status, 200);
       yield* TestClock.adjust("1 second");
       yield* Deferred.await(verifying);
-      yield* Scope.close(scope, Exit.void);
+      const waitingEventId = "evt_waiting_during_shutdown";
+      assert.strictEqual((yield* runtime.effects.handler(webhookRequest({
+        ...transport.invoice,
+        lines: { object: "list", has_more: false, data: [transport.line] },
+      }, "invoice.paid", waitingEventId))).status, 200);
+      const waitingBeforeStop = (yield* db.all(app.synza_stripe_webhook_event.where({
+        eventId: waitingEventId,
+      })))[0]!;
+      assert.strictEqual(waitingBeforeStop.status, "pending");
+      assert.strictEqual(waitingBeforeStop.attemptCount, 0);
+      const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.exit, Effect.forkChild);
+      yield* Effect.gen(function* () {
+        yield* Effect.yieldNow;
+        assert.isUndefined(closing.pollUnsafe(), "The active worker verification must finish.");
+        assert.strictEqual((yield* runtime.effects.handler(webhookRequest(transport.invoice))).status, 503);
+      }).pipe(Effect.ensuring(Effect.sync(releaseVerification)));
+      assert.isTrue(Exit.isSuccess(yield* Fiber.join(closing)));
       const after = yield* billingState(db);
-      assert.deepStrictEqual(after.subscriptions, before.subscriptions);
-      assert.deepStrictEqual(after.entitlements, before.entitlements);
-      assert.isEmpty(after.stripeInvoices);
-      assert.strictEqual(after.webhookEvents[0]!.status, "processing");
-      assert.strictEqual(after.webhookEvents[0]!.attemptCount, 1);
-      assert.isNull(after.webhookEvents[0]!.processedAt);
-      assert.strictEqual((yield* runtime.effects.handler(webhookRequest(transport.invoice))).status, 503);
+      const completed = after.webhookEvents.find((row) =>
+        row.eventId === seed.input.webhookIdentities.eventId)!;
+      assert.strictEqual(completed.status, "processed");
+      assert.strictEqual(completed.attemptCount, 1);
+      assert.isNotNull(completed.processedAt);
+      const waitingAfterStop = after.webhookEvents.find((row) => row.eventId === waitingEventId)!;
+      assert.deepStrictEqual(waitingAfterStop, waitingBeforeStop);
+      assert.strictEqual(waitingAfterStop.status, "pending");
+      assert.strictEqual(waitingAfterStop.attemptCount, 0);
+      assertRenewedAllowances(before, after, seed);
+      assert.lengthOf(after.stripeInvoices, 1);
     }),
   );
 
-  it.effect("reports bounded cleanup failure for an interruption-resistant acceptance", () =>
+  it.effect("waits for protected acceptance during disposal without replay", () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
       const seed = yield* seedInvoicePaid(db);
@@ -480,20 +632,24 @@ describe("Assembled Stripe billing", () => {
       yield* TestClock.adjust("1 second");
       yield* Deferred.await(entered);
       const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.exit, Effect.forkChild);
-      yield* TestClock.adjust("5 seconds");
-      const result = yield* Fiber.join(closing);
-      assert.isTrue(Exit.isFailure(result));
-      if (Exit.isFailure(result))
-        assert.include(String(Cause.squash(result.cause)), "Billing processor cleanup did not finish.");
-      const retained = yield* billingState(db);
-      assert.deepStrictEqual(retained.subscriptions, before.subscriptions);
-      assert.deepStrictEqual(retained.entitlements, before.entitlements);
-      assert.isEmpty(retained.stripeInvoices);
-      assert.strictEqual(retained.webhookEvents[0]!.status, "processing");
-      assert.isNull(retained.webhookEvents[0]!.processedAt);
-      assert.strictEqual((yield* runtime.effects.handler(webhookRequest(transport.invoice))).status, 503);
-      yield* Deferred.succeed(release, undefined);
+      yield* Effect.gen(function* () {
+        yield* TestClock.adjust("10 seconds");
+        assert.isUndefined(closing.pollUnsafe(), "Disposal must await protected acceptance.");
+        const retained = yield* billingState(db);
+        assert.deepStrictEqual(retained.subscriptions, before.subscriptions);
+        assert.deepStrictEqual(retained.entitlements, before.entitlements);
+        assert.isEmpty(retained.stripeInvoices);
+        assert.strictEqual(retained.webhookEvents[0]!.status, "processing");
+        assert.isNull(retained.webhookEvents[0]!.processedAt);
+        assert.strictEqual((yield* runtime.effects.handler(webhookRequest(transport.invoice))).status, 503);
+      }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
       yield* Deferred.await(finished);
+      assert.isTrue(Exit.isSuccess(yield* Fiber.join(closing)));
+      const accepted = yield* billingState(db);
+      assert.strictEqual(accepted.webhookEvents[0]!.status, "processed");
+      assert.strictEqual(accepted.webhookEvents[0]!.attemptCount, 1);
+      assert.lengthOf(accepted.stripeInvoices, 1);
+      assertRenewedAllowances(before, accepted, seed);
     }),
   );
 });

@@ -6,10 +6,10 @@ import {
   retryInvoiceObservation,
 } from "../invoice/observation.service.ts";
 import { prepareStripeCustomerRemoval } from "../customer/removeStripeCustomer.command.ts";
-import { prepareUpgradeReconciliation } from "./upgradePurchase.service.ts";
+import { bindUpgradeReconciliation } from "./upgradePurchase.service.ts";
 import { stripeOperationError } from "../internal/stripeError.ts";
 import type { CheckoutOptions } from "../checkout/purchase.storage.ts";
-import type { PaidPurchaseTables } from "./paidPurchase.service.ts";
+import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import type { SubscriptionCallbacks } from "./subscribe.command.ts";
 import { notifySubscriptionChange } from "./callbacks.service.ts";
 import { sameWebhookProcessingInput } from "../webhook/processing.schema.ts";
@@ -68,32 +68,23 @@ export const consumeUpgradeNotification = Effect.fnUntraced(function* (
     );
   }
   const removalId = binding.customer.removalId;
-  let observation: Effect.Success<ReturnType<typeof prepareInvoiceObservation>> | undefined;
-  const prepareObservation = Effect.gen(function* () {
-    if (removalId === null && input.invoiceId !== null)
-      observation = yield* prepareInvoiceObservation(options, {
-        ...input,
-        invoiceId: input.invoiceId,
-      });
-  });
+  const prepare =
+    removalId !== null ||
+    binding.operation.outcome === "accepted" ||
+    binding.operation.outcome === "terminalUnpaid"
+      ? undefined
+      : yield* bindUpgradeReconciliation(options, binding.operation.id, input);
+  const observation =
+    removalId === null && input.invoiceId !== null
+      ? yield* prepareInvoiceObservation(options, { ...input, invoiceId: input.invoiceId })
+      : undefined;
   const cleanup =
     removalId !== null
       ? yield* prepareStripeCustomerRemoval(options, binding.customer.id, removalId).pipe(
           Effect.mapError(stripeOperationError),
         )
       : undefined;
-  const prepared =
-    cleanup ||
-    binding.operation.outcome === "accepted" ||
-    binding.operation.outcome === "terminalUnpaid"
-      ? undefined
-      : yield* prepareUpgradeReconciliation(
-          options,
-          binding.operation.id,
-          input,
-          prepareObservation,
-        );
-  if (!prepared && !cleanup) yield* prepareObservation;
+  const prepared = prepare ? yield* prepare : undefined;
   const accepted = yield* billingTransaction(options.db, (tx) =>
     Effect.gen(function* () {
       const currentClaim = yield* readWebhookClaim(tx, options.tables, claim);

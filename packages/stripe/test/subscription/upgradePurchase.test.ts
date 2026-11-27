@@ -586,6 +586,29 @@ describe("same-currency paid upgrade", () => {
       }),
   );
 
+  // @lat: [[stripe#Payment coverage evidence]]
+  it.effect("rejects a mismatched upgrade item binding before any provider read", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedUpgradePurchase(db);
+      const transport = makeUpgradeTransport(seed);
+      const options = optionsFor(db, transport);
+      yield* subscribe(options, inputFor(seed));
+      transport.pay();
+      transport.apply();
+      const input = upgradeInput(seed, transport);
+      input.lines[0]!.subscriptionItemId = "si_unrelated";
+      const receipt = yield* receiveWebhookEvent(options, input);
+      const claim = (yield* claimWebhookEvent(options, receipt))!;
+      const before = yield* billingState(db);
+      const requests = transport.requests.length;
+      const error = yield* Effect.flip(consumeUpgradeNotification(options, claim));
+      assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
+      assert.strictEqual(transport.requests.length, requests);
+      assert.deepStrictEqual(yield* billingState(db), before);
+    }),
+  );
+
   it.effect("rejects a replaced upgrade webhook claim before any provider read", () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();

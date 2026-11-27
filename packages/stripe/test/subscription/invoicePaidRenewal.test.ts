@@ -82,6 +82,38 @@ describe("invoice.paid renewal acceptance", () => {
       }),
   );
 
+  // @lat: [[stripe#Operation identity and correlation]]
+  it.effect("rejects a mismatched renewal item during binding before provider reads", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedInvoicePaid(db);
+      yield* TestClock.setTime(boundary);
+      const input = {
+        ...seed.input,
+        lines: [{ ...seed.input.lines[0], subscriptionItemId: "si_unrelated" }],
+      };
+      const receipt = yield* receiveWebhookEvent({ db, tables: app }, input);
+      const claim = (yield* claimWebhookEvent({ db, tables: app }, receipt))!;
+      const transport = makeInvoicePaidTransport(seed);
+      const before = yield* billingState(db);
+      const error = yield* Effect.flip(
+        consumeInvoicePaid(
+          {
+            db,
+            tables: app,
+            apiKey: "unused-local-key",
+            stripeConfig: { httpClient: transport.httpClient },
+          },
+          claim,
+        ),
+      );
+      assert(error instanceof SynzaError);
+      assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
+      assert.lengthOf(transport.requests, 0);
+      assert.deepStrictEqual(yield* billingState(db), before);
+    }),
+  );
+
   it.effect("rejects a replaced claim before provider reads", () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();

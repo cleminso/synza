@@ -5,12 +5,12 @@ import { stripeRequestOptions } from "../internal/stripeRequest.ts";
 import {
   resourceId,
   amount,
-  completeList,
+  completeListEffect,
   instant,
   signedAmount,
 } from "../internal/stripeResource.ts";
 import type { VerifiedInvoice } from "./invoiceEvidence.storage.ts";
-import { verifyInvoiceSettlement } from "./evidence.provider.ts";
+import { verifyInvoiceSettlement } from "../invoice/settlement.provider.ts";
 
 const unknownOutcome = () =>
   new SynzaError({
@@ -51,10 +51,10 @@ export const verifyUpgradeInvoice = Effect.fnUntraced(function* (options: {
   readonly now: Date;
   readonly authorizedDiscountIds: readonly string[];
 }): Effect.fn.Return<VerifiedInvoice | undefined, SynzaError> {
-  return yield* Effect.tryPromise({
-    try: async () => {
-      const { stripe, invoiceId, subscriptionId, subscriptionItemId, stripeCustomerId } = options;
-      const requestOptions = stripeRequestOptions;
+  const { stripe, invoiceId, subscriptionId, subscriptionItemId, stripeCustomerId } = options;
+  const requestOptions = stripeRequestOptions;
+  yield* Effect.try({
+    try: () => {
       requireEvidence(
         Number.isFinite(options.now.getTime()) &&
           [
@@ -82,11 +82,20 @@ export const verifyUpgradeInvoice = Effect.fnUntraced(function* (options: {
       instant(options.periodStartsAt);
       instant(options.periodEndsAt);
       instant(options.prorationDate);
-      const invoice = await stripe.invoices.retrieve(
+    },
+    catch: unknownOutcome,
+  });
+  const invoice = yield* Effect.tryPromise({
+    try: () =>
+      stripe.invoices.retrieve(
         invoiceId,
         { expand: ["amount_paid_off_stripe", "discounts"] },
         requestOptions,
-      );
+      ),
+    catch: unknownOutcome,
+  });
+  const total = yield* Effect.try({
+    try: () => {
       requireEvidence(
         invoice.id === invoiceId &&
           typeof invoice.livemode === "boolean" &&
@@ -110,93 +119,109 @@ export const verifyUpgradeInvoice = Effect.fnUntraced(function* (options: {
           (!invoice.automatic_tax.enabled || invoice.automatic_tax.status === "complete"),
       );
       instant(invoice.status_transitions.finalized_at!);
-      const total = amount(invoice.total);
-      const lines = await completeList(
-        stripe.invoices.listLineItems(
-          invoiceId,
-          { limit: 100, expand: ["data.discounts"] },
-          requestOptions,
-        ),
-      );
-      requireEvidence(lines.length === 2);
-      let debit: Stripe.InvoiceLineItem | undefined;
-      let credit: Stripe.InvoiceLineItem | undefined;
-      let gross = 0n;
-      let lineTax = 0n;
-      let exclusiveTax = 0n;
-      const lineDiscounts = new Map<string, bigint>();
-      const discounts = new Map<string, Stripe.Discount>();
-      for (const discount of invoice.discounts) {
-        requireEvidence(typeof discount !== "string" && !discount.deleted);
-        discounts.set(discount.id, discount);
-      }
-      for (const line of lines) {
-        const parent = line.parent?.subscription_item_details;
-        requireEvidence(
-          line.invoice === invoiceId &&
-            line.livemode === invoice.livemode &&
-            line.currency === options.currency &&
-            line.quantity === 1 &&
-            (line.quantity_decimal == null ||
-              line.quantity_decimal.toString().replace(/\.0+$/, "") === "1") &&
-            line.parent?.type === "subscription_item_details" &&
-            parent?.subscription === subscriptionId &&
-            parent.subscription_item === subscriptionItemId &&
-            parent.proration === true &&
-            line.period.start === options.prorationDate &&
-            line.period.end === options.periodEndsAt &&
-            line.pricing?.type === "price_details" &&
-            (line.pretax_credit_amounts ?? []).every((value) => value.type === "discount"),
-        );
-        const value = signedAmount(line.amount);
-        gross += value;
-        if (value > 0n) {
-          requireEvidence(
-            !debit &&
-              value <= options.targetAmountMinor &&
-              resourceId(line.pricing.price_details?.price) === options.targetPriceId &&
-              line.pricing.price_details?.product === options.targetProductId &&
-              parent.proration_details?.credited_items == null,
-          );
-          debit = line;
-        } else {
-          requireEvidence(
-            !credit &&
-              value < 0n &&
-              -value <= options.sourceAmountMinor &&
-              resourceId(line.pricing.price_details?.price) === options.sourcePriceId &&
-              line.pricing.price_details?.product === options.sourceProductId &&
-              parent.proration_details?.credited_items?.invoice === options.sourceInvoiceId,
-          );
-          credit = line;
-        }
-        for (const discount of line.discounts) {
+      return amount(invoice.total);
+    },
+    catch: unknownOutcome,
+  });
+  if (total === undefined) return undefined;
+  const lines = yield* completeListEffect(() =>
+    stripe.invoices.listLineItems(
+      invoiceId,
+      { limit: 100, expand: ["data.discounts"] },
+      requestOptions,
+    ),
+  ).pipe(Effect.mapError(unknownOutcome));
+  const { credit, gross, lineTax, exclusiveTax, lineDiscounts, discounts, credited } =
+    yield* Effect.try({
+      try: () => {
+        requireEvidence(lines.length === 2);
+        let debit: Stripe.InvoiceLineItem | undefined;
+        let credit: Stripe.InvoiceLineItem | undefined;
+        let gross = 0n;
+        let lineTax = 0n;
+        let exclusiveTax = 0n;
+        const lineDiscounts = new Map<string, bigint>();
+        const discounts = new Map<string, Stripe.Discount>();
+        for (const discount of invoice.discounts) {
           requireEvidence(typeof discount !== "string" && !discount.deleted);
           discounts.set(discount.id, discount);
         }
-        for (const applied of line.discount_amounts ?? []) {
-          const id = resourceId(applied.discount);
-          requireEvidence(id);
-          lineDiscounts.set(id, (lineDiscounts.get(id) ?? 0n) + amount(applied.amount));
+        for (const line of lines) {
+          const parent = line.parent?.subscription_item_details;
+          requireEvidence(
+            line.invoice === invoiceId &&
+              line.livemode === invoice.livemode &&
+              line.currency === options.currency &&
+              line.quantity === 1 &&
+              (line.quantity_decimal == null ||
+                line.quantity_decimal.toString().replace(/\.0+$/, "") === "1") &&
+              line.parent?.type === "subscription_item_details" &&
+              parent?.subscription === subscriptionId &&
+              parent.subscription_item === subscriptionItemId &&
+              parent.proration === true &&
+              line.period.start === options.prorationDate &&
+              line.period.end === options.periodEndsAt &&
+              line.pricing?.type === "price_details" &&
+              (line.pretax_credit_amounts ?? []).every((value) => value.type === "discount"),
+          );
+          const value = signedAmount(line.amount);
+          gross += value;
+          if (value > 0n) {
+            requireEvidence(
+              !debit &&
+                value <= options.targetAmountMinor &&
+                resourceId(line.pricing.price_details?.price) === options.targetPriceId &&
+                line.pricing.price_details?.product === options.targetProductId &&
+                parent.proration_details?.credited_items == null,
+            );
+            debit = line;
+          } else {
+            requireEvidence(
+              !credit &&
+                value < 0n &&
+                -value <= options.sourceAmountMinor &&
+                resourceId(line.pricing.price_details?.price) === options.sourcePriceId &&
+                line.pricing.price_details?.product === options.sourceProductId &&
+                parent.proration_details?.credited_items?.invoice === options.sourceInvoiceId,
+            );
+            credit = line;
+          }
+          for (const discount of line.discounts) {
+            requireEvidence(typeof discount !== "string" && !discount.deleted);
+            discounts.set(discount.id, discount);
+          }
+          for (const applied of line.discount_amounts ?? []) {
+            const id = resourceId(applied.discount);
+            requireEvidence(id);
+            lineDiscounts.set(id, (lineDiscounts.get(id) ?? 0n) + amount(applied.amount));
+          }
+          for (const tax of line.taxes ?? []) {
+            requireEvidence(tax.tax_behavior === options.taxTreatment);
+            const value = signedAmount(tax.amount);
+            requireEvidence(line.amount > 0 ? value >= 0n : value <= 0n);
+            lineTax += value;
+            if (tax.tax_behavior === "exclusive") exclusiveTax += value;
+          }
         }
-        for (const tax of line.taxes ?? []) {
-          requireEvidence(tax.tax_behavior === options.taxTreatment);
-          const value = signedAmount(tax.amount);
-          requireEvidence(line.amount > 0 ? value >= 0n : value <= 0n);
-          lineTax += value;
-          if (tax.tax_behavior === "exclusive") exclusiveTax += value;
-        }
-      }
-      requireEvidence(
-        debit &&
-          credit &&
-          gross >= 0n &&
-          (invoice.total_pretax_credit_amounts ?? []).every((value) => value.type === "discount"),
-      );
-      // Native credit provenance, not a floating-point reconstruction of Stripe rounding.
-      const credited = credit.parent!.subscription_item_details!.proration_details!.credited_items!;
-      requireEvidence(credited.invoice_line_items.length === 1);
-      const source = await stripe.invoices.retrieve(options.sourceInvoiceId, {}, requestOptions);
+        requireEvidence(
+          debit &&
+            credit &&
+            gross >= 0n &&
+            (invoice.total_pretax_credit_amounts ?? []).every((value) => value.type === "discount"),
+        );
+        // Native credit provenance, not a floating-point reconstruction of Stripe rounding.
+        const credited = credit.parent!.subscription_item_details!.proration_details!.credited_items!;
+        requireEvidence(credited.invoice_line_items.length === 1);
+        return { credit, gross, lineTax, exclusiveTax, lineDiscounts, discounts, credited };
+      },
+      catch: unknownOutcome,
+    });
+  const source = yield* Effect.tryPromise({
+    try: () => stripe.invoices.retrieve(options.sourceInvoiceId, {}, requestOptions),
+    catch: unknownOutcome,
+  });
+  yield* Effect.try({
+    try: () => {
       requireEvidence(
         source.id === options.sourceInvoiceId &&
           source.status === "paid" &&
@@ -206,9 +231,14 @@ export const verifyUpgradeInvoice = Effect.fnUntraced(function* (options: {
           source.parent?.type === "subscription_details" &&
           resourceId(source.parent.subscription_details?.subscription) === subscriptionId,
       );
-      const sourceLines = await completeList(
-        stripe.invoices.listLineItems(options.sourceInvoiceId, { limit: 100 }, requestOptions),
-      );
+    },
+    catch: unknownOutcome,
+  });
+  const sourceLines = yield* completeListEffect(() =>
+    stripe.invoices.listLineItems(options.sourceInvoiceId, { limit: 100 }, requestOptions),
+  ).pipe(Effect.mapError(unknownOutcome));
+  const { discountAmount, creditedProrationAmount } = yield* Effect.try({
+    try: () => {
       const original = sourceLines.find((line) => line.id === credited.invoice_line_items[0]);
       const originalParent = original?.parent?.subscription_item_details;
       requireEvidence(
@@ -269,16 +299,22 @@ export const verifyUpgradeInvoice = Effect.fnUntraced(function* (options: {
         invoiceTax += signedAmount(tax.amount);
       }
       requireEvidence(lineTax === invoiceTax && total === gross - discountAmount + exclusiveTax);
-      const paymentSummaries = await verifyInvoiceSettlement({
-        stripe,
-        invoice,
-        stripeCustomerId,
-        currency: options.currency,
-        livemode: invoice.livemode,
-        total,
-        discountAmount,
-        creditedProrationAmount: -signedAmount(credit.amount),
-      });
+      return { discountAmount, creditedProrationAmount: -signedAmount(credit.amount) };
+    },
+    catch: unknownOutcome,
+  });
+  const paymentSummaries = yield* verifyInvoiceSettlement({
+    stripe,
+    invoice,
+    stripeCustomerId,
+    currency: options.currency,
+    livemode: invoice.livemode,
+    total,
+    discountAmount,
+    creditedProrationAmount,
+  }).pipe(Effect.mapError(unknownOutcome));
+  return yield* Effect.try({
+    try: () => {
       const creditLineId = credit.id;
       return {
         invoiceId,

@@ -1,131 +1,24 @@
-import { Effect, Schema } from "effect";
-import type { JazzTransaction } from "jazz-tools/effect";
-import { SynzaError, billingTransaction, type CustomerRow } from "synza/effect";
-import { resolveCapturedSelection as resolveCoreCapturedSelection } from "../../../synza/src/subscription/purchaseAdmission.service.ts";
+import { Effect } from "effect";
+import { SynzaError, billingTransaction } from "synza/effect";
 import { selectPaidPurchaseTransition } from "../../../synza/src/subscription/purchase.policy.ts";
-import type {
-  PurchaseIntegration,
-  PurchaseStore,
-  PurchaseAssignmentFacts,
-} from "../../../synza/src/subscription/purchaseIntegration.model.ts";
+import type { PurchaseIntegration } from "../../../synza/src/subscription/purchaseIntegration.model.ts";
 import {
-  CapturedIntentSchema,
-  RetainedRequestsReadSchema,
-  type CapturedIntent,
-} from "../jazz/stripe.payloads.ts";
-import type { PurchaseOperation, PurchaseTables } from "./purchase.storage.ts";
+  incompletePurchaseEvidenceError,
+  makePurchaseStore,
+  purchaseOperationFacts,
+  readSourceOperation,
+} from "./purchase.storage.ts";
 import { stripeOperationError } from "../internal/stripeError.ts";
 import { continueCheckoutPurchase } from "../checkout/purchase.service.ts";
-import {
-  continuePaidPurchase,
-  readPaidPurchase,
-  type PaidPurchaseTables,
-} from "./paidPurchase.service.ts";
+import { continuePaidPurchase } from "./paidPurchase.service.ts";
+import { readPaidPurchase } from "./paidPurchase.storage.ts";
 import type { SubscribeOptions } from "./subscribe.command.ts";
 
-const incomplete = () =>
-  new SynzaError({
-    code: "OUTCOME_UNKNOWN",
-    message: "Purchase evidence is incomplete.",
-  });
 const unavailable = () =>
   new SynzaError({
     code: "SERVICE_UNAVAILABLE",
     message: "This subscription change requires provider execution.",
   });
-
-function operationIdentityFacts(operation: PurchaseOperation) {
-  return {
-    id: operation.id,
-    customerId: operation.customerId,
-    planVersionId: operation.planVersionId,
-    requestKey: operation.requestKey,
-    requestedTransition: operation.requestedTransition,
-    outcome: operation.outcome,
-    sourceAssignmentId: operation.sourceAssignmentId,
-    resultAssignmentId: operation.resultAssignmentId,
-    recordedAt: operation.recordedAt,
-    hasBoundSource: operation.sourceSubscriptionId !== null,
-    localOnly:
-      operation.requestedTransition === "selectPlan" &&
-      operation.subscriptionId === null &&
-      operation.sourceSubscriptionId === null &&
-      operation.checkoutSessionId === null &&
-      operation.subscriptionScheduleId === null &&
-      (operation.retainedRequests === null ||
-        (Array.isArray(operation.retainedRequests) && operation.retainedRequests.length === 0)),
-  };
-}
-
-const purchaseOperationFacts = Effect.fnUntraced(function* (operation: PurchaseOperation) {
-  const capturedIntent = yield* Schema.decodeUnknownEffect(CapturedIntentSchema)(
-    operation.capturedIntent,
-  ).pipe(Effect.mapError(incomplete));
-  return { ...operationIdentityFacts(operation), capturedIntent };
-});
-
-const openOperationFacts = Effect.fnUntraced(function* (operation: PurchaseOperation) {
-  const requests =
-    operation.retainedRequests === null
-      ? []
-      : yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-          operation.retainedRequests,
-        ).pipe(Effect.mapError(incomplete));
-  return {
-    ...operationIdentityFacts(operation),
-    hasUnresolvedRequests: requests.some((step) => step.outcome === "unresolved"),
-  };
-});
-
-const readSourceOperation = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: PurchaseTables,
-  customerId: string,
-  source: PurchaseAssignmentFacts,
-) {
-  const operations = (yield* tx.all(tables.synza_stripe_subscription.where({ customerId }))).filter(
-    (row) =>
-      row.outcome === "accepted" &&
-      row.resultAssignmentId === source.id &&
-      row.subscriptionId !== null,
-  );
-  if (new Set(operations.map((row) => row.subscriptionId)).size > 1)
-    return yield* Effect.fail(incomplete());
-  return operations.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0];
-});
-
-function makePurchaseStore(tables: PurchaseTables): PurchaseStore<SynzaError> {
-  return {
-    find: (tx, customerId, requestKey) =>
-      tx.all(tables.synza_stripe_subscription.where({ customerId, requestKey })).pipe(
-        Effect.flatMap((rows) => Effect.forEach(rows, purchaseOperationFacts)),
-        Effect.mapError(stripeOperationError),
-      ),
-    list: (tx, customerId, excludedOperationId) =>
-      tx.all(tables.synza_stripe_subscription.where({ customerId })).pipe(
-        Effect.flatMap((rows) =>
-          Effect.forEach(
-            rows.filter((row) => row.id !== excludedOperationId),
-            openOperationFacts,
-          ),
-        ),
-        Effect.mapError(stripeOperationError),
-      ),
-    readSource: (tx, customerId, source) =>
-      readSourceOperation(tx, tables, customerId, source).pipe(
-        Effect.map((operation) => ({
-          hasBinding: operation?.subscriptionId != null,
-          futureIntent:
-            operation?.cancelAtPeriodEnd === true || operation?.subscriptionScheduleId != null
-              ? ("present" as const)
-              : operation?.cancelAtPeriodEnd === false && operation.subscriptionScheduleId === null
-                ? ("none" as const)
-                : ("unknown" as const),
-        })),
-        Effect.mapError(stripeOperationError),
-      ),
-  };
-}
 
 // @lat: [[storage#Purchase admission]]
 // Admission methods join the caller's acceptance transaction. Continuation
@@ -189,7 +82,8 @@ export function makePurchaseIntegration(
       const operation = yield* billingTransaction(options.db, (tx) =>
         Effect.gen(function* () {
           const rows = yield* tx.all(tables.synza_stripe_subscription.where({ id: operationId }));
-          if (rows.length !== 1 || !rows[0]) return yield* Effect.fail(incomplete());
+          if (rows.length !== 1 || !rows[0])
+            return yield* Effect.fail(incompletePurchaseEvidenceError());
           return rows[0];
         }),
       ).pipe(Effect.mapError(stripeOperationError));
@@ -199,20 +93,3 @@ export function makePurchaseIntegration(
     }, Effect.mapError(stripeOperationError)),
   };
 }
-
-export const resolveCapturedSelection = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: PaidPurchaseTables,
-  customer: CustomerRow,
-  operation: PurchaseOperation,
-  capturedIntent: CapturedIntent,
-) {
-  return yield* resolveCoreCapturedSelection(
-    tx,
-    tables,
-    customer,
-    yield* purchaseOperationFacts(operation),
-    capturedIntent,
-    makePurchaseStore(tables),
-  );
-});

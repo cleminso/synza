@@ -3,7 +3,7 @@ import type { JazzTransaction } from "jazz-tools/effect";
 import { SynzaError } from "synza/effect";
 import { stripeRequestOptions } from "../internal/stripeRequest.ts";
 import { RetainedRequestsReadSchema, UpgradeParametersSchema } from "../jazz/stripe.payloads.ts";
-import type { PaidPurchaseTables } from "./paidPurchase.service.ts";
+import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import { paidTransitionStep } from "./paidTransition.storage.ts";
 
 export type UpgradeBindingTables = Pick<

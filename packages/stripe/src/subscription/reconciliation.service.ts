@@ -1,4 +1,4 @@
-import { DateTime, Effect, Predicate, Schema } from "effect";
+import { DateTime, Effect, Predicate, Schema, Stream } from "effect";
 import type { JazzError, JazzTransaction } from "jazz-tools/effect";
 import {
   activateScheduledAssignment,
@@ -27,18 +27,15 @@ import {
   versionMetadataKey,
   type CheckoutOptions,
 } from "../checkout/purchase.storage.ts";
-import { resourceId } from "../internal/stripeResource.ts";
-import type { PaidPurchaseTables } from "./paidPurchase.service.ts";
+import { resourceId, stripeListStream } from "../internal/stripeResource.ts";
+import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import { recordVerifiedInvoice } from "./invoiceEvidence.storage.ts";
 import { readInvoiceRevision } from "../invoice/projection.storage.ts";
 import { paidTransitionStep } from "./paidTransition.storage.ts";
 import { stripeOperationError } from "../internal/stripeError.ts";
 import { hasLiveScheduledAssignment } from "../../../synza/src/subscription/purchaseAdmission.service.ts";
-import {
-  verifyAppliedSubscriptionTerms,
-  verifyPrice,
-  verifySubscriptionEvidence,
-} from "./evidence.provider.ts";
+import { verifyAppliedSubscriptionTerms, verifyPrice } from "./terms.provider.ts";
+import { verifySubscriptionEvidence } from "./evidence.provider.ts";
 
 type ReconciliationInput =
   | { readonly kind: "scheduled"; readonly operationId: string }
@@ -302,8 +299,8 @@ const readReconciliation = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: PaidPurchaseTables,
   input: ReconciliationInput,
+  operation: Effect.Success<ReturnType<typeof readOperation>>,
 ) {
-  const operation = yield* readOperation(tx, tables, input.operationId);
   if (operation.outcome !== (input.kind === "scheduled" ? "scheduled" : "accepted"))
     return yield* Effect.fail(conflict());
   const customers = yield* tx.all(tables.synza_customers.where({ id: operation.customerId }));
@@ -519,15 +516,17 @@ const readReconciliation = Effect.fnUntraced(function* (
 });
 
 // @lat: [[reconcileSubscription#Main sequence]]
-// Provider reads finish here. The returned decision revalidates local facts in
-// its caller's transaction, which can also fence and complete notification work.
-export const prepareSubscriptionReconciliation = Effect.fnUntraced(function* (
+// Bind local ownership before any provider observation. The deferred preparation
+// returns a database-only decision for combined notification acceptance.
+export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
   options: Omit<CheckoutOptions, "tables"> & { readonly tables: PaidPurchaseTables },
   requested: ReconciliationInput,
   expected?: ReconciliationIdentity,
-  beforeProviderReads?: Effect.Effect<void, SynzaError>,
 ): Effect.fn.Return<
-  (tx: JazzTransaction) => Effect.Effect<ReconciliationResult, SynzaError | JazzError>,
+  Effect.Effect<
+    (tx: JazzTransaction) => Effect.Effect<ReconciliationResult, SynzaError | JazzError>,
+    SynzaError
+  >,
   SynzaError
 > {
   const transaction = <A, E>(body: (tx: JazzTransaction) => Effect.Effect<A, E>) =>
@@ -569,7 +568,7 @@ export const prepareSubscriptionReconciliation = Effect.fnUntraced(function* (
       const captured =
         input.kind === "scheduled" && operation.outcome === "accepted"
           ? undefined
-          : yield* readReconciliation(tx, options.tables, input);
+          : yield* readReconciliation(tx, options.tables, input, operation);
       if (scheduledPaid && captured?.target.amountMinor === null)
         return yield* Effect.fail(conflict());
       const correlation =
@@ -607,13 +606,14 @@ export const prepareSubscriptionReconciliation = Effect.fnUntraced(function* (
   });
   const captured = initial.captured;
   if (!captured)
-    return (tx) =>
+    return Effect.succeed((tx: JazzTransaction) =>
       Effect.gen(function* () {
         yield* revalidateCorrelation(tx);
         const operation = yield* readOperation(tx, options.tables, input.operationId);
         if (operation.outcome !== "accepted") return yield* Effect.fail(conflict());
         return { changed: false, result: acceptedResult };
-      });
+      }),
+    );
   // @lat: [[stripe#Operation identity and correlation]]
   // A notification supplies its original identities, not the newest operation
   // sharing a remote Subscription. Conflicts authorize no provider work.
@@ -625,497 +625,523 @@ export const prepareSubscriptionReconciliation = Effect.fnUntraced(function* (
       captured.scope !== `${expected.accountId}:${expected.livemode}`)
   )
     return yield* Effect.fail(unknownEvidence());
-  if (beforeProviderReads) yield* beforeProviderReads;
-  const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
-  const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
-    Effect.mapError(unknownEvidence),
-  );
-  if (destination.scope !== captured.scope) return yield* Effect.fail(unknownEvidence());
   if (
-    initial.coverageOwner &&
-    initial.coverageOwner.requests.some(
-      (request) =>
-        request.accountId !== destination.accountId || request.livemode !== destination.livemode,
-    )
+    input.kind === "coverage" &&
+    input.subscriptionItemId !== captured.sourceTerms.subscriptionItemId
   )
     return yield* Effect.fail(unknownEvidence());
-  const verifiedAt = yield* DateTime.nowAsDate;
-  const revalidateSourceOwner = Effect.fnUntraced(function* (tx: JazzTransaction) {
-    const original = initial.coverageOwner;
-    if (!original) return;
-    const owner = yield* resolveSourceObservationOwner(tx, options.tables, requested, expected);
-    if (
-      !owner ||
-      owner.owner.id !== original.owner.id ||
-      owner.observed.outcome !== original.observed.outcome ||
-      owner.observed.customerId !== original.observed.customerId ||
-      owner.observed.sourceAssignmentId !== original.observed.sourceAssignmentId ||
-      owner.observed.sourceSubscriptionId !== original.observed.sourceSubscriptionId ||
-      owner.observed.planVersionId !== original.observed.planVersionId ||
-      !sameRequests(owner.requests, original.requests)
-    )
-      return yield* Effect.fail(conflict());
-  });
-
-  if (input.kind === "coverage") {
-    if (input.subscriptionItemId !== captured.sourceTerms.subscriptionItemId)
-      return yield* Effect.fail(unknownEvidence());
-    const expectedInvoiceRevision = yield* transaction((tx) =>
-      readInvoiceRevision(tx, options.tables, input.invoiceId),
+  return Effect.gen(function* () {
+    const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
+    const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
+      Effect.mapError(unknownEvidence),
     );
-    const evidence = yield* verifySubscriptionEvidence({
-      stripe,
-      operationId: input.operationId,
-      planVersionId: captured.target.id,
-      stripeCustomerId: captured.stripeCustomerId,
-      productId: captured.sourcePriceTerms.productId,
-      priceId: captured.sourceTerms.priceId,
-      terms: captured.sourcePriceTerms,
-      now: verifiedAt,
-      authorizedDiscountIds: [],
-      intent: {
-        kind: "coverage",
-        subscriptionId: captured.subscriptionId,
-        invoiceId: input.invoiceId,
-        subscriptionItemId: input.subscriptionItemId,
-        assignmentId: captured.assignment.id,
-        periodStartsAt: input.periodStartsAt,
-        periodEndsAt: input.periodEndsAt,
-        ...(initial.coverageOwner
-          ? {
-              invoiceCorrelation: {
-                operationId: initial.coverageOwner.observed.id,
-                planVersionId: initial.coverageOwner.observed.planVersionId,
-              },
-            }
-          : {}),
-        livemode: destination.livemode,
-      },
-    });
-    if (!evidence) return yield* Effect.fail(unknownEvidence());
-    return (tx) =>
-      Effect.gen(function* () {
-        yield* revalidateSourceOwner(tx);
-        const current = yield* readReconciliation(tx, options.tables, input);
-        yield* unchanged(captured, current);
-        const now = yield* DateTime.nowAsDate;
-        yield* extendAssignmentCoverage(tx, options.tables, {
-          customerRowId: current.operation.customerId,
-          assignmentId: current.assignment.id,
-          now,
-          verifiedCoverage: {
-            startsAt: new Date(evidence.periodStartsAt),
-            endsAt: new Date(evidence.periodEndsAt),
-            verifiedAt: new Date(evidence.verifiedAt),
-          },
-        });
-        yield* recordVerifiedInvoice(tx, options.tables, {
-          customerRowId: current.operation.customerId,
-          operationId: input.operationId,
-          assignmentId: current.assignment.id,
-          now,
-          invoice: evidence.invoice,
-          expectedRevision: expectedInvoiceRevision,
-        });
-        // Historical settlement must not overwrite current cancellation or item
-        // observations: it deliberately contains no proof of current applied terms.
-        return { changed: false, result: acceptedResult };
-      });
-  }
-
-  const subscription = yield* readStripe(() =>
-    stripe.subscriptions.retrieve(captured.subscriptionId, {}, stripeRequestOptions),
-  );
-  yield* Effect.try({
-    try: () =>
-      requireEvidence(
-        subscription.id === captured.subscriptionId &&
-          resourceId(subscription.customer) === captured.stripeCustomerId &&
-          subscription.livemode === destination.livemode &&
-          subscription.collection_method === "charge_automatically" &&
-          subscription.pending_update === null &&
-          subscription.trial_start === null &&
-          subscription.trial_end === null &&
-          subscription.pause_collection === null &&
-          Predicate.isObjectOrArray(subscription.metadata) &&
-          typeof subscription.cancel_at_period_end === "boolean",
-      ),
-    catch: unknownEvidence,
-  });
-  const items = yield* readStripe(async () => {
-    const result = [];
-    for await (const item of stripe.subscriptionItems.list(
-      { subscription: captured.subscriptionId, limit: 100 },
-      stripeRequestOptions,
-    ))
-      result.push(item);
-    requireEvidence(
-      result.length === 1 &&
-        result[0]?.id === captured.sourceTerms.subscriptionItemId &&
-        result[0].subscription === captured.subscriptionId &&
-        result[0].quantity === 1 &&
-        result[0].price !== null &&
-        typeof result[0].price === "object" &&
-        typeof result[0].price.id === "string" &&
-        Number.isSafeInteger(result[0].current_period_start) &&
-        Number.isSafeInteger(result[0].current_period_end) &&
-        result[0].current_period_start >= 0 &&
-        result[0].current_period_start < result[0].current_period_end &&
-        Number.isFinite(new Date(result[0].current_period_start * 1000).getTime()) &&
-        Number.isFinite(new Date(result[0].current_period_end * 1000).getTime()),
-    );
-    return result;
-  });
-  const item = items[0]!;
-
-  if (input.kind === "scheduled" && captured.target.amountMinor !== null) {
-    const mapping = captured.targetMapping!;
-    const { currency, billingInterval, taxTreatment } = captured.target;
+    if (destination.scope !== captured.scope) return yield* Effect.fail(unknownEvidence());
     if (
-      !currency ||
-      !billingInterval ||
-      !taxTreatment ||
-      !mapping.stripePriceId ||
-      !mapping.stripeProductId
-    )
-      return yield* Effect.fail(unknownEvidence());
-    const request = captured.requests.filter(
-      (step) => paidTransitionStep(step) === "updateSchedule",
-    );
-    if (
-      request.length !== 1 ||
-      request[0]?.outcome !== "verifiedResult" ||
-      request[0].observedResourceId !== captured.operation.subscriptionScheduleId ||
-      request[0].accountId !== destination.accountId ||
-      request[0].livemode !== destination.livemode ||
-      !captured.assignment.scheduledFor ||
-      item.current_period_start * 1000 < captured.assignment.scheduledFor.getTime()
-    )
-      return yield* Effect.fail(unknownEvidence());
-    const terms: PriceTerms = {
-      productId: mapping.stripeProductId,
-      amountMinor: captured.target.amountMinor,
-      currency,
-      interval: billingInterval,
-      taxTreatment,
-    };
-    const applied = yield* verifyAppliedSubscriptionTerms({
-      stripe,
-      subscriptionId: captured.subscriptionId,
-      subscriptionItemId: item.id,
-      stripeCustomerId: captured.stripeCustomerId,
-      livemode: destination.livemode,
-      operationId: input.operationId,
-      planVersionId: captured.target.id,
-      priceId: mapping.stripePriceId,
-      terms,
-      billingCycleAnchor: subscription.billing_cycle_anchor,
-      now: verifiedAt,
-    });
-    const invoiceId = resourceId(subscription.latest_invoice);
-    if (
-      !applied ||
-      !invoiceId ||
-      applied.periodStartsAt !== new Date(item.current_period_start * 1000).toISOString() ||
-      applied.periodEndsAt !== new Date(item.current_period_end * 1000).toISOString()
-    )
-      return yield* Effect.fail(unknownEvidence());
-    const expectedInvoiceRevision = yield* transaction((tx) =>
-      readInvoiceRevision(tx, options.tables, invoiceId),
-    );
-    const evidence = yield* verifySubscriptionEvidence({
-      stripe,
-      operationId: input.operationId,
-      planVersionId: captured.target.id,
-      stripeCustomerId: captured.stripeCustomerId,
-      productId: mapping.stripeProductId,
-      priceId: mapping.stripePriceId,
-      terms,
-      now: verifiedAt,
-      authorizedDiscountIds: [],
-      intent: {
-        kind: "coverage",
-        subscriptionId: captured.subscriptionId,
-        subscriptionItemId: item.id,
-        invoiceId,
-        assignmentId: captured.assignment.id,
-        livemode: destination.livemode,
-        periodStartsAt: item.current_period_start,
-        periodEndsAt: item.current_period_end,
-      },
-    });
-    if (
-      !evidence ||
-      evidence.status !== "active" ||
-      evidence.cancelAtPeriodEnd !== applied.cancelAtPeriodEnd ||
-      evidence.subscriptionScheduleId !== applied.subscriptionScheduleId
-    )
-      return yield* Effect.fail(unknownEvidence());
-    return (tx) =>
-      Effect.gen(function* () {
-        yield* revalidateCorrelation(tx);
-        const operation = yield* readOperation(tx, options.tables, input.operationId);
-        if (operation.outcome === "accepted") return { changed: false, result: acceptedResult };
-        const currentRequests =
-          operation.retainedRequests === null
-            ? []
-            : yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-                operation.retainedRequests,
-              ).pipe(Effect.mapError(unknownEvidence));
-        const currentSchedule = currentRequests.filter(
-          (step) => paidTransitionStep(step) === "updateSchedule",
-        );
-        if (currentSchedule.length !== 1 || !sameRetainedRequest(currentSchedule[0]!, request[0]!))
-          return yield* Effect.fail(conflict());
-        const current = yield* readReconciliation(tx, options.tables, input);
-        yield* unchanged(captured, current);
-        const now = yield* DateTime.nowAsDate;
-        const assignmentId = yield* activateScheduledAssignment(tx, options.tables, {
-          customerRowId: current.operation.customerId,
-          assignmentId: current.assignment.id,
-          now,
-          verifiedCoverage: {
-            startsAt: new Date(evidence.periodStartsAt),
-            endsAt: new Date(evidence.periodEndsAt),
-            verifiedAt: new Date(evidence.verifiedAt),
-          },
-        });
-        yield* recordVerifiedInvoice(tx, options.tables, {
-          customerRowId: current.operation.customerId,
-          operationId: input.operationId,
-          assignmentId,
-          now,
-          invoice: evidence.invoice,
-          expectedRevision: expectedInvoiceRevision,
-        });
-        yield* tx.update(options.tables.synza_stripe_subscription, input.operationId, {
-          outcome: "accepted",
-          outcomeRecordedAt: now,
-          updatedAt: now,
-          subscriptionId: current.subscriptionId,
-          appliedTerms: applied.appliedTerms,
-          status: applied.status,
-          cancelAtPeriodEnd: applied.cancelAtPeriodEnd,
-          subscriptionScheduleId: applied.subscriptionScheduleId,
-          syncedAt: verifiedAt,
-          itemPeriods: [
-            {
-              subscriptionItemId: item.id,
-              periodStartAt: applied.periodStartsAt,
-              periodEndAt: applied.periodEndsAt,
-            },
-          ],
-        });
-        return { changed: true, result: acceptedResult };
-      });
-  }
-
-  // @lat: [[subscriptions#External changes]]
-  // Source terms must still match. Status/cancellation alone cannot authorize
-  // external Plan import, coverage extension, or a newly paid target.
-  yield* readStripe(() =>
-    verifyPrice(stripe, item.price, captured.sourceTerms.priceId, captured.sourcePriceTerms),
-  );
-  yield* Effect.try({
-    try: () =>
-      requireEvidence(
-        item.price.id === captured.sourceTerms.priceId &&
-          item.price.livemode === destination.livemode &&
-          subscription.currency === captured.sourcePriceTerms.currency,
-      ),
-    catch: unknownEvidence,
-  });
-  if (input.kind === "scheduled") {
-    const request = captured.requests.filter(
-      (step) => paidTransitionStep(step) === "cancelAtPeriodEnd",
-    );
-    const boundary = captured.assignment.scheduledFor?.getTime();
-    if (
-      request.length !== 1 ||
-      request[0]?.outcome !== "verifiedResult" ||
-      request[0].observedResourceId !== captured.subscriptionId ||
-      request[0].accountId !== destination.accountId ||
-      request[0].livemode !== destination.livemode ||
-      subscription.metadata[operationMetadataKey] !== input.operationId ||
-      subscription.metadata[versionMetadataKey] !== captured.target.id ||
-      subscription.metadata[requestMetadataKey] !== request[0].requestId ||
-      resourceId(subscription.schedule) != null ||
-      boundary === undefined ||
-      item.current_period_end * 1000 !== boundary ||
-      (captured.source.phase === "ended" &&
-        (subscription.status !== "canceled" ||
-          subscription.ended_at === null ||
-          subscription.ended_at * 1000 !== boundary)) ||
-      !(
-        (subscription.status === "active" &&
-          subscription.cancel_at_period_end &&
-          subscription.cancel_at !== null &&
-          subscription.cancel_at * 1000 === boundary) ||
-        (subscription.status === "canceled" &&
-          subscription.ended_at !== null &&
-          subscription.ended_at * 1000 === boundary &&
-          boundary <= verifiedAt.getTime())
+      initial.coverageOwner &&
+      initial.coverageOwner.requests.some(
+        (request) =>
+          request.accountId !== destination.accountId || request.livemode !== destination.livemode,
       )
     )
       return yield* Effect.fail(unknownEvidence());
-    return (tx) =>
-      Effect.gen(function* () {
-        yield* revalidateCorrelation(tx);
-        const operation = yield* readOperation(tx, options.tables, input.operationId);
-        // @lat: [[stripeExecution#Completion and recovery]]
-        // Terminal replay must survive resolved provider-request pruning.
-        if (operation.outcome === "accepted") return { changed: false, result: acceptedResult };
-        if (scheduledFree) {
-          const currentRequests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-            operation.retainedRequests,
-          ).pipe(Effect.mapError(unknownEvidence));
-          const currentCancellation = currentRequests.filter(
-            (step) => paidTransitionStep(step) === "cancelAtPeriodEnd",
-          );
-          if (
-            currentCancellation.length !== 1 ||
-            !sameRetainedRequest(currentCancellation[0]!, request[0]!)
-          )
-            return yield* Effect.fail(conflict());
-        }
-        const current = yield* readReconciliation(tx, options.tables, input);
-        yield* unchanged(captured, current);
-        const now = yield* DateTime.nowAsDate;
-        yield* activateScheduledAssignment(tx, options.tables, {
-          customerRowId: current.operation.customerId,
-          assignmentId: current.assignment.id,
-          now,
-          verifiedCoverage: null,
-        });
-        yield* tx.update(options.tables.synza_stripe_subscription, input.operationId, {
-          outcome: "accepted",
-          outcomeRecordedAt: now,
-          updatedAt: now,
-          syncedAt: verifiedAt,
-        });
-        return { changed: true, result: acceptedResult };
-      });
-  }
+    const verifiedAt = yield* DateTime.nowAsDate;
+    const revalidateSourceOwner = Effect.fnUntraced(function* (tx: JazzTransaction) {
+      const original = initial.coverageOwner;
+      if (!original) return;
+      const owner = yield* resolveSourceObservationOwner(tx, options.tables, requested, expected);
+      if (
+        !owner ||
+        owner.owner.id !== original.owner.id ||
+        owner.observed.outcome !== original.observed.outcome ||
+        owner.observed.customerId !== original.observed.customerId ||
+        owner.observed.sourceAssignmentId !== original.observed.sourceAssignmentId ||
+        owner.observed.sourceSubscriptionId !== original.observed.sourceSubscriptionId ||
+        owner.observed.planVersionId !== original.observed.planVersionId ||
+        !sameRequests(owner.requests, original.requests)
+      )
+        return yield* Effect.fail(conflict());
+    });
 
-  const endedAt = subscription.status === "canceled" ? subscription.ended_at : null;
-  if (
-    subscription.metadata[operationMetadataKey] !==
-      (initial.coverageOwner?.observed.id ?? input.operationId) ||
-    subscription.metadata[versionMetadataKey] !==
-      (initial.coverageOwner?.observed.planVersionId ?? captured.target.id) ||
-    (subscription.status !== "active" && subscription.status !== "canceled") ||
-    (subscription.status === "canceled" &&
-      (endedAt === null ||
-        !Number.isSafeInteger(endedAt) ||
-        endedAt * 1000 > verifiedAt.getTime())) ||
-    (subscription.cancel_at_period_end &&
-      subscription.status !== "canceled" &&
-      subscription.cancel_at !== item.current_period_end) ||
-    (subscription.status === "active" &&
-      !subscription.cancel_at_period_end &&
-      subscription.cancel_at !== null)
-  )
-    return yield* Effect.fail(unknownEvidence());
-  return (tx) =>
-    Effect.gen(function* () {
-      yield* revalidateSourceOwner(tx);
-      const current = yield* readReconciliation(tx, options.tables, input);
-      yield* unchanged(captured, current);
-      const now = yield* DateTime.nowAsDate;
-      if (subscription.cancel_at_period_end && endedAt === null) {
-        // The core has no verified future-cutoff operation. Accept this subset only
-        // when existing finite coverage already ends at or before the verified end.
-        const coverage = yield* Schema.decodeUnknownEffect(
-          Schema.Array(
-            Schema.Struct({
-              startsAt: Schema.DateFromString,
-              endsAt: Schema.NullOr(Schema.DateFromString),
-            }),
-          ),
-        )(current.assignment.acceptedCoverage).pipe(Effect.mapError(unknownEvidence));
-        if (
-          coverage.length === 0 ||
-          coverage.some(
-            (period) =>
-              period.endsAt === null ||
-              !Number.isFinite(period.endsAt.getTime()) ||
-              period.endsAt.getTime() > item.current_period_end * 1000,
-          )
-        )
-          return yield* Effect.fail(unknownEvidence());
-      }
-      // Reversal cannot clear or contradict a Synza selection. Do not reinterpret
-      // another operation on the same remote Subscription as this assignment.
-      if (!subscription.cancel_at_period_end && endedAt === null) {
-        const assignments = yield* tx.all(
-          options.tables.synza_subscriptions.where({
-            customerId: current.operation.customerId,
-          }),
-        );
-        const hasFutureTarget = yield* Effect.try({
-          try: () =>
-            assignments.some(
-              (row) =>
-                row.sourceAssignmentId === current.assignment.id &&
-                assignmentStateAt(row, now) === "future",
-            ),
-          catch: stripeOperationError,
+    if (input.kind === "coverage") {
+      const expectedInvoiceRevision = yield* transaction((tx) =>
+        readInvoiceRevision(tx, options.tables, input.invoiceId),
+      );
+      const evidence = yield* verifySubscriptionEvidence({
+        stripe,
+        operationId: input.operationId,
+        planVersionId: captured.target.id,
+        stripeCustomerId: captured.stripeCustomerId,
+        productId: captured.sourcePriceTerms.productId,
+        priceId: captured.sourceTerms.priceId,
+        terms: captured.sourcePriceTerms,
+        now: verifiedAt,
+        authorizedDiscountIds: [],
+        intent: {
+          kind: "coverage",
+          subscriptionId: captured.subscriptionId,
+          invoiceId: input.invoiceId,
+          subscriptionItemId: input.subscriptionItemId,
+          assignmentId: captured.assignment.id,
+          periodStartsAt: input.periodStartsAt,
+          periodEndsAt: input.periodEndsAt,
+          ...(initial.coverageOwner
+            ? {
+                invoiceCorrelation: {
+                  operationId: initial.coverageOwner.observed.id,
+                  planVersionId: initial.coverageOwner.observed.planVersionId,
+                },
+              }
+            : {}),
+          livemode: destination.livemode,
+        },
+      });
+      if (!evidence) return yield* Effect.fail(unknownEvidence());
+      return (tx: JazzTransaction) =>
+        Effect.gen(function* () {
+          yield* revalidateSourceOwner(tx);
+          const operation = yield* readOperation(tx, options.tables, input.operationId);
+          const current = yield* readReconciliation(tx, options.tables, input, operation);
+          yield* unchanged(captured, current);
+          const now = yield* DateTime.nowAsDate;
+          yield* extendAssignmentCoverage(tx, options.tables, {
+            customerRowId: current.operation.customerId,
+            assignmentId: current.assignment.id,
+            now,
+            verifiedCoverage: {
+              startsAt: new Date(evidence.periodStartsAt),
+              endsAt: new Date(evidence.periodEndsAt),
+              verifiedAt: new Date(evidence.verifiedAt),
+            },
+          });
+          yield* recordVerifiedInvoice(tx, options.tables, {
+            customerRowId: current.operation.customerId,
+            operationId: input.operationId,
+            assignmentId: current.assignment.id,
+            now,
+            invoice: evidence.invoice,
+            expectedRevision: expectedInvoiceRevision,
+          });
+          // Historical settlement must not overwrite current cancellation or item
+          // observations: it deliberately contains no proof of current applied terms.
+          return { changed: false, result: acceptedResult };
         });
-        let hasOpenPurchase = false;
-        for (const row of current.operations) {
-          if (row.id === input.operationId || row.sourceAssignmentId !== current.assignment.id)
-            continue;
-          const requests =
-            row.retainedRequests === null
+    }
+
+    const subscription = yield* readStripe(() =>
+      stripe.subscriptions.retrieve(captured.subscriptionId, {}, stripeRequestOptions),
+    );
+    yield* Effect.try({
+      try: () =>
+        requireEvidence(
+          subscription.id === captured.subscriptionId &&
+            resourceId(subscription.customer) === captured.stripeCustomerId &&
+            subscription.livemode === destination.livemode &&
+            subscription.collection_method === "charge_automatically" &&
+            subscription.pending_update === null &&
+            subscription.trial_start === null &&
+            subscription.trial_end === null &&
+            subscription.pause_collection === null &&
+            Predicate.isObjectOrArray(subscription.metadata) &&
+            typeof subscription.cancel_at_period_end === "boolean",
+        ),
+      catch: unknownEvidence,
+    });
+    const items = yield* stripeListStream(() =>
+      stripe.subscriptionItems.list(
+        { subscription: captured.subscriptionId, limit: 100 },
+        stripeRequestOptions,
+      ),
+    ).pipe(
+      Stream.runCollect,
+      Effect.mapError(unknownEvidence),
+      Effect.catchDefect(() => Effect.fail(unknownEvidence())),
+    );
+    yield* Effect.try({
+      try: () =>
+        requireEvidence(
+          items.length === 1 &&
+            items[0]?.id === captured.sourceTerms.subscriptionItemId &&
+            items[0].subscription === captured.subscriptionId &&
+            items[0].quantity === 1 &&
+            items[0].price !== null &&
+            typeof items[0].price === "object" &&
+            typeof items[0].price.id === "string" &&
+            Number.isSafeInteger(items[0].current_period_start) &&
+            Number.isSafeInteger(items[0].current_period_end) &&
+            items[0].current_period_start >= 0 &&
+            items[0].current_period_start < items[0].current_period_end &&
+            Number.isFinite(new Date(items[0].current_period_start * 1000).getTime()) &&
+            Number.isFinite(new Date(items[0].current_period_end * 1000).getTime()),
+        ),
+      catch: unknownEvidence,
+    });
+    const item = items[0]!;
+
+    if (input.kind === "scheduled" && captured.target.amountMinor !== null) {
+      const mapping = captured.targetMapping!;
+      const { currency, billingInterval, taxTreatment } = captured.target;
+      if (
+        !currency ||
+        !billingInterval ||
+        !taxTreatment ||
+        !mapping.stripePriceId ||
+        !mapping.stripeProductId
+      )
+        return yield* Effect.fail(unknownEvidence());
+      const request = captured.requests.filter(
+        (step) => paidTransitionStep(step) === "updateSchedule",
+      );
+      if (
+        request.length !== 1 ||
+        request[0]?.outcome !== "verifiedResult" ||
+        request[0].observedResourceId !== captured.operation.subscriptionScheduleId ||
+        request[0].accountId !== destination.accountId ||
+        request[0].livemode !== destination.livemode ||
+        !captured.assignment.scheduledFor ||
+        item.current_period_start * 1000 < captured.assignment.scheduledFor.getTime()
+      )
+        return yield* Effect.fail(unknownEvidence());
+      const terms: PriceTerms = {
+        productId: mapping.stripeProductId,
+        amountMinor: captured.target.amountMinor,
+        currency,
+        interval: billingInterval,
+        taxTreatment,
+      };
+      const applied = yield* verifyAppliedSubscriptionTerms({
+        stripe,
+        subscriptionId: captured.subscriptionId,
+        subscriptionItemId: item.id,
+        stripeCustomerId: captured.stripeCustomerId,
+        livemode: destination.livemode,
+        operationId: input.operationId,
+        planVersionId: captured.target.id,
+        priceId: mapping.stripePriceId,
+        terms,
+        billingCycleAnchor: subscription.billing_cycle_anchor,
+        now: verifiedAt,
+      });
+      const invoiceId = resourceId(subscription.latest_invoice);
+      if (
+        !applied ||
+        !invoiceId ||
+        applied.periodStartsAt !== new Date(item.current_period_start * 1000).toISOString() ||
+        applied.periodEndsAt !== new Date(item.current_period_end * 1000).toISOString()
+      )
+        return yield* Effect.fail(unknownEvidence());
+      const expectedInvoiceRevision = yield* transaction((tx) =>
+        readInvoiceRevision(tx, options.tables, invoiceId),
+      );
+      const evidence = yield* verifySubscriptionEvidence({
+        stripe,
+        operationId: input.operationId,
+        planVersionId: captured.target.id,
+        stripeCustomerId: captured.stripeCustomerId,
+        productId: mapping.stripeProductId,
+        priceId: mapping.stripePriceId,
+        terms,
+        now: verifiedAt,
+        authorizedDiscountIds: [],
+        intent: {
+          kind: "coverage",
+          subscriptionId: captured.subscriptionId,
+          subscriptionItemId: item.id,
+          invoiceId,
+          assignmentId: captured.assignment.id,
+          livemode: destination.livemode,
+          periodStartsAt: item.current_period_start,
+          periodEndsAt: item.current_period_end,
+        },
+      });
+      if (
+        !evidence ||
+        evidence.status !== "active" ||
+        evidence.cancelAtPeriodEnd !== applied.cancelAtPeriodEnd ||
+        evidence.subscriptionScheduleId !== applied.subscriptionScheduleId
+      )
+        return yield* Effect.fail(unknownEvidence());
+      return (tx: JazzTransaction) =>
+        Effect.gen(function* () {
+          yield* revalidateCorrelation(tx);
+          const operation = yield* readOperation(tx, options.tables, input.operationId);
+          if (operation.outcome === "accepted") return { changed: false, result: acceptedResult };
+          const currentRequests =
+            operation.retainedRequests === null
               ? []
               : yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-                  row.retainedRequests,
+                  operation.retainedRequests,
                 ).pipe(Effect.mapError(unknownEvidence));
+          const currentSchedule = currentRequests.filter(
+            (step) => paidTransitionStep(step) === "updateSchedule",
+          );
           if (
-            row.outcome === "unresolved" ||
-            requests.some((request) => request.outcome === "unresolved") ||
-            (yield* Effect.try({
-              try: () => hasLiveScheduledAssignment(row, assignments, now),
-              catch: stripeOperationError,
-            }))
+            currentSchedule.length !== 1 ||
+            !sameRetainedRequest(currentSchedule[0]!, request[0]!)
           )
-            hasOpenPurchase = true;
-        }
-        if (resourceId(subscription.schedule) != null || hasOpenPurchase || hasFutureTarget)
-          return yield* Effect.fail(conflict());
-      }
-      if (endedAt !== null) {
-        yield* terminateAssignment(tx, options.tables, {
-          customerRowId: current.operation.customerId,
-          assignmentId: current.assignment.id,
-          terminatedAt: new Date(endedAt * 1000),
-          verifiedAt,
-          now,
+            return yield* Effect.fail(conflict());
+          const current = yield* readReconciliation(tx, options.tables, input, operation);
+          yield* unchanged(captured, current);
+          const now = yield* DateTime.nowAsDate;
+          const assignmentId = yield* activateScheduledAssignment(tx, options.tables, {
+            customerRowId: current.operation.customerId,
+            assignmentId: current.assignment.id,
+            now,
+            verifiedCoverage: {
+              startsAt: new Date(evidence.periodStartsAt),
+              endsAt: new Date(evidence.periodEndsAt),
+              verifiedAt: new Date(evidence.verifiedAt),
+            },
+          });
+          yield* recordVerifiedInvoice(tx, options.tables, {
+            customerRowId: current.operation.customerId,
+            operationId: input.operationId,
+            assignmentId,
+            now,
+            invoice: evidence.invoice,
+            expectedRevision: expectedInvoiceRevision,
+          });
+          yield* tx.update(options.tables.synza_stripe_subscription, input.operationId, {
+            outcome: "accepted",
+            outcomeRecordedAt: now,
+            updatedAt: now,
+            subscriptionId: current.subscriptionId,
+            appliedTerms: applied.appliedTerms,
+            status: applied.status,
+            cancelAtPeriodEnd: applied.cancelAtPeriodEnd,
+            subscriptionScheduleId: applied.subscriptionScheduleId,
+            syncedAt: verifiedAt,
+            itemPeriods: [
+              {
+                subscriptionItemId: item.id,
+                periodStartAt: applied.periodStartsAt,
+                periodEndAt: applied.periodEndsAt,
+              },
+            ],
+          });
+          return { changed: true, result: acceptedResult };
         });
-      }
-      yield* tx.update(options.tables.synza_stripe_subscription, input.operationId, {
-        status: subscription.status,
-        cancelAtPeriodEnd: subscription.cancel_at_period_end,
-        subscriptionScheduleId: resourceId(subscription.schedule) ?? null,
-        itemPeriods: [
-          {
-            subscriptionItemId: item.id,
-            periodStartAt: new Date(item.current_period_start * 1000).toISOString(),
-            periodEndAt: new Date(item.current_period_end * 1000).toISOString(),
-          },
-        ],
-        syncedAt: verifiedAt,
-        updatedAt: now,
-      });
-      return {
-        changed:
-          endedAt !== null
-            ? current.assignment.endedAt === null ||
-              current.assignment.endedAt.getTime() > endedAt * 1000
-            : current.operation.cancelAtPeriodEnd !== subscription.cancel_at_period_end,
-        result: acceptedResult,
-      };
+    }
+
+    // @lat: [[subscriptions#External changes]]
+    // Source terms must still match. Status/cancellation alone cannot authorize
+    // external Plan import, coverage extension, or a newly paid target.
+    yield* verifyPrice(
+      stripe,
+      item.price,
+      captured.sourceTerms.priceId,
+      captured.sourcePriceTerms,
+    ).pipe(Effect.mapError(unknownEvidence));
+    yield* Effect.try({
+      try: () =>
+        requireEvidence(
+          item.price.id === captured.sourceTerms.priceId &&
+            item.price.livemode === destination.livemode &&
+            subscription.currency === captured.sourcePriceTerms.currency,
+        ),
+      catch: unknownEvidence,
     });
+    if (input.kind === "scheduled") {
+      const request = captured.requests.filter(
+        (step) => paidTransitionStep(step) === "cancelAtPeriodEnd",
+      );
+      const boundary = captured.assignment.scheduledFor?.getTime();
+      if (
+        request.length !== 1 ||
+        request[0]?.outcome !== "verifiedResult" ||
+        request[0].observedResourceId !== captured.subscriptionId ||
+        request[0].accountId !== destination.accountId ||
+        request[0].livemode !== destination.livemode ||
+        subscription.metadata[operationMetadataKey] !== input.operationId ||
+        subscription.metadata[versionMetadataKey] !== captured.target.id ||
+        subscription.metadata[requestMetadataKey] !== request[0].requestId ||
+        resourceId(subscription.schedule) != null ||
+        boundary === undefined ||
+        item.current_period_end * 1000 !== boundary ||
+        (captured.source.phase === "ended" &&
+          (subscription.status !== "canceled" ||
+            subscription.ended_at === null ||
+            subscription.ended_at * 1000 !== boundary)) ||
+        !(
+          (subscription.status === "active" &&
+            subscription.cancel_at_period_end &&
+            subscription.cancel_at !== null &&
+            subscription.cancel_at * 1000 === boundary) ||
+          (subscription.status === "canceled" &&
+            subscription.ended_at !== null &&
+            subscription.ended_at * 1000 === boundary &&
+            boundary <= verifiedAt.getTime())
+        )
+      )
+        return yield* Effect.fail(unknownEvidence());
+      return (tx: JazzTransaction) =>
+        Effect.gen(function* () {
+          yield* revalidateCorrelation(tx);
+          const operation = yield* readOperation(tx, options.tables, input.operationId);
+          // @lat: [[stripeExecution#Completion and recovery]]
+          // Terminal replay must survive resolved provider-request pruning.
+          if (operation.outcome === "accepted") return { changed: false, result: acceptedResult };
+          if (scheduledFree) {
+            const currentRequests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
+              operation.retainedRequests,
+            ).pipe(Effect.mapError(unknownEvidence));
+            const currentCancellation = currentRequests.filter(
+              (step) => paidTransitionStep(step) === "cancelAtPeriodEnd",
+            );
+            if (
+              currentCancellation.length !== 1 ||
+              !sameRetainedRequest(currentCancellation[0]!, request[0]!)
+            )
+              return yield* Effect.fail(conflict());
+          }
+          const current = yield* readReconciliation(tx, options.tables, input, operation);
+          yield* unchanged(captured, current);
+          const now = yield* DateTime.nowAsDate;
+          yield* activateScheduledAssignment(tx, options.tables, {
+            customerRowId: current.operation.customerId,
+            assignmentId: current.assignment.id,
+            now,
+            verifiedCoverage: null,
+          });
+          yield* tx.update(options.tables.synza_stripe_subscription, input.operationId, {
+            outcome: "accepted",
+            outcomeRecordedAt: now,
+            updatedAt: now,
+            syncedAt: verifiedAt,
+          });
+          return { changed: true, result: acceptedResult };
+        });
+    }
+
+    const endedAt = subscription.status === "canceled" ? subscription.ended_at : null;
+    if (
+      subscription.metadata[operationMetadataKey] !==
+        (initial.coverageOwner?.observed.id ?? input.operationId) ||
+      subscription.metadata[versionMetadataKey] !==
+        (initial.coverageOwner?.observed.planVersionId ?? captured.target.id) ||
+      (subscription.status !== "active" && subscription.status !== "canceled") ||
+      (subscription.status === "canceled" &&
+        (endedAt === null ||
+          !Number.isSafeInteger(endedAt) ||
+          endedAt * 1000 > verifiedAt.getTime())) ||
+      (subscription.cancel_at_period_end &&
+        subscription.status !== "canceled" &&
+        subscription.cancel_at !== item.current_period_end) ||
+      (subscription.status === "active" &&
+        !subscription.cancel_at_period_end &&
+        subscription.cancel_at !== null)
+    )
+      return yield* Effect.fail(unknownEvidence());
+    return (tx: JazzTransaction) =>
+      Effect.gen(function* () {
+        yield* revalidateSourceOwner(tx);
+        const operation = yield* readOperation(tx, options.tables, input.operationId);
+        const current = yield* readReconciliation(tx, options.tables, input, operation);
+        yield* unchanged(captured, current);
+        const now = yield* DateTime.nowAsDate;
+        if (subscription.cancel_at_period_end && endedAt === null) {
+          // The core has no verified future-cutoff operation. Accept this subset only
+          // when existing finite coverage already ends at or before the verified end.
+          const coverage = yield* Schema.decodeUnknownEffect(
+            Schema.Array(
+              Schema.Struct({
+                startsAt: Schema.DateFromString,
+                endsAt: Schema.NullOr(Schema.DateFromString),
+              }),
+            ),
+          )(current.assignment.acceptedCoverage).pipe(Effect.mapError(unknownEvidence));
+          if (
+            coverage.length === 0 ||
+            coverage.some(
+              (period) =>
+                period.endsAt === null ||
+                !Number.isFinite(period.endsAt.getTime()) ||
+                period.endsAt.getTime() > item.current_period_end * 1000,
+            )
+          )
+            return yield* Effect.fail(unknownEvidence());
+        }
+        // Reversal cannot clear or contradict a Synza selection. Do not reinterpret
+        // another operation on the same remote Subscription as this assignment.
+        if (!subscription.cancel_at_period_end && endedAt === null) {
+          const assignments = yield* tx.all(
+            options.tables.synza_subscriptions.where({
+              customerId: current.operation.customerId,
+            }),
+          );
+          const hasFutureTarget = yield* Effect.try({
+            try: () =>
+              assignments.some(
+                (row) =>
+                  row.sourceAssignmentId === current.assignment.id &&
+                  assignmentStateAt(row, now) === "future",
+              ),
+            catch: stripeOperationError,
+          });
+          let hasOpenPurchase = false;
+          for (const row of current.operations) {
+            if (row.id === input.operationId || row.sourceAssignmentId !== current.assignment.id)
+              continue;
+            const requests =
+              row.retainedRequests === null
+                ? []
+                : yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
+                    row.retainedRequests,
+                  ).pipe(Effect.mapError(unknownEvidence));
+            if (
+              row.outcome === "unresolved" ||
+              requests.some((request) => request.outcome === "unresolved") ||
+              (yield* Effect.try({
+                try: () => hasLiveScheduledAssignment(row, assignments, now),
+                catch: stripeOperationError,
+              }))
+            )
+              hasOpenPurchase = true;
+          }
+          if (resourceId(subscription.schedule) != null || hasOpenPurchase || hasFutureTarget)
+            return yield* Effect.fail(conflict());
+        }
+        if (endedAt !== null) {
+          yield* terminateAssignment(tx, options.tables, {
+            customerRowId: current.operation.customerId,
+            assignmentId: current.assignment.id,
+            terminatedAt: new Date(endedAt * 1000),
+            verifiedAt,
+            now,
+          });
+        }
+        yield* tx.update(options.tables.synza_stripe_subscription, input.operationId, {
+          status: subscription.status,
+          cancelAtPeriodEnd: subscription.cancel_at_period_end,
+          subscriptionScheduleId: resourceId(subscription.schedule) ?? null,
+          itemPeriods: [
+            {
+              subscriptionItemId: item.id,
+              periodStartAt: new Date(item.current_period_start * 1000).toISOString(),
+              periodEndAt: new Date(item.current_period_end * 1000).toISOString(),
+            },
+          ],
+          syncedAt: verifiedAt,
+          updatedAt: now,
+        });
+        return {
+          changed:
+            endedAt !== null
+              ? current.assignment.endedAt === null ||
+                current.assignment.endedAt.getTime() > endedAt * 1000
+              : current.operation.cancelAtPeriodEnd !== subscription.cancel_at_period_end,
+          result: acceptedResult,
+        };
+      });
+  });
+});
+
+export const prepareSubscriptionReconciliation = Effect.fnUntraced(function* (
+  options: Omit<CheckoutOptions, "tables"> & { readonly tables: PaidPurchaseTables },
+  requested: ReconciliationInput,
+  expected?: ReconciliationIdentity,
+) {
+  const prepare = yield* bindSubscriptionReconciliation(options, requested, expected);
+  return yield* prepare;
 });
 
 export const reconcileSubscription = Effect.fnUntraced(function* (

@@ -27,7 +27,7 @@ import {
 export type StripeProcessor<E = SynzaError> = {
   readonly run: Effect.Effect<void, E>;
   readonly ready: Effect.Effect<void, E>;
-  // Stop new claims synchronously. Runtime owns the fiber and bounded cleanup.
+  // Stop new claims synchronously. Runtime waits for active work to finish.
   readonly stop: () => void;
 };
 
@@ -41,6 +41,7 @@ export const makeStripeProcessor = Effect.fnUntraced(function* (
   options: ProcessorOptions,
 ): Effect.fn.Return<StripeProcessor> {
   const ready = yield* Deferred.make<void, SynzaError>();
+  const stopped = yield* Deferred.make<void>();
   let stopping = false;
   let started = false;
   const run = Effect.gen(function* () {
@@ -64,7 +65,8 @@ export const makeStripeProcessor = Effect.fnUntraced(function* (
         const claim = yield* claimWebhookEvent(options, { eventRowId: candidate.id });
         if (claim) yield* processClaim(options, claim);
       }
-      if (candidates.length === 0) yield* Effect.sleep("1 second");
+      if (candidates.length === 0)
+        yield* Effect.raceFirst(Effect.sleep("1 second"), Deferred.await(stopped));
     }
   });
   return {
@@ -72,6 +74,7 @@ export const makeStripeProcessor = Effect.fnUntraced(function* (
     ready: Deferred.await(ready),
     stop: () => {
       stopping = true;
+      Deferred.doneUnsafe(stopped, Effect.void);
     },
   };
 });

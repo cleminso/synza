@@ -19,7 +19,7 @@ import {
 } from "../jazz/stripe.payloads.ts";
 import { resourceId } from "../internal/stripeResource.ts";
 import type { CheckoutOptions } from "../checkout/purchase.storage.ts";
-import type { PaidPurchaseTables } from "./paidPurchase.service.ts";
+import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import {
   paidTransitionStep,
   transitionOperationMetadataKey,

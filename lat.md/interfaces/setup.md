@@ -68,7 +68,7 @@ The root `createSynza(...)` is asynchronous. It initializes resources and starts
 
 Initialization callbacks, schema descriptors, operation binding, and processor controls stay internal. They are not host configuration or public package exports.
 
-Internal binding shares Effect/Promise operations over initialized, schema-compatible storage. Runtime owns processor readiness, admission, and bounded cleanup; Stripe owns discovery and dispatch. Public `createSynza` and storage initialization remain unfinished.
+Internal binding shares Effect/Promise operations over initialized, schema-compatible storage. Runtime owns processor readiness, admission, and cooperative disposal; Stripe owns discovery and dispatch. Public `createSynza` and storage initialization remain unfinished.
 
 For supplied Jazz, validate required billing schema compatibility before admission; do not reconfigure the host's store or promise a runtime permissions audit. The host preserves generated permission denials. For a storage configuration object, Synza uses its complete billing app and permissions. Exact generated artifacts and upgrade wiring remain implementation work.
 
@@ -212,12 +212,14 @@ The host awaits asynchronous creation before billing traffic. Strict startup is 
 - Await `createSynza(...)` before admitting billing traffic. It resolves when required resources are usable, startup discovery is active, and the processor has started; the backlog need not be empty. Recovery starts even without incoming requests.
 - Resource usability, safe durable webhook receipt, and processor execution are distinct internal conditions, not three required public readiness methods. Strict startup does not admit webhook traffic merely because storage works.
 - If an internal processor-loop failure stops processing, reject new billing calls, including webhook ingress, until supervised recovery restores the startup conditions above. HTTP requests return 503; trusted server calls fail with [[billingApi#Shared errors|SERVICE_UNAVAILABLE]]. An individual failed or blocked event does not make Synza unavailable. No separate outage-admission mode is selected.
-- Rejecting new calls does not cancel already admitted work, roll back accepted changes, or authorize replacement operations. Preserve original identities, confirmed progress, and uncertain outcomes under [[stripeExecution#Processing and recovery decisions|recovery rules]]. Failed or uncertain durable webhook receipt still follows the ingress rules.
+- Admission closure alone does not cancel already admitted work, roll back accepted changes, or authorize replacement operations. Preserve original identities, confirmed progress, and uncertain outcomes under [[stripeExecution#Processing and recovery decisions|recovery rules]]. Failed or uncertain durable webhook receipt still follows the ingress rules.
 - On startup failure, creation rejects and Synza cleans up resources it created, not host-managed Jazz. Preserve the startup error and make cleanup failures visible.
-- When internal shutdown is invoked, stop admission and new claims, bound cleanup of active attempts, and release only Synza-managed resources. Keep failures observable; do not require a public shutdown method.
-- Shutdown need not empty the queue. Accepted unfinished work remains recoverable; interruption does not establish local rejection or remote failure. Follow [[stripeExecution#Processing and recovery decisions|processing and recovery rules]].
+- Instance disposal closes admission and stops new processor claims. Let the active processor step finish, then await processor exit. Disposal has no fixed completion bound and need not empty the queue.
+- Admitted calls remain owned by their callers. Disposal does not interrupt them or separately stop callback waiting. The host owns request cancellation and process termination; Synza adds no process-wide handlers or cleanup-retry API.
+- Processor exit does not prove that caller-owned operations or native database work ended. Coordinate database release with its owner; never close supplied host-managed Jazz.
+- Accepted unfinished work remains recoverable when disposal never runs. Cancellation or process termination does not establish local rejection or remote failure. Follow [[stripeExecution#Processing and recovery decisions|processing and recovery rules]].
 
-[[appEvents#Dispatch and failures|Callback waiting]] follows the same bounded shutdown. Stopping a callback wait does not prove that host work stopped or guarantee delivery of remaining callbacks.
+[[appEvents#Dispatch and failures|Callback waiting]] follows its enclosing call or processor step. A pending handler can delay processor disposal; the host bounds its callback work.
 
 Synza manages its processor in both Jazz management modes and never closes the supplied host-managed instance. Startup discovery runs without incoming requests. Internal lifecycle integration remains implementation and verification work.
 

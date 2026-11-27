@@ -1,9 +1,13 @@
 import { assert, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Cause, Effect, Exit, Fiber } from "effect";
+import { setImmediate } from "node:timers/promises";
 import Stripe from "stripe";
 import { verifyUpgradeInvoice } from "../../src/subscription/upgradeEvidence.provider.ts";
 
-function fixture() {
+function fixture(hooks?: {
+  readonly beforeResponse?: (pathname: string) => Promise<void>;
+  readonly afterBodyRead?: (pathname: string) => void;
+}) {
   const metadata = {
     synza_operation_id: "upgrade",
     synza_plan_version_id: "version",
@@ -136,12 +140,15 @@ function fixture() {
     "/v1/customers/cus_test/balance_transactions": [],
     "/v1/credit_notes": [],
   };
+  const requests: string[] = [];
   const stripe = new Stripe("sk_test_local", {
     httpClient: {
       getClientName: () => "upgrade-evidence",
       makeRequest: async (_host, _port, path, method) => {
         assert.strictEqual(method, "GET");
         const pathname = new URL(path, "https://stripe.invalid").pathname;
+        requests.push(pathname);
+        await hooks?.beforeResponse?.(pathname);
         const value = responses[pathname];
         if (value === undefined) throw new Error(`Unexpected read: ${path}`);
         const body = structuredClone(
@@ -153,7 +160,10 @@ function fixture() {
           getStatusCode: () => 200,
           getHeaders: () => ({}),
           getRawResponse: () => body,
-          toJSON: async () => body,
+          toJSON: async () => {
+            hooks?.afterBodyRead?.(pathname);
+            return body;
+          },
           toStream: () => {
             throw new Error("Unexpected stream");
           },
@@ -170,6 +180,7 @@ function fixture() {
     payment,
     charge,
     responses,
+    requests,
     options: {
       stripe,
       invoiceId: invoice.id,
@@ -197,6 +208,45 @@ function fixture() {
   };
 }
 
+// @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
+it.effect("stops dependent receipt reads after upgrade verification is interrupted", () =>
+  Effect.gen(function* () {
+    let markEntered!: () => void;
+    let releaseResponse!: () => void;
+    let markConsumed!: () => void;
+    const entered = new Promise<void>((resolve) => { markEntered = resolve; });
+    const release = new Promise<void>((resolve) => { releaseResponse = resolve; });
+    const consumed = new Promise<void>((resolve) => { markConsumed = resolve; });
+    const f = fixture({
+      beforeResponse: async (pathname) => {
+        if (pathname !== "/v1/invoice_payments") return;
+        markEntered();
+        await release;
+      },
+      afterBodyRead: (pathname) => {
+        if (pathname === "/v1/invoice_payments") markConsumed();
+      },
+    });
+    let accepted = false;
+    const verification = yield* verifyUpgradeInvoice(f.options).pipe(
+      Effect.tap(() => Effect.sync(() => { accepted = true; })),
+      Effect.forkChild,
+    );
+    const exit = yield* Effect.gen(function* () {
+      yield* Effect.promise(() => entered);
+      yield* Fiber.interrupt(verification);
+      return yield* Fiber.await(verification);
+    }).pipe(Effect.ensuring(Effect.sync(() => releaseResponse())));
+    yield* Effect.promise(() => consumed);
+    // The HTTP double has no I/O or retry timers. Drain SDK Promise continuations
+    // after body consumption, including an abandoned async verifier's next request.
+    yield* Effect.promise(() => setImmediate());
+    assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+    assert.isFalse(accepted);
+    assert.notInclude(f.requests, "/v1/charges/ch_test");
+  }),
+);
+
 it.effect("verifies native upgrade prorations and keeps source attribution", () =>
   Effect.gen(function* () {
     const f = fixture();
@@ -216,6 +266,37 @@ it.effect("verifies native upgrade prorations and keeps source attribution", () 
         proration: true,
       },
     );
+  }),
+);
+
+// @lat: [[stripe#Payment coverage evidence]]
+it.effect("rejects duplicate settlement evidence on a later SDK page", () =>
+  Effect.gen(function* () {
+    let page = 0;
+    const transaction = {
+      id: "cbtxn_duplicate",
+      customer: "cus_test",
+      invoice: "in_other",
+      livemode: false,
+    };
+    const f = fixture({
+      beforeResponse: async (pathname) => {
+        if (pathname !== "/v1/customers/cus_test/balance_transactions") return;
+        page += 1;
+        f.responses[pathname] = {
+          object: "list",
+          data: [transaction],
+          has_more: page === 1,
+          url: pathname,
+        };
+      },
+    });
+    const result = yield* Effect.result(verifyUpgradeInvoice(f.options));
+    assert.strictEqual(page, 2);
+    assert.strictEqual(result._tag, "Failure");
+    if (result._tag === "Failure") assert.strictEqual(result.failure.code, "OUTCOME_UNKNOWN");
+    assert.notInclude(f.requests, "/v1/invoice_payments");
+    assert.notInclude(f.requests, "/v1/charges/ch_test");
   }),
 );
 

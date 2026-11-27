@@ -6,7 +6,7 @@ import { makePurchaseIntegration } from "./purchase.binding.ts";
 import { stripeOperationError } from "../internal/stripeError.ts";
 import type { CheckoutOptions } from "../checkout/purchase.storage.ts";
 import { notifySubscriptionChange } from "./callbacks.service.ts";
-import type { PaidPurchaseTables } from "./paidPurchase.service.ts";
+import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 
 export type SubscribeTables = PaidPurchaseTables;
 type Payload = { readonly customerId: string };

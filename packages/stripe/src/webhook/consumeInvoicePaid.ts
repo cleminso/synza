@@ -6,8 +6,8 @@ import {
   retryInvoiceObservation,
 } from "../invoice/observation.service.ts";
 import type { CheckoutOptions } from "../checkout/purchase.storage.ts";
-import type { PaidPurchaseTables } from "../subscription/paidPurchase.service.ts";
-import { prepareSubscriptionReconciliation } from "../subscription/reconciliation.service.ts";
+import type { PaidPurchaseTables } from "../subscription/paidPurchase.storage.ts";
+import { bindSubscriptionReconciliation } from "../subscription/reconciliation.service.ts";
 import { sameWebhookProcessingInput } from "./processing.schema.ts";
 import { webhookCompletionError } from "./acceptance.ts";
 import {
@@ -44,8 +44,7 @@ export const consumeInvoicePaid = Effect.fnUntraced(function* (
   if (initial.status === "processed") return { changed: false };
   const { webhookIdentities } = processingInput;
   const line = processingInput.lines[0]!;
-  let observation: Effect.Success<ReturnType<typeof prepareInvoiceObservation>> | undefined;
-  const accept = yield* prepareSubscriptionReconciliation(
+  const prepare = yield* bindSubscriptionReconciliation(
     options,
     {
       kind: "coverage",
@@ -56,18 +55,9 @@ export const consumeInvoicePaid = Effect.fnUntraced(function* (
       periodEndsAt: line.periodEndsAt,
     },
     webhookIdentities,
-    Effect.gen(function* () {
-      observation = yield* prepareInvoiceObservation(options, processingInput);
-    }),
   );
-  if (!observation)
-    return yield* Effect.fail(
-      new SynzaError({
-        code: "OUTCOME_UNKNOWN",
-        message: "Invoice observation preparation is unavailable.",
-      }),
-    );
-  const preparedObservation = observation;
+  const observation = yield* prepareInvoiceObservation(options, processingInput);
+  const accept = yield* prepare;
   // @lat: [[stripeExecution#Processing and recovery decisions]]
   // Replacement, not lease expiry, fences ownership. Recheck immutable input
   // before replay or acceptance; all billing writes share completion's transaction.
@@ -82,7 +72,7 @@ export const consumeInvoicePaid = Effect.fnUntraced(function* (
           }),
         );
       if (current.status === "processed") return { changed: false };
-      const result = yield* preparedObservation.accept(tx, accept(tx));
+      const result = yield* observation.accept(tx, accept(tx));
       yield* markWebhookProcessed(tx, options.tables, eventRowId);
       return { changed: result.changed };
     }),

@@ -1,4 +1,4 @@
-import { DateTime, Effect, Schema } from "effect";
+import { DateTime, Effect, Schema, Stream } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 import {
@@ -16,14 +16,14 @@ import {
   type RequestStep,
   type UpgradeContext,
 } from "../jazz/stripe.payloads.ts";
-import { resolveCapturedSelection } from "./purchase.binding.ts";
+import { resolveCapturedSelection } from "./purchase.storage.ts";
 import { checkoutPageUrl, type CheckoutOptions } from "../checkout/purchase.storage.ts";
-import { resourceId } from "../internal/stripeResource.ts";
+import { resourceId, stripeListStream } from "../internal/stripeResource.ts";
 import {
   clearLocalFuture,
   readPaidPurchase,
   type PaidPurchaseTables,
-} from "./paidPurchase.service.ts";
+} from "./paidPurchase.storage.ts";
 import { recordVerifiedInvoice } from "./invoiceEvidence.storage.ts";
 import { readInvoiceRevision } from "../invoice/projection.storage.ts";
 import {
@@ -37,10 +37,8 @@ import {
   type PaidTransitionStore,
 } from "./paidTransition.storage.ts";
 import { stripeOperationError } from "../internal/stripeError.ts";
-import {
-  verifyAppliedSubscriptionTerms,
-  verifySubscriptionEvidence,
-} from "./evidence.provider.ts";
+import { verifyAppliedSubscriptionTerms } from "./terms.provider.ts";
+import { verifySubscriptionEvidence } from "./evidence.provider.ts";
 import { verifyUpgradeInvoice } from "./upgradeEvidence.provider.ts";
 import { resolveSourceObservationOwner } from "./reconciliation.service.ts";
 import { CapturedIntentSchema } from "../jazz/stripe.payloads.ts";
@@ -517,7 +515,7 @@ export const continueUpgradePurchase = Effect.fnUntraced(function* (
       }
     }
   }
-  const prepared = yield* prepareUpgradeReconciliation(options, operationId);
+  const prepared = yield* Effect.flatten(bindUpgradeReconciliation(options, operationId));
   const accepted = yield* transaction(options, prepared.accept);
   if (accepted.result === undefined)
     return yield* Effect.fail(
@@ -542,297 +540,304 @@ const findOriginalInvoice = Effect.fnUntraced(function* (
     return retained;
   }
   const matches: string[] = [];
-  yield* Effect.tryPromise({
-    try: async () => {
-      for await (const invoice of stripe.invoices.list(
-        {
-          customer: state.association.stripeCustomerId!,
-          subscription: state.operation.sourceSubscriptionId!,
-          limit: 100,
+  yield* stripeListStream(() =>
+    stripe.invoices.list(
+      {
+        customer: state.association.stripeCustomerId!,
+        subscription: state.operation.sourceSubscriptionId!,
+        limit: 100,
+      },
+      stripeRequestOptions,
+    ),
+  ).pipe(
+    Stream.runForEach((invoice) =>
+      Effect.try({
+        try: () => {
+          const metadata = invoice.parent?.subscription_details?.metadata;
+          const signedOriginal =
+            observation?.invoiceId === invoice.id &&
+            observation.requestKey === original.request.idempotencyKey;
+          if (
+            invoice.billing_reason === "subscription_update" &&
+            (signedOriginal ||
+              (metadata?.synza_operation_id === state.operation.id &&
+                metadata.synza_request_id === original.request.requestId &&
+                metadata.synza_plan_version_id === state.target.id))
+          )
+            matches.push(invoice.id);
         },
-        stripeRequestOptions,
-      )) {
-        const metadata = invoice.parent?.subscription_details?.metadata;
-        const signedOriginal =
-          observation?.invoiceId === invoice.id &&
-          observation.requestKey === original.request.idempotencyKey;
-        if (
-          invoice.billing_reason === "subscription_update" &&
-          (signedOriginal ||
-            (metadata?.synza_operation_id === state.operation.id &&
-              metadata.synza_request_id === original.request.requestId &&
-              metadata.synza_plan_version_id === state.target.id))
-        )
-          matches.push(invoice.id);
-      }
-    },
-    catch: unknown,
-  });
+        catch: unknown,
+      }),
+    ),
+    Effect.mapError(unknown),
+    Effect.catchDefect(() => Effect.fail(unknown())),
+  );
   if (matches.length !== 1) return yield* Effect.fail(unknown());
   return matches[0]!;
 });
 
 // @lat: [[stripeExecution#Processing and recovery decisions]]
-// Read-only recovery supplies one database-only acceptance path for both callers.
-export const prepareUpgradeReconciliation = Effect.fnUntraced(function* (
+// Bind local ownership before observation. Deferred read-only recovery supplies
+// one database-only acceptance path for both callers.
+export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
   options: Options,
   operationId: string,
   observation?: UpgradeObservation,
-  beforeProviderReads?: Effect.Effect<void, SynzaError>,
 ) {
   const state = yield* transaction(options, (tx) => readUpgrade(tx, options, operationId));
   const original = yield* decodeUpgrade(state);
-  if (beforeProviderReads) yield* beforeProviderReads;
-  const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
-  const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
-    Effect.mapError(unknown),
-  );
-  if (`${original.request.accountId}:${original.request.livemode}` !== destination.scope)
-    return yield* Effect.fail(unknown());
-  const invoiceId = yield* findOriginalInvoice(stripe, state, original, observation);
-  const expectedInvoiceRevision = yield* transaction(options, (tx) =>
-    readInvoiceRevision(tx, options.tables, invoiceId),
-  );
-  const invoice = yield* Effect.tryPromise({
-    try: () =>
-      stripe.invoices.retrieve(
-        invoiceId,
-        { expand: ["amount_paid_off_stripe"] },
-        stripeRequestOptions,
-      ),
-    catch: unknown,
-  });
-  if (
-    invoice.id !== invoiceId ||
-    resourceId(invoice.customer) !== state.association.stripeCustomerId ||
-    invoice.livemode !== destination.livemode ||
-    invoice.billing_reason !== "subscription_update" ||
-    resourceId(invoice.parent?.subscription_details?.subscription) !==
-      state.operation.sourceSubscriptionId
-  )
-    return yield* Effect.fail(unknown());
-  const context = original.context;
-  const now = yield* DateTime.nowAsDate;
-  const subscription = yield* Effect.tryPromise({
-    try: () =>
-      stripe.subscriptions.retrieve(
-        state.operation.sourceSubscriptionId!,
-        {},
-        stripeRequestOptions,
-      ),
-    catch: unknown,
-  });
-  const sourceItem = subscription.items.data[0];
-  if (
-    subscription.id !== state.operation.sourceSubscriptionId ||
-    resourceId(subscription.customer) !== state.association.stripeCustomerId ||
-    subscription.livemode !== destination.livemode ||
-    subscription.currency !== state.target.currency ||
-    subscription.collection_method !== "charge_automatically" ||
-    subscription.pause_collection !== null ||
-    subscription.trial_end !== null
-  )
-    return yield* Effect.fail(unknown());
-  let terminalUnpaid = false;
-  if (
-    invoice.status === "void" &&
-    original.request.senderFinishedAt &&
-    subscription.pending_update === null &&
-    subscription.items.has_more === false &&
-    subscription.items.data.length === 1 &&
-    sourceItem?.id === original.item.id &&
-    sourceItem.quantity === 1 &&
-    sourceItem.current_period_start === context.periodStartsAt &&
-    sourceItem.current_period_end === context.periodEndsAt &&
-    sourceItem.price.id === state.sourceMapping.stripePriceId &&
-    subscription.billing_cycle_anchor === context.billingCycleAnchor
-  ) {
-    const allocations = yield* Effect.tryPromise({
-      try: async () => {
-        const values = [];
-        for await (const value of stripe.invoicePayments.list(
-          { invoice: invoiceId, limit: 100 },
+  return Effect.gen(function* () {
+    const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
+    const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
+      Effect.mapError(unknown),
+    );
+    if (`${original.request.accountId}:${original.request.livemode}` !== destination.scope)
+      return yield* Effect.fail(unknown());
+    const invoiceId = yield* findOriginalInvoice(stripe, state, original, observation);
+    const expectedInvoiceRevision = yield* transaction(options, (tx) =>
+      readInvoiceRevision(tx, options.tables, invoiceId),
+    );
+    const invoice = yield* Effect.tryPromise({
+      try: () =>
+        stripe.invoices.retrieve(
+          invoiceId,
+          { expand: ["amount_paid_off_stripe"] },
           stripeRequestOptions,
-        ))
-          values.push(value);
-        return values;
-      },
+        ),
       catch: unknown,
     });
-    terminalUnpaid =
-      invoice.amount_paid === 0 &&
-      invoice.amount_paid_off_stripe === 0 &&
-      invoice.pre_payment_credit_notes_amount === 0 &&
-      invoice.post_payment_credit_notes_amount === 0 &&
-      Number.isSafeInteger(invoice.status_transitions.voided_at) &&
-      invoice.status_transitions.voided_at! * 1000 <= now.getTime() &&
-      allocations.every(
-        (value) =>
-          resourceId(value.invoice) === invoiceId &&
-          value.livemode === destination.livemode &&
-          value.currency === state.target.currency &&
-          value.status === "canceled" &&
-          (value.amount_paid === null || value.amount_paid === 0),
-      );
-  }
-  const verified = terminalUnpaid
-    ? undefined
-    : yield* invoiceEvidence(stripe, state, original, invoiceId);
-  const terms = state.target;
-  if (
-    terms.amountMinor === null ||
-    !terms.currency ||
-    !terms.billingInterval ||
-    !terms.taxTreatment
-  )
-    return yield* Effect.fail(unknown());
-  const applied = verified
-    ? yield* verifyAppliedSubscriptionTerms({
-        stripe,
-        subscriptionId: state.operation.sourceSubscriptionId!,
-        subscriptionItemId: original.item.id,
-        stripeCustomerId: state.association.stripeCustomerId!,
-        livemode: destination.livemode,
-        operationId,
-        planVersionId: terms.id,
-        priceId: original.item.price,
-        terms: {
-          productId: state.targetMapping.stripeProductId!,
-          amountMinor: terms.amountMinor,
-          currency: terms.currency,
-          interval: terms.billingInterval,
-          taxTreatment: terms.taxTreatment,
-        },
-        billingCycleAnchor: context.billingCycleAnchor,
-        now,
-      })
-    : undefined;
-  let pendingResult: SubscribeResult | undefined;
-  if (!terminalUnpaid && (!verified || !applied)) {
-    if (invoice.status === "open" && invoice.amount_remaining > 0) {
-      const hostedUrl = checkoutPageUrl(invoice.hosted_invoice_url);
-      if (!hostedUrl || !Number.isSafeInteger(invoice.total)) return yield* Effect.fail(unknown());
-      pendingResult = {
-        status: "interaction_required",
-        paymentUrl: null,
-        requiredAction: null,
-        invoice: {
-          currency: invoice.currency,
-          hostedUrl,
-          providerInvoiceId: invoiceId,
-          status: invoice.status,
-          totalAmount: invoice.total,
-        },
-      };
-    } else {
-      pendingResult = { status: "pending", paymentUrl: null, requiredAction: null };
-    }
-  }
-  if (
-    applied &&
-    (Date.parse(applied.periodStartsAt) / 1000 !== context.periodStartsAt ||
-      Date.parse(applied.periodEndsAt) / 1000 !== context.periodEndsAt)
-  )
-    return yield* Effect.fail(unknown());
-  const accept = Effect.fnUntraced(function* (tx: JazzTransaction) {
-    const current = yield* readUpgrade(tx, options, operationId);
-    if (current.operation.outcome === "accepted") return { changed: false, result: acceptedResult };
-    if (current.operation.outcome === "terminalUnpaid")
-      return { changed: false, result: undefined };
     if (
-      current.customer.removalId !== null ||
-      current.operation.outcome !== "unresolved" ||
-      !current.request ||
-      !sameRequest([current.request], [original.request]) ||
-      current.source.id !== state.source.id ||
-      current.target.id !== state.target.id
+      invoice.id !== invoiceId ||
+      resourceId(invoice.customer) !== state.association.stripeCustomerId ||
+      invoice.livemode !== destination.livemode ||
+      invoice.billing_reason !== "subscription_update" ||
+      resourceId(invoice.parent?.subscription_details?.subscription) !==
+        state.operation.sourceSubscriptionId
     )
-      return yield* Effect.fail(conflict());
-    const at = yield* DateTime.nowAsDate;
-    const retainedRequests = current.requests.map((request) =>
-      request.requestId === original.request.requestId
-        ? {
-            ...request,
-            outcome: "verifiedResult" as const,
-            observedResourceId: invoiceId,
-            outcomeObservedAt: at.toISOString(),
-          }
-        : request,
-    );
-    if (pendingResult) {
-      // Accept correlation, not access. Only the SDK sender can establish that
-      // it finished; recording a proven invoice must not invent that evidence.
-      if (
-        current.request.observedResourceId !== invoiceId ||
-        current.request.outcome !== "verifiedResult"
-      )
-        yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
-          retainedRequests,
-          updatedAt: at,
-        });
-      return { changed: false, result: pendingResult };
+      return yield* Effect.fail(unknown());
+    const context = original.context;
+    const now = yield* DateTime.nowAsDate;
+    const subscription = yield* Effect.tryPromise({
+      try: () =>
+        stripe.subscriptions.retrieve(
+          state.operation.sourceSubscriptionId!,
+          {},
+          stripeRequestOptions,
+        ),
+      catch: unknown,
+    });
+    const sourceItem = subscription.items.data[0];
+    if (
+      subscription.id !== state.operation.sourceSubscriptionId ||
+      resourceId(subscription.customer) !== state.association.stripeCustomerId ||
+      subscription.livemode !== destination.livemode ||
+      subscription.currency !== state.target.currency ||
+      subscription.collection_method !== "charge_automatically" ||
+      subscription.pause_collection !== null ||
+      subscription.trial_end !== null
+    )
+      return yield* Effect.fail(unknown());
+    let terminalUnpaid = false;
+    if (
+      invoice.status === "void" &&
+      original.request.senderFinishedAt &&
+      subscription.pending_update === null &&
+      subscription.items.has_more === false &&
+      subscription.items.data.length === 1 &&
+      sourceItem?.id === original.item.id &&
+      sourceItem.quantity === 1 &&
+      sourceItem.current_period_start === context.periodStartsAt &&
+      sourceItem.current_period_end === context.periodEndsAt &&
+      sourceItem.price.id === state.sourceMapping.stripePriceId &&
+      subscription.billing_cycle_anchor === context.billingCycleAnchor
+    ) {
+      const allocations = yield* stripeListStream(() =>
+        stripe.invoicePayments.list(
+          { invoice: invoiceId, limit: 100 },
+          stripeRequestOptions,
+        ),
+      ).pipe(
+        Stream.runCollect,
+        Effect.mapError(unknown),
+        Effect.catchDefect(() => Effect.fail(unknown())),
+      );
+      terminalUnpaid =
+        invoice.amount_paid === 0 &&
+        invoice.amount_paid_off_stripe === 0 &&
+        invoice.pre_payment_credit_notes_amount === 0 &&
+        invoice.post_payment_credit_notes_amount === 0 &&
+        Number.isSafeInteger(invoice.status_transitions.voided_at) &&
+        invoice.status_transitions.voided_at! * 1000 <= now.getTime() &&
+        allocations.every(
+          (value) =>
+            resourceId(value.invoice) === invoiceId &&
+            value.livemode === destination.livemode &&
+            value.currency === state.target.currency &&
+            value.status === "canceled" &&
+            (value.amount_paid === null || value.amount_paid === 0),
+        );
     }
-    if (terminalUnpaid) {
+    const verified = terminalUnpaid
+      ? undefined
+      : yield* invoiceEvidence(stripe, state, original, invoiceId);
+    const terms = state.target;
+    if (
+      terms.amountMinor === null ||
+      !terms.currency ||
+      !terms.billingInterval ||
+      !terms.taxTreatment
+    )
+      return yield* Effect.fail(unknown());
+    const applied = verified
+      ? yield* verifyAppliedSubscriptionTerms({
+          stripe,
+          subscriptionId: state.operation.sourceSubscriptionId!,
+          subscriptionItemId: original.item.id,
+          stripeCustomerId: state.association.stripeCustomerId!,
+          livemode: destination.livemode,
+          operationId,
+          planVersionId: terms.id,
+          priceId: original.item.price,
+          terms: {
+            productId: state.targetMapping.stripeProductId!,
+            amountMinor: terms.amountMinor,
+            currency: terms.currency,
+            interval: terms.billingInterval,
+            taxTreatment: terms.taxTreatment,
+          },
+          billingCycleAnchor: context.billingCycleAnchor,
+          now,
+        })
+      : undefined;
+    let pendingResult: SubscribeResult | undefined;
+    if (!terminalUnpaid && (!verified || !applied)) {
+      if (invoice.status === "open" && invoice.amount_remaining > 0) {
+        const hostedUrl = checkoutPageUrl(invoice.hosted_invoice_url);
+        if (!hostedUrl || !Number.isSafeInteger(invoice.total))
+          return yield* Effect.fail(unknown());
+        pendingResult = {
+          status: "interaction_required",
+          paymentUrl: null,
+          requiredAction: null,
+          invoice: {
+            currency: invoice.currency,
+            hostedUrl,
+            providerInvoiceId: invoiceId,
+            status: invoice.status,
+            totalAmount: invoice.total,
+          },
+        };
+      } else {
+        pendingResult = { status: "pending", paymentUrl: null, requiredAction: null };
+      }
+    }
+    if (
+      applied &&
+      (Date.parse(applied.periodStartsAt) / 1000 !== context.periodStartsAt ||
+        Date.parse(applied.periodEndsAt) / 1000 !== context.periodEndsAt)
+    )
+      return yield* Effect.fail(unknown());
+    const accept = Effect.fnUntraced(function* (tx: JazzTransaction) {
+      const current = yield* readUpgrade(tx, options, operationId);
+      if (current.operation.outcome === "accepted")
+        return { changed: false, result: acceptedResult };
+      if (current.operation.outcome === "terminalUnpaid")
+        return { changed: false, result: undefined };
+      if (
+        current.customer.removalId !== null ||
+        current.operation.outcome !== "unresolved" ||
+        !current.request ||
+        !sameRequest([current.request], [original.request]) ||
+        current.source.id !== state.source.id ||
+        current.target.id !== state.target.id
+      )
+        return yield* Effect.fail(conflict());
+      const at = yield* DateTime.nowAsDate;
+      const retainedRequests = current.requests.map((request) =>
+        request.requestId === original.request.requestId
+          ? {
+              ...request,
+              outcome: "verifiedResult" as const,
+              observedResourceId: invoiceId,
+              outcomeObservedAt: at.toISOString(),
+            }
+          : request,
+      );
+      if (pendingResult) {
+        // Accept correlation, not access. Only the SDK sender can establish that
+        // it finished; recording a proven invoice must not invent that evidence.
+        if (
+          current.request.observedResourceId !== invoiceId ||
+          current.request.outcome !== "verifiedResult"
+        )
+          yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
+            retainedRequests,
+            updatedAt: at,
+          });
+        return { changed: false, result: pendingResult };
+      }
+      if (terminalUnpaid) {
+        yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
+          outcome: "terminalUnpaid",
+          outcomeReason: "UPGRADE_EXPIRED_UNPAID",
+          outcomeRecordedAt: at,
+          updatedAt: at,
+          retainedRequests,
+        });
+        return { changed: false, result: undefined };
+      }
+      const intent = yield* Schema.decodeUnknownEffect(CapturedIntentSchema)(
+        current.operation.capturedIntent,
+      ).pipe(Effect.mapError(unknown));
+      const selection = yield* resolveCapturedSelection(
+        tx,
+        options.tables,
+        current.customer,
+        current.operation,
+        intent,
+      );
+      if (selection.source?.id !== state.source.id) return yield* Effect.fail(conflict());
+      const assignmentId = yield* activatePaidAssignment(tx, options.tables, {
+        customerRowId: current.customer.id,
+        planVersionId: current.target.id,
+        sourceAssignmentId: current.source.id,
+        now: at,
+        verifiedCoverage: {
+          startsAt: new Date(applied!.periodStartsAt),
+          endsAt: new Date(applied!.periodEndsAt),
+          verifiedAt: now,
+        },
+      });
+      yield* recordVerifiedInvoice(tx, options.tables, {
+        customerRowId: current.customer.id,
+        operationId,
+        assignmentId,
+        now: at,
+        invoice: verified!,
+        expectedRevision: expectedInvoiceRevision,
+      });
       yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
-        outcome: "terminalUnpaid",
-        outcomeReason: "UPGRADE_EXPIRED_UNPAID",
+        outcome: "accepted",
+        resultAssignmentId: assignmentId,
+        subscriptionId: current.operation.sourceSubscriptionId,
         outcomeRecordedAt: at,
         updatedAt: at,
+        syncedAt: now,
+        appliedTerms: applied!.appliedTerms,
+        status: applied!.status,
+        cancelAtPeriodEnd: applied!.cancelAtPeriodEnd,
+        subscriptionScheduleId: applied!.subscriptionScheduleId,
+        itemPeriods: [
+          {
+            subscriptionItemId: original.item.id,
+            periodStartAt: applied!.periodStartsAt,
+            periodEndAt: applied!.periodEndsAt,
+          },
+        ],
         retainedRequests,
       });
-      return { changed: false, result: undefined };
-    }
-    const intent = yield* Schema.decodeUnknownEffect(CapturedIntentSchema)(
-      current.operation.capturedIntent,
-    ).pipe(Effect.mapError(unknown));
-    const selection = yield* resolveCapturedSelection(
-      tx,
-      options.tables,
-      current.customer,
-      current.operation,
-      intent,
-    );
-    if (selection.source?.id !== state.source.id) return yield* Effect.fail(conflict());
-    const assignmentId = yield* activatePaidAssignment(tx, options.tables, {
-      customerRowId: current.customer.id,
-      planVersionId: current.target.id,
-      sourceAssignmentId: current.source.id,
-      now: at,
-      verifiedCoverage: {
-        startsAt: new Date(applied!.periodStartsAt),
-        endsAt: new Date(applied!.periodEndsAt),
-        verifiedAt: now,
-      },
+      return { changed: true, result: acceptedResult };
     });
-    yield* recordVerifiedInvoice(tx, options.tables, {
-      customerRowId: current.customer.id,
-      operationId,
-      assignmentId,
-      now: at,
-      invoice: verified!,
-      expectedRevision: expectedInvoiceRevision,
-    });
-    yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
-      outcome: "accepted",
-      resultAssignmentId: assignmentId,
-      subscriptionId: current.operation.sourceSubscriptionId,
-      outcomeRecordedAt: at,
-      updatedAt: at,
-      syncedAt: now,
-      appliedTerms: applied!.appliedTerms,
-      status: applied!.status,
-      cancelAtPeriodEnd: applied!.cancelAtPeriodEnd,
-      subscriptionScheduleId: applied!.subscriptionScheduleId,
-      itemPeriods: [
-        {
-          subscriptionItemId: original.item.id,
-          periodStartAt: applied!.periodStartsAt,
-          periodEndAt: applied!.periodEndsAt,
-        },
-      ],
-      retainedRequests,
-    });
-    return { changed: true, result: acceptedResult };
+    return { accept };
   });
-  return { accept };
 });

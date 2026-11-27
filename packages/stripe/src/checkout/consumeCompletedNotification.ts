@@ -12,7 +12,7 @@ import {
   sameCheckoutRequest,
   type CheckoutOptions,
 } from "./purchase.storage.ts";
-import type { PaidPurchaseTables } from "../subscription/paidPurchase.service.ts";
+import type { PaidPurchaseTables } from "../subscription/paidPurchase.storage.ts";
 import { stripeOperationError } from "../internal/stripeError.ts";
 import { resourceId } from "../internal/stripeResource.ts";
 import type { SubscriptionCallbacks } from "../subscription/subscribe.command.ts";

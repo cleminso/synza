@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import { billingTransaction, SynzaError } from "synza/effect";
 import type { CheckoutOptions } from "../checkout/purchase.storage.ts";
-import type { PaidPurchaseTables } from "./paidPurchase.service.ts";
+import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import { prepareSubscriptionReconciliation } from "./reconciliation.service.ts";
 import type { SubscriptionCallbacks } from "./subscribe.command.ts";
 import { notifySubscriptionChange } from "./callbacks.service.ts";

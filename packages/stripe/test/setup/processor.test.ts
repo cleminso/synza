@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Deferred, Effect, Predicate, Stream } from "effect";
+import { Clock, Deferred, Effect, Exit, Fiber, Predicate, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { JazzError, type JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
@@ -28,6 +28,39 @@ const processorOptions = (db: JazzDb) => ({
 });
 
 describe("Stripe processor lifecycle", () => {
+  it.effect("wakes an idle processor on stop without advancing the polling clock", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const sleeping = yield* Deferred.make<void>();
+      const clock = yield* Clock.Clock;
+      const pollingClock: Clock.Clock = {
+        currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
+        currentTimeMillis: clock.currentTimeMillis,
+        currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+        currentTimeNanos: clock.currentTimeNanos,
+        monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+        monotonicTimeNanos: clock.monotonicTimeNanos,
+        sleep: (duration) => Deferred.succeed(sleeping, undefined).pipe(
+          Effect.andThen(clock.sleep(duration)),
+        ),
+      };
+      const processor = yield* makeStripeProcessor(processorOptions(db));
+      const worker = yield* processor.run.pipe(
+        Effect.provideService(Clock.Clock, pollingClock),
+        Effect.forkChild,
+      );
+      yield* processor.ready;
+      yield* Deferred.await(sleeping);
+      processor.stop();
+      assert.isTrue(Exit.isSuccess(yield* Fiber.await(worker)));
+      const receipt = yield* receiveWebhookEvent({ db, tables: app }, processingInput);
+      yield* TestClock.adjust("1 second");
+      const rows = yield* db.all(app.synza_stripe_webhook_event.where({ id: receipt.eventRowId }));
+      assert.strictEqual(rows[0]!.status, "pending");
+      assert.strictEqual(rows[0]!.attemptCount, 0);
+    }),
+  );
+
   // @lat: [[stripeExecution#Processing and recovery decisions]]
   it.effect("discovers receipts present before startup and blocks missing evidence without provider work", () =>
     Effect.gen(function* () {

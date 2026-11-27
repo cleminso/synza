@@ -49,7 +49,7 @@ Use a non-owning Effect bridge when Synza controls cleanup. Jazz's owning Effect
 
 Evidence: Jazz's [database bridge](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/src/effect/jazz.ts) exposes non-owning `fromDb` / `layerDb`; its [backend bridge](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/src/effect/jazz-backend.ts) exposes non-owning `fromJazz` / `layerJazz`. Owning `layer` finalizers ignore close errors. This distinguishes adapter behavior from Synza's lifecycle requirement.
 
-[[setup#Integration configuration and lifecycle#Synza lifecycle|Setup and lifecycle]] owns observable startup, shutdown, and failure guarantees. Bridge selection and lifecycle wiring remain implementation and verification work.
+[[setup#Integration configuration and lifecycle#Synza lifecycle|Setup and lifecycle]] owns startup and processor disposal. Processor exit does not establish that caller-owned or native database work ended. Storage ownership and lifecycle wiring remain implementation and verification work.
 
 ## Database sharing and connections
 

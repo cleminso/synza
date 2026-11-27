@@ -33,7 +33,15 @@ Implemented: [subscribe](../packages/stripe/src/subscription/subscribe.command.t
 
 [Core admission](../packages/synza/src/subscription/purchaseAdmission.service.ts) captures identity, exact versions, and return destinations. [Core selection](../packages/synza/src/subscription/subscribe.service.ts) coordinates local acceptance through the [Stripe binding](../packages/stripe/src/subscription/purchase.binding.ts). Provider continuation runs after acceptance.
 
+Transaction-local [purchase facts](../packages/stripe/src/subscription/purchase.storage.ts) and [paid-source reads and clearance](../packages/stripe/src/subscription/paidPurchase.storage.ts) are separate from executor dispatch. This changes dependencies, not billing behavior.
+
+Paid preparation reuses core selection's source and exact versions within the same transaction attempt. Later acceptance checks still reread current facts.
+
 [Checkout verification](../packages/stripe/src/checkout/evidence.provider.ts) supplies terms and settlement evidence for atomic assignment, Allowance, and invoice acceptance. Scheduled-Free and paid scheduled notification acceptance reuse reconciliation. [Stripe execution](stripeExecution.md) owns their verification evidence. Its [invoice consumer](../packages/stripe/src/webhook/consumeInvoicePaid.ts) connects historical settlement to atomic coverage and Allowance renewal.
+
+- [x] [done] Compose evidence preparation in Effect with explicit notification binding, observation, verification, and acceptance. Shared [terms](../packages/stripe/src/subscription/terms.provider.ts) and [settlement](../packages/stripe/src/invoice/settlement.provider.ts) retain separate claims. Invoice revision fences and successful-path provider reads are unchanged.
+  - Evidence: [verification interruption and pagination checks](../packages/stripe/test/subscription/upgradeEvidence.test.ts), [recovery interruption checks](../packages/stripe/test/subscription/upgradePending.test.ts), and [binding checks](../packages/stripe/test/subscription/upgradePurchase.test.ts).
+  - Limits: interruption stops dependent work and later pagination, not in-flight SDK requests. Validation uses local Jazz and Stripe HTTP doubles, not live Stripe.
 
 Limits: new or unresolved cross-currency execution is disabled; currency cleanup/recovery remains unaccepted. General financial consumers and public runtime initialization remain unfinished.
 

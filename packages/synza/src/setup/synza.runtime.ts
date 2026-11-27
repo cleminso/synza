@@ -11,7 +11,7 @@ const diagnosticCodes = new Set([
 ]);
 
 // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
-// Own execution, not storage or billing rules. The child scope releases a worker
+// Own the processor, not caller operations or storage. The child scope releases it
 // on failed/interrupted startup even when the caller keeps its own scope open.
 export const startSynzaRuntime = Effect.fnUntraced(function* (worker: {
   readonly run: Effect.Effect<void, SynzaError>;
@@ -59,23 +59,12 @@ export const startSynzaRuntime = Effect.fnUntraced(function* (worker: {
       Effect.forkDetach(run, { startImmediately: true }),
       (owned) =>
         Effect.gen(function* () {
-          available = false;
           closing = true;
-          // An already terminated run owns no live work. In particular, rejection
-          // of a duplicate run must not stop the original worker.
+          available = false;
+          // A rejected duplicate run must not stop the original worker.
           if (terminalExit === undefined) yield* Effect.sync(worker.stop);
-          yield* Fiber.interrupt(owned).pipe(
-            Effect.timeoutOrElse({
-              duration: "5 seconds",
-              orElse: () =>
-                Effect.die(
-                  new SynzaError({
-                    code: "SERVICE_UNAVAILABLE",
-                    message: "Billing processor cleanup did not finish.",
-                  }),
-                ),
-            }),
-          );
+          // Let active work finish. Worker failures are logged by run, not replayed here.
+          yield* Fiber.await(owned);
         }),
     );
     // Race the join waiter, not execution. Readiness must not cancel the worker,

@@ -12,14 +12,14 @@ import { makeStripeClient } from "../internal/stripeClient.ts";
 import type { RequestStep } from "../jazz/stripe.payloads.ts";
 import { isWithinStripeRetryWindow, stripeRequestOptions } from "../internal/stripeRequest.ts";
 import { stripeOperationError } from "../internal/stripeError.ts";
-import { resolveCapturedSelection } from "../subscription/purchase.binding.ts";
+import { resolveCapturedSelection } from "../subscription/purchase.storage.ts";
 import { verifyCheckoutActivation } from "./evidence.provider.ts";
 import { recordVerifiedInvoice } from "../subscription/invoiceEvidence.storage.ts";
 import { readInvoiceRevision } from "../invoice/projection.storage.ts";
 import {
   readPaidPurchase,
   type PaidPurchaseTables,
-} from "../subscription/paidPurchase.service.ts";
+} from "../subscription/paidPurchase.storage.ts";
 import {
   continuePaidTransition,
   type PaidTransitionContext,

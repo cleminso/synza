@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Cause, Effect, Exit, Fiber } from "effect";
+import { setImmediate } from "node:timers/promises";
 import { JazzError, type JazzDb } from "jazz-tools/effect";
 import { billingTransaction } from "synza/effect";
 import { subscribe } from "../../src/subscription/subscribe.command.ts";
@@ -105,6 +106,66 @@ function assertAccessUnchanged(
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 // Real Jazz and Stripe SDK HTTP doubles; no live provider or signature checks.
 describe("pending upgrade invoice correlation", () => {
+  // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
+  it.effect("stops invoice search pagination after upgrade notification interruption", () =>
+    Effect.gen(function* () {
+      const { db, transport, options, claim } = yield* interruptedUpgrade();
+      let markEntered!: () => void;
+      let releaseResponse!: () => void;
+      let markConsumed!: () => void;
+      const entered = new Promise<void>((resolve) => { markEntered = resolve; });
+      const release = new Promise<void>((resolve) => { releaseResponse = resolve; });
+      const consumed = new Promise<void>((resolve) => { markConsumed = resolve; });
+      const httpClient: typeof transport.httpClient = {
+        ...transport.httpClient,
+        makeRequest: async (...args) => {
+          const response = await transport.httpClient.makeRequest(...args);
+          const url = new URL(args[2], "https://stripe.invalid");
+          if (url.pathname !== "/v1/invoices" || url.searchParams.has("starting_after"))
+            return response;
+          const body = { ...await response.toJSON(), has_more: true };
+          assert.isAbove(body.data.length, 0);
+          markEntered();
+          await release;
+          return {
+            ...response,
+            getRawResponse: () => body,
+            toJSON: async () => {
+              markConsumed();
+              return body;
+            },
+          };
+        },
+      };
+      const before = yield* billingState(db);
+      const requestCount = transport.requests.length;
+      let accepted = false;
+      const processing = yield* consumeUpgradeNotification({
+        ...options,
+        stripeConfig: { httpClient },
+      }, claim).pipe(
+        Effect.tap(() => Effect.sync(() => { accepted = true; })),
+        Effect.forkChild,
+      );
+      const exit = yield* Effect.gen(function* () {
+        yield* Effect.promise(() => entered);
+        yield* Fiber.interrupt(processing);
+        return yield* Fiber.await(processing);
+      }).pipe(Effect.ensuring(Effect.sync(() => releaseResponse())));
+      yield* Effect.promise(() => consumed);
+      // With no I/O or retry timers in this double, drain SDK continuations
+      // after the held page is consumed before checking forbidden next-page work.
+      yield* Effect.promise(() => setImmediate());
+      assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+      assert.isFalse(accepted);
+      assert.deepStrictEqual(yield* billingState(db), before);
+      assert.isFalse(transport.requests.slice(requestCount).some((request) => {
+        const url = new URL(request.path, "https://stripe.invalid");
+        return url.pathname === "/v1/invoices" && url.searchParams.has("starting_after");
+      }));
+    }),
+  );
+
   it.effect(
     "binds the original early event before payment, then accepts an unrelated payment request",
     () =>

@@ -1,11 +1,108 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Deferred, Effect, Exit, Fiber, Logger, Scope } from "effect";
+import { Cause, Context, Deferred, Effect, Exit, Fiber, Logger, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { SynzaError } from "synza/effect";
 import { startSynzaRuntime } from "../../src/setup/synza.runtime.ts";
 
 // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
 describe("Synza runtime startup", () => {
+  it.effect("runs admitted work with caller services rather than startup services", () =>
+    Effect.gen(function* () {
+      const callerValue = Context.Service<{ readonly value: string }>("test/synza-caller-value");
+      const stopGate = yield* Deferred.make<void>();
+      const runtime = yield* startSynzaRuntime({
+        run: Deferred.await(stopGate),
+        ready: Effect.void,
+        stop: () => { Deferred.doneUnsafe(stopGate, Effect.void); },
+      }).pipe(Effect.provideService(callerValue, { value: "startup" }));
+      const result = yield* runtime.guard(callerValue).pipe(
+        Effect.provideService(callerValue, { value: "caller" }),
+      );
+      assert.strictEqual(result.value, "caller");
+    }),
+  );
+
+  it.effect("keeps admitted work caller-owned while shutdown waits for an active worker step", () =>
+    Effect.gen(function* () {
+      const scope = yield* Effect.acquireRelease(Scope.make(), (owned) => Scope.close(owned, Exit.void));
+      const entered = yield* Deferred.make<void>();
+      const workerEntered = yield* Deferred.make<void>();
+      const stopped = yield* Deferred.make<void>();
+      const releaseWorker = yield* Deferred.make<void>();
+      const releaseOperation = yield* Deferred.make<void>();
+      let executions = 0;
+      const runtime = yield* startSynzaRuntime({
+        run: Effect.uninterruptible(
+          Deferred.succeed(workerEntered, undefined).pipe(Effect.andThen(Deferred.await(releaseWorker))),
+        ),
+        ready: Effect.void,
+        stop: () => { Deferred.doneUnsafe(stopped, Effect.void); },
+      }).pipe(Scope.provide(scope));
+      const host = yield* runtime.guard(
+        Effect.gen(function* () {
+          executions++;
+          yield* Deferred.succeed(entered, undefined);
+          yield* Deferred.await(releaseOperation);
+          return "accepted";
+        }),
+      ).pipe(
+        Effect.exit,
+        Effect.forkChild,
+      );
+      yield* Effect.gen(function* () {
+        yield* Deferred.await(entered);
+        yield* Deferred.await(workerEntered);
+        const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.exit, Effect.forkChild);
+        yield* Deferred.await(stopped);
+        yield* TestClock.adjust("10 seconds");
+        assert.isUndefined(closing.pollUnsafe(), "Disposal must wait for the active worker step.");
+        assert.isUndefined(host.pollUnsafe(), "Disposal must not cancel admitted caller work.");
+        assert.strictEqual(
+          (yield* Effect.flip(runtime.guard(Effect.succeed("not admitted")))).code,
+          "SERVICE_UNAVAILABLE",
+        );
+        yield* Deferred.succeed(releaseWorker, undefined);
+        assert.isTrue(Exit.isSuccess(yield* Fiber.join(closing)));
+        assert.isUndefined(host.pollUnsafe(), "Caller work must not hold worker disposal.");
+        yield* Deferred.succeed(releaseOperation, undefined);
+        const result = yield* Fiber.join(host);
+        assert.isTrue(Exit.isSuccess(result));
+        if (Exit.isSuccess(result)) assert.strictEqual(result.value, "accepted");
+        assert.strictEqual(executions, 1);
+      }).pipe(Effect.ensuring(
+        Deferred.succeed(releaseWorker, undefined).pipe(
+          Effect.andThen(Deferred.succeed(releaseOperation, undefined)),
+        ),
+      ));
+    }),
+  );
+
+  it.effect("preserves caller cancellation of an admitted guard", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const released = yield* Deferred.make<void>();
+      const stopGate = yield* Deferred.make<void>();
+      const runtime = yield* startSynzaRuntime({
+        run: Deferred.await(stopGate),
+        ready: Effect.void,
+        stop: () => { Deferred.doneUnsafe(stopGate, Effect.void); },
+      });
+      const operation = yield* runtime.guard(
+        Deferred.succeed(entered, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.ensuring(Deferred.succeed(released, undefined)),
+        ),
+      ).pipe(Effect.forkChild);
+      yield* Deferred.await(entered);
+      yield* Fiber.interrupt(operation);
+      const result = yield* Fiber.await(operation);
+      assert.isTrue(Exit.isFailure(result));
+      if (Exit.isFailure(result)) assert.isTrue(Cause.hasInterrupts(result.cause));
+      assert.isTrue(Deferred.isDoneUnsafe(released));
+      assert.strictEqual(yield* runtime.guard(Effect.succeed("available")), "available");
+    }),
+  );
+
   it.effect("preserves worker failure before readiness", () =>
     Effect.gen(function* () {
       const failure = new SynzaError({ code: "SERVICE_UNAVAILABLE", message: "Discovery failed." });
@@ -64,7 +161,7 @@ describe("Synza runtime startup", () => {
       const runtime = yield* startSynzaRuntime({
         run: Deferred.await(terminate).pipe(Effect.andThen(termination)),
         ready: Effect.void,
-        stop: () => {},
+        stop: () => { Deferred.doneUnsafe(terminate, Effect.void); },
       }).pipe(Effect.provide(Logger.layer([logger])));
       assert.strictEqual(yield* runtime.guard(Effect.succeed("available")), "available");
       yield* Deferred.succeed(terminate, undefined);
@@ -93,7 +190,7 @@ describe("Synza runtime startup", () => {
   );
 
   it.effect.each([false, true])(
-    "reports shutdown defects without logging clean interruption (defect: %s)",
+    "reports sanitized shutdown defects without logging clean completion (defect: %s)",
     (defect) => Effect.gen(function* () {
       const entries: Array<{ message: unknown; reasons: unknown }> = [];
       const logger = Logger.make((entry) => {
@@ -104,12 +201,16 @@ describe("Synza runtime startup", () => {
         (owned) => Scope.close(owned, Exit.void),
       );
       const secret = "private_shutdown_payload";
+      const stopGate = yield* Deferred.make<void>();
       yield* startSynzaRuntime({
-        run: Effect.never.pipe(Effect.ensuring(defect ? Effect.die(new Error(secret)) : Effect.void)),
+        run: Deferred.await(stopGate).pipe(
+          Effect.ensuring(defect ? Effect.die(new Error(secret)) : Effect.void),
+        ),
         ready: Effect.void,
-        stop: () => {},
+        stop: () => { Deferred.doneUnsafe(stopGate, Effect.void); },
       }).pipe(Scope.provide(scope), Effect.provide(Logger.layer([logger])));
-      yield* Scope.close(scope, Exit.void);
+      const result = yield* Scope.close(scope, Exit.void).pipe(Effect.exit);
+      assert.isTrue(Exit.isSuccess(result), "Disposal observes worker exit without replaying its defect.");
       if (!defect) {
         assert.isEmpty(entries);
         return;
@@ -118,7 +219,7 @@ describe("Synza runtime startup", () => {
       assert.isEmpty(entries[0]!.reasons);
       const message = entries[0]!.message as [string, { reasons: Array<{ kind: string }> }];
       assert.strictEqual(message[0], "Billing processor stopped; admission is closed.");
-      assert.sameDeepMembers(message[1].reasons, [{ kind: "Interrupt" }, { kind: "Die" }]);
+      assert.deepStrictEqual(message[1].reasons, [{ kind: "Die" }]);
       assert.notInclude(JSON.stringify(entries), secret);
     }),
   );
@@ -126,12 +227,16 @@ describe("Synza runtime startup", () => {
   it.effect("cleans up a live worker before returning a readiness failure", () =>
     Effect.gen(function* () {
       const released = yield* Deferred.make<void>();
+      const stopGate = yield* Deferred.make<void>();
       const failure = new SynzaError({ code: "SERVICE_UNAVAILABLE", message: "Readiness failed." });
       let stopped = false;
       const error = yield* Effect.flip(startSynzaRuntime({
-        run: Effect.never.pipe(Effect.ensuring(Deferred.succeed(released, undefined))),
+        run: Deferred.await(stopGate).pipe(Effect.ensuring(Deferred.succeed(released, undefined))),
         ready: Effect.fail(failure),
-        stop: () => { stopped = true; },
+        stop: () => {
+          stopped = true;
+          Deferred.doneUnsafe(stopGate, Effect.void);
+        },
       }));
       assert.strictEqual(error, failure);
       assert.isTrue(Deferred.isDoneUnsafe(released));
@@ -143,17 +248,21 @@ describe("Synza runtime startup", () => {
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>();
       const released = yield* Deferred.make<void>();
+      const stopGate = yield* Deferred.make<void>();
       const caller = yield* Effect.acquireRelease(Scope.make(), (scope) => Scope.close(scope, Exit.void));
       let callerClosed = false;
       yield* Scope.addFinalizer(caller, Effect.sync(() => { callerClosed = true; }));
       let stopped = false;
       const startup = yield* startSynzaRuntime({
         run: Deferred.succeed(entered, undefined).pipe(
-          Effect.andThen(Effect.never),
+          Effect.andThen(Deferred.await(stopGate)),
           Effect.ensuring(Deferred.succeed(released, undefined)),
         ),
         ready: Effect.never,
-        stop: () => { stopped = true; },
+        stop: () => {
+          stopped = true;
+          Deferred.doneUnsafe(stopGate, Effect.void);
+        },
       }).pipe(Scope.provide(caller), Effect.forkChild);
       yield* Deferred.await(entered);
       yield* Fiber.interrupt(startup);
@@ -165,36 +274,35 @@ describe("Synza runtime startup", () => {
     }),
   );
 
-  it.effect("preserves startup failure and exposes bounded cleanup failure together", () =>
+  it.effect("preserves startup failure after waiting for active worker cleanup", () =>
     Effect.gen(function* () {
       const finalizing = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       const released = yield* Deferred.make<void>();
+      const stopGate = yield* Deferred.make<void>();
       yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined).pipe(Effect.asVoid));
       const failure = new SynzaError({ code: "SERVICE_UNAVAILABLE", message: "Readiness failed." });
       const startup = yield* startSynzaRuntime({
-        run: Effect.never.pipe(Effect.ensuring(
+        run: Deferred.await(stopGate).pipe(Effect.ensuring(
           Deferred.succeed(finalizing, undefined).pipe(
             Effect.andThen(Deferred.await(release)),
             Effect.ensuring(Deferred.succeed(released, undefined)),
           ),
         )),
         ready: Effect.fail(failure),
-        stop: () => {},
+        stop: () => { Deferred.doneUnsafe(stopGate, Effect.void); },
       }).pipe(Effect.exit, Effect.forkChild);
       yield* Deferred.await(finalizing);
-      yield* TestClock.adjust("5 seconds");
+      yield* Effect.gen(function* () {
+        yield* TestClock.adjust("10 seconds");
+        assert.isUndefined(startup.pollUnsafe(), "Startup must await active worker cleanup.");
+      }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
       const result = yield* Fiber.join(startup);
       assert.isTrue(Exit.isFailure(result));
       if (Exit.isFailure(result)) {
-        // Effect elects typed failures to defects when cleanup also dies.
         assert.isTrue(result.cause.reasons.some((reason) =>
-          reason._tag === "Die" && reason.defect === failure));
-        assert.isTrue(result.cause.reasons.some((reason) =>
-          reason._tag === "Die" && reason.defect instanceof SynzaError &&
-          reason.defect.message === "Billing processor cleanup did not finish."));
+          reason._tag === "Fail" && reason.error === failure));
       }
-      yield* Deferred.succeed(release, undefined);
       yield* Deferred.await(released);
     }),
   );
@@ -224,11 +332,13 @@ describe("Synza runtime startup", () => {
       yield* Deferred.await(entered);
       const shutdown = yield* Scope.close(caller, Exit.void).pipe(Effect.exit, Effect.forkChild);
       yield* Deferred.await(stopped);
-      yield* TestClock.adjust("5 seconds");
+      yield* Effect.gen(function* () {
+        yield* Effect.yieldNow;
+        assert.isUndefined(shutdown.pollUnsafe(), "Scope closure must await the active worker.");
+      }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
       const startupResult = yield* Fiber.join(startup);
       assert.isTrue(Exit.isFailure(startupResult));
-      assert.isTrue(Exit.isFailure(yield* Fiber.join(shutdown)));
-      yield* Deferred.succeed(release, undefined);
+      assert.isTrue(Exit.isSuccess(yield* Fiber.join(shutdown)));
       yield* Deferred.await(released);
     }),
   );

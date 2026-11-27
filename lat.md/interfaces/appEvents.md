@@ -83,7 +83,7 @@ Invoke the named handler before the catch-all handler. Await each handler with s
 
 Synza adds no internal handler timeout. The host bounds its callback work. A handler that never settles delays the enclosing command or processor and prevents catch-all dispatch while Synza is waiting. Rejection allows dispatch to continue under the separate error handling above.
 
-[[setup#Integration configuration and lifecycle#Synza lifecycle|Shutdown]] stops callback waiting within its cleanup bound. Remaining handlers need not run. Ending a wait does not prove that external host work stopped; observe late rejections without changing accepted billing or retrying delivery.
+Callback waiting belongs to the enclosing caller or processor step. [[setup#Integration configuration and lifecycle#Synza lifecycle|Instance disposal]] does not separately end it. A pending handler can delay processor disposal. Caller cancellation does not undo accepted billing or authorize retrying delivery.
 
 Promise and Effect surfaces use these same completion and failure rules. Host callback noncompletion does not undo accepted billing or reopen processed webhook work.
 
@@ -112,8 +112,8 @@ The same callback contract applies when a server command replaces one Free Plan 
 | Backend stops after activation acceptance but before callbacks | Pro remains accepted. The app notification can be lost; startup recovery does not promise callback delivery. |
 | Stripe redelivers an already processed event | No second activation or notification attempt is created from that duplicate. |
 | Named handler rejects | Billing remains accepted. Synza logs the error without retrying delivery and still attempts the catch-all handler. |
-| Named handler never settles | The enclosing operation and catch-all wait. Synza adds no handler timeout; shutdown can stop waiting within its cleanup bound. |
-| Shutdown stops waiting for a handler | Billing remains accepted. Host work can continue; remaining callback delivery is not guaranteed. Late rejections remain observed. |
+| Named handler never settles | The enclosing call or processor step and catch-all wait. Synza adds no handler timeout. An active processor callback can delay disposal. |
+| Caller cancels while a handler is pending | Billing remains accepted. Host callback work can continue; remaining delivery is not guaranteed. |
 | The host receives a repeated callback | The host must tolerate the repetition; the callback does not represent another billing acceptance. |
 | Pro activation is followed by another accepted change, but callbacks arrive in reverse order | The host must not reconstruct lifecycle order from callbacks. Read current billing state instead. |
 | Another change is accepted before `getCustomer` runs | The read can show the later state. The notification is not a historical snapshot. |
