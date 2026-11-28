@@ -26,7 +26,7 @@ Read the target surface and entry-point contracts before deciding exact signatur
 
 ## Server-only Customer methods
 
-These are target server methods, not implemented exports. [[billingReads|Billing reads]] owns query inputs and summaries; failures follow the shared error contract.
+Supplied-Jazz instances implement Customer upsert and deletion. Read methods remain targets. [[billingReads|Billing reads]] owns query inputs and summaries; failures follow the shared error contract.
 
 In examples, `billing` denotes a configured server-side Synza instance using either execution surface. Examples show method inputs, not a complete execution program.
 
@@ -300,9 +300,9 @@ The target version's [[allowances#Replacement policies|replacement policy]] appl
 
 ## Allowance checks and reporting
 
-Check and report use direct object inputs. Shared operations and direct server exports exist; configured `billing` methods still require [[setup|Setup]] wiring.
+Supplied-Jazz instances expose `check` and `report` with object inputs. [[setup|Setup]] owns instance creation.
 
-The current exports accept `(db, tables, input)`. The root executes Promise wrappers; `/effect` exposes the same operations as Effects. The configured method examples below remain the target host interface.
+Direct exports also accept `(db, tables, input)`. The root executes Promise wrappers; `/effect` exposes the same operations as Effects.
 
 Assume Customer `user_123` already exists and metered Feature `image_credits` is configured in the catalog. One successful image consumes one unit. The calls below do not create the Customer or register the Feature.
 

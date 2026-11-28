@@ -103,15 +103,19 @@ describe("Synza runtime startup", () => {
     }),
   );
 
-  it.effect("preserves worker failure before readiness", () =>
+  it.effect("preserves worker failure before readiness after worker cleanup", () =>
     Effect.gen(function* () {
+      let released = false;
       const failure = new SynzaError({ code: "SERVICE_UNAVAILABLE", message: "Discovery failed." });
       const error = yield* Effect.flip(startSynzaRuntime({
-        run: Effect.fail(failure),
+        run: Effect.fail(failure).pipe(
+          Effect.ensuring(Effect.sync(() => { released = true; })),
+        ),
         ready: Effect.never,
         stop: () => {},
       }));
       assert.strictEqual(error, failure);
+      assert.isTrue(released, "Startup must observe worker cleanup before returning failure.");
     }),
   );
 

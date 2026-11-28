@@ -10,7 +10,6 @@ import { join } from "node:path";
 import { feature, plan, SynzaError } from "synza";
 import { acceptReadyVersions, retainCatalogVersions } from "synza/effect";
 import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
-import { startStripeBilling } from "../../src/setup/stripe.runtime.ts";
 import { RetainedRequestsReadSchema } from "../../src/jazz/stripe.payloads.ts";
 import { consumeSubscriptionUpdate } from "../../src/subscription/consumeLifecycleNotification.ts";
 import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
@@ -29,7 +28,7 @@ import {
   scheduledAt,
   sourceStartsAt,
 } from "../fixtures/scheduledFree.fixture.ts";
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
 
 // Equal-priced, different Plans use scheduled replacement. Keep the existing
 // 2000-cent card settlement double, but bind all target facts to a new version.

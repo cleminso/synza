@@ -9,15 +9,13 @@ import Stripe from "stripe";
 import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
 import { makeStripeWebhookIngress } from "../../src/webhook/webhook.ingress.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
-import { openWebhookStore } from "../fixtures/billing.fixture.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
-import { startStripeBilling } from "../../src/setup/stripe.runtime.ts";
 import { consumeSubscriptionUpdate } from "../../src/subscription/consumeLifecycleNotification.ts";
 import { claimWebhookEvent } from "../../src/webhook/attempts.ts";
 import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
 import { markWebhookProcessed } from "../../src/webhook/webhook.storage.ts";
 import { billingTransaction } from "synza/effect";
-import { billingState } from "../fixtures/billing.fixture.ts";
+import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
 import {
   seedScheduledFree,
   makeScheduledFreeTransport,

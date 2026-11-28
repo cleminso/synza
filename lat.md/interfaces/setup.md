@@ -9,6 +9,7 @@ Read the integration contract before choosing generation and lifecycle wiring.
 - [Integration configuration and lifecycle](#integration-configuration-and-lifecycle)
   - [Storage and platform configuration](#storage-and-platform-configuration)
   - [Store examples](#store-examples)
+  - [Plugin configuration](#plugin-configuration)
   - [Host-managed generation](#host-managed-generation)
   - [Synza lifecycle](#synza-lifecycle)
   - [Jazz lifecycle](#jazz-lifecycle)
@@ -17,14 +18,14 @@ Read the integration contract before choosing generation and lifecycle wiring.
 
 ## Integration configuration and lifecycle
 
-Synza targets existing Jazz apps and backends that use Jazz only through Synza. These are integration contracts, not implemented configuration exports.
+Synza targets existing Jazz apps and backends that use Jazz only through Synza. Supplied-Jazz startup implements the subset below. Managed stores and platform adapters remain targets.
 
 [[storage#Storage modes|Storage]] defines who manages resources. [[storage#Store options|Store options]] lists the independent store choices and their runtime and credential requirements.
 
 - `storage` receives either an existing Jazz instance or a Synza storage configuration object under the contract below. [[storage#Storage modes|Storage modes]] assigns schema and resource ownership.
 - [[storage#Store options|Store options]] owns placement, credentials, and persistence requirements. Synza does not provision a remote core or issue its credentials.
-- The host supplies the integration's server-side API credential and one webhook signing secret. Stripe uses one snapshot registration and one route through `billing.handler(request)`. [[stripe#Integration scope and API version|Stripe integration]] owns the registration and version requirements; exact configuration property names remain implementation work.
-- The host supplies [[declarations|Feature and Plan declarations]]. Configuration field names need interface completion.
+- The host supplies the integration's server-side API credential and one webhook signing secret through the Stripe plugin below. Stripe uses one snapshot registration and one route through `billing.handler(request)`. [[stripe#Integration scope and API version|Stripe integration]] owns the registration and version requirements.
+- The host supplies [[declarations|Feature and Plan declarations]] through `plans`.
 - The host can supply an optional `on` map for [[appEvents|app events]]. That contract owns lifecycle triggers, named and catch-all handlers, and best-effort delivery limits.
 - Server-only Jazz needs neither `authenticate` nor a mounted `/jazz` endpoint. Customer-scoped billing HTTP endpoints require host authentication, Customer resolution, and action authorization under [[authorization#Host boundary|Authorization]].
 
@@ -66,15 +67,17 @@ Derive optional fields such as blob settings and Vercel workload credentials fro
 
 The root `createSynza(...)` is asynchronous. It initializes resources and starts discovery and processing before returning the billing instance. [[setup#Integration configuration and lifecycle#Synza lifecycle|Synza lifecycle]] owns startup conditions, failure cleanup, and shutdown.
 
-Initialization callbacks, schema descriptors, operation binding, and processor controls stay internal. They are not host configuration or public package exports.
+For supplied Jazz, the host also supplies `app` from its complete `jazz.generated` module. Use the same app that configures Jazz. Synza checks required billing definitions, not arbitrary app/instance association. The host owns correct pairing.
 
-Internal binding follows [[boundaries#Execution layers|core operation ownership]] and shares Effect/Promise operations over initialized, schema-compatible storage. Runtime owns processor readiness, admission, and cooperative disposal; Stripe owns discovery and dispatch. Public `createSynza` and storage initialization remain unfinished.
+Expected billing metadata, initialization callbacks, operation binding, and processor controls stay internal. They are not host configuration or public package exports.
 
-For supplied Jazz, validate required billing schema compatibility before admission; do not reconfigure the host's store or promise a runtime permissions audit. The host preserves generated permission denials. For a storage configuration object, Synza uses its complete billing app and permissions. Exact generated artifacts and upgrade wiring remain implementation work.
+Internal binding follows [[boundaries#Execution layers|core operation ownership]] and shares Effect/Promise operations over initialized, schema-compatible storage. Runtime owns processor readiness, admission, and cooperative disposal; Stripe owns discovery and dispatch. Supplied-Jazz creation is implemented; Synza-managed storage initialization remains unfinished.
+
+For supplied Jazz, validate required billing schema compatibility before admission; do not reconfigure the host's store or promise a runtime permissions audit. The host preserves generated permission denials. For a storage configuration object, Synza uses its complete billing app and permissions; that mode remains unfinished.
 
 ### Store examples
 
-These agreed API examples omit payment and catalog configuration. They describe target interfaces, not runnable implemented Synza exports. Vercel execution remains proposed.
+These examples omit required plugin and Plan configuration. Supplied-Jazz creation is implemented. Store-object and platform examples remain targets; Vercel execution remains proposed.
 
 Basic Synza-managed SQLite setup:
 
@@ -94,8 +97,9 @@ Host-managed Jazz, using an application database or a separate host-managed bill
 
 ```ts
 import { createSynza } from "synza";
+import { billing } from "./billing";
 
-const billing = await createSynza({ storage: jazz });
+const runtime = await createSynza({ ...billing, storage: jazz, app });
 
 // Admit billing traffic after creation completes.
 ```
@@ -162,6 +166,35 @@ const billing = await createSynza({
 
 The `synza/vercel` entry point and `vercelAdapter()` are proposed. The namespace shown is production-only; choose separate namespaces for other environments. These snippets do not configure a separate worker's credentials or prove preview processing. [[vercelAdapter|Vercel adapter]] records proposed platform wiring, availability limits, and outstanding verification.
 
+### Plugin configuration
+
+The host exports plain configuration from `billing.ts`. Runtime creation is separate. Package-owned plugin factories declare contributions without opening storage or requesting provider work.
+
+Export a named `billing` object or a default object. `SynzaConfig`, exported from `synza` and `synza/effect`, contains `plans`, `plugins`, optional `on`, and return policy (`returnUrlBase` and `approvedReturnOrigins`). It requires neither `storage` nor `app`.
+
+```ts
+import type { SynzaConfig } from "synza";
+import { stripe } from "@synza/stripe";
+import { plans } from "./product";
+
+export const billing = {
+  plans,
+  plugins: [stripe({ apiKey, signingSecret })],
+} satisfies SynzaConfig;
+```
+
+The host supplies credentials in this module. Runtime imports the object and awaits `createSynza({ ...billing, storage: jazz, app })`. Importing configuration does not create a billing instance.
+
+Use `plugins: [stripe({ apiKey, signingSecret })]` with the Stripe factory from `@synza/stripe`. Exactly one payment provider is required for the supplied-Jazz implementation. Other plugin roles must not replace that provider or core commands.
+
+Factories return plain contribution objects with an identifier, tables, and optional payment preparation. Configuration stays in factory closures. Core resolves these contributions; there is no registration layer or generic hook framework.
+
+Reject duplicate plugin identifiers, table-name collisions, and multiple payment providers. Core owns startup, admission, operation binding, and processor lifetime. Stripe supplies its tables, provider capabilities, webhook ingress, and processor implementation.
+
+The host passes Plan declarations as `plans`. Creation validates declarations but does not retain or publish the catalog. Dashboard execution and a plugin-authoring SDK are outside the implemented interface.
+
+The supplied-Jazz instance exposes `upsertCustomer`, `deleteCustomer`, `check`, `report`, and `subscribe`. Its handler supports Stripe webhook ingress. [Setup work](../../todo.md/setup.md) and [Billing API work](../../todo.md/billingApi.md) track the remaining integration.
+
 ### Host-managed generation
 
 Synza's CLI generates billing table definitions and a permission helper. The host composes one complete Jazz app and keeps its whole-app migration history.
@@ -207,7 +240,7 @@ Evidence: Jazz's [generation contract](https://github.com/garden-co/jazz/blob/5e
 
 ### Synza lifecycle
 
-The host awaits asynchronous creation before billing traffic. Strict startup is selected. Processor and resource cleanup stay internal. These are target contracts, not implemented exports.
+The host awaits asynchronous creation before billing traffic. Strict startup is selected. Processor and resource cleanup stay internal. Supplied-Jazz creation implements this path; managed resource initialization remains unfinished.
 
 - Await `createSynza(...)` before admitting billing traffic. It resolves when required resources are usable, startup discovery is active, and the processor has started; the backlog need not be empty. Recovery starts even without incoming requests.
 - Resource usability, safe durable webhook receipt, and processor execution are distinct internal conditions, not three required public readiness methods. Strict startup does not admit webhook traffic merely because storage works.
@@ -218,6 +251,8 @@ The host awaits asynchronous creation before billing traffic. Strict startup is 
 - Admitted calls remain owned by their callers. Disposal does not interrupt them or separately stop callback waiting. The host owns request cancellation and process termination; Synza adds no process-wide handlers or cleanup-retry API.
 - Processor exit does not prove that caller-owned operations or native database work ended. Coordinate database release with its owner; never close supplied host-managed Jazz.
 - Accepted unfinished work remains recoverable when disposal never runs. Cancellation or process termination does not establish local rejection or remote failure. Follow [[stripeExecution#Processing and recovery decisions|processing and recovery rules]].
+
+Successful root Promise creation retains processing for the long-running process lifetime. It exposes no disposal method and installs no process-wide handlers. Generic graceful-shutdown attachment remains unfinished; it is not a prerequisite for basic startup. Effect creation acquires processing in the caller's scope, whose closure invokes cooperative cleanup.
 
 [[appEvents#Dispatch and failures|Callback waiting]] follows its enclosing call or processor step. A pending handler can delay processor disposal; the host bounds its callback work.
 
@@ -266,7 +301,7 @@ Before incompatible upgrades, the host stops all old billing execution, includin
 
 ## Interface completion
 
-Implement the agreed `storage` and optional `platform` inputs. Complete generated table/permission interfaces, schema-generation and migration commands, and framework lifecycle wiring.
+Supplied-Jazz startup has a concrete interface above. Complete Synza-managed `storage`, optional `platform`, host-managed generation, and framework lifecycle wiring.
 
 A backend-client session is not the Jazz backend instance accepted by storage.
 

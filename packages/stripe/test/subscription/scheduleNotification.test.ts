@@ -19,7 +19,6 @@ import {
 } from "synza/effect";
 import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
 import { RetainedRequestsReadSchema } from "../../src/jazz/stripe.payloads.ts";
-import { startStripeBilling } from "../../src/setup/stripe.runtime.ts";
 import { consumeScheduleNotification } from "../../src/subscription/consumeScheduleNotification.ts";
 import { makeStripeWebhookIngress } from "../../src/webhook/webhook.ingress.ts";
 import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
@@ -34,7 +33,7 @@ import {
   seedScheduledFree,
   sourceStartsAt,
 } from "../fixtures/scheduledFree.fixture.ts";
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
 
 const seedSchedule = Effect.fnUntraced(function* (db: JazzDb) {
   const seed = yield* seedScheduledFree(db);

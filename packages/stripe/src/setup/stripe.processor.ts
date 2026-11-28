@@ -1,5 +1,11 @@
 import { Deferred, Effect } from "effect";
+import type { JazzDb } from "jazz-tools/effect";
+import type Stripe from "stripe";
 import { SynzaError } from "synza/effect";
+import type { SubscriptionCallbacks } from "../../../synza/src/subscription/callbacks.service.ts";
+import type { PaidPurchaseTables } from "../subscription/paidPurchase.storage.ts";
+import type { PaymentDefaultTables } from "../payment-method/defaultObservation.service.ts";
+import type { PaymentMethodObservationTables } from "../payment-method/observation.service.ts";
 import { consumeSubscriptionUpdate } from "../subscription/consumeLifecycleNotification.ts";
 import { consumeInvoicePaid } from "../webhook/consumeInvoicePaid.ts";
 import { consumeInvoiceObservation } from "../invoice/consumeNotification.ts";
@@ -31,9 +37,17 @@ export type StripeProcessor<E = SynzaError> = {
   readonly stop: () => void;
 };
 
-type ProcessorOptions = Parameters<typeof consumeSubscriptionUpdate>[0] & {
-  readonly tables: WebhookDiscoveryTables &
-    Parameters<typeof consumePaymentMethodObservation>[0]["tables"];
+export type StripeProcessorTables = PaidPurchaseTables &
+  PaymentDefaultTables &
+  PaymentMethodObservationTables &
+  WebhookDiscoveryTables;
+
+type ProcessorOptions = {
+  readonly db: JazzDb;
+  readonly tables: StripeProcessorTables;
+  readonly apiKey: string;
+  readonly stripeConfig?: Stripe.StripeConfig | undefined;
+  readonly on?: SubscriptionCallbacks | undefined;
 };
 type Claim = { readonly eventRowId: string; readonly claimId: string };
 

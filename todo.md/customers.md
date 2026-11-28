@@ -16,6 +16,7 @@ Complete Customer identity, setup, provider synchronization, and removal. The ho
     - [x] [done] Accept durable removal intent, retain the Stripe cleanup inventory and step evidence, and require verified cleanup before atomic local deletion.
     - [ ] Connect late purchase and notification recovery through [Stripe execution](stripeExecution.md) and [Subscriptions](subscriptions.md). Unresolved work blocks removal until it can be reconciled.
     - [ ] Connect upsert/removal and authorized automatic HTTP setup through [Billing API](billingApi.md); use its get/list summaries without duplicating read policy.
+      - [Setup](setup.md) exposes supplied-Jazz upsert/removal. Automatic HTTP setup and summaries remain unfinished.
     - [ ] Verify concurrent setup/defaults, profile clearing, metadata ownership, lost responses, removal races, partial cleanup, uncertain final deletion, and fresh ID reuse after completion.
   - Complete when: hosts can set up and remove Customers through the public surfaces, with correct Free defaults and provider coordination, without duplicate identities or premature deletion.
 
@@ -25,7 +26,7 @@ Dependencies: [Catalog](catalog.md) terms, [Subscriptions](subscriptions.md) ass
 
 Limits: no permanent ID reservation, automatic refunds, physical-erasure guarantee, or public removal-recovery method.
 
-Evidence: [Synza Customer upsert](../packages/synza/src/customer/upsertCustomer.command.ts), [Synza Customer removal](../packages/synza/src/customer/deleteCustomer.command.ts), and the [Stripe adapter](../packages/stripe/src/customer/customer.binding.ts) run over a supplied Jazz authority. Internal [operation binding](../packages/synza/src/setup/createSynza.ts) connects guarded Promise and Effect calls. Public initialization remains under [Setup](setup.md).
+Evidence: [Synza Customer upsert](../packages/synza/src/customer/upsertCustomer.command.ts), [Synza Customer removal](../packages/synza/src/customer/deleteCustomer.command.ts), and the [Stripe adapter](../packages/stripe/src/customer/customer.binding.ts) run over a supplied Jazz authority. Internal [operation binding](../packages/synza/src/setup/synza.binding.ts) connects guarded Promise and Effect calls. Public initialization remains under [Setup](setup.md).
 
 - Type evidence: disposable probes accept native Jazz-generated handles and reject invalid command payloads and missing Customer adapters.
 - Local runtime: disposable Jazz memory probes covered concurrent setup, Free defaults, allocation preservation, profile clearing, uncertain authority verdicts, and ID reuse.

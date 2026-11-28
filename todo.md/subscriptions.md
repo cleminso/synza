@@ -13,7 +13,7 @@ Complete the remaining agreed transition executors.
 
 Connect existing operations without rebuilding selection or reconciliation.
 
-- [ ] [ready] Connect operations to public configured instances through [Setup](setup.md) and [Billing API](billingApi.md). Their ledgers own that wiring.
+- [x] [done] Connect existing subscribe execution to public supplied-Jazz instances through [Setup](setup.md). The [lifecycle checks](../packages/stripe/test/setup/billingLifecycle.test.ts) recover accepted notification work through public scoped creation.
 
 ## Verification
 

@@ -3,7 +3,7 @@
 Complete the agreed server, HTTP, browser-command, and local-read interfaces. Domain ledgers own billing decisions; this scope owns their public integration.
 
 - [ ] [ready] Implement the agreed Billing API.
-  - Next action: complete configured instance wiring over the existing domain operations.
+  - Next action: implement Customer summaries and the remaining HTTP, browser, and portal interfaces.
   - Steps:
     - [ ] Implement shared types and errors, native Effect composition, and thin Promise execution over the same operations.
     - [ ] Implement command routing, JSON validation, host identification and action authorization, trusted-ID checks, return-destination validation, and HTTP error encoding.
@@ -17,8 +17,8 @@ Owners: [Billing API](../lat.md/interfaces/billingApi.md), [Billing reads](../la
 
 Dependencies: [Setup](setup.md) supplies the instance; domain ledgers supply mutations and access rules; [Stripe execution](stripeExecution.md) supplies accepted financial observations. Catalog's publication interface remains owned by [Catalog](catalog.md).
 
-Evidence: [Effect](../packages/synza/src/effect.ts) exports Catalog, Customer, and Allowance operations. The [root](../packages/synza/src/index.ts) exports direct Allowance Promise wrappers and `SynzaError`. Allowance input and result types exist. Configured instance, HTTP, and browser integration remain absent. Allowance verification is owned by [Allowances](allowances.md).
+Evidence: [Effect](../packages/synza/src/effect.ts) and the [root](../packages/synza/src/index.ts) expose supplied-Jazz creation and existing guarded commands. [Setup](setup.md) owns this wiring and its limits. Customer summaries, full HTTP routing, portal execution, and browser integration remain unfinished. Allowance verification is owned by [Allowances](allowances.md).
 
 - [x] [done] Define internal [identification and HTTP contracts](../packages/synza/src/http/billing.handler.ts).
-  - Evidence: one `identify` callback. [Internal composition](../packages/synza/src/setup/createSynza.ts) shares Effect/Promise operations and delegates the original Request.
+  - Evidence: one `identify` callback. [Internal composition](../packages/synza/src/setup/synza.binding.ts) shares Effect/Promise operations and delegates the original Request.
   - Limits: HTTP routing, parsing, authorization, and error encoding remain unimplemented. No public exports.

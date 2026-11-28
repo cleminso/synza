@@ -8,7 +8,6 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
-import { startStripeBilling } from "../../src/setup/stripe.runtime.ts";
 import { subscribe } from "../../src/subscription/subscribe.command.ts";
 import { makeStripeWebhookIngress } from "../../src/webhook/webhook.ingress.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
@@ -19,7 +18,7 @@ import {
   seedUpgradePurchase,
   upgradeInput,
 } from "../fixtures/upgradePurchase.fixture.ts";
-import { billingState } from "../fixtures/billing.fixture.ts";
+import { billingState, startStripeBilling } from "../fixtures/billing.fixture.ts";
 
 const signingSecret = "whsec_upgrade_restart_fixture";
 const webhookRequest = (invoice: unknown, eventId: string) => {

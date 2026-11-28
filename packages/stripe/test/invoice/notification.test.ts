@@ -11,11 +11,10 @@ import { consumeInvoiceObservation } from "../../src/invoice/consumeNotification
 import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
 import { claimWebhookEvent } from "../../src/webhook/attempts.ts";
 import { makeStripeWebhookIngress } from "../../src/webhook/webhook.ingress.ts";
-import { startStripeBilling } from "../../src/setup/stripe.runtime.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
 import { makeInvoicePaidTransport, seedInvoicePaid } from "../fixtures/invoicePaid.fixture.ts";
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
 
 const signingSecret = "whsec_invoice_observation_fixture";
 const destination = { accountId: "acct_local", livemode: false };

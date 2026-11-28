@@ -6,7 +6,7 @@ import {
   bindSynzaOperations,
   type SynzaContext,
   type SynzaIntegration,
-} from "../src/setup/createSynza.ts";
+} from "../src/setup/synza.binding.ts";
 import type { SynzaRuntime } from "../src/setup/synza.runtime.ts";
 import { app } from "../test/fixtures/generatedHost/jazz.generated.ts";
 

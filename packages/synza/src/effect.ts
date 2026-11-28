@@ -36,6 +36,8 @@ export { upsertCustomer } from "./customer/upsertCustomer.command.ts";
 export type { CustomerProfile, CustomerRow, CustomerTables } from "./customer/customer.ts";
 export type { UpsertCustomerInput } from "./customer/upsertCustomer.command.ts";
 export { SynzaError } from "./error/synzaError.ts";
+export { createSynza } from "./setup/createSynza.ts";
+export type { SynzaConfig, SynzaOptions } from "./setup/createSynza.ts";
 export { check, report } from "./entitlement/entitlement.service.ts";
 export { reconcileAssignmentAllowances } from "./entitlement/entitlement.storage.ts";
 export type {

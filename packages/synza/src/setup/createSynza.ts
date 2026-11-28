@@ -1,91 +1,132 @@
-import { Effect } from "effect";
-import type { JazzDb } from "jazz-tools/effect";
-import type { QueryBuilder } from "jazz-tools";
-import { check, report } from "../entitlement/entitlement.service.ts";
-import type { AllowanceTables, Assignment } from "../entitlement/entitlement.tables.ts";
-import type { CustomerProvider, CustomerTables } from "../customer/customer.ts";
-import {
-  upsertCustomerWithNotification,
-  type UpsertCustomerInput,
-} from "../customer/upsertCustomer.command.ts";
-import { deleteCustomer } from "../customer/deleteCustomer.command.ts";
-import type { BillingHttpHandler } from "../http/billing.handler.ts";
+import { Effect, Exit, Scope } from "effect";
+import { Jazz } from "jazz-tools/effect";
+import type { Jazz as SuppliedJazz } from "jazz-tools/backend";
 import { SynzaError } from "../error/synzaError.ts";
 import { executePromise } from "../error/executePromise.ts";
-import type { PurchaseInput } from "../subscription/purchase.model.ts";
-import type { PurchaseCoreTables, PurchaseIntegration } from "../subscription/purchaseIntegration.model.ts";
-import { subscribe } from "../subscription/subscribe.service.ts";
+import type { SubscriptionCallbacks } from "../subscription/callbacks.service.ts";
+import { startSynzaRuntime } from "./synza.runtime.ts";
 import {
-  notifySubscriptionChange,
-  type SubscriptionCallbacks,
-} from "../subscription/callbacks.service.ts";
-import type { SynzaRuntime } from "./synza.runtime.ts";
+  CatalogValidationError,
+  validateCatalog,
+  type PlanDeclaration,
+} from "../catalog/catalog.model.ts";
+import { validateBillingCompatibility } from "./billingCompatibility.ts";
+import { bindSynzaOperations, type SynzaContext } from "./synza.binding.ts";
+import {
+  resolveSynzaDefinition,
+  type BillingApp,
+  type PreparedPayment,
+  type SynzaPlugin,
+} from "./synza.plugin.ts";
 
-export type SynzaContext<
-  SubscriptionQuery extends QueryBuilder<Assignment> = QueryBuilder<Assignment>,
-> = {
-  readonly db: JazzDb;
-  readonly tables: CustomerTables & AllowanceTables<SubscriptionQuery> & PurchaseCoreTables;
+export type SynzaConfig = {
+  readonly plans: readonly PlanDeclaration[];
+  readonly plugins: readonly SynzaPlugin[];
+  readonly on?: SubscriptionCallbacks | undefined;
+  readonly returnUrlBase?: string | undefined;
+  readonly approvedReturnOrigins?: readonly string[] | undefined;
 };
 
-// @lat: [[provider#Dedicated integrations]]
-export type SynzaIntegration = {
-  readonly customerProvider: CustomerProvider;
-  readonly purchaseIntegration: PurchaseIntegration<SynzaError>;
+export type SynzaOptions = SynzaConfig & {
+  readonly storage: SuppliedJazz;
+  readonly app: BillingApp;
 };
 
-// @lat: [[boundaries#Execution layers]]
-// Internal composition only; storage initialization and worker ownership stay outside.
-// Both host surfaces execute the same guarded operations.
-export function bindSynzaOperations<SubscriptionQuery extends QueryBuilder<Assignment>>(options: {
-  readonly context: SynzaContext<SubscriptionQuery>;
-  readonly integration: SynzaIntegration;
-  readonly handler: BillingHttpHandler;
-  readonly runtime: SynzaRuntime;
+// @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
+export function createSynza(options: SynzaOptions) {
+  return acquireSynza(options).pipe(Effect.map((instance) => instance.effects));
+}
+
+// The Promise instance owns a process-lifetime scope, not the caller's individual calls.
+export function createSynzaPromise(options: SynzaOptions) {
+  return executePromise(
+    Effect.gen(function* () {
+      const lifetime = yield* Scope.make();
+      const instance = yield* acquireSynza(options).pipe(
+        Scope.provide(lifetime),
+        Effect.onError((cause) => Scope.close(lifetime, Exit.failCause(cause))),
+      );
+      return instance.promise;
+    }),
+  );
+}
+
+const acquireSynza = Effect.fnUntraced(function* (options: SynzaOptions) {
+  yield* Effect.try({
+    try: () => {
+      if (!Array.isArray(options.plans)) {
+        throw new CatalogValidationError("Plans must be an array.");
+      }
+      validateCatalog(options.plans);
+    },
+    catch: (cause) =>
+      new SynzaError({
+        code: "INVALID_INPUT",
+        message:
+          cause instanceof CatalogValidationError ? cause.message : "Invalid billing catalog.",
+      }),
+  });
+  const definition = yield* resolveSynzaDefinition(options);
+  yield* Effect.try({
+    try: () => validateBillingCompatibility(options.app, definition.tables),
+    catch: (cause) =>
+      cause instanceof SynzaError
+        ? cause
+        : new SynzaError({
+            code: "INVALID_INPUT",
+            message: "Invalid billing app.",
+          }),
+  });
+  yield* Effect.tryPromise({
+    try: () => options.storage.ready(),
+    catch: () =>
+      new SynzaError({
+        code: "SERVICE_UNAVAILABLE",
+        message: "Jazz could not be initialized.",
+      }),
+  });
+  const parent = yield* Scope.Scope;
+  const lifetime = yield* Scope.fork(parent);
+  const startup = Effect.gen(function* () {
+    const db = Jazz.fromDb(options.storage.db);
+    // Use the complete host app; never compile a billing-only replacement.
+    return yield* startSynzaOperations({
+      context: { db, tables: options.app },
+      prepare: definition.payment.prepare({ db, app: options.app, on: options.on }),
+      on: options.on,
+      returnUrlBase: options.returnUrlBase,
+      approvedReturnOrigins: options.approvedReturnOrigins ?? [],
+    });
+  });
+  return yield* startup.pipe(
+    Scope.provide(lifetime),
+    Effect.onError((cause) => Scope.close(lifetime, Exit.failCause(cause))),
+  );
+});
+
+// One assembly path for public creation and internal initialized-context callers.
+export const startSynzaOperations = Effect.fnUntraced(function* (options: {
+  readonly context: SynzaContext;
+  readonly prepare: Effect.Effect<PreparedPayment, SynzaError, Scope.Scope>;
   readonly on?: SubscriptionCallbacks | undefined;
   readonly returnUrlBase?: string | undefined;
   readonly approvedReturnOrigins: readonly string[];
 }) {
-  const { db, tables } = options.context;
-  const { customerProvider, purchaseIntegration } = options.integration;
-  const { guard, guardHandler } = options.runtime;
-  const on = options.on ? { ...options.on } : undefined;
-  const subscriptionOptions = {
-    db, tables, integration: purchaseIntegration, on,
-    returnUrlBase: options.returnUrlBase,
-    approvedReturnOrigins: [...options.approvedReturnOrigins],
-  };
-  const effects = {
-    check: (input: Parameters<typeof check>[2]) => guard(check<SubscriptionQuery>(db, tables, input)),
-    report: (input: Parameters<typeof report>[2]) => guard(report<SubscriptionQuery>(db, tables, input)),
-    upsertCustomer: (input: UpsertCustomerInput) =>
-      guard(
-        upsertCustomerWithNotification(db, tables, input, customerProvider, (customerId) =>
-          notifySubscriptionChange(on, customerId),
-        ).pipe(
-          Effect.mapError((error) => new SynzaError(error)),
-        ),
-      ),
-    deleteCustomer: (input: Parameters<typeof deleteCustomer>[2]) =>
-      guard(
-        deleteCustomer(db, tables, input, customerProvider).pipe(
-          Effect.mapError((error) => new SynzaError(error)),
-        ),
-      ),
-    subscribe: (input: PurchaseInput) => guard(subscribe(subscriptionOptions, input)),
-    handler: guardHandler(options.handler),
-  };
-  return {
-    effects,
-    promise: {
-      check: (input: Parameters<typeof check>[2]) => executePromise(effects.check(input)),
-      report: (input: Parameters<typeof report>[2]) => executePromise(effects.report(input)),
-      upsertCustomer: (input: UpsertCustomerInput) =>
-        executePromise(effects.upsertCustomer(input)),
-      deleteCustomer: (input: Parameters<typeof deleteCustomer>[2]) =>
-        executePromise(effects.deleteCustomer(input)),
-      subscribe: (input: PurchaseInput) => executePromise(effects.subscribe(input)),
-      handler: (request: Request) => executePromise(effects.handler(request)),
-    },
-  };
-}
+  const lifetime = yield* Scope.Scope;
+  const isClosed = () => lifetime.state._tag === "Closed";
+  const closed = new SynzaError({
+    code: "SERVICE_UNAVAILABLE",
+    message: "Billing startup scope is closed.",
+  });
+  if (isClosed()) return yield* Effect.fail(closed);
+  const prepared = yield* options.prepare;
+  // A host scope can close while readiness or provider verification is pending.
+  if (isClosed()) return yield* Effect.fail(closed);
+  const runtime = yield* startSynzaRuntime(prepared.processor);
+  return bindSynzaOperations({
+    ...options,
+    integration: prepared.integration,
+    handler: prepared.handler,
+    runtime,
+  });
+});

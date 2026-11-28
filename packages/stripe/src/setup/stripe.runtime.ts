@@ -1,26 +1,28 @@
 import { Effect } from "effect";
+import type { JazzDb } from "jazz-tools/effect";
+import type Stripe from "stripe";
 import { SynzaError } from "synza/effect";
-import { bindSynzaOperations } from "../../../synza/src/setup/createSynza.ts";
-import { startSynzaRuntime } from "../../../synza/src/setup/synza.runtime.ts";
+import type { SubscriptionCallbacks } from "../../../synza/src/subscription/callbacks.service.ts";
+import { stripeCustomerProvider } from "../customer/customer.binding.ts";
+import { makePurchaseIntegration } from "../subscription/purchase.binding.ts";
 import { makeStripeClient } from "../internal/stripeClient.ts";
 import { stripeRequestOptions } from "../internal/stripeRequest.ts";
 import { stripeDestination } from "../internal/stripeDestination.ts";
 import { makeStripeWebhookIngress } from "../webhook/webhook.ingress.ts";
-import { bindStripeIntegration } from "./stripe.binding.ts";
-import { makeStripeProcessor } from "./stripe.processor.ts";
+import { makeStripeProcessor, type StripeProcessorTables } from "./stripe.processor.ts";
 
 // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
-// Internal assembly over an initialized, schema-compatible billing context.
-// The enclosing initializer owns storage; this scope owns only processing.
-export const startStripeBilling = Effect.fnUntraced(function* (
-  options: Parameters<typeof bindStripeIntegration>[0] &
-    Parameters<typeof makeStripeProcessor>[0] & {
-      readonly signingSecret: string;
-      readonly tables: Parameters<typeof bindSynzaOperations>[0]["context"]["tables"];
-      readonly returnUrlBase?: string | undefined;
-      readonly approvedReturnOrigins: readonly string[];
-    },
-) {
+export type StripeBillingOptions = {
+  readonly db: JazzDb;
+  readonly tables: StripeProcessorTables;
+  readonly apiKey: string;
+  readonly signingSecret: string;
+  readonly stripeConfig?: Stripe.StripeConfig | undefined;
+  readonly on?: SubscriptionCallbacks | undefined;
+};
+
+// Provider preparation does not open admission or bind replacement core commands.
+export const prepareStripeBilling = Effect.fnUntraced(function* (options: StripeBillingOptions) {
   const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
   const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
     Effect.mapError(
@@ -32,18 +34,23 @@ export const startStripeBilling = Effect.fnUntraced(function* (
     ),
   );
   const ingress = makeStripeWebhookIngress({ ...options, destination });
-  const processor = yield* makeStripeProcessor(options);
-  const runtime = yield* startSynzaRuntime(processor);
-  return bindSynzaOperations({
-    context: { db: options.db, tables: options.tables },
-    integration: bindStripeIntegration(options),
-    on: options.on,
-    returnUrlBase: options.returnUrlBase,
-    approvedReturnOrigins: options.approvedReturnOrigins,
-    runtime,
-    handler: (request) =>
+  // @lat: [[provider#Dedicated integrations]]
+  // Capture settings only. Guarded clients stay original-request-local.
+  const captured = {
+    db: options.db,
+    tables: options.tables,
+    apiKey: options.apiKey,
+    stripeConfig: options.stripeConfig ? { ...options.stripeConfig } : undefined,
+  };
+  return {
+    integration: {
+      customerProvider: stripeCustomerProvider(captured),
+      purchaseIntegration: makePurchaseIntegration(captured),
+    },
+    processor: yield* makeStripeProcessor(options),
+    handler: (request: Request) =>
       new URL(request.url).pathname === "/synza/webhook"
         ? ingress(request)
         : Effect.succeed(new Response(null, { status: 404 })),
-  });
+  };
 });

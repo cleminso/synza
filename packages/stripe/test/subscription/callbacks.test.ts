@@ -5,8 +5,9 @@ import { SynzaError } from "synza/effect";
 import { feature, plan } from "synza";
 import { acceptReadyVersions, retainCatalogVersions, upsertCustomer } from "synza/effect";
 import { subscribe } from "../../src/subscription/subscribe.command.ts";
-import { bindStripeIntegration } from "../../src/setup/stripe.binding.ts";
-import { bindSynzaOperations } from "../../../synza/src/setup/createSynza.ts";
+import { stripeCustomerProvider } from "../../src/customer/customer.binding.ts";
+import { makePurchaseIntegration } from "../../src/subscription/purchase.binding.ts";
+import { bindSynzaOperations } from "../../../synza/src/setup/synza.binding.ts";
 import { startSynzaRuntime } from "../../../synza/src/setup/synza.runtime.ts";
 import type { SubscriptionCallbacks } from "../../../synza/src/subscription/callbacks.service.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
@@ -49,9 +50,13 @@ const bind = Effect.fnUntraced(function* (db: JazzDb, on: SubscriptionCallbacks)
     ready: Effect.void,
     stop: () => { Deferred.doneUnsafe(stop, Effect.void); },
   });
+  const dependencies = { db, tables: app, apiKey: "sk_test_unused" };
   return bindSynzaOperations({
     context: { db, tables: app },
-    integration: bindStripeIntegration({ db, tables: app, apiKey: "sk_test_unused" }),
+    integration: {
+      customerProvider: stripeCustomerProvider(dependencies),
+      purchaseIntegration: makePurchaseIntegration(dependencies),
+    },
     approvedReturnOrigins: ["https://app.example"],
     returnUrlBase: "https://app.example",
     on,

@@ -14,10 +14,7 @@ import { verifyCheckoutActivation } from "../../src/checkout/evidence.provider.t
 import { consumeCheckoutCompleted } from "../../src/checkout/consumeCompletedNotification.ts";
 import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
 import { WebhookAcceptanceUnknown } from "../../src/webhook/acceptance.ts";
-import {
-  claimWebhookEvent,
-  webhookClaimLeaseMilliseconds,
-} from "../../src/webhook/attempts.ts";
+import { claimWebhookEvent, webhookClaimLeaseMilliseconds } from "../../src/webhook/attempts.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import {
   makeCheckoutCompletedTransport,
@@ -25,9 +22,8 @@ import {
 } from "../fixtures/checkoutCompleted.fixture.ts";
 import { boundary } from "../fixtures/scheduledFree.fixture.ts";
 import { renewalEndsAt } from "../fixtures/invoicePaid.fixture.ts";
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
-import { startStripeBilling } from "../../src/setup/stripe.runtime.ts";
 import { makeStripeWebhookIngress } from "../../src/webhook/webhook.ingress.ts";
 import type { WebhookProcessingInput } from "../../src/webhook/processing.schema.ts";
 import { plan } from "synza";

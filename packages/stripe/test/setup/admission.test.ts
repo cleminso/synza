@@ -3,7 +3,7 @@ import { rejects } from "node:assert/strict";
 import { Deferred, Effect, Exit, Fiber, Scope } from "effect";
 import { feature, plan } from "synza";
 import { acceptReadyVersions, retainCatalogVersions, SynzaError, upsertCustomer } from "synza/effect";
-import { bindSynzaOperations } from "../../../synza/src/setup/createSynza.ts";
+import { bindSynzaOperations } from "../../../synza/src/setup/synza.binding.ts";
 import { startSynzaRuntime } from "../../../synza/src/setup/synza.runtime.ts";
 import { vi } from "vitest";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
@@ -27,31 +27,24 @@ const seedSelection = Effect.fnUntraced(function* () {
   return {
     db,
     purchaseIntegration: makePurchaseIntegration({ db, tables: app }),
-    customers: yield* db.all(app.synza_customers.orderBy("id")).pipe(
-      Effect.map((rows) => rows.map(({ id, customerId }) => ({ id, customerId }))),
-    ),
   };
 });
 
 describe("Billing runtime admission", () => {
   // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
-  it.effect.each(["effect", "promise", "http", "promiseHttp"] as const)(
-    "preserves an admitted %s result without holding disposal or closing supplied Jazz",
+  it.effect.each(["http", "promiseHttp"] as const)(
+    "keeps admitted %s handler work caller-owned across disposal",
     (surface) => Effect.gen(function* () {
-      const { db, customers, purchaseIntegration } = yield* seedSelection();
+      const db = yield* openWebhookStore();
       const scope = yield* Effect.acquireRelease(Scope.make(), (owned) => Scope.close(owned, Exit.void));
       const entered = yield* Deferred.make<void>();
       const released = yield* Deferred.make<void>();
       const finish = yield* Deferred.make<void>();
       const stopGate = yield* Deferred.make<void>();
       yield* Effect.addFinalizer(() => Deferred.succeed(finish, undefined).pipe(Effect.asVoid));
-      const pending = db.all(app.synza_customers.orderBy("id")).pipe(
-        Effect.mapError(() => new SynzaError({
-          code: "INTERNAL_ERROR", message: "Test storage read failed.",
-        })),
-        Effect.andThen(Deferred.succeed(entered, undefined)),
+      const pending = Deferred.succeed(entered, undefined).pipe(
         Effect.andThen(Deferred.await(finish)),
-        Effect.as({ status: "accepted" as const, paymentUrl: null, requiredAction: null }),
+        Effect.as(new Response(null, { status: 200 })),
         Effect.ensuring(Deferred.succeed(released, undefined)),
       );
       const admission = yield* startSynzaRuntime({
@@ -61,67 +54,30 @@ describe("Billing runtime admission", () => {
       }).pipe(Scope.provide(scope));
       const runtime = bindSynzaOperations({
         approvedReturnOrigins: ["https://app.example"],
-        returnUrlBase: "https://app.example",
         runtime: admission,
         context: { db, tables: app },
         integration: {
-          customerProvider: {
-            occupiedPlanVersions: () => Effect.succeed([]),
-            synchronize: () => Effect.void,
-            cleanUp: () => Effect.void,
-            deleteOwnedRecords: () => Effect.void,
-          },
-          purchaseIntegration: {
-            ...purchaseIntegration,
-            // Database-only admission can wait; no provider work runs in this transaction.
-            find: (tx, customerId, requestKey) =>
-              purchaseIntegration.find(tx, customerId, requestKey).pipe(
-                Effect.tap(() => pending),
-              ),
-          },
+          customerProvider,
+          purchaseIntegration: makePurchaseIntegration({ db, tables: app }),
         },
-        handler: () => pending.pipe(Effect.as(new Response(null, { status: 200 }))),
+        handler: () => pending,
       });
-      const input = {
-        customerId: "customer", planId: "plan", successUrl: "/success", cancelUrl: "/cancel",
-      };
       const request = new Request("https://app.example/billing");
-      const operation: Effect.Effect<number | undefined, SynzaError> =
-        surface === "effect" ? runtime.effects.subscribe(input).pipe(Effect.as(undefined))
-        : surface === "http" ? runtime.effects.handler(request).pipe(Effect.map((response) => response.status))
-        : Effect.tryPromise({
-          try: () => surface === "promise"
-            ? runtime.promise.subscribe(input).then((): number | undefined => undefined)
-            : runtime.promise.handler(request).then((response) => response.status),
-          catch: (error) => error instanceof SynzaError ? error : new SynzaError({
-            code: "INTERNAL_ERROR", message: "Unexpected test Promise failure.",
-          }),
-        });
-      const host = yield* operation.pipe(
-        Effect.exit,
-        Effect.forkChild,
-      );
+      const handle = () => surface === "http"
+        ? runtime.effects.handler(request)
+        : Effect.promise(() => runtime.promise.handler(request));
+      const host = yield* handle().pipe(Effect.forkChild);
       yield* Deferred.await(entered);
       yield* Scope.close(scope, Exit.void);
       yield* Effect.yieldNow;
       assert.isFalse(Deferred.isDoneUnsafe(released), "Admitted work stays caller-owned.");
       assert.isUndefined(host.pollUnsafe(), "Disposal must not cancel admitted work.");
-      assert.strictEqual(
-        (yield* Effect.flip(runtime.effects.subscribe(input))).code,
-        "SERVICE_UNAVAILABLE",
-      );
-      assert.strictEqual((yield* runtime.effects.handler(request)).status, 503);
+      assert.strictEqual((yield* handle()).status, 503);
       yield* Deferred.succeed(finish, undefined);
       const result = yield* Fiber.join(host);
-      assert.isTrue(Exit.isSuccess(result));
-      if (Exit.isSuccess(result)) {
-        assert.strictEqual(result.value, surface === "http" || surface === "promiseHttp" ? 200 : undefined);
-      }
+      assert.strictEqual(result.status, 200);
       assert.isTrue(Deferred.isDoneUnsafe(released));
-      assert.deepStrictEqual(
-        (yield* db.all(app.synza_customers.orderBy("id"))).map(({ id, customerId }) => ({ id, customerId })),
-        customers,
-      );
+      assert.isEmpty(yield* db.all(app.synza_customers.orderBy("id")));
     }),
   );
 
@@ -361,34 +317,5 @@ describe("Billing runtime admission", () => {
         assert.isTrue(inspected);
         assert.isEmpty(yield* db.all(app.synza_customers.orderBy("id")));
       }),
-  );
-
-  it.effect("releases processor startup resources when scoped setup fails", () =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      let released = false;
-      const startupError = new SynzaError({
-        code: "SERVICE_UNAVAILABLE",
-        message: "Processor startup failed.",
-      });
-      const error = yield* Effect.flip(
-        Effect.scoped(
-          startSynzaRuntime({
-            run: Effect.fail(startupError).pipe(
-              Effect.onExit(() =>
-                Effect.sync(() => {
-                  released = true;
-                }),
-              ),
-            ),
-            ready: Effect.never,
-            stop: () => {},
-          }),
-        ),
-      );
-      assert.strictEqual(error, startupError);
-      assert.isTrue(released);
-      assert.isEmpty(yield* db.all(app.synza_customers.orderBy("id")));
-    }),
   );
 });

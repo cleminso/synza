@@ -2,19 +2,24 @@ import { assert, describe, it } from "@effect/vitest";
 import { Clock, Deferred, Effect, Exit, Fiber, Queue, Scope, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import Stripe from "stripe";
+import { stripe } from "@synza/stripe";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJazz, sqlite } from "jazz-tools/backend";
 import { Jazz, JazzError, type JazzDb } from "jazz-tools/effect";
 import { feature, plan } from "synza";
-import { acceptReadyVersions, retainCatalogVersions, upsertCustomer } from "synza/effect";
-import { startStripeBilling } from "../../src/setup/stripe.runtime.ts";
+import {
+  acceptReadyVersions,
+  createSynza as createBilling,
+  retainCatalogVersions,
+  upsertCustomer,
+} from "synza/effect";
 import type { SubscriptionCallbacks } from "../../src/effect.ts";
 import { makeStripeWebhookIngress } from "../../src/webhook/webhook.ingress.ts";
 import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
 import { assertRenewedAllowances, makeInvoicePaidTransport, renewalEndsAt, seedInvoicePaid } from "../fixtures/invoicePaid.fixture.ts";
 import { boundary, makeScheduledFreeTransport, seedScheduledFree } from "../fixtures/scheduledFree.fixture.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
@@ -411,10 +416,10 @@ describe("Assembled Stripe billing", () => {
           (value) => Effect.promise(() => value.close()),
         );
         yield* Effect.promise(() => backend.ready());
-        return Jazz.fromDb(backend.db);
+        return { backend, db: Jazz.fromDb(backend.db) };
       });
       const retained = yield* Effect.scoped(Effect.gen(function* () {
-        const db = yield* open();
+        const { db } = yield* open();
         const seed = yield* seedScheduledFree(db);
         yield* TestClock.setTime(boundary);
         const transport = makeScheduledFreeTransport(seed);
@@ -431,12 +436,15 @@ describe("Assembled Stripe billing", () => {
         assert.isEmpty(transport.requests);
         return { seed, before };
       }));
-      const db = yield* open();
+      const { backend, db } = yield* open();
       assert.deepStrictEqual(yield* billingState(db), retained.before);
       const transport = makeScheduledFreeTransport(retained.seed);
-      const runtime = yield* startStripeBilling({
-        db, tables: app, apiKey: "unused_test_key", signingSecret,
-        stripeConfig: { httpClient: transport.httpClient },
+      const runtime = yield* createBilling({
+        storage: backend, app, plans: [],
+        plugins: [stripe({
+          apiKey: "unused_test_key", signingSecret,
+          stripeConfig: { httpClient: transport.httpClient },
+        })],
         returnUrlBase: "https://app.example", approvedReturnOrigins: ["https://app.example"],
       });
       yield* Stream.runHead(db.stream(app.synza_stripe_webhook_event.where({
@@ -452,7 +460,7 @@ describe("Assembled Stripe billing", () => {
       assert.deepStrictEqual(accepted.reportReceipts, retained.before.reportReceipts);
       assert.strictEqual(accepted.webhookEvents[0]!.id, retained.before.webhookEvents[0]!.id);
       assert.deepStrictEqual(accepted.webhookEvents[0]!.processingInput, retained.before.webhookEvents[0]!.processingInput);
-      assert.strictEqual((yield* runtime.effects.handler(webhookRequest(
+      assert.strictEqual((yield* runtime.handler(webhookRequest(
         transport.subscription, "customer.subscription.updated", retained.seed.input.webhookIdentities.eventId,
       ))).status, 200);
       assert.deepStrictEqual(yield* billingState(db), accepted);
