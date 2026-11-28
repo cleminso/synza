@@ -10,7 +10,12 @@ import {
   type UpsertCustomerInput,
 } from "../customer/upsertCustomer.command.ts";
 import { deleteCustomer } from "../customer/deleteCustomer.command.ts";
-import type { BillingHttpHandler } from "../http/billing.handler.ts";
+import {
+  makeBillingHandler,
+  type BillingHttpHandler,
+  type BillingHttpOptions,
+} from "../http/billing.handler.ts";
+import { setupHttpCustomer } from "../http/setupCustomer.service.ts";
 import { SynzaError } from "../error/synzaError.ts";
 import {
   customerPortal,
@@ -53,18 +58,20 @@ export type SynzaIntegration = {
 // @lat: [[boundaries#Execution layers]]
 // Internal composition only; storage initialization and worker ownership stay outside.
 // Both host surfaces execute the same guarded operations.
-export function bindSynzaOperations<SubscriptionQuery extends QueryBuilder<Assignment>>(options: {
-  readonly context: SynzaContext<SubscriptionQuery>;
-  readonly integration: SynzaIntegration;
-  readonly handler: BillingHttpHandler;
-  readonly runtime: SynzaRuntime;
-  readonly on?: SubscriptionCallbacks | undefined;
-  readonly returnUrlBase?: string | undefined;
-  readonly approvedReturnOrigins: readonly string[];
-}) {
+export function bindSynzaOperations<SubscriptionQuery extends QueryBuilder<Assignment>>(
+  options: BillingHttpOptions & {
+    readonly context: SynzaContext<SubscriptionQuery>;
+    readonly integration: SynzaIntegration;
+    readonly handler: BillingHttpHandler;
+    readonly runtime: SynzaRuntime;
+    readonly on?: SubscriptionCallbacks | undefined;
+    readonly returnUrlBase?: string | undefined;
+    readonly approvedReturnOrigins: readonly string[];
+  },
+) {
   const { db, tables } = options.context;
   const { customerProvider, purchaseIntegration, billingReads } = options.integration;
-  const { guard, guardHandler } = options.runtime;
+  const { guard } = options.runtime;
   const on = options.on ? { ...options.on } : undefined;
   const subscriptionOptions = {
     db,
@@ -74,6 +81,38 @@ export function bindSynzaOperations<SubscriptionQuery extends QueryBuilder<Assig
     returnUrlBase: options.returnUrlBase,
     approvedReturnOrigins: [...options.approvedReturnOrigins],
   };
+  const portalOptions = {
+    db,
+    tables,
+    createSession: options.integration.createCustomerPortalSession,
+    returnUrlBase: options.returnUrlBase,
+    approvedReturnOrigins: subscriptionOptions.approvedReturnOrigins,
+  };
+  const handler = makeBillingHandler({
+    basePath: options.basePath,
+    identify: options.identify,
+    approvedRequestOrigins: options.approvedRequestOrigins,
+    runtime: options.runtime,
+    webhook: options.handler,
+    execute: Effect.fnUntraced(function* (identity, command) {
+      const prepared = yield* setupHttpCustomer(
+        {
+          db,
+          tables,
+          customerProvider,
+          purchaseIntegration,
+          on,
+          returnUrlBase: options.returnUrlBase,
+          approvedReturnOrigins: subscriptionOptions.approvedReturnOrigins,
+        },
+        identity,
+        command,
+      );
+      return yield* prepared.action === "subscribe"
+        ? subscribe(subscriptionOptions, prepared.input)
+        : customerPortal(portalOptions, prepared.input);
+    }),
+  });
   const effects = {
     getCustomer: (input: GetCustomerInput) => guard(getCustomer(db, tables, billingReads, input)),
     listCustomers: (input?: ListCustomersInput) =>
@@ -97,20 +136,8 @@ export function bindSynzaOperations<SubscriptionQuery extends QueryBuilder<Assig
         ),
       ),
     subscribe: (input: PurchaseInput) => guard(subscribe(subscriptionOptions, input)),
-    customerPortal: (input: CustomerPortalInput) =>
-      guard(
-        customerPortal(
-          {
-            db,
-            tables,
-            createSession: options.integration.createCustomerPortalSession,
-            returnUrlBase: options.returnUrlBase,
-            approvedReturnOrigins: subscriptionOptions.approvedReturnOrigins,
-          },
-          input,
-        ),
-      ),
-    handler: guardHandler(options.handler),
+    customerPortal: (input: CustomerPortalInput) => guard(customerPortal(portalOptions, input)),
+    handler,
   };
   return {
     effects,

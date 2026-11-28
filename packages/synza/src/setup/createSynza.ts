@@ -3,6 +3,7 @@ import { Jazz } from "jazz-tools/effect";
 import type { Jazz as SuppliedJazz } from "jazz-tools/backend";
 import { SynzaError } from "../error/synzaError.ts";
 import { executePromise } from "../error/executePromise.ts";
+import { validateBillingHttpOptions, type BillingHttpOptions } from "../http/billing.handler.ts";
 import type { SubscriptionCallbacks } from "../subscription/callbacks.service.ts";
 import { startSynzaRuntime } from "./synza.runtime.ts";
 import {
@@ -19,7 +20,7 @@ import {
   type SynzaPlugin,
 } from "./synza.plugin.ts";
 
-export type SynzaConfig = {
+export type SynzaConfig = BillingHttpOptions & {
   readonly plans: readonly PlanDeclaration[];
   readonly plugins: readonly SynzaPlugin[];
   readonly on?: SubscriptionCallbacks | undefined;
@@ -58,6 +59,7 @@ const acquireSynza = Effect.fnUntraced(function* (options: SynzaOptions) {
         throw new CatalogValidationError("Plans must be an array.");
       }
       validateCatalog(options.plans);
+      validateBillingHttpOptions(options);
     },
     catch: (cause) =>
       new SynzaError({
@@ -96,6 +98,9 @@ const acquireSynza = Effect.fnUntraced(function* (options: SynzaOptions) {
       on: options.on,
       returnUrlBase: options.returnUrlBase,
       approvedReturnOrigins: options.approvedReturnOrigins ?? [],
+      basePath: options.basePath,
+      identify: options.identify,
+      approvedRequestOrigins: options.approvedRequestOrigins,
     });
   });
   return yield* startup.pipe(
@@ -105,13 +110,15 @@ const acquireSynza = Effect.fnUntraced(function* (options: SynzaOptions) {
 });
 
 // One assembly path for public creation and internal initialized-context callers.
-export const startSynzaOperations = Effect.fnUntraced(function* (options: {
-  readonly context: SynzaContext;
-  readonly prepare: Effect.Effect<PreparedPayment, SynzaError, Scope.Scope>;
-  readonly on?: SubscriptionCallbacks | undefined;
-  readonly returnUrlBase?: string | undefined;
-  readonly approvedReturnOrigins: readonly string[];
-}) {
+export const startSynzaOperations = Effect.fnUntraced(function* (
+  options: BillingHttpOptions & {
+    readonly context: SynzaContext;
+    readonly prepare: Effect.Effect<PreparedPayment, SynzaError, Scope.Scope>;
+    readonly on?: SubscriptionCallbacks | undefined;
+    readonly returnUrlBase?: string | undefined;
+    readonly approvedReturnOrigins: readonly string[];
+  },
+) {
   const lifetime = yield* Scope.Scope;
   const isClosed = () => lifetime.state._tag === "Closed";
   const closed = new SynzaError({

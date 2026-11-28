@@ -57,9 +57,7 @@ export const prepareStripeBilling = Effect.fnUntraced(function* (options: Stripe
         ),
     },
     processor: yield* makeStripeProcessor(options),
-    handler: (request: Request) =>
-      new URL(request.url).pathname === "/synza/webhook"
-        ? ingress(request)
-        : Effect.succeed(new Response(null, { status: 404 })),
+    // Core routes the original Request; Stripe owns raw-body verification only.
+    handler: ingress,
   };
 });

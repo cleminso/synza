@@ -99,7 +99,7 @@ The client transport follows these agreed rules. They do not establish implement
 | Concern | Contract |
 | --- | --- |
 | API root | Client `baseURL` defaults to `/synza` on the frontend origin. Append `/api` to form the API prefix. An absolute root, such as `https://api.example.com/synza`, supports a separate API origin. |
-| Mounting | The server mount path matches the client root's path. Forward the original request path to `billing.handler(request)` without stripping that prefix. |
+| Mounting | Server `basePath` defaults to `/synza` and matches the client root's path. Forward the original request path to `billing.handler(request)` without stripping that prefix. |
 | Credentials | Send requests with `credentials: "include"`. The host configures authentication cookies; browser cookie policy can still prevent their delivery. |
 
 All routes use `billing.handler(request)`. Replace `/synza` with the configured root path; no legacy aliases are added.
@@ -133,13 +133,13 @@ Customer-scoped HTTP handling identifies and upserts the Customer as needed. [[s
 
 `customerPortal` has the same name on both surfaces. The trusted server shape is `billing.customerPortal({ customerId, returnUrl })`; the client shape above omits `customerId` because the host resolves it. Both return `{ url }` for navigation, not accepted billing activation. The host authorizes the capabilities it enables in the [[stripe#Financial records and host interaction|merchant-configured portal]].
 
-Configured server instances implement portal execution through shared Effect operations and Promise wrappers. HTTP and browser portal commands remain targets. [[openCustomerPortal]] owns independent sessions, unknown outcomes, and removal admission.
+Configured server and HTTP surfaces share portal execution. [[openCustomerPortal]] owns independent sessions, unknown outcomes, and removal admission.
 
 `subscribe` returns the [[billingApi#Billing interaction results|billing interaction result]], not a raw provider Subscription. Neither a navigation URL nor returning from a provider page establishes access.
 
 ## Return destinations
 
-The host selects the approved frontend base for each request and approves return destinations through the existing authorization boundary. These are agreed rules, not implemented configuration fields.
+The host selects the approved frontend base for each request and approves return destinations through the existing authorization boundary. Configured instances use `returnUrlBase` and `approvedReturnOrigins`. Request-origin approval remains separate.
 
 Accept explicit absolute URLs or root-relative paths such as `/billing` for `successUrl`, `cancelUrl`, and `returnUrl`. Resolve root-relative paths against the host-selected, approved frontend base. Without an explicit base, require absolute URLs, including for trusted server calls. Never infer the base or destination approval from request headers, including Origin or Referer. The billing API base URL does not select the frontend base.
 
@@ -284,7 +284,9 @@ type Identify = (
 
 The host authenticates, resolves the Customer, and authorizes the action in this callback. It may ignore context fields it does not need. Profile values follow [[customers#Setup and profile|Customer rules]]; the result contains no Caller or permission object.
 
-Routing, validation, identification, and HTTP error encoding remain unimplemented.
+Configured instances implement routing, validation, identification, and HTTP error encoding. `identify` is optional for trusted-server and webhook-only use; Customer HTTP commands reject access when it is absent.
+
+Automatic setup checks retained purchase intent and destinations in its acceptance transaction, before Customer writes. Terminal purchase replay skips setup, including during removal while retained records exist. Unresolved work does not gain that exception.
 
 Return null for failed identification (`UNAUTHENTICATED`, HTTP 401). Signal action denial with `SynzaError` code `FORBIDDEN` (HTTP 403). Unexpected callback exceptions become `INTERNAL_ERROR` with a safe HTTP 500 message. No separate authorization callback or callback-only error type is required.
 

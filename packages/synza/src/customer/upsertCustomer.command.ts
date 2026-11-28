@@ -1,5 +1,6 @@
 import { DateTime, Effect, Equivalence, Predicate, Schema } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
+import { SynzaError } from "../error/synzaError.ts";
 import { initialMeteredAllowance } from "../entitlement/entitlement.model.ts";
 import { nextSequence } from "../jazz/quantity.ts";
 import { selectReadyVersions, type PlanFields } from "../catalog/catalog.model.ts";
@@ -17,6 +18,7 @@ import type {
   CustomerProfile,
   CustomerProvider,
   CustomerTables,
+  CustomerRow,
   DefaultAssignmentInsert,
 } from "./customer.ts";
 
@@ -68,12 +70,18 @@ export const upsertCustomer = Effect.fnUntraced(function* (
 });
 
 // Internal configuration shares the public operation's acceptance and synchronization path.
-export const upsertCustomerWithNotification = Effect.fnUntraced(function* (
+export const upsertCustomerWithNotification = Effect.fnUntraced(function* <
+  E extends SynzaError = never,
+>(
   db: JazzDb,
   tables: CustomerTables,
   input: UpsertCustomerInput,
   provider: CustomerProvider,
   notifyCustomerUpdated: (customerId: string) => Effect.Effect<void>,
+  beforeSetup?: (
+    tx: JazzTransaction,
+    existing: CustomerRow | undefined,
+  ) => Effect.Effect<"setup" | "skip", E>,
 ) {
   const request = yield* Effect.try({
     try: () => validateCustomerInput(input),
@@ -90,13 +98,14 @@ export const upsertCustomerWithNotification = Effect.fnUntraced(function* (
       message: "The payment integration is unavailable.",
     });
   }
-  const accepted = yield* acceptCustomerSetup(db, tables, request, provider);
+  const accepted = yield* acceptCustomerSetup(db, tables, request, provider, beforeSetup);
   // @lat: [[appEvents#Trigger scope]]
   // Notify accepted defaults even when later provider synchronization fails.
   if (accepted.newAssignments.length > 0) yield* notifyCustomerUpdated(accepted.customer.id);
   // @lat: [[setupCustomer#Failure boundaries]]
   // An unconfirmed local acceptance cannot authorize a provider request.
-  if (request.upsertProviderCustomer) yield* provider.synchronize(db, accepted.rowId);
+  if (!accepted.skipped && request.upsertProviderCustomer)
+    yield* provider.synchronize(db, accepted.rowId);
   return accepted.customer;
 });
 
@@ -173,17 +182,33 @@ const activateDefaults = Effect.fnUntraced(function* (
   return { billingSequence: sequence, newAssignments };
 });
 
-const acceptCustomerSetup = Effect.fnUntraced(function* (
+const acceptCustomerSetup = Effect.fnUntraced(function* <E extends SynzaError = never>(
   db: JazzDb,
   tables: CustomerTables,
   input: UpsertCustomerInput,
   provider: CustomerProvider,
+  beforeSetup?: (
+    tx: JazzTransaction,
+    existing: CustomerRow | undefined,
+  ) => Effect.Effect<"setup" | "skip", E>,
 ) {
   const { id, email, name, metadata } = input;
   const setup = Effect.fnUntraced(function* (tx: JazzTransaction) {
     // @lat: [[storage#Customer setup acceptance]]
     // The empty exact-ID predicate participates in acceptance, as do the default occupancy reads.
     const existing = yield* findCustomer(tx, tables.synza_customers, id);
+    // The caller can authorize read-only replay, not removal bypass for new setup.
+    const decision = beforeSetup ? yield* beforeSetup(tx, existing) : "setup";
+    if (decision === "skip" && existing) {
+      const customer: CustomerProfile & { readonly id: string } = { id };
+      return {
+        skipped: true,
+        rowId: existing.id,
+        billingSequence: existing.billingSequence,
+        newAssignments: [],
+        customer,
+      };
+    }
     if (existing && existing.removalId !== null) {
       return yield* new CustomerError({
         code: "CONFLICT",
@@ -227,6 +252,7 @@ const acceptCustomerSetup = Effect.fnUntraced(function* (
       } satisfies Partial<CustomerInsert>);
     }
     return {
+      skipped: false,
       rowId: row.id,
       billingSequence,
       newAssignments,
@@ -248,13 +274,15 @@ const acceptCustomerSetup = Effect.fnUntraced(function* (
       ),
     ),
   ).pipe(
-    Effect.mapError(mapStorageError),
+    Effect.mapError((error): CustomerError | E =>
+      error instanceof SynzaError ? error : mapStorageError(error),
+    ),
     Effect.catchIf(
       (error) => error.code === "OUTCOME_UNKNOWN",
       (error) =>
         Effect.gen(function* () {
           const expected = attempted;
-          if (!expected) return yield* error;
+          if (!expected || expected.skipped) return yield* Effect.fail(error);
           const rows = yield* db
             .all(tables.synza_customers.where({ customerId: id }), { tier: "remote" })
             .pipe(Effect.mapError(() => error));
@@ -270,12 +298,14 @@ const acceptCustomerSetup = Effect.fnUntraced(function* (
             row.name !== (expected.customer.name ?? null) ||
             !metadataMatches(row.metadata, expected.customer.metadata)
           )
-            return yield* error;
+            return yield* Effect.fail(error);
           // @lat: [[storage#Customer setup acceptance]]
           // Customer state alone cannot prove that this attempt's defaults were accepted.
           if (expected.newAssignments.length > 0) {
             const assignments = yield* db
-              .all(tables.synza_subscriptions.where({ customerId: expected.rowId }), { tier: "remote" })
+              .all(tables.synza_subscriptions.where({ customerId: expected.rowId }), {
+                tier: "remote",
+              })
               .pipe(Effect.mapError(() => error));
             if (
               expected.newAssignments.some(
@@ -287,7 +317,7 @@ const acceptCustomerSetup = Effect.fnUntraced(function* (
                   ),
               )
             )
-              return yield* error;
+              return yield* Effect.fail(error);
           }
           return expected;
         }),

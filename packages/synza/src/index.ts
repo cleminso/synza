@@ -9,6 +9,7 @@ export type {
 export { SynzaError } from "./error/synzaError.ts";
 export { createSynzaPromise as createSynza } from "./setup/createSynza.ts";
 export type { SynzaConfig, SynzaOptions } from "./setup/createSynza.ts";
+export type { Identify, IdentifyContext, CustomerIdentity } from "./http/billing.handler.ts";
 export { check, report } from "./entitlement/allowance.promise.ts";
 export type {
   CheckInput,

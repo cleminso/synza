@@ -3,10 +3,13 @@
 Complete the agreed server, HTTP, browser-command, and local-read interfaces. Domain ledgers own billing decisions; this scope owns their public integration.
 
 - [ ] [ready] Implement the agreed Billing API.
-  - Next action: implement the remaining HTTP and browser interfaces.
+  - Next action: implement the browser command interface.
   - Steps:
     - [ ] Complete HTTP and browser types and error encoding. Configured server methods share Effect operations and thin Promise execution.
-    - [ ] Implement command routing, JSON validation, host identification and action authorization, trusted-ID checks, return-destination validation, and HTTP error encoding.
+    - [x] [done] Implement command routing, JSON validation, host identification and action authorization, trusted-ID checks, return-destination validation, and HTTP error encoding.
+      - Evidence: [HTTP boundary](../packages/synza/test/http/handler.test.ts), [transaction-local setup](../packages/synza/test/http/setupCustomer.test.ts), and [assembled commands](../packages/stripe/test/setup/http.test.ts).
+      - Outcome: one request admission covers identification, setup, and execution. Terminal replay skips setup. Original request keys and captured destinations remain authoritative. Webhook verification receives the original unread Request.
+      - Limits: local execution uses native Jazz memory and provider capabilities or transport doubles. Live-provider behavior, deployed cookie/CORS policy, and remote authority remain unverified.
     - [ ] Implement the agreed browser commands and response decoding, credentials, and transport errors without automatic mutation retries.
     - [x] [done] Expose Customer summaries and local financial reads on both configured server surfaces.
       - Outcome: get/list return local Customer, Subscription, and eligible Entitlement summaries. Invoice and saved-method lists return accepted observations without provider calls.
@@ -17,7 +20,7 @@ Complete the agreed server, HTTP, browser-command, and local-read interfaces. Do
       - Evidence: [shared operation](../packages/synza/src/customer/customerPortal.command.ts), [Stripe execution](../packages/stripe/src/customer/customerPortal.command.ts), [configured portal checks](../packages/stripe/test/customer/portal.test.ts), and [public types](../packages/stripe/typetest/portal.types.ts).
       - Limits: native Jazz memory and Stripe transport doubles. Live portal behavior and remote authority remain unverified.
       - Exclusions: HTTP/browser commands, persistent portal sessions, settings provisioning, and remote revocation.
-    - [ ] Complete HTTP domain-command wiring and best-effort app-callback dispatch, not durable delivery.
+    - [x] [done] Connect HTTP commands to shared domain operations and existing best-effort callbacks.
     - [ ] Verify surface parity, authority acceptance, boundary failures, summary exposure, financial-query work, and callback failure behavior.
   - Complete when: the agreed public interfaces are usable over their owning operations, without a second billing implementation or undocumented read endpoints.
 
@@ -29,4 +32,4 @@ Public exports: [Effect](../packages/synza/src/effect.ts) and [root](../packages
 
 - [x] [done] Define internal [identification and HTTP contracts](../packages/synza/src/http/billing.handler.ts).
   - Evidence: one `identify` callback. [Internal composition](../packages/synza/src/setup/synza.binding.ts) shares Effect/Promise operations and delegates the original Request.
-  - Limits: HTTP routing, parsing, authorization, and error encoding remain unimplemented. No public exports.
+  - Outcome: `identify` is configured on supplied-Jazz instances; public types are exported on both server surfaces. HTTP routing, parsing, authorization, and error encoding use the shared core boundary.

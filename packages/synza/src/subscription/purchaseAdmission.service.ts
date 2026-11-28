@@ -107,15 +107,41 @@ export const resolvePurchase = Effect.fnUntraced(function* <E>(
   prepared: Effect.Success<ReturnType<typeof preparePurchase>>,
   integration: PurchaseStore<E>,
 ) {
-  const { request, approvedOrigins, returnUrlBase } = prepared;
-  const { requestKey } = request;
+  const { request } = prepared;
   const customer = yield* findCustomer(tx, tables.synza_customers, request.customerId);
   if (!customer) {
     return yield* new PurchaseError({ code: "NOT_FOUND", message: "Customer not found." });
   }
+  const intent = yield* resolvePurchaseIntent(tx, prepared, integration, customer);
+  if (intent.kind === "retained") return { ...intent, customer };
+  // @lat: [[storage#Purchase admission]]
+  // Capture and all admission predicates share authority acceptance. Expired access
+  // does not release an assignment, and uncertain work does not release occupancy.
+  if (customer.removalId !== null) {
+    return yield* conflict("Customer removal is in progress.");
+  }
+  return {
+    kind: "selection" as const,
+    customer,
+    requestKey: request.requestKey,
+    capturedIntent: intent.capturedIntent,
+    ...(yield* resolveSelection(tx, tables, integration, customer, request.planId)),
+  };
+});
+
+// @lat: [[billingApi#Return destinations]]
+// HTTP setup and authoritative acceptance validate retained identity under the
+// same transaction-local rule, before either can write Customer or purchase state.
+export const resolvePurchaseIntent = Effect.fnUntraced(function* <E>(
+  tx: JazzTransaction,
+  prepared: Effect.Success<ReturnType<typeof preparePurchase>>,
+  integration: PurchaseStore<E>,
+  customer: CustomerRow | undefined,
+) {
+  const { request, approvedOrigins, returnUrlBase } = prepared;
   // @lat: [[purchases#Reentry and replay]]
   // Resolve the key before current Catalog, occupancy, or relative destination capture.
-  const bindings = yield* integration.find(tx, customer.id, requestKey);
+  const bindings = customer ? yield* integration.find(tx, customer.id, request.requestKey) : [];
   if (bindings.length > 1) return yield* invalidEvidence();
   const existing = bindings[0];
   if (existing) {
@@ -138,24 +164,15 @@ export const resolvePurchase = Effect.fnUntraced(function* <E>(
       try: () => resolveDestinations(capture, undefined, approvedOrigins),
       catch: (error) => (error instanceof PurchaseError ? error : invalidEvidence()),
     });
-    return { kind: "retained" as const, customer, operation: existing, capturedIntent: capture };
-  }
-  // @lat: [[storage#Purchase admission]]
-  // Capture and all admission predicates share authority acceptance. Expired access
-  // does not release an assignment, and uncertain work does not release occupancy.
-  if (customer.removalId !== null) {
-    return yield* conflict("Customer removal is in progress.");
+    return { kind: "retained" as const, operation: existing, capturedIntent: capture };
   }
   const destinations = yield* Effect.try({
     try: () => captureDestinations(request, returnUrlBase, approvedOrigins),
     catch: (error) => (error instanceof PurchaseError ? error : invalidEvidence()),
   });
   return {
-    kind: "selection" as const,
-    customer,
-    requestKey,
+    kind: "new" as const,
     capturedIntent: { planId: request.planId, ...destinations },
-    ...(yield* resolveSelection(tx, tables, integration, customer, request.planId)),
   };
 });
 

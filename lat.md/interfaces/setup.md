@@ -170,7 +170,11 @@ The `synza/vercel` entry point and `vercelAdapter()` are proposed. The namespace
 
 The host exports plain configuration from `billing.ts`. Runtime creation is separate. Package-owned plugin factories declare contributions without opening storage or requesting provider work.
 
-Export a named `billing` object or a default object. `SynzaConfig`, exported from `synza` and `synza/effect`, contains `plans`, `plugins`, optional `on`, and return policy (`returnUrlBase` and `approvedReturnOrigins`). It requires neither `storage` nor `app`.
+Export a named `billing` object or a default object. `SynzaConfig` contains Plans, plugins, callbacks, return policy, and optional HTTP configuration. It requires neither `storage` nor `app`.
+
+HTTP configuration uses `basePath` (default `/synza`), `identify`, and `approvedRequestOrigins`. The base path is a root-relative path without query, fragment, encoded segments, or dot segments. A trailing slash is removed. `/` mounts commands below `/api` and webhooks at `/webhook`.
+
+`identify` follows [[billingApi#Customer resolution]]. Request-origin approval follows [[authorization#Host boundary#HTTP controls]]. Neither field changes trusted server calls or webhook authentication.
 
 ```ts
 import type { SynzaConfig } from "synza";
@@ -193,7 +197,7 @@ Reject duplicate plugin identifiers, table-name collisions, and multiple payment
 
 The host passes Plan declarations as `plans`. Creation validates declarations but does not retain or publish the catalog. Dashboard execution and a plugin-authoring SDK are outside the implemented interface.
 
-Supplied-Jazz instances expose the [[billingApi|server methods]] and Stripe webhook ingress. [Setup work](../../todo.md/setup.md) and [Billing API work](../../todo.md/billingApi.md) track remaining integration.
+Supplied-Jazz instances expose the [[billingApi|server methods]], Customer HTTP commands, and Stripe webhook ingress. [Setup work](../../todo.md/setup.md) tracks managed-storage and lifecycle integration.
 
 ### Host-managed generation
 

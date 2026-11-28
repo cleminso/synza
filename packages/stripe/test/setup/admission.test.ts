@@ -2,7 +2,12 @@ import { assert, describe, it } from "@effect/vitest";
 import { rejects } from "node:assert/strict";
 import { Deferred, Effect, Exit, Fiber, Scope } from "effect";
 import { feature, plan } from "synza";
-import { acceptReadyVersions, retainCatalogVersions, SynzaError, upsertCustomer } from "synza/effect";
+import {
+  acceptReadyVersions,
+  retainCatalogVersions,
+  SynzaError,
+  upsertCustomer,
+} from "synza/effect";
 import { bindSynzaOperations } from "../../../synza/src/setup/synza.binding.ts";
 import { startSynzaRuntime } from "../../../synza/src/setup/synza.runtime.ts";
 import { vi } from "vitest";
@@ -35,53 +40,59 @@ describe("Billing runtime admission", () => {
   // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
   it.effect.each(["http", "promiseHttp"] as const)(
     "keeps admitted %s handler work caller-owned across disposal",
-    (surface) => Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const scope = yield* Effect.acquireRelease(Scope.make(), (owned) => Scope.close(owned, Exit.void));
-      const entered = yield* Deferred.make<void>();
-      const released = yield* Deferred.make<void>();
-      const finish = yield* Deferred.make<void>();
-      const stopGate = yield* Deferred.make<void>();
-      yield* Effect.addFinalizer(() => Deferred.succeed(finish, undefined).pipe(Effect.asVoid));
-      const pending = Deferred.succeed(entered, undefined).pipe(
-        Effect.andThen(Deferred.await(finish)),
-        Effect.as(new Response(null, { status: 200 })),
-        Effect.ensuring(Deferred.succeed(released, undefined)),
-      );
-      const admission = yield* startSynzaRuntime({
-        run: Deferred.await(stopGate),
-        ready: Effect.void,
-        stop: () => { Deferred.doneUnsafe(stopGate, Effect.void); },
-      }).pipe(Scope.provide(scope));
-      const runtime = bindSynzaOperations({
-        approvedReturnOrigins: ["https://app.example"],
-        runtime: admission,
-        context: { db, tables: app },
-        integration: {
-          billingReads: makeBillingReads(app),
-          createCustomerPortalSession: () => Effect.die("Unexpected portal session."),
-          customerProvider,
-          purchaseIntegration: makePurchaseIntegration({ db, tables: app }),
-        },
-        handler: () => pending,
-      });
-      const request = new Request("https://app.example/billing");
-      const handle = () => surface === "http"
-        ? runtime.effects.handler(request)
-        : Effect.promise(() => runtime.promise.handler(request));
-      const host = yield* handle().pipe(Effect.forkChild);
-      yield* Deferred.await(entered);
-      yield* Scope.close(scope, Exit.void);
-      yield* Effect.yieldNow;
-      assert.isFalse(Deferred.isDoneUnsafe(released), "Admitted work stays caller-owned.");
-      assert.isUndefined(host.pollUnsafe(), "Disposal must not cancel admitted work.");
-      assert.strictEqual((yield* handle()).status, 503);
-      yield* Deferred.succeed(finish, undefined);
-      const result = yield* Fiber.join(host);
-      assert.strictEqual(result.status, 200);
-      assert.isTrue(Deferred.isDoneUnsafe(released));
-      assert.isEmpty(yield* db.all(app.synza_customers.orderBy("id")));
-    }),
+    (surface) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const scope = yield* Effect.acquireRelease(Scope.make(), (owned) =>
+          Scope.close(owned, Exit.void),
+        );
+        const entered = yield* Deferred.make<void>();
+        const released = yield* Deferred.make<void>();
+        const finish = yield* Deferred.make<void>();
+        const stopGate = yield* Deferred.make<void>();
+        yield* Effect.addFinalizer(() => Deferred.succeed(finish, undefined).pipe(Effect.asVoid));
+        const pending = Deferred.succeed(entered, undefined).pipe(
+          Effect.andThen(Deferred.await(finish)),
+          Effect.as(new Response(null, { status: 200 })),
+          Effect.ensuring(Deferred.succeed(released, undefined)),
+        );
+        const admission = yield* startSynzaRuntime({
+          run: Deferred.await(stopGate),
+          ready: Effect.void,
+          stop: () => {
+            Deferred.doneUnsafe(stopGate, Effect.void);
+          },
+        }).pipe(Scope.provide(scope));
+        const runtime = bindSynzaOperations({
+          approvedReturnOrigins: ["https://app.example"],
+          runtime: admission,
+          context: { db, tables: app },
+          integration: {
+            billingReads: makeBillingReads(app),
+            createCustomerPortalSession: () => Effect.die("Unexpected portal session."),
+            customerProvider,
+            purchaseIntegration: makePurchaseIntegration({ db, tables: app }),
+          },
+          handler: () => pending,
+        });
+        const request = new Request("https://app.example/synza/webhook");
+        const handle = () =>
+          surface === "http"
+            ? runtime.effects.handler(request)
+            : Effect.promise(() => runtime.promise.handler(request));
+        const host = yield* handle().pipe(Effect.forkChild);
+        yield* Deferred.await(entered);
+        yield* Scope.close(scope, Exit.void);
+        yield* Effect.yieldNow;
+        assert.isFalse(Deferred.isDoneUnsafe(released), "Admitted work stays caller-owned.");
+        assert.isUndefined(host.pollUnsafe(), "Disposal must not cancel admitted work.");
+        assert.strictEqual((yield* handle()).status, 503);
+        yield* Deferred.succeed(finish, undefined);
+        const result = yield* Fiber.join(host);
+        assert.strictEqual(result.status, 200);
+        assert.isTrue(Deferred.isDoneUnsafe(released));
+        assert.isEmpty(yield* db.all(app.synza_customers.orderBy("id")));
+      }),
   );
 
   // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
@@ -94,7 +105,9 @@ describe("Billing runtime admission", () => {
       const admission = yield* startSynzaRuntime({
         run: Deferred.await(failure),
         ready: Effect.void,
-        stop: () => { Deferred.doneUnsafe(failure, Effect.void); },
+        stop: () => {
+          Deferred.doneUnsafe(failure, Effect.void);
+        },
       }).pipe(Scope.provide(scope));
       const runtime = bindSynzaOperations({
         approvedReturnOrigins: ["https://app.example"],
@@ -135,7 +148,9 @@ describe("Billing runtime admission", () => {
       };
       const delayed = runtime.effects.subscribe(input);
       assert.deepStrictEqual(yield* runtime.effects.subscribe(input), {
-        status: "accepted", paymentUrl: null, requiredAction: null,
+        status: "accepted",
+        paymentUrl: null,
+        requiredAction: null,
       });
       const accepted = yield* billingState(db);
       const transaction = vi.spyOn(db, "serializableTransaction");
@@ -220,7 +235,9 @@ describe("Billing runtime admission", () => {
       const admission = yield* startSynzaRuntime({
         run: Deferred.await(failure),
         ready: Effect.void,
-        stop: () => { Deferred.doneUnsafe(failure, Effect.void); },
+        stop: () => {
+          Deferred.doneUnsafe(failure, Effect.void);
+        },
       });
       const runtime = bindSynzaOperations({
         approvedReturnOrigins: ["https://app.example"],
@@ -287,7 +304,9 @@ describe("Billing runtime admission", () => {
         const admission = yield* startSynzaRuntime({
           run: Deferred.await(stopGate).pipe(Effect.onExit(() => inspectCleanup())),
           ready: Effect.void,
-          stop: () => { Deferred.doneUnsafe(stopGate, Effect.void); },
+          stop: () => {
+            Deferred.doneUnsafe(stopGate, Effect.void);
+          },
         }).pipe(Scope.provide(scope));
         const runtime = bindSynzaOperations({
           approvedReturnOrigins: ["https://app.example"],

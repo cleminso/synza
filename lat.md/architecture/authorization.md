@@ -49,7 +49,7 @@ CORS alone is not authorization or complete CSRF protection. Cookies can accompa
 
 Before Customer writes or provider effects, Synza requires a valid Origin on cookie-bearing billing mutations. Allow the API request's own origin or an explicitly host-approved request origin. Reject missing, malformed, and `null` Origin values; do not fall back to Referer. The host must ensure that the request URL presented to Synza reflects the intended API origin.
 
-Origin approval grants no billing permission and does not select a frontend base or approve a return destination. [[billingApi#Return destinations|Billing API]] owns frontend-base selection, destination approval, and captured destinations for retries. These HTTP rules are agreed contracts, not verified implementation behavior.
+Origin approval grants no billing permission and does not select a frontend base or approve a return destination. `approvedRequestOrigins` configures additional request origins. [[billingApi#Return destinations|Billing API]] owns destination approval and captured destinations for retries.
 
 Webhooks do not use the browser Origin gate. Keep [[stripeExecution#Processing and recovery decisions|signature verification and confirmed durable receipt before acknowledgment]] unchanged. Jazz permissions do not replace either boundary.
 
