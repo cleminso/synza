@@ -1,4 +1,9 @@
-import { Data, Option, Schema } from "effect";
+import { Data } from "effect";
+import {
+  approveReturnDestination,
+  resolveReturnDestination,
+} from "../billing/returnDestination.model.ts";
+import { SynzaError } from "../error/synzaError.ts";
 
 export class PurchaseError extends Data.TaggedError("PurchaseError")<{
   readonly code:
@@ -39,31 +44,19 @@ export type SubscribeResult = {
     | undefined;
 };
 
-const decodeUrl = Schema.decodeUnknownOption(Schema.URLFromString);
-
-// @lat: [[billingApi#Return destinations]]
-// Check raw text before URL parsing can discard controls or normalize backslashes.
-function absoluteDestination(value: string): URL {
-  if (value.trim() !== value || /[\p{Cc}\\]/u.test(value)) {
-    throw new PurchaseError({ code: "INVALID_INPUT", message: "Invalid return destination." });
+// Preserve the existing purchase failure type while sharing destination policy.
+function purchaseDestinations<A>(resolve: () => A): A {
+  try {
+    return resolve();
+  } catch (error) {
+    if (
+      error instanceof SynzaError &&
+      (error.code === "INVALID_INPUT" || error.code === "FORBIDDEN")
+    ) {
+      throw new PurchaseError({ code: error.code, message: error.message });
+    }
+    throw error;
   }
-  const parsed = decodeUrl(value);
-  if (Option.isNone(parsed)) {
-    throw new PurchaseError({ code: "INVALID_INPUT", message: "An absolute URL is required." });
-  }
-  const url = parsed.value;
-  const loopback =
-    url.hostname === "localhost" ||
-    url.hostname === "[::1]" ||
-    /^127(?:\.\d{1,3}){3}$/.test(url.hostname);
-  if (
-    url.username !== "" ||
-    url.password !== "" ||
-    (url.protocol !== "https:" && !(url.protocol === "http:" && loopback))
-  ) {
-    throw new PurchaseError({ code: "INVALID_INPUT", message: "Invalid return destination." });
-  }
-  return url;
 }
 
 /** Policy is immutable request data, not a host callback repeated by transaction retries. */
@@ -72,22 +65,13 @@ export function captureDestinations(
   returnUrlBase: string | undefined,
   approvedReturnOrigins: readonly string[],
 ) {
-  const base =
-    returnUrlBase === undefined
-      ? undefined
-      : approveDestination(returnUrlBase, approvedReturnOrigins);
-  return resolveDestinations(input, base, approvedReturnOrigins);
-}
-
-function approveDestination(value: string, approvedReturnOrigins: readonly string[]) {
-  const url = absoluteDestination(value);
-  if (!approvedReturnOrigins.includes(url.origin)) {
-    throw new PurchaseError({
-      code: "FORBIDDEN",
-      message: "Return destination is not approved.",
-    });
-  }
-  return url.href;
+  return purchaseDestinations(() => {
+    const base =
+      returnUrlBase === undefined
+        ? undefined
+        : approveReturnDestination(returnUrlBase, approvedReturnOrigins);
+    return resolveDestinations(input, base, approvedReturnOrigins);
+  });
 }
 
 // @lat: [[billingApi#Return destinations]]
@@ -97,24 +81,9 @@ export function resolveDestinations(
   returnUrlBase: string | undefined,
   approvedReturnOrigins: readonly string[],
 ) {
-  const resolve = (value: string) => {
-    if (value.trim() !== value || /[\p{Cc}\\]/u.test(value) || value.startsWith("//")) {
-      throw new PurchaseError({ code: "INVALID_INPUT", message: "Invalid return destination." });
-    }
-    if (value.startsWith("/")) {
-      if (returnUrlBase === undefined) {
-        throw new PurchaseError({ code: "INVALID_INPUT", message: "A frontend base is required." });
-      }
-      return approveDestination(
-        new URL(value, absoluteDestination(returnUrlBase)).href,
-        approvedReturnOrigins,
-      );
-    }
-    return approveDestination(value, approvedReturnOrigins);
-  };
-  return {
+  return purchaseDestinations(() => ({
     ...(returnUrlBase === undefined ? {} : { returnUrlBase }),
-    successUrl: resolve(input.successUrl),
-    cancelUrl: resolve(input.cancelUrl),
-  };
+    successUrl: resolveReturnDestination(input.successUrl, returnUrlBase, approvedReturnOrigins),
+    cancelUrl: resolveReturnDestination(input.cancelUrl, returnUrlBase, approvedReturnOrigins),
+  }));
 }

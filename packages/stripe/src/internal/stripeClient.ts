@@ -9,7 +9,7 @@ import type { RequestStep } from "../jazz/stripe.payloads.ts";
 export const makeStripeClient = Effect.fnUntraced(function* (
   key: string,
   config: Stripe.StripeConfig | undefined,
-  request?: RequestStep,
+  request?: Pick<RequestStep, "firstAttemptAt">,
 ) {
   const clock = yield* Clock.Clock;
   const firstAttemptAt = request?.firstAttemptAt;

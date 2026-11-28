@@ -3,7 +3,7 @@
 Complete the agreed server, HTTP, browser-command, and local-read interfaces. Domain ledgers own billing decisions; this scope owns their public integration.
 
 - [ ] [ready] Implement the agreed Billing API.
-  - Next action: implement the remaining HTTP, browser, and portal interfaces.
+  - Next action: implement the remaining HTTP and browser interfaces.
   - Steps:
     - [ ] Complete HTTP and browser types and error encoding. Configured server methods share Effect operations and thin Promise execution.
     - [ ] Implement command routing, JSON validation, host identification and action authorization, trusted-ID checks, return-destination validation, and HTTP error encoding.
@@ -12,7 +12,12 @@ Complete the agreed server, HTTP, browser-command, and local-read interfaces. Do
       - Outcome: get/list return local Customer, Subscription, and eligible Entitlement summaries. Invoice and saved-method lists return accepted observations without provider calls.
       - Evidence: [Customer reads](../packages/synza/test/customer/query.test.ts), [financial boundary](../packages/synza/test/billing/financialQuery.test.ts), [configured surfaces](../packages/stripe/test/setup/billingReads.test.ts), and [generated-host execution](../packages/cli/test/integration.test.ts).
       - Limits: native Jazz and local provider/capability doubles. Lists scan matching local records before pagination; bounded production query work and live-provider compatibility remain unverified. [Stripe execution](stripeExecution.md#missing-integration) owns observation consistency.
-    - [ ] Wire domain commands and provider portal navigation; implement best-effort app-callback dispatch, not durable delivery.
+    - [x] [done] Expose trusted server portal navigation on both configured surfaces.
+      - Outcome: existing active Customers can open merchant-default sessions after destination approval and provider-association recovery. [Portal journey](../lat.md/journeys/openCustomerPortal.md) owns independent-session and removal-admission rules.
+      - Evidence: [shared operation](../packages/synza/src/customer/customerPortal.command.ts), [Stripe execution](../packages/stripe/src/customer/customerPortal.command.ts), [configured portal checks](../packages/stripe/test/customer/portal.test.ts), and [public types](../packages/stripe/typetest/portal.types.ts).
+      - Limits: native Jazz memory and Stripe transport doubles. Live portal behavior and remote authority remain unverified.
+      - Exclusions: HTTP/browser commands, persistent portal sessions, settings provisioning, and remote revocation.
+    - [ ] Complete HTTP domain-command wiring and best-effort app-callback dispatch, not durable delivery.
     - [ ] Verify surface parity, authority acceptance, boundary failures, summary exposure, financial-query work, and callback failure behavior.
   - Complete when: the agreed public interfaces are usable over their owning operations, without a second billing implementation or undocumented read endpoints.
 

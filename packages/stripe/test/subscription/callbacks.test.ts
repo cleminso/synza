@@ -56,6 +56,7 @@ const bind = Effect.fnUntraced(function* (db: JazzDb, on: SubscriptionCallbacks)
     context: { db, tables: app },
     integration: {
       billingReads: makeBillingReads(app),
+      createCustomerPortalSession: () => Effect.die("Unexpected portal session."),
       customerProvider: stripeCustomerProvider(dependencies),
       purchaseIntegration: makePurchaseIntegration(dependencies),
     },

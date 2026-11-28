@@ -31,6 +31,7 @@ describe("configured local billing reads", () => {
             },
             purchaseIntegration: makePurchaseIntegration({ db, tables: app }),
             billingReads: makeBillingReads(app),
+            createCustomerPortalSession: forbidden,
           },
           handler: () => Effect.succeed(new Response(null, { status: 404 })),
           processor: {

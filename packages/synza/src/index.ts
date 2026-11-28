@@ -19,6 +19,10 @@ export type {
 export type { AllowanceTables } from "./entitlement/entitlement.tables.ts";
 export type { CustomerProfile } from "./customer/customer.ts";
 export type {
+  CustomerPortalInput,
+  CustomerPortalResult,
+} from "./customer/customerPortal.command.ts";
+export type {
   CustomerSummary,
   SubscriptionSummary,
   EntitlementSummary,

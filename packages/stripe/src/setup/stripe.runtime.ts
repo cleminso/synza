@@ -4,6 +4,7 @@ import type Stripe from "stripe";
 import { SynzaError } from "synza/effect";
 import type { SubscriptionCallbacks } from "../../../synza/src/subscription/callbacks.service.ts";
 import { stripeCustomerProvider } from "../customer/customer.binding.ts";
+import { createStripeCustomerPortalSession } from "../customer/customerPortal.command.ts";
 import { makeBillingReads, type BillingReadTables } from "../billing/billing.read.ts";
 import { makePurchaseIntegration } from "../subscription/purchase.binding.ts";
 import { makeStripeClient } from "../internal/stripeClient.ts";
@@ -48,6 +49,12 @@ export const prepareStripeBilling = Effect.fnUntraced(function* (options: Stripe
       customerProvider: stripeCustomerProvider(captured),
       purchaseIntegration: makePurchaseIntegration(captured),
       billingReads: makeBillingReads(options.tables),
+      createCustomerPortalSession: (customerRowId: string, returnUrl: string) =>
+        createStripeCustomerPortalSession(
+          { ...captured, livemode: destination.livemode },
+          customerRowId,
+          returnUrl,
+        ),
     },
     processor: yield* makeStripeProcessor(options),
     handler: (request: Request) =>

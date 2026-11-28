@@ -133,6 +133,8 @@ Customer-scoped HTTP handling identifies and upserts the Customer as needed. [[s
 
 `customerPortal` has the same name on both surfaces. The trusted server shape is `billing.customerPortal({ customerId, returnUrl })`; the client shape above omits `customerId` because the host resolves it. Both return `{ url }` for navigation, not accepted billing activation. The host authorizes the capabilities it enables in the [[stripe#Financial records and host interaction|merchant-configured portal]].
 
+Configured server instances implement portal execution through shared Effect operations and Promise wrappers. HTTP and browser portal commands remain targets. [[openCustomerPortal]] owns independent sessions, unknown outcomes, and removal admission.
+
 `subscribe` returns the [[billingApi#Billing interaction results|billing interaction result]], not a raw provider Subscription. Neither a navigation URL nor returning from a provider page establishes access.
 
 ## Return destinations

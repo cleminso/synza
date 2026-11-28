@@ -59,6 +59,7 @@ describe("Billing runtime admission", () => {
         context: { db, tables: app },
         integration: {
           billingReads: makeBillingReads(app),
+          createCustomerPortalSession: () => Effect.die("Unexpected portal session."),
           customerProvider,
           purchaseIntegration: makePurchaseIntegration({ db, tables: app }),
         },
@@ -102,6 +103,7 @@ describe("Billing runtime admission", () => {
         context: { db, tables: app },
         integration: {
           billingReads: makeBillingReads(app),
+          createCustomerPortalSession: () => Effect.die("Unexpected portal session."),
           customerProvider: {
             occupiedPlanVersions: () =>
               Effect.sync(() => {
@@ -227,6 +229,7 @@ describe("Billing runtime admission", () => {
         context: { db, tables: app },
         integration: {
           billingReads: makeBillingReads(app),
+          createCustomerPortalSession: () => Effect.die("Unexpected portal session."),
           customerProvider: {
             occupiedPlanVersions: () => Effect.succeed([]),
             synchronize: () => Effect.void,
@@ -292,6 +295,7 @@ describe("Billing runtime admission", () => {
           context: { db, tables: app },
           integration: {
             billingReads: makeBillingReads(app),
+            createCustomerPortalSession: () => Effect.die("Unexpected portal session."),
             customerProvider: {
               occupiedPlanVersions: () => Effect.succeed([]),
               synchronize: () => Effect.void,

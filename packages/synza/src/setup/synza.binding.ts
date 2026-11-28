@@ -12,6 +12,11 @@ import {
 import { deleteCustomer } from "../customer/deleteCustomer.command.ts";
 import type { BillingHttpHandler } from "../http/billing.handler.ts";
 import { SynzaError } from "../error/synzaError.ts";
+import {
+  customerPortal,
+  type CustomerPortalInput,
+  type CreateCustomerPortalSession,
+} from "../customer/customerPortal.command.ts";
 import { executePromise } from "../error/executePromise.ts";
 import { getCustomer, listCustomers } from "../customer/customer.query.ts";
 import type { GetCustomerInput, ListCustomersInput } from "../customer/customer.query.ts";
@@ -42,6 +47,7 @@ export type SynzaIntegration = {
   readonly customerProvider: CustomerProvider;
   readonly purchaseIntegration: PurchaseIntegration<SynzaError>;
   readonly billingReads: BillingReads;
+  readonly createCustomerPortalSession: CreateCustomerPortalSession;
 };
 
 // @lat: [[boundaries#Execution layers]]
@@ -72,7 +78,8 @@ export function bindSynzaOperations<SubscriptionQuery extends QueryBuilder<Assig
     getCustomer: (input: GetCustomerInput) => guard(getCustomer(db, tables, billingReads, input)),
     listCustomers: (input?: ListCustomersInput) =>
       guard(listCustomers(db, tables, billingReads, input)),
-    listInvoices: (input: ListFinancialInput) => guard(listInvoices(db, tables, billingReads, input)),
+    listInvoices: (input: ListFinancialInput) =>
+      guard(listInvoices(db, tables, billingReads, input)),
     listPaymentMethods: (input: ListFinancialInput) =>
       guard(listPaymentMethods(db, tables, billingReads, input)),
     check: (input: CheckInput) => guard(check<SubscriptionQuery>(db, tables, input)),
@@ -90,14 +97,26 @@ export function bindSynzaOperations<SubscriptionQuery extends QueryBuilder<Assig
         ),
       ),
     subscribe: (input: PurchaseInput) => guard(subscribe(subscriptionOptions, input)),
+    customerPortal: (input: CustomerPortalInput) =>
+      guard(
+        customerPortal(
+          {
+            db,
+            tables,
+            createSession: options.integration.createCustomerPortalSession,
+            returnUrlBase: options.returnUrlBase,
+            approvedReturnOrigins: subscriptionOptions.approvedReturnOrigins,
+          },
+          input,
+        ),
+      ),
     handler: guardHandler(options.handler),
   };
   return {
     effects,
     promise: {
       getCustomer: (input: GetCustomerInput) => executePromise(effects.getCustomer(input)),
-      listCustomers: (input?: ListCustomersInput) =>
-        executePromise(effects.listCustomers(input)),
+      listCustomers: (input?: ListCustomersInput) => executePromise(effects.listCustomers(input)),
       listInvoices: (input: ListFinancialInput) => executePromise(effects.listInvoices(input)),
       listPaymentMethods: (input: ListFinancialInput) =>
         executePromise(effects.listPaymentMethods(input)),
@@ -107,6 +126,7 @@ export function bindSynzaOperations<SubscriptionQuery extends QueryBuilder<Assig
       deleteCustomer: (input: Parameters<typeof deleteCustomer>[2]) =>
         executePromise(effects.deleteCustomer(input)),
       subscribe: (input: PurchaseInput) => executePromise(effects.subscribe(input)),
+      customerPortal: (input: CustomerPortalInput) => executePromise(effects.customerPortal(input)),
       handler: (request: Request) => executePromise(effects.handler(request)),
     },
   };

@@ -34,6 +34,10 @@ export { CustomerError, customerStorageError, isCustomerMetadata } from "./custo
 export { deleteCustomer } from "./customer/deleteCustomer.command.ts";
 export { upsertCustomer } from "./customer/upsertCustomer.command.ts";
 export type { CustomerProfile, CustomerRow, CustomerTables } from "./customer/customer.ts";
+export type {
+  CustomerPortalInput,
+  CustomerPortalResult,
+} from "./customer/customerPortal.command.ts";
 export type { UpsertCustomerInput } from "./customer/upsertCustomer.command.ts";
 export { SynzaError } from "./error/synzaError.ts";
 export { createSynza } from "./setup/createSynza.ts";
