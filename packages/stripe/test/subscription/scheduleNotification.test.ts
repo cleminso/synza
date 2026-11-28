@@ -162,9 +162,15 @@ const seedSchedule = Effect.fnUntraced(function* (db: JazzDb) {
       source.requests.push({ method, path });
       if (method !== "GET") throw new Error("Schedule notifications must not write to Stripe.");
       if (url.pathname === "/v1/subscription_schedules/sched_local") data = schedule;
-      else if (url.pathname === "/v1/invoices")
+      else if (url.pathname === "/v1/invoices") {
+        assert.strictEqual(url.searchParams.get("customer"), seed.stripeCustomerId);
+        assert.strictEqual(url.searchParams.get("subscription"), seed.subscriptionId);
+        assert.strictEqual(url.searchParams.get("created[gte]"), String(scheduledAt / 1000));
+        assert.strictEqual(url.searchParams.get("created[lte]"), null);
+        assert.strictEqual(url.searchParams.get("created[gt]"), null);
+        assert.strictEqual(url.searchParams.get("created[lt]"), null);
         data = { object: "list", data: invoices, has_more: false };
-      else if (url.pathname === `/v1/subscriptions/${seed.subscriptionId}`) {
+      } else if (url.pathname === `/v1/subscriptions/${seed.subscriptionId}`) {
         data = { ...source.subscription, items: { data: [source.item], has_more: false } };
       } else return source.httpClient.makeRequest(...args);
       const snapshot = structuredClone(data);
@@ -949,8 +955,8 @@ describe("Schedule notification acceptance", () => {
   );
 
   // @lat: [[stripeExecution#Processing and recovery decisions]]
-  it.effect.each(["request", "linkedSource"] as const)(
-    "preserves changed %s evidence while provider verification is in flight",
+  it.effect.each(["request", "linkedSource", "reorderedJson"] as const)(
+    "rechecks %s evidence while provider verification is in flight",
     (evidence) =>
       Effect.gen(function* () {
         const db = yield* openWebhookStore();
@@ -977,21 +983,29 @@ describe("Schedule notification acceptance", () => {
           },
         };
         const worker = yield* Effect.forkChild(
-          Effect.flip(
-            consumeScheduleNotification(
-              {
-                db,
-                tables: app,
-                apiKey: "unused-local-key",
-                stripeConfig: { httpClient },
-              },
-              claim!,
-            ),
-          ),
+          consumeScheduleNotification(
+            {
+              db,
+              tables: app,
+              apiKey: "unused-local-key",
+              stripeConfig: { httpClient },
+            },
+            claim!,
+          ).pipe(Effect.match({ onFailure: (error) => error, onSuccess: (result) => result })),
         );
         yield* Deferred.await(entered);
         yield* db.serializableTransaction((tx) =>
           Effect.gen(function* () {
+            if (evidence === "reorderedJson") {
+              yield* tx.update(app.synza_stripe_subscription, fixture.seed.operationId, {
+                capturedIntent: {
+                  cancelUrl: "https://example.test/cancel",
+                  successUrl: "https://example.test/success",
+                  planId: "lower",
+                },
+              });
+              return;
+            }
             if (evidence === "linkedSource") {
               const linked = yield* tx.all(
                 app.synza_stripe_subscription
@@ -1026,7 +1040,16 @@ describe("Schedule notification acceptance", () => {
         );
         const changed = yield* billingState(db);
         yield* Deferred.succeed(release, undefined);
-        assert.strictEqual((yield* Fiber.join(worker)).code, "OUTCOME_UNKNOWN");
+        const result = yield* Fiber.join(worker);
+        if (evidence === "reorderedJson") {
+          assert.deepStrictEqual(result, { changed: false });
+          const { webhookEvents: _events, ...changedFacts } = changed;
+          assert.deepStrictEqual(yield* billingFacts(db), changedFacts);
+          assert.strictEqual((yield* billingState(db)).webhookEvents[0]!.status, "processed");
+          return;
+        }
+        assert("code" in result);
+        assert.strictEqual(result.code, "OUTCOME_UNKNOWN");
         assert.deepStrictEqual(yield* billingState(db), changed);
         assert.strictEqual(changed.webhookEvents[0]!.claimId, claim!.claimId);
         assert.strictEqual(changed.webhookEvents[0]!.status, "processing");

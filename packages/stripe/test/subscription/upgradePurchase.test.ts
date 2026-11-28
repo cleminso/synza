@@ -74,6 +74,8 @@ describe("same-currency paid upgrade", () => {
     "missing upgradeContext",
     "invalid parameters",
     "excess parameters",
+    "legacy anchor",
+    "excess anchor fields",
   ] as const)("rejects frozen upgrade corruption: %s", (corruption) =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
@@ -125,6 +127,15 @@ describe("same-currency paid upgrade", () => {
                 break;
               case "excess parameters":
                 corrupted.parameters = { ...request.parameters, unexpected: true };
+                break;
+              case "legacy anchor":
+                corrupted.parameters = { ...request.parameters, billing_cycle_anchor: "unchanged" };
+                break;
+              case "excess anchor fields":
+                corrupted.parameters = {
+                  ...request.parameters,
+                  billing_cycle_anchor: { type: "unchanged", unexpected: true },
+                };
                 break;
               default: {
                 const key = {
@@ -233,7 +244,7 @@ describe("same-currency paid upgrade", () => {
         assert.deepStrictEqual(Object.fromEntries(wire), {
           payment_behavior: "pending_if_incomplete",
           proration_behavior: "always_invoice",
-          billing_cycle_anchor: "unchanged",
+          "billing_cycle_anchor[type]": "unchanged",
           proration_date: String(scheduledAt / 1000),
           "items[0][id]": seed.subscriptionItemId,
           "items[0][price]": "price_higher",
@@ -258,6 +269,40 @@ describe("same-currency paid upgrade", () => {
         assert.lengthOf(transport.upgrades, 1);
         assert.deepStrictEqual((yield* billingState(db)).reportReceipts, before.reportReceipts);
       }),
+  );
+
+  // @lat: [[provider#Verification and uncertain outcomes]]
+  it.effect.each([
+    { name: "missing items", items: undefined },
+    { name: "null items", items: null },
+    { name: "missing data", items: { has_more: false } },
+    { name: "null data", items: { data: null, has_more: false } },
+    { name: "null item", items: { data: [null], has_more: false } },
+    { name: "missing price", items: { data: [{ id: "si_invalid" }], has_more: false } },
+  ] as const)("returns typed uncertainty for $name during upgrade recovery", ({ items }) =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedUpgradePurchase(db);
+      const transport = makeUpgradeTransport(seed);
+      const options = optionsFor(db, transport);
+      yield* subscribe(options, inputFor(seed));
+      const makeRequest = transport.httpClient.makeRequest;
+      transport.httpClient.makeRequest = async (...args) => {
+        const response = await makeRequest(...args);
+        return args[3] === "GET" &&
+          new URL(args[2], "https://stripe.invalid").pathname ===
+            `/v1/subscriptions/${seed.subscriptionId}`
+          ? { ...response, toJSON: async () => ({ ...(await response.toJSON()), items }) }
+          : response;
+      };
+      const before = yield* billingState(db);
+      const mutations = transport.mutations.length;
+      const error = yield* Effect.flip(subscribe(options, inputFor(seed)));
+      assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
+      assert.deepStrictEqual(yield* billingState(db), before);
+      assertSourceRetained(before, yield* billingState(db), seed);
+      assert.strictEqual(transport.mutations.length, mutations);
+    }),
   );
 
   for (const first of ["payment", "terms"] as const) {

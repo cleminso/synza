@@ -54,7 +54,7 @@ describe("upgrade removal", () => {
           parameters: {
             payment_behavior: "pending_if_incomplete",
             proration_behavior: "always_invoice",
-            billing_cycle_anchor: "unchanged",
+            billing_cycle_anchor: { type: "unchanged" },
             proration_date: scheduledAt / 1000,
             items: [{ id: seed.subscriptionItemId, price: "price_higher", quantity: 1 }],
             metadata,

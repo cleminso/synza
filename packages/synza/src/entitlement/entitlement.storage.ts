@@ -225,7 +225,7 @@ export const evaluateAllowances = Effect.fnUntraced(function* <
       ),
       changed: reconciled.changed,
     }),
-    catch: () => accountingError(),
+    catch: mapAllowanceError,
   });
 });
 

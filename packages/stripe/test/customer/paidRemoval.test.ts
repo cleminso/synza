@@ -50,6 +50,8 @@ describe("interrupted paid removal", () => {
     "createWrongOwner",
     "createDuplicate",
     "createLostCheckpoint",
+    "createReorderedIntent",
+    "createChangedIntent",
     "badCurrentMetadata",
     "changedBeforeAcceptance",
     "unownedSchedule",
@@ -338,6 +340,7 @@ describe("interrupted paid removal", () => {
         let rejectedCheckpoint = false;
         let rejectedCreationCheckpoint = false;
         const mutations: string[] = [];
+        const runWithServices = Effect.runPromiseWith(yield* Effect.context<never>());
         const schedule = () => ({
           id: scheduleId,
           customer: seed.stripeCustomerId,
@@ -358,10 +361,29 @@ describe("interrupted paid removal", () => {
         const httpClient: Stripe.HttpClient = {
           getClientName: () => "paid-removal",
           makeRequest: async (...args) => {
-            const [, , path, method] = args;
+            const [, , path, method, , body] = args;
             const url = new URL(path, "https://stripe.invalid");
             if (method !== "GET") mutations.push(`${method} ${url.pathname}`);
             if (url.pathname === "/v1/events") {
+              if (mode === "createReorderedIntent" || mode === "createChangedIntent") {
+                await runWithServices(db.serializableTransaction((tx) =>
+                  Effect.gen(function* () {
+                    const rows = yield* tx.all(
+                      app.synza_stripe_subscription.where({ id: seed.operationId }),
+                    );
+                    const intent = rows[0]!.capturedIntent!;
+                    yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
+                      capturedIntent: mode === "createReorderedIntent"
+                        ? {
+                            cancelUrl: intent.cancelUrl,
+                            successUrl: intent.successUrl,
+                            planId: intent.planId,
+                          }
+                        : { ...intent, successUrl: "https://example.test/changed" },
+                    });
+                  }),
+                ));
+              }
               const event = {
                 type: "subscription_schedule.created",
                 livemode: false,
@@ -397,6 +419,10 @@ describe("interrupted paid removal", () => {
               });
             }
             if (url.pathname === `/v1/subscription_schedules/${scheduleId}/cancel`) {
+              assert.strictEqual(method, "POST");
+              const parameters = new URLSearchParams(body);
+              assert.strictEqual(parameters.get("invoice_now"), "false");
+              assert.strictEqual(parameters.get("prorate"), "false");
               canceled = mode !== "scheduleNonterminal";
               return reply(schedule());
             }
@@ -511,6 +537,18 @@ describe("interrupted paid removal", () => {
           assert.strictEqual(result._tag, "Failure");
           assert.isEmpty(mutations);
           assert.deepStrictEqual(yield* billingState(db), before);
+          return;
+        }
+        if (mode === "createChangedIntent") {
+          assert.strictEqual(result._tag, "Failure");
+          assert.isEmpty(mutations);
+          const changed = yield* billingState(db);
+          assert.deepStrictEqual(changed.subscriptions, before.subscriptions);
+          assert.deepStrictEqual(changed.entitlements, before.entitlements);
+          assert.deepStrictEqual(
+            changed.stripeSubscriptions.find((row) => row.id === seed.operationId)!.retainedRequests,
+            before.stripeSubscriptions.find((row) => row.id === seed.operationId)!.retainedRequests,
+          );
           return;
         }
         if (mode === "scheduleNonterminal") {
@@ -640,8 +678,10 @@ describe("interrupted paid removal", () => {
           );
         }
         const retained = after.stripeCustomers[0]!.retainedRequests;
+        const completedMutations = [...mutations];
         const retry = yield* prepareStripeCustomerRemoval(options, seed.customerRowId, removalId);
         yield* db.serializableTransaction(retry);
+        assert.deepStrictEqual(mutations, completedMutations);
         assert.deepStrictEqual(
           (yield* billingState(db)).stripeCustomers[0]!.retainedRequests,
           retained,

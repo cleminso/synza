@@ -27,7 +27,7 @@ export type UpgradeContext = typeof UpgradeContextSchema.Type;
 export const UpgradeParametersSchema = Schema.Struct({
   payment_behavior: Schema.Literal("pending_if_incomplete"),
   proration_behavior: Schema.Literal("always_invoice"),
-  billing_cycle_anchor: Schema.Literal("unchanged"),
+  billing_cycle_anchor: Schema.Struct({ type: Schema.Literal("unchanged") }),
   proration_date: Schema.Int,
   items: Schema.Tuple([
     Schema.Struct({ id: Schema.String, price: Schema.String, quantity: Schema.Literal(1) }),

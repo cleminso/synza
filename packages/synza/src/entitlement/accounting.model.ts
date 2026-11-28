@@ -551,6 +551,15 @@ export function allowanceAt(
   if (!eligibleAt(assignment, at)) return undefined;
   if (terms.limit === null) return { kind: "boolean" };
   if (!isMeteredEntitlement(row) || terms.resetInterval === null) throw accountingError();
+  // @lat: [[storage#Report acceptance]]
+  // Renewal can commit before a retained-time retry. Current counters cannot
+  // recover the earlier period, and its decision cannot consume a future allocation.
+  if (row.periodOrdinal > periodOrdinalAt(row.anchorAt, terms.resetInterval, at)) {
+    throw new SynzaError({
+      code: "CONFLICT",
+      message: "Allowance period advanced beyond the report decision instant.",
+    });
+  }
   const allocation = allocationIdentityFor(row);
   return {
     kind: "metered",

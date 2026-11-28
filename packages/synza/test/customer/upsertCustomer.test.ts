@@ -296,6 +296,86 @@ describe("Customer setup with native Jazz", () => {
   );
 
   // @lat: [[customers#Free defaults]]
+  // @lat: [[subscriptions#Purchase occupancy]]
+  // @lat: [[subscriptions#Scheduled activation]]
+  it.live("retains logical Plan occupancy before an accepted future cutoff across a Group change", () =>
+    Effect.gen(function* () {
+      const { db } = yield* openStore();
+      yield* upsertCustomer(db, app, { id: "customer" }, provider);
+      const assignment = (yield* db.all(app.synza_subscriptions))[0]!;
+      const cutoff = new Date(Date.now() + 86_400_000);
+      yield* db.serializableTransaction((tx) =>
+        Effect.gen(function* () {
+          yield* tx.update(app.synza_subscriptions, assignment.id, {
+            phase: "ended",
+            endedAt: cutoff,
+            endSequence: 2n,
+          });
+          yield* tx.update(app.synza_customers, assignment.customerId, { billingSequence: 2n });
+        }),
+      );
+      const assignments = yield* db.all(app.synza_subscriptions);
+      const entitlements = yield* db.all(app.synza_entitlements);
+      const customers = yield* db.all(app.synza_customers);
+      const versions = yield* retainCatalogVersions(db, app, {
+        plans: [
+          plan({
+            id: "free",
+            group: "moved",
+            isDefault: true,
+            includes: [messages({ limit: 20, reset: "year" })],
+          }),
+          plan({
+            id: "other",
+            group: "main",
+            isDefault: true,
+            includes: [messages({ limit: 30, reset: "year" })],
+          }),
+        ],
+      });
+      yield* acceptReadyVersions(db, app, versions, () =>
+        Effect.die(new Error("Free defaults do not need payment evidence.")),
+      );
+      yield* upsertCustomer(db, app, { id: "customer" }, provider);
+      assert.deepStrictEqual(yield* db.all(app.synza_subscriptions), assignments);
+      assert.deepStrictEqual(yield* db.all(app.synza_entitlements), entitlements);
+      assert.deepStrictEqual(yield* db.all(app.synza_customers), customers);
+    }),
+  );
+
+  // @lat: [[customers#Free defaults]]
+  it.live("rejects invalid stored assignment lifecycle without accepting profile changes", () =>
+    Effect.gen(function* () {
+      const { db } = yield* openStore();
+      yield* upsertCustomer(db, app, { id: "customer" }, provider);
+      const assignment = (yield* db.all(app.synza_subscriptions))[0]!;
+      yield* db.serializableTransaction((tx) =>
+        tx.update(app.synza_subscriptions, assignment.id, { phase: "ended" }),
+      );
+      const customers = yield* db.all(app.synza_customers);
+      const assignments = yield* db.all(app.synza_subscriptions);
+      const entitlements = yield* db.all(app.synza_entitlements);
+      let synchronized = false;
+      const result = yield* Effect.result(upsertCustomer(
+        db, app, { id: "customer", name: "Not accepted", upsertProviderCustomer: true },
+        {
+          ...provider,
+          synchronize: () => Effect.sync(() => { synchronized = true; }),
+        },
+      ));
+      assert.strictEqual(result._tag, "Failure");
+      if (result._tag === "Failure") {
+        assert(result.failure instanceof CustomerError);
+        assert.strictEqual(result.failure.code, "INTERNAL_ERROR");
+      }
+      assert.strictEqual(synchronized, false);
+      assert.deepStrictEqual(yield* db.all(app.synza_customers), customers);
+      assert.deepStrictEqual(yield* db.all(app.synza_subscriptions), assignments);
+      assert.deepStrictEqual(yield* db.all(app.synza_entitlements), entitlements);
+    }),
+  );
+
+  // @lat: [[customers#Free defaults]]
   // @lat: [[allowances#Safety requirements]]
   it.live("creates new allocation identities after ended history", () =>
     Effect.gen(function* () {

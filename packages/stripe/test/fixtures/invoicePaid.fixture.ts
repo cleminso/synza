@@ -3,10 +3,7 @@ import { Effect } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
 import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
-import {
-  operationMetadataKey,
-  versionMetadataKey,
-} from "../../src/checkout/purchase.storage.ts";
+import { operationMetadataKey, versionMetadataKey } from "../../src/checkout/purchase.storage.ts";
 import type { WebhookProcessingInput } from "../../src/webhook/processing.schema.ts";
 import type { billingState } from "./billing.fixture.ts";
 import {
@@ -218,8 +215,10 @@ export function makeInvoicePaidTransport(seed: Effect.Success<ReturnType<typeof 
         url.pathname === "/v1/credit_notes"
       )
         data = list([], url.pathname);
-      else if (url.pathname === "/v1/invoice_payments") data = list([payment], url.pathname);
-      else if (url.pathname === "/v1/charges/ch_renewal") data = charge;
+      else if (url.pathname === "/v1/invoice_payments") {
+        assert.strictEqual(url.searchParams.get("invoice"), invoice.id);
+        data = list([payment], url.pathname);
+      } else if (url.pathname === "/v1/charges/ch_renewal") data = charge;
       else throw new Error(`Unexpected Stripe read: ${path}`);
       const snapshot = structuredClone(data);
       return {

@@ -403,7 +403,7 @@ export function makeUpgradeTransport(seed: UpgradeSeed) {
         ];
         if (body.get("payment_behavior") === "pending_if_incomplete") {
           assert.sameMembers([...body.keys()], [...metadataKeys,
-            "payment_behavior", "proration_behavior", "billing_cycle_anchor", "proration_date",
+            "payment_behavior", "proration_behavior", "billing_cycle_anchor[type]", "proration_date",
             "items[0][id]", "items[0][price]", "items[0][quantity]",
           ]);
           assert.strictEqual(metadata.synza_transition_step, "upgrade");
@@ -425,7 +425,7 @@ export function makeUpgradeTransport(seed: UpgradeSeed) {
         if (body.get("payment_behavior") === "pending_if_incomplete") {
           assert.strictEqual(body.get("payment_behavior"), "pending_if_incomplete");
           assert.strictEqual(body.get("proration_behavior"), "always_invoice");
-          assert.strictEqual(body.get("billing_cycle_anchor"), "unchanged");
+          assert.strictEqual(body.get("billing_cycle_anchor[type]"), "unchanged");
           const prorationDate = Number(body.get("proration_date"));
           assert.isTrue(Number.isSafeInteger(prorationDate));
           assert.strictEqual(prorationDate, lines[0]!.period.start);

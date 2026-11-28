@@ -52,6 +52,11 @@ type OwnedTable<Row extends Cell, Init> = TableProxy<Row, Init> & {
 type Assignment = Cell & {
   readonly planVersionId: string;
   readonly phase: "scheduled" | "assigned" | "ended";
+  readonly effectiveAt: Date | null;
+  readonly endedAt: Date | null;
+  readonly activationAcceptedAt: Date | null;
+  readonly activationSequence: bigint | null;
+  readonly endSequence: bigint | null;
 };
 export type DefaultAssignmentInsert = Recorded & {
   readonly customerId: string;

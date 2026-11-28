@@ -117,14 +117,26 @@ function makeTransport(seed: Effect.Success<ReturnType<typeof seedCrossCurrency>
         const url = new URL(path, "https://stripe.invalid");
         if (method === "POST" && url.pathname === checkoutRoute) {
           const params = new URLSearchParams(body);
+          assert.strictEqual(params.get("currency"), "eur");
+          assert.strictEqual(params.get("line_items[0][price]"), "price_higher");
+          assert.strictEqual(params.get("line_items[0][quantity]"), "1");
+          assert.strictEqual(params.get("metadata[synza_plan_version_id]"), seed.targetVersionId);
           const metadata = Object.fromEntries(
             [...params].filter(([key]) => key.startsWith("metadata["))
               .map(([key, value]) => [key.slice(9, -1), value]),
           );
+          assert.strictEqual(metadata.synza_operation_id, params.get("client_reference_id"));
+          assert.strictEqual(metadata.synza_request_id, headers["Idempotency-Key"]);
+          assert.strictEqual(metadata.synza_product_id, "prod_higher");
+          const subscriptionMetadata = Object.fromEntries(
+            [...params].filter(([key]) => key.startsWith("subscription_data[metadata]["))
+              .map(([key, value]) => [key.slice("subscription_data[metadata][".length, -1), value]),
+          );
+          assert.deepStrictEqual(subscriptionMetadata, metadata);
           Object.assign(target.session.metadata, metadata);
           target.session.client_reference_id = params.get("client_reference_id")!;
-          Object.assign(settlement.subscription.metadata, metadata);
-          Object.assign(settlement.invoice.parent.subscription_details.metadata, metadata);
+          Object.assign(settlement.subscription.metadata, subscriptionMetadata);
+          Object.assign(settlement.invoice.parent.subscription_details.metadata, subscriptionMetadata);
           return response(target.session);
         }
         if (url.pathname === `/v1/subscriptions/${seed.subscriptionId}`) {

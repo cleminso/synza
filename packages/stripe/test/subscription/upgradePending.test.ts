@@ -115,6 +115,8 @@ describe("pending upgrade invoice correlation", () => {
     "missing upgradeContext",
     "invalid parameters",
     "excess parameters",
+    "legacy anchor",
+    "excess anchor fields",
   ] as const)("rejects frozen upgrade corruption: %s", (corruption) =>
     Effect.gen(function* () {
       const { db, seed, transport, options, claim } = yield* interruptedUpgrade();
@@ -145,6 +147,15 @@ describe("pending upgrade invoice correlation", () => {
                 break;
               case "excess parameters":
                 corrupted.parameters = { ...request.parameters, unexpected: true };
+                break;
+              case "legacy anchor":
+                corrupted.parameters = { ...request.parameters, billing_cycle_anchor: "unchanged" };
+                break;
+              case "excess anchor fields":
+                corrupted.parameters = {
+                  ...request.parameters,
+                  billing_cycle_anchor: { type: "unchanged", unexpected: true },
+                };
                 break;
               case "request metadata":
                 corrupted.parameters = {

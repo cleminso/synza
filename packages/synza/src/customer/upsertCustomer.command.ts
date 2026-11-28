@@ -4,7 +4,7 @@ import { initialMeteredAllowance } from "../entitlement/entitlement.model.ts";
 import { nextSequence } from "../jazz/quantity.ts";
 import { selectReadyVersions, type PlanFields } from "../catalog/catalog.model.ts";
 import { billingTransaction } from "../jazz/billingTransaction.ts";
-import { acceptedAssignmentFields } from "../subscription/assignment.model.ts";
+import { acceptedAssignmentFields, assignmentStateAt } from "../subscription/assignment.model.ts";
 import {
   CustomerError,
   findCustomer,
@@ -114,8 +114,18 @@ const activateDefaults = Effect.fnUntraced(function* (
   const assignments = yield* tx.all(
     tables.synza_subscriptions.where({ customerId: customerRowId }),
   );
+  // @lat: [[subscriptions#Scheduled activation]]
+  // An accepted future replacement can mark its source ended before its cutoff.
+  const occupiedAssignments = yield* Effect.try({
+    try: () => assignments.filter((row) => assignmentStateAt(row, now) !== "ended"),
+    catch: () =>
+      new CustomerError({
+        code: "INTERNAL_ERROR",
+        message: "Stored assignment lifecycle is invalid.",
+      }),
+  });
   const occupied = [
-    ...assignments.filter((row) => row.phase !== "ended").map((row) => row.planVersionId),
+    ...occupiedAssignments.map((row) => row.planVersionId),
     ...(yield* provider.occupiedPlanVersions(tx, customerRowId)),
   ];
   const defaults = selectFreeDefaults(versions, occupied);

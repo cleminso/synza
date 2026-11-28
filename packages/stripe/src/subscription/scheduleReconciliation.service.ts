@@ -1,4 +1,4 @@
-import { DateTime, Effect, Option, Schema } from "effect";
+import { DateTime, Effect, Equal, Option, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 import {
@@ -311,21 +311,18 @@ const readBinding = Effect.fnUntraced(function* (
     sourcePriceId,
     // Recheck all captured local evidence after provider reads. A concurrent
     // superseding command must not be erased by a stale closure observation.
-    fingerprint: JSON.stringify(
-      {
-        operation,
-        target,
-        source,
-        sourceOperations,
-        targetVersion,
-        sourceVersion: sourceVersions[0],
-        mappings,
-        targetMappings,
-        customer,
-        associated,
-      },
-      (_key, value: unknown) => (typeof value === "bigint" ? value.toString() : value),
-    ),
+    snapshot: {
+      operation,
+      target,
+      source,
+      sourceOperations,
+      targetVersion,
+      sourceVersion: sourceVersions[0],
+      mappings,
+      targetMappings,
+      customer,
+      associated,
+    },
   };
 });
 
@@ -535,7 +532,9 @@ const readProviderFacts = Effect.fnUntraced(function* (
   )
     return yield* Effect.fail(unknownEvidence());
   const { captured } = binding;
-  let superseding: { readonly input: ScheduleInput; readonly fingerprint: string } | undefined;
+  let superseding:
+    | { readonly input: ScheduleInput; readonly snapshot: Binding["snapshot"] }
+    | undefined;
   const superseded =
     terms.metadata.operationId !== null && terms.metadata.operationId !== binding.operation.id;
   let providerBinding = binding;
@@ -560,7 +559,7 @@ const readProviderFacts = Effect.fnUntraced(function* (
       },
     };
     providerBinding = yield* readSuccessor(supersedingInput);
-    superseding = { input: supersedingInput, fingerprint: providerBinding.fingerprint };
+    superseding = { input: supersedingInput, snapshot: providerBinding.snapshot };
     if (schedule.status !== "active" || providerBinding.captured.kind !== "configured")
       return yield* Effect.fail(unknownEvidence());
   }
@@ -708,10 +707,11 @@ const acceptScheduleReconciliation = Effect.fnUntraced(function* (
   const { schedule, verifiedAt, superseding } = facts;
   const { confirmedRequests, sourceTermination, targetClosure } = decision;
   const current = yield* readBinding(tx, tables, event);
-  if (current.fingerprint !== binding.fingerprint) return yield* Effect.fail(unknownEvidence());
+  if (!Equal.equals(current.snapshot, binding.snapshot))
+    return yield* Effect.fail(unknownEvidence());
   if (superseding) {
     const successor = yield* readBinding(tx, tables, superseding.input);
-    if (successor.fingerprint !== superseding.fingerprint)
+    if (!Equal.equals(successor.snapshot, superseding.snapshot))
       return yield* Effect.fail(unknownEvidence());
   }
   const now = yield* DateTime.nowAsDate;

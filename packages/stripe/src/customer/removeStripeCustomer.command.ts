@@ -6,11 +6,12 @@ import type { RemovalCleanup, RequestStep } from "../jazz/stripe.payloads.ts";
 import {
   AppliedTermsSchema,
   CapturedIntentSchema,
-  InvoiceLineEvidenceReadSchema,
+  RetainedRequestsReadSchema,
   UpgradeParametersSchema,
 } from "../jazz/stripe.payloads.ts";
 import { makeStripeClient } from "../internal/stripeClient.ts";
 import { stripeRequestOptions as settings } from "../internal/stripeRequest.ts";
+import { resourceId } from "../internal/stripeResource.ts";
 import {
   connectStripeCustomer,
   customerPages,
@@ -37,12 +38,13 @@ import {
 } from "../checkout/purchase.storage.ts";
 import type { PurchaseOperation } from "../subscription/purchase.storage.ts";
 import {
+  decodeSourcePeriodEvidence,
+  readSourceInvoiceLines,
   selectOriginalSourcePeriod,
-  type SourceInvoiceLine,
   type SourcePeriodEvidence,
 } from "../subscription/paidPurchase.storage.ts";
 import { recoverScheduleCreation } from "../subscription/paidTransition.provider.ts";
-import { paidTransitionStep } from "../subscription/paidTransition.storage.ts";
+import { selectPaidPurchaseTransition } from "../../../synza/src/subscription/purchase.policy.ts";
 
 type CleanupScope = Pick<CustomerConnection, "accountId" | "livemode">;
 type Operation = { customerId: string; removalId: string; scope?: CleanupScope };
@@ -170,6 +172,8 @@ const decodeUpgradeParameters = Schema.decodeUnknownOption(UpgradeParametersSche
   onExcessProperty: "error",
 });
 const decodeAppliedTerms = Schema.decodeUnknownOption(AppliedTermsSchema);
+const sameRequests = Schema.toEquivalence(RetainedRequestsReadSchema);
+const sameIntent = Schema.toEquivalence(CapturedIntentSchema);
 
 const removalMetadata = Schema.Record(Schema.String, Schema.String);
 const removalDiscount = Schema.Union([
@@ -289,21 +293,23 @@ const stoppedPaidTransition = Effect.fnUntraced(function* (
     intent.value.planId !== target.planId
   )
     return false;
-  const resume = row.requestedTransition === "resume" && target.id === sourceVersion.id;
+  const kind = selectPaidPurchaseTransition(
+    sourceVersion,
+    target,
+    row.requestedTransition === "resume",
+  );
+  const resume = kind === "resume" && target.id === sourceVersion.id;
   if (!resume && (sourceVersion.groupId === null || sourceVersion.groupId !== target.groupId))
     return false;
   const free =
     row.requestedTransition === "selectPlan" &&
-    target.amountMinor === null &&
+    kind === "free" &&
     target.planId !== sourceVersion.planId;
   const schedule =
     row.requestedTransition === "selectPlan" &&
-    target.amountMinor !== null &&
+    kind === "schedule" &&
     target.billingInterval !== null &&
-    target.planId !== sourceVersion.planId &&
-    target.currency === sourceVersion.currency &&
-    (target.billingInterval !== sourceVersion.billingInterval ||
-      target.amountMinor <= sourceVersion.amountMinor);
+    target.planId !== sourceVersion.planId;
   if (!resume && !free && !schedule) return false;
   if (!schedule && row.subscriptionScheduleId !== null) return false;
   const seen = new Set<string>();
@@ -411,27 +417,17 @@ const stoppedPaidTransition = Effect.fnUntraced(function* (
           targetPhase.items[0].price !== targetMapping.stripePriceId
         )
           return false;
-        const invoices = yield* tx.all(
-          tables.synza_stripe_invoice.where({ customerId: row.customerId }),
+        const lines = yield* readSourceInvoiceLines(tx, tables, row.customerId).pipe(
+          Effect.mapError((error) =>
+            error instanceof SynzaError ? unknownOutcome(error.message) : error,
+          ),
         );
-        const lines: SourceInvoiceLine[] = [];
-        for (const invoice of invoices) {
-          if (invoice.lineEvidence === null) continue;
-          const evidence = yield* Schema.decodeUnknownEffect(InvoiceLineEvidenceReadSchema)(
-            invoice.lineEvidence,
-          ).pipe(Effect.mapError(() => unknownOutcome("Source invoice evidence is invalid.")));
-          lines.push(...evidence.map((line) => ({ ...line, invoiceId: invoice.invoiceId })));
-        }
         const sourceEvidence: SourcePeriodEvidence[] = [];
         for (const history of original) {
-          const applied = decodeAppliedTerms(history.appliedTerms);
-          if (Option.isNone(applied)) return false;
-          const retained = yield* decodeRequests(history.retainedRequests);
-          sourceEvidence.push({
-            operationId: history.id,
-            applied: applied.value,
-            upgrade: retained.find((entry) => paidTransitionStep(entry) === "upgrade"),
-          });
+          if (Option.isNone(decodeAppliedTerms(history.appliedTerms))) return false;
+          sourceEvidence.push(yield* decodeSourcePeriodEvidence(history).pipe(
+            Effect.mapError((error) => unknownOutcome(error.message)),
+          ));
         }
         const fact = yield* Effect.result(
           Effect.try({
@@ -509,12 +505,10 @@ const stoppedUpgrade = Effect.fnUntraced(function* (
     original.length === 0 ||
     sourceVersion.amountMinor === null ||
     target.amountMinor === null ||
-    target.amountMinor <= sourceVersion.amountMinor ||
+    selectPaidPurchaseTransition(sourceVersion, target, false) !== "upgrade" ||
     sourceVersion.planId === target.planId ||
     sourceVersion.currency === null ||
-    sourceVersion.currency !== target.currency ||
     sourceVersion.billingInterval === null ||
-    sourceVersion.billingInterval !== target.billingInterval ||
     sourceVersion.groupId === null ||
     sourceVersion.groupId !== target.groupId ||
     Option.isNone(intent) ||
@@ -936,7 +930,7 @@ export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
       if (session.status === "open") return undefined;
       if (session.status !== "complete") throw loadError();
       if (session.mode !== "subscription") return {};
-      const subscription = stripeId(session.subscription);
+      const subscription = resourceId(session.subscription);
       if (!subscription) throw loadError();
       return { subscriptionIds: [subscription] };
     };
@@ -957,8 +951,8 @@ export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
       if (!terminalScheduleStatuses.includes(schedule.status)) throw loadError();
       return {
         subscriptionIds: mergeIds([
-          stripeId(schedule.subscription) ?? null,
-          stripeId(schedule.released_subscription) ?? null,
+          resourceId(schedule.subscription) ?? null,
+          resourceId(schedule.released_subscription) ?? null,
         ]),
       };
     };
@@ -1063,7 +1057,9 @@ const recoverPaidRemoval = Effect.fnUntraced(function* (
     if (!row || !association?.stripeCustomerId) return;
     const requests = yield* decodeRequests(row.retainedRequests);
     if (!(yield* stoppedPaidTransition(tx, tables, row, rows, requests, connection, true))) return;
-    return { row, requests, target: association.stripeCustomerId };
+    const intent = decodeIntent(row.capturedIntent);
+    if (Option.isNone(intent)) return;
+    return { row, requests, intent: intent.value, target: association.stripeCustomerId };
   });
   const state = yield* customerTransaction(db, read);
   if (!state) return false;
@@ -1080,7 +1076,7 @@ const recoverPaidRemoval = Effect.fnUntraced(function* (
     !created ||
     !created.id.startsWith("sub_sched_") ||
     !owned(created, created.id, state.target, connection.livemode) ||
-    stripeId(created.subscription) !== state.row.sourceSubscriptionId ||
+    resourceId(created.subscription) !== state.row.sourceSubscriptionId ||
     created.status !== "active" ||
     (create.observedResourceId !== undefined && create.observedResourceId !== created.id)
   )
@@ -1091,14 +1087,14 @@ const recoverPaidRemoval = Effect.fnUntraced(function* (
       if (
         !current ||
         current.target !== state.target ||
-        JSON.stringify(current.requests) !== JSON.stringify(state.requests) ||
+        !sameRequests(current.requests, state.requests) ||
         current.row.outcome !== state.row.outcome ||
         current.row.requestedTransition !== state.row.requestedTransition ||
         current.row.sourceAssignmentId !== state.row.sourceAssignmentId ||
         current.row.sourceSubscriptionId !== state.row.sourceSubscriptionId ||
         current.row.planVersionId !== state.row.planVersionId ||
         current.row.requestKey !== state.row.requestKey ||
-        JSON.stringify(current.row.capturedIntent) !== JSON.stringify(state.row.capturedIntent)
+        !sameIntent(current.intent, state.intent)
       )
         return yield* unknownOutcome("The original paid operation changed during recovery.");
       const now = yield* DateTime.nowAsDate;
@@ -1221,17 +1217,13 @@ const discoverCleanupInventory = Effect.fnUntraced(function* (
   );
 });
 
-function stripeId(value: string | { id: string } | null | undefined) {
-  return typeof value === "string" ? value : value?.id;
-}
-
 function owned(
   row: { id: string; livemode: boolean; customer: string | { id: string } | null },
   id: string,
   customer: string,
   livemode: boolean,
 ) {
-  return row.id === id && row.livemode === livemode && stripeId(row.customer) === customer;
+  return row.id === id && row.livemode === livemode && resourceId(row.customer) === customer;
 }
 
 function isMissing(error: unknown) {

@@ -1,4 +1,5 @@
 import { DateTime, Effect, Schema } from "effect";
+import type { QueryBuilder } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
 import {
   assignmentStateAt,
@@ -95,27 +96,8 @@ export const readPaidPurchase = Effect.fnUntraced(function* (
       row.subscriptionId === operation.sourceSubscriptionId &&
       row.appliedTerms !== null,
   );
-  const invoices = (yield* tx.all(
-    tables.synza_stripe_invoice.where({ customerId: operation.customerId }),
-  )).filter((row) => row.lineEvidence !== null);
-  const lines: SourceInvoiceLine[] = [];
-  for (const invoice of invoices) {
-    const evidence = yield* Schema.decodeUnknownEffect(InvoiceLineEvidenceReadSchema)(
-      invoice.lineEvidence,
-    ).pipe(Effect.mapError(() => paidTransitionError("Source invoice evidence is invalid.")));
-    lines.push(...evidence.map((line) => ({ ...line, invoiceId: invoice.invoiceId })));
-  }
-  const sourceEvidence: SourcePeriodEvidence[] = [];
-  for (const row of linked) {
-    const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-      row.retainedRequests ?? [],
-    ).pipe(Effect.mapError(() => paidTransitionError("Source request evidence is invalid.")));
-    const upgrade = requests.find((request) => paidTransitionStep(request) === "upgrade");
-    const applied = yield* Schema.decodeUnknownEffect(AppliedTermsSchema)(row.appliedTerms).pipe(
-      Effect.mapError(() => paidTransitionError("Source applied terms are invalid.")),
-    );
-    sourceEvidence.push({ operationId: row.id, applied, upgrade });
-  }
+  const lines = yield* readSourceInvoiceLines(tx, tables, operation.customerId);
+  const sourceEvidence = yield* Effect.forEach(linked, decodeSourcePeriodEvidence);
   const fact = yield* Effect.try({
     try: () => selectOriginalSourcePeriod(operation, source, sourceEvidence, lines),
     catch: billingOperationError,
@@ -169,6 +151,47 @@ export const readPaidPurchase = Effect.fnUntraced(function* (
     scope: sourceMapping.publicationScope,
     targetPriceId: mapping?.stripePriceId ?? undefined,
     sourceProductId: sourceMapping.stripeProductId,
+  };
+});
+
+export const readSourceInvoiceLines = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: {
+    readonly synza_stripe_invoice: {
+      where(filter: { customerId: string }): QueryBuilder<{
+        id: string;
+        invoiceId: string;
+        lineEvidence: unknown;
+      }>;
+    };
+  },
+  customerId: string,
+) {
+  const invoices = yield* tx.all(tables.synza_stripe_invoice.where({ customerId }));
+  const lines: SourceInvoiceLine[] = [];
+  for (const invoice of invoices) {
+    if (invoice.lineEvidence === null) continue;
+    const evidence = yield* Schema.decodeUnknownEffect(InvoiceLineEvidenceReadSchema)(
+      invoice.lineEvidence,
+    ).pipe(Effect.mapError(() => paidTransitionError("Source invoice evidence is invalid.")));
+    lines.push(...evidence.map((line) => ({ ...line, invoiceId: invoice.invoiceId })));
+  }
+  return lines;
+});
+
+export const decodeSourcePeriodEvidence = Effect.fnUntraced(function* (
+  row: Pick<PurchaseOperation, "id" | "retainedRequests" | "appliedTerms">,
+): Effect.fn.Return<SourcePeriodEvidence, SynzaError> {
+  const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
+    row.retainedRequests ?? [],
+  ).pipe(Effect.mapError(() => paidTransitionError("Source request evidence is invalid.")));
+  const applied = yield* Schema.decodeUnknownEffect(AppliedTermsSchema)(row.appliedTerms).pipe(
+    Effect.mapError(() => paidTransitionError("Source applied terms are invalid.")),
+  );
+  return {
+    operationId: row.id,
+    applied,
+    upgrade: requests.find((request) => paidTransitionStep(request) === "upgrade"),
   };
 });
 

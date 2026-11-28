@@ -214,6 +214,91 @@ const seedUnsentCheckout = Effect.fnUntraced(function* (
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 // Real Jazz storage and Stripe HTTP doubles. These are not live payment tests.
 describe("checkout.session.completed acceptance", () => {
+  // @lat: [[purchases#Reentry and replay]]
+  // @lat: [[stripe#Integration scope and API version]]
+  it.effect.each(["top-level", "nested"] as const)(
+    "rejects frozen %s excess billing parameters without a POST or access",
+    (location) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedCheckoutCompleted(db);
+        yield* TestClock.setTime(boundary);
+        const parameters = {
+          ...seed.request.parameters,
+          ...(location === "top-level"
+            ? { automatic_tax: { enabled: true } }
+            : {
+                subscription_data: {
+                  ...seed.request.parameters.subscription_data,
+                  trial_period_days: 7,
+                },
+              }),
+        };
+        const request = { ...seed.request, parameters };
+        yield* db.serializableTransaction((tx) =>
+          tx.update(app.synza_stripe_subscription, seed.operationId, {
+            retainedRequests: [request],
+          }),
+        );
+        const before = yield* billingState(db);
+        const transport = makeCheckoutCompletedTransport(seed);
+        const posts: string[] = [];
+        const httpClient: Stripe.HttpClient = {
+          getClientName: () => "checkout-excess-parameters-local",
+          makeRequest: async (...args) => {
+            const [, , path, method, , body] = args;
+            const url = new URL(path, "https://stripe.invalid");
+            if (url.pathname !== "/v1/checkout/sessions") {
+              return transport.httpClient.makeRequest(...args);
+            }
+            // Empty recovery results allow the original request to be retried.
+            // A successful POST response prevents transport errors from masking validation.
+            if (method === "POST") posts.push(body);
+            else assert.strictEqual(method, "GET");
+            const data =
+              method === "POST"
+                ? structuredClone(transport.session)
+                : { object: "list", data: [], has_more: false, url: url.pathname };
+            return {
+              getStatusCode: () => 200,
+              getHeaders: () => ({}),
+              getRawResponse: () => data,
+              toJSON: async () => data,
+              toStream: () => {
+                throw new Error("Unexpected stream.");
+              },
+            };
+          },
+        };
+        const result = yield* Effect.result(
+          continueCheckoutPurchase(
+            {
+              db,
+              tables: app,
+              apiKey: "unused-local-key",
+              stripeConfig: { httpClient, maxNetworkRetries: 0 },
+            },
+            seed.operationId,
+          ),
+        );
+        assert.isEmpty(posts);
+        assert.strictEqual(result._tag, "Failure");
+        if (result._tag === "Failure") {
+          assert(result.failure instanceof SynzaError);
+          assert.strictEqual(result.failure.code, "OUTCOME_UNKNOWN");
+          assert.strictEqual(result.failure.message, "Frozen Checkout parameters are invalid.");
+        }
+        const after = yield* billingState(db);
+        assert.deepStrictEqual(
+          after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.retainedRequests,
+          [request],
+        );
+        assert.deepStrictEqual(after.subscriptions, before.subscriptions);
+        assert.deepStrictEqual(after.entitlements, before.entitlements);
+        assert.deepStrictEqual(after, before);
+      }),
+  );
+
   it.effect(
     "accepts the captured purchase, Allowances, invoice and receipt atomically; duplicates do not read Stripe",
     () =>

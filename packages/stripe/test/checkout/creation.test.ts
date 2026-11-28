@@ -92,6 +92,11 @@ it.effect(
             assert.lengthOf(operation.retainedRequests!, 1);
             const request = operation.retainedRequests![0]!;
             const parameters = new URLSearchParams(body);
+            assert.deepStrictEqual(
+              [...parameters].filter(([key]) => key.startsWith("allowed_payment_method_types")),
+              [["allowed_payment_method_types[0]", "card"]],
+            );
+            assert.strictEqual(parameters.get("adaptive_pricing[enabled]"), "false");
             assert.strictEqual(parameters.get("client_reference_id"), operation.id);
             assert.strictEqual(
               parameters.get(`metadata[${requestMetadataKey}]`),

@@ -474,11 +474,11 @@ export const continueUpgradePurchase = Effect.fnUntraced(function* (
       (requestId) => ({
         payment_behavior: "pending_if_incomplete",
         proration_behavior: "always_invoice",
-        billing_cycle_anchor: "unchanged",
+        billing_cycle_anchor: { type: "unchanged" },
         proration_date: Math.floor(now.getTime() / 1000),
-        items: [{ id: item.id, price: state.targetMapping.stripePriceId, quantity: 1 }],
+        items: [{ id: item.id, price: state.targetMapping.stripePriceId!, quantity: 1 }],
         metadata: paidTransitionMetadata(operationId, state.target.id, requestId, "upgrade"),
-      }),
+      } satisfies Stripe.SubscriptionUpdateParams),
       context,
     );
     if (prepared.send) {
@@ -608,16 +608,33 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
       return yield* Effect.fail(unknown());
     const context = original.context;
     const now = yield* DateTime.nowAsDate;
-    const subscription = yield* Effect.tryPromise({
-      try: () =>
-        stripe.subscriptions.retrieve(
+    const { subscription, sourceItem } = yield* Effect.tryPromise({
+      try: async () => {
+        const subscription = await stripe.subscriptions.retrieve(
           state.operation.sourceSubscriptionId!,
           {},
           stripeRequestOptions,
-        ),
+        );
+        // @lat: [[provider#Verification and uncertain outcomes]]
+        // SDK response types do not validate provider evidence at runtime.
+        if (
+          !Array.isArray(subscription.items?.data) ||
+          subscription.items.has_more !== false ||
+          subscription.items.data.length !== 1
+        )
+          throw unknown();
+        const sourceItem = subscription.items.data[0];
+        if (
+          !sourceItem ||
+          typeof sourceItem !== "object" ||
+          !sourceItem.price ||
+          typeof sourceItem.price !== "object"
+        )
+          throw unknown();
+        return { subscription, sourceItem };
+      },
       catch: unknown,
     });
-    const sourceItem = subscription.items.data[0];
     if (
       subscription.id !== state.operation.sourceSubscriptionId ||
       resourceId(subscription.customer) !== state.association.stripeCustomerId ||

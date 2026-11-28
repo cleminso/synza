@@ -16,9 +16,9 @@ Complete access checks and usage accounting. Subscription activation supplies el
     - [ ] Verify competing consumption, invalid-target correction, retained refusals, historical replay, renewal/replacement ordering, confirmed conflicts, uncertain acceptance, quantity bounds, and actual query work.
       - Local and clean-reopen evidence is below. Physical candidate growth is observed; remote acceptance and production query bounds remain unverified.
       - [x] [done] Preserve the original [report decision instant](../lat.md/domain/allowances.md#report-decision-time) across confirmed-conflict retries.
-        - Outcome: [report](../packages/synza/src/entitlement/entitlement.service.ts) lazily retains time per execution, not transaction facts.
+        - Outcome: [report](../packages/synza/src/entitlement/entitlement.service.ts) lazily retains time per execution, not transaction facts. A competing renewal beyond that instant returns `CONFLICT` without consuming the later allocation.
         - Evidence: [regression checks](../packages/synza/test/entitlement/report.test.ts) cover success/refusal across renewal, preserved deductions, replay, and fresh time when reexecuting after rollback.
-        - Limits: native Jazz memory with injected rejection and controlled Clock; not authority contention or remote acceptance.
+        - Limits: native Jazz memory with competing committed renewal, injected rejection, and controlled Clock; not separate-process contention or remote acceptance.
   - Complete when: authorized callers can check and report through both server surfaces, and the owning reporting scenarios pass with explicit evidence.
 
 Owners: [Allowances](../lat.md/domain/allowances.md), [Reporting scenarios](../lat.md/journeys/reportUsage.md#reporting-scenarios), [Storage acceptance and evaluation](../lat.md/architecture/storage.md), [Query validation](../lat.md/architecture/schema.md#accounting-query-validation).

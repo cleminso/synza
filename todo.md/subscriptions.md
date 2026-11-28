@@ -57,6 +57,7 @@ Paid preparation reuses core selection's source and exact versions within the sa
 Limits: remaining recovery work is listed above. Existing-store upgrades, live Stripe, and cross-process acceptance remain unverified. Supplied-Jazz startup and financial notification consumers exist; public financial queries remain with [Billing API](billingApi.md).
 
 - [x] [done] Execute [immediate upgrades](../packages/stripe/src/subscription/upgradePurchase.service.ts) with shared notification acceptance and disabled-Customer cleanup.
+  - Outcome: captured upgrades use the installed SDK anchor shape. Malformed observations return unknown outcomes. Legacy anchor parameters and excess frozen billing fields are rejected before retry or activation.
   - Evidence: [upgrade checks](../packages/stripe/test/subscription/upgradePurchase.test.ts), [invoice checks](../packages/stripe/test/subscription/upgradeEvidence.test.ts), [removal checks](../packages/stripe/test/customer/upgradeRemoval.test.ts), and [source renewal and termination checks](../packages/stripe/test/subscription/upgradeSourceRenewal.test.ts).
   - Limits: Stripe HTTP doubles and a regenerated fresh-store fixture. Existing-store migration, live Stripe, and a later upgrade after renewal remain unverified.
 

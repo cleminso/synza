@@ -182,9 +182,11 @@ export const decodeCheckoutRequest = Effect.fnUntraced(function* (
   state: Effect.Success<ReturnType<typeof readCheckoutPurchase>>,
   request: RequestStep,
 ) {
-  const parameters = yield* Schema.decodeUnknownEffect(CheckoutParametersSchema)(
-    request.parameters,
-  ).pipe(Effect.mapError(() => checkoutError("Frozen Checkout parameters are invalid.")));
+  const parameters = yield* Schema.decodeUnknownEffect(CheckoutParametersSchema, {
+    onExcessProperty: "error",
+  })(request.parameters).pipe(
+    Effect.mapError(() => checkoutError("Frozen Checkout parameters are invalid.")),
+  );
   const metadata = parameters.metadata;
   const subscriptionMetadata = parameters.subscription_data.metadata;
   if (

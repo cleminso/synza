@@ -34,6 +34,7 @@ import {
   resolveStripeTaxTreatment,
   type PriceTerms,
 } from "./stripePriceTerms.provider.ts";
+import { completeListEffect } from "../internal/stripeResource.ts";
 
 type Inputs = {
   readonly jazz: Jazz;
@@ -328,17 +329,22 @@ const findMatchingPrice = Effect.fnUntraced(function* (
       message: "The verified Stripe Price no longer matches. The retained mapping was not changed.",
     });
   }
-  const lookup = stripeRead("Could not list Stripe Prices.", async () => {
-    const candidates = [];
-    for await (const price of stripe.prices.list(
+  const candidates = yield* completeListEffect(() =>
+    stripe.prices.list(
       { product: priceTerms.productId, active: true, type: "recurring", limit: 100 },
       stripeRequestOptions,
-    )) {
-      candidates.push(price);
-    }
-    return candidates;
-  });
-  for (const candidate of yield* lookup) {
+    ),
+  ).pipe(
+    Effect.mapError(
+      (cause) =>
+        new CatalogPublicationError({
+          code: "STRIPE_READ",
+          message: "Could not list Stripe Prices.",
+          cause,
+        }),
+    ),
+  );
+  for (const candidate of candidates) {
     if (
       candidate.livemode === destination.livemode &&
       (yield* matchesStripePrice(stripe, candidate, priceTerms))

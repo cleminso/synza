@@ -7,6 +7,7 @@ Complete Customer identity, setup, provider synchronization, and removal. The ho
   - Steps:
     - [x] [done] Implement exact public-ID validation, profile replacement and clearing, and serializable identity acceptance.
     - [x] [done] Accept Customer, profile, and eligible Free defaults atomically. Preserve existing billing work, reject setup during removal, and reconcile uncertain local acceptance.
+      - Evidence: [default occupancy checks](../packages/synza/test/customer/upsertCustomer.test.ts) preserve current Plans before future cutoffs, including defaults moved to another Group. Invalid lifecycle evidence rejects setup without profile changes.
     - [x] [done] Dispatch the [App event](../lat.md/interfaces/appEvents.md#trigger-scope) for newly accepted Free defaults.
       - Outcome: the shared [setup pipeline](../packages/synza/src/customer/upsertCustomer.command.ts) follows [callback ordering](../lat.md/interfaces/appEvents.md#trigger-scope) and [uncertain-acceptance checks](../lat.md/architecture/storage.md#customer-setup-acceptance). Both configured server surfaces use it.
       - Evidence: [Customer checks](../packages/synza/test/customer/upsertCustomer.test.ts) cover native overlap, side effects after acceptance, reentry, and representative acceptance faults. [Assembled checks](../packages/stripe/test/setup/billingLifecycle.test.ts) cover both surfaces, later defaults, preserved consumption, callback failures, interruption, and provider failure.
