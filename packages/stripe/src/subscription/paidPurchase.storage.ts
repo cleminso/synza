@@ -1,11 +1,7 @@
 import { DateTime, Effect, Schema } from "effect";
 import type { QueryBuilder } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
-import {
-  assignmentStateAt,
-  clearFutureAssignment,
-  SynzaError,
-} from "synza/effect";
+import { assignmentStateAt, clearFutureAssignment, SynzaError } from "synza/effect";
 import { selectPaidPurchaseTransition } from "../../../synza/src/subscription/purchase.policy.ts";
 import {
   AppliedTermsSchema,
@@ -25,6 +21,7 @@ import {
 import type { PurchaseOperation, PurchaseAssignment } from "./purchase.storage.ts";
 import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 import type { PaidPurchaseExecutionTables } from "./purchaseExecution.model.ts";
+import { acceptAssignmentObservation } from "./observation.storage.ts";
 
 export type SourcePeriodEvidence = {
   readonly operationId: string;
@@ -67,7 +64,11 @@ export const readPaidPurchase = Effect.fnUntraced(function* (
   );
   const now = yield* DateTime.nowAsDate;
   const kind = sourceVersion
-    ? selectPaidPurchaseTransition(sourceVersion, target, operation.requestedTransition === "resume")
+    ? selectPaidPurchaseTransition(
+        sourceVersion,
+        target,
+        operation.requestedTransition === "resume",
+      )
     : undefined;
   if (
     !source ||
@@ -312,20 +313,20 @@ export const clearLocalFuture = Effect.fnUntraced(function* (
       now,
     });
   }
-  const linked = yield* tx.all(
-    tables.synza_stripe_subscription.where({ customerId: operation.customerId }),
-  );
-  for (const row of linked.filter(
-    (row) =>
-      row.outcome === "accepted" &&
-      row.resultAssignmentId === current.source.id &&
-      row.subscriptionId === operation.sourceSubscriptionId,
-  )) {
-    yield* tx.update(tables.synza_stripe_subscription, row.id, {
+  yield* acceptAssignmentObservation(
+    tx,
+    tables,
+    {
+      customerId: operation.customerId,
+      assignmentId: current.source.id,
+      planVersionId: current.source.planVersionId,
+      subscriptionId: operation.sourceSubscriptionId!,
+    },
+    {
       ...(clearance.kind === "scheduleReleased"
         ? { subscriptionScheduleId: null }
         : { cancelAtPeriodEnd: false }),
       updatedAt: now,
-    });
-  }
+    },
+  );
 });

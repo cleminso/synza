@@ -180,6 +180,10 @@ Each `itemPeriods` entry maps fields from one corresponding Stripe item:
 
 Keep item periods distinct; they are not one paid-coverage period.
 
+Accepted operations that share the exact Customer, result assignment, Plan version, and provider Subscription share mutable assignment observations. Accept observed status, cancellation, and item periods atomically across those records. Preserve unobserved fields and keep period endpoints together. Do not propagate facts to scheduled targets or other assignments that share the provider Subscription.
+
+Before provider verification, capture the affected observation facts and accepted-operation membership. Recheck both before acceptance. Changed facts or membership invalidate the prepared observation; database conflict retries must not reuse stale provider evidence. Generic `updatedAt` and `syncedAt` timestamps do not order these facts. Historical settlement does not refresh them.
+
 Provider dates are inspection data. In particular, `canceled_at` can identify a cancellation update request rather than the eventual termination instant. They do not replace applied-terms, payment, or source-cancellation verification.
 
 Applied terms and qualifying settlement remain distinct acceptance requirements:

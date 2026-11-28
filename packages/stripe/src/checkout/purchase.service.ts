@@ -1,4 +1,9 @@
 import { DateTime, Effect, Predicate } from "effect";
+import {
+  acceptAssignmentObservation,
+  checkAssignmentObservation,
+  readAssignmentObservation,
+} from "../subscription/observation.storage.ts";
 import type Stripe from "stripe";
 import type { JazzTransaction } from "jazz-tools/effect";
 import { activatePaidAssignment, SynzaError, type SubscribeResult } from "synza/effect";
@@ -16,9 +21,7 @@ import { resolveCapturedSelection } from "../subscription/purchase.storage.ts";
 import { verifyCheckoutActivation } from "./evidence.provider.ts";
 import { recordVerifiedInvoice } from "../subscription/invoiceEvidence.storage.ts";
 import { readInvoiceRevision } from "../invoice/projection.storage.ts";
-import {
-  readPaidPurchase,
-} from "../subscription/paidPurchase.storage.ts";
+import { readPaidPurchase } from "../subscription/paidPurchase.storage.ts";
 import type {
   PurchaseExecutionConfig,
   PaidPurchaseExecutionTables as PaidPurchaseTables,
@@ -278,7 +281,11 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
       kind: "pending" as const,
       result: {
         changed: false,
-        result: { status: "pending", paymentUrl: null, requiredAction: null } satisfies SubscribeResult,
+        result: {
+          status: "pending",
+          paymentUrl: null,
+          requiredAction: null,
+        } satisfies SubscribeResult,
       },
     };
   // @lat: [[subscriptions#Accepted access]]
@@ -322,6 +329,7 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
       return yield* uncertainCheckout("The captured paid activation is no longer eligible.");
     }
     if (sourceCancellation) {
+      yield* checkAssignmentObservation(tx, options.tables, sourceCancellation.observation);
       const paid = yield* readPaidPurchase(tx, options.tables, operationId);
       const original = sourceCancellation.captured;
       const cancellations = current.requests.filter(
@@ -404,6 +412,17 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
       cancelAtPeriodEnd: evidence.cancelAtPeriodEnd,
       subscriptionScheduleId: evidence.subscriptionScheduleId,
     });
+    if (sourceCancellation)
+      yield* acceptAssignmentObservation(
+        tx,
+        options.tables,
+        sourceCancellation.observation.identity,
+        {
+          cancelAtPeriodEnd: sourceCancellation.cancelAtPeriodEnd,
+          syncedAt: sourceCancellation.verifiedAt,
+          updatedAt: activationAt,
+        },
+      );
     return { changed: true, result: acceptedResult };
   });
   return { kind: "ready" as const, accept };
@@ -417,6 +436,14 @@ const cancelCheckoutSource = Effect.fnUntraced(function* (
 ) {
   const captured = yield* checkoutTransaction(options, (tx) =>
     readPaidPurchase(tx, options.tables, operationId),
+  );
+  const observation = yield* checkoutTransaction(options, (tx) =>
+    readAssignmentObservation(tx, options.tables, {
+      customerId: captured.operation.customerId,
+      assignmentId: captured.source.id,
+      planVersionId: captured.source.planVersionId,
+      subscriptionId: captured.operation.sourceSubscriptionId!,
+    }),
   );
   if (
     captured.kind !== "crossCurrency" ||
@@ -462,7 +489,13 @@ const cancelCheckoutSource = Effect.fnUntraced(function* (
   ) {
     return yield* uncertainCheckout("The original source period-end cancellation is unconfirmed.");
   }
-  return { captured, request: facts.request, verifiedAt: yield* DateTime.nowAsDate };
+  return {
+    captured,
+    observation,
+    cancelAtPeriodEnd: facts.subscription.cancel_at_period_end,
+    request: facts.request,
+    verifiedAt: yield* DateTime.nowAsDate,
+  };
 });
 
 const prepareCheckout = Effect.fnUntraced(function* (

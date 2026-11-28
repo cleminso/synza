@@ -23,6 +23,11 @@ import {
   readPaidPurchase,
   type PaidPurchaseTables,
 } from "./paidPurchase.storage.ts";
+import {
+  acceptAssignmentObservation,
+  checkAssignmentObservation,
+  readAssignmentObservation,
+} from "./observation.storage.ts";
 
 export const continuePaidPurchase = Effect.fnUntraced(function* (
   options: PurchaseExecutionConfig & { readonly tables: PaidPurchaseTables },
@@ -35,6 +40,15 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
   if (captured.kind === "crossCurrency") {
     return yield* continueCheckoutPurchase(options, operationId);
   }
+  let observation = yield* transaction((tx) =>
+    readAssignmentObservation(tx, options.tables, {
+      customerId: captured.operation.customerId,
+      assignmentId: captured.source.id,
+      planVersionId: captured.source.planVersionId,
+      subscriptionId: captured.operation.sourceSubscriptionId!,
+    }),
+  );
+  let clearedObservation: typeof observation | undefined;
   const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
   const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
     Effect.mapError(() => paidTransitionError("Stripe destination is unavailable.")),
@@ -61,11 +75,33 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
     accountId: destination.accountId,
     livemode: destination.livemode,
     acceptClearance: (tx, operation, clearance) =>
-      clearLocalFuture(tx, options.tables, operation, clearance).pipe(
-        Effect.mapError(billingOperationError),
-      ),
+      Effect.gen(function* () {
+        yield* checkAssignmentObservation(tx, options.tables, observation);
+        yield* clearLocalFuture(tx, options.tables, operation, clearance);
+        clearedObservation = yield* readAssignmentObservation(
+          tx,
+          options.tables,
+          observation.identity,
+        );
+      }).pipe(Effect.mapError(billingOperationError)),
   });
-  const facts = yield* continuePaidTransition({ ...options, stripe, store }, context);
+  const facts = yield* continuePaidTransition(
+    {
+      ...options,
+      stripe,
+      store: {
+        ...store,
+        confirm: Effect.fnUntraced(function* (...args: Parameters<typeof store.confirm>) {
+          clearedObservation = undefined;
+          yield* store.confirm(...args);
+          // Advance only from this clearance's checked transaction after acceptance.
+          // Never reprepare from a later read while retaining earlier provider evidence.
+          if (clearedObservation) observation = clearedObservation;
+        }),
+      },
+    },
+    context,
+  );
   const item = facts.subscription.items.data[0];
   if (
     facts.subscription.items.has_more ||
@@ -82,6 +118,7 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
   return yield* transaction((tx) =>
     Effect.gen(function* () {
       const current = yield* readPaidPurchase(tx, options.tables, operationId);
+      yield* checkAssignmentObservation(tx, options.tables, observation);
       if (
         current.fact.boundary !== context.boundary ||
         current.fact.itemId !== context.sourceItemId ||
@@ -147,40 +184,26 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
         ...(facts.kind === "resume"
           ? {
               subscriptionId: context.sourceSubscriptionId,
-              cancelAtPeriodEnd: false,
-              appliedTerms: {
-                subscriptionItemId: context.sourceItemId,
-                priceId: context.sourcePriceId,
-              },
+            }
+          : {}),
+      });
+      yield* acceptAssignmentObservation(tx, options.tables, observation.identity, {
+        cancelAtPeriodEnd: facts.kind === "free",
+        appliedTerms: { subscriptionItemId: context.sourceItemId, priceId: context.sourcePriceId },
+        ...(facts.kind === "resume"
+          ? {
               itemPeriods: [
                 {
                   subscriptionItemId: context.sourceItemId,
-                  periodStartAt: new Date(
-                    facts.subscription.items.data[0]!.current_period_start * 1000,
-                  ).toISOString(),
+                  periodStartAt: new Date(item!.current_period_start * 1000).toISOString(),
                   periodEndAt: new Date(context.boundary * 1000).toISOString(),
                 },
               ],
             }
           : {}),
+        subscriptionScheduleId: facts.kind === "schedule" ? facts.schedule.id : null,
+        updatedAt: now,
       });
-      const linked = yield* tx.all(
-        options.tables.synza_stripe_subscription.where({
-          customerId: current.operation.customerId,
-        }),
-      );
-      for (const row of linked.filter(
-        (row) =>
-          row.outcome === "accepted" &&
-          row.resultAssignmentId === current.source.id &&
-          row.subscriptionId === context.sourceSubscriptionId,
-      )) {
-        yield* tx.update(options.tables.synza_stripe_subscription, row.id, {
-          cancelAtPeriodEnd: facts.kind === "free",
-          subscriptionScheduleId: facts.kind === "schedule" ? facts.schedule.id : null,
-          updatedAt: now,
-        });
-      }
       return { changed: true, result: { status, paymentUrl: null, requiredAction: null } };
     }),
   );

@@ -16,6 +16,12 @@ Recover retained paid mutations without activating disabled Customers.
 
 Connect the scoped runtime to complete host initialization.
 
+- [x] [done] Keep exact-assignment observations consistent across accepted operation aliases.
+  - Outcome: [observation storage](../packages/stripe/src/subscription/observation.storage.ts) maintains exact-assignment observations under [Subscription linkage](../lat.md/architecture/stripeSchema.md#subscription-linkage).
+  - Evidence: [observation checks](../packages/stripe/test/subscription/observation.test.ts) and [local-read checks](../packages/stripe/test/subscription/localRead.test.ts).
+  - Limits: native Jazz with transport and acceptance-fault doubles. Existing divergent observations are not repaired. Live-provider and separate-process behavior remain unverified.
+  - Exclusions: schema and request-history changes, timestamp ordering, and provider calls during reads.
+
 - [ ] [ready] Complete managed-storage and host-lifecycle integration for the [scoped runtime](../packages/stripe/src/setup/stripe.runtime.ts) under [Setup](setup.md). Supplied-Jazz startup and compatibility checks already exist.
 
 ## Verification

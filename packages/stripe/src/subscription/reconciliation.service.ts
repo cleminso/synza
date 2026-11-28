@@ -36,6 +36,11 @@ import { billingOperationError } from "../../../synza/src/error/billingOperation
 import { hasLiveScheduledAssignment } from "../../../synza/src/subscription/purchaseAdmission.service.ts";
 import { verifyAppliedSubscriptionTerms, verifyPrice } from "./terms.provider.ts";
 import { verifySubscriptionEvidence } from "./evidence.provider.ts";
+import {
+  acceptAssignmentObservation,
+  checkAssignmentObservation,
+  readAssignmentObservation,
+} from "./observation.storage.ts";
 
 type ReconciliationInput =
   | { readonly kind: "scheduled"; readonly operationId: string }
@@ -605,7 +610,18 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
               scheduledFree ? "free" : "paid",
             )
           : undefined;
-      return { input, scheduledFree, correlation, captured, coverageOwner };
+      const observesScheduledSource =
+        input.kind === "scheduled" && captured?.target.amountMinor === null;
+      const observation =
+        captured && input.kind !== "coverage"
+          ? yield* readAssignmentObservation(tx, options.tables, {
+              customerId: captured.operation.customerId,
+              assignmentId: observesScheduledSource ? captured.source.id : captured.assignment.id,
+              planVersionId: observesScheduledSource ? captured.source.planVersionId : captured.target.id,
+              subscriptionId: captured.subscriptionId,
+            })
+          : undefined;
+      return { input, scheduledFree, correlation, captured, coverageOwner, observation };
     }),
   );
   const { input, scheduledFree } = initial;
@@ -905,6 +921,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
             return yield* Effect.fail(conflict());
           const current = yield* readReconciliation(tx, options.tables, input, operation);
           yield* unchanged(captured, current);
+          yield* checkAssignmentObservation(tx, options.tables, initial.observation!);
           const now = yield* DateTime.nowAsDate;
           const assignmentId = yield* activateScheduledAssignment(tx, options.tables, {
             customerRowId: current.operation.customerId,
@@ -1019,6 +1036,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
           }
           const current = yield* readReconciliation(tx, options.tables, input, operation);
           yield* unchanged(captured, current);
+          yield* checkAssignmentObservation(tx, options.tables, initial.observation!);
           const now = yield* DateTime.nowAsDate;
           yield* activateScheduledAssignment(tx, options.tables, {
             customerRowId: current.operation.customerId,
@@ -1031,6 +1049,20 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
             outcomeRecordedAt: now,
             updatedAt: now,
             syncedAt: verifiedAt,
+          });
+          yield* acceptAssignmentObservation(tx, options.tables, initial.observation!.identity, {
+            status: subscription.status,
+            cancelAtPeriodEnd: subscription.cancel_at_period_end,
+            appliedTerms: captured.sourceTerms,
+            itemPeriods: [
+              {
+                subscriptionItemId: item.id,
+                periodStartAt: new Date(item.current_period_start * 1000).toISOString(),
+                periodEndAt: new Date(item.current_period_end * 1000).toISOString(),
+              },
+            ],
+            syncedAt: verifiedAt,
+            updatedAt: now,
           });
           return { changed: true, result: acceptedResult };
         });
@@ -1065,6 +1097,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
     return (tx: JazzTransaction) =>
       Effect.gen(function* () {
         yield* revalidateSourceOwner(tx);
+        yield* checkAssignmentObservation(tx, options.tables, initial.observation!);
         const operation = yield* readOperation(tx, options.tables, input.operationId);
         const current = yield* readReconciliation(tx, options.tables, input, operation);
         yield* unchanged(captured, current);
@@ -1140,7 +1173,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
             now,
           });
         }
-        yield* tx.update(options.tables.synza_stripe_subscription, input.operationId, {
+        yield* acceptAssignmentObservation(tx, options.tables, initial.observation!.identity, {
           status: subscription.status,
           cancelAtPeriodEnd: subscription.cancel_at_period_end,
           subscriptionScheduleId: resourceId(subscription.schedule) ?? null,

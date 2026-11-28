@@ -1,4 +1,8 @@
 import { DateTime, Effect, Schema, Stream } from "effect";
+import {
+  checkAssignmentObservation,
+  readAssignmentObservation,
+} from "./observation.storage.ts";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 import {
@@ -409,23 +413,46 @@ export const continueUpgradePurchase = Effect.fnUntraced(function* (
   );
   if (destination.scope !== state.sourceMapping.publicationScope)
     return yield* Effect.fail(unknown());
+  let sourceObservation = yield* transaction(options, (tx) =>
+    readAssignmentObservation(tx, options.tables, {
+      customerId: state.customer.id,
+      assignmentId: state.source.id,
+      planVersionId: state.source.planVersionId,
+      subscriptionId: state.operation.sourceSubscriptionId!,
+    }),
+  );
+  let clearedObservation: typeof sourceObservation | undefined;
   const store = makePaidTransitionStore({
     ...options,
     operationId,
     accountId: destination.accountId,
     livemode: destination.livemode,
     acceptClearance: (tx, operation, clearance) =>
-      clearLocalFuture(tx, options.tables, operation, clearance).pipe(
-        Effect.mapError(billingOperationError),
-      ),
+      Effect.gen(function* () {
+        yield* checkAssignmentObservation(tx, options.tables, sourceObservation);
+        yield* clearLocalFuture(tx, options.tables, operation, clearance);
+        clearedObservation = yield* readAssignmentObservation(
+          tx,
+          options.tables,
+          sourceObservation.identity,
+        );
+      }).pipe(Effect.mapError(billingOperationError)),
   });
+  const transitionStore = {
+    ...store,
+    confirm: Effect.fnUntraced(function* (...args: Parameters<typeof store.confirm>) {
+      clearedObservation = undefined;
+      yield* store.confirm(...args);
+      if (clearedObservation) sourceObservation = clearedObservation;
+    }),
+  };
   if (!state.request) {
     const captured = yield* transaction(options, (tx) =>
       readPaidPurchase(tx, options.tables, operationId),
     );
     yield* verifySourcePayment(options, stripe, captured, destination);
     const cleaned = yield* continuePaidTransition(
-      { ...options, stripe, store },
+      { ...options, stripe, store: transitionStore },
       {
         kind: "upgrade",
         operationId,
@@ -471,14 +498,15 @@ export const continueUpgradePurchase = Effect.fnUntraced(function* (
       "upgrade",
       `/v1/subscriptions/${subscription.id}`,
       subscription.id,
-      (requestId) => ({
-        payment_behavior: "pending_if_incomplete",
-        proration_behavior: "always_invoice",
-        billing_cycle_anchor: { type: "unchanged" },
-        proration_date: Math.floor(now.getTime() / 1000),
-        items: [{ id: item.id, price: state.targetMapping.stripePriceId!, quantity: 1 }],
-        metadata: paidTransitionMetadata(operationId, state.target.id, requestId, "upgrade"),
-      } satisfies Stripe.SubscriptionUpdateParams),
+      (requestId) =>
+        ({
+          payment_behavior: "pending_if_incomplete",
+          proration_behavior: "always_invoice",
+          billing_cycle_anchor: { type: "unchanged" },
+          proration_date: Math.floor(now.getTime() / 1000),
+          items: [{ id: item.id, price: state.targetMapping.stripePriceId!, quantity: 1 }],
+          metadata: paidTransitionMetadata(operationId, state.target.id, requestId, "upgrade"),
+        }) satisfies Stripe.SubscriptionUpdateParams,
       context,
     );
     if (prepared.send) {
@@ -660,10 +688,7 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
       subscription.billing_cycle_anchor === context.billingCycleAnchor
     ) {
       const allocations = yield* stripeListStream(() =>
-        stripe.invoicePayments.list(
-          { invoice: invoiceId, limit: 100 },
-          stripeRequestOptions,
-        ),
+        stripe.invoicePayments.list({ invoice: invoiceId, limit: 100 }, stripeRequestOptions),
       ).pipe(
         Stream.runCollect,
         Effect.mapError(unknown),

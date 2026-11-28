@@ -28,6 +28,11 @@ import {
 } from "./paidTransition.storage.ts";
 import type { WebhookProcessingInput } from "../webhook/processing.schema.ts";
 import { webhookStorageError } from "../webhook/webhook.storage.ts";
+import {
+  acceptAssignmentObservation,
+  checkAssignmentObservation,
+  readAssignmentObservation,
+} from "./observation.storage.ts";
 
 type ScheduleInput = Extract<WebhookProcessingInput, { kind: "schedule" }>;
 type Tables = PaidPurchaseTables;
@@ -738,8 +743,17 @@ const acceptScheduleReconciliation = Effect.fnUntraced(function* (
       verifiedAt,
       now,
     });
-    yield* Effect.forEach(current.sourceOperations, (operation) =>
-      tx.update(tables.synza_stripe_subscription, operation.id, {
+    yield* acceptAssignmentObservation(
+      tx,
+      tables,
+      {
+        customerId: current.customer.id,
+        assignmentId: current.source.id,
+        planVersionId: current.source.planVersionId,
+        subscriptionId: current.operation.sourceSubscriptionId!,
+      },
+      {
+        appliedTerms: current.sourceTerms,
         status: subscription.status,
         cancelAtPeriodEnd: subscription.cancel_at_period_end,
         subscriptionScheduleId: null,
@@ -756,7 +770,7 @@ const acceptScheduleReconciliation = Effect.fnUntraced(function* (
         ],
         syncedAt: verifiedAt,
         updatedAt: now,
-      }),
+      },
     );
   }
   const unresolved = confirmedRequests.filter((request) => request.outcome !== "verifiedResult");
@@ -794,7 +808,18 @@ export const prepareScheduleReconciliation = Effect.fnUntraced(function* (
 ) {
   const transaction = <A, E>(body: (tx: JazzTransaction) => Effect.Effect<A, E>) =>
     billingTransaction(options.db, body).pipe(Effect.mapError(webhookStorageError));
-  const binding = yield* transaction((tx) => readBinding(tx, options.tables, event));
+  const { binding, observation } = yield* transaction((tx) =>
+    Effect.gen(function* () {
+      const binding = yield* readBinding(tx, options.tables, event);
+      const observation = yield* readAssignmentObservation(tx, options.tables, {
+        customerId: binding.customer.id,
+        assignmentId: binding.source.id,
+        planVersionId: binding.source.planVersionId,
+        subscriptionId: binding.operation.sourceSubscriptionId!,
+      });
+      return { binding, observation };
+    }),
+  );
   const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
   const facts = yield* readProviderFacts(stripe, binding, event, (successor) =>
     transaction((tx) => readBinding(tx, options.tables, successor)),
@@ -806,6 +831,16 @@ export const prepareScheduleReconciliation = Effect.fnUntraced(function* (
     // Provider verification stays outside the caller's database-only retries.
     // Acceptance rechecks retained evidence before changing domain state.
     accept: (tx: JazzTransaction) =>
-      acceptScheduleReconciliation(tx, options.tables, event, binding, facts, decision),
+      Effect.gen(function* () {
+        yield* checkAssignmentObservation(tx, options.tables, observation);
+        return yield* acceptScheduleReconciliation(
+          tx,
+          options.tables,
+          event,
+          binding,
+          facts,
+          decision,
+        );
+      }),
   };
 });
