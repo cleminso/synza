@@ -54,12 +54,12 @@ export type AssociationInsert = Omit<
   removalCleanup?: RemovalCleanup | null;
 };
 export type StripeCustomerTables = CustomerTables &
-  Pick<PurchaseTables, "synza_subscriptions"> & {
+  Pick<PurchaseTables, "synza_subscriptions" | "synza_stripe_product"> & {
   synza_stripe_customer: TableProxy<Association, StoredAssociationInsert> & {
     where(filter: { customerId: string } | { stripeCustomerId: string }): QueryBuilder<Association>;
   };
   synza_stripe_subscription: PurchaseTables["synza_stripe_subscription"];
-  synza_stripe_invoice: CustomerScoped<Row>;
+  synza_stripe_invoice: CustomerScoped<Row & { invoiceId: string; lineEvidence: unknown }>;
   synza_stripe_payment_method: CustomerScoped<Row>;
 };
 export type StripeCustomerOptions = {

@@ -102,7 +102,8 @@ const sameRequests = Schema.toEquivalence(RetainedRequestsReadSchema);
 
 // @lat: [[subscriptions#Conflicting and future changes]]
 // Pending updates can leave target metadata on a Subscription that still bills
-// the source. Follow retained assignment ownership, never the newest operation.
+// the source. A cross-currency cancellation also carries replacement metadata.
+// Follow exact retained request and assignment ownership, never the newest operation.
 export const resolveSourceObservationOwner = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: PaidPurchaseTables,
@@ -111,8 +112,13 @@ export const resolveSourceObservationOwner = Effect.fnUntraced(function* (
 ) {
   if (requested.kind === "scheduled") return undefined;
   const observed = yield* readOperation(tx, tables, requested.operationId);
+  const observesReplacementSource =
+    requested.kind === "lifecycle" &&
+    expected?.subscriptionId === observed.sourceSubscriptionId &&
+    observed.subscriptionId !== null &&
+    observed.subscriptionId !== observed.sourceSubscriptionId;
   if (
-    observed.outcome === "accepted" ||
+    (observed.outcome === "accepted" && !observesReplacementSource) ||
     (requested.kind === "lifecycle" && observed.outcome === "scheduled")
   )
     return undefined;
@@ -124,7 +130,9 @@ export const resolveSourceObservationOwner = Effect.fnUntraced(function* (
   )
     return undefined;
   if (
-    (observed.outcome !== "unresolved" && observed.outcome !== "terminalUnpaid") ||
+    (observed.outcome !== "unresolved" &&
+      observed.outcome !== "terminalUnpaid" &&
+      !(observed.outcome === "accepted" && observesReplacementSource)) ||
     observed.requestedTransition !== "selectPlan" ||
     !observed.sourceAssignmentId ||
     !observed.sourceSubscriptionId
@@ -137,17 +145,22 @@ export const resolveSourceObservationOwner = Effect.fnUntraced(function* (
   const versions = yield* tx.all(tables.synza_products);
   const sourceVersion = versions.find((row) => row.id === source?.planVersionId);
   const target = versions.find((row) => row.id === observed.planVersionId);
+  const crossCurrency =
+    requested.kind === "lifecycle" &&
+    sourceVersion?.currency !== target?.currency &&
+    sourceVersion?.planId !== target?.planId;
   if (
     !source ||
     !sourceVersion ||
     !target ||
     sourceVersion.amountMinor === null ||
     target.amountMinor === null ||
-    target.amountMinor <= sourceVersion.amountMinor ||
+    (!crossCurrency && target.amountMinor <= sourceVersion.amountMinor) ||
     !sourceVersion.groupId ||
     sourceVersion.groupId !== target.groupId ||
-    sourceVersion.currency !== target.currency ||
-    sourceVersion.billingInterval !== target.billingInterval ||
+    (!crossCurrency &&
+      (sourceVersion.currency !== target.currency ||
+        sourceVersion.billingInterval !== target.billingInterval)) ||
     (expected &&
       (expected.subscriptionId !== observed.sourceSubscriptionId ||
         expected.planVersionId !== target.id))
@@ -162,14 +175,25 @@ export const resolveSourceObservationOwner = Effect.fnUntraced(function* (
   const context = upgrade?.upgradeContext;
   if (upgrade && !context) return yield* Effect.fail(unknownEvidence());
   const mutations = requests.filter((request) =>
-    ["upgrade", "clearCancellation", "configureCardCollection"].includes(
-      paidTransitionStep(request) ?? "",
-    ),
+    (crossCurrency
+      ? ["cancelAtPeriodEnd"]
+      : ["upgrade", "clearCancellation", "configureCardCollection"]
+    ).includes(paidTransitionStep(request) ?? ""),
   );
   if (mutations.length === 0) return yield* Effect.fail(unknownEvidence());
+  if (crossCurrency && mutations.length !== 1) return yield* Effect.fail(unknownEvidence());
   for (const request of mutations) {
     const metadata = request.parameters?.metadata;
     const step = paidTransitionStep(request);
+    if (
+      step === "cancelAtPeriodEnd" &&
+      (Object.keys(request.parameters!).length !== 2 ||
+        request.parameters!.cancel_at_period_end !== true ||
+        request.outcome === "confirmedFailure" ||
+        (request.observedResourceId !== undefined &&
+          request.observedResourceId !== observed.sourceSubscriptionId))
+    )
+      return yield* Effect.fail(unknownEvidence());
     if (
       !request.firstAttemptAt ||
       request.method !== "POST" ||
@@ -1013,7 +1037,14 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
     }
 
     const endedAt = subscription.status === "canceled" ? subscription.ended_at : null;
+    const ownCancellation = initial.coverageOwner?.requests.find(
+      (request) => paidTransitionStep(request) === "cancelAtPeriodEnd",
+    );
     if (
+      (ownCancellation &&
+        (subscription.metadata[requestMetadataKey] !== ownCancellation.requestId ||
+          subscription.metadata.synza_transition_step !== "cancelAtPeriodEnd" ||
+          subscription.schedule !== null)) ||
       subscription.metadata[operationMetadataKey] !==
         (initial.coverageOwner?.observed.id ?? input.operationId) ||
       subscription.metadata[versionMetadataKey] !==

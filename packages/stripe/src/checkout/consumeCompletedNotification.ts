@@ -98,8 +98,8 @@ const readBinding = Effect.fnUntraced(function* (
 });
 
 // @lat: [[stripeExecution#Processing and recovery decisions]]
-// Notifications verify the original Checkout. They never admit, create, retry,
-// or substitute a purchase. Removal continues its independently accepted work.
+// Notifications continue the original Checkout, including its source cancellation.
+// They never admit or substitute a purchase. Removal keeps its accepted work.
 export const consumeCheckoutCompleted = Effect.fnUntraced(function* (
   options: Options,
   claim: { readonly eventRowId: string; readonly claimId: string },
@@ -144,8 +144,6 @@ export const consumeCheckoutCompleted = Effect.fnUntraced(function* (
       ).pipe(Effect.mapError(billingOperationError));
       accept = prepared;
     } else {
-      // Cross-currency execution remains separately unfinished and disabled.
-      if (binding.sourceVersion?.amountMinor != null) return yield* Effect.fail(unknownEvidence());
       const session = yield* Effect.tryPromise({
         try: async () => {
           const session = await connection.stripe.checkout.sessions.retrieve(

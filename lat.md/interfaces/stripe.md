@@ -183,6 +183,8 @@ Schedules do not grant target access or override [[subscriptions#Scheduled activ
 
 Cross-currency replacement follows [[provider#Cross-currency verification|verification sequencing]] and [[subscriptions#Cross-currency replacement|overlap and compensation rules]]. It does not use a Subscription Schedule, even when the interval changes.
 
+After verified Checkout payment, Synza's internal processor continues the captured cross-currency operation, including source period-end cancellation. The host does not need another `subscribe` call. Command reentry and notification processing share the original request identities and acceptance rules. Unknown outcomes remain pending or blocked under [[stripeExecution#Processing and recovery decisions|recovery rules]].
+
 ### Future intent and upgrade conflicts
 
 [[subscriptions#Plan selection|Plan selection]] owns which requests replace future intent. Stripe cleanup must be confirmed before the dependent mutation proceeds.

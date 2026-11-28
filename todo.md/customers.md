@@ -14,7 +14,7 @@ Complete Customer identity, setup, provider synchronization, and removal. The ho
       - Limits: native Jazz memory and Stripe HTTP doubles only. Lost verdicts are injected. Live Stripe, transport loss, separate-process acceptance, and crash delivery remain unverified.
     - [x] [done] Synchronize after local acceptance. Reuse associations, retain unknown creation evidence, preserve unrelated Stripe metadata, and checkpoint only confirmed results.
     - [x] [done] Accept durable removal intent, retain the Stripe cleanup inventory and step evidence, and require verified cleanup before atomic local deletion.
-    - [ ] Connect late purchase and notification recovery through [Stripe execution](stripeExecution.md) and [Subscriptions](subscriptions.md). Unresolved work blocks removal until it can be reconciled.
+    - [x] [done] Connect retained purchase recovery and late Checkout/upgrade notifications to removal through [Stripe execution](stripeExecution.md#remote-mutation-recovery) and [Subscriptions](subscriptions.md). Unresolved work blocks removal until it can be reconciled.
     - [ ] Connect upsert/removal and authorized automatic HTTP setup through [Billing API](billingApi.md); use its get/list summaries without duplicating read policy.
       - [Setup](setup.md) exposes supplied-Jazz upsert/removal. Automatic HTTP setup and summaries remain unfinished.
     - [ ] Verify concurrent setup/defaults, profile clearing, metadata ownership, lost responses, removal races, partial cleanup, uncertain final deletion, and fresh ID reuse after completion.

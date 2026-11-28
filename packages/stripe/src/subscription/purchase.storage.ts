@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Effect, Predicate, Schema } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
@@ -19,6 +19,8 @@ import {
   type CapturedIntent,
 } from "../jazz/stripe.payloads.ts";
 import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
+import { paidTransitionStep } from "./paidTransition.storage.ts";
+import { stripeRequestOptions } from "../internal/stripeRequest.ts";
 
 export type PurchaseOperation = {
   id: string;
@@ -175,19 +177,74 @@ export function makePurchaseStore(tables: PurchaseTables): PurchaseStore<SynzaEr
         ),
         Effect.mapError(billingOperationError),
       ),
-    readSource: (tx, customerId, source) =>
-      readSourceOperation(tx, tables, customerId, source).pipe(
-        Effect.map((operation) => ({
-          hasBinding: operation?.subscriptionId != null,
-          futureIntent:
-            operation?.cancelAtPeriodEnd === true || operation?.subscriptionScheduleId != null
-              ? ("present" as const)
-              : operation?.cancelAtPeriodEnd === false && operation.subscriptionScheduleId === null
-                ? ("none" as const)
-                : ("unknown" as const),
-        })),
-        Effect.mapError(billingOperationError),
-      ),
+    readSource: Effect.fnUntraced(function* (tx, customerId, source, reentryOperationId) {
+      const operation = yield* readSourceOperation(tx, tables, customerId, source);
+      let futureIntentOwnerId: string | undefined;
+      if (
+        reentryOperationId !== undefined &&
+        operation?.cancelAtPeriodEnd === true &&
+        operation.subscriptionScheduleId === null
+      ) {
+        const rows = yield* tx.all(tables.synza_stripe_subscription.where({ id: reentryOperationId }));
+        const original = rows[0];
+        const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
+          original?.retainedRequests ?? [],
+        ).pipe(Effect.mapError(incompletePurchaseEvidenceError));
+        const cancellations = requests.filter(
+          (request) => paidTransitionStep(request) === "cancelAtPeriodEnd",
+        );
+        const request = cancellations[0];
+        const parameters = request?.parameters;
+        const metadata = parameters?.metadata;
+        const mappings = yield* tx.all(
+          tables.synza_stripe_product.where({ planVersionId: source.planVersionId }),
+        );
+        // @lat: [[subscriptions#Cross-currency replacement]]
+        // Only this captured operation's exact retained cancellation candidate
+        // can explain observed future work. Unresolved is not verified evidence:
+        // provider continuation must independently establish its result.
+        if (
+          rows.length === 1 &&
+          original?.outcome === "unresolved" &&
+          original.customerId === customerId &&
+          original.sourceAssignmentId === source.id &&
+          original.sourceSubscriptionId === operation.subscriptionId &&
+          cancellations.length === 1 &&
+          (request?.outcome === "verifiedResult" || request?.outcome === "unresolved") &&
+          request.senderFinishedAt &&
+          request.firstAttemptAt &&
+          request.method === "POST" &&
+          request.route === `/v1/subscriptions/${operation.subscriptionId}` &&
+          request.targetResourceId === operation.subscriptionId &&
+          (request.observedResourceId === undefined ||
+            request.observedResourceId === operation.subscriptionId) &&
+          request.idempotencyKey === request.requestId &&
+          request.apiVersion === stripeRequestOptions.apiVersion &&
+          mappings.length === 1 &&
+          mappings[0]?.publicationScope === `${request.accountId}:${request.livemode}` &&
+          parameters &&
+          Object.keys(parameters).length === 2 &&
+          parameters.cancel_at_period_end === true &&
+          Predicate.isObject(metadata) &&
+          Object.keys(metadata).length === 4 &&
+          metadata.synza_operation_id === original.id &&
+          metadata.synza_plan_version_id === original.planVersionId &&
+          metadata.synza_request_id === request.requestId &&
+          metadata.synza_transition_step === "cancelAtPeriodEnd"
+        )
+          futureIntentOwnerId = original.id;
+      }
+      return {
+        hasBinding: operation?.subscriptionId != null,
+        futureIntentOwnerId,
+        futureIntent:
+          operation?.cancelAtPeriodEnd === true || operation?.subscriptionScheduleId != null
+            ? ("present" as const)
+            : operation?.cancelAtPeriodEnd === false && operation.subscriptionScheduleId === null
+              ? ("none" as const)
+              : ("unknown" as const),
+      };
+    }, Effect.mapError(billingOperationError)),
   };
 }
 

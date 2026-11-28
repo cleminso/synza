@@ -3,7 +3,12 @@ import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 import { SynzaError } from "synza/effect";
 import type { RemovalCleanup, RequestStep } from "../jazz/stripe.payloads.ts";
-import { CapturedIntentSchema, UpgradeParametersSchema } from "../jazz/stripe.payloads.ts";
+import {
+  AppliedTermsSchema,
+  CapturedIntentSchema,
+  InvoiceLineEvidenceReadSchema,
+  UpgradeParametersSchema,
+} from "../jazz/stripe.payloads.ts";
 import { makeStripeClient } from "../internal/stripeClient.ts";
 import { stripeRequestOptions as settings } from "../internal/stripeRequest.ts";
 import {
@@ -31,6 +36,13 @@ import {
   readCheckoutPurchase,
 } from "../checkout/purchase.storage.ts";
 import type { PurchaseOperation } from "../subscription/purchase.storage.ts";
+import {
+  selectOriginalSourcePeriod,
+  type SourceInvoiceLine,
+  type SourcePeriodEvidence,
+} from "../subscription/paidPurchase.storage.ts";
+import { recoverScheduleCreation } from "../subscription/paidTransition.provider.ts";
+import { paidTransitionStep } from "../subscription/paidTransition.storage.ts";
 
 type CleanupScope = Pick<CustomerConnection, "accountId" | "livemode">;
 type Operation = { customerId: string; removalId: string; scope?: CleanupScope };
@@ -71,6 +83,12 @@ const readOperations = Effect.fnUntraced(function* (
   // An unimplemented purchase recovery path cannot be treated as closed.
   for (const row of rows) {
     const requests = yield* decodeRequests(row.retainedRequests);
+    if (
+      allowCheckoutCleanup &&
+      scope &&
+      (yield* stoppedPaidTransition(tx, tables, row, rows, requests, scope))
+    )
+      continue;
     if (
       allowCheckoutCleanup &&
       scope &&
@@ -150,6 +168,298 @@ const readOperations = Effect.fnUntraced(function* (
 
 const decodeUpgradeParameters = Schema.decodeUnknownOption(UpgradeParametersSchema, {
   onExcessProperty: "error",
+});
+const decodeAppliedTerms = Schema.decodeUnknownOption(AppliedTermsSchema);
+
+const removalMetadata = Schema.Record(Schema.String, Schema.String);
+const removalDiscount = Schema.Union([
+  Schema.Struct({ discount: Schema.NonEmptyString }),
+  Schema.Struct({ promotion_code: Schema.NonEmptyString }),
+  Schema.Struct({ coupon: Schema.NonEmptyString }),
+]);
+const removalPhaseItem = {
+  price: Schema.NonEmptyString,
+  quantity: Schema.Literal(1),
+};
+const removalTimestamp = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+// The selected schedule writer preserves these current-phase settings. Decode
+// the exact wire shape; unknown fields must not widen the removal exception.
+const decodeRemovalSchedule = Schema.decodeUnknownOption(
+  Schema.Struct({
+    end_behavior: Schema.Literal("release"),
+    proration_behavior: Schema.Literal("none"),
+    metadata: removalMetadata,
+    phases: Schema.Tuple([
+      Schema.Struct({
+        start_date: removalTimestamp,
+        end_date: removalTimestamp,
+        items: Schema.Tuple([
+          Schema.Struct({
+            ...removalPhaseItem,
+            metadata: Schema.optionalKey(removalMetadata),
+            tax_rates: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+            discounts: Schema.optionalKey(Schema.Array(removalDiscount)),
+          }),
+        ]),
+        metadata: removalMetadata,
+        proration_behavior: Schema.Literal("none"),
+        currency: Schema.optionalKey(Schema.NonEmptyString),
+        collection_method: Schema.optionalKey(Schema.Literal("charge_automatically")),
+        default_tax_rates: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+        description: Schema.optionalKey(Schema.String),
+        discounts: Schema.optionalKey(Schema.Array(removalDiscount)),
+        billing_cycle_anchor: Schema.optionalKey(Schema.Literals(["automatic", "phase_start"])),
+        default_payment_method: Schema.optionalKey(Schema.NonEmptyString),
+        automatic_tax: Schema.optionalKey(
+          Schema.Struct({
+            enabled: Schema.Boolean,
+            liability: Schema.optionalKey(
+              Schema.Struct({
+                type: Schema.Literals(["self", "account"]),
+                account: Schema.optionalKey(Schema.NonEmptyString),
+              }),
+            ),
+          }),
+        ),
+      }),
+      Schema.Struct({
+        start_date: removalTimestamp,
+        duration: Schema.Struct({
+          interval: Schema.Literals(["month", "year"]),
+          interval_count: Schema.Literal(1),
+        }),
+        items: Schema.Tuple([Schema.Struct(removalPhaseItem)]),
+        metadata: removalMetadata,
+        proration_behavior: Schema.Literal("none"),
+        billing_cycle_anchor: Schema.Literal("phase_start"),
+        collection_method: Schema.Literal("charge_automatically"),
+      }),
+    ]),
+  }),
+  { onExcessProperty: "error" },
+);
+
+// @lat: [[stripeExecution#Customer removal coordination]]
+// This is removal admission, not paid-transition reconciliation. Exact existing-
+// resource mutations cannot undo terminal cancellation. Creation requires its
+// original result first; sender completion alone cannot establish that result.
+const stoppedPaidTransition = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: StripeCustomerOptions["tables"],
+  row: PurchaseOperation,
+  rows: readonly PurchaseOperation[],
+  requests: readonly RequestStep[],
+  scope: CleanupScope,
+  allowUnknownCreation = false,
+) {
+  if (
+    !row.requestKey ||
+    !row.sourceAssignmentId ||
+    !row.sourceSubscriptionId ||
+    row.checkoutSessionId !== null ||
+    (row.outcome === "unresolved" && row.resultAssignmentId !== null) ||
+    (row.subscriptionId !== null && row.subscriptionId !== row.sourceSubscriptionId)
+  )
+    return false;
+  const assignments = yield* tx.all(
+    tables.synza_subscriptions.where({ customerId: row.customerId }),
+  );
+  const versions = yield* tx.all(tables.synza_products);
+  const source = assignments.find((assignment) => assignment.id === row.sourceAssignmentId);
+  const sourceVersion = versions.find((version) => version.id === source?.planVersionId);
+  const target = versions.find((version) => version.id === row.planVersionId);
+  const intent = decodeIntent(row.capturedIntent);
+  const original = rows.filter(
+    (history) =>
+      history.id !== row.id &&
+      history.outcome === "accepted" &&
+      history.resultAssignmentId === source?.id &&
+      history.planVersionId === sourceVersion?.id &&
+      history.subscriptionId === row.sourceSubscriptionId,
+  );
+  if (
+    !source ||
+    !sourceVersion ||
+    !target ||
+    original.length === 0 ||
+    sourceVersion.amountMinor === null ||
+    sourceVersion.currency === null ||
+    sourceVersion.billingInterval === null ||
+    Option.isNone(intent) ||
+    intent.value.planId !== target.planId
+  )
+    return false;
+  const resume = row.requestedTransition === "resume" && target.id === sourceVersion.id;
+  if (!resume && (sourceVersion.groupId === null || sourceVersion.groupId !== target.groupId))
+    return false;
+  const free =
+    row.requestedTransition === "selectPlan" &&
+    target.amountMinor === null &&
+    target.planId !== sourceVersion.planId;
+  const schedule =
+    row.requestedTransition === "selectPlan" &&
+    target.amountMinor !== null &&
+    target.billingInterval !== null &&
+    target.planId !== sourceVersion.planId &&
+    target.currency === sourceVersion.currency &&
+    (target.billingInterval !== sourceVersion.billingInterval ||
+      target.amountMinor <= sourceVersion.amountMinor);
+  if (!resume && !free && !schedule) return false;
+  if (!schedule && row.subscriptionScheduleId !== null) return false;
+  const seen = new Set<string>();
+  for (const request of requests) {
+    if (!stoppedRequest(request, scope) || request.upgradeContext !== undefined) return false;
+    const parameters = request.parameters;
+    const targetId = request.targetResourceId;
+    if (!parameters) return false;
+    let step: string;
+    if (request.route === "/v1/subscription_schedules") {
+      step = "createSchedule";
+      if (
+        !schedule ||
+        targetId !== undefined ||
+        Object.keys(parameters).length !== 1 ||
+        parameters.from_subscription !== row.sourceSubscriptionId ||
+        (!allowUnknownCreation &&
+          (request.outcome !== "verifiedResult" || !request.observedResourceId)) ||
+        (request.observedResourceId !== undefined &&
+          !request.observedResourceId.startsWith("sub_sched_")) ||
+        (row.subscriptionScheduleId !== null &&
+          row.subscriptionScheduleId !== request.observedResourceId)
+      )
+        return false;
+    } else if (targetId && request.route === `/v1/subscription_schedules/${targetId}/release`) {
+      step = "releaseSchedule";
+      if (
+        schedule ||
+        Object.keys(parameters).length !== 1 ||
+        parameters.preserve_cancel_date !== true ||
+        (request.observedResourceId !== undefined && request.observedResourceId !== targetId) ||
+        (!(request.outcome === "verifiedResult" && request.observedResourceId === targetId) &&
+          !rows.some(
+            (history) =>
+              history.subscriptionScheduleId === targetId &&
+              history.sourceSubscriptionId === row.sourceSubscriptionId,
+          ))
+      )
+        return false;
+    } else {
+      const metadata = parameters.metadata;
+      if (
+        !Predicate.isObject(metadata) ||
+        Object.keys(metadata).length !== 4 ||
+        metadata.synza_operation_id !== row.id ||
+        metadata.synza_plan_version_id !== row.planVersionId ||
+        metadata.synza_request_id !== request.requestId ||
+        typeof metadata.synza_transition_step !== "string" ||
+        !targetId ||
+        (request.observedResourceId !== undefined && request.observedResourceId !== targetId)
+      )
+        return false;
+      step = metadata.synza_transition_step;
+      if (step === "updateSchedule") {
+        const frozen = decodeRemovalSchedule(parameters);
+        const creation = requests.find(
+          (candidate) => candidate.route === "/v1/subscription_schedules",
+        );
+        if (
+          !schedule ||
+          request.route !== `/v1/subscription_schedules/${targetId}` ||
+          (row.subscriptionScheduleId !== null && row.subscriptionScheduleId !== targetId) ||
+          (creation !== undefined &&
+            (creation.outcome !== "verifiedResult" || creation.observedResourceId !== targetId)) ||
+          !(
+            row.subscriptionScheduleId === targetId ||
+            creation?.observedResourceId === targetId ||
+            rows.some(
+              (history) =>
+                history.subscriptionScheduleId === targetId &&
+                history.sourceSubscriptionId === row.sourceSubscriptionId,
+            )
+          ) ||
+          Option.isNone(frozen)
+        )
+          return false;
+        const [currentPhase, targetPhase] = frozen.value.phases;
+        if (
+          currentPhase.start_date >= currentPhase.end_date ||
+          targetPhase.start_date !== currentPhase.end_date ||
+          targetPhase.duration.interval !== target.billingInterval ||
+          Object.keys(targetPhase.metadata).length !== 4 ||
+          !Object.entries(metadata).every(([key, value]) => targetPhase.metadata[key] === value) ||
+          (currentPhase.currency !== undefined && currentPhase.currency !== sourceVersion.currency)
+        )
+          return false;
+        const sourceMappings = yield* tx.all(
+          tables.synza_stripe_product.where({ planVersionId: sourceVersion.id }),
+        );
+        const targetMappings = yield* tx.all(
+          tables.synza_stripe_product.where({ planVersionId: target.id }),
+        );
+        const sourceMapping = sourceMappings[0];
+        const targetMapping = targetMappings[0];
+        if (
+          sourceMappings.length !== 1 ||
+          targetMappings.length !== 1 ||
+          !sourceMapping?.stripePriceId ||
+          !targetMapping?.stripePriceId ||
+          sourceMapping.mappingVerifiedAt === null ||
+          targetMapping.mappingVerifiedAt === null ||
+          sourceMapping.publicationScope !== `${scope.accountId}:${scope.livemode}` ||
+          targetMapping.publicationScope !== `${scope.accountId}:${scope.livemode}` ||
+          currentPhase.items[0].price !== sourceMapping.stripePriceId ||
+          targetPhase.items[0].price !== targetMapping.stripePriceId
+        )
+          return false;
+        const invoices = yield* tx.all(
+          tables.synza_stripe_invoice.where({ customerId: row.customerId }),
+        );
+        const lines: SourceInvoiceLine[] = [];
+        for (const invoice of invoices) {
+          if (invoice.lineEvidence === null) continue;
+          const evidence = yield* Schema.decodeUnknownEffect(InvoiceLineEvidenceReadSchema)(
+            invoice.lineEvidence,
+          ).pipe(Effect.mapError(() => unknownOutcome("Source invoice evidence is invalid.")));
+          lines.push(...evidence.map((line) => ({ ...line, invoiceId: invoice.invoiceId })));
+        }
+        const sourceEvidence: SourcePeriodEvidence[] = [];
+        for (const history of original) {
+          const applied = decodeAppliedTerms(history.appliedTerms);
+          if (Option.isNone(applied)) return false;
+          const retained = yield* decodeRequests(history.retainedRequests);
+          sourceEvidence.push({
+            operationId: history.id,
+            applied: applied.value,
+            upgrade: retained.find((entry) => paidTransitionStep(entry) === "upgrade"),
+          });
+        }
+        const fact = yield* Effect.result(
+          Effect.try({
+            try: () => selectOriginalSourcePeriod(row, source, sourceEvidence, lines),
+            catch: () => unknownOutcome("The original source billing boundary is unconfirmed."),
+          }),
+        );
+        if (
+          fact._tag === "Failure" ||
+          fact.success.priceId !== sourceMapping.stripePriceId ||
+          fact.success.boundary !== targetPhase.start_date
+        )
+          return false;
+      } else if (
+        request.route !== routes.subscription(row.sourceSubscriptionId) ||
+        targetId !== row.sourceSubscriptionId ||
+        Object.keys(parameters).length !== 2 ||
+        !(
+          (step === "clearCancellation" && !free && parameters.cancel_at_period_end === false) ||
+          (step === "cancelAtPeriodEnd" && free && parameters.cancel_at_period_end === true)
+        )
+      )
+        return false;
+    }
+    if (seen.has(step)) return false;
+    seen.add(step);
+  }
+  return new Set(requests.map((request) => request.requestId)).size === requests.length;
 });
 
 // @lat: [[stripeExecution#Customer removal coordination]]
@@ -374,9 +684,14 @@ function inventoryFrom(rows: Effect.Success<ReturnType<typeof readOperations>>):
         Array.isArray(row.retainedRequests)
           ? (row.retainedRequests as readonly RequestStep[]).flatMap((request) =>
               request.targetResourceId &&
-              request.route === `/v1/subscription_schedules/${request.targetResourceId}/release`
+              (request.route === `/v1/subscription_schedules/${request.targetResourceId}/release` ||
+                request.route === `/v1/subscription_schedules/${request.targetResourceId}`)
                 ? [request.targetResourceId]
-                : [],
+                : request.route === "/v1/subscription_schedules" &&
+                    request.outcome === "verifiedResult" &&
+                    request.observedResourceId
+                  ? [request.observedResourceId]
+                  : [],
             )
           : [],
       ),
@@ -525,7 +840,11 @@ export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
       if (row.outcome !== "unresolved") continue;
       if (
         isUnsentCheckout(row) &&
-        !(operation.scope && (yield* stoppedUpgrade(tx, tables, row, rows, [], operation.scope)))
+        !(
+          operation.scope &&
+          ((yield* stoppedUpgrade(tx, tables, row, rows, [], operation.scope)) ||
+            (yield* stoppedPaidTransition(tx, tables, row, rows, [], operation.scope)))
+        )
       ) {
         yield* acceptUnsentCheckoutRemoval(tx, tables, row.id).pipe(
           Effect.mapError((error) =>
@@ -566,12 +885,18 @@ export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
   // never creates a Checkout and cannot grant access to the disabled Customer.
   for (const purchase of purchases) {
     if (purchase.outcome !== "unresolved") continue;
+    if (connection && (yield* recoverPaidRemoval(options, operation, connection, purchase.id)))
+      continue;
     if (
       operation.scope &&
       (yield* customerTransaction(db, (tx) =>
         Effect.gen(function* () {
-          const requests = yield* decodeRequests(purchase.retainedRequests);
-          return yield* stoppedUpgrade(tx, tables, purchase, purchases, requests, operation.scope!);
+          yield* requireCustomer(tx, tables, customerId, removalId);
+          const rows = yield* tx.all(tables.synza_stripe_subscription.where({ customerId }));
+          const current = rows.find((row) => row.id === purchase.id);
+          if (!current) return false;
+          const requests = yield* decodeRequests(current.retainedRequests);
+          return yield* stoppedUpgrade(tx, tables, current, rows, requests, operation.scope!);
         }),
       ))
     )
@@ -721,6 +1046,80 @@ export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
   return accept;
 });
 
+const recoverPaidRemoval = Effect.fnUntraced(function* (
+  options: StripeCustomerOptions,
+  operation: Operation,
+  connection: CustomerConnection,
+  purchaseId: string,
+) {
+  const { db, tables } = options;
+  const read = Effect.fnUntraced(function* (tx: JazzTransaction) {
+    yield* requireCustomer(tx, tables, operation.customerId, operation.removalId);
+    const association = yield* readAssociation(tx, tables, operation.customerId);
+    const rows = yield* tx.all(
+      tables.synza_stripe_subscription.where({ customerId: operation.customerId }),
+    );
+    const row = rows.find((candidate) => candidate.id === purchaseId);
+    if (!row || !association?.stripeCustomerId) return;
+    const requests = yield* decodeRequests(row.retainedRequests);
+    if (!(yield* stoppedPaidTransition(tx, tables, row, rows, requests, connection, true))) return;
+    return { row, requests, target: association.stripeCustomerId };
+  });
+  const state = yield* customerTransaction(db, read);
+  if (!state) return false;
+  const create = state.requests.find((request) => request.route === "/v1/subscription_schedules");
+  if (!create || create.outcome === "verifiedResult") return true;
+  // @lat: [[stripe#Remote execution and local acceptance]]
+  // Removal observes only the original result; it never claims a creation retry.
+  const created = yield* recoverScheduleCreation(
+    connection.stripe,
+    connection.livemode,
+    create.idempotencyKey,
+  ).pipe(Effect.mapError(() => unknownOutcome("The original schedule creation is unconfirmed.")));
+  if (
+    !created ||
+    !created.id.startsWith("sub_sched_") ||
+    !owned(created, created.id, state.target, connection.livemode) ||
+    stripeId(created.subscription) !== state.row.sourceSubscriptionId ||
+    created.status !== "active" ||
+    (create.observedResourceId !== undefined && create.observedResourceId !== created.id)
+  )
+    return yield* unknownOutcome("The original schedule creation is unconfirmed.");
+  yield* customerTransaction(db, (tx) =>
+    Effect.gen(function* () {
+      const current = yield* read(tx);
+      if (
+        !current ||
+        current.target !== state.target ||
+        JSON.stringify(current.requests) !== JSON.stringify(state.requests) ||
+        current.row.outcome !== state.row.outcome ||
+        current.row.requestedTransition !== state.row.requestedTransition ||
+        current.row.sourceAssignmentId !== state.row.sourceAssignmentId ||
+        current.row.sourceSubscriptionId !== state.row.sourceSubscriptionId ||
+        current.row.planVersionId !== state.row.planVersionId ||
+        current.row.requestKey !== state.row.requestKey ||
+        JSON.stringify(current.row.capturedIntent) !== JSON.stringify(state.row.capturedIntent)
+      )
+        return yield* unknownOutcome("The original paid operation changed during recovery.");
+      const now = yield* DateTime.nowAsDate;
+      yield* tx.update(tables.synza_stripe_subscription, purchaseId, {
+        retainedRequests: current.requests.map((request) =>
+          request.requestId === create.requestId
+            ? {
+                ...request,
+                outcome: "verifiedResult" as const,
+                observedResourceId: created.id,
+                outcomeObservedAt: now.toISOString(),
+              }
+            : request,
+        ),
+        updatedAt: now,
+      });
+    }),
+  );
+  return true;
+});
+
 async function listSubscriptions({ stripe, livemode }: CustomerConnection, target: string) {
   const ids: string[] = [];
   for await (const row of customerPages((starting_after) =>
@@ -867,10 +1266,12 @@ const cleanupStep = Effect.fnUntraced(function* (
 ) {
   const { db, tables } = options;
   const state = Effect.fnUntraced(function* (tx: JazzTransaction) {
-    yield* requireCustomer(tx, tables, operation.customerId, operation.removalId);
-    const association = yield* readAssociation(tx, tables, operation.customerId);
+    const { association, rows } = yield* readRemoval(tx, tables, operation);
     if (!association?.removalCleanup?.discoveryComplete) {
       return yield* unknownOutcome("Stripe cleanup inventory is unconfirmed.");
+    }
+    if (!ensureKnownWork(association.removalCleanup, inventoryFrom(rows))) {
+      return yield* unknownOutcome("New Stripe work conflicts with the cleanup inventory.");
     }
     if (association.retainedRequests.some((request) => !sameDestination(request, connection))) {
       return yield* unknownOutcome("Stripe cleanup destination changed.");

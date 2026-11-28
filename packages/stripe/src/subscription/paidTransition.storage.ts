@@ -12,7 +12,7 @@ import {
 import { type PurchaseOperation, type PurchaseTables } from "./purchase.storage.ts";
 import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 
-const sameOriginalPaidRequest = Schema.toEquivalence(
+export const sameOriginalPaidRequest = Schema.toEquivalence(
   RequestStepSchema.mapFields(
     Struct.pick([
       "requestId",

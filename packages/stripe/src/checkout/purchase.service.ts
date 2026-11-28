@@ -27,7 +27,11 @@ import {
   continuePaidTransition,
   type PaidTransitionContext,
 } from "../subscription/paidTransition.provider.ts";
-import { makePaidTransitionStore } from "../subscription/paidTransition.storage.ts";
+import {
+  makePaidTransitionStore,
+  paidTransitionStep,
+  sameOriginalPaidRequest,
+} from "../subscription/paidTransition.storage.ts";
 import {
   changeCheckoutRequest,
   checkoutError,
@@ -182,34 +186,12 @@ export const continueCheckoutPurchase = Effect.fnUntraced(function* (
     connection,
   );
   if (prepared.kind === "pending") return prepared.result;
-  // @lat: [[provider#Cross-currency verification]]
-  // Only host continuation can cancel a source, after target payment is verified.
-  // Notifications reuse read-only preparation and never initiate this mutation.
-  const sourceCancellation =
-    state.sourceVersion?.amountMinor != null
-      ? yield* cancelCheckoutSource(options, operationId, connection, stripeCustomerId).pipe(
-          Effect.catchIf(
-            (error) => error.code === "OUTCOME_UNKNOWN",
-            () => Effect.void,
-          ),
-        )
-      : undefined;
-  if (state.sourceVersion?.amountMinor != null && !sourceCancellation) {
-    return {
-      changed: false,
-      result: {
-        status: "pending",
-        paymentUrl: null,
-        requiredAction: null,
-      } satisfies SubscribeResult,
-    };
-  }
-  return yield* checkoutTransaction(options, (tx) => prepared.accept(tx, sourceCancellation));
+  return yield* checkoutTransaction(options, prepared.accept);
 });
 
 // @lat: [[stripeExecution#Processing and recovery decisions]]
-// Host continuation owns creation. A completed Session only prepares verified
-// evidence; the caller accepts it with its own transaction and ownership checks.
+// Command and notification completion verify target payment before continuing
+// original-source cancellation. The caller fences atomic acceptance separately.
 export const prepareCheckoutActivation = Effect.fnUntraced(function* (
   options: PurchaseExecutionConfig & { readonly tables: PaidPurchaseTables },
   operationId: string,
@@ -274,13 +256,35 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
       kind: "pending" as const,
       result: yield* unfinishedPayment(connection.stripe, session),
     };
+  // @lat: [[stripeExecution#Completion and recovery]]
+  // A recovered paid Checkout must close its original request before a dependent
+  // source mutation can be admitted. This checkpoint is not target activation.
+  if (state.sourceVersion?.amountMinor != null)
+    yield* checkpointSession(options, operationId, request, session);
+  // @lat: [[provider#Cross-currency verification]]
+  // Synza continues this retained cancellation without host reentry. Unknown
+  // execution grants no target access and is not proof of eventual completion.
+  const sourceCancellation =
+    state.sourceVersion?.amountMinor != null
+      ? yield* cancelCheckoutSource(options, operationId, connection, stripeCustomerId).pipe(
+          Effect.catchIf(
+            (error) => error.code === "OUTCOME_UNKNOWN",
+            () => Effect.void,
+          ),
+        )
+      : undefined;
+  if (state.sourceVersion?.amountMinor != null && !sourceCancellation)
+    return {
+      kind: "pending" as const,
+      result: {
+        changed: false,
+        result: { status: "pending", paymentUrl: null, requiredAction: null } satisfies SubscribeResult,
+      },
+    };
   // @lat: [[subscriptions#Accepted access]]
   // Provider I/O has finished. Recheck the original source and accept evidence,
   // finite coverage, Allowances, and outcome in one database-only transaction.
-  const accept = Effect.fnUntraced(function* (
-    tx: JazzTransaction,
-    sourceCancellation?: Effect.Success<ReturnType<typeof cancelCheckoutSource>> | void,
-  ) {
+  const accept = Effect.fnUntraced(function* (tx: JazzTransaction) {
     const current = yield* readCheckoutPurchase(tx, options.tables, operationId);
     if (current.operation.outcome === "accepted") return { changed: false, result: acceptedResult };
     if (
@@ -295,6 +299,7 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
       !matchesSession(session, current, current.request) ||
       current.operation.sourceAssignmentId !== state.operation.sourceAssignmentId ||
       current.target.amountMinor !== state.target.amountMinor ||
+      current.target.currency !== state.target.currency ||
       current.target.billingInterval !== state.target.billingInterval ||
       current.target.taxTreatment !== state.target.taxTreatment ||
       (current.request.observedResourceId !== undefined &&
@@ -319,7 +324,15 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
     if (sourceCancellation) {
       const paid = yield* readPaidPurchase(tx, options.tables, operationId);
       const original = sourceCancellation.captured;
+      const cancellations = current.requests.filter(
+        (step) => paidTransitionStep(step) === "cancelAtPeriodEnd",
+      );
       if (
+        cancellations.length !== 1 ||
+        !cancellations[0] ||
+        !sameOriginalPaidRequest(cancellations[0], sourceCancellation.request) ||
+        cancellations[0].outcome !== "verifiedResult" ||
+        cancellations[0].observedResourceId !== original.operation.sourceSubscriptionId ||
         paid.kind !== "crossCurrency" ||
         paid.operation.sourceSubscriptionId !== original.operation.sourceSubscriptionId ||
         paid.source.id !== original.source.id ||
@@ -449,7 +462,7 @@ const cancelCheckoutSource = Effect.fnUntraced(function* (
   ) {
     return yield* uncertainCheckout("The original source period-end cancellation is unconfirmed.");
   }
-  return { captured, verifiedAt: yield* DateTime.nowAsDate };
+  return { captured, request: facts.request, verifiedAt: yield* DateTime.nowAsDate };
 });
 
 const prepareCheckout = Effect.fnUntraced(function* (
@@ -640,7 +653,8 @@ const checkpointSession = Effect.fnUntraced(function* (
       const current = state.request;
       if (
         !current ||
-        current.requestId !== request.requestId ||
+        !sameCheckoutRequest(current, request) ||
+        current.outcome === "confirmedFailure" ||
         !matchesSession(session, state, current)
       ) {
         return yield* uncertainCheckout("Checkout completion does not match its original request.");

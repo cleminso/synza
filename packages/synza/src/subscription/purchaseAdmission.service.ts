@@ -222,21 +222,25 @@ const resolveSelection = Effect.fnUntraced(function* <E>(
     catch: admissionEvidenceError,
   });
   const { source, target, samePlan, potentiallyConflictingOperations } = selection;
-  const sourceFacts = source ? yield* integration.readSource(tx, customer.id, source) : undefined;
+  const sourceFacts = source
+    ? yield* integration.readSource(tx, customer.id, source, captured?.id)
+    : undefined;
   const sourceVersion = source ? versionFor(versions, source.planVersionId) : undefined;
   if (sourceVersion && sourceVersion.amountMinor !== null && !sourceFacts?.hasBinding) {
     return yield* invalidEvidence();
   }
   // @lat: [[subscriptions#Cross-currency replacement]]
   // A verified cancellation or attached schedule is future work even when
-  // no separate local scheduled target exists.
+  // no separate local scheduled target exists. Captured reentry can continue
+  // its own exact cancellation, but never another operation's future work.
   if (
     !samePlan &&
     sourceVersion?.amountMinor != null &&
     target.amountMinor !== null &&
     target.currency !== sourceVersion.currency &&
     source?.phase !== "ended" &&
-    sourceFacts?.futureIntent === "present"
+    sourceFacts?.futureIntent === "present" &&
+    (captured === undefined || sourceFacts.futureIntentOwnerId !== captured.id)
   ) {
     return yield* conflict("The requested change conflicts with future work.");
   }

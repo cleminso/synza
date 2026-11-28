@@ -74,15 +74,14 @@ export function makePurchaseIntegration(
             purchase.target,
             purchase.samePlan,
           );
-          if (!kind || kind === "crossCurrency") return yield* Effect.fail(unavailable());
+          if (!kind) return yield* Effect.fail(unavailable());
         } else if (purchase.samePlan || purchase.target.amountMinor === null) {
           return yield* Effect.fail(unavailable());
         }
         return;
       }
       if (purchase.hasBoundSource) {
-        const paid = yield* readPaidPurchase(tx, tables, purchase.id);
-        if (paid.kind === "crossCurrency") return yield* Effect.fail(unavailable());
+        yield* readPaidPurchase(tx, tables, purchase.id);
       }
     }, Effect.mapError(billingOperationError)),
     continuePurchase: Effect.fnUntraced(function* (operationId) {

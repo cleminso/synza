@@ -202,6 +202,16 @@ export const continuePaidTransition = Effect.fnUntraced(function* (
         }),
       );
     }
+    if (
+      (subscription.cancel_at_period_end || subscription.cancel_at !== null) &&
+      !retained.requests.some((request) => paidTransitionStep(request) === "cancelAtPeriodEnd")
+    )
+      return yield* Effect.fail(
+        new SynzaError({
+          code: "CONFLICT",
+          message: "Source cancellation belongs to other future work.",
+        }),
+      );
     return yield* setPeriodEndCancellation(options, context, subscription);
   }
   if (context.kind === "schedule") {
@@ -587,7 +597,22 @@ const cancellationStep = Effect.fnUntraced(function* (
   const matches = (value: Stripe.Subscription) =>
     value.schedule === null &&
     value.cancel_at_period_end === cancel &&
-    (cancel ? value.cancel_at === context.boundary : value.cancel_at === null);
+    (cancel ? value.cancel_at === context.boundary : value.cancel_at === null) &&
+    (context.kind !== "crossCurrencyCancellation" ||
+      Object.entries(parameters.metadata).every(
+        ([key, expected]) => value.metadata?.[key] === expected,
+      ));
+  // @lat: [[subscriptions#Cross-currency replacement]]
+  // A matching schedule from another request cannot prove this operation's
+  // cancellation or authorize overwriting external future work.
+  if (
+    context.kind === "crossCurrencyCancellation" &&
+    (subscription.cancel_at_period_end || subscription.cancel_at !== null) &&
+    !matches(subscription)
+  )
+    return yield* Effect.fail(
+      paidTransitionError("The source cancellation belongs to another request."),
+    );
   if (
     !reconcileOnly &&
     !prepared.send &&
@@ -615,23 +640,21 @@ const cancellationStep = Effect.fnUntraced(function* (
   return subscription;
 });
 
-const recoverScheduleCreation = Effect.fnUntraced(function* (
-  options: Options,
-  context: PaidTransitionContext,
-  request: RequestStep,
+export const recoverScheduleCreation = Effect.fnUntraced(function* (
+  stripe: Stripe,
+  livemode: boolean,
+  idempotencyKey: string | undefined,
 ) {
   return yield* readStripe(async () => {
+    requireEvidence(idempotencyKey, "The original schedule creation key is unavailable.");
     const matches: Stripe.SubscriptionSchedule[] = [];
     // Events have limited provider retention. An empty result does not establish
-    // failure; only the original guarded request may retry within its window.
-    for await (const event of options.stripe.events.list(
+    // failure. Callers own resource verification and permission to retry.
+    for await (const event of stripe.events.list(
       { type: "subscription_schedule.created", limit: 100 },
       stripeRequestOptions,
     )) {
-      if (
-        event.request?.idempotency_key !== request.idempotencyKey ||
-        event.livemode !== context.livemode
-      )
+      if (event.request?.idempotency_key !== idempotencyKey || event.livemode !== livemode)
         continue;
       if (event.type === "subscription_schedule.created") matches.push(event.data.object);
     }
@@ -684,7 +707,11 @@ const scheduleChange = Effect.fnUntraced(function* (
     if (prepared.send)
       created = yield* sendOriginal(options, context, "createSchedule", request, send);
     else {
-      const event = yield* recoverScheduleCreation(options, context, request);
+      const event = yield* recoverScheduleCreation(
+        options.stripe,
+        context.livemode,
+        request.idempotencyKey,
+      );
       if (event) created = event;
       else {
         const retry = yield* options.store.claimRetry(request);

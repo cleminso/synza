@@ -25,12 +25,12 @@ import type { PurchaseOperation, PurchaseAssignment } from "./purchase.storage.t
 import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 import type { PaidPurchaseExecutionTables } from "./purchaseExecution.model.ts";
 
-type SourcePeriodEvidence = {
+export type SourcePeriodEvidence = {
   readonly operationId: string;
   readonly applied: AppliedTerms;
   readonly upgrade: RequestStep | undefined;
 };
-type SourceInvoiceLine = InvoiceLineEvidence[number] & { readonly invoiceId: string };
+export type SourceInvoiceLine = InvoiceLineEvidence[number] & { readonly invoiceId: string };
 export type PaidPurchaseTables = PaidPurchaseExecutionTables;
 
 // @lat: [[purchases#Reentry and replay]]
@@ -172,9 +172,12 @@ export const readPaidPurchase = Effect.fnUntraced(function* (
   };
 });
 
-function selectOriginalSourcePeriod(
-  operation: PurchaseOperation,
-  source: PurchaseAssignment,
+// @lat: [[purchases#Reentry and replay]]
+// Admission fixes the source period. Renewal and termination can replace
+// current item observations, so recovery must use retained invoice evidence.
+export function selectOriginalSourcePeriod(
+  operation: Pick<PurchaseOperation, "sourceSubscriptionId" | "recordedAt">,
+  source: Pick<PurchaseAssignment, "id">,
   evidence: readonly SourcePeriodEvidence[],
   lines: readonly SourceInvoiceLine[],
 ) {

@@ -128,7 +128,17 @@ export const seedCheckoutCompleted = Effect.fnUntraced(function* (db: JazzDb) {
 });
 
 export function makeCheckoutCompletedTransport(
-  seed: Effect.Success<ReturnType<typeof seedCheckoutCompleted>>,
+  seed: Pick<
+    Effect.Success<ReturnType<typeof seedCheckoutCompleted>>,
+    "history" | "operationId" | "stripeCustomerId" | "subscriptionId" | "checkoutSessionId" | "metadata"
+  > & {
+    request: {
+      parameters: Pick<
+        Effect.Success<ReturnType<typeof seedCheckoutCompleted>>["request"]["parameters"],
+        "success_url" | "cancel_url"
+      >;
+    };
+  },
 ) {
   const settlement = makeInvoicePaidTransport({
     ...seed.history,

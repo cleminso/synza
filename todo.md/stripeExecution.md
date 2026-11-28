@@ -2,17 +2,21 @@
 
 Complete durable webhook processing and recovery for selected Stripe operations. Domain owners decide billing consequences.
 
-## Missing implementation
+## Remote-mutation recovery
 
-Complete remaining remote-mutation recovery.
+Recover retained paid mutations without activating disabled Customers.
 
-- [ ] [ready] Complete [original-request recovery](../lat.md/interfaces/stripe.md#remote-execution-and-local-acceptance) for remaining remote mutations and disabled-Customer cleanup. [Subscriptions](subscriptions.md) owns transition executors.
+- [x] [done] Recover interrupted resume, paid scheduling, and paid-to-Free during Customer removal.
+  - Outcome: [removal coordination](../packages/stripe/src/customer/removeStripeCustomer.command.ts) validates stopped requests, retains cleanup inventory, and recovers original schedule creation read-only. Existing Checkout and upgrade cleanup remain supported. Missing proof keeps removal blocked.
+  - Reuse: ordinary continuation and removal share original source-period selection and schedule-creation lookup. Retained invoice evidence fixes the original billing boundary; current item observations do not.
+  - Evidence: [paid removal checks](../packages/stripe/test/customer/paidRemoval.test.ts) cover grouped and ungrouped resume, interrupted scheduling, creation-checkpoint recovery, late resources, terminal cleanup, and removal after source renewal and termination.
+  - Limits: native Jazz and Stripe HTTP doubles. Unfinished senders and unknown creation remain blocked. Live Stripe and separate-process recovery remain unverified.
 
 ## Missing integration
 
 Connect the scoped runtime to complete host initialization.
 
-- [ ] [ready] Connect the [scoped runtime](../packages/stripe/src/setup/stripe.runtime.ts) to public storage initialization, compatibility checks, and host lifecycle under [Setup](setup.md).
+- [ ] [ready] Complete managed-storage and host-lifecycle integration for the [scoped runtime](../packages/stripe/src/setup/stripe.runtime.ts) under [Setup](setup.md). Supplied-Jazz startup and compatibility checks already exist.
 
 ## Verification
 
@@ -58,7 +62,7 @@ Retained [receipt checks](../packages/stripe/test/webhook/receipt.test.ts) cover
 
 Focused evidence: [assembled runtime checks](../packages/stripe/test/setup/billingLifecycle.test.ts) cover signed delivery, duplicate receipt, SQLite close/reopen before dispatch, fatal discovery failure, cooperative disposal during active verification, and preservation of supplied storage. [Invoice checks](../packages/stripe/test/subscription/invoicePaidRenewal.test.ts) cover historical attribution, reordered settlement, ownership/input fencing, rollback, and uncertain-completion replay. Provider HTTP uses a read-only double.
 
-Limits: public initialization, existing-store upgrades, and live Stripe remain unverified or unfinished. Fresh fixtures do not prove store upgrades.
+Limits: existing-store upgrades and live Stripe remain unverified. Supplied-Jazz initialization exists; managed storage and host lifecycle completion remain with [Setup](setup.md). Fresh fixtures do not prove store upgrades.
 
 - [x] [done] Process signed `customer.subscription.updated` through existing lifecycle handling.
   - Evidence: [ingress checks](../packages/stripe/test/webhook/ingress.test.ts) and [paid lifecycle checks](../packages/stripe/test/subscription/scheduledPaid.test.ts) cover receipt, activation, SQLite restart, and stale-metadata rejection.

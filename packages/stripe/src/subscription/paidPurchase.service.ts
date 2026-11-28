@@ -16,6 +16,7 @@ import { makePaidTransitionStore, paidTransitionError } from "./paidTransition.s
 import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import { continueUpgradePurchase } from "./upgradePurchase.service.ts";
+import { continueCheckoutPurchase } from "../checkout/purchase.service.ts";
 import {
   clearLocalFuture,
   readFuturePurchases,
@@ -32,9 +33,7 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
   const captured = yield* transaction((tx) => readPaidPurchase(tx, options.tables, operationId));
   if (captured.kind === "upgrade") return yield* continueUpgradePurchase(options, operationId);
   if (captured.kind === "crossCurrency") {
-    return yield* Effect.fail(
-      paidTransitionError("Checkout must verify the target before source cancellation."),
-    );
+    return yield* continueCheckoutPurchase(options, operationId);
   }
   const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
   const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(

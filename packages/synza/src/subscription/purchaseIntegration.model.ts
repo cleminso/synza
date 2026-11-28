@@ -40,6 +40,7 @@ export type PurchaseVersion = PlanFields & { id: string };
 export type PurchaseSourceFacts = {
   readonly hasBinding: boolean;
   readonly futureIntent: "none" | "present" | "unknown";
+  readonly futureIntentOwnerId?: string | undefined;
 };
 
 export type PurchaseSelection = {
@@ -83,6 +84,7 @@ export type PurchaseIntegration<E> = {
     tx: JazzTransaction,
     customerId: string,
     source: PurchaseAssignmentFacts,
+    reentryOperationId: string | undefined,
   ) => Effect.Effect<PurchaseSourceFacts, E>;
   readonly insert: (
     tx: JazzTransaction,

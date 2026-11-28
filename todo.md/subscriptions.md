@@ -2,12 +2,15 @@
 
 Complete Plan selection, accepted assignments, and reconciliation for existing Customers, including the agreed Stripe transition paths.
 
-## Missing implementation
+## Transition implementation
 
-Complete the remaining agreed transition executors.
+Agreed transition executors preserve captured intent through continuation and removal.
 
-- [ ] [ready] Complete and enable cross-currency admission, continuation, source cancellation, and verified terminal closure. Preserve original identities and confirmed progress.
-- [ ] [ready] Complete disabled-Customer recovery for remaining purchase paths through [Stripe cleanup](stripeExecution.md), not activation.
+- [x] [done] Enable cross-currency admission, Checkout continuation, source cancellation, and verified terminal closure.
+  - Outcome: signed notification processing completes the captured purchase without another host call. Commands and notifications preserve original request identities, source lifecycle correlation, and atomic replacement under the [Stripe contract](../lat.md/interfaces/stripe.md#subscription-operations). Terminal unpaid evidence permits closure without replacement.
+  - Evidence: [cross-currency checks](../packages/stripe/test/subscription/crossCurrency.test.ts) cover automatic processing, retained-request recovery, exact allowance replacement, rollback, replay, and stale deliveries.
+  - Limits: native Jazz and Stripe HTTP doubles. Unknown cancellation grants no target access. Live Stripe and cross-process acceptance remain unverified.
+- [x] [done] Connect disabled-Customer recovery for retained paid purchase paths to [Stripe cleanup](stripeExecution.md#remote-mutation-recovery), not activation.
 
 ## Missing integration
 
@@ -29,7 +32,7 @@ Dependencies: [Catalog](catalog.md) readiness, [Customers](customers.md), [Allow
 
 Exclusions: HTTP, browser, and configured-instance wiring. [Stripe execution](stripeExecution.md) owns delivery processing and recovery; [Setup](setup.md) owns processor lifecycle.
 
-Implemented: [subscribe](../packages/stripe/src/subscription/subscribe.command.ts) supports Free selection, initial/Free-to-paid Checkout, same-Plan no-op/resume, paid-to-Free scheduling, same-currency paid scheduling, and immediate same-interval paid upgrades.
+Implemented: [subscribe](../packages/stripe/src/subscription/subscribe.command.ts) supports Free selection, initial/Free-to-paid Checkout, same-Plan no-op/resume, paid-to-Free scheduling, same-currency paid scheduling, immediate same-interval paid upgrades, and different-Plan cross-currency Checkout.
 
 [Core admission](../packages/synza/src/subscription/purchaseAdmission.service.ts) captures identity, exact versions, and return destinations. The [Stripe binding](../packages/stripe/src/subscription/purchase.binding.ts) supplies transaction-local facts and provider continuation after acceptance.
 
@@ -51,7 +54,7 @@ Paid preparation reuses core selection's source and exact versions within the sa
   - Evidence: [verification interruption and pagination checks](../packages/stripe/test/subscription/upgradeEvidence.test.ts), [recovery interruption checks](../packages/stripe/test/subscription/upgradePending.test.ts), and [binding checks](../packages/stripe/test/subscription/upgradePurchase.test.ts).
   - Limits: interruption stops dependent work and later pagination, not in-flight SDK requests. Validation uses local Jazz and Stripe HTTP doubles, not live Stripe.
 
-Limits: new or unresolved cross-currency execution is disabled; currency cleanup/recovery remains unaccepted. General financial consumers and public runtime initialization remain unfinished.
+Limits: remaining recovery work is listed above. Existing-store upgrades, live Stripe, and cross-process acceptance remain unverified. Supplied-Jazz startup and financial notification consumers exist; public financial queries remain with [Billing API](billingApi.md).
 
 - [x] [done] Execute [immediate upgrades](../packages/stripe/src/subscription/upgradePurchase.service.ts) with shared notification acceptance and disabled-Customer cleanup.
   - Evidence: [upgrade checks](../packages/stripe/test/subscription/upgradePurchase.test.ts), [invoice checks](../packages/stripe/test/subscription/upgradeEvidence.test.ts), [removal checks](../packages/stripe/test/customer/upgradeRemoval.test.ts), and [source renewal and termination checks](../packages/stripe/test/subscription/upgradeSourceRenewal.test.ts).
