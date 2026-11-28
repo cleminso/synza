@@ -59,6 +59,116 @@ function assertSourceRetained(
 // @lat: [[subscriptions#Immediate upgrade charges]]
 // Native Jazz stores and SDK HTTP doubles. No live Stripe or signature checks.
 describe("same-currency paid upgrade", () => {
+  // @lat: [[stripeExecution#Completion and recovery]]
+  it.effect.each([
+    "method",
+    "route",
+    "targetResourceId",
+    "idempotencyKey",
+    "apiVersion",
+    "accountId",
+    "livemode",
+    "operation metadata",
+    "version metadata",
+    "request metadata",
+    "missing upgradeContext",
+    "invalid parameters",
+    "excess parameters",
+  ] as const)("rejects frozen upgrade corruption: %s", (corruption) =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedUpgradePurchase(db);
+      const transport = makeUpgradeTransport(seed);
+      const options = optionsFor(db, transport);
+      assert.strictEqual(
+        (yield* subscribe(options, inputFor(seed))).status,
+        "interaction_required",
+      );
+      const operation = (yield* db.all(
+        app.synza_stripe_subscription.where({ id: seed.operationId }),
+      ))[0]!;
+      yield* billingTransaction(db, (tx) =>
+        tx.update(app.synza_stripe_subscription, seed.operationId, {
+          retainedRequests: operation.retainedRequests!.map((request) => {
+            if (!request.upgradeContext) return request;
+            const corrupted = { ...request };
+            switch (corruption) {
+              case "method":
+                corrupted.method = "GET";
+                break;
+              case "route":
+                corrupted.route = "/v1/subscriptions/sub_unrelated";
+                break;
+              case "targetResourceId":
+                corrupted.targetResourceId = "sub_unrelated";
+                break;
+              case "idempotencyKey":
+                corrupted.idempotencyKey = "unrelated-key";
+                break;
+              case "apiVersion":
+                corrupted.apiVersion = "unsupported-version";
+                break;
+              case "accountId":
+                corrupted.accountId = "acct_unrelated";
+                break;
+              case "livemode":
+                corrupted.livemode = !request.livemode;
+                break;
+              case "missing upgradeContext":
+                delete corrupted.upgradeContext;
+                break;
+              case "invalid parameters":
+                corrupted.parameters = {
+                  ...request.parameters,
+                  payment_behavior: "allow_incomplete",
+                };
+                break;
+              case "excess parameters":
+                corrupted.parameters = { ...request.parameters, unexpected: true };
+                break;
+              default: {
+                const key = {
+                  "operation metadata": "synza_operation_id",
+                  "version metadata": "synza_plan_version_id",
+                  "request metadata": "synza_request_id",
+                }[corruption];
+                corrupted.parameters = {
+                  ...request.parameters,
+                  metadata: {
+                    ...(request.parameters!.metadata as Record<string, string>),
+                    [key]: "unrelated-metadata",
+                  },
+                };
+              }
+            }
+            return corrupted;
+          }),
+        }),
+      );
+      const before = yield* billingState(db);
+      const mutations = transport.mutations.length;
+      let notifications = 0;
+      const error = yield* Effect.flip(
+        subscribe(
+          {
+            ...options,
+            on: {
+              "customer.updated": () => {
+                notifications++;
+              },
+            },
+          },
+          inputFor(seed),
+        ),
+      );
+      assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
+      assert.strictEqual(error.message, "The original upgrade requires verification.");
+      assert.deepStrictEqual(yield* billingState(db), before);
+      assert.strictEqual(transport.mutations.length, mutations);
+      assert.strictEqual(notifications, 0);
+    }),
+  );
+
   it.effect.each(["confirmed", "unconfirmed"] as const)(
     "requires %s card-only collection before sending the upgrade",
     (settings) =>

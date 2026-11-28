@@ -1,10 +1,9 @@
 import { Effect, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import { SynzaError } from "synza/effect";
-import { stripeRequestOptions } from "../internal/stripeRequest.ts";
-import { RetainedRequestsReadSchema, UpgradeParametersSchema } from "../jazz/stripe.payloads.ts";
+import { RetainedRequestsReadSchema } from "../jazz/stripe.payloads.ts";
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
-import { paidTransitionStep } from "./paidTransition.storage.ts";
+import { decodeUpgradeRequest, paidTransitionStep } from "./paidTransition.storage.ts";
 
 export type UpgradeBindingTables = Pick<
   PaidPurchaseTables,
@@ -85,23 +84,13 @@ export const readUpgradeNotificationBinding = Effect.fnUntraced(function* (
       // Copied target metadata cannot replace the frozen original invoice.
       continue;
     }
-    const context = request.upgradeContext;
-    const parameters = yield* Schema.decodeUnknownEffect(UpgradeParametersSchema, {
-      onExcessProperty: "error",
-    })(request.parameters).pipe(Effect.mapError(unknown));
+    const { context, parameters } = yield* decodeUpgradeRequest(request, operation).pipe(
+      Effect.mapError(unknown),
+    );
     if (
-      !context ||
       !input.lines ||
       request.accountId !== identity.accountId ||
-      request.livemode !== identity.livemode ||
-      request.apiVersion !== stripeRequestOptions.apiVersion ||
-      request.idempotencyKey !== request.requestId ||
-      request.method !== "POST" ||
-      request.route !== `/v1/subscriptions/${identity.subscriptionId}` ||
-      request.targetResourceId !== identity.subscriptionId ||
-      parameters.metadata.synza_operation_id !== operation.id ||
-      parameters.metadata.synza_plan_version_id !== operation.planVersionId ||
-      parameters.metadata.synza_request_id !== request.requestId
+      request.livemode !== identity.livemode
     )
       return yield* Effect.fail(unknown());
     if (

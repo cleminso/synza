@@ -43,6 +43,10 @@ Rework implemented execution paths, not only folder names. Keep the existing sto
   - Limits: organization changes add no billing behavior or live-provider verification.
   - Exclusions: no new test harness, suite splits, source behavior changes, or public symbol changes.
 
+- [x] [done] Share frozen paid-upgrade request interpretation in one [decoder](../packages/stripe/src/subscription/paidTransition.storage.ts).
+  - Evidence: [command](../packages/stripe/test/subscription/upgradePurchase.test.ts) and [notification](../packages/stripe/test/subscription/upgradePending.test.ts) checks preserve errors, state, and forbidden effects for malformed frozen requests.
+  - Limits: native Jazz with Stripe transport doubles; live-provider compatibility remains unverified.
+
 Missing features remain with their existing owners. Public initialization, generation tooling, HTTP/browser commands, public reads, portal execution, cross-currency completion, and Polar implementation are not additions to this structural scope.
 
 Existing internal operation binding is sufficient for the refactor. Public initialization is not a prerequisite.

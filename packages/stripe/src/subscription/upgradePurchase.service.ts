@@ -12,7 +12,6 @@ import { stripeRequestOptions } from "../internal/stripeRequest.ts";
 import { stripeDestination } from "../internal/stripeDestination.ts";
 import {
   RetainedRequestsReadSchema,
-  UpgradeParametersSchema,
   type RequestStep,
   type UpgradeContext,
 } from "../jazz/stripe.payloads.ts";
@@ -33,6 +32,7 @@ import {
   sendPaidTransitionRequest,
 } from "./paidTransition.provider.ts";
 import {
+  decodeUpgradeRequest,
   makePaidTransitionStore,
   paidTransitionStep,
   type PaidTransitionStore,
@@ -149,29 +149,19 @@ type State = Effect.Success<ReturnType<typeof readUpgrade>>;
 
 const decodeUpgrade = Effect.fnUntraced(function* (state: State) {
   const request = state.request;
-  const context = request?.upgradeContext;
   if (
     !request ||
-    !context ||
     !request.firstAttemptAt ||
     request.outcome === "confirmedFailure" ||
-    request.method !== "POST" ||
-    request.route !== `/v1/subscriptions/${state.operation.sourceSubscriptionId}` ||
-    request.targetResourceId !== state.operation.sourceSubscriptionId ||
-    request.idempotencyKey !== request.requestId ||
-    request.apiVersion !== stripeRequestOptions.apiVersion ||
     `${request.accountId}:${request.livemode}` !== state.sourceMapping.publicationScope
   )
     return yield* Effect.fail(unknown());
-  const parameters = yield* Schema.decodeUnknownEffect(UpgradeParametersSchema, {
-    onExcessProperty: "error",
-  })(request.parameters).pipe(Effect.mapError(unknown));
+  const { context, parameters } = yield* decodeUpgradeRequest(request, state.operation).pipe(
+    Effect.mapError(unknown),
+  );
   const item = parameters.items[0];
   if (
     item.price !== state.targetMapping.stripePriceId ||
-    parameters.metadata.synza_operation_id !== state.operation.id ||
-    parameters.metadata.synza_plan_version_id !== state.target.id ||
-    parameters.metadata.synza_request_id !== request.requestId ||
     parameters.metadata.synza_transition_step !== "upgrade" ||
     context.periodStartsAt > parameters.proration_date ||
     parameters.proration_date >= context.periodEndsAt ||

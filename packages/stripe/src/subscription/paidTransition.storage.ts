@@ -5,6 +5,7 @@ import { isWithinStripeRetryWindow, stripeRequestOptions } from "../internal/str
 import {
   RequestStepSchema,
   RetainedRequestsReadSchema,
+  UpgradeParametersSchema,
   type RequestStep,
   type UpgradeContext,
 } from "../jazz/stripe.payloads.ts";
@@ -68,6 +69,32 @@ export function paidTransitionStep(request: RequestStep): PaidTransitionStep | u
   )
     return step;
 }
+
+// @lat: [[stripe#Operation identity and correlation]]
+// Execution and notification binding interpret the same frozen request.
+// Destination authority and permission to send or accept remain caller-owned.
+export const decodeUpgradeRequest = Effect.fnUntraced(function* (
+  request: RequestStep,
+  operation: Pick<PurchaseOperation, "id" | "planVersionId" | "sourceSubscriptionId">,
+) {
+  const context = request.upgradeContext;
+  const parameters = yield* Schema.decodeUnknownEffect(UpgradeParametersSchema, {
+    onExcessProperty: "error",
+  })(request.parameters);
+  if (
+    !context ||
+    request.method !== "POST" ||
+    request.route !== `/v1/subscriptions/${operation.sourceSubscriptionId}` ||
+    request.targetResourceId !== operation.sourceSubscriptionId ||
+    request.idempotencyKey !== request.requestId ||
+    request.apiVersion !== stripeRequestOptions.apiVersion ||
+    parameters.metadata.synza_operation_id !== operation.id ||
+    parameters.metadata.synza_plan_version_id !== operation.planVersionId ||
+    parameters.metadata.synza_request_id !== request.requestId
+  )
+    return yield* Effect.fail(paidTransitionError("The frozen upgrade request is invalid."));
+  return { context, parameters };
+});
 
 /** Each method accepts only database work. Provider calls run between these methods. */
 export type PaidTransitionStore = {

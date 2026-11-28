@@ -106,6 +106,83 @@ function assertAccessUnchanged(
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 // Real Jazz and Stripe SDK HTTP doubles; no live provider or signature checks.
 describe("pending upgrade invoice correlation", () => {
+  // @lat: [[stripeExecution#Completion and recovery]]
+  it.effect.each([
+    "route",
+    "accountId",
+    "livemode",
+    "request metadata",
+    "missing upgradeContext",
+    "invalid parameters",
+    "excess parameters",
+  ] as const)("rejects frozen upgrade corruption: %s", (corruption) =>
+    Effect.gen(function* () {
+      const { db, seed, transport, options, claim } = yield* interruptedUpgrade();
+      const operation = yield* readOperation(db, seed.operationId);
+      yield* billingTransaction(db, (tx) =>
+        tx.update(app.synza_stripe_subscription, seed.operationId, {
+          retainedRequests: operation.retainedRequests!.map((request) => {
+            if (!request.upgradeContext) return request;
+            const corrupted = { ...request };
+            switch (corruption) {
+              case "route":
+                corrupted.route = "/v1/subscriptions/sub_unrelated";
+                break;
+              case "accountId":
+                corrupted.accountId = "acct_unrelated";
+                break;
+              case "livemode":
+                corrupted.livemode = !request.livemode;
+                break;
+              case "missing upgradeContext":
+                delete corrupted.upgradeContext;
+                break;
+              case "invalid parameters":
+                corrupted.parameters = {
+                  ...request.parameters,
+                  payment_behavior: "allow_incomplete",
+                };
+                break;
+              case "excess parameters":
+                corrupted.parameters = { ...request.parameters, unexpected: true };
+                break;
+              case "request metadata":
+                corrupted.parameters = {
+                  ...request.parameters,
+                  metadata: {
+                    ...(request.parameters!.metadata as Record<string, string>),
+                    synza_request_id: "unrelated-metadata",
+                  },
+                };
+            }
+            return corrupted;
+          }),
+        }),
+      );
+      const before = yield* billingState(db);
+      const mutations = transport.mutations.length;
+      let notifications = 0;
+      const error = yield* Effect.flip(
+        consumeUpgradeNotification(
+          {
+            ...options,
+            on: {
+              "customer.updated": () => {
+                notifications++;
+              },
+            },
+          },
+          claim,
+        ),
+      );
+      assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
+      assert.strictEqual(error.message, "The original upgrade notification cannot be established.");
+      assert.deepStrictEqual(yield* billingState(db), before);
+      assert.strictEqual(transport.mutations.length, mutations);
+      assert.strictEqual(notifications, 0);
+    }),
+  );
+
   // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
   it.effect("stops invoice search pagination after upgrade notification interruption", () =>
     Effect.gen(function* () {
