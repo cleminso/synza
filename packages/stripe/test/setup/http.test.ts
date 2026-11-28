@@ -2,6 +2,8 @@ import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect, Exit, Fiber, Scope } from "effect";
 import { feature, plan } from "synza";
 import { acceptReadyVersions, retainCatalogVersions } from "synza/effect";
+import { createSynzaClient } from "synza/client";
+import { vi } from "vitest";
 import { bindSynzaOperations } from "../../../synza/src/setup/synza.binding.ts";
 import { startSynzaRuntime } from "../../../synza/src/setup/synza.runtime.ts";
 import type { Identify } from "../../../synza/src/http/billing.handler.ts";
@@ -158,6 +160,40 @@ describe("Configured billing HTTP operations", () => {
       }
       assert.deepStrictEqual(yield* billingState(db), before);
       assert.isEmpty(portalCustomers);
+    }),
+  );
+
+  // @lat: [[billingApi#Client commands]]
+  it.effect("connects both browser commands to configured operations through one transport", () =>
+    Effect.gen(function* () {
+      const { db, runtime, portalCustomers } = yield* fixture(() => ({ customerId: "customer" }));
+      const requests: Request[] = [];
+      vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+        const request = new Request(input, init);
+        requests.push(request);
+        return runtime.promise.handler(request);
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+      const client = createSynzaClient({ baseURL: "https://api.example/synza" });
+      assert.strictEqual(
+        (yield* Effect.promise(() => client.subscribe(selection))).status,
+        "accepted",
+      );
+      assert.deepStrictEqual(
+        yield* Effect.promise(() => client.customerPortal({ returnUrl: "/billing" })),
+        {
+          url: "https://billing.stripe.com/session",
+        },
+      );
+      assert.deepStrictEqual(
+        requests.map((request) => [new URL(request.url).pathname, request.credentials]),
+        [
+          ["/synza/api/subscribe", "include"],
+          ["/synza/api/customer-portal", "include"],
+        ],
+      );
+      const customers = yield* db.all(app.synza_customers);
+      assert.deepStrictEqual(portalCustomers, [customers[0]?.id]);
     }),
   );
 

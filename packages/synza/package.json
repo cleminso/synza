@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./client": "./src/client.ts",
     "./effect": "./src/effect.ts",
     "./schema": "./src/schema.ts"
   },

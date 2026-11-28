@@ -3,14 +3,14 @@
 Complete the agreed server, HTTP, browser-command, and local-read interfaces. Domain ledgers own billing decisions; this scope owns their public integration.
 
 - [ ] [ready] Implement the agreed Billing API.
-  - Next action: implement the browser command interface.
+  - Next action: verify the implemented boundaries in approved deployment and provider environments.
   - Steps:
-    - [ ] Complete HTTP and browser types and error encoding. Configured server methods share Effect operations and thin Promise execution.
+    - [x] [done] Complete HTTP and browser types and error encoding. Configured server methods share Effect operations and thin Promise execution.
     - [x] [done] Implement command routing, JSON validation, host identification and action authorization, trusted-ID checks, return-destination validation, and HTTP error encoding.
-      - Evidence: [HTTP boundary](../packages/synza/test/http/handler.test.ts), [transaction-local setup](../packages/synza/test/http/setupCustomer.test.ts), and [assembled commands](../packages/stripe/test/setup/http.test.ts).
+    - [x] [done] Implement browser commands and response decoding, credentials, and transport errors without automatic mutation retries.
+      - Evidence: [HTTP boundary](../packages/synza/test/http/handler.test.ts), [transaction-local setup](../packages/synza/test/http/setupCustomer.test.ts), [browser client](../packages/synza/test/client/client.test.ts), and [assembled commands](../packages/stripe/test/setup/http.test.ts).
       - Outcome: one request admission covers identification, setup, and execution. Terminal replay skips setup. Original request keys and captured destinations remain authoritative. Webhook verification receives the original unread Request.
       - Limits: local execution uses native Jazz memory and provider capabilities or transport doubles. Live-provider behavior, deployed cookie/CORS policy, and remote authority remain unverified.
-    - [ ] Implement the agreed browser commands and response decoding, credentials, and transport errors without automatic mutation retries.
     - [x] [done] Expose Customer summaries and local financial reads on both configured server surfaces.
       - Outcome: get/list return local Customer, Subscription, and eligible Entitlement summaries. Invoice and saved-method lists return accepted observations without provider calls.
       - Evidence: [Customer reads](../packages/synza/test/customer/query.test.ts), [financial boundary](../packages/synza/test/billing/financialQuery.test.ts), [configured surfaces](../packages/stripe/test/setup/billingReads.test.ts), and [generated-host execution](../packages/cli/test/integration.test.ts).

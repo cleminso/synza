@@ -92,9 +92,17 @@ await billingClient.subscribe({ planId, successUrl, cancelUrl });
 await billingClient.customerPortal({ returnUrl });
 ```
 
-These are target call shapes, not implemented exports. The host resolves the Customer instead of requiring `customerId` in these calls.
+The `synza/client` entry point implements these commands. The host resolves the Customer instead of requiring `customerId` in these calls.
 
-The client transport follows these agreed rules. They do not establish implemented runtime support.
+Create the client without server configuration or a Jazz connection:
+
+```ts
+import { createSynzaClient } from "synza/client";
+
+const billingClient = createSynzaClient({ baseURL: "/synza" });
+```
+
+The factory accepts optional `baseURL`. It rejects query strings, fragments, credentials, whitespace, controls, backslashes, protocol-relative roots, and unsupported schemes. It removes trailing slashes. Native browser execution needs no Effect runtime.
 
 | Concern | Contract |
 | --- | --- |
@@ -133,7 +141,7 @@ Customer-scoped HTTP handling identifies and upserts the Customer as needed. [[s
 
 `customerPortal` has the same name on both surfaces. The trusted server shape is `billing.customerPortal({ customerId, returnUrl })`; the client shape above omits `customerId` because the host resolves it. Both return `{ url }` for navigation, not accepted billing activation. The host authorizes the capabilities it enables in the [[stripe#Financial records and host interaction|merchant-configured portal]].
 
-Configured server and HTTP surfaces share portal execution. [[openCustomerPortal]] owns independent sessions, unknown outcomes, and removal admission.
+Configured server, HTTP, and browser surfaces share portal execution. [[openCustomerPortal]] owns independent sessions, unknown outcomes, and removal admission.
 
 `subscribe` returns the [[billingApi#Billing interaction results|billing interaction result]], not a raw provider Subscription. Neither a navigation URL nor returning from a provider page establishes access.
 
