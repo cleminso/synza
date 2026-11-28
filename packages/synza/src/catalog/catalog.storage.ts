@@ -31,7 +31,7 @@ export type CatalogTables = {
       PlanFields,
       Exclude<keyof PlanFields, "planId" | "version">,
       { planId: string } | { id: string },
-      {
+      QueryBuilder<PlanFields & { id: string }> & {
         orderBy(column: "version", direction: "desc"): QueryBuilder<PlanFields & { id: string }>;
       }
     >;

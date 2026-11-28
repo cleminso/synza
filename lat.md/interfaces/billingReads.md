@@ -23,6 +23,8 @@ These server-only methods use the shared [[billingApi#Execution surfaces|Promise
 
 List input is optional. `limit` defaults to `50` and must be a positive integer; `offset` defaults to `0` and must be a non-negative integer. Validate these inputs. `data` contains Customer details and summaries; `total` counts matching Customers before pagination, and `hasMore` indicates whether matching results remain after this page. No matches return an empty `data` array with `total: 0` and `hasMore: false`.
 
+Order Customers by public ID ascending. Count matching Customers before selecting the page. Read summaries only for that page.
+
 A nonempty `planIds` filter matches Customers with a current Subscription to any listed logical Plan. Scheduled targets do not match; omitted or empty `planIds` applies no Plan filter. Current assignment does not itself prove payment or access.
 
 Get and list read local Customer state and summaries. They do not perform Customer setup or provider synchronization. Financial observations remain separate from Customer get/list results.
@@ -83,6 +85,8 @@ Billing-period dates are the last accepted observation for the Stripe item corre
 
 Return currently eligible Entitlements, including exhausted metered allocations with zero remaining. Exclude superseded, previous-period, and not-yet-active allocations. Apply [[allowances|eligibility rules]], not membership in the returned subscription list alone.
 
+Apply [[storage#Allowance evaluation|lazy renewal]] inside the same accepted transaction as the summary. This maintenance does not consume units. Do not maintain allocations for Customers whose removal is in progress.
+
 Metered `limit` is the assigned recurring allowance; `remaining` is the allocation's current available units. Boolean presence represents eligible access and has no quantity fields. Do not add carryover, expiry details, or derived usage. Continue retains scoped consumption under [[allowances#Replacement policies|replacement rules]]; it does not roll unused units into another period.
 
 ## Financial responsibilities
@@ -123,6 +127,6 @@ The initial surface adds no invoice-get method or independent payment API. It ad
 
 ## Shared contracts
 
-These types and methods are agreed targets, not implemented exports or verification evidence.
+Supplied-Jazz instances expose these server methods on both execution surfaces. Public summary types are exported from `synza` and `synza/effect`. [Billing API work](../../todo.md/billingApi.md) owns acceptance evidence and validation limits.
 
 [[billingApi|Billing API]] owns shared execution, errors, mutations, and current allowance checks. [[customers|Customers]] owns identity, profile, setup, and removal policy. [[stripeNotifications|Stripe notifications]] owns the selected observation-refresh inputs; these reads do not trigger a fresh provider observation.

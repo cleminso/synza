@@ -47,3 +47,17 @@ export type {
   ReportResult,
 } from "./entitlement/entitlement.model.ts";
 export type { AllowanceTables } from "./entitlement/entitlement.tables.ts";
+export type {
+  CustomerSummary,
+  SubscriptionSummary,
+  EntitlementSummary,
+  GetCustomerInput,
+  ListCustomersInput,
+} from "./customer/customer.query.ts";
+export type { ListFinancialInput } from "./billing/financial.query.ts";
+export type {
+  Page,
+  InvoiceSummary,
+  InvoicePaymentSummary,
+  PaymentMethodSummary,
+} from "./billing/billingRead.model.ts";

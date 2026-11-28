@@ -4,6 +4,7 @@ import type Stripe from "stripe";
 import { SynzaError } from "synza/effect";
 import type { SubscriptionCallbacks } from "../../../synza/src/subscription/callbacks.service.ts";
 import { stripeCustomerProvider } from "../customer/customer.binding.ts";
+import { makeBillingReads, type BillingReadTables } from "../billing/billing.read.ts";
 import { makePurchaseIntegration } from "../subscription/purchase.binding.ts";
 import { makeStripeClient } from "../internal/stripeClient.ts";
 import { stripeRequestOptions } from "../internal/stripeRequest.ts";
@@ -14,7 +15,7 @@ import { makeStripeProcessor, type StripeProcessorTables } from "./stripe.proces
 // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
 export type StripeBillingOptions = {
   readonly db: JazzDb;
-  readonly tables: StripeProcessorTables;
+  readonly tables: StripeProcessorTables & BillingReadTables;
   readonly apiKey: string;
   readonly signingSecret: string;
   readonly stripeConfig?: Stripe.StripeConfig | undefined;
@@ -46,6 +47,7 @@ export const prepareStripeBilling = Effect.fnUntraced(function* (options: Stripe
     integration: {
       customerProvider: stripeCustomerProvider(captured),
       purchaseIntegration: makePurchaseIntegration(captured),
+      billingReads: makeBillingReads(options.tables),
     },
     processor: yield* makeStripeProcessor(options),
     handler: (request: Request) =>

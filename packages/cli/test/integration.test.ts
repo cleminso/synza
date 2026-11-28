@@ -163,7 +163,11 @@ describe("configured instance to generated host app", () => {
           customerId: customer.id, planId: "free", requestKey: "configured-selection",
           successUrl: "/success", cancelUrl: "/cancel",
         });
-        const remaining = await billing.check({ customerId: customer.id, featureId: "messages" });
+         const remaining = await billing.check({ customerId: customer.id, featureId: "messages" });
+         const summary = await billing.getCustomer({ id: customer.id });
+         const listed = await billing.listCustomers({ planIds: ["free"] });
+         const invoices = await billing.listInvoices({ customerId: customer.id });
+         const methods = await billing.listPaymentMethods({ customerId: customer.id });
         const rows = await jazz.db.all(app.synza_customers);
         const plans = await jazz.db.all(app.synza_products);
         const receipts = await jazz.db.all(app.synza_report_receipts);
@@ -171,7 +175,15 @@ describe("configured instance to generated host app", () => {
         console.log("RESULT:" + JSON.stringify({
           customer, customers: rows.map(row => row.customerId), beforePlans, plans: plans.length,
           check, report, replay, remaining, receipts: receipts.length,
-          selection: { status: selection.status, paymentUrl: selection.paymentUrl },
+           selection: { status: selection.status, paymentUrl: selection.paymentUrl },
+           summary: {
+             id: summary.id,
+             subscriptions: summary.subscriptions,
+             entitlements: summary.entitlements.map(({ featureId, kind, limit, remaining }) =>
+               ({ featureId, kind, limit, remaining })),
+           },
+           listed: { ids: listed.data.map(row => row.id), total: listed.total, hasMore: listed.hasMore },
+           invoices, methods,
           notes, requests: requests.toSorted(),
         }, (_key, value) => typeof value === "bigint" ? value.toString() : value));
         process.exit(0);
@@ -196,6 +208,22 @@ describe("configured instance to generated host app", () => {
       remaining: { allowed: true, balance: { remaining: "3" } },
       receipts: 1,
       selection: { status: "accepted", paymentUrl: null },
+      summary: {
+        id: "configured-host",
+        subscriptions: [{
+          planId: "free",
+          phase: "assigned",
+          scheduledFor: null,
+          billingStatus: null,
+          currentPeriodStart: null,
+          currentPeriodEnd: null,
+          cancelAtPeriodEnd: null,
+        }],
+        entitlements: [{ featureId: "messages", kind: "metered", limit: "5", remaining: "3" }],
+      },
+      listed: { ids: ["configured-host"], total: 1, hasMore: false },
+      invoices: { data: [], total: 0, hasMore: false, limit: 50, offset: 0 },
+      methods: { data: [], total: 0, hasMore: false, limit: 50, offset: 0 },
       notes: [],
       requests: ["/v1/account", "/v1/balance"],
     });

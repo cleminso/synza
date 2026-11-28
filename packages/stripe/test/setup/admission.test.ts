@@ -9,6 +9,7 @@ import { vi } from "vitest";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { makePurchaseIntegration } from "../../src/subscription/purchase.binding.ts";
+import { makeBillingReads } from "../../src/billing/billing.read.ts";
 
 const customerProvider = {
   occupiedPlanVersions: () => Effect.succeed([]),
@@ -57,6 +58,7 @@ describe("Billing runtime admission", () => {
         runtime: admission,
         context: { db, tables: app },
         integration: {
+          billingReads: makeBillingReads(app),
           customerProvider,
           purchaseIntegration: makePurchaseIntegration({ db, tables: app }),
         },
@@ -99,6 +101,7 @@ describe("Billing runtime admission", () => {
         runtime: admission,
         context: { db, tables: app },
         integration: {
+          billingReads: makeBillingReads(app),
           customerProvider: {
             occupiedPlanVersions: () =>
               Effect.sync(() => {
@@ -223,6 +226,7 @@ describe("Billing runtime admission", () => {
         runtime: admission,
         context: { db, tables: app },
         integration: {
+          billingReads: makeBillingReads(app),
           customerProvider: {
             occupiedPlanVersions: () => Effect.succeed([]),
             synchronize: () => Effect.void,
@@ -287,6 +291,7 @@ describe("Billing runtime admission", () => {
           runtime: admission,
           context: { db, tables: app },
           integration: {
+            billingReads: makeBillingReads(app),
             customerProvider: {
               occupiedPlanVersions: () => Effect.succeed([]),
               synchronize: () => Effect.void,

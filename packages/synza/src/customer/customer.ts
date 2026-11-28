@@ -43,7 +43,7 @@ export type CustomerRow = Cell & {
   readonly billingSequence: bigint;
   readonly removalId: string | null;
 };
-type CustomerTable = TableProxy<CustomerRow, StoredCustomerInsert> & {
+type CustomerTable = TableProxy<CustomerRow, StoredCustomerInsert> & QueryBuilder<CustomerRow> & {
   where(filter: { customerId: string } | { id: string }): QueryBuilder<CustomerRow>;
 };
 type OwnedTable<Row extends Cell, Init> = TableProxy<Row, Init> & {

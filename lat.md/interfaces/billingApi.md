@@ -26,7 +26,7 @@ Read the target surface and entry-point contracts before deciding exact signatur
 
 ## Server-only Customer methods
 
-Supplied-Jazz instances implement Customer upsert and deletion. Read methods remain targets. [[billingReads|Billing reads]] owns query inputs and summaries; failures follow the shared error contract.
+Supplied-Jazz instances expose Customer mutations and local reads. [[billingReads|Billing reads]] owns query inputs and summaries; failures follow the shared error contract.
 
 In examples, `billing` denotes a configured server-side Synza instance using either execution surface. Examples show method inputs, not a complete execution program.
 
@@ -403,8 +403,8 @@ Native `bigint` needs encoding only when crossing a boundary such as JSON. Hosts
 
 Complete the public types and wiring without changing agreed behavior.
 
-- Implement the selected identification, summary, error, and command types, preserving declaration-derived Plan and Feature inference.
-- Complete summary projection, SDK decoding, and request-key lookup wiring under [[billingApi#Purchase request identity and reentry|the agreed retry contract]].
+- Complete the remaining HTTP identification, error, and client-command types, preserving declaration-derived Plan and Feature inference.
+- Complete SDK decoding and HTTP request-key wiring under [[billingApi#Purchase request identity and reentry|the agreed retry contract]].
 
 [[setup#Interface completion|Setup and lifecycle]] owns configuration assembly, generation, migrations, and lifecycle wiring.
 

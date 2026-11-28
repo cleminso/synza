@@ -13,6 +13,11 @@ import { deleteCustomer } from "../customer/deleteCustomer.command.ts";
 import type { BillingHttpHandler } from "../http/billing.handler.ts";
 import { SynzaError } from "../error/synzaError.ts";
 import { executePromise } from "../error/executePromise.ts";
+import { getCustomer, listCustomers } from "../customer/customer.query.ts";
+import type { GetCustomerInput, ListCustomersInput } from "../customer/customer.query.ts";
+import type { BillingReads } from "../billing/billingRead.model.ts";
+import { listInvoices, listPaymentMethods } from "../billing/financial.query.ts";
+import type { ListFinancialInput } from "../billing/financial.query.ts";
 import type { PurchaseInput } from "../subscription/purchase.model.ts";
 import type {
   PurchaseCoreTables,
@@ -36,6 +41,7 @@ export type SynzaContext<
 export type SynzaIntegration = {
   readonly customerProvider: CustomerProvider;
   readonly purchaseIntegration: PurchaseIntegration<SynzaError>;
+  readonly billingReads: BillingReads;
 };
 
 // @lat: [[boundaries#Execution layers]]
@@ -51,7 +57,7 @@ export function bindSynzaOperations<SubscriptionQuery extends QueryBuilder<Assig
   readonly approvedReturnOrigins: readonly string[];
 }) {
   const { db, tables } = options.context;
-  const { customerProvider, purchaseIntegration } = options.integration;
+  const { customerProvider, purchaseIntegration, billingReads } = options.integration;
   const { guard, guardHandler } = options.runtime;
   const on = options.on ? { ...options.on } : undefined;
   const subscriptionOptions = {
@@ -63,6 +69,12 @@ export function bindSynzaOperations<SubscriptionQuery extends QueryBuilder<Assig
     approvedReturnOrigins: [...options.approvedReturnOrigins],
   };
   const effects = {
+    getCustomer: (input: GetCustomerInput) => guard(getCustomer(db, tables, billingReads, input)),
+    listCustomers: (input?: ListCustomersInput) =>
+      guard(listCustomers(db, tables, billingReads, input)),
+    listInvoices: (input: ListFinancialInput) => guard(listInvoices(db, tables, billingReads, input)),
+    listPaymentMethods: (input: ListFinancialInput) =>
+      guard(listPaymentMethods(db, tables, billingReads, input)),
     check: (input: CheckInput) => guard(check<SubscriptionQuery>(db, tables, input)),
     report: (input: ReportInput) => guard(report<SubscriptionQuery>(db, tables, input)),
     upsertCustomer: (input: UpsertCustomerInput) =>
@@ -83,6 +95,12 @@ export function bindSynzaOperations<SubscriptionQuery extends QueryBuilder<Assig
   return {
     effects,
     promise: {
+      getCustomer: (input: GetCustomerInput) => executePromise(effects.getCustomer(input)),
+      listCustomers: (input?: ListCustomersInput) =>
+        executePromise(effects.listCustomers(input)),
+      listInvoices: (input: ListFinancialInput) => executePromise(effects.listInvoices(input)),
+      listPaymentMethods: (input: ListFinancialInput) =>
+        executePromise(effects.listPaymentMethods(input)),
       check: (input: CheckInput) => executePromise(effects.check(input)),
       report: (input: ReportInput) => executePromise(effects.report(input)),
       upsertCustomer: (input: UpsertCustomerInput) => executePromise(effects.upsertCustomer(input)),

@@ -7,6 +7,7 @@ import { acceptReadyVersions, retainCatalogVersions, upsertCustomer } from "synz
 import { subscribe } from "../../src/subscription/subscribe.command.ts";
 import { stripeCustomerProvider } from "../../src/customer/customer.binding.ts";
 import { makePurchaseIntegration } from "../../src/subscription/purchase.binding.ts";
+import { makeBillingReads } from "../../src/billing/billing.read.ts";
 import { bindSynzaOperations } from "../../../synza/src/setup/synza.binding.ts";
 import { startSynzaRuntime } from "../../../synza/src/setup/synza.runtime.ts";
 import type { SubscriptionCallbacks } from "../../../synza/src/subscription/callbacks.service.ts";
@@ -54,6 +55,7 @@ const bind = Effect.fnUntraced(function* (db: JazzDb, on: SubscriptionCallbacks)
   return bindSynzaOperations({
     context: { db, tables: app },
     integration: {
+      billingReads: makeBillingReads(app),
       customerProvider: stripeCustomerProvider(dependencies),
       purchaseIntegration: makePurchaseIntegration(dependencies),
     },

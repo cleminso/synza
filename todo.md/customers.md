@@ -17,7 +17,7 @@ Complete Customer identity, setup, provider synchronization, and removal. The ho
     - [x] [done] Accept durable removal intent, retain the Stripe cleanup inventory and step evidence, and require verified cleanup before atomic local deletion.
     - [x] [done] Connect retained purchase recovery and late Checkout/upgrade notifications to removal through [Stripe execution](stripeExecution.md#remote-mutation-recovery) and [Subscriptions](subscriptions.md). Unresolved work blocks removal until it can be reconciled.
     - [ ] Connect upsert/removal and authorized automatic HTTP setup through [Billing API](billingApi.md); use its get/list summaries without duplicating read policy.
-      - [Setup](setup.md) exposes supplied-Jazz upsert/removal. Automatic HTTP setup and summaries remain unfinished.
+      - [Setup](setup.md) exposes supplied-Jazz upsert/removal. [Billing API](billingApi.md) exposes local summaries; automatic HTTP setup remains unfinished.
     - [ ] Verify concurrent setup/defaults, profile clearing, metadata ownership, lost responses, removal races, partial cleanup, uncertain final deletion, and fresh ID reuse after completion.
   - Complete when: hosts can set up and remove Customers through the public surfaces, with correct Free defaults and provider coordination, without duplicate identities or premature deletion.
 

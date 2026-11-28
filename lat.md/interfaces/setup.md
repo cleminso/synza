@@ -193,7 +193,7 @@ Reject duplicate plugin identifiers, table-name collisions, and multiple payment
 
 The host passes Plan declarations as `plans`. Creation validates declarations but does not retain or publish the catalog. Dashboard execution and a plugin-authoring SDK are outside the implemented interface.
 
-The supplied-Jazz instance exposes `upsertCustomer`, `deleteCustomer`, `check`, `report`, and `subscribe`. Its handler supports Stripe webhook ingress. [Setup work](../../todo.md/setup.md) and [Billing API work](../../todo.md/billingApi.md) track the remaining integration.
+Supplied-Jazz instances expose the [[billingApi|server methods]] and Stripe webhook ingress. [Setup work](../../todo.md/setup.md) and [Billing API work](../../todo.md/billingApi.md) track remaining integration.
 
 ### Host-managed generation
 
