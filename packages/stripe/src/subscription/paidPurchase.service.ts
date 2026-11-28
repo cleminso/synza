@@ -12,22 +12,18 @@ import { makeStripeClient } from "../internal/stripeClient.ts";
 import { stripeRequestOptions } from "../internal/stripeRequest.ts";
 import { stripeDestination } from "../internal/stripeDestination.ts";
 import { continuePaidTransition, type PaidTransitionContext } from "./paidTransition.provider.ts";
-import { makePaidTransitionStore, paidTransitionError } from "./paidTransition.storage.ts";
+import { paidTransitionError } from "./paidTransition.storage.ts";
 import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import { continueUpgradePurchase } from "./upgradePurchase.service.ts";
 import { continueCheckoutPurchase } from "../checkout/purchase.service.ts";
 import {
-  clearLocalFuture,
+  makeObservedPaidTransitionStore,
   readFuturePurchases,
   readPaidPurchase,
   type PaidPurchaseTables,
 } from "./paidPurchase.storage.ts";
-import {
-  acceptAssignmentObservation,
-  checkAssignmentObservation,
-  readAssignmentObservation,
-} from "./observation.storage.ts";
+import { acceptAssignmentObservation, readAssignmentObservation } from "./observation.storage.ts";
 
 export const continuePaidPurchase = Effect.fnUntraced(function* (
   options: PurchaseExecutionConfig & { readonly tables: PaidPurchaseTables },
@@ -40,7 +36,7 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
   if (captured.kind === "crossCurrency") {
     return yield* continueCheckoutPurchase(options, operationId);
   }
-  let observation = yield* transaction((tx) =>
+  const observation = yield* transaction((tx) =>
     readAssignmentObservation(tx, options.tables, {
       customerId: captured.operation.customerId,
       assignmentId: captured.source.id,
@@ -48,7 +44,6 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
       subscriptionId: captured.operation.sourceSubscriptionId!,
     }),
   );
-  let clearedObservation: typeof observation | undefined;
   const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
   const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
     Effect.mapError(() => paidTransitionError("Stripe destination is unavailable.")),
@@ -69,36 +64,20 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
     targetPriceId: captured.targetPriceId,
     targetInterval: captured.target.billingInterval ?? undefined,
   };
-  const store = makePaidTransitionStore({
-    ...options,
-    operationId,
-    accountId: destination.accountId,
-    livemode: destination.livemode,
-    acceptClearance: (tx, operation, clearance) =>
-      Effect.gen(function* () {
-        yield* checkAssignmentObservation(tx, options.tables, observation);
-        yield* clearLocalFuture(tx, options.tables, operation, clearance);
-        clearedObservation = yield* readAssignmentObservation(
-          tx,
-          options.tables,
-          observation.identity,
-        );
-      }).pipe(Effect.mapError(billingOperationError)),
-  });
+  const { transitionStore, checkObservation } = makeObservedPaidTransitionStore(
+    {
+      ...options,
+      operationId,
+      accountId: destination.accountId,
+      livemode: destination.livemode,
+    },
+    observation,
+  );
   const facts = yield* continuePaidTransition(
     {
       ...options,
       stripe,
-      store: {
-        ...store,
-        confirm: Effect.fnUntraced(function* (...args: Parameters<typeof store.confirm>) {
-          clearedObservation = undefined;
-          yield* store.confirm(...args);
-          // Advance only from this clearance's checked transaction after acceptance.
-          // Never reprepare from a later read while retaining earlier provider evidence.
-          if (clearedObservation) observation = clearedObservation;
-        }),
-      },
+      store: transitionStore,
     },
     context,
   );
@@ -118,7 +97,7 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
   return yield* transaction((tx) =>
     Effect.gen(function* () {
       const current = yield* readPaidPurchase(tx, options.tables, operationId);
-      yield* checkAssignmentObservation(tx, options.tables, observation);
+      yield* checkObservation(tx);
       if (
         current.fact.boundary !== context.boundary ||
         current.fact.itemId !== context.sourceItemId ||

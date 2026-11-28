@@ -1,8 +1,5 @@
 import { DateTime, Effect, Schema, Stream } from "effect";
-import {
-  checkAssignmentObservation,
-  readAssignmentObservation,
-} from "./observation.storage.ts";
+import { readAssignmentObservation } from "./observation.storage.ts";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 import {
@@ -24,7 +21,7 @@ import { checkoutPageUrl } from "../checkout/purchase.storage.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import { resourceId, stripeListStream } from "../internal/stripeResource.ts";
 import {
-  clearLocalFuture,
+  makeObservedPaidTransitionStore,
   readPaidPurchase,
   type PaidPurchaseTables,
 } from "./paidPurchase.storage.ts";
@@ -37,7 +34,6 @@ import {
 } from "./paidTransition.provider.ts";
 import {
   decodeUpgradeRequest,
-  makePaidTransitionStore,
   paidTransitionStep,
   type PaidTransitionStore,
 } from "./paidTransition.storage.ts";
@@ -413,7 +409,7 @@ export const continueUpgradePurchase = Effect.fnUntraced(function* (
   );
   if (destination.scope !== state.sourceMapping.publicationScope)
     return yield* Effect.fail(unknown());
-  let sourceObservation = yield* transaction(options, (tx) =>
+  const sourceObservation = yield* transaction(options, (tx) =>
     readAssignmentObservation(tx, options.tables, {
       customerId: state.customer.id,
       assignmentId: state.source.id,
@@ -421,31 +417,15 @@ export const continueUpgradePurchase = Effect.fnUntraced(function* (
       subscriptionId: state.operation.sourceSubscriptionId!,
     }),
   );
-  let clearedObservation: typeof sourceObservation | undefined;
-  const store = makePaidTransitionStore({
-    ...options,
-    operationId,
-    accountId: destination.accountId,
-    livemode: destination.livemode,
-    acceptClearance: (tx, operation, clearance) =>
-      Effect.gen(function* () {
-        yield* checkAssignmentObservation(tx, options.tables, sourceObservation);
-        yield* clearLocalFuture(tx, options.tables, operation, clearance);
-        clearedObservation = yield* readAssignmentObservation(
-          tx,
-          options.tables,
-          sourceObservation.identity,
-        );
-      }).pipe(Effect.mapError(billingOperationError)),
-  });
-  const transitionStore = {
-    ...store,
-    confirm: Effect.fnUntraced(function* (...args: Parameters<typeof store.confirm>) {
-      clearedObservation = undefined;
-      yield* store.confirm(...args);
-      if (clearedObservation) sourceObservation = clearedObservation;
-    }),
-  };
+  const { store, transitionStore } = makeObservedPaidTransitionStore(
+    {
+      ...options,
+      operationId,
+      accountId: destination.accountId,
+      livemode: destination.livemode,
+    },
+    sourceObservation,
+  );
   if (!state.request) {
     const captured = yield* transaction(options, (tx) =>
       readPaidPurchase(tx, options.tables, operationId),

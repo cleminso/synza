@@ -1,6 +1,6 @@
 import { DateTime, Effect, Schema } from "effect";
 import type { QueryBuilder } from "jazz-tools";
-import type { JazzTransaction } from "jazz-tools/effect";
+import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import { assignmentStateAt, clearFutureAssignment, SynzaError } from "synza/effect";
 import { selectPaidPurchaseTransition } from "../../../synza/src/subscription/purchase.policy.ts";
 import {
@@ -14,6 +14,7 @@ import {
 } from "../jazz/stripe.payloads.ts";
 import { resolveCapturedSelection } from "./purchase.storage.ts";
 import {
+  makePaidTransitionStore,
   paidTransitionError,
   paidTransitionStep,
   type PaidTransitionClearance,
@@ -21,7 +22,11 @@ import {
 import type { PurchaseOperation, PurchaseAssignment } from "./purchase.storage.ts";
 import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 import type { PaidPurchaseExecutionTables } from "./purchaseExecution.model.ts";
-import { acceptAssignmentObservation } from "./observation.storage.ts";
+import {
+  acceptAssignmentObservation,
+  checkAssignmentObservation,
+  readAssignmentObservation,
+} from "./observation.storage.ts";
 
 export type SourcePeriodEvidence = {
   readonly operationId: string;
@@ -330,3 +335,46 @@ export const clearLocalFuture = Effect.fnUntraced(function* (
     },
   );
 });
+
+// @lat: [[stripeSchema#Stripe tables#Subscription linkage]]
+export function makeObservedPaidTransitionStore(
+  options: {
+    readonly db: JazzDb;
+    readonly tables: PaidPurchaseTables;
+    readonly operationId: string;
+    readonly accountId: string;
+    readonly livemode: boolean;
+  },
+  initialObservation: Effect.Success<ReturnType<typeof readAssignmentObservation>>,
+) {
+  let observation = initialObservation;
+  let clearedObservation: typeof observation | undefined;
+  const store = makePaidTransitionStore({
+    ...options,
+    acceptClearance: (tx, operation, clearance) =>
+      Effect.gen(function* () {
+        yield* checkAssignmentObservation(tx, options.tables, observation);
+        yield* clearLocalFuture(tx, options.tables, operation, clearance);
+        clearedObservation = yield* readAssignmentObservation(
+          tx,
+          options.tables,
+          observation.identity,
+        );
+      }).pipe(Effect.mapError(billingOperationError)),
+  });
+  return {
+    store,
+    transitionStore: {
+      ...store,
+      confirm: Effect.fnUntraced(function* (...args: Parameters<typeof store.confirm>) {
+        clearedObservation = undefined;
+        yield* store.confirm(...args);
+        // Advance only from this clearance's checked transaction after acceptance.
+        // Never reprepare from a later read while retaining earlier provider evidence.
+        if (clearedObservation) observation = clearedObservation;
+      }),
+    },
+    checkObservation: (tx: JazzTransaction) =>
+      checkAssignmentObservation(tx, options.tables, observation),
+  };
+}
