@@ -25,10 +25,10 @@ import {
   operationMetadataKey,
   requestMetadataKey,
   versionMetadataKey,
-  type CheckoutOptions,
 } from "../checkout/purchase.storage.ts";
 import { resourceId, stripeListStream } from "../internal/stripeResource.ts";
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
+import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import { recordVerifiedInvoice } from "./invoiceEvidence.storage.ts";
 import { readInvoiceRevision } from "../invoice/projection.storage.ts";
 import { paidTransitionStep } from "./paidTransition.storage.ts";
@@ -519,7 +519,7 @@ const readReconciliation = Effect.fnUntraced(function* (
 // Bind local ownership before any provider observation. The deferred preparation
 // returns a database-only decision for combined notification acceptance.
 export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
-  options: Omit<CheckoutOptions, "tables"> & { readonly tables: PaidPurchaseTables },
+  options: PurchaseExecutionConfig & { readonly tables: PaidPurchaseTables },
   requested: ReconciliationInput,
   expected?: ReconciliationIdentity,
 ): Effect.fn.Return<
@@ -1136,7 +1136,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
 });
 
 export const prepareSubscriptionReconciliation = Effect.fnUntraced(function* (
-  options: Omit<CheckoutOptions, "tables"> & { readonly tables: PaidPurchaseTables },
+  options: PurchaseExecutionConfig & { readonly tables: PaidPurchaseTables },
   requested: ReconciliationInput,
   expected?: ReconciliationIdentity,
 ) {
@@ -1145,7 +1145,7 @@ export const prepareSubscriptionReconciliation = Effect.fnUntraced(function* (
 });
 
 export const reconcileSubscription = Effect.fnUntraced(function* (
-  options: Omit<CheckoutOptions, "tables"> & { readonly tables: PaidPurchaseTables },
+  options: PurchaseExecutionConfig & { readonly tables: PaidPurchaseTables },
   input: ReconciliationInput,
 ): Effect.fn.Return<ReconciliationResult, SynzaError> {
   const accept = yield* prepareSubscriptionReconciliation(options, input);

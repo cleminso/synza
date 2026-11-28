@@ -17,7 +17,8 @@ import {
   type UpgradeContext,
 } from "../jazz/stripe.payloads.ts";
 import { resolveCapturedSelection } from "./purchase.storage.ts";
-import { checkoutPageUrl, type CheckoutOptions } from "../checkout/purchase.storage.ts";
+import { checkoutPageUrl } from "../checkout/purchase.storage.ts";
+import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import { resourceId, stripeListStream } from "../internal/stripeResource.ts";
 import {
   clearLocalFuture,
@@ -43,7 +44,7 @@ import { verifyUpgradeInvoice } from "./upgradeEvidence.provider.ts";
 import { resolveSourceObservationOwner } from "./reconciliation.service.ts";
 import { CapturedIntentSchema } from "../jazz/stripe.payloads.ts";
 
-type Options = Omit<CheckoutOptions, "tables"> & { readonly tables: PaidPurchaseTables };
+type Options = PurchaseExecutionConfig & { readonly tables: PaidPurchaseTables };
 export type UpgradeObservation = {
   readonly invoiceId: string | null;
   readonly requestKey: string | null;

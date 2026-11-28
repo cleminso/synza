@@ -1,8 +1,6 @@
 import { Effect, Option, Schema, Struct } from "effect";
-import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
-import type Stripe from "stripe";
-import { billingTransaction, SynzaError, type AssignmentTables } from "synza/effect";
-import type { StripeCustomerTables } from "../customer/customer.storage.ts";
+import type { JazzTransaction } from "jazz-tools/effect";
+import { billingTransaction, SynzaError } from "synza/effect";
 import {
   CapturedIntentSchema,
   RetainedRequestsReadSchema,
@@ -12,23 +10,20 @@ import {
 import { stripeApiVersion } from "../internal/stripeRequest.ts";
 import type { PurchaseOperation, PurchaseTables } from "../subscription/purchase.storage.ts";
 import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
-import type { InvoiceEvidenceTables } from "../subscription/invoiceEvidence.storage.ts";
+import type {
+  PurchaseExecutionConfig,
+  PurchaseExecutionTables,
+} from "../subscription/purchaseExecution.model.ts";
 
-export type CheckoutTables = PurchaseTables &
-  AssignmentTables &
-  StripeCustomerTables &
-  InvoiceEvidenceTables;
-export type CheckoutOptions = {
-  readonly db: JazzDb;
+export type CheckoutTables = PurchaseExecutionTables;
+export type CheckoutOptions = PurchaseExecutionConfig & {
   readonly tables: CheckoutTables;
-  readonly apiKey: string;
-  readonly stripeConfig?: Stripe.StripeConfig | undefined;
 };
 export type CheckoutReadTables = Pick<
   PurchaseTables,
   "synza_customers" | "synza_products" | "synza_subscriptions" | "synza_stripe_subscription"
 >;
-export type CheckoutRecoveryOptions = Omit<CheckoutOptions, "tables"> & {
+export type CheckoutRecoveryOptions = PurchaseExecutionConfig & {
   readonly tables: CheckoutReadTables;
 };
 

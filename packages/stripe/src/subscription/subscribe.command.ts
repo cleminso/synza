@@ -3,7 +3,7 @@ import type { JazzDb } from "jazz-tools/effect";
 import { SynzaError, type PurchaseInput, type SubscribeResult } from "synza/effect";
 import { subscribe as subscribeWithIntegration } from "../../../synza/src/subscription/subscribe.service.ts";
 import { makePurchaseIntegration } from "./purchase.binding.ts";
-import type { CheckoutOptions } from "../checkout/purchase.storage.ts";
+import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import type { SubscriptionCallbacks } from "../../../synza/src/subscription/callbacks.service.ts";
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 
@@ -16,7 +16,7 @@ export type SubscribeOptions = {
   readonly approvedReturnOrigins: readonly string[];
   readonly on?: SubscriptionCallbacks | undefined;
   readonly apiKey?: string | undefined;
-  readonly stripeConfig?: CheckoutOptions["stripeConfig"] | undefined;
+  readonly stripeConfig?: PurchaseExecutionConfig["stripeConfig"] | undefined;
 };
 
 /** Trusted direct entry point. The host authorizes each call for this Customer. */

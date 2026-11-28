@@ -18,7 +18,7 @@ import {
   type RequestStep,
 } from "../jazz/stripe.payloads.ts";
 import { resourceId } from "../internal/stripeResource.ts";
-import type { CheckoutOptions } from "../checkout/purchase.storage.ts";
+import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import {
   paidTransitionStep,
@@ -31,7 +31,7 @@ import { webhookStorageError } from "../webhook/webhook.storage.ts";
 
 type ScheduleInput = Extract<WebhookProcessingInput, { kind: "schedule" }>;
 type Tables = PaidPurchaseTables;
-export type ScheduleReconciliationOptions = Omit<CheckoutOptions, "tables"> & {
+export type ScheduleReconciliationOptions = PurchaseExecutionConfig & {
   readonly tables: Tables;
 };
 const unknownEvidence = () =>

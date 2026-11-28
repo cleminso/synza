@@ -1,11 +1,9 @@
 import { DateTime, Effect, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
-import type { QueryBuilder, TableProxy } from "jazz-tools";
 import {
   assignmentStateAt,
   clearFutureAssignment,
   SynzaError,
-  type SubscriptionTables,
 } from "synza/effect";
 import { selectPaidPurchaseTransition } from "../../../synza/src/subscription/purchase.policy.ts";
 import {
@@ -25,21 +23,15 @@ import {
 } from "./paidTransition.storage.ts";
 import type { PurchaseOperation, PurchaseAssignment } from "./purchase.storage.ts";
 import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
-import type { CheckoutTables } from "../checkout/purchase.storage.ts";
+import type { PaidPurchaseExecutionTables } from "./purchaseExecution.model.ts";
 
-type SourceInvoice = { id: string; invoiceId: string; customerId: string; lineEvidence: unknown };
 type SourcePeriodEvidence = {
   readonly operationId: string;
   readonly applied: AppliedTerms;
   readonly upgrade: RequestStep | undefined;
 };
 type SourceInvoiceLine = InvoiceLineEvidence[number] & { readonly invoiceId: string };
-export type PaidPurchaseTables = {
-  synza_stripe_invoice: TableProxy<SourceInvoice, unknown> & {
-    where(filter: { customerId: string }): QueryBuilder<SourceInvoice>;
-  };
-} & CheckoutTables &
-  SubscriptionTables;
+export type PaidPurchaseTables = PaidPurchaseExecutionTables;
 
 // @lat: [[purchases#Reentry and replay]]
 // The admitted instant selects the original period, never today's latest period.

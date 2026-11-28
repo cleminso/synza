@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import { billingTransaction, SynzaError } from "synza/effect";
-import type { CheckoutOptions } from "../checkout/purchase.storage.ts";
+import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import { prepareSubscriptionReconciliation } from "./reconciliation.service.ts";
 import {
@@ -30,7 +30,7 @@ const unavailableClaim = () =>
 // from stored recovery input, never diagnostics or the claimant. The caller
 // supplies an accepted claim; the scoped processor owns automatic dispatch.
 export const consumeSubscriptionUpdate = Effect.fnUntraced(function* (
-  options: Omit<CheckoutOptions, "tables"> & {
+  options: PurchaseExecutionConfig & {
     readonly tables: PaidPurchaseTables & WebhookTables & PaymentDefaultTables;
     readonly on?: SubscriptionCallbacks | undefined;
   },

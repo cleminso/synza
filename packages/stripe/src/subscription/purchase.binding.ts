@@ -14,7 +14,7 @@ import { continuePaidPurchase } from "./paidPurchase.service.ts";
 import { readPaidPurchase } from "./paidPurchase.storage.ts";
 import type { JazzDb } from "jazz-tools/effect";
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
-import type { CheckoutOptions } from "../checkout/purchase.storage.ts";
+import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 
 const unavailable = () =>
   new SynzaError({
@@ -30,7 +30,7 @@ export function makePurchaseIntegration(
     readonly db: JazzDb;
     readonly tables: PaidPurchaseTables;
     readonly apiKey?: string | undefined;
-    readonly stripeConfig?: CheckoutOptions["stripeConfig"] | undefined;
+    readonly stripeConfig?: PurchaseExecutionConfig["stripeConfig"] | undefined;
   },
 ): PurchaseIntegration<SynzaError> {
   const { tables } = options;

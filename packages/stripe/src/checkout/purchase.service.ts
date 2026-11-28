@@ -18,8 +18,11 @@ import { recordVerifiedInvoice } from "../subscription/invoiceEvidence.storage.t
 import { readInvoiceRevision } from "../invoice/projection.storage.ts";
 import {
   readPaidPurchase,
-  type PaidPurchaseTables,
 } from "../subscription/paidPurchase.storage.ts";
+import type {
+  PurchaseExecutionConfig,
+  PaidPurchaseExecutionTables as PaidPurchaseTables,
+} from "../subscription/purchaseExecution.model.ts";
 import {
   continuePaidTransition,
   type PaidTransitionContext,
@@ -65,7 +68,7 @@ function stripeRead<A>(read: () => Promise<A>) {
 // Only this operation's retained request can create or recover its Checkout.
 // There is no new create when the response, local checkpoint, or retry window is unknown.
 export const continueCheckoutPurchase = Effect.fnUntraced(function* (
-  options: Omit<CheckoutOptions, "tables"> & { readonly tables: PaidPurchaseTables },
+  options: PurchaseExecutionConfig & { readonly tables: PaidPurchaseTables },
   operationId: string,
 ) {
   const initial = yield* loadPurchase(options, operationId);
@@ -208,7 +211,7 @@ export const continueCheckoutPurchase = Effect.fnUntraced(function* (
 // Host continuation owns creation. A completed Session only prepares verified
 // evidence; the caller accepts it with its own transaction and ownership checks.
 export const prepareCheckoutActivation = Effect.fnUntraced(function* (
-  options: Omit<CheckoutOptions, "tables"> & { readonly tables: PaidPurchaseTables },
+  options: PurchaseExecutionConfig & { readonly tables: PaidPurchaseTables },
   operationId: string,
   request: RequestStep,
   session: Stripe.Checkout.Session,
@@ -394,7 +397,7 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
 });
 
 const cancelCheckoutSource = Effect.fnUntraced(function* (
-  options: Omit<CheckoutOptions, "tables"> & { readonly tables: PaidPurchaseTables },
+  options: PurchaseExecutionConfig & { readonly tables: PaidPurchaseTables },
   operationId: string,
   connection: Effect.Success<ReturnType<typeof connectStripeCustomer>>,
   stripeCustomerId: string,

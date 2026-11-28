@@ -16,7 +16,6 @@ import type {
   PurchaseOperationFacts as PurchaseOperation,
   PurchaseCoreTables as PurchaseTables,
   PurchaseVersion as Version,
-  PurchaseIntent as CapturedIntent,
   PurchaseStore,
 } from "./purchaseIntegration.model.ts";
 
@@ -165,9 +164,9 @@ export const resolveCapturedSelection = Effect.fnUntraced(function* <E>(
   tables: PurchaseTables,
   customer: CustomerRow,
   operation: PurchaseOperation,
-  capturedIntent: CapturedIntent,
   integration: PurchaseStore<E>,
 ) {
+  const { capturedIntent } = operation;
   if (
     customer.removalId !== null ||
     operation.requestKey === null ||

@@ -8,7 +8,7 @@ import {
 import { prepareStripeCustomerRemoval } from "../customer/removeStripeCustomer.command.ts";
 import { bindUpgradeReconciliation } from "./upgradePurchase.service.ts";
 import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
-import type { CheckoutOptions } from "../checkout/purchase.storage.ts";
+import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import {
   notifySubscriptionChange,
@@ -24,7 +24,7 @@ import {
 import { completeInvoiceObservation } from "../invoice/consumeNotification.ts";
 import { readUpgradeNotificationBinding as readBinding } from "./upgradeNotificationBinding.ts";
 
-type Options = Omit<CheckoutOptions, "tables"> & {
+type Options = PurchaseExecutionConfig & {
   readonly tables: PaidPurchaseTables & WebhookTables;
   readonly on?: SubscriptionCallbacks | undefined;
 };

@@ -41,6 +41,10 @@ Transaction-local [purchase facts](../packages/stripe/src/subscription/purchase.
 
 Paid preparation reuses core selection's source and exact versions within the same transaction attempt. Later acceptance checks still reread current facts.
 
+- [x] [done] Clarify initial paid Checkout execution without changing host APIs or runtime reads.
+  - Evidence: [creation and same-key replay](../packages/stripe/test/checkout/creation.test.ts), [shared execution types](../packages/stripe/src/subscription/purchaseExecution.model.ts), reused core purchase facts, and [direct callback checks](../packages/stripe/test/subscription/callbacks.test.ts) without configured runtime setup.
+  - Limits: local Jazz and a Stripe HTTP double. Live Stripe and cross-process acceptance remain unverified. Checkout and paid request workflows remain separate.
+
 [Checkout verification](../packages/stripe/src/checkout/evidence.provider.ts) supplies terms and settlement evidence for atomic assignment, Allowance, and invoice acceptance. Scheduled-Free and paid scheduled notification acceptance reuse reconciliation. [Stripe execution](stripeExecution.md) owns their verification evidence. Its [invoice consumer](../packages/stripe/src/webhook/consumeInvoicePaid.ts) connects historical settlement to atomic coverage and Allowance renewal.
 
 - [x] [done] Compose evidence preparation in Effect with explicit notification binding, observation, verification, and acceptance. Shared [terms](../packages/stripe/src/subscription/terms.provider.ts) and [settlement](../packages/stripe/src/invoice/settlement.provider.ts) retain separate claims. Invoice revision fences and successful-path provider reads are unchanged.

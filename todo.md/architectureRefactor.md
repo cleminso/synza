@@ -196,6 +196,8 @@ Verify compiler-resolved runtime cycle removal, compiler/type checks, native Nod
 
 Fix confirmed contract gaps and simplify the same complete execution path together. Preserve billing capabilities, the host API, provider independence, storage, and required guarantees.
 
+Keep independent cleanup local. Review the affected complete path before adding non-webhook commands, configured reads or portal execution, managed-storage ownership, or new Purchase capabilities. Do not wait for all feature ledgers to be complete before reviewing structure.
+
 1. Trace callers and owning contracts. Confirm gaps; challenge extra guarantees before adding machinery.
 2. Propose one substantial path-level scope and its simpler model. Name mechanisms removed or necessarily added; obtain approval.
 3. Add failing regression checks for confirmed gaps. Rework decisions, orchestration, dependencies, and file placement together.

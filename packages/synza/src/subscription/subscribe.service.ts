@@ -87,7 +87,6 @@ export const selectSubscription = Effect.fnUntraced(function* <E>(
           tables,
           resolved.customer,
           operation,
-          operation.capturedIntent,
           integration,
         );
         retained = operation;

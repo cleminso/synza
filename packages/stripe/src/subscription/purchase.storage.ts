@@ -67,17 +67,7 @@ type OperationInsert = {
   updatedAt: Date;
 };
 
-export type PurchaseAssignment = {
-  id: string;
-  planVersionId: string;
-  sourceAssignmentId: string | null;
-  phase: "assigned" | "scheduled" | "ended";
-  effectiveAt: Date | null;
-  endedAt: Date | null;
-  activationAcceptedAt: Date | null;
-  activationSequence: bigint | null;
-  endSequence: bigint | null;
-};
+export type PurchaseAssignment = PurchaseAssignmentFacts;
 
 type Mapping = {
   id: string;
@@ -213,7 +203,6 @@ export const resolveCapturedSelection = Effect.fnUntraced(function* (
     tables,
     customer,
     { ...operationIdentityFacts(operation), capturedIntent },
-    capturedIntent,
     makePurchaseStore(tables),
   );
 });

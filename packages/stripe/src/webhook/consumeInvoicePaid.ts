@@ -5,7 +5,7 @@ import {
   prepareInvoiceObservation,
   retryInvoiceObservation,
 } from "../invoice/observation.service.ts";
-import type { CheckoutOptions } from "../checkout/purchase.storage.ts";
+import type { PurchaseExecutionConfig } from "../subscription/purchaseExecution.model.ts";
 import type { PaidPurchaseTables } from "../subscription/paidPurchase.storage.ts";
 import { bindSubscriptionReconciliation } from "../subscription/reconciliation.service.ts";
 import { sameWebhookProcessingInput } from "./processing.schema.ts";
@@ -21,7 +21,7 @@ import {
 // Trusted stored history selects the existing coverage verifier. It does not
 // import current terms, activate upgrades, or project arbitrary invoices.
 export const consumeInvoicePaid = Effect.fnUntraced(function* (
-  options: Omit<CheckoutOptions, "tables"> & {
+  options: PurchaseExecutionConfig & {
     readonly tables: PaidPurchaseTables & WebhookTables;
   },
   input: {

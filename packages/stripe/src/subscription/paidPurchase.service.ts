@@ -14,7 +14,7 @@ import { stripeDestination } from "../internal/stripeDestination.ts";
 import { continuePaidTransition, type PaidTransitionContext } from "./paidTransition.provider.ts";
 import { makePaidTransitionStore, paidTransitionError } from "./paidTransition.storage.ts";
 import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
-import type { CheckoutOptions } from "../checkout/purchase.storage.ts";
+import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import { continueUpgradePurchase } from "./upgradePurchase.service.ts";
 import {
   clearLocalFuture,
@@ -24,7 +24,7 @@ import {
 } from "./paidPurchase.storage.ts";
 
 export const continuePaidPurchase = Effect.fnUntraced(function* (
-  options: Omit<CheckoutOptions, "tables"> & { readonly tables: PaidPurchaseTables },
+  options: PurchaseExecutionConfig & { readonly tables: PaidPurchaseTables },
   operationId: string,
 ): Effect.fn.Return<{ readonly changed: boolean; readonly result: SubscribeResult }, SynzaError> {
   const transaction = <A, E>(body: (tx: JazzTransaction) => Effect.Effect<A, E>) =>

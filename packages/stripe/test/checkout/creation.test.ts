@@ -1,0 +1,263 @@
+import { assert, it } from "@effect/vitest";
+import { Effect } from "effect";
+import { TestClock } from "effect/testing";
+import type Stripe from "stripe";
+import { upsertCustomer } from "synza/effect";
+import {
+  checkoutRoute,
+  operationMetadataKey,
+  productMetadataKey,
+  requestMetadataKey,
+  versionMetadataKey,
+} from "../../src/checkout/purchase.storage.ts";
+import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
+import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
+import { app } from "../fixtures/generatedHost/jazz.generated.ts";
+import { seedInvoicePaid } from "../fixtures/invoicePaid.fixture.ts";
+import { boundary } from "../fixtures/scheduledFree.fixture.ts";
+
+// @lat: [[storage#Purchase admission]]
+// @lat: [[purchases#Identity and captured intent]]
+// @lat: [[purchases#Reentry and replay]]
+// Real Jazz acceptance with a local Stripe HTTP double, not live payment evidence.
+it.effect(
+  "creates initial paid Checkout and replays its captured continuation without another POST",
+  () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const history = yield* seedInvoicePaid(db);
+      yield* TestClock.setTime(boundary);
+      const customerId = "checkout-creation-customer";
+      const stripeCustomerId = "cus_creation";
+      const checkoutSessionId = "cs_creation";
+      const paymentUrl = "https://checkout.stripe.com/c/pay/cs_creation";
+      const now = new Date(boundary);
+      yield* upsertCustomer(
+        db,
+        app,
+        { id: customerId },
+        {
+          occupiedPlanVersions: () => Effect.succeed([]),
+          synchronize: () => Effect.die("Unexpected fixture synchronization."),
+          cleanUp: () => Effect.die("Unexpected fixture cleanup."),
+          deleteOwnedRecords: () => Effect.die("Unexpected fixture deletion."),
+        },
+      );
+      const customer = (yield* db.all(app.synza_customers.where({ customerId })))[0]!;
+      yield* db.serializableTransaction((tx) =>
+        tx.insert(app.synza_stripe_customer, {
+          customerId: customer.id,
+          stripeCustomerId,
+          recordedAt: now,
+          updatedAt: now,
+        }),
+      );
+      const before = yield* billingState(db);
+      assert.isEmpty(before.stripeSubscriptions.filter((row) => row.customerId === customer.id));
+      assert.isEmpty(before.subscriptions.filter((row) => row.customerId === customer.id));
+      const input = {
+        customerId,
+        planId: "paid",
+        requestKey: "initial-paid-checkout",
+        successUrl: "/success",
+        cancelUrl: "/cancel",
+      };
+      const requests: Array<{
+        method: string;
+        path: string;
+        headers: Record<string, string | number | string[]>;
+        body: string;
+      }> = [];
+      const forbiddenMutations: string[] = [];
+      const run = Effect.runPromiseWith(yield* Effect.context<never>());
+      let admitted: Effect.Success<ReturnType<typeof billingState>> | undefined;
+      let session: Record<string, unknown> | undefined;
+      const httpClient: Stripe.HttpClient = {
+        getClientName: () => "checkout-creation-local",
+        makeRequest: async (_host, _port, path, method, headers, body) => {
+          // Record before routing so swallowed transport failures cannot hide mutations.
+          requests.push({ method, path, headers: { ...headers }, body });
+          const url = new URL(path, "https://stripe.invalid");
+          let data: unknown;
+          if (method === "POST" && url.pathname === checkoutRoute) {
+            assert.isUndefined(session, "Checkout must be created only once.");
+            admitted = await run(billingState(db));
+            const operations = admitted.stripeSubscriptions.filter(
+              (row) => row.customerId === customer.id,
+            );
+            assert.lengthOf(operations, 1);
+            const operation = operations[0]!;
+            assert.strictEqual(operation.requestKey, input.requestKey);
+            assert.strictEqual(operation.outcome, "unresolved");
+            assert.lengthOf(operation.retainedRequests!, 1);
+            const request = operation.retainedRequests![0]!;
+            const parameters = new URLSearchParams(body);
+            assert.strictEqual(parameters.get("client_reference_id"), operation.id);
+            assert.strictEqual(
+              parameters.get(`metadata[${requestMetadataKey}]`),
+              request.requestId,
+            );
+            assert.strictEqual(headers["Idempotency-Key"], request.idempotencyKey);
+            const metadata = Object.fromEntries(
+              [
+                operationMetadataKey,
+                versionMetadataKey,
+                requestMetadataKey,
+                productMetadataKey,
+              ].map((key) => [key, parameters.get(`metadata[${key}]`)]),
+            );
+            session = {
+              id: checkoutSessionId,
+              object: "checkout.session",
+              mode: parameters.get("mode"),
+              customer: parameters.get("customer"),
+              subscription: null,
+              invoice: null,
+              livemode: false,
+              status: "open",
+              payment_status: "unpaid",
+              currency: parameters.get("currency"),
+              client_reference_id: parameters.get("client_reference_id"),
+              metadata,
+              payment_method_types: ["card"],
+              success_url: parameters.get("success_url"),
+              cancel_url: parameters.get("cancel_url"),
+              url: paymentUrl,
+              expires_at: boundary / 1000 + 1800,
+            };
+            data = session;
+          } else if (method !== "GET") {
+            forbiddenMutations.push(`${method} ${path}`);
+            throw new Error(`Unexpected Stripe mutation: ${method} ${path}`);
+          } else if (url.pathname === "/v1/account") {
+            data = { id: "acct_local", object: "account" };
+          } else if (url.pathname === "/v1/balance") {
+            data = { object: "balance", livemode: false };
+          } else if (url.pathname === `${checkoutRoute}/${checkoutSessionId}` && session) {
+            data = session;
+          } else {
+            throw new Error(`Unexpected Stripe read: ${path}`);
+          }
+          const snapshot = structuredClone(data);
+          return {
+            getStatusCode: () => 200,
+            getHeaders: () => ({}),
+            getRawResponse: () => snapshot,
+            toJSON: async () => snapshot,
+            toStream: () => {
+              throw new Error("Unexpected stream.");
+            },
+          };
+        },
+      };
+      const billing = yield* startStripeBilling({
+        db,
+        tables: app,
+        apiKey: "unused-local-key",
+        signingSecret: "whsec_creation",
+        stripeConfig: { httpClient, maxNetworkRetries: 0 },
+        returnUrlBase: "https://example.test",
+        approvedReturnOrigins: ["https://example.test"],
+      });
+      const result = yield* billing.effects.subscribe(input);
+      assert.deepStrictEqual(result, {
+        status: "interaction_required",
+        paymentUrl,
+        requiredAction: null,
+      });
+      assert.isDefined(admitted);
+      const after = yield* billingState(db);
+      const operations = after.stripeSubscriptions.filter((row) => row.customerId === customer.id);
+      assert.lengthOf(operations, 1);
+      const operation = operations[0]!;
+      assert.strictEqual(
+        operation.id,
+        admitted!.stripeSubscriptions.find((row) => row.customerId === customer.id)!.id,
+      );
+      assert.strictEqual(operation.planVersionId, history.paidVersionId);
+      assert.strictEqual(operation.requestKey, input.requestKey);
+      assert.strictEqual(operation.requestedTransition, "selectPlan");
+      assert.deepStrictEqual(operation.capturedIntent, {
+        planId: "paid",
+        returnUrlBase: "https://example.test/",
+        successUrl: "https://example.test/success",
+        cancelUrl: "https://example.test/cancel",
+      });
+      assert.strictEqual(operation.outcome, "unresolved");
+      assert.strictEqual(operation.checkoutSessionId, checkoutSessionId);
+      assert.isNull(operation.subscriptionId);
+      assert.isNull(operation.resultAssignmentId);
+      assert.lengthOf(operation.retainedRequests!, 1);
+      const request = operation.retainedRequests![0]!;
+      assert.include(request, {
+        accountId: "acct_local",
+        livemode: false,
+        method: "POST",
+        route: checkoutRoute,
+        apiVersion: stripeApiVersion,
+        outcome: "verifiedResult",
+        observedResourceId: checkoutSessionId,
+      });
+      assert.strictEqual(request.idempotencyKey, request.requestId);
+      assert.notStrictEqual(request.requestId, input.requestKey);
+      assert.deepStrictEqual(request.parameters, {
+        mode: "subscription",
+        customer: stripeCustomerId,
+        currency: "usd",
+        allowed_payment_method_types: ["card"],
+        adaptive_pricing: { enabled: false },
+        allow_promotion_codes: false,
+        client_reference_id: operation.id,
+        line_items: [{ price: history.stripePriceId, quantity: 1 }],
+        success_url: "https://example.test/success",
+        cancel_url: "https://example.test/cancel",
+        metadata: session!.metadata,
+        subscription_data: { metadata: session!.metadata },
+      });
+      const posts = requests.filter((value) => value.method === "POST");
+      assert.lengthOf(posts, 1);
+      const post = posts[0]!;
+      assert.strictEqual(post.path, checkoutRoute);
+      assert.strictEqual(post.headers["Idempotency-Key"], request.requestId);
+      assert.strictEqual(post.headers["Stripe-Version"], stripeApiVersion);
+      const body = new URLSearchParams(post.body);
+      assert.strictEqual(body.get("line_items[0][price]"), history.stripePriceId);
+      assert.strictEqual(body.get("line_items[0][quantity]"), "1");
+      for (const [key, value] of Object.entries({
+        [operationMetadataKey]: operation.id,
+        [versionMetadataKey]: history.paidVersionId,
+        [requestMetadataKey]: request.requestId,
+        [productMetadataKey]: history.stripeProductId,
+      })) {
+        assert.strictEqual(body.get(`metadata[${key}]`), value);
+        assert.strictEqual(body.get(`subscription_data[metadata][${key}]`), value);
+      }
+      assert.deepStrictEqual(
+        {
+          ...after,
+          stripeSubscriptions: after.stripeSubscriptions.filter(
+            (row) => row.customerId !== customer.id,
+          ),
+        },
+        before,
+      );
+      const replayStartsAt = requests.length;
+      assert.deepStrictEqual(yield* billing.effects.subscribe(input), result);
+      assert.deepStrictEqual(yield* billingState(db), after);
+      assert.isEmpty(forbiddenMutations);
+      assert.lengthOf(
+        requests.filter((value) => value.method === "POST"),
+        1,
+      );
+      assert.isTrue(requests.slice(replayStartsAt).every((value) => value.method === "GET"));
+      assert.isTrue(
+        requests
+          .slice(replayStartsAt)
+          .some(
+            (value) =>
+              new URL(value.path, "https://stripe.invalid").pathname ===
+              `${checkoutRoute}/${checkoutSessionId}`,
+          ),
+      );
+    }),
+);

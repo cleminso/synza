@@ -97,8 +97,8 @@ it.live.each(["direct", "effect", "promise"] as const)(
           notified.push(payload.customerId);
         },
       } satisfies SubscriptionCallbacks;
-      const billing = yield* bind(changingDb, on);
-      const result = yield* surface === "direct"
+      const billing = surface === "direct" ? undefined : yield* bind(changingDb, on);
+      const result = yield* billing === undefined
         ? subscribe(options(changingDb, on), request)
         : surface === "effect"
           ? billing.effects.subscribe(request)
@@ -131,9 +131,9 @@ it.live.each(["direct", "effect", "promise"] as const)(
         notifications.push(`all:${event.payload.customerId}`);
       },
     } satisfies SubscriptionCallbacks;
-    const billing = yield* bind(db, on);
+    const billing = surface === "direct" ? undefined : yield* bind(db, on);
     const select = (input: ReturnType<typeof request>) =>
-      surface === "direct" ? subscribe(options(db, on), input)
+      billing === undefined ? subscribe(options(db, on), input)
       : surface === "effect" ? billing.effects.subscribe(input)
       : Effect.promise(() => billing.promise.subscribe(input));
     const input = request();
@@ -233,9 +233,9 @@ it.live.each(["direct", "effect", "promise"] as const)(
     const on = {
       "customer.updated": () => { notifications++; },
     } satisfies SubscriptionCallbacks;
-    const billing = yield* bind(uncertain, on);
+    const billing = surface === "direct" ? undefined : yield* bind(uncertain, on);
     const input = request();
-    const result = yield* Effect.result(surface === "direct"
+    const result = yield* Effect.result(billing === undefined
       ? subscribe(options(uncertain, on), input)
       : surface === "effect"
         ? billing.effects.subscribe(input)
@@ -257,8 +257,8 @@ it.live.each(["direct", "effect", "promise"] as const)(
     const accepted = yield* billingState(db);
     assert.lengthOf(accepted.subscriptions, 1);
     assert.lengthOf(accepted.entitlements, 1);
-    const confirmed = yield* bind(db, on);
-    assert.deepStrictEqual(yield* (surface === "direct"
+    const confirmed = surface === "direct" ? undefined : yield* bind(db, on);
+    assert.deepStrictEqual(yield* (confirmed === undefined
       ? subscribe(options(db, on), input)
       : surface === "effect"
         ? confirmed.effects.subscribe(input)

@@ -10,9 +10,11 @@ import {
   decodeCheckoutRequest,
   readCheckoutPurchase,
   sameCheckoutRequest,
-  type CheckoutOptions,
 } from "./purchase.storage.ts";
-import type { PaidPurchaseTables } from "../subscription/paidPurchase.storage.ts";
+import type {
+  PurchaseExecutionConfig,
+  PaidPurchaseExecutionTables as PaidPurchaseTables,
+} from "../subscription/purchaseExecution.model.ts";
 import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 import { resourceId } from "../internal/stripeResource.ts";
 import {
@@ -31,7 +33,7 @@ import {
 } from "../webhook/webhook.storage.ts";
 
 type Input = Extract<WebhookProcessingInput, { kind: "checkoutCompleted" }>;
-type Options = Omit<CheckoutOptions, "tables"> & {
+type Options = PurchaseExecutionConfig & {
   readonly tables: PaidPurchaseTables & WebhookTables;
   readonly on?: SubscriptionCallbacks | undefined;
 };
