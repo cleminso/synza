@@ -24,6 +24,24 @@
             "options": {
               "allowedUnstableApis": ["@effect/vitest#it"]
             }
+          },
+          {
+            // The selected CLI uses these version-tested Effect APIs.
+            "include": ["packages/cli/**/*.ts"],
+            "options": {
+              "allowedUnstableApis": [
+                "effect/cli/Command#make",
+                "effect/cli/Command#withDescription",
+                "effect/cli/Command#withSubcommands",
+                "effect/cli/Command#run",
+                "effect/cli/Command#runWith",
+                "effect/cli/Flag#String",
+                "effect/cli/Flag#Boolean",
+                "effect/cli/Flag#withDefault",
+                "@effect/platform-node/NodeServices#layer",
+                "@effect/platform-node/NodeRuntime#runMain"
+              ]
+            }
           }
         ]
       }

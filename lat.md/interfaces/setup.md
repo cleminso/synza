@@ -18,7 +18,7 @@ Read the integration contract before choosing generation and lifecycle wiring.
 
 ## Integration configuration and lifecycle
 
-Synza targets existing Jazz apps and backends that use Jazz only through Synza. Supplied-Jazz startup implements the subset below. Managed stores and platform adapters remain targets.
+Synza targets existing Jazz apps and backends that use Jazz only through Synza. Supplied-Jazz startup and generation implement the subset below. Managed stores and platform adapters remain targets.
 
 [[storage#Storage modes|Storage]] defines who manages resources. [[storage#Store options|Store options]] lists the independent store choices and their runtime and credential requirements.
 
@@ -197,12 +197,25 @@ The supplied-Jazz instance exposes `upsertCustomer`, `deleteCustomer`, `check`, 
 
 ### Host-managed generation
 
-Synza's CLI generates billing table definitions and a permission helper. The host composes one complete Jazz app and keeps its whole-app migration history.
+Synza's CLI generates native table definitions and explicit permission denials in one local module. The host composes one complete Jazz app and keeps its whole-app migration history.
 
-The shape below uses Jazz schema-authoring APIs. Synza export names and generated permission-helper signatures remain illustrative:
+`synza generate --config ./billing.ts --output ./billingSchemas.ts` imports the named `billing` export or the default export. Both paths are relative to the working directory. Those filenames are also the defaults. Identical output is unchanged; replacing different output requires `--yes`.
+
+The output imports only Jazz schema builders. It exports `tables` containing Core and configured plugin definitions, then explicit deny `permissions` for every collected table. The host imports this local module, not package schema entry points. Generation creates neither a second app nor a migration history.
+
+Generation preserves scalar, string-enum, and JSON columns, optionality, literal defaults, references, relations, indexes, branching, and retention. Unsupported declarations fail before output replacement. Array columns, payload enums, merge strategies, computed fields, and transforms are not supported.
+
+The CLI imports plain configuration, validates declarations and plugin contributions, and collects their tables. It does not call `createSynza`, initialize Jazz, check running billing compatibility, verify a provider destination, or start processing. No environment flag or hidden creation return selects generation.
+
+Generation requires neither a running Jazz instance nor generated host artifacts. Generate the billing fragment before importing it into host schema composition. Missing imports fail directly; Synza does not scaffold host artifacts or intercept imports. Configuration imports execute trusted host code and can have host-owned side effects.
+
+Check required billing column representations, nullability, defaults, references, relations, indexes, retention, and branching against the supplied app. Required fields retain their untransformed generated representations. Permit unrelated host tables and their transforms. Additional billing columns must be nullable or have defaults, so existing inserts can omit them. This is not a whole-app identity or permissions audit.
+
+The host composes the generated `tables` and `permissions` through Jazz schema-authoring APIs:
 
 ```ts
 import { schema as s } from "jazz-tools";
+import { tables as billingTables, permissions as billingRules } from "./billingSchemas";
 
 export const schema = s.defineSchema({
   ...billingTables,
@@ -230,13 +243,15 @@ Preserve these billing permission denials when composing application permissions
 
 Jazz validates the supplied permission definitions and enforces the resulting rules. This does not prove that the host preserved Synza's denials. Synza supplies the generated rules; the host owns their preservation. A warning does not prevent host changes.
 
-For an existing store, preserve the current schema snapshot before changing generated definitions. Review the complete app's schema changes, run `jazz-tools migrations create --name <name>`, resolve every generated `TODO`, then run `jazz-tools generate`. Use `generate --check` to check committed artifacts without writing.
+For an existing store, preserve the current schema snapshot before upgrading packages or changing definitions. Regenerate the billing module to capture package definition changes before reviewing whole-app migrations.
+
+Run Synza generation after configuration or package changes. Review the complete app's schema changes, run `jazz-tools migrations create --name <name>`, resolve every generated `TODO`, then run `jazz-tools generate` and `jazz-tools generate --check`. The host owns this whole-app workflow.
 
 Runtime code imports `app` and row types from `jazz.generated` and permissions from `jazz.permissions.json`, not authoring `schema.ts`. Jazz generates `jazz.app.json`, `jazz.permissions.json`, and bindings. Keep those artifacts together; do not edit them by hand. Migrations are included in the generated app, not mounted through `migrations/index.ts` or an explicit `{ migrations }` option.
 
-Do not merge an independent Synza migration history into the host app. Generate and check the complete app, not unresolved Synza schema fragments. Synza generation inputs, exports, and migration instructions need interface completion.
+Do not merge an independent Synza migration history into the host app. Generate and check the complete app, not unresolved Synza schema fragments.
 
-Evidence: Jazz's [generation contract](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/CHANGELOG.md) and [Better Auth example](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/examples/auth-betterauth-chat/schema.ts) show the assembly and generation pattern. They do not establish an implemented Synza generator or installed dependency compatibility.
+Jazz's [generation contract](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/CHANGELOG.md) and [Better Auth example](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/examples/auth-betterauth-chat/schema.ts) establish the assembly pattern. The [configured-host check](../../packages/cli/test/integration.test.ts) exercises Synza generation, native Jazz generation, and Promise startup without prior migrations or data. It does not prove migration-history preservation or an existing-store upgrade. It uses memory storage and a Stripe transport double, not a live provider.
 
 ### Synza lifecycle
 
@@ -301,7 +316,7 @@ Before incompatible upgrades, the host stops all old billing execution, includin
 
 ## Interface completion
 
-Supplied-Jazz startup has a concrete interface above. Complete Synza-managed `storage`, optional `platform`, host-managed generation, and framework lifecycle wiring.
+Supplied-Jazz startup and host-managed generation have concrete interfaces above. Complete Synza-managed `storage`, optional `platform`, and framework lifecycle wiring.
 
 A backend-client session is not the Jazz backend instance accepted by storage.
 

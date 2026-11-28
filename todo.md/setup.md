@@ -4,11 +4,10 @@ Complete host integration for the selected long-running backend, with supplied o
 
 - [ ] [ready] Implement configuration, generation, and lifecycle integration.
   - Steps:
-    - [x] [done] Implement supplied-Jazz startup with package-owned plugins under [Setup](../lat.md/interfaces/setup.md#plugin-configuration).
-      - Implementation: [Stripe plugin](../packages/stripe/src/setup/stripe.plugin.ts) and [creation](../packages/synza/src/setup/createSynza.ts).
-      - Evidence: [creation checks](../packages/stripe/test/setup/creation.test.ts) and [public types](../packages/stripe/typetest/creation.types.ts).
-      - Limits: native memory/SQLite checks and Stripe transport doubles do not verify remote authority or live providers.
-    - [ ] Implement host-managed table/permission generation and whole-app migration guidance.
+    - [x] [done] Separate plain configuration, CLI generation, and supplied-Jazz startup under [Setup](../lat.md/interfaces/setup.md#plugin-configuration).
+      - Implementation: [generation](../packages/cli/src/generate.ts), [Stripe plugin](../packages/stripe/src/setup/stripe.plugin.ts), and [creation](../packages/synza/src/setup/createSynza.ts).
+      - Evidence: [configuration and output protection](../packages/cli/test/generate.test.ts), [schema parity](../packages/cli/test/schema.test.ts), [configured-host integration](../packages/cli/test/integration.test.ts), [creation checks](../packages/stripe/test/setup/creation.test.ts), and [public types](../packages/stripe/typetest/creation.types.ts).
+      - Limits: the integration fixture has no prior migrations or data. Existing-store upgrades and migration-history preservation remain unverified. Native memory/SQLite checks and Stripe transport doubles do not verify remote authority or live providers.
     - [ ] Implement native store translation and the complete Synza-managed billing app. Follow the host-managed [generation and migration contract](../lat.md/interfaces/setup.md#host-managed-generation).
     - [ ] Preserve billing permission denials in generated composition and verify direct client read/write isolation.
     - [ ] Implement startup-failure cleanup and cooperative processor disposal; release only owned resources and expose resource cleanup failures.
@@ -28,7 +27,7 @@ Dependencies: [Stripe execution](stripeExecution.md) owns processor mechanics. R
 
 Limits: duplicate configurations and shared-instance cleanup remain [undecided](../lat.md/architecture/storage.md#database-sharing-and-connections). Platform-adapter methods and generic-server shutdown wiring need completion; Vercel execution remains proposed.
 
-Evidence: [billing permission definitions](../packages/synza/src/jazz/billing.permissions.ts) and supplied-Jazz startup exist. Managed-store and platform lifecycle integration remain unfinished.
+Evidence: [billing permission definitions](../packages/synza/src/jazz/billing.permissions.ts) and supplied-Jazz generation/startup exist. Managed-store and platform lifecycle integration remain unfinished.
 
 - [x] [done] Keep operation binding and processor assembly internal.
   - Evidence: [binding](../packages/synza/src/setup/synza.binding.ts), [runtime](../packages/synza/src/setup/synza.runtime.ts), [Stripe assembly](../packages/stripe/src/setup/stripe.runtime.ts), and [public export checks](../packages/synza/test/setup/publicExports.test.ts). Runtime owns processing, admission, and cooperative processor disposal; supplied Jazz remains host-owned.

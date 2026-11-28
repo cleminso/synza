@@ -13,7 +13,7 @@ Complete the remaining agreed transition executors.
 
 Connect existing operations without rebuilding selection or reconciliation.
 
-- [x] [done] Connect existing subscribe execution to public supplied-Jazz instances through [Setup](setup.md). The [lifecycle checks](../packages/stripe/test/setup/billingLifecycle.test.ts) recover accepted notification work through public scoped creation.
+- [x] [done] Connect existing subscribe execution to public supplied-Jazz instances through [Setup](setup.md). The [configured-host check](../packages/cli/test/integration.test.ts) exercises Free selection; [lifecycle checks](../packages/stripe/test/setup/billingLifecycle.test.ts) recover accepted notification work through public scoped creation.
 
 ## Verification
 

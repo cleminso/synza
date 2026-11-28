@@ -1,0 +1,19 @@
+{
+  "name": "@synza/cli",
+  "version": "0.0.0",
+  "private": true,
+  "bin": {
+    "synza": "./dist/index.mjs"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "vp pack"
+  },
+  "dependencies": {
+    "@effect/platform-node": "4.1.6",
+    "effect": "catalog:",
+    "jazz-tools": "catalog:",
+    "jiti": "^2.6.1",
+    "synza": "workspace:*"
+  }
+}

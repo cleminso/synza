@@ -9,8 +9,8 @@ Complete access checks and usage accounting. Subscription activation supplies el
     - [x] Implement lazy renewal, boundary reconciliation, and Fresh/Continue accounting without rewriting accepted deductions.
     - [x] Implement non-reserving checks and atomic full-or-zero reports, with distinct validation errors and business refusals.
     - [x] Implement lasting report identity, normalized intent, conflicts, and replay before current allowance evaluation.
-    - [ ] Connect the shared operations to [Billing API](billingApi.md); preserve one authority-acceptance path.
-      - Direct `(db, tables, input)` exports exist on both server surfaces. Configured instance wiring remains with [Setup](setup.md) and Billing API.
+    - [x] [done] Connect shared checks and reports to both configured server surfaces; preserve one authority-acceptance path.
+      - [Setup](setup.md) owns initialization. The [configured-host check](../packages/cli/test/integration.test.ts) covers explicit Free publication, default allocation, reporting replay, and preserved consumption after Customer reentry.
       - [x] [done] Accept native generated tables on both direct surfaces.
         - Evidence: [consumer calls](../packages/synza/typetest/generatedTables.types.ts) compile without casts. [Type checks](../packages/synza/typetest/allowanceTables.types.ts) cover setup, structural builders, and incompatible query rejection.
     - [ ] Verify competing consumption, invalid-target correction, retained refusals, historical replay, renewal/replacement ordering, confirmed conflicts, uncertain acceptance, quantity bounds, and actual query work.
@@ -43,6 +43,6 @@ Disposable probe evidence is not retained regression coverage:
 
 Evaluation reconciles assigned Subscription roots; Continue reads its exact Subscription/Feature source. Explicit ended-assignment repair remains supported. Customer/Feature, Subscription/Feature, and Customer/attempt plans use composite indexes. With 1 or 100 unrelated ended allocations, required includes return one assigned root, but physical root statements return 2 and 101 candidates. Snapshot reconstruction and temporary sorting remain. Result exclusion does not bound physical historical work.
 
-Limits: retained checks use a NOOP Customer provider for Free defaults. Probes use named clock, provider, acceptance-fault, and assignment-evidence doubles and seeded catalog facts. SQLite checks use one process and clean shutdown. Crash recovery, remote transport loss, competing processes, verified paid activation, and configured lifecycle integration remain unverified.
+Limits: retained accounting checks use a NOOP Customer provider for Free defaults. Configured Free execution uses native memory and a Stripe transport double. Probes use named clock, provider, acceptance-fault, and assignment-evidence doubles and seeded catalog facts. SQLite checks use one process and clean shutdown. Crash recovery, remote transport loss, competing processes, and verified paid configured activation remain unverified.
 
 E2E direction: after the main modules exist, agree on journeys through configured server methods with native Jazz, SQLite restart, and verified Subscription transitions. Local checks and live-provider e2e remain separate under [Testing](../AGENTS.md#testing).
