@@ -193,11 +193,11 @@ catalogs:
       specifier: ^26.6.11
       version: 26.6.11
     effect:
-      specifier: ^4.1.6
-      version: 4.1.6
+      specifier: ^4.1.7
+      version: 4.1.7
     jazz-tools:
-      specifier: 2.0.0-beta.5
-      version: 2.0.0-beta.5
+      specifier: 2.0.0-beta.6
+      version: 2.0.0-beta.6
     lat.md:
       specifier: 0.13.3
       version: 0.13.3
@@ -224,13 +224,13 @@ importers:
         version: 0.73.7
       '@effect/vitest':
         specifier: 'catalog:'
-        version: 4.1.6(effect@4.1.6)(vitest@5.0.5)
+        version: 4.1.6(effect@4.1.7)(vitest@5.0.5)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
       effect:
         specifier: 'catalog:'
-        version: 4.1.6
+        version: 4.1.7
       lat.md:
         specifier: 'catalog:'
         version: 0.13.3
@@ -251,13 +251,13 @@ importers:
     dependencies:
       '@effect/platform-node':
         specifier: 4.1.6
-        version: 4.1.6(effect@4.1.6)(redis@6.4.0(@opentelemetry/api@1.9.1))
+        version: 4.1.6(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.1))
       effect:
         specifier: 'catalog:'
-        version: 4.1.6
+        version: 4.1.7
       jazz-tools:
         specifier: 'catalog:'
-        version: 2.0.0-beta.5(effect@4.1.6)(ws@8.23.0)
+        version: 2.0.0-beta.6(effect@4.1.7)(ws@8.23.1)
       jiti:
         specifier: ^2.6.1
         version: 2.7.0
@@ -273,10 +273,10 @@ importers:
     devDependencies:
       effect:
         specifier: 'catalog:'
-        version: 4.1.6
+        version: 4.1.7
       jazz-tools:
         specifier: 'catalog:'
-        version: 2.0.0-beta.5(effect@4.1.6)(ws@8.23.0)
+        version: 2.0.0-beta.6(effect@4.1.7)(ws@8.23.1)
       stripe:
         specifier: 'catalog:'
         version: 23.2.0(@types/node@26.6.11)
@@ -285,10 +285,10 @@ importers:
     devDependencies:
       effect:
         specifier: 'catalog:'
-        version: 4.1.6
+        version: 4.1.7
       jazz-tools:
         specifier: 'catalog:'
-        version: 2.0.0-beta.5(effect@4.1.6)(ws@8.23.0)
+        version: 2.0.0-beta.6(effect@4.1.7)(ws@8.23.1)
 
 packages:
 
@@ -304,8 +304,8 @@ packages:
     resolution: {integrity: sha512-qehxGkRj55h/ff8EMaJ+cYhyaKlHIxqYDn682wQD7RNp9UujOQsHog2uS0r2vzr4pW+sXf90NeeayjcNaX3fFg==}
     engines: {node: '>=6.9.0'}
 
-  '@babel/runtime@7.29.15':
-    resolution: {integrity: sha512-304gsbbGVmQc+cNGHzwHBlqepYdWLKj3VXCQBGt/EGcV7PUPfKI7kAUNW1FZEOCwlQiLvQjg1JEaAlRQ616h+Q==}
+  '@babel/runtime@7.29.16':
+    resolution: {integrity: sha512-LKBjGopxrQE0aFucNL69OyyyF143MOWUULEOftU3oCgyD35Sy84UUpVnt/sNvTb7ZmCyALSt7om+fojlW35zYQ==}
     engines: {node: '>=6.9.0'}
 
   '@blazediff/core@1.10.0':
@@ -528,30 +528,30 @@ packages:
   '@folder/xdg@4.0.1':
     resolution: {integrity: sha512-mIBEyXvNK6sX341FOR6ZyGBmq84sSSkG2ocwTDmi4kJfAF6z8W//6aeMAi6vD/FuTcd4q0Px0HMVyP3ggOT/bg==}
 
-  '@garden-co/jazz-napi-darwin-arm64@2.0.0-beta.5':
-    resolution: {integrity: sha512-+xZW02yAYjJVwpryi20xcMZVuUc2lnGV+GCzuuKdHmQN5YyQoGZKLqFuAlLcC+v7hxHqEb/ciJTlomq1f0iKWg==}
+  '@garden-co/jazz-napi-darwin-arm64@2.0.0-beta.6':
+    resolution: {integrity: sha512-OSm8BBBXPNejW/MFYIuBN8i8flkDxBo29KSBJjYSUcXCRpNZARH2O7egC1otVp4nfJE1SeeiLDNszV8+O2UaEw==}
     cpu: [arm64]
     os: [darwin]
 
-  '@garden-co/jazz-napi-darwin-x64@2.0.0-beta.5':
-    resolution: {integrity: sha512-2BScApgY9eJSseKNypfkVxknXjjFgfu815K7KywseyFyq09BRAruFk34p5TUbFO4N7e5Sr18Ze84prs8dRRpWA==}
+  '@garden-co/jazz-napi-darwin-x64@2.0.0-beta.6':
+    resolution: {integrity: sha512-fU99KKdCWmTLDHzUEfTeZ47zMtsgKl7p9+KHZhFetrudebk8J8H+zTOXza7gP/3hS333SdpSro2OViZDIvpH8g==}
     cpu: [x64]
     os: [darwin]
 
-  '@garden-co/jazz-napi-linux-arm64-gnu@2.0.0-beta.5':
-    resolution: {integrity: sha512-ffJdB01d0Z1k8vnFMb5Ic9h3LNi4PR+QxMMYy4C778MndrNj8An5wThFNl0Rp3KAm6G3Mzj94Y28LvaVnQd7qA==}
+  '@garden-co/jazz-napi-linux-arm64-gnu@2.0.0-beta.6':
+    resolution: {integrity: sha512-nJMqGUiDy2vT9+tYc+8sEkfkFAtphB1sgdueKVb0Bnx5jFqvsROkaLZhas0m0yo86oXJcCSVrKfiv1b7NPnyHg==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@garden-co/jazz-napi-linux-x64-gnu@2.0.0-beta.5':
-    resolution: {integrity: sha512-IQQC/t6AMrPTUExtKvXZoyXefICAvqZKmg/hez7x/g811Ngk/YufTXWoj0AaCGTD5ejG3TgEokHO557tvH8oBw==}
+  '@garden-co/jazz-napi-linux-x64-gnu@2.0.0-beta.6':
+    resolution: {integrity: sha512-avkYGzBZY5CxtIv78UtxEyiIM8t8RKNqcDtEp8Pa9uwfLuMiNb8LwGO/9cDx+wezm0+ZrqdJoPGWNUcOH71v4w==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@garden-co/jazz-napi-win32-x64-msvc@2.0.0-beta.5':
-    resolution: {integrity: sha512-u9N6Os8ZVMIeW59SUm6XIFNPXs3ttGii/UWrsdTQEhLJvK9inwMqztD+FtT1pUFs7vz96d2LPJ8FqxZgMWPrcQ==}
+  '@garden-co/jazz-napi-win32-x64-msvc@2.0.0-beta.6':
+    resolution: {integrity: sha512-m0ZgwdxGQ9KYrYVqhqtix2AL2bO+rI5MS9ATps56XMcf2/JaINZNxRtPFj+Sa1sT02eJVonKcozAtbvgs1aImQ==}
     cpu: [x64]
     os: [win32]
 
@@ -1351,8 +1351,8 @@ packages:
   '@ungap/structured-clone@1.4.0':
     resolution: {integrity: sha512-1mEZtMKPM09vDmQt5y7YvmN2+DFTP7Tg0EWXdic8/C6VRnpb33e4ghisCIE3WZjsE2N8mf+QV1Zqh7ZFYLWInQ==}
 
-  '@vercel/nft@1.11.15':
-    resolution: {integrity: sha512-XzMOWg7M2DzWGWufRtd9m5XzmvNmXwgWzm5gQFvkghnrzm0flHxSiEs1duTxrFBsTQCOFNbb73PcVTwox+ZCfQ==}
+  '@vercel/nft@1.11.16':
+    resolution: {integrity: sha512-xbFSa9AD75QuT8XSWDR/3M3CWk5XFw3gXiDp4bJXy0EEAc7fa8G6NGgXX/FHuX90R8s2JkQrlTYH/FZ+kmqXHg==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -1763,8 +1763,8 @@ packages:
     resolution: {integrity: sha512-tJtZBBHA6vjIAaF6EnIaq6laBBP9aq/Y3ouVJjEfoHbRBcHBAHYcMh/w8LDrk2PvIMMq8gmopa5D4V8RmbrxGw==}
     engines: {node: '>= 0.10'}
 
-  cross-spawn@7.0.6:
-    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
+  cross-spawn@7.1.1:
+    resolution: {integrity: sha512-5C1f5EJPk6MZcJQRmWrfv8T5Vo+9H/OIZTOJdrTAZlmQDeMdmZxMQD6IHJMkvmF253SajbDvJ8UHJy3xjj9tyA==}
     engines: {node: '>= 8'}
 
   debug@4.4.3:
@@ -1808,8 +1808,8 @@ packages:
   ee-first@1.1.1:
     resolution: {integrity: sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow==}
 
-  effect@4.1.6:
-    resolution: {integrity: sha512-P3CxMsdcSCle/7/FnPILd9GJkNqGtduKam2LX9Xsb8LoOjmeQ9Kmsuh16JwtIthaxLyiTCOzUUt+PZsXIohl+A==}
+  effect@4.1.7:
+    resolution: {integrity: sha512-8QUe2XO3auHF5r7+bfIDWxyXlLA0sso4Sia1QYP+vrYA7qb3sq1u2eJmhyXGmKc8yZ+TY2SNxPozeMdyKmWing==}
 
   emojilib@2.4.0:
     resolution: {integrity: sha512-5U0rVMU5Y2n2+ykNLQqMoqklN9ICBT/KsvC1Gz6vqHbz2AXXGkG+Pm5rMWk/8Vjrr/mY9985Hi8DYzn1F09Nyw==}
@@ -2016,8 +2016,8 @@ packages:
   hastscript@9.0.3:
     resolution: {integrity: sha512-1ALZXSmCGmW3h8AMz4R4+QKSKFi7sNgXLVwmwB8FYVtl1CwQ3WDkSAEY/d5tp1g/vbQgq2s1WlHgfO3jbw1TsA==}
 
-  hono@4.13.22:
-    resolution: {integrity: sha512-wncKd5/40Pj8grx0RZ2fgNIicFEmVFwIHT5UFLTnphR8I6AQWFf9c2JoM6ZJ9g8y4pMzg3sNlCVNe0m2Yclg0Q==}
+  hono@4.13.23:
+    resolution: {integrity: sha512-OS90dj7dcsftEEWCOef8jRbnHE5lbrOq0hNRqjSyPsOnaGZvvfof1KS05hQNb4kUOCfDq1mG3PmHoX37DMnHQg==}
     engines: {node: '>=16.9.0'}
 
   html-void-elements@3.0.0:
@@ -2049,8 +2049,8 @@ packages:
     resolution: {integrity: sha512-X7rqawQBvfdjS10YU1y1YVreA3SsLrW9dX2CewP2EbBJM4ypVNLDkO5y04gejPwKIY9lR+7r9gn3rFPt/kmWFg==}
     engines: {node: ^14.17.0 || ^16.13.0 || >=18.0.0}
 
-  ip-address@10.7.6:
-    resolution: {integrity: sha512-00LYkM6byILa9eQIx6qoaXCM40xTLd56AZ4vyaPW3YTyb49VZYPo5xsiAq4tuQ54GH4R7gVdYScJ1B7B77PuTg==}
+  ip-address@10.7.7:
+    resolution: {integrity: sha512-He15rAs4jip5AEAz7XM9L+S6Y8LBMIDj6YewbYuJfmDnOCKWb+3TLOGnHFBTAIW7wpm5ohtZ+Xyo5PEaG+O2vQ==}
     engines: {node: '>= 12'}
 
   ipaddr.js@1.9.1:
@@ -2067,11 +2067,11 @@ packages:
   isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
 
-  jazz-napi@2.0.0-beta.5:
-    resolution: {integrity: sha512-dH/r/5v+/32gQsCdVe+8RuF9Au2rf4xEE79AqkTbdVSvhLCFJRkfA6UQyfeQITSd+nJTjR+1kr4Bijkq1Z75Uw==}
+  jazz-napi@2.0.0-beta.6:
+    resolution: {integrity: sha512-A4akz8sDNvUlclqdeCBJheRxUrNoDTgoo83H9BJ5hAxN2+VDhUQ6Lm3zh+v8uxyJB7zrsdHxW7JSkm+EBiRlLw==}
 
-  jazz-tools@2.0.0-beta.5:
-    resolution: {integrity: sha512-WbBKiPzbF8/j/8LynWzITyK0yI9lTMCA6FjgqgDQF3Eqnl+gRiYOm8iBx96xszLtIbJSDtDzYh4wxWTQPF5yVw==}
+  jazz-tools@2.0.0-beta.6:
+    resolution: {integrity: sha512-u8LnaS5yijj0Lc5Ajt9ge7wBklhk0mYGG5BlWD/YejA3UrDigKOcM+h+BAiTCYmNH1nL7AqC+cQ6l2uhgcY4/g==}
     engines: {node: '>=22.18'}
     hasBin: true
     peerDependencies:
@@ -2082,7 +2082,7 @@ packages:
       expo: '>=54'
       expo-crypto: '>=14.0.0'
       expo-secure-store: '>=14.0.0'
-      jazz-rn: 2.0.0-beta.5
+      jazz-rn: 2.0.0-beta.6
       prosemirror-model: ^1.22.0
       prosemirror-state: ^1.4.0
       prosemirror-view: ^1.33.0
@@ -2128,8 +2128,8 @@ packages:
       ws:
         optional: true
 
-  jazz-wasm@2.0.0-beta.5:
-    resolution: {integrity: sha512-m9iw18y2nKmfuaUHYMugdqwcvv5OisWXhR2dHA4xqWgir+xYgE7h0EyF2gpAncxlZDpWu/S9o5PiLqqqrkqlnw==}
+  jazz-wasm@2.0.0-beta.6:
+    resolution: {integrity: sha512-TFPOoo5eTxyJd6R61dDj2yDQzd/GYbG1uxhwc9djCqJ1aNSX1Bp8QKt1NHjquWolw5XZypiVBKx1B58+CtNBaA==}
 
   jiti@2.7.0:
     resolution: {integrity: sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ==}
@@ -2286,8 +2286,8 @@ packages:
   mdast-util-to-hast@13.2.2:
     resolution: {integrity: sha512-l2pnmOuqs+SGLVpTVXnRLQu5v1AzvDe181404fbXzzqObVxrAnnVxapAP27pUwzLBL/ABIkgUhGlPVU7QSvIFg==}
 
-  mdast-util-to-markdown@2.2.4:
-    resolution: {integrity: sha512-aCsogoZ2Oz1EItAlC12A+/uGuzp+CWlDU0xZ3o5jbJaepLsOu2tlxpvHslnX5dRhspD1gxNVkBtYG0yMiIpXoQ==}
+  mdast-util-to-markdown@2.2.5:
+    resolution: {integrity: sha512-mxOMQQ8NgisvTarkSUqZwi6GmzNo490V932DpEK/0+OETIeVJBzq4QuMt45fqqcsF5EYMlJENjSSAZxh89VJsg==}
 
   mdast-util-to-string@4.0.0:
     resolution: {integrity: sha512-0H44vDimn51F0YwvxSJSm0eCDOJTRlmN0R1yBh4HLj9wiV1Dn0QoXGbvFAWj2hSItVTlCmBF1hqKlIyUBVFLPg==}
@@ -2518,8 +2518,8 @@ packages:
     resolution: {integrity: sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q==}
     engines: {node: '>=8'}
 
-  path-scurry@3.0.0:
-    resolution: {integrity: sha512-1pTbQqH1wIwMi/eleQ5leFTTCkzFsPcgXNjwOA8YGGW/W4/kHT3dssE7Z6NH+zuqNLOzOB0uaD61yl7cAcVhgg==}
+  path-scurry@3.0.1:
+    resolution: {integrity: sha512-ZExgttsvr/PNrWDTZWIMVF37B9KZ9XvSUKqD5AsU31vtfJPMMNchDyvIidHwXMAF28QUUNM6YgYVdZIVbESVeQ==}
     engines: {node: 18 || 20 || >=22}
 
   path-to-regexp@8.4.2:
@@ -2547,8 +2547,8 @@ packages:
     resolution: {integrity: sha512-LKWqWJRhstyYo9pGvgor/ivk2w94eSjE3RGVuzLGlr3NmD8bf7RcYGze1mNdEHRP6TRP6rMuDHk5t44hnTRyow==}
     engines: {node: '>=14.19.0'}
 
-  postcss@8.5.33:
-    resolution: {integrity: sha512-RVHEU9/Pp1Fnjr/MpAJsZoADukCKhfIi15OunEYiGktIkYLkPVvC1sioWolGDS7XByMTx9m/IGbro0Js13zhnQ==}
+  postcss@8.5.34:
+    resolution: {integrity: sha512-P1Qzj0XXZjMda74C7qiVnBG90UKNbyNUAOeQRBW8X63RsIMV57gevRqjnkELdwtZ/S2/uQFksJhmwuN8xShLPw==}
     engines: {node: ^10 || ^12 || >=14}
 
   pretty-format@27.5.1:
@@ -2733,8 +2733,8 @@ packages:
       '@types/node':
         optional: true
 
-  tar@7.5.23:
-    resolution: {integrity: sha512-lkukzdoGngZHJZXxW4S/E4Fp9ghTDlyZXrQGRNoJ/LXvDKcXUTq2sg5yQe74po7Voea6n/IN09+wE/QvJMiifA==}
+  tar@7.5.24:
+    resolution: {integrity: sha512-to/OxuCk5DeVONcjjODT7aeoRq5NIPPlfPc0tNML+wLlnf6u5BcJz97Uukv3pT3jzorkFhUevylkAiBr+ZmV2w==}
     engines: {node: '>=18'}
 
   tinybench@6.2.5:
@@ -2798,8 +2798,8 @@ packages:
   undici-types@8.9.0:
     resolution: {integrity: sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==}
 
-  undici@8.13.1:
-    resolution: {integrity: sha512-Kt7EaPjh0s93lJH/PmW3d5rhkcpUa6fS3jqZ7+YGxNd9L7Xy/i827xe4C2uhhq+pJebM4tQOl5AgHmW11G5Skg==}
+  undici@8.14.0:
+    resolution: {integrity: sha512-MqM6wqORYo0jb1WFUwFKZTFWFz6VeBMPj9op5Hq+RvlrQjISQCyLEfx5+/iqOLWC/LL1HliJ5t0NP1BgYpXeVQ==}
     engines: {node: '>=22.19.0'}
 
   unicode-emoji-modifier-base@1.0.0:
@@ -2945,8 +2945,8 @@ packages:
     resolution: {integrity: sha512-yam9TAqN8sAZokECAejo9HpT2j2s39OgK8i8yxadrFBVo+iSWLfnipRVFulfAw1d2dz5vSuGmlMHYRKG4fysOA==}
     engines: {node: '>=10'}
 
-  ws@8.23.0:
-    resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==}
+  ws@8.23.1:
+    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -2999,25 +2999,25 @@ snapshots:
 
   '@babel/helper-validator-identifier@7.29.7': {}
 
-  '@babel/runtime@7.29.15': {}
+  '@babel/runtime@7.29.16': {}
 
   '@blazediff/core@1.10.0': {}
 
-  '@effect/platform-node-shared@4.1.6(effect@4.1.6)':
+  '@effect/platform-node-shared@4.1.6(effect@4.1.7)':
     dependencies:
       '@types/ws': 8.18.2
-      effect: 4.1.6
-      ws: 8.23.0
+      effect: 4.1.7
+      ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@effect/platform-node@4.1.6(effect@4.1.6)(redis@6.4.0(@opentelemetry/api@1.9.1))':
+  '@effect/platform-node@4.1.6(effect@4.1.7)(redis@6.4.0(@opentelemetry/api@1.9.1))':
     dependencies:
-      '@effect/platform-node-shared': 4.1.6(effect@4.1.6)
-      effect: 4.1.6
+      '@effect/platform-node-shared': 4.1.6(effect@4.1.7)
+      effect: 4.1.7
       redis: 6.4.0(@opentelemetry/api@1.9.1)
-      undici: 8.13.1
+      undici: 8.14.0
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -3053,9 +3053,9 @@ snapshots:
       '@effect/tsgo-win32-arm64': 0.73.7
       '@effect/tsgo-win32-x64': 0.73.7
 
-  '@effect/vitest@4.1.6(effect@4.1.6)(vitest@5.0.5)':
+  '@effect/vitest@4.1.6(effect@4.1.7)(vitest@5.0.5)':
     dependencies:
-      effect: 4.1.6
+      effect: 4.1.7
       vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(@vitest/browser-preview@5.0.5)(@vitest/ui@5.0.5)(@voidzero-dev/vite-plus-core@1.3.0(@types/node@26.6.11)(esbuild@0.27.7)(jiti@2.7.0)(typescript@7.0.2)(yaml@2.9.1))
 
   '@esbuild/aix-ppc64@0.27.7':
@@ -3144,24 +3144,24 @@ snapshots:
       write: 2.0.0
       yaml: 2.9.1
 
-  '@garden-co/jazz-napi-darwin-arm64@2.0.0-beta.5':
+  '@garden-co/jazz-napi-darwin-arm64@2.0.0-beta.6':
     optional: true
 
-  '@garden-co/jazz-napi-darwin-x64@2.0.0-beta.5':
+  '@garden-co/jazz-napi-darwin-x64@2.0.0-beta.6':
     optional: true
 
-  '@garden-co/jazz-napi-linux-arm64-gnu@2.0.0-beta.5':
+  '@garden-co/jazz-napi-linux-arm64-gnu@2.0.0-beta.6':
     optional: true
 
-  '@garden-co/jazz-napi-linux-x64-gnu@2.0.0-beta.5':
+  '@garden-co/jazz-napi-linux-x64-gnu@2.0.0-beta.6':
     optional: true
 
-  '@garden-co/jazz-napi-win32-x64-msvc@2.0.0-beta.5':
+  '@garden-co/jazz-napi-win32-x64-msvc@2.0.0-beta.6':
     optional: true
 
-  '@hono/node-server@2.1.11(hono@4.13.22)':
+  '@hono/node-server@2.1.11(hono@4.13.23)':
     dependencies:
-      hono: 4.13.22
+      hono: 4.13.23
 
   '@isaacs/fs-minipass@4.0.1':
     dependencies:
@@ -3191,7 +3191,7 @@ snapshots:
       mdast-util-gfm-strikethrough: 2.0.1
       mdast-util-gfm-table: 2.0.1
       mdast-util-gfm-task-list-item: 2.0.1
-      mdast-util-to-markdown: 2.2.4
+      mdast-util-to-markdown: 2.2.5
       micromark-extension-gfm-autolink-literal: 2.1.0
       micromark-extension-gfm-footnote: 2.1.0
       micromark-extension-gfm-strikethrough: 2.1.0
@@ -3230,24 +3230,24 @@ snapshots:
       node-fetch: 2.7.0
       nopt: 8.1.0
       semver: 7.8.6
-      tar: 7.5.23
+      tar: 7.5.24
     transitivePeerDependencies:
       - encoding
       - supports-color
 
   '@modelcontextprotocol/sdk@1.32.2(zod@4.6.7)':
     dependencies:
-      '@hono/node-server': 2.1.11(hono@4.13.22)
+      '@hono/node-server': 2.1.11(hono@4.13.23)
       ajv: 8.20.0
       ajv-formats: 3.0.1
       content-type: 1.0.5
       cors: 2.8.6
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.1
       eventsource: 3.0.7
       eventsource-parser: 3.1.1
       express: 5.3.0
       express-rate-limit: 8.7.5(express@5.3.0)
-      hono: 4.13.22
+      hono: 4.13.23
       jose: 6.2.18
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.2
@@ -3608,7 +3608,7 @@ snapshots:
   '@testing-library/dom@10.4.2':
     dependencies:
       '@babel/code-frame': 7.29.7
-      '@babel/runtime': 7.29.15
+      '@babel/runtime': 7.29.16
       '@types/aria-query': 5.0.4
       aria-query: 5.3.0
       dom-accessibility-api: 0.5.16
@@ -3757,7 +3757,7 @@ snapshots:
 
   '@ungap/structured-clone@1.4.0': {}
 
-  '@vercel/nft@1.11.15':
+  '@vercel/nft@1.11.16':
     dependencies:
       '@mapbox/node-pre-gyp': 2.0.3
       '@rollup/pluginutils': 5.5.1
@@ -3799,7 +3799,7 @@ snapshots:
       sirv: 3.0.2
       tinyrainbow: 3.2.0
       vitest: 5.0.5(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(@vitest/browser-preview@5.0.5)(@vitest/ui@5.0.5)(@voidzero-dev/vite-plus-core@1.3.0(@types/node@26.6.11)(esbuild@0.27.7)(jiti@2.7.0)(typescript@7.0.2)(yaml@2.9.1))
-      ws: 8.23.0
+      ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -3849,7 +3849,7 @@ snapshots:
       '@oxc-project/runtime': 0.154.0
       '@oxc-project/types': 0.154.0
       lightningcss: 1.33.0
-      postcss: 8.5.33
+      postcss: 8.5.34
       yuku-parser: 0.19.0
     optionalDependencies:
       '@types/node': 26.6.11
@@ -4069,7 +4069,7 @@ snapshots:
       object-assign: 4.1.1
       vary: 1.1.2
 
-  cross-spawn@7.0.6:
+  cross-spawn@7.1.1:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -4105,7 +4105,7 @@ snapshots:
 
   ee-first@1.1.1: {}
 
-  effect@4.1.6: {}
+  effect@4.1.7: {}
 
   emojilib@2.4.0: {}
 
@@ -4178,7 +4178,7 @@ snapshots:
     dependencies:
       debug: 4.4.3
       express: 5.3.0
-      ip-address: 10.7.6
+      ip-address: 10.7.7
     transitivePeerDependencies:
       - supports-color
 
@@ -4295,7 +4295,7 @@ snapshots:
     dependencies:
       minimatch: 11.0.9
       minipass: 7.1.3
-      path-scurry: 3.0.0
+      path-scurry: 3.0.1
 
   gopd@1.2.0: {}
 
@@ -4414,7 +4414,7 @@ snapshots:
       property-information: 7.2.0
       space-separated-tokens: 2.0.2
 
-  hono@4.13.22: {}
+  hono@4.13.23: {}
 
   html-void-elements@3.0.0: {}
 
@@ -4447,7 +4447,7 @@ snapshots:
 
   ini@4.1.3: {}
 
-  ip-address@10.7.6: {}
+  ip-address@10.7.7: {}
 
   ipaddr.js@1.9.1: {}
 
@@ -4457,16 +4457,16 @@ snapshots:
 
   isexe@2.0.0: {}
 
-  jazz-napi@2.0.0-beta.5:
+  jazz-napi@2.0.0-beta.6:
     optionalDependencies:
-      '@garden-co/jazz-napi-darwin-arm64': 2.0.0-beta.5
-      '@garden-co/jazz-napi-darwin-x64': 2.0.0-beta.5
-      '@garden-co/jazz-napi-linux-arm64-gnu': 2.0.0-beta.5
-      '@garden-co/jazz-napi-linux-x64-gnu': 2.0.0-beta.5
-      '@garden-co/jazz-napi-win32-x64-msvc': 2.0.0-beta.5
+      '@garden-co/jazz-napi-darwin-arm64': 2.0.0-beta.6
+      '@garden-co/jazz-napi-darwin-x64': 2.0.0-beta.6
+      '@garden-co/jazz-napi-linux-arm64-gnu': 2.0.0-beta.6
+      '@garden-co/jazz-napi-linux-x64-gnu': 2.0.0-beta.6
+      '@garden-co/jazz-napi-win32-x64-msvc': 2.0.0-beta.6
     optional: true
 
-  jazz-tools@2.0.0-beta.5(effect@4.1.6)(ws@8.23.0):
+  jazz-tools@2.0.0-beta.6(effect@4.1.7)(ws@8.23.1):
     dependencies:
       '@noble/curves': 2.0.1
       '@noble/hashes': 2.0.1
@@ -4480,19 +4480,19 @@ snapshots:
       '@standard-schema/spec': 1.1.0
       esbuild: 0.27.7
       fs-native-extensions: 1.5.0
-      jazz-wasm: 2.0.0-beta.5
+      jazz-wasm: 2.0.0-beta.6
       jose: 6.2.18
       tr46: 5.1.1
       web-streams-polyfill: 4.5.1
       whatwg-url-without-unicode: 8.0.0-3
     optionalDependencies:
-      effect: 4.1.6
-      jazz-napi: 2.0.0-beta.5
-      ws: 8.23.0
+      effect: 4.1.7
+      jazz-napi: 2.0.0-beta.6
+      ws: 8.23.1
     transitivePeerDependencies:
       - bare-url
 
-  jazz-wasm@2.0.0-beta.5: {}
+  jazz-wasm@2.0.0-beta.6: {}
 
   jiti@2.7.0: {}
 
@@ -4518,7 +4518,7 @@ snapshots:
       '@lat.md/stemmer': 0.1.0
       '@modelcontextprotocol/sdk': 1.32.2(zod@4.6.7)
       '@tursodatabase/database': 0.8.2
-      '@vercel/nft': 1.11.15
+      '@vercel/nft': 1.11.16
       commander: 14.0.3
       diff: 8.0.4
       express: 5.3.0
@@ -4636,7 +4636,7 @@ snapshots:
       devlop: 1.1.0
       escape-string-regexp: 5.0.0
       mdast-util-from-markdown: 2.1.0
-      mdast-util-to-markdown: 2.2.4
+      mdast-util-to-markdown: 2.2.5
       micromark-extension-frontmatter: 2.0.0
     transitivePeerDependencies:
       - supports-color
@@ -4654,7 +4654,7 @@ snapshots:
       '@types/mdast': 4.0.4
       devlop: 1.1.0
       mdast-util-from-markdown: 2.1.0
-      mdast-util-to-markdown: 2.2.4
+      mdast-util-to-markdown: 2.2.5
       micromark-util-normalize-identifier: 2.0.1
     transitivePeerDependencies:
       - supports-color
@@ -4663,7 +4663,7 @@ snapshots:
     dependencies:
       '@types/mdast': 4.0.4
       mdast-util-from-markdown: 2.1.0
-      mdast-util-to-markdown: 2.2.4
+      mdast-util-to-markdown: 2.2.5
     transitivePeerDependencies:
       - supports-color
 
@@ -4673,7 +4673,7 @@ snapshots:
       devlop: 1.1.0
       markdown-table: 3.1.0
       mdast-util-from-markdown: 2.1.0
-      mdast-util-to-markdown: 2.2.4
+      mdast-util-to-markdown: 2.2.5
       mdast-util-to-string: 4.0.0
       unist-util-visit: 5.2.0
     transitivePeerDependencies:
@@ -4684,7 +4684,7 @@ snapshots:
       '@types/mdast': 4.0.4
       devlop: 1.1.0
       mdast-util-from-markdown: 2.1.0
-      mdast-util-to-markdown: 2.2.4
+      mdast-util-to-markdown: 2.2.5
     transitivePeerDependencies:
       - supports-color
 
@@ -4695,7 +4695,7 @@ snapshots:
       devlop: 1.1.0
       longest-streak: 3.1.0
       mdast-util-from-markdown: 2.1.0
-      mdast-util-to-markdown: 2.2.4
+      mdast-util-to-markdown: 2.2.5
       unist-util-remove-position: 5.0.0
     transitivePeerDependencies:
       - supports-color
@@ -4717,7 +4717,7 @@ snapshots:
       unist-util-visit: 5.2.0
       vfile: 6.0.3
 
-  mdast-util-to-markdown@2.2.4:
+  mdast-util-to-markdown@2.2.5:
     dependencies:
       '@types/mdast': 4.0.4
       '@types/unist': 3.0.3
@@ -5074,7 +5074,7 @@ snapshots:
 
   path-key@3.1.1: {}
 
-  path-scurry@3.0.0:
+  path-scurry@3.0.1:
     dependencies:
       lru-cache: 11.5.3
       minipass: 7.1.3
@@ -5093,7 +5093,7 @@ snapshots:
 
   pngjs@7.0.0: {}
 
-  postcss@8.5.33:
+  postcss@8.5.34:
     dependencies:
       nanoid: 3.3.20
       picocolors: 1.1.1
@@ -5241,7 +5241,7 @@ snapshots:
   remark-stringify@11.0.0:
     dependencies:
       '@types/mdast': 4.0.4
-      mdast-util-to-markdown: 2.2.4
+      mdast-util-to-markdown: 2.2.5
       unified: 11.0.5
 
   require-addon@1.3.0:
@@ -5374,7 +5374,7 @@ snapshots:
     optionalDependencies:
       '@types/node': 26.6.11
 
-  tar@7.5.23:
+  tar@7.5.24:
     dependencies:
       '@isaacs/fs-minipass': 4.0.1
       chownr: 3.0.0
@@ -5450,7 +5450,7 @@ snapshots:
 
   undici-types@8.9.0: {}
 
-  undici@8.13.1: {}
+  undici@8.14.0: {}
 
   unicode-emoji-modifier-base@1.0.0: {}
 
@@ -5630,7 +5630,7 @@ snapshots:
     dependencies:
       add-filename-increment: 1.0.0
 
-  ws@8.23.0: {}
+  ws@8.23.1: {}
 
   yallist@5.0.0: {}
 
