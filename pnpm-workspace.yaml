@@ -1,4 +1,5 @@
 packages:
+  - demo/*
   - packages/*
   - e2e
 packageExtensions:

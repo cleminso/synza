@@ -1,0 +1,28 @@
+{
+  "name": "@synza/demo-nextjs-host-managed",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "pnpm schema:check && next build",
+    "start": "next start",
+    "schema:auth": "auth generate --config ./src/lib/authGenerate.ts --output ./src/lib/schemaBetterAuth.ts --yes",
+    "schema:generate": "jazz-tools generate --schema-dir src/lib",
+    "schema:check": "jazz-tools generate --check --schema-dir src/lib",
+    "typecheck": "next typegen && tsrs --noEmit"
+  },
+  "dependencies": {
+    "better-auth": "1.7.22",
+    "jazz-tools": "catalog:",
+    "next": "16.2.11",
+    "react": "19.2.4",
+    "react-dom": "19.2.4"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "auth": "1.7.22",
+    "typescript": "5.9.3"
+  }
+}
