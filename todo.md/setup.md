@@ -4,9 +4,10 @@ Complete host integration for the selected long-running backend, with supplied o
 
 - [ ] [ready] Implement configuration, generation, and lifecycle integration.
   - Steps:
-    - [x] [done] Separate plain configuration, CLI generation, and supplied-Jazz startup under [Setup](../lat.md/interfaces/setup.md#plugin-configuration).
+    - [x] [done] Share declarations between the host-written server instance and CLI generation under [Setup](../lat.md/interfaces/setup.md#plugin-configuration).
       - Implementation: [generation](../packages/cli/src/generate.ts), [Stripe plugin](../packages/stripe/src/setup/stripe.plugin.ts), and [creation](../packages/synza/src/setup/createSynza.ts).
       - Evidence: [configuration and output protection](../packages/cli/test/generate.test.ts), [schema parity](../packages/cli/test/schema.test.ts), [configured-host integration](../packages/cli/test/integration.test.ts), [creation checks](../packages/stripe/test/setup/creation.test.ts), and [public types](../packages/stripe/typetest/creation.types.ts).
+      - Outcome: `billing.ts` exports the server instance. Runtime and CLI share `billingOptions`; the CLI defaults to `billingOptions.ts` and does not generate server code. Routes and trusted server code reuse the instance without changing its lifecycle.
       - Limits: the host-composition fixture has no prior migrations or data. Managed upgrade and remote-core limits are recorded below.
     - [x] [done] Implement native SQLite, memory, and remote translation with the package-generated complete Core and Stripe app, permissions, and migration baseline.
       - Implementation: [storage acquisition](../packages/synza/src/setup/synza.storage.ts), [creation](../packages/synza/src/setup/createSynza.ts), and the [Stripe plugin](../packages/stripe/src/setup/stripe.plugin.ts) with its [generated app](../packages/stripe/src/jazz/managed-app/).
@@ -14,6 +15,10 @@ Complete host integration for the selected long-running backend, with supplied o
       - Contract: [managed configuration](../lat.md/interfaces/setup.md#storage-and-platform-configuration) and [target isolation](../lat.md/architecture/storage.md#database-sharing-and-connections). Host-managed ownership is unchanged.
       - Evidence: [creation scenarios](../packages/stripe/test/setup/creation.test.ts) and [public type contracts](../packages/stripe/typetest/creation.types.ts).
       - Validation: [local remote-core checks](../packages/stripe/test/setup/managedRemote.test.ts) cover both authentication inputs, reconnect, ownership, and retained data. Limits are recorded below.
+    - [x] [done] Verify managed startup and host-managed composition.
+      - Outcome: managed creation needs no host-generated Jazz files or host Jazz imports. Host-managed creation composes billing into one complete app under [Storage modes](../lat.md/architecture/storage.md#storage-modes).
+      - Evidence: [managed server-module and route integration](../packages/stripe/test/setup/creation.test.ts), native permission rejection in the same suite, and [host composition and route integration](../packages/cli/test/integration.test.ts).
+      - Limits: native permission validation can create storage files before rejecting invalid permissions. [Native project validation](../lat.md/interfaces/setup.md#host-managed-generation) remains unchanged; independently generated apps in one host project are not a required setup path.
     - [ ] Preserve billing permission denials in generated composition and verify direct client read/write isolation.
     - [x] [done] Implement startup-failure cleanup and cooperative processor disposal; release only owned resources and expose resource cleanup failures.
       - [x] [done] Close admission, stop new claims, wake idle processing, and await active processor work and admitted billing executions with their cleanup. Preserve caller-owned fibers, services, and cancellation.

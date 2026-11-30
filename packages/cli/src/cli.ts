@@ -6,7 +6,7 @@ import { GenerationError } from "./schema.ts";
 const generateCommand = Command.make(
   "generate",
   {
-    config: Flag.String("config").pipe(Flag.withDefault("./billing.ts")),
+    config: Flag.String("config").pipe(Flag.withDefault("./billingOptions.ts")),
     output: Flag.String("output").pipe(Flag.withDefault("./billingSchemas.ts")),
     yes: Flag.Boolean("yes").pipe(Flag.withDefault(false)),
   },

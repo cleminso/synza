@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,7 +25,46 @@ beforeAll(async () => {
 // @lat: [[setup#Integration configuration and lifecycle#Host-managed generation]]
 // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
 describe("configured instance to generated host app", () => {
-  it("generates without startup, preserves host artifacts, then starts a process-lifetime Promise instance", async () => {
+  it("checks the selected project's source freshness without writing generated files", async () => {
+    const host = await createHostDirectory(["jazz-tools"]);
+    const project = await createHostDirectory(["jazz-tools"]);
+    for (const directory of [host, project]) {
+      await writeFile(join(directory, "package.json"), JSON.stringify({ type: "module" }));
+    }
+    const schema = `
+      import { schema as s } from "jazz-tools";
+      export const schema = s.defineSchema({ notes: s.table({ text: s.string() }) });
+      export const permissions = schema.definePermissions({
+        notes: { read: false, insert: false, update: false, delete: false },
+      });
+    `;
+    await writeFile(join(host, "schema.ts"), schema);
+    await writeFile(join(project, "schema.ts"), schema);
+    const options = { cwd: host, env: { ...process.env, JAZZ_APP_DIR: host }, timeout: 30_000 };
+    await execute(jazzExecutable, ["generate", "--schema-dir", host], options);
+    await execute(jazzExecutable, ["generate", "--schema-dir", project], options);
+    const files = ["jazz.app.json", "jazz.permissions.json", "jazz.generated.ts"];
+    const snapshot = () => Promise.all(files.map((file) => readFile(join(project, file), "utf8")));
+    const before = await snapshot();
+    const check = () =>
+      execute(jazzExecutable, ["generate", "--check", "--schema-dir", project], options);
+    await check();
+    await writeFile(join(project, "schema.ts"), schema.replace("read: false", "read: true"));
+    await expect(check()).rejects.toThrow(/out of date/);
+    assert.deepStrictEqual(await snapshot(), before);
+    await writeFile(join(project, "schema.ts"), schema);
+    await rm(join(project, "jazz.generated.ts"));
+    await expect(check()).rejects.toThrow(/no jazz.generated.ts/);
+    await expect(stat(join(project, "jazz.generated.ts"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    assert.deepStrictEqual(
+      await Promise.all(files.slice(0, 2).map((file) => readFile(join(project, file), "utf8"))),
+      before.slice(0, 2),
+    );
+  }, 60_000);
+
+  it("generates from shared options without startup, then imports the host server instance into a route", async () => {
     const directory = await createHostDirectory(["synza", "@synza/stripe", "jazz-tools", "effect"]);
     const env = { ...process.env, JAZZ_APP_DIR: directory };
     await writeFile(join(directory, "package.json"), JSON.stringify({ type: "module" }));
@@ -62,7 +101,7 @@ describe("configured instance to generated host app", () => {
       `,
     );
     await writeFile(
-      join(directory, "billing.ts"),
+      join(directory, "billingOptions.ts"),
       `
         import { stripe } from "@synza/stripe";
         import Stripe from ${JSON.stringify(stripeModule)};
@@ -78,13 +117,32 @@ describe("configured instance to generated host app", () => {
             { error: { message: "unexpected request" } }
           ), { headers: { "content-type": "application/json" } });
         });
-        export const billing = {
+        export const billingOptions = {
           plans: [free],
           returnUrlBase: "https://app.example", approvedReturnOrigins: ["https://app.example"],
           plugins: [stripe({ apiKey: "sk_test_host", signingSecret: "whsec_host",
             stripeConfig: { httpClient, maxNetworkRetries: 0 } })],
         };
       `,
+    );
+    const serverSource = `
+      import { createSynza } from "synza";
+      import { billingOptions } from "./billingOptions.ts";
+      import { jazz } from "./jazz.ts";
+      import { app } from "./jazz.generated.ts";
+      export let shutdown;
+      export const billing = await createSynza({
+        ...billingOptions, storage: jazz, app,
+        onShutdown: (cleanup) => { shutdown = cleanup; },
+      });
+    `;
+    await writeFile(join(directory, "billing.ts"), serverSource);
+    await writeFile(
+      join(directory, "route.ts"),
+      `
+      import { billing } from "./billing.ts";
+      export const GET = (request: Request) => billing.handler(request);
+    `,
     );
     await expect(stat(join(directory, "billingSchemas.ts"))).rejects.toMatchObject({
       code: "ENOENT",
@@ -100,6 +158,7 @@ describe("configured instance to generated host app", () => {
     assert.include(fragment, "read: false, insert: false, update: false, delete: false");
     assert.strictEqual(await readFile(join(directory, "schema.ts"), "utf8"), hostSchema);
     assert.strictEqual(await readFile(join(directory, "jazz.app.json"), "utf8"), originalApp);
+    assert.strictEqual(await readFile(join(directory, "billing.ts"), "utf8"), serverSource);
     const unchanged = await execute(process.execPath, [executable, "generate"], {
       cwd: directory,
       env,
@@ -139,14 +198,15 @@ describe("configured instance to generated host app", () => {
         "--input-type=module",
         "-e",
         `
-        import { billing as configuration, httpClient, requests } from "./billing.ts";
-        import { createSynza } from "synza";
+        import { httpClient, requests } from "./billingOptions.ts";
+        import { billing, shutdown } from "./billing.ts";
+        import { GET } from "./route.ts";
         import { publishCatalog } from "@synza/stripe";
         import Stripe from ${JSON.stringify(stripeModule)};
         import { free } from "./product.ts";
         import { jazz } from "./jazz.ts";
         import { app } from "./jazz.generated.ts";
-        const billing = await createSynza({ ...configuration, storage: jazz, app });
+        try {
         const beforePlans = (await jazz.db.all(app.synza_products)).length;
         await publishCatalog({
           jazz, app, plans: [free],
@@ -171,7 +231,8 @@ describe("configured instance to generated host app", () => {
         const rows = await jazz.db.all(app.synza_customers);
         const plans = await jazz.db.all(app.synza_products);
         const receipts = await jazz.db.all(app.synza_report_receipts);
-        const notes = await jazz.db.all(app.host_notes);
+         const notes = await jazz.db.all(app.host_notes);
+         const response = await GET(new Request("https://app.example/synza/api/subscribe"));
         console.log("RESULT:" + JSON.stringify({
           customer, customers: rows.map(row => row.customerId), beforePlans, plans: plans.length,
           check, report, replay, remaining, receipts: receipts.length,
@@ -184,9 +245,16 @@ describe("configured instance to generated host app", () => {
            },
            listed: { ids: listed.data.map(row => row.id), total: listed.total, hasMore: listed.hasMore },
            invoices, methods,
-          notes, requests: requests.toSorted(),
+           notes, requests: requests.toSorted(),
+           route: {
+             status: response.status, allow: response.headers.get("allow"),
+             code: (await response.json()).code,
+           },
         }, (_key, value) => typeof value === "bigint" ? value.toString() : value));
-        process.exit(0);
+        } finally {
+          await shutdown();
+          await jazz.close();
+        }
       `,
       ],
       {
@@ -210,15 +278,17 @@ describe("configured instance to generated host app", () => {
       selection: { status: "accepted", paymentUrl: null },
       summary: {
         id: "configured-host",
-        subscriptions: [{
-          planId: "free",
-          phase: "assigned",
-          scheduledFor: null,
-          billingStatus: null,
-          currentPeriodStart: null,
-          currentPeriodEnd: null,
-          cancelAtPeriodEnd: null,
-        }],
+        subscriptions: [
+          {
+            planId: "free",
+            phase: "assigned",
+            scheduledFor: null,
+            billingStatus: null,
+            currentPeriodStart: null,
+            currentPeriodEnd: null,
+            cancelAtPeriodEnd: null,
+          },
+        ],
         entitlements: [{ featureId: "messages", kind: "metered", limit: "5", remaining: "3" }],
       },
       listed: { ids: ["configured-host"], total: 1, hasMore: false },
@@ -226,6 +296,7 @@ describe("configured instance to generated host app", () => {
       methods: { data: [], total: 0, hasMore: false, limit: 50, offset: 0 },
       notes: [],
       requests: ["/v1/account", "/v1/balance"],
+      route: { status: 405, allow: "POST", code: "METHOD_NOT_ALLOWED" },
     });
   }, 90_000);
 });

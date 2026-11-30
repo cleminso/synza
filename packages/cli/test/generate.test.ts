@@ -39,24 +39,25 @@ describe("trusted config import", () => {
     apiKey: "sk_test_generation", signingSecret: "whsec_generation"
   })] }`;
 
-  it.each(["billing", "default"])(
+  it.each(["billingOptions", "billing", "default"])(
     "loads a %s configuration without requiring storage or generated host artifacts",
     async (name) => {
       const output = join(await createHostDirectory(["synza", "jazz-tools"]), "billingSchemas.ts");
-      const config = join(output, "..", "billing.ts");
+      const config = join(output, "..", "billingOptions.ts");
       await writeFile(
         config,
         `
       import { stripe } from ${stripe};
       import { plan } from "synza";
+      import type { SynzaConfig } from "synza";
       import { schema as s } from "jazz-tools";
       await Promise.resolve();
-      export ${name === "billing" ? "const billing =" : "default"} {
+      export ${name === "default" ? "default" : `const ${name} =`} {
         ...${configuration}, plans: [plan({ id: "free", includes: [] })],
         plugins: [...${configuration}.plugins, {
           id: "extension", tables: { extension_state: s.table({ label: s.string() }) }
         }]
-      };
+      } satisfies SynzaConfig;
     `,
       );
       await expect(generate({ config, output, yes: false })).resolves.toBe("written");
@@ -70,62 +71,96 @@ describe("trusted config import", () => {
 
   it.each([
     ['throw new Error("private host import failure");', /Cannot load configuration/],
-    ["export const billing = {};", /Config must export/],
+    ["export const billingOptions = {};", /Config must export/],
     ["export default {};", /Config must export/],
     [
-      `import { stripe } from ${stripe}; export const billing = {}; export default ${configuration};`,
-      /configuration/,
+      `import { stripe } from ${stripe}; export default { ...${configuration}, plans: null };`,
+      /Plans must be an array/,
     ],
     [
       `import { stripe } from ${stripe};
-       export const billing = { ...${configuration}, plans: [{ id: "forged", includes: [] }] };`,
+       export const billingOptions = { ...${configuration}, plans: [{ id: "forged", includes: [] }] };`,
       /Invalid billing catalog/,
     ],
     [
       `import { stripe } from ${stripe};
        import { plan } from "synza";
        const free = plan({ id: "free", includes: [] });
-       export const billing = { ...${configuration}, plans: [free, free] };`,
+       export const billingOptions = { ...${configuration}, plans: [free, free] };`,
       /Invalid billing catalog/,
+    ],
+    [
+      `import { stripe } from ${stripe}; export const billingOptions = {};
+       export const billing = ${configuration}; export default ${configuration};`,
+      /Config must export/,
+    ],
+    [
+      `import { stripe } from ${stripe}; export const billing = {}; export default ${configuration};`,
+      /Config must export/,
     ],
   ])("preserves output on configuration failure", async (source, error) => {
     const output = join(await createHostDirectory(["synza"]), "billingSchemas.ts");
-    const config = join(output, "..", "billing.ts");
+    const config = join(output, "..", "billingOptions.ts");
     await writeFile(output, "host edits");
     await writeFile(config, source);
     await expect(generate({ config, output, yes: true })).rejects.toThrow(error);
     expect(await readFile(output, "utf8")).toBe("host edits");
     expect(await readdir(join(output, ".."))).toEqual([
-      "billing.ts",
+      "billingOptions.ts",
       "billingSchemas.ts",
       "node_modules",
     ]);
   });
 
-  it("does not invoke runtime entry points exported beside configuration", async () => {
+  it("reads shared options without importing or modifying the server instance module", async () => {
     const output = join(await createHostDirectory(["synza"]), "billingSchemas.ts");
-    const config = join(output, "..", "billing.ts");
+    const config = join(output, "..", "billingOptions.ts");
+    const server = join(output, "..", "billing.ts");
+    const serverSource = `throw new Error("Runtime startup is not generation input");`;
+    await writeFile(server, serverSource);
     await writeFile(
       config,
       `
       import { stripe } from ${stripe};
-      export const billing = ${configuration};
-      export function start() { throw new Error("Do not invoke"); }
+      export const billingOptions = ${configuration};
     `,
     );
     await expect(generate({ config, output, yes: false })).resolves.toBe("written");
+    expect(await readFile(server, "utf8")).toBe(serverSource);
+  });
+
+  it("preserves output when shared options are missing instead of loading the server", async () => {
+    const directory = await createHostDirectory();
+    const config = join(directory, "billingOptions.ts");
+    const output = join(directory, "billingSchemas.ts");
+    const server = join(directory, "billing.ts");
+    const marker = join(directory, "runtime-started.txt");
+    const serverSource = `
+      import { writeFileSync } from "node:fs";
+      writeFileSync(${JSON.stringify(marker)}, "started");
+      throw new Error("Do not load the server");
+    `;
+    await writeFile(server, serverSource);
+    await writeFile(output, "host edits");
+    await expect(generate({ config, output, yes: true })).rejects.toThrow(
+      /Cannot load configuration/,
+    );
+    expect(await readFile(output, "utf8")).toBe("host edits");
+    expect(await readFile(server, "utf8")).toBe(serverSource);
+    await expect(stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await readdir(directory)).sort()).toEqual(["billing.ts", "billingSchemas.ts"]);
   });
 
   it("preserves output when a plugin declaration cannot be generated", async () => {
     const output = join(await createHostDirectory(["synza", "jazz-tools"]), "billingSchemas.ts");
-    const config = join(output, "..", "billing.ts");
+    const config = join(output, "..", "billingOptions.ts");
     await writeFile(output, "host edits");
     await writeFile(
       config,
       `
       import { stripe } from ${stripe};
       import { schema as s } from "jazz-tools";
-      export const billing = {
+      export const billingOptions = {
         ...${configuration},
         plugins: [...${configuration}.plugins, {
           id: "extension", tables: { extension: s.table({ value: s.array(s.string()) }) }
@@ -138,7 +173,7 @@ describe("trusted config import", () => {
     );
     expect(await readFile(output, "utf8")).toBe("host edits");
     expect(await readdir(join(output, ".."))).toEqual([
-      "billing.ts",
+      "billingOptions.ts",
       "billingSchemas.ts",
       "node_modules",
     ]);
@@ -146,14 +181,14 @@ describe("trusted config import", () => {
 
   it("reads changed configuration on repeated generation", async () => {
     const output = join(await createHostDirectory(["synza"]), "billingSchemas.ts");
-    const config = join(output, "..", "billing.ts");
+    const config = join(output, "..", "billingOptions.ts");
     await writeFile(
       config,
-      `import { stripe } from ${stripe}; export const billing = ${configuration};`,
+      `import { stripe } from ${stripe}; export const billingOptions = ${configuration};`,
     );
     await generate({ config, output, yes: false });
     const before = await readFile(output, "utf8");
-    await writeFile(config, "export const billing = { plans: [], plugins: [] };");
+    await writeFile(config, "export const billingOptions = { plans: [], plugins: [] };");
     await expect(generate({ config, output, yes: true })).rejects.toThrow(/payment-provider/);
     expect(await readFile(output, "utf8")).toBe(before);
   });
@@ -167,8 +202,8 @@ describe("trusted config import", () => {
 
   it("refuses an output that is also the config through a symlink", async () => {
     const output = join(await createHostDirectory(), "billingSchemas.ts");
-    const config = join(output, "..", "billing.ts");
-    const source = `import { stripe } from ${stripe}; export const billing = ${configuration};`;
+    const config = join(output, "..", "billingOptions.ts");
+    const source = `import { stripe } from ${stripe}; export const billingOptions = ${configuration};`;
     await writeFile(output, source);
     await symlink(output, config);
     await expect(generate({ config, output, yes: true })).rejects.toThrow(/different/);

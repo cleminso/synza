@@ -81,14 +81,16 @@ Synza checks configured table compatibility, creates Jazz, awaits readiness, and
 
 ### Store examples
 
-These examples omit required plugin and Plan configuration. Supplied-Jazz creation is implemented. Store-object and platform examples remain targets; Vercel execution remains proposed.
+The host writes `billing.ts` and exports its server instance. These examples share [[setup#Integration configuration and lifecycle#Plugin configuration|billing options]]; managed setup can also keep those options inline.
 
 Basic Synza-managed SQLite setup:
 
 ```ts
 import { createSynza } from "synza";
+import { billingOptions } from "./billingOptions";
 
-const billing = await createSynza({
+export const billing = await createSynza({
+  ...billingOptions,
   storage: { type: "sqlite", path: "./data/billing" },
 });
 
@@ -101,9 +103,11 @@ Host-managed Jazz, using an application database or a separate host-managed bill
 
 ```ts
 import { createSynza } from "synza";
-import { billing } from "./billing";
+import { billingOptions } from "./billingOptions";
+import { jazz } from "./jazz.server";
+import { app } from "./jazz.generated";
 
-const runtime = await createSynza({ ...billing, storage: jazz, app });
+export const billing = await createSynza({ ...billingOptions, storage: jazz, app });
 
 // Admit billing traffic after creation completes.
 ```
@@ -114,8 +118,10 @@ Remote Core, with values supplied by the host's core operator:
 
 ```ts
 import { createSynza } from "synza";
+import { billingOptions } from "./billingOptions";
 
-const billing = await createSynza({
+export const billing = await createSynza({
+  ...billingOptions,
   storage: { type: "remote", url, appId, secret },
 });
 ```
@@ -123,7 +129,8 @@ const billing = await createSynza({
 For workload authentication, supply `backendCredential` instead of `secret`:
 
 ```ts
-const billing = await createSynza({
+export const billing = await createSynza({
+  ...billingOptions,
   storage: { type: "remote", url, appId, backendCredential },
 });
 ```
@@ -134,17 +141,18 @@ Disposable development or tests:
 
 ```ts
 import { createSynza } from "synza";
+import { billingOptions } from "./billingOptions";
 
-const billing = await createSynza({ storage: { type: "memory" } });
+export const billing = await createSynza({ ...billingOptions, storage: { type: "memory" } });
 ```
 
 Memory authority cannot establish recovery after process loss.
 
 ### Plugin configuration
 
-The host exports plain configuration from `billing.ts`. Runtime creation is separate. Package-owned plugin factories declare contributions without opening storage or requesting provider work.
+The host creates its server instance in `billing.ts`. Shared declarations can live in `billingOptions.ts`. Package-owned plugin factories declare contributions without opening storage or requesting provider work.
 
-Export a named `billing` object or a default object. `SynzaConfig` contains Plans, plugins, callbacks, return policy, and optional HTTP configuration. It requires neither `storage` nor `app`.
+`SynzaConfig` contains Plans, plugins, callbacks, return policy, and optional HTTP configuration. It requires neither `storage` nor `app`. Export shared declarations as `billingOptions`. Keep the server instance, database, and generated app out of this module's import graph.
 
 HTTP configuration uses `basePath` (default `/synza`), `identify`, and `approvedRequestOrigins`. The base path is a root-relative path without query, fragment, encoded segments, or dot segments. A trailing slash is removed. `/` mounts commands below `/api` and webhooks at `/webhook`.
 
@@ -155,13 +163,26 @@ import type { SynzaConfig } from "synza";
 import { stripe } from "@synza/stripe";
 import { plans } from "./product";
 
-export const billing = {
+export const billingOptions = {
   plans,
-  plugins: [stripe({ apiKey, signingSecret })],
+  plugins: [stripe({
+    apiKey: process.env.STRIPE_SECRET_KEY!,
+    signingSecret: process.env.STRIPE_WEBHOOK_SECRET!,
+  })],
 } satisfies SynzaConfig;
 ```
 
-The host supplies credentials in this module. Runtime imports the object and awaits `createSynza({ ...billing, storage: jazz, app })`. Importing configuration does not create a billing instance.
+Host-managed generation imports `billingOptions.ts`; managed setup requires no generation.
+
+Routes import the server instance, not its options:
+
+```ts
+import { billing } from "./billing";
+
+export const POST = (request: Request) => billing.handler(request);
+```
+
+Trusted server code uses the same instance for billing methods. The CLI never generates `billing.ts` or assembles its runtime.
 
 Use `plugins: [stripe({ apiKey, signingSecret })]` with the Stripe factory from `@synza/stripe`. Exactly one payment provider is required in both storage modes. Other plugin roles must not replace that provider or core commands.
 
@@ -177,15 +198,21 @@ Both storage modes expose the [[billingApi|server methods]], Customer HTTP comma
 
 Synza's CLI generates native table definitions and explicit permission denials in one local module. The host composes one complete Jazz app and keeps its whole-app migration history.
 
-`synza generate --config ./billing.ts --output ./billingSchemas.ts` imports the named `billing` export or the default export. Both paths are relative to the working directory. Those filenames are also the defaults. Identical output is unchanged; replacing different output requires `--yes`.
+`synza generate --config ./billingOptions.ts --output ./schemaBilling.ts` reads shared declarations and writes the billing fragment. Both paths are relative to the working directory. Defaults are `./billingOptions.ts` and `./billingSchemas.ts`.
+
+The CLI selects the named `billingOptions` export first. If absent, it accepts a named `billing` configuration export, then a default export. An invalid selected export fails; it does not fall through to another export.
+
+Missing files, import failures, and invalid configuration fail without replacing output. The CLI does not select `billing.ts` when the options module is missing.
+
+Identical output is unchanged; replacing different output requires `--yes`.
 
 The output imports only Jazz schema builders. It exports `tables` containing Core and configured plugin definitions, then explicit deny `permissions` for every collected table. The host imports this local module, not package schema entry points. Generation creates neither a second app nor a migration history.
 
 Generation preserves scalar, string-enum, and JSON columns, optionality, literal defaults, references, relations, indexes, branching, and retention. Unsupported declarations fail before output replacement. Array columns, payload enums, merge strategies, computed fields, and transforms are not supported.
 
-The CLI imports plain configuration, validates declarations and plugin contributions, and collects their tables. It does not call `createSynza`, initialize Jazz, check running billing compatibility, verify a provider destination, or start processing. No environment flag or hidden creation return selects generation.
+The CLI imports shared options, validates declarations and plugin contributions, and collects their tables. It does not invoke `createSynza` or provider preparation. Configuration imports execute trusted host code; the host keeps runtime dependencies out of the generation input.
 
-Generation requires neither a running Jazz instance nor generated host artifacts. Generate the billing fragment before importing it into host schema composition. Missing imports fail directly; Synza does not scaffold host artifacts or intercept imports. Configuration imports execute trusted host code and can have host-owned side effects.
+Shared options let generation run without a Jazz instance or generated host artifacts. Generate the billing fragment before importing it into host schema composition. Missing imports fail directly; Synza does not scaffold host artifacts or intercept imports. Host configuration imports can have side effects.
 
 Check required billing column representations, nullability, defaults, references, relations, indexes, retention, and branching against the supplied app. Required fields retain their untransformed generated representations. Permit unrelated host tables and their transforms. Additional billing columns must be nullable or have defaults, so existing inserts can omit them. This is not a whole-app identity or permissions audit.
 
@@ -193,7 +220,7 @@ The host composes the generated `tables` and `permissions` through Jazz schema-a
 
 ```ts
 import { schema as s } from "jazz-tools";
-import { tables as billingTables, permissions as billingRules } from "./billingSchemas";
+import { tables as billingTables, permissions as billingRules } from "./schemaBilling";
 
 export const schema = s.defineSchema({
   ...billingTables,

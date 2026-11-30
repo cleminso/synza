@@ -17,13 +17,13 @@ const run = (args: string[]) =>
 describe("synza command", () => {
   it("parses cwd-relative paths and --yes through Effect Command", async () => {
     const directory = await createHostDirectory(["synza"]);
-    const config = join(directory, "billing.ts");
+    const config = join(directory, "billingOptions.ts");
     const output = join(directory, "billingSchemas.ts");
     await writeFile(
       config,
       `
       import { stripe } from ${JSON.stringify(new URL("../../stripe/src/index.ts", import.meta.url).href)};
-      export const billing = {
+      export const billingOptions = {
         plans: [], plugins: [stripe({ apiKey: "sk_test_cli", signingSecret: "whsec_cli" })]
       };
     `,

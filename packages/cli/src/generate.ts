@@ -87,24 +87,28 @@ export async function generate(options: {
     );
   }
   const imported = loaded.configuration;
-  const billing = Object.hasOwn(imported, "billing") ? imported.billing : imported.default;
+  const billingOptions = Object.hasOwn(imported, "billingOptions")
+    ? imported.billingOptions
+    : Object.hasOwn(imported, "billing")
+      ? imported.billing
+      : imported.default;
   if (
-    typeof billing !== "object" ||
-    billing === null ||
-    !("plugins" in billing) ||
-    !("plans" in billing)
+    typeof billingOptions !== "object" ||
+    billingOptions === null ||
+    !("plugins" in billingOptions) ||
+    !("plans" in billingOptions)
   ) {
     throw new GenerationError(
-      "Config must export billing or default configuration with plans and plugins.",
+      "Config must export billingOptions, billing, or default configuration with plans and plugins.",
     );
   }
-  if (!Array.isArray(billing.plans)) throw new GenerationError("Plans must be an array.");
+  if (!Array.isArray(billingOptions.plans)) throw new GenerationError("Plans must be an array.");
   try {
-    loaded.validateCatalog(billing.plans);
+    loaded.validateCatalog(billingOptions.plans);
   } catch {
     throw new GenerationError("Invalid billing catalog.");
   }
-  const definition = await Effect.runPromise(resolveSynzaDefinition(billing as SynzaConfig));
+  const definition = await Effect.runPromise(resolveSynzaDefinition(billingOptions as SynzaConfig));
   const source = renderBillingSchemas(definition.tables);
   return await writeGeneratedFile(output, source, options.yes);
 }
