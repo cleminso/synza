@@ -150,7 +150,7 @@ Use the [responsibility map](../lat.md/domain/domain.md#responsibility-map) and 
 | Context service | Supply capabilities when concrete Effect consumers need contextual selection or shared resolution. |
 | Layer | Assemble dependencies or acquire owned resources; do not run billing decisions or cache transaction facts. |
 
-Keep startup, instance resources, workers, commands, transaction attempts, and callback waits distinct. The [lifecycle contract](../lat.md/interfaces/setup.md#synza-lifecycle) defines cooperative processor disposal. Admitted calls remain caller-owned; no command tracker, callback shutdown signal, or cleanup-retry protocol is required.
+Keep startup, instance resources, workers, commands, transaction attempts, and callback waits distinct. The [lifecycle contract](../lat.md/interfaces/setup.md#synza-lifecycle) defines processor and admitted-call drainage. Calls keep caller context and cancellation; no callback shutdown signal or cleanup-retry protocol is required.
 
 Qualifications:
 

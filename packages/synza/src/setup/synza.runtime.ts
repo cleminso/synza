@@ -1,4 +1,4 @@
-import { Cause, Effect, Exit, Fiber, Scope } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Scope } from "effect";
 import { SynzaError } from "../error/synzaError.ts";
 import type { BillingHttpHandler } from "../http/billing.handler.ts";
 
@@ -11,8 +11,8 @@ const diagnosticCodes = new Set([
 ]);
 
 // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
-// Own the processor, not caller operations or storage. The child scope releases it
-// on failed/interrupted startup even when the caller keeps its own scope open.
+// Keep operations on caller fibers, but drain their execution before releasing storage.
+// The child scope also releases the processor on failed/interrupted startup.
 export const startSynzaRuntime = Effect.fnUntraced(function* (worker: {
   readonly run: Effect.Effect<void, SynzaError>;
   readonly ready: Effect.Effect<void, SynzaError>;
@@ -22,6 +22,19 @@ export const startSynzaRuntime = Effect.fnUntraced(function* (worker: {
   const lifetime = yield* Scope.fork(parent);
   let available = false;
   let closing = false;
+  let activeCalls = 0;
+  const drained = yield* Deferred.make<void>();
+  const acquireAdmission = Effect.sync(() => {
+    if (!available || closing) return false;
+    activeCalls++;
+    return true;
+  });
+  const releaseAdmission = (admitted: boolean) =>
+    Effect.sync(() => {
+      if (!admitted) return;
+      activeCalls--;
+      if (closing && activeCalls === 0) Deferred.doneUnsafe(drained, Effect.void);
+    });
   let terminalExit: Exit.Exit<void, SynzaError> | undefined;
   const unavailable = () =>
     new SynzaError({
@@ -63,8 +76,10 @@ export const startSynzaRuntime = Effect.fnUntraced(function* (worker: {
           available = false;
           // A rejected duplicate run must not stop the original worker.
           if (terminalExit === undefined) yield* Effect.sync(worker.stop);
+          if (activeCalls === 0) yield* Deferred.succeed(drained, undefined);
           // Let active work finish. Worker failures are logged by run, not replayed here.
           yield* Fiber.await(owned);
+          yield* Deferred.await(drained);
         }),
     );
     // Race the join waiter, not execution. Readiness must not cancel the worker,
@@ -82,14 +97,20 @@ export const startSynzaRuntime = Effect.fnUntraced(function* (worker: {
     available = true;
     return {
       guard: <A, E, R>(operation: Effect.Effect<A, E, R>) =>
-        Effect.suspend<A, E | SynzaError, R>(() =>
-          available ? operation : Effect.fail(unavailable()),
+        Effect.acquireUseRelease(
+          acquireAdmission,
+          (admitted): Effect.Effect<A, E | SynzaError, R> =>
+            admitted ? operation : Effect.fail(unavailable()),
+          releaseAdmission,
         ),
       guardHandler:
         <E, R>(handler: BillingHttpHandler<E, R>): BillingHttpHandler<E, R> =>
         (request) =>
-          Effect.suspend(() =>
-            available ? handler(request) : Effect.succeed(new Response(null, { status: 503 })),
+          Effect.acquireUseRelease(
+            acquireAdmission,
+            (admitted) =>
+              admitted ? handler(request) : Effect.succeed(new Response(null, { status: 503 })),
+            releaseAdmission,
           ),
     };
   });

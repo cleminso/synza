@@ -1,24 +1,18 @@
-import { Effect, Exit, Scope } from "effect";
+import { Cause, Effect, Exit, Scope } from "effect";
 import { Jazz } from "jazz-tools/effect";
-import type { Jazz as SuppliedJazz } from "jazz-tools/backend";
 import { SynzaError } from "../error/synzaError.ts";
 import { executePromise } from "../error/executePromise.ts";
 import { validateBillingHttpOptions, type BillingHttpOptions } from "../http/billing.handler.ts";
 import type { SubscriptionCallbacks } from "../subscription/callbacks.service.ts";
 import { startSynzaRuntime } from "./synza.runtime.ts";
+import { acquireSynzaStorage, type SynzaStorageOptions } from "./synza.storage.ts";
 import {
   CatalogValidationError,
   validateCatalog,
   type PlanDeclaration,
 } from "../catalog/catalog.model.ts";
-import { validateBillingCompatibility } from "./billingCompatibility.ts";
 import { bindSynzaOperations, type SynzaContext } from "./synza.binding.ts";
-import {
-  resolveSynzaDefinition,
-  type BillingApp,
-  type PreparedPayment,
-  type SynzaPlugin,
-} from "./synza.plugin.ts";
+import { resolveSynzaDefinition, type PreparedPayment, type SynzaPlugin } from "./synza.plugin.ts";
 
 export type SynzaConfig = BillingHttpOptions & {
   readonly plans: readonly PlanDeclaration[];
@@ -28,9 +22,10 @@ export type SynzaConfig = BillingHttpOptions & {
   readonly approvedReturnOrigins?: readonly string[] | undefined;
 };
 
-export type SynzaOptions = SynzaConfig & {
-  readonly storage: SuppliedJazz;
-  readonly app: BillingApp;
+export type SynzaOptions = SynzaConfig & SynzaStorageOptions;
+
+export type SynzaPromiseOptions = SynzaOptions & {
+  readonly onShutdown?: ((shutdown: () => Promise<void>) => void | (() => void)) | undefined;
 };
 
 // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
@@ -38,16 +33,94 @@ export function createSynza(options: SynzaOptions) {
   return acquireSynza(options).pipe(Effect.map((instance) => instance.effects));
 }
 
-// The Promise instance owns a process-lifetime scope, not the caller's individual calls.
-export function createSynzaPromise(options: SynzaOptions) {
+// @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
+// The host chooses when to stop. Synza owns startup cancellation and cooperative release.
+export function createSynzaPromise(options: SynzaPromiseOptions) {
+  const lifetime = Scope.makeUnsafe();
+  const controller = new AbortController();
+  let shutdownRequested = false;
+  let releasePromise: Promise<Exit.Exit<void>> | undefined;
+  let shutdownPromise: Promise<void> | undefined;
+  // Scope.close marks the scope closed before finalizers finish. Share completion,
+  // not just the closed state, across creation failure and concurrent host callbacks.
+  const release = () =>
+    (releasePromise ??= Promise.resolve().then(async () => {
+      const exit = await starting;
+      return Effect.runPromiseExit(Scope.close(lifetime, exit));
+    }));
+  const shutdown = () => {
+    shutdownRequested = true;
+    controller.abort();
+    return (shutdownPromise ??= Promise.resolve().then(async () => {
+      const exit = await starting;
+      const cleanup = await release();
+      // Failed startup may already have released its child scope. Keep its cleanup
+      // defects observable, but shutdown-induced interruption is not a close failure.
+      const result =
+        Exit.isFailure(exit) && Cause.hasDies(exit.cause)
+          ? Effect.failCause(
+              Exit.isFailure(cleanup) ? Cause.combine(exit.cause, cleanup.cause) : exit.cause,
+            )
+          : cleanup;
+      await executePromise(result, "Billing shutdown failed.");
+    }));
+  };
+  const starting = Effect.runPromiseExit(
+    Effect.gen(function* () {
+      yield* Effect.acquireRelease(
+        Effect.try({
+          try: () => options.onShutdown?.(shutdown),
+          catch: () =>
+            new SynzaError({
+              code: "SERVICE_UNAVAILABLE",
+              message: "Host shutdown registration failed.",
+            }),
+        }),
+        (unregister) =>
+          typeof unregister === "function"
+            ? Effect.try({
+                try: unregister,
+                catch: () =>
+                  new SynzaError({
+                    code: "INTERNAL_ERROR",
+                    message: "Host shutdown registration could not be removed.",
+                  }),
+              }).pipe(
+                Effect.tapError(() =>
+                  Effect.logError("Host shutdown registration cleanup failed."),
+                ),
+                Effect.orDie,
+              )
+            : Effect.void,
+      );
+      return yield* acquireSynza(options);
+    }).pipe(Scope.provide(lifetime)),
+    { signal: controller.signal },
+  );
   return executePromise(
     Effect.gen(function* () {
-      const lifetime = yield* Scope.make();
-      const instance = yield* acquireSynza(options).pipe(
-        Scope.provide(lifetime),
-        Effect.onError((cause) => Scope.close(lifetime, Exit.failCause(cause))),
-      );
-      return instance.promise;
+      const exit = yield* Effect.promise(() => starting);
+      if (Exit.isFailure(exit) || shutdownRequested) {
+        const cleanup = yield* Effect.promise(release);
+        const cause =
+          Exit.isFailure(exit) &&
+          (!shutdownRequested || Cause.hasFails(exit.cause) || Cause.hasDies(exit.cause))
+            ? exit.cause
+            : Cause.fail(
+                new SynzaError({
+                  code: "SERVICE_UNAVAILABLE",
+                  message: "Billing startup was stopped by the host.",
+                }),
+              );
+        return yield* Effect.failCause(
+          Exit.isFailure(cleanup) ? Cause.combine(cause, cleanup.cause) : cause,
+        );
+      }
+      return {
+        ...exit.value.promise,
+        /** Stop admission, drain active work, and release Synza-managed resources. */
+        close: shutdown,
+      };
     }),
   );
 }
@@ -69,32 +142,27 @@ const acquireSynza = Effect.fnUntraced(function* (options: SynzaOptions) {
       }),
   });
   const definition = yield* resolveSynzaDefinition(options);
-  yield* Effect.try({
-    try: () => validateBillingCompatibility(options.app, definition.tables),
-    catch: (cause) =>
-      cause instanceof SynzaError
-        ? cause
-        : new SynzaError({
-            code: "INVALID_INPUT",
-            message: "Invalid billing app.",
-          }),
-  });
-  yield* Effect.tryPromise({
-    try: () => options.storage.ready(),
-    catch: () =>
-      new SynzaError({
-        code: "SERVICE_UNAVAILABLE",
-        message: "Jazz could not be initialized.",
-      }),
-  });
   const parent = yield* Scope.Scope;
   const lifetime = yield* Scope.fork(parent);
   const startup = Effect.gen(function* () {
-    const db = Jazz.fromDb(options.storage.db);
-    // Use the complete host app; never compile a billing-only replacement.
+    const { jazz, app } = yield* acquireSynzaStorage(
+      options,
+      definition.tables,
+      definition.payment,
+    );
+    // A closed host scope must not start provider work after asynchronous readiness.
+    if (lifetime.state._tag === "Closed") {
+      return yield* Effect.fail(
+        new SynzaError({
+          code: "SERVICE_UNAVAILABLE",
+          message: "Billing startup scope is closed.",
+        }),
+      );
+    }
+    const db = Jazz.fromDb(jazz.db);
     return yield* startSynzaOperations({
-      context: { db, tables: options.app },
-      prepare: definition.payment.prepare({ db, app: options.app, on: options.on }),
+      context: { db, tables: app },
+      prepare: definition.payment.prepare({ db, app, on: options.on }),
       on: options.on,
       returnUrlBase: options.returnUrlBase,
       approvedReturnOrigins: options.approvedReturnOrigins ?? [],
@@ -103,11 +171,29 @@ const acquireSynza = Effect.fnUntraced(function* (options: SynzaOptions) {
       approvedRequestOrigins: options.approvedRequestOrigins,
     });
   });
-  return yield* startup.pipe(
-    Scope.provide(lifetime),
-    Effect.onError((cause) => Scope.close(lifetime, Exit.failCause(cause))),
-  );
+  return yield* withStartupCleanup(startup.pipe(Scope.provide(lifetime)), lifetime);
 });
+
+// @lat: [[storage#Resource ownership and Effect bridges]]
+// A failing onError finalizer elects defects over typed failures. Combine outside
+// the finalizer so cleanup remains visible without replacing the startup cause.
+function withStartupCleanup<A, R>(
+  startup: Effect.Effect<A, SynzaError, R>,
+  lifetime: Scope.Closeable,
+) {
+  return Effect.uninterruptibleMask((restore) =>
+    restore(startup).pipe(
+      Effect.catchCause((cause) =>
+        Effect.gen(function* () {
+          const cleanup = yield* Scope.close(lifetime, Exit.failCause(cause)).pipe(Effect.exit);
+          return yield* Effect.failCause(
+            Exit.isFailure(cleanup) ? Cause.combine(cause, cleanup.cause) : cause,
+          );
+        }),
+      ),
+    ),
+  );
+}
 
 // One assembly path for public creation and internal initialized-context callers.
 export const startSynzaOperations = Effect.fnUntraced(function* (

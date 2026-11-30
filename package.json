@@ -13,7 +13,7 @@
   ],
   "type": "module",
   "scripts": {
-    "check": "tsrs --noEmit && effect-tsgo diagnostics --project tsconfig.json --strict && pnpm lint && lat check",
+    "check": "pnpm --filter @synza/stripe exec jazz-tools generate --check --schema-dir src/jazz/managed-app && tsrs --noEmit && effect-tsgo diagnostics --project tsconfig.json --strict && pnpm lint && lat check",
     "test": "vp test",
     "fmt": "vp fmt",
     "lint": "vp lint packages e2e"

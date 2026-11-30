@@ -127,6 +127,6 @@ The initial surface adds no invoice-get method or independent payment API. It ad
 
 ## Shared contracts
 
-Supplied-Jazz instances expose these server methods on both execution surfaces. Public summary types are exported from `synza` and `synza/effect`. [Billing API work](../../todo.md/billingApi.md) owns acceptance evidence and validation limits.
+Configured instances in both Jazz management modes expose these server methods on both execution surfaces. Public summary types are exported from `synza` and `synza/effect`. [Billing API work](../../todo.md/billingApi.md) owns acceptance evidence and validation limits.
 
 [[billingApi|Billing API]] owns shared execution, errors, mutations, and current allowance checks. [[customers|Customers]] owns identity, profile, setup, and removal policy. [[stripeNotifications|Stripe notifications]] owns the selected observation-refresh inputs; these reads do not trigger a fresh provider observation.

@@ -1,6 +1,7 @@
 import { Effect, type Scope } from "effect";
 import type { WasmSchema, schema as s } from "jazz-tools";
 import type { JazzDb } from "jazz-tools/effect";
+import type { CreateJazzOptions } from "jazz-tools/backend";
 import type { BillingHttpHandler } from "../http/billing.handler.ts";
 import type { SubscriptionCallbacks } from "../subscription/callbacks.service.ts";
 import { SynzaError } from "../error/synzaError.ts";
@@ -34,6 +35,12 @@ export type SynzaPlugin = {
   readonly tables: BillingDefinitions;
   readonly payment?:
     | {
+        readonly loadApp?:
+          | (() => Promise<{
+              readonly app: BillingApp;
+              readonly permissions: CreateJazzOptions["permissions"];
+            }>)
+          | undefined;
         readonly prepare: (context: {
           readonly db: JazzDb;
           readonly app: BillingApp;

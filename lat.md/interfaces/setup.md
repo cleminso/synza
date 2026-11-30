@@ -11,6 +11,7 @@ Read the integration contract before choosing generation and lifecycle wiring.
   - [Store examples](#store-examples)
   - [Plugin configuration](#plugin-configuration)
   - [Host-managed generation](#host-managed-generation)
+  - [First principles](#first-principles)
   - [Synza lifecycle](#synza-lifecycle)
   - [Jazz lifecycle](#jazz-lifecycle)
 - [Interface completion](#interface-completion)
@@ -18,7 +19,7 @@ Read the integration contract before choosing generation and lifecycle wiring.
 
 ## Integration configuration and lifecycle
 
-Synza targets existing Jazz apps and backends that use Jazz only through Synza. Supplied-Jazz startup and generation implement the subset below. Managed stores and platform adapters remain targets.
+Synza supports host-managed Jazz and Synza-managed storage. The same billing API applies to both modes.
 
 [[storage#Storage modes|Storage]] defines who manages resources. [[storage#Store options|Store options]] lists the independent store choices and their runtime and credential requirements.
 
@@ -35,9 +36,9 @@ Synza targets existing Jazz apps and backends that use Jazz only through Synza. 
 
 ### Storage and platform configuration
 
-One required `storage` field selects Jazz management. Optional `platform` selects integration with the application's hosting platform.
+One required `storage` field selects Jazz management. Optional `platform` is the target integration with the host's execution platform.
 
-This agreed configuration excerpt describes inputs, not the complete billing configuration or implemented exports:
+This target shape is not the complete billing configuration. `platform` is not implemented; its method interface remains open.
 
 ```ts
 import type { Jazz } from "jazz-tools/backend";
@@ -48,7 +49,7 @@ type StorageAndPlatformOptions = {
 };
 ```
 
-`Jazz` means a supplied instance: host-managed Jazz. `SynzaStoreConfig` means an object with `type: "sqlite"`, `"remote"`, `"memory"`, or `"vercel"`: Synza-managed Jazz. Require one valid value; do not add a second `jazz` property or infer management from placement.
+Supply an existing `Jazz` instance for host-managed Jazz. Supply a `"sqlite"`, `"remote"`, or `"memory"` configuration for Synza-managed Jazz. [[vercelAdapter#Configuration proposal|Vercel configuration]] remains proposed.
 
 Synza translates each configuration object through Jazz's matching native factory. Reuse Jazz option types, validation, and defaults instead of implementing another storage engine. Native `JazzStore` descriptors are an internal translation result, not this host input contract.
 
@@ -59,11 +60,10 @@ The table defines the basic configuration fields, not exhaustive TypeScript decl
 | `"sqlite"` | `path: string`                                                      | Durable directory for the embedded core.                                                       |
 | `"memory"` | None                                                                | Disposable embedded core.                                                                      |
 | `"remote"` | `url: string`, `appId: string`, and `secret` or `backendCredential` | Connect to an existing core. A credential callback returns `string` or `Promise<string>`.      |
-| `"vercel"` | Required `namespace` and `region`                                  | Native namespace string or callback; region identifies the core's location.                    |
 
-Derive optional fields such as blob settings and Vercel workload credentials from the selected Jazz version. Exact public type exports and advanced-option coverage need implementation and compatibility checks. Basic Synza-managed setup requires no factory import from Jazz or a `synza/storage` entry point. Jazz remains a dependency, including native-runtime and optional platform requirements.
+Basic Synza-managed setup requires no Jazz factory import or `synza/storage` entry point. Jazz remains a dependency.
 
-`SynzaPlatformAdapter` names the Synza platform-integration contract, not a Jazz store adapter. It covers entrypoint wiring, lifecycle, connections, and deployment templates. Its method interface remains unresolved. Omission selects long-running backend integration under [[setup#Integration configuration and lifecycle#Synza lifecycle|Synza lifecycle]].
+`SynzaPlatformAdapter` covers entrypoint wiring, lifecycle, connections, and deployment templates. It is not a Jazz store adapter. Without it, use the long-running backend lifecycle below.
 
 The root `createSynza(...)` is asynchronous. It initializes resources and starts discovery and processing before returning the billing instance. [[setup#Integration configuration and lifecycle#Synza lifecycle|Synza lifecycle]] owns startup conditions, failure cleanup, and shutdown.
 
@@ -71,9 +71,13 @@ For supplied Jazz, the host also supplies `app` from its complete `jazz.generate
 
 Expected billing metadata, initialization callbacks, operation binding, and processor controls stay internal. They are not host configuration or public package exports.
 
-Internal binding follows [[boundaries#Execution layers|core operation ownership]] and shares Effect/Promise operations over initialized, schema-compatible storage. Runtime owns processor readiness, admission, and cooperative disposal; Stripe owns discovery and dispatch. Supplied-Jazz creation is implemented; Synza-managed storage initialization remains unfinished.
+Internal binding follows [[boundaries#Execution layers|core operation ownership]] and shares Effect/Promise operations over initialized, schema-compatible storage. Runtime owns processor readiness, admission, and cooperative disposal; Stripe owns discovery and dispatch.
 
-For supplied Jazz, validate required billing schema compatibility before admission; do not reconfigure the host's store or promise a runtime permissions audit. The host preserves generated permission denials. For a storage configuration object, Synza uses its complete billing app and permissions; that mode remains unfinished.
+For supplied Jazz, validate required billing schema compatibility before admission; do not reconfigure the host's store or promise a runtime permissions audit. The host preserves generated permission denials.
+
+For managed storage, the host supplies store configuration, Plans, and provider credentials. Synza ships the generated billing app, permissions, and migration history. The host supplies no `app` and runs no Jazz schema generation.
+
+Synza checks configured table compatibility, creates Jazz, awaits readiness, and starts processing before creation returns. [[setup#Integration configuration and lifecycle#Synza lifecycle|Synza lifecycle]] defines shutdown and resource cleanup. Startup does not compile a schema.
 
 ### Store examples
 
@@ -136,36 +140,6 @@ const billing = await createSynza({ storage: { type: "memory" } });
 
 Memory authority cannot establish recovery after process loss.
 
-Proposed Vercel deployment with Synza-managed Jazz:
-
-```ts
-import { createSynza } from "synza";
-import { vercelAdapter } from "synza/vercel";
-
-const billing = await createSynza({
-  storage: {
-    type: "vercel",
-    namespace: "billing-production",
-    region: "iad1",
-  },
-  platform: vercelAdapter(),
-});
-```
-
-Proposed Vercel deployment with host-managed Jazz:
-
-```ts
-import { createSynza } from "synza";
-import { vercelAdapter } from "synza/vercel";
-
-const billing = await createSynza({
-  storage: jazz,
-  platform: vercelAdapter(),
-});
-```
-
-The `synza/vercel` entry point and `vercelAdapter()` are proposed. The namespace shown is production-only; choose separate namespaces for other environments. These snippets do not configure a separate worker's credentials or prove preview processing. [[vercelAdapter|Vercel adapter]] records proposed platform wiring, availability limits, and outstanding verification.
-
 ### Plugin configuration
 
 The host exports plain configuration from `billing.ts`. Runtime creation is separate. Package-owned plugin factories declare contributions without opening storage or requesting provider work.
@@ -189,15 +163,15 @@ export const billing = {
 
 The host supplies credentials in this module. Runtime imports the object and awaits `createSynza({ ...billing, storage: jazz, app })`. Importing configuration does not create a billing instance.
 
-Use `plugins: [stripe({ apiKey, signingSecret })]` with the Stripe factory from `@synza/stripe`. Exactly one payment provider is required for the supplied-Jazz implementation. Other plugin roles must not replace that provider or core commands.
+Use `plugins: [stripe({ apiKey, signingSecret })]` with the Stripe factory from `@synza/stripe`. Exactly one payment provider is required in both storage modes. Other plugin roles must not replace that provider or core commands.
 
-Factories return plain contribution objects with an identifier, tables, and optional payment preparation. Configuration stays in factory closures. Core resolves these contributions; there is no registration layer or generic hook framework.
+Factories return plain contributions: identifier, tables, and payment capabilities. The provider supplies the generated managed app privately. Core resolves contributions before startup.
 
 Reject duplicate plugin identifiers, table-name collisions, and multiple payment providers. Core owns startup, admission, operation binding, and processor lifetime. Stripe supplies its tables, provider capabilities, webhook ingress, and processor implementation.
 
 The host passes Plan declarations as `plans`. Creation validates declarations but does not retain or publish the catalog. Dashboard execution and a plugin-authoring SDK are outside the implemented interface.
 
-Supplied-Jazz instances expose the [[billingApi|server methods]], Customer HTTP commands, and Stripe webhook ingress. [Setup work](../../todo.md/setup.md) tracks managed-storage and lifecycle integration.
+Both storage modes expose the [[billingApi|server methods]], Customer HTTP commands, and Stripe webhook ingress.
 
 ### Host-managed generation
 
@@ -232,7 +206,7 @@ export const permissions = schema.definePermissions({
 });
 ```
 
-Generate table definitions, not a separate deployed billing app. The host combines the generated billing permissions with its app permissions. Keep table names distinct: object spread overwrites duplicate keys, and permission spread replaces rules for the same table rather than combining them.
+Keep table names distinct: object spread overwrites duplicate keys, and permission spread replaces rules for the same table rather than combining them.
 
 Every table needs a permission entry. Generated billing rules deny every direct client read and write under [[authorization#Native data access|the server-only billing boundary]]. Host composition must preserve those denials. An empty entry denies every operation; an omitted operation is denied. Compose rules through the complete schema's permission builder.
 
@@ -249,43 +223,71 @@ Jazz validates the supplied permission definitions and enforces the resulting ru
 
 For an existing store, preserve the current schema snapshot before upgrading packages or changing definitions. Regenerate the billing module to capture package definition changes before reviewing whole-app migrations.
 
-Run Synza generation after configuration or package changes. Review the complete app's schema changes, run `jazz-tools migrations create --name <name>`, resolve every generated `TODO`, then run `jazz-tools generate` and `jazz-tools generate --check`. The host owns this whole-app workflow.
+Run Synza generation after configuration or package changes. Review the complete app's schema changes, run `jazz-tools migrations create --name <name>`, resolve every generated `TODO`, then run `jazz-tools generate`. Each app's owning project checks source freshness during its build with `jazz-tools generate --check --schema-dir <project>`.
 
 Runtime code imports `app` and row types from `jazz.generated` and permissions from `jazz.permissions.json`, not authoring `schema.ts`. Jazz generates `jazz.app.json`, `jazz.permissions.json`, and bindings. Keep those artifacts together; do not edit them by hand. Migrations are included in the generated app, not mounted through `migrations/index.ts` or an explicit `{ migrations }` option.
+
+Jazz's native project-level freshness validation remains unchanged. Hosts already using Jazz compose billing into their complete app and supply the instance. Synza-managed setup supplies the billing app for hosts without an existing Jazz app; independent app coexistence is not a required setup path.
+
+Synza checks required billing compatibility before acquiring storage. Native permission validation can create the SQLite directory before rejecting invalid rules; it does not guarantee a side-effect-free preflight.
 
 Do not merge an independent Synza migration history into the host app. Generate and check the complete app, not unresolved Synza schema fragments.
 
 Jazz's [generation contract](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/CHANGELOG.md) and [Better Auth example](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/examples/auth-betterauth-chat/schema.ts) establish the assembly pattern. The [configured-host check](../../packages/cli/test/integration.test.ts) exercises Synza generation, native Jazz generation, and Promise startup without prior migrations or data. It does not prove migration-history preservation or an existing-store upgrade. It uses memory storage and a Stripe transport double, not a live provider.
 
+### First principles
+
+Four things are separate.
+
+- Server process: runs your application.
+- Synza processor: a background loop inside that process. It handles retained billing work.
+- Jazz instance: holds database connections, file handles, and other resources.
+- Billing data: stored on disk or in a remote core.
+
+Closing Jazz releases resources; it does not delete durable billing data. Memory storage is temporary and keeps its data only in memory.
+
 ### Synza lifecycle
 
-The host awaits asynchronous creation before billing traffic. Strict startup is selected. Processor and resource cleanup stay internal. Supplied-Jazz creation implements this path; managed resource initialization remains unfinished.
+Synza owns its processor in both modes. Storage ownership determines who closes Jazz.
+
+Reuse one billing instance across requests. Its processor waits when idle, keeping Jazz and webhook admission open. Idle waiting is not shutdown.
 
 - Await `createSynza(...)` before admitting billing traffic. It resolves when required resources are usable, startup discovery is active, and the processor has started; the backlog need not be empty. Recovery starts even without incoming requests.
 - Resource usability, safe durable webhook receipt, and processor execution are distinct internal conditions, not three required public readiness methods. Strict startup does not admit webhook traffic merely because storage works.
 - If an internal processor-loop failure stops processing, reject new billing calls, including webhook ingress, until supervised recovery restores the startup conditions above. HTTP requests return 503; trusted server calls fail with [[billingApi#Shared errors|SERVICE_UNAVAILABLE]]. An individual failed or blocked event does not make Synza unavailable. No separate outage-admission mode is selected.
 - Admission closure alone does not cancel already admitted work, roll back accepted changes, or authorize replacement operations. Preserve original identities, confirmed progress, and uncertain outcomes under [[stripeExecution#Processing and recovery decisions|recovery rules]]. Failed or uncertain durable webhook receipt still follows the ingress rules.
-- On startup failure, creation rejects and Synza cleans up resources it created, not host-managed Jazz. Preserve the startup error and make cleanup failures visible.
-- Instance disposal closes admission and stops new processor claims. Let the active processor step finish, then await processor exit. Disposal has no fixed completion bound and need not empty the queue.
-- Admitted calls remain owned by their callers. Disposal does not interrupt them or separately stop callback waiting. The host owns request cancellation and process termination; Synza adds no process-wide handlers or cleanup-retry API.
-- Processor exit does not prove that caller-owned operations or native database work ended. Coordinate database release with its owner; never close supplied host-managed Jazz.
+- Failed or interrupted startup releases Synza-created resources, not supplied Jazz. Preserve the original failure and report cleanup failures under [[storage#Resource ownership and Effect bridges|storage ownership]].
+- Admitted billing calls and HTTP/webhook handlers keep caller context and cancellation. Synza waits for their execution and cleanup; the host need not drain billing calls first.
+- Scope closure rejects new calls and processor claims, waits for active processor work and admitted calls, then closes Synza-managed Jazz. Supplied Jazz stays open. Cleanup has no fixed completion bound and need not empty the queue.
+- The host owns its HTTP server, arbitrary application work, request cancellation, and process termination. Initiate scope closure outside admitted billing calls; closing from an admitted call can wait for itself.
+- An interrupted Effect can leave an external SDK Promise running. Draining admitted calls does not prove remote cancellation or rollback.
 - Accepted unfinished work remains recoverable when disposal never runs. Cancellation or process termination does not establish local rejection or remote failure. Follow [[stripeExecution#Processing and recovery decisions|processing and recovery rules]].
 
-Successful root Promise creation retains processing for the long-running process lifetime. It exposes no disposal method and installs no process-wide handlers. Generic graceful-shutdown attachment remains unfinished; it is not a prerequisite for basic startup. Effect creation acquires processing in the caller's scope, whose closure invokes cooperative cleanup.
+Promise creation accepts an optional runtime-only `onShutdown` registration hook. Synza supplies an awaitable shutdown callback; the host registers it with its lifecycle and returns an optional synchronous unregister function. This is not an app-event callback.
 
-[[appEvents#Dispatch and failures|Callback waiting]] follows its enclosing call or processor step. A pending handler can delay processor disposal; the host bounds its callback work.
+Registration runs before storage acquisition and must return synchronously. A host that is already stopping can invoke the callback during registration. Creation then rejects without admitting billing traffic. Registration failure prevents startup.
 
-Synza manages its processor in both Jazz management modes and never closes the supplied host-managed instance. Startup discovery runs without incoming requests. Internal lifecycle integration remains implementation and verification work.
+The host invokes and awaits the callback outside admitted billing calls. It interrupts pending startup or closes the running scope, then waits for cleanup. Concurrent and repeated calls share completion and cleanup failure; they do not retry release.
 
-Verify initialization and internal cleanup across repeated billing operations with one supplied Jazz instance. Synza must preserve host ownership and leave that instance open. This check does not settle duplicate Synza configuration or shared-instance cleanup policy.
+Failed startup removes the registration. Cleanup also attempts registration removal after resource release; removal failure remains observable. If registration throws before returning an unregister function, the host owns removal of any registration it retained.
 
-A framework or platform integration can coordinate internal cleanup with the host lifecycle. Generic-server shutdown notification remains implementation and verification work under the cleanup rules above. Host-managed Jazz shutdown does not imply coordinated processor cleanup. Do not install process-wide handlers as an assumed contract. Crash recovery must remain correct when graceful cleanup never runs.
+```ts
+const billing = await createSynza({
+  ...billingOptions,
+  storage: { type: "sqlite", path: "./data/billing" },
+  onShutdown: (shutdown) => hostLifecycle.registerShutdown(shutdown),
+});
+```
 
-For host-managed startup, compose and generate the complete Jazz app first. `createSynza(...)` awaits the supplied Jazz instance's `ready()` internally. The host does not need a separate readiness call. Initialization does not transfer ownership or replace the host's schema or permissions. The host retains control of its Jazz instance.
+`hostLifecycle.registerShutdown` is the host's API, not a Synza export. The host stops HTTP admission, awaits Synza cleanup, then releases host-owned resources such as supplied Jazz.
 
-For Synza-managed startup, `createSynza(...)` initializes the configured Jazz resources, prepares the complete billing app, and starts discovery and processing. All selected startup conditions must succeed before creation resolves.
+Promise instances expose `close(): Promise<void>` for the same shutdown operation. Call it outside admitted billing calls.
 
-[[storage#Resource ownership and Effect bridges|Storage ownership]] owns the Effect bridge mechanism and source evidence for preserving observable cleanup failures. These mechanisms do not change the lifecycle guarantees above.
+Without registration or an explicit close, successful Promise creation keeps processing for the server process lifetime. Synza adds no process-wide handlers. Effect creation uses the caller's scope instead; closing that scope runs cleanup.
+
+[[appEvents#Dispatch and failures|Callback waiting]] follows its enclosing call or processor step. A pending handler can delay scope cleanup; the host bounds its callback work.
+
+`createSynza(...)` awaits supplied Jazz readiness internally. The host needs no separate `ready()` call. Initialization does not transfer ownership or replace the host's schema or permissions.
 
 A scoped Effect Layer remains a lifecycle implementation candidate, not a required public interface.
 
@@ -320,13 +322,15 @@ Before incompatible upgrades, the host stops all old billing execution, includin
 
 ## Interface completion
 
-Supplied-Jazz startup and host-managed generation have concrete interfaces above. Complete Synza-managed `storage`, optional `platform`, and framework lifecycle wiring.
+Platform adapters remain targets. Promise hosts call `close()` or register shutdown through `onShutdown`; Effect hosts close their scope. [Setup work](../../todo.md/setup.md) tracks implementation gaps and native compatibility limits.
+
+Private source-package exports do not establish standard Node installation support. The release build and installed-package check remain tracked in [Setup work](../../todo.md/setup.md); do not substitute source-workspace checks for that guarantee.
 
 A backend-client session is not the Jazz backend instance accepted by storage.
 
-Exact worker connection fields, the platform adapter's method interface, and cross-process readiness remain interface completion and verification work. Runtime admission after processor failure follows [[setup#Integration configuration and lifecycle#Synza lifecycle|Synza lifecycle]]. Store capabilities do not establish verified execution support.
+Complete the platform adapter methods, worker connection fields, and cross-process readiness. A host integration initiates scoped cleanup and coordinates host-owned work without process-wide handlers. Basic startup does not require that integration.
 
-[[billingApi#Interface completion|Billing API]] owns the remaining billing method types and wiring. Configuration syntax does not change billing behavior or resource ownership.
+[[billingApi#Interface completion|Billing API]] owns its public type contract and links remaining validation. Configuration syntax does not change billing behavior or resource ownership.
 
 ## Official documentation
 
@@ -341,6 +345,6 @@ The proposed guide outline starts with four host questions:
 
 This outline selects no plugin syntax. [[storage|Storage]], [[authorization|Authorization]], and [[declarations|Feature and Plan declarations]] own the corresponding requirements; the configuration contract above connects them.
 
-Start with one-import SQLite object configuration, then expose Remote Core, memory, and Vercel store choices in adapter sections or tabs.
+Start with one-import SQLite object configuration, then explain Remote Core and memory alternatives. Link proposed platform options separately.
 
-Explain management and application-shared versus separate databases on that page. Link deployment guidance for processor hosting and link setup guidance for generation, asynchronous startup, and shutdown. Keep Vercel explicitly proposed until verified; do not present store support as execution support. Public documentation must describe the implemented release when published.
+Explain management and shared versus separate databases. Link processor hosting, generation, startup, and shutdown guidance. Public documentation must describe the implemented release and distinguish proposed support.

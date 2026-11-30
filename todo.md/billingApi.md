@@ -14,7 +14,7 @@ Complete the agreed server, HTTP, browser-command, and local-read interfaces. Do
     - [x] [done] Expose Customer summaries and local financial reads on both configured server surfaces.
       - Outcome: get/list return local Customer, Subscription, and eligible Entitlement summaries. Invoice and saved-method lists return accepted observations without provider calls.
       - Evidence: [Customer reads](../packages/synza/test/customer/query.test.ts), [financial boundary](../packages/synza/test/billing/financialQuery.test.ts), [configured surfaces](../packages/stripe/test/setup/billingReads.test.ts), and [generated-host execution](../packages/cli/test/integration.test.ts).
-      - Limits: native Jazz and local provider/capability doubles. Lists scan matching local records before pagination; bounded production query work and live-provider compatibility remain unverified. [Stripe execution](stripeExecution.md#missing-integration) owns observation consistency.
+      - Limits: native Jazz and local provider/capability doubles. Lists scan matching local records before pagination; bounded production query work and live-provider compatibility remain unverified. [Stripe execution](stripeExecution.md#runtime-integration) owns observation consistency.
     - [x] [done] Expose trusted server portal navigation on both configured surfaces.
       - Outcome: existing active Customers can open merchant-default sessions after destination approval and provider-association recovery. [Portal journey](../lat.md/journeys/openCustomerPortal.md) owns independent-session and removal-admission rules.
       - Evidence: [shared operation](../packages/synza/src/customer/customerPortal.command.ts), [Stripe execution](../packages/stripe/src/customer/customerPortal.command.ts), [configured portal checks](../packages/stripe/test/customer/portal.test.ts), and [public types](../packages/stripe/typetest/portal.types.ts).
@@ -32,4 +32,4 @@ Public exports: [Effect](../packages/synza/src/effect.ts) and [root](../packages
 
 - [x] [done] Define internal [identification and HTTP contracts](../packages/synza/src/http/billing.handler.ts).
   - Evidence: one `identify` callback. [Internal composition](../packages/synza/src/setup/synza.binding.ts) shares Effect/Promise operations and delegates the original Request.
-  - Outcome: `identify` is configured on supplied-Jazz instances; public types are exported on both server surfaces. HTTP routing, parsing, authorization, and error encoding use the shared core boundary.
+  - Outcome: `identify` is configured on instances in both storage modes; public types are exported on both server surfaces. HTTP routing, parsing, authorization, and error encoding use the shared core boundary.

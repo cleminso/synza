@@ -31,6 +31,13 @@ export function stripe(options: {
     id: "stripe",
     tables: stripeTables,
     payment: {
+      loadApp: async () => {
+        const [{ app }, { default: permissions }] = await Promise.all([
+          import("../jazz/managed-app/jazz.generated.ts"),
+          import("../jazz/managed-app/jazz.permissions.json", { with: { type: "json" } }),
+        ]);
+        return { app, permissions };
+      },
       prepare: (context) =>
         prepareStripeBilling({
           ...captured,

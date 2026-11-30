@@ -8,7 +8,8 @@ export type {
 } from "./catalog/catalog.model.ts";
 export { SynzaError } from "./error/synzaError.ts";
 export { createSynzaPromise as createSynza } from "./setup/createSynza.ts";
-export type { SynzaConfig, SynzaOptions } from "./setup/createSynza.ts";
+export type { SynzaConfig, SynzaPromiseOptions as SynzaOptions } from "./setup/createSynza.ts";
+export type { SynzaStoreConfig } from "./setup/synza.storage.ts";
 export type { Identify, IdentifyContext, CustomerIdentity } from "./http/billing.handler.ts";
 export { check, report } from "./entitlement/allowance.promise.ts";
 export type {

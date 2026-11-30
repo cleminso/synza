@@ -16,8 +16,9 @@ Complete Customer identity, setup, provider synchronization, and removal. The ho
     - [x] [done] Synchronize after local acceptance. Reuse associations, retain unknown creation evidence, preserve unrelated Stripe metadata, and checkpoint only confirmed results.
     - [x] [done] Accept durable removal intent, retain the Stripe cleanup inventory and step evidence, and require verified cleanup before atomic local deletion.
     - [x] [done] Connect retained purchase recovery and late Checkout/upgrade notifications to removal through [Stripe execution](stripeExecution.md#remote-mutation-recovery) and [Subscriptions](subscriptions.md). Unresolved work blocks removal until it can be reconciled.
-    - [ ] Connect upsert/removal and authorized automatic HTTP setup through [Billing API](billingApi.md); use its get/list summaries without duplicating read policy.
-      - [Setup](setup.md) exposes supplied-Jazz upsert/removal. [Billing API](billingApi.md) exposes local summaries; automatic HTTP setup remains unfinished.
+    - [x] [done] Connect upsert/removal and authorized automatic HTTP setup through [Billing API](billingApi.md); use its get/list summaries without duplicating read policy.
+      - Outcome: configured instances in both storage modes bind Customer commands and summaries. Authorized HTTP commands use the shared automatic setup operation.
+      - Evidence: [operation binding](../packages/synza/src/setup/synza.binding.ts), [transaction-local HTTP setup](../packages/synza/test/http/setupCustomer.test.ts), and [assembled commands](../packages/stripe/test/setup/http.test.ts).
     - [ ] Verify concurrent setup/defaults, profile clearing, metadata ownership, lost responses, removal races, partial cleanup, uncertain final deletion, and fresh ID reuse after completion.
   - Complete when: hosts can set up and remove Customers through the public surfaces, with correct Free defaults and provider coordination, without duplicate identities or premature deletion.
 

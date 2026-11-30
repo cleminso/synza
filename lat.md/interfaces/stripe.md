@@ -37,7 +37,7 @@ The host configures one snapshot webhook registration, one signing secret, and o
 
 The host owns credentials and registration configuration. Build the public webhook URL from the explicit deployed API origin, configured root path, and `/webhook`. The default path is `/synza/webhook` under [[billingApi#Client commands|HTTP routing]]. Do not discover the public URL from request headers or register it automatically.
 
-Credential rotation within the same scope is allowed. Synza does not promise persistent destination binding or automatic mismatch detection. Exact configuration property names remain implementation work.
+Credential rotation within the same scope is allowed. Synza does not promise persistent destination binding or automatic mismatch detection. The Stripe plugin accepts `apiKey`, `signingSecret`, and optional `stripeConfig` under [[setup#Integration configuration and lifecycle#Plugin configuration|Plugin configuration]].
 
 Initial subscription operations use `charge_automatically` and the Stripe `card` payment-method type. Configure cards explicitly; do not inherit Dashboard-enabled payment methods. `send_invoice`, non-card methods, and delayed-payment methods are outside this scope. This restriction does not remove local financial-summary reads or observation of provider records.
 

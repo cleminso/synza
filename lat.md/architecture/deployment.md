@@ -49,7 +49,7 @@ A frontend on Vercel can use an existing backend elsewhere for Synza. A separate
 
 Instance management does not establish backup support. [[storage#Backup and restore|Storage]] owns backup and copy constraints.
 
-The host owns backup and restore for host-managed Jazz. For Synza-managed Jazz, backup support and responsibility remain undecided per storage type. Managing a remote connection does not grant control of the core's storage.
+The host owns backup arrangements and restore validation in both management modes. For managed SQLite, follow Jazz's consistent backup procedure for the complete store. For Remote Core, arrange storage backups with the core operator. Synza manages the connection, not the operator's storage. Memory has no durable backup guarantee.
 
 Do not assume automatic backups. Check [Jazz's backup support](https://jazz.tools/docs/operating/backups-and-upgrades) for the selected store.
 

@@ -20,7 +20,7 @@ Read the [glossary](../GLOSSARY.md) for language, then follow the relevant view 
 - [[architecture|Architecture]] — Responsibility, authority, and execution guarantees.
 - [[interfaces|Interfaces]] — Host and provider integration contracts.
 
-For Synza and Jazz integration, start with [[setup|Setup and lifecycle]], then follow [[storage|Storage]] for database choices and [[deployment|Deployment]] for execution placement and verification status.
+For Synza and Jazz integration, start with [[setup#Integration configuration and lifecycle#First principles|First principles]] and [[setup|Setup and lifecycle]]. Follow [[storage|Storage]] for database choices and [[deployment|Deployment]] for execution placement and verification status.
 
 For new behavior, start with domain rules, then trace the journey, architecture, and interfaces. These views do not prescribe source folders or DDD bounded contexts.
 

@@ -124,8 +124,7 @@ describe("Configured billing HTTP operations", () => {
               : Effect.succeed({ url: "https://billing.stripe.com/session" }),
         },
       });
-      const portalRequest = () =>
-        command({ returnUrl: "/billing" }, "/synza/api/customer-portal");
+      const portalRequest = () => command({ returnUrl: "/billing" }, "/synza/api/customer-portal");
       const failed = yield* runtime.effects.handler(portalRequest());
       assert.strictEqual(failed.status, 503);
       assert.deepStrictEqual(yield* Effect.promise(() => failed.json()), {
@@ -214,6 +213,7 @@ describe("Configured billing HTTP operations", () => {
       const scope = yield* Effect.acquireRelease(Scope.make(), (scope) =>
         Scope.close(scope, Exit.void),
       );
+      yield* Effect.addFinalizer(() => Effect.sync(() => release({ customerId: "customer" })));
       const stopped = yield* Deferred.make<void>();
       const admission = yield* startSynzaRuntime({
         run: Deferred.await(stopped),
@@ -225,9 +225,12 @@ describe("Configured billing HTTP operations", () => {
       const runtime = bindSynzaOperations({ ...options, runtime: admission });
       const pending = yield* runtime.effects.handler(command(selection)).pipe(Effect.forkChild);
       yield* Deferred.await(entered);
-      yield* Scope.close(scope, Exit.void);
+      const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
+      yield* Deferred.await(stopped);
+      assert.isUndefined(closing.pollUnsafe(), "Shutdown must wait for admitted identification.");
       release({ customerId: "customer" });
       const response = yield* Fiber.join(pending);
+      yield* Fiber.join(closing);
       assert.strictEqual(response.status, 200);
       assert.strictEqual((yield* db.all(app.synza_subscriptions)).length, 1);
       const rejected = yield* runtime.effects.handler(command(selection));

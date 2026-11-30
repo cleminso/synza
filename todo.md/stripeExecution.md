@@ -12,9 +12,9 @@ Recover retained paid mutations without activating disabled Customers.
   - Evidence: [paid removal checks](../packages/stripe/test/customer/paidRemoval.test.ts) cover grouped and ungrouped resume, interrupted scheduling, creation-checkpoint recovery, late resources, terminal cleanup, and removal after source renewal and termination.
   - Limits: native Jazz and Stripe HTTP doubles. Unfinished senders and unknown creation remain blocked. Live Stripe and separate-process recovery remain unverified.
 
-## Missing integration
+## Runtime integration
 
-Connect the scoped runtime to complete host initialization.
+Configured startup connects the scoped runtime. Setup owns remaining host-integration verification.
 
 - [x] [done] Keep exact-assignment observations consistent across accepted operation aliases.
   - Outcome: [observation storage](../packages/stripe/src/subscription/observation.storage.ts) maintains exact-assignment observations under [Subscription linkage](../lat.md/architecture/stripeSchema.md#subscription-linkage).
@@ -22,7 +22,7 @@ Connect the scoped runtime to complete host initialization.
   - Limits: native Jazz with transport and acceptance-fault doubles. Existing divergent observations are not repaired. Live-provider and separate-process behavior remain unverified.
   - Exclusions: schema and request-history changes, timestamp ordering, and provider calls during reads.
 
-- [ ] [ready] Complete managed-storage and host-lifecycle integration for the [scoped runtime](../packages/stripe/src/setup/stripe.runtime.ts) under [Setup](setup.md). Supplied-Jazz startup and compatibility checks already exist.
+- Managed storage and supplied-Jazz startup use the same [scoped runtime](../packages/stripe/src/setup/stripe.runtime.ts). [Setup](setup.md) owns native compatibility, remaining validation, and implemented [shutdown wiring](setup.md).
 
 ## Verification
 
@@ -68,7 +68,7 @@ Retained [receipt checks](../packages/stripe/test/webhook/receipt.test.ts) cover
 
 Focused evidence: [assembled runtime checks](../packages/stripe/test/setup/billingLifecycle.test.ts) cover signed delivery, duplicate receipt, SQLite close/reopen before dispatch, fatal discovery failure, cooperative disposal during active verification, and preservation of supplied storage. [Invoice checks](../packages/stripe/test/subscription/invoicePaidRenewal.test.ts) cover historical attribution, reordered settlement, ownership/input fencing, rollback, and uncertain-completion replay. Provider HTTP uses a read-only double.
 
-Limits: existing-store upgrades and live Stripe remain unverified. Supplied-Jazz initialization exists; managed storage and host lifecycle completion remain with [Setup](setup.md). Fresh fixtures do not prove store upgrades.
+Limits: historical store upgrades and live Stripe remain unverified. [Setup](setup.md) owns managed-storage compatibility and implemented shutdown wiring. Its synthetic additive migration check does not establish historical billing-data upgrades.
 
 - [x] [done] Process signed `customer.subscription.updated` through existing lifecycle handling.
   - Evidence: [ingress checks](../packages/stripe/test/webhook/ingress.test.ts) and [paid lifecycle checks](../packages/stripe/test/subscription/scheduledPaid.test.ts) cover receipt, activation, SQLite restart, and stale-metadata rejection.

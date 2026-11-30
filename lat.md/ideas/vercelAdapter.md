@@ -1,12 +1,13 @@
 # Vercel adapter proposal
 
-Vercel integration is proposed, not deferred or verified support. General deployment and billing recovery contracts remain in Architecture.
+Vercel integration is a proposal. Architecture owns deployment and billing recovery contracts.
 
 ## Table of contents
 
 Read the proposed topology before its constraints and verification requirements.
 
 - [Proposed Vercel support](#proposed-vercel-support)
+- [Configuration proposal](#configuration-proposal)
 - [Vercel verification](#vercel-verification)
 
 ## Proposed Vercel support
@@ -25,7 +26,7 @@ Vercel Daemon: Synza internal processor
 
 The adapter would supply Function/worker entrypoint wiring, initialization, connection setup, shutdown handling, and deployment templates or generation. The host supplies billing configuration, provider credentials, Vercel project access, and deployment permissions.
 
-[[setup#Integration configuration and lifecycle#Store examples|Setup examples]] records the proposed `synza/vercel` import and `platform: vercelAdapter()` shape. Await `createSynza(...)` in server TypeScript; do not pass it to `vercel.json`. Vercel configuration declares how to build and run entrypoints and the Daemon.
+Await `createSynza(...)` in server TypeScript; do not pass it to `vercel.json`. Vercel configuration declares how to build and run entrypoints and the Daemon.
 
 Creation initializes configured Jazz resources; Jazz's Vercel store can provision its database resources. Synza creation does not register application deployment infrastructure or launch the Daemon. Cross-process startup conditions still need verification; startup success does not guarantee continued availability.
 
@@ -36,6 +37,40 @@ Daemons restart processes, not interrupted billing operations. Their local disk 
 Daemons currently support production, not previews, and use configured instance counts rather than automatic scaling. Preview processing and cross-process evidence of [[setup#Integration configuration and lifecycle#Synza lifecycle|strict startup]] remain unresolved. Do not gate Jazz connectivity on processor startup when the processor needs that connectivity to start.
 
 This proposal reuses the existing internal inbox and discovery contract; it does not require an external queue service. [[deployment|Deployment]] owns the selected execution target and the boundary between persistence and activation.
+
+## Configuration proposal
+
+These examples describe proposed interfaces, not implemented exports. Managed Vercel storage is deferred; the platform design remains a proposal.
+
+Synza-managed Jazz:
+
+```ts
+import { createSynza } from "synza";
+import { vercelAdapter } from "synza/vercel";
+
+const billing = await createSynza({
+  storage: {
+    type: "vercel",
+    namespace: "billing-production",
+    region: "iad1",
+  },
+  platform: vercelAdapter(),
+});
+```
+
+Host-managed Jazz:
+
+```ts
+import { createSynza } from "synza";
+import { vercelAdapter } from "synza/vercel";
+
+const billing = await createSynza({
+  storage: jazz,
+  platform: vercelAdapter(),
+});
+```
+
+Both excerpts omit Plan and plugin configuration. The host-managed excerpt also omits its generated `app`. Use separate namespaces for each environment. These examples do not configure worker credentials or establish preview processing.
 
 ## Vercel verification
 

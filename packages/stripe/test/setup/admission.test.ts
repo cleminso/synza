@@ -39,7 +39,7 @@ const seedSelection = Effect.fnUntraced(function* () {
 describe("Billing runtime admission", () => {
   // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
   it.effect.each(["http", "promiseHttp"] as const)(
-    "keeps admitted %s handler work caller-owned across disposal",
+    "drains admitted %s handlers without taking execution ownership",
     (surface) =>
       Effect.gen(function* () {
         const db = yield* openWebhookStore();
@@ -50,10 +50,17 @@ describe("Billing runtime admission", () => {
         const released = yield* Deferred.make<void>();
         const finish = yield* Deferred.make<void>();
         const stopGate = yield* Deferred.make<void>();
+        let executions = 0;
+        let responseConstructed = false;
         yield* Effect.addFinalizer(() => Deferred.succeed(finish, undefined).pipe(Effect.asVoid));
         const pending = Deferred.succeed(entered, undefined).pipe(
           Effect.andThen(Deferred.await(finish)),
-          Effect.as(new Response(null, { status: 200 })),
+          Effect.andThen(
+            Effect.sync(() => {
+              responseConstructed = true;
+              return new Response(null, { status: 200 });
+            }),
+          ),
           Effect.ensuring(Deferred.succeed(released, undefined)),
         );
         const admission = yield* startSynzaRuntime({
@@ -73,7 +80,10 @@ describe("Billing runtime admission", () => {
             customerProvider,
             purchaseIntegration: makePurchaseIntegration({ db, tables: app }),
           },
-          handler: () => pending,
+          handler: () => {
+            executions++;
+            return pending;
+          },
         });
         const request = new Request("https://app.example/synza/webhook");
         const handle = () =>
@@ -82,14 +92,19 @@ describe("Billing runtime admission", () => {
             : Effect.promise(() => runtime.promise.handler(request));
         const host = yield* handle().pipe(Effect.forkChild);
         yield* Deferred.await(entered);
-        yield* Scope.close(scope, Exit.void);
-        yield* Effect.yieldNow;
+        const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
+        yield* Deferred.await(stopGate);
+        assert.isUndefined(closing.pollUnsafe(), "Disposal must wait for admitted handlers.");
         assert.isFalse(Deferred.isDoneUnsafe(released), "Admitted work stays caller-owned.");
         assert.isUndefined(host.pollUnsafe(), "Disposal must not cancel admitted work.");
+        assert.isFalse(responseConstructed);
         assert.strictEqual((yield* handle()).status, 503);
+        assert.strictEqual(executions, 1, "Closed admission must not invoke the handler.");
         yield* Deferred.succeed(finish, undefined);
         const result = yield* Fiber.join(host);
+        yield* Fiber.join(closing);
         assert.strictEqual(result.status, 200);
+        assert.isTrue(responseConstructed);
         assert.isTrue(Deferred.isDoneUnsafe(released));
         assert.isEmpty(yield* db.all(app.synza_customers.orderBy("id")));
       }),

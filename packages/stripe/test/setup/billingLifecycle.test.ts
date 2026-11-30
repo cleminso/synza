@@ -279,7 +279,7 @@ describe("Assembled Stripe billing", () => {
   // @lat: [[appEvents#Dispatch and failures]]
   // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
   it.effect.each(["effect", "promise"] as const)(
-    "leaves the trusted named callback caller-owned across shutdown for the %s result",
+    "drains the trusted named callback without cancelling the %s caller",
     (surface) =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
@@ -300,10 +300,10 @@ describe("Assembled Stripe billing", () => {
       const callback = new Promise<void>((resolve) => {
         resolveCallback = resolve;
       });
-      yield* Effect.addFinalizer(() => Effect.sync(resolveCallback));
       let namedCalls = 0;
       let catchAllCalls = 0;
       const scope = yield* Effect.acquireRelease(Scope.make(), (owned) => Scope.close(owned, Exit.void));
+      yield* Effect.addFinalizer(() => Effect.sync(resolveCallback));
       const runtime = yield* startStripeBilling({
         db, tables: app, apiKey: "unused_test_key", signingSecret,
         stripeConfig: { httpClient: transport.httpClient },
@@ -334,12 +334,17 @@ describe("Assembled Stripe billing", () => {
       assert.isTrue(accepted.subscriptions.some((row) => row.customerId === customer.id));
       assert.strictEqual(namedCalls, 1);
       assert.strictEqual(catchAllCalls, 0);
-      yield* Scope.close(scope, Exit.void);
-      yield* Effect.yieldNow;
+      const closing = yield* Scope.close(scope, Exit.void).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const refused = yield* runtime.effects.getCustomer({ id: "callback-customer" }).pipe(Effect.flip);
+      assert.strictEqual(refused.code, "SERVICE_UNAVAILABLE");
+      assert.isUndefined(closing.pollUnsafe(), "Disposal must wait for the admitted callback.");
       assert.isUndefined(host.pollUnsafe(), "Disposal must not finish the caller-owned callback.");
       assert.strictEqual(catchAllCalls, 0);
       resolveCallback();
       const result = yield* Fiber.join(host);
+      yield* Fiber.join(closing);
       assert.isTrue(Exit.isSuccess(result));
       if (Exit.isSuccess(result)) assert.deepStrictEqual(result.value, {
         status: "accepted", paymentUrl: null, requiredAction: null,

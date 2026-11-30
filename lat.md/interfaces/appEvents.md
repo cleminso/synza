@@ -12,7 +12,7 @@ Read the purpose and trigger scope before using callbacks for host reactions.
 - [Dispatch and failures](#dispatch-and-failures)
 - [Best-effort delivery](#best-effort-delivery)
 - [Worked example](#worked-example)
-- [Interface completion](#interface-completion)
+- [Callback return values](#callback-return-values)
 
 ## Purpose and ownership
 
@@ -34,16 +34,12 @@ The host supplies an optional `on` map in existing server configuration. `custom
 
 The agreed event payload contains only the public `customerId`. The named handler receives `{ payload }`. The catch-all handler (`*`) receives `{ event: { name, payload } }`. No provider object, subscription snapshot, or delivery identity is supplied.
 
-This example illustrates configuration and the existing Promise read surface, not implemented exports or complete construction. `billing` denotes the configured server instance; callbacks run after initialization.
+Callbacks can run during startup recovery before creation returns. Use the payload and host resources available before creation. Do not depend on the returned `billing` variable.
 
 ```ts
 const on = {
-  "customer.updated": async ({ payload }) => {
-    const customer = await billing.getCustomer({
-      id: payload.customerId,
-    });
-
-    console.log("Current billing state", customer);
+  "customer.updated": ({ payload }) => {
+    console.log("Billing changed for", payload.customerId);
   },
   "*": async ({ event }) => {
     console.log("App event", event.name, event.payload.customerId);
@@ -51,7 +47,7 @@ const on = {
 };
 ```
 
-Reuse [[billingApi#Server-only Customer methods|Customer reads]] rather than adding an event-specific summary. The returned Customer can be missing or reflect later accepted changes. It is not a snapshot of the triggering change. Use [[billingApi#Allowance checks and reporting|allowance checks]] for current access decisions.
+After creation, consumers can use [[billingApi#Server-only Customer methods|Customer reads]] rather than an event-specific summary. The returned Customer can be missing or reflect later accepted changes. It is not a snapshot of the triggering change. Use [[billingApi#Allowance checks and reporting|allowance checks]] for current access decisions.
 
 Stripe and Synza use `customer.updated` for different facts. Synza does not forward provider events by matching names.
 
@@ -104,7 +100,7 @@ A Customer pays for Pro. The incoming webhook and the outgoing app notification 
 1. Synza verifies the webhook and durably accepts recoverable pending work before returning `2xx`.
 2. The internal processor verifies Pro terms and qualifying settlement. Checkout completion alone grants no access.
 3. Jazz accepts Pro activation, related Entitlement changes, and processing completion atomically.
-4. Synza attempts the named callback, then the catch-all handler. Both receive the Customer ID; the named example reads current accepted state.
+4. Synza attempts the named callback, then the catch-all handler. Both receive the Customer ID, not a subscription snapshot.
 
 The same callback contract applies when a server command replaces one Free Plan with another. A provider webhook is not required to produce an app event.
 
@@ -122,8 +118,8 @@ The same callback contract applies when a server command replaces one Free Plan 
 
 These are agreed target outcomes and explanatory examples, not evidence of implemented or tested behavior.
 
-## Interface completion
+## Callback return values
 
-Complete callback types and configuration wiring without adding another billing read interface or event runtime.
+Callbacks return `void` or `Promise<void>` on both server execution surfaces.
 
-Exact callback return types and Effect integration remain interface work. Preserve the agreed completion and failure rules on both [[billingApi#Execution surfaces|execution surfaces]].
+Returning an Effect does not execute it. Effect hosts must execute callback work before their returned Promise resolves. Preserve the agreed [[appEvents#Dispatch and failures|completion and failure rules]] on both [[billingApi#Execution surfaces|execution surfaces]].

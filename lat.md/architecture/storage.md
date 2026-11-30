@@ -1,8 +1,8 @@
 # Storage
 
-Jazz stores authoritative billing state. Management modes and host schema generation are agreed targets, not implemented integrations.
+Jazz stores authoritative billing state. Management mode assigns schema and resource ownership; store choice determines where data lives.
 
-Schema and execution mechanisms need implementation. [[deployment|Deployment]] owns execution placement; [[stripeExecution#Processing and recovery decisions|Stripe execution]] owns billing processing and recovery.
+[[setup|Setup]] owns configuration and lifecycle. [[deployment|Deployment]] owns execution placement; [[stripeExecution#Processing and recovery decisions|Stripe execution]] owns billing recovery.
 
 ## Table of contents
 
@@ -33,7 +33,7 @@ The mode identifies who manages the Jazz instance. It does not change data owner
 | Concern | Host-managed Jazz | Synza-managed Jazz |
 | --- | --- | --- |
 | Instance | Host supplies its existing Jazz instance. | Host supplies a Synza storage configuration object; Synza creates the Jazz instance. |
-| Schema and migrations | Host includes generated billing tables in one complete app and manages that app's migration history with Jazz CLI. | Synza manages its complete billing schema and migrations. |
+| Schema and migrations | Host supplies the complete generated app and owns its whole-app migration history. | Synza supplies its complete generated billing app and owns its migration history. |
 | Permissions | Host composes generated billing deny rules with its app permissions, preserving server-only billing access. | Synza manages server-only billing permissions. |
 | Startup and cleanup | Host manages the instance lifecycle. Synza does not close it. | Synza initializes and closes the resources it creates. |
 
@@ -43,13 +43,13 @@ Both modes keep billing database access server-side. Billing HTTP commands do no
 
 ## Resource ownership and Effect bridges
 
-Synza releases resources it creates and never closes supplied host-managed Jazz. Effect integration must preserve this ownership and make cleanup failures observable.
+Effect bridges must preserve resource ownership and expose cleanup failures.
 
-Use a non-owning Effect bridge when Synza controls cleanup. Jazz's owning Effect layers suppress close errors; they do not establish observable internal cleanup failures. Preserve failures when releasing Synza-created resources. Startup cleanup must also retain the original initialization failure.
+Use a non-owning bridge when Synza controls cleanup. Preserve both the startup failure and any cleanup failure. A rejected native close produces a safe diagnostic and fails Effect scope cleanup.
 
 Evidence: Jazz's [database bridge](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/src/effect/jazz.ts) exposes non-owning `fromDb` / `layerDb`; its [backend bridge](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/src/effect/jazz-backend.ts) exposes non-owning `fromJazz` / `layerJazz`. Owning `layer` finalizers ignore close errors. This distinguishes adapter behavior from Synza's lifecycle requirement.
 
-[[setup#Integration configuration and lifecycle#Synza lifecycle|Setup and lifecycle]] owns startup and processor disposal. Processor exit does not establish that caller-owned or native database work ended. Storage ownership and lifecycle wiring remain implementation and verification work.
+[[setup#Integration configuration and lifecycle#Synza lifecycle|Synza lifecycle]] owns admission drainage, shutdown order, and caller responsibility.
 
 ## Database sharing and connections
 
@@ -57,7 +57,7 @@ Management, database sharing, and store placement answer separate questions. The
 
 - The host can use its application database or a separate billing database. A separate database does not require a separate Synza service.
 - Host-managed Jazz can be the application's instance or a second instance managed by the host. A shared app needs one complete schema, permission set, and migration history under [[setup#Integration configuration and lifecycle#Host-managed generation|host-managed generation]].
-- Synza-managed Jazz uses Synza's complete billing app. Do not point that billing-only app at an existing application store. Use host-managed composition for a shared application database.
+- Synza-managed Jazz requires a dedicated target for Synza's complete billing app. Never point it at a target used by separately created host Jazz. Use host-managed composition for a shared application database.
 - Select the intended store and environment. Do not require a universal caller-supplied `appId`: embedded stores manage their identity; remote configuration identifies an existing core.
 - Separate processes reach the same authority through supported Jazz connections. They do not share one JavaScript instance or independently open the same SQLite directory.
 - A worker can use a trusted backend client through the main Jazz backend. Exact worker connection fields remain unresolved. A second publishing backend must use the coordinated complete app, not an independent billing migration history.
@@ -65,7 +65,9 @@ Management, database sharing, and store placement answer separate questions. The
 
 Synza closes connections it creates, not supplied host-managed Jazz or a remote core. Calling a creation API does not prove exclusive resource ownership; avoid configurations that reopen or reconfigure the host's store.
 
-Handling duplicate Synza configurations and shared-instance cleanup remains undecided.
+Synza rejects known duplicate acquisitions with `CONFLICT`: the same supplied Jazz instance, an absolute resolved SQLite path, or a normalized remote URL and app ID. Managed targets are checked before native creation. Memory configurations create independent targets.
+
+These process-local claims do not detect every alias, separately created host Jazz, or other processes. The host must isolate managed targets. Successful cleanup releases the claim; failed close retains it until process exit.
 
 ### Sharing examples
 
@@ -103,9 +105,9 @@ The separate billing databases contain billing tables, not the host application'
 
 Management mode and store choice are independent. The table records Jazz store capabilities, not verified Synza runtime support.
 
-SQLite, Remote Core, memory, and Vercel are initial store targets. SQLite is the basic official-documentation example, not an automatic runtime fallback. [[deployment|Deployment]] separates store targets from selected execution support.
+SQLite is the basic documentation example, not an automatic fallback. [[setup#Integration configuration and lifecycle#Storage and platform configuration|Setup]] defines Synza configuration; [[deployment|Deployment]] defines execution support.
 
-The factory calls below are native Jazz interfaces used internally. Hosts configure Synza-managed stores with [[setup#Integration configuration and lifecycle#Storage and platform configuration|Synza storage objects]], not direct factory calls.
+The factory calls below are native Jazz interfaces. Synza-managed hosts use storage configuration objects, not these factory calls.
 
 | Store | Core placement | Requirements | Jazz interface |
 | --- | --- | --- | --- |
@@ -118,13 +120,13 @@ Embedded means the core runs inside the backend process, not that writes bypass 
 
 Remote configuration connects to an existing core. The host obtains credentials from its core operator or configures Jazz workload trust. Synza does not provision the core or issue its credentials. Existing Jazz Cloud is deprecated for new apps; it is not the basic remote setup.
 
-In supported Vercel Functions, Jazz uses workload OIDC to manage and access its core; automatic credentials are not an absence of authentication. The host supplies project access and deployment permissions. Database-resource management credentials and core-access credentials have different roles. [[vercelAdapter|Vercel adapter]] records proposed Daemon integration and verification gaps.
+In supported Vercel Functions, Jazz uses workload OIDC. The host supplies project access and deployment permissions. [[vercelAdapter|Vercel adapter]] records proposed Synza integration.
 
 Jazz may select a local store outside a recognized Vercel deployment. This is Jazz behavior, not a Synza fallback policy. Verify the selected persistent authority before claiming deployment support.
 
 Synza compatibility also depends on its processor lifecycle. A persistent store, including the Vercel adapter, does not provide post-response execution. Browser or native client support does not establish a billing backend target. Do not infer Edge or serverless support from this table.
 
-Evidence: Jazz exposes these stores in [backend configuration](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/src/backend/create-jazz.ts) and [Vercel options](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/src/backend/vercel-store.ts). This is source evidence, not verified Synza store support.
+Evidence: Jazz [backend configuration](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/src/backend/create-jazz.ts) and [Vercel options](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/src/backend/vercel-store.ts).
 
 ## Backup and restore
 

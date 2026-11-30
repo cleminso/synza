@@ -26,7 +26,7 @@ Read the target surface and entry-point contracts before deciding exact signatur
 
 ## Server-only Customer methods
 
-Supplied-Jazz instances expose Customer mutations and local reads. [[billingReads|Billing reads]] owns query inputs and summaries; failures follow the shared error contract.
+Configured instances in both Jazz management modes expose Customer mutations and local reads. [[billingReads|Billing reads]] owns query inputs and summaries; failures follow the shared error contract.
 
 In examples, `billing` denotes a configured server-side Synza instance using either execution surface. Examples show method inputs, not a complete execution program.
 
@@ -79,9 +79,9 @@ Await Promise methods; compose and execute Effect methods through the host's Eff
 
 Root `createSynza` returns a Promise that resolves after [[setup#Integration configuration and lifecycle#Synza lifecycle|startup conditions]] succeed. The Effect creation surface performs the same initialization when executed; it does not require a Promise inside Effect code.
 
-Both surfaces use [[billingApi#Shared errors|SynzaError]]. Execution configuration remains interface work; supporting both surfaces does not change host authorization.
+Both surfaces use [[billingApi#Shared errors|SynzaError]]. [[setup|Setup and lifecycle]] owns execution configuration; supporting both surfaces does not change host authorization.
 
-The Promise wrapper executes the [[boundaries#Execution layers|shared Effect implementation]] and preserves the agreed result and error contracts. Both surfaces confirm [[storage#Jazz transaction acceptance|authority acceptance]] before returning an accepted billing outcome. Runtime ownership and error conversion remain implementation work.
+The Promise wrapper executes the [[boundaries#Execution layers|shared Effect implementation]] and preserves the agreed result and error contracts. Both surfaces confirm [[storage#Jazz transaction acceptance|authority acceptance]] before returning an accepted billing outcome. [[setup#Integration configuration and lifecycle#Synza lifecycle|Setup]] owns runtime lifetime; the Promise wrapper preserves typed errors and sanitizes unexpected failures.
 
 ## Client commands
 
@@ -312,7 +312,7 @@ The target version's [[allowances#Replacement policies|replacement policy]] appl
 
 ## Allowance checks and reporting
 
-Supplied-Jazz instances expose `check` and `report` with object inputs. [[setup|Setup]] owns instance creation.
+Configured instances in both Jazz management modes expose `check` and `report` with object inputs. [[setup|Setup]] owns instance creation.
 
 Direct exports also accept `(db, tables, input)`. The root executes Promise wrappers; `/effect` exposes the same operations as Effects.
 
@@ -413,10 +413,9 @@ Native `bigint` needs encoding only when crossing a boundary such as JSON. Hosts
 
 ## Interface completion
 
-Complete the public types and wiring without changing agreed behavior.
+The configured server, HTTP, and browser surfaces share implemented command wiring and error encoding. Remaining validation belongs in the [Billing API ledger](../../todo.md/billingApi.md).
 
-- Complete the remaining HTTP identification, error, and client-command types, preserving declaration-derived Plan and Feature inference.
-- Complete SDK decoding and HTTP request-key wiring under [[billingApi#Purchase request identity and reentry|the agreed retry contract]].
+Declaration-derived Plan and Feature inference remains a type-interface target. Existing command inputs accept string identifiers. This does not defer implemented identification, response decoding, or request-key forwarding.
 
 [[setup#Interface completion|Setup and lifecycle]] owns configuration assembly, generation, migrations, and lifecycle wiring.
 
