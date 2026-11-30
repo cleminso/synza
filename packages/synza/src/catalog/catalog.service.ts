@@ -6,6 +6,8 @@ import { billingTransaction } from "#jazz/billingTransaction.ts";
 import {
   CatalogValidationError,
   CatalogReadinessError,
+  type CatalogEvaluation,
+  type InclusionFields,
   decideVersion,
   type PlanDeclaration,
   type PlanFields,
@@ -19,6 +21,11 @@ import { readRetainedFeature, type CatalogTables } from "./catalog.storage.ts";
 
 type Currency = "usd" | "eur";
 type TaxTreatment = "inclusive" | "exclusive";
+type CatalogOptions = {
+  readonly plans: readonly PlanDeclaration[];
+  readonly currency?: Currency | undefined;
+  readonly taxTreatment?: TaxTreatment | undefined;
+};
 
 export function validateRetainedFeatures(
   db: JazzDb,
@@ -39,16 +46,7 @@ export function validateRetainedFeatures(
   );
 }
 
-/** Retain exact local versions. This operation does not publish them or mark them purchase-ready. */
-export const retainCatalogVersions = Effect.fnUntraced(function* (
-  db: JazzDb,
-  tables: CatalogTables,
-  options: {
-    readonly plans: readonly PlanDeclaration[];
-    readonly currency?: Currency | undefined;
-    readonly taxTreatment?: TaxTreatment | undefined;
-  },
-) {
+const prepareOptions = Effect.fnUntraced(function* (options: CatalogOptions) {
   const plans = [...options.plans];
   const { currency = "usd", taxTreatment } = options;
   yield* Effect.try({
@@ -72,6 +70,41 @@ export const retainCatalogVersions = Effect.fnUntraced(function* (
     },
   });
 
+  return { plans, currency, taxTreatment };
+});
+
+/** Evaluate exact local versions without retaining rows or claiming publication work. */
+export const evaluateCatalog = Effect.fnUntraced(function* (
+  db: JazzDb,
+  tables: CatalogTables,
+  options: CatalogOptions,
+) {
+  const { plans, currency, taxTreatment } = yield* prepareOptions(options);
+  return yield* billingTransaction(db, (tx) =>
+    prepareVersions(tx, tables, plans, currency, taxTreatment).pipe(
+      Effect.map(
+        ({ prepared }) =>
+          prepared.map(({ plan, latest, decision }): CatalogEvaluation => ({
+            planId: plan.id,
+            version:
+              decision.type === "createVersion" ? decision.version : decision.version.version,
+            versionId: decision.type === "createVersion" ? null : decision.version.id,
+            action: decision.type,
+            publishedAt: decision.type === "createVersion" ? null : latest!.publishedAt,
+            paid: plan.price !== undefined,
+          })) as readonly CatalogEvaluation[],
+      ),
+    ),
+  );
+});
+
+/** Retain exact local versions. This operation does not publish them or mark them purchase-ready. */
+export const retainCatalogVersions = Effect.fnUntraced(function* (
+  db: JazzDb,
+  tables: CatalogTables,
+  options: CatalogOptions,
+) {
+  const { plans, currency, taxTreatment } = yield* prepareOptions(options);
   return yield* billingTransaction(db, (tx) =>
     retainVersions(tx, tables, plans, currency, taxTreatment),
   );
@@ -129,7 +162,7 @@ export function acceptReadyVersions<E>(
   );
 }
 
-const retainVersions = Effect.fnUntraced(function* (
+const prepareVersions = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: CatalogTables,
   plans: readonly PlanDeclaration[],
@@ -141,27 +174,14 @@ const retainVersions = Effect.fnUntraced(function* (
     synza_products: products,
     synza_product_features: inclusions,
   } = tables;
-  const now = yield* DateTime.nowAsDate;
-  const timestamps = { recordedAt: now, updatedAt: now };
-  const featureRowIds = new Map<string, string>();
-  const versions: RetainedPlanVersion[] = [];
+  const featureRowIds = new Map<string, string | null>();
+  const prepared = [];
 
   for (const plan of plans) {
     for (const feature of plan.includes) {
       if (featureRowIds.has(feature.id)) continue;
-      const unit = feature.kind === "metered" ? feature.unit : null;
       const existing = yield* readRetainedFeature(tx, features, feature);
-      if (Option.isSome(existing)) {
-        featureRowIds.set(feature.id, existing.value.id);
-      } else {
-        const row = yield* tx.insert(features, {
-          featureId: feature.id,
-          kind: feature.kind,
-          unit,
-          ...timestamps,
-        });
-        featureRowIds.set(feature.id, row.id);
-      }
+      featureRowIds.set(feature.id, Option.isSome(existing) ? existing.value.id : null);
     }
   }
 
@@ -175,9 +195,9 @@ const retainVersions = Effect.fnUntraced(function* (
       taxTreatment: plan.price ? (taxTreatment ?? null) : null,
     };
     const name = plan.name ?? null;
-    const desiredInclusions = new Map(
+    const desiredInclusions = new Map<string, Omit<InclusionFields, "featureId" | "planVersionId">>(
       plan.includes.map((feature) => [
-        featureRowIds.get(feature.id)!,
+        feature.id,
         feature.kind === "boolean"
           ? { limit: null, resetInterval: null, replacementPolicy: null }
           : {
@@ -191,10 +211,57 @@ const retainVersions = Effect.fnUntraced(function* (
       yield* tx.one(products.where({ planId: plan.id }).orderBy("version", "desc")),
     );
     const comparable = latest && sameCommercialTerms(latest, terms);
-    const stored = comparable
-      ? yield* tx.all(inclusions.where({ planVersionId: latest.id }))
-      : null;
-    const decision = decideVersion(latest, { name, terms, inclusions: desiredInclusions }, stored);
+    // A missing Feature cannot match a retained inclusion. Do not invent a row ID.
+    const complete = plan.includes.every((feature) => featureRowIds.get(feature.id) !== null);
+    const stored =
+      comparable && complete ? yield* tx.all(inclusions.where({ planVersionId: latest.id })) : null;
+    const retainedInclusions = new Map(
+      [...desiredInclusions].flatMap(([featureId, inclusion]) => {
+        const rowId = featureRowIds.get(featureId);
+        return rowId ? [[rowId, inclusion] as const] : [];
+      }),
+    );
+    const decision = decideVersion(latest, { name, terms, inclusions: retainedInclusions }, stored);
+    prepared.push({ plan, latest, name, terms, desiredInclusions, decision });
+  }
+  return { featureRowIds, prepared };
+});
+
+const retainVersions = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: CatalogTables,
+  plans: readonly PlanDeclaration[],
+  currency: Currency,
+  taxTreatment: TaxTreatment | undefined,
+) {
+  const { featureRowIds, prepared } = yield* prepareVersions(
+    tx,
+    tables,
+    plans,
+    currency,
+    taxTreatment,
+  );
+  const {
+    synza_features: features,
+    synza_products: products,
+    synza_product_features: inclusions,
+  } = tables;
+  const now = yield* DateTime.nowAsDate;
+  const timestamps = { recordedAt: now, updatedAt: now };
+  const versions: RetainedPlanVersion[] = [];
+  for (const plan of plans) {
+    for (const feature of plan.includes) {
+      if (featureRowIds.get(feature.id) !== null) continue;
+      const row = yield* tx.insert(features, {
+        featureId: feature.id,
+        kind: feature.kind,
+        unit: feature.kind === "metered" ? feature.unit : null,
+        ...timestamps,
+      });
+      featureRowIds.set(feature.id, row.id);
+    }
+  }
+  for (const { plan, name, terms, desiredInclusions, decision } of prepared) {
     if (decision.type === "rename") {
       yield* tx.update(products, decision.version.id, { name, updatedAt: now });
     }
@@ -212,7 +279,7 @@ const retainVersions = Effect.fnUntraced(function* (
     for (const [featureId, inclusion] of desiredInclusions) {
       yield* tx.insert(inclusions, {
         planVersionId: row.id,
-        featureId,
+        featureId: featureRowIds.get(featureId)!,
         ...inclusion,
         ...timestamps,
       });

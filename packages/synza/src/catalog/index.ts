@@ -7,6 +7,7 @@ export {
   selectReadyVersions,
 } from "./catalog.model.ts";
 export type {
+  CatalogEvaluation,
   BillingInterval,
   FeatureInclusion,
   PlanDeclaration,
@@ -16,6 +17,7 @@ export type {
   PlanFields,
 } from "./catalog.model.ts";
 export {
+  evaluateCatalog,
   retainCatalogVersions,
   validateRetainedFeatures,
   acceptReadyVersions,

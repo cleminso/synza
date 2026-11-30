@@ -295,6 +295,15 @@ export type RetainedPlanVersion = {
   readonly version: bigint;
 };
 
+export type CatalogEvaluation = {
+  readonly planId: string;
+  readonly version: bigint;
+  readonly versionId: string | null;
+  readonly action: "createVersion" | "rename" | "keep";
+  readonly publishedAt: Date | null;
+  readonly paid: boolean;
+};
+
 type CommercialTerms = Pick<
   PlanFields,
   "groupId" | "isDefault" | "amountMinor" | "currency" | "billingInterval" | "taxTreatment"
