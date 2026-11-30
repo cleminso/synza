@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Effect } from "effect";
 import { createSynzaClient, SynzaError } from "../../src/client.ts";
+import { makeBillingHandler } from "../../src/http/billing.handler.ts";
 
 const purchase = {
   planId: "pro",
@@ -20,36 +22,67 @@ function respond(body: unknown, status = 200) {
 // @lat: [[billingApi#Client commands]]
 describe("browser commands", () => {
   it.each([
-    [undefined, "/synza/api/subscribe"],
-    ["/", "/api/subscribe"],
-    ["/billing/nested///", "/billing/nested/api/subscribe"],
-    ["https://api.example/billing/", "https://api.example/billing/api/subscribe"],
-  ])("posts to root %s with credentials and unchanged input", async (baseURL, url) => {
-    const fetch = respond(accepted);
-    const client = createSynzaClient({ baseURL });
-    await expect(client.subscribe(purchase)).resolves.toEqual(accepted);
-    expect(fetch).toHaveBeenCalledExactlyOnceWith(url, {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: expect.any(String),
-    });
-    expect(JSON.parse(fetch.mock.calls[0]![1].body)).toEqual(purchase);
-  });
-
-  it("opens a portal without customer identity or navigation", async () => {
-    const result = { url: "https://billing.example/portal" };
-    const fetch = respond(result);
-    await expect(createSynzaClient().customerPortal({ returnUrl: "/billing" })).resolves.toEqual(
-      result,
-    );
-    expect(fetch).toHaveBeenCalledExactlyOnceWith("/synza/api/customer-portal", {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: '{"returnUrl":"/billing"}',
-    });
-  });
+    [undefined, undefined, "/synza"],
+    ["/", "/", ""],
+    ["/billing/nested///", "/billing/nested", "/billing/nested"],
+    ["https://other.example/billing/", "/billing", "https://other.example/billing"],
+  ] as const)(
+    "round-trips both commands through the handler under root %s",
+    async (baseURL, basePath, root) => {
+      const identified: unknown[] = [];
+      const executed: unknown[] = [];
+      const requests: unknown[] = [];
+      const portal = { url: "https://billing.example/portal" };
+      const handler = makeBillingHandler({
+        basePath,
+        runtime: { guard: (effect) => effect, guardHandler: (handler) => handler },
+        identify: async ({ request, action, input }) => {
+          identified.push({ action, input, bodyUsed: request.bodyUsed });
+          return { customerId: "trusted-customer", email: "billing@example.com" };
+        },
+        webhook: () => Effect.die("Unexpected webhook."),
+        execute: (identity, command) => Effect.sync(() => {
+          executed.push({ identity, command });
+          return command.action === "subscribe"
+            ? { status: "accepted" as const, paymentUrl: null }
+            : portal;
+        }),
+      });
+      vi.stubGlobal("fetch", vi.fn(async (input: string, init: RequestInit) => {
+        const request = new Request(new URL(input, "https://api.example"), init);
+        requests.push({
+          url: input,
+          method: request.method,
+          credentials: request.credentials,
+          contentType: request.headers.get("content-type"),
+          body: await request.clone().json(),
+        });
+        return Effect.runPromise(handler(request));
+      }));
+      const client = createSynzaClient({ baseURL });
+      const withoutKey = { planId: "pro", successUrl: "/success", cancelUrl: "/cancel" };
+      await expect(client.subscribe(withoutKey)).resolves.toEqual(accepted);
+      await expect(client.subscribe({ ...withoutKey, requestKey: purchase.requestKey }))
+        .resolves.toEqual(accepted);
+      await expect(client.customerPortal({ returnUrl: "/billing" })).resolves.toEqual(portal);
+      const commands = [
+        { action: "subscribe", input: withoutKey },
+        { action: "subscribe", input: { ...withoutKey, requestKey: purchase.requestKey } },
+        { action: "customerPortal", input: { returnUrl: "/billing" } },
+      ];
+      expect(identified).toEqual(commands.map((command) => ({ ...command, bodyUsed: true })));
+      expect(executed).toEqual(commands.map((command) => ({
+        identity: { customerId: "trusted-customer", email: "billing@example.com" }, command,
+      })));
+      expect(requests).toEqual(commands.map((command) => ({
+        url: `${root}/api/${command.action === "subscribe" ? "subscribe" : "customer-portal"}`,
+        method: "POST",
+        credentials: "include",
+        contentType: "application/json",
+        body: command.input,
+      })));
+    },
+  );
 
   it.each([
     "",
@@ -234,7 +267,7 @@ describe("browser result decoding", () => {
     });
   });
 
-  it.each([null, {}, { url: null }, { url: "" }])(
+  it.each([null, {}, { url: null }, { url: "" }, { url: "javascript:alert(1)" }])(
     "rejects malformed portal result %j",
     async (result) => {
       respond(result);

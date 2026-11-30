@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect } from "effect";
-import { makeBillingHandler } from "../../src/http/billing.handler.ts";
+import { Effect, SchemaAST } from "effect";
+import { makeBillingHandler, portalSchema, subscribeSchema } from "../../src/http/billing.handler.ts";
+import { billingCommands } from "../../src/http/billing.contract.ts";
 import { SynzaError } from "../../src/error/synzaError.ts";
 
 const request = (path = "/synza/api/subscribe", options: RequestInit = {}) =>
@@ -12,48 +13,21 @@ const request = (path = "/synza/api/subscribe", options: RequestInit = {}) =>
   });
 
 describe("Billing command HTTP boundary", () => {
-  // @lat: [[billingApi#Customer resolution]]
-  it.effect("parses once and passes trusted identity and validated input to execution", () =>
-    Effect.gen(function* () {
-      const seen: unknown[] = [];
-      const handler = makeBillingHandler({
-        identify: async ({ request, action, input }) => {
-          assert.isTrue(request.bodyUsed);
-          seen.push({ action, input });
-          return { customerId: "customer", email: "billing@example.com" };
-        },
-        runtime: {
-          guard: (effect) => effect,
-          guardHandler: (handler) => handler,
-        },
-        webhook: () => Effect.die("Unexpected webhook."),
-        execute: (identity, command) =>
-          Effect.sync(() => {
-            seen.push({ identity, command });
-            return { status: "accepted" as const, paymentUrl: null };
-          }),
-      });
-      const response = yield* handler(request());
-      assert.strictEqual(response.status, 200);
-      assert.deepStrictEqual(yield* Effect.promise(() => response.json()), {
-        status: "accepted",
-        paymentUrl: null,
-      });
-      assert.deepStrictEqual(seen, [
-        {
-          action: "subscribe",
-          input: { planId: "pro", successUrl: "/success", cancelUrl: "/cancel" },
-        },
-        {
-          identity: { customerId: "customer", email: "billing@example.com" },
-          command: {
-            action: "subscribe",
-            input: { planId: "pro", successUrl: "/success", cancelUrl: "/cancel" },
-          },
-        },
-      ]);
-    }),
-  );
+  // @lat: [[billingApi#Client commands]]
+  it.each([
+    ["subscribe", subscribeSchema, billingCommands.subscribe],
+    ["customerPortal", portalSchema, billingCommands.customerPortal],
+  ] as const)("keeps %s schema fields aligned with browser serialization", (_, schema, command) => {
+    const fields = Object.entries(schema.fields);
+    assert.sameMembers(
+      fields.filter(([, field]) => !SchemaAST.isOptional(field.ast)).map(([key]) => key),
+      [...command.required],
+    );
+    assert.sameMembers(
+      fields.filter(([, field]) => SchemaAST.isOptional(field.ast)).map(([key]) => key),
+      [...command.optional, "customerId"],
+    );
+  });
 
   // @lat: [[billingApi#Shared errors]]
   it.effect.each([

@@ -3,9 +3,16 @@ import type { CustomerProfile } from "../customer/customer.ts";
 import { validateCustomerInput } from "../customer/upsertCustomer.command.ts";
 import { CustomerIdSchema } from "../customer/customer.ts";
 import { SynzaError } from "../error/synzaError.ts";
-import type { PurchaseInput, SubscribeResult } from "../subscription/purchase.model.ts";
+import type { SubscribeResult } from "../subscription/purchase.model.ts";
 import type { CustomerPortalResult } from "../customer/customerPortal.command.ts";
 import type { SynzaRuntime } from "../setup/synza.runtime.ts";
+import {
+  billingCommands,
+  billingDefaultBasePath,
+  billingHttpMethod,
+  type CustomerPortalInput,
+  type SubscribeInput,
+} from "./billing.contract.ts";
 
 // @lat: [[billingApi#Customer resolution]]
 // Host identify authenticates, resolves the Customer, and authorizes the action.
@@ -25,8 +32,8 @@ export type BillingHttpHandler<E = SynzaError, R = never> = (
 ) => Effect.Effect<Response, E, R>;
 
 export type BillingCommand =
-  | { readonly action: "subscribe"; readonly input: Omit<PurchaseInput, "customerId"> }
-  | { readonly action: "customerPortal"; readonly input: { readonly returnUrl: string } };
+  | { readonly action: "subscribe"; readonly input: SubscribeInput }
+  | { readonly action: "customerPortal"; readonly input: CustomerPortalInput };
 
 export type BillingHttpOptions = {
   readonly basePath?: string | undefined;
@@ -34,14 +41,14 @@ export type BillingHttpOptions = {
   readonly approvedRequestOrigins?: readonly string[] | undefined;
 };
 
-const subscribeSchema = Schema.Struct({
+export const subscribeSchema = Schema.Struct({
   planId: Schema.String.check(Schema.isMinLength(1)),
   requestKey: Schema.optional(Schema.String.check(Schema.isMinLength(1))),
   successUrl: Schema.String,
   cancelUrl: Schema.String,
   customerId: Schema.optional(CustomerIdSchema),
 });
-const portalSchema = Schema.Struct({
+export const portalSchema = Schema.Struct({
   returnUrl: Schema.String,
   customerId: Schema.optional(CustomerIdSchema),
 });
@@ -69,12 +76,12 @@ function commandError(error: unknown) {
     { code: safe.code, message: safe.message },
     {
       status: statuses[safe.code],
-      ...(safe.code === "METHOD_NOT_ALLOWED" ? { headers: { Allow: "POST" } } : {}),
+        ...(safe.code === "METHOD_NOT_ALLOWED" ? { headers: { Allow: billingHttpMethod } } : {}),
     },
   );
 }
 
-export function normalizeBillingBasePath(value = "/synza") {
+export function normalizeBillingBasePath(value = billingDefaultBasePath) {
   if (
     !value.startsWith("/") ||
     value.startsWith("//") ||
@@ -189,14 +196,16 @@ export function makeBillingHandler(
   const webhook = options.runtime.guardHandler(options.webhook);
   const execute = Effect.fnUntraced(function* (request: Request, path: string) {
     const action =
-      path === `${root}/api/subscribe`
+      path === `${root}${billingCommands.subscribe.path}`
         ? "subscribe"
-        : path === `${root}/api/customer-portal`
+        : path === `${root}${billingCommands.customerPortal.path}`
           ? "customerPortal"
           : undefined;
     if (!action) return yield* Effect.fail(failure("NOT_FOUND", "Billing route was not found."));
-    if (request.method !== "POST")
-      return yield* Effect.fail(failure("METHOD_NOT_ALLOWED", "Billing commands require POST."));
+    if (request.method !== billingHttpMethod)
+      return yield* Effect.fail(
+        failure("METHOD_NOT_ALLOWED", `Billing commands require ${billingHttpMethod}.`),
+      );
     if (!/^application\/json\s*(?:;.*)?$/i.test(request.headers.get("content-type") ?? ""))
       return yield* Effect.fail(
         failure("UNSUPPORTED_MEDIA_TYPE", "Billing commands require application/json."),

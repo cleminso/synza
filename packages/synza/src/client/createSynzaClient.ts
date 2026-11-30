@@ -1,29 +1,38 @@
 import type { CustomerPortalResult } from "../customer/customerPortal.command.ts";
 import { SynzaError } from "../error/synzaError.ts";
-import type { PurchaseInput, SubscribeResult } from "../subscription/purchase.model.ts";
+import type { SubscribeResult } from "../subscription/purchase.model.ts";
+import {
+  billingCommands,
+  billingDefaultBasePath,
+  billingHttpMethod,
+  type CustomerPortalInput,
+  type SubscribeInput,
+} from "../http/billing.contract.ts";
 
 export { SynzaError };
-export type { CustomerPortalResult, SubscribeResult };
+export type { CustomerPortalInput, CustomerPortalResult, SubscribeInput, SubscribeResult };
 
-export type SubscribeInput = Omit<PurchaseInput, "customerId">;
-export type CustomerPortalInput = { readonly returnUrl: string };
 export type SynzaClientOptions = { readonly baseURL?: string | undefined };
 
 // @lat: [[billingApi#Client commands]]
 export function createSynzaClient(options: SynzaClientOptions = {}) {
-  const root = normalizeBaseURL(options.baseURL === undefined ? "/synza" : options.baseURL);
+  const root = normalizeBaseURL(
+    options.baseURL === undefined ? billingDefaultBasePath : options.baseURL,
+  );
 
   return {
     async subscribe(input: SubscribeInput): Promise<SubscribeResult> {
-      const body = serializeInput(input, ["planId", "successUrl", "cancelUrl"], ["requestKey"]);
-      const response = await send(`${root}/api/subscribe`, body);
+      const command = billingCommands.subscribe;
+      const body = serializeInput(input, command.required, command.optional);
+      const response = await send(`${root}${command.path}`, body);
       const result: unknown = await decode(response);
       if (!isSubscribeResult(result)) throw responseError(response.status);
       return result;
     },
     async customerPortal(input: CustomerPortalInput): Promise<CustomerPortalResult> {
-      const body = serializeInput(input, ["returnUrl"]);
-      const response = await send(`${root}/api/customer-portal`, body);
+      const command = billingCommands.customerPortal;
+      const body = serializeInput(input, command.required, command.optional);
+      const response = await send(`${root}${command.path}`, body);
       const result: unknown = await decode(response);
       if (!isRecord(result) || !isUsableURL(result.url)) throw responseError(response.status);
       return { url: result.url };
@@ -94,12 +103,13 @@ function serializeInput(
 // A lost response does not permit repeating billing effects. Never retry here.
 async function send(url: string, body: string): Promise<Response> {
   try {
-    return await fetch(url, {
-      method: "POST",
+    const options: RequestInit = {
+      method: billingHttpMethod,
       credentials: "include",
       headers: { "Content-Type": "application/json" },
       body,
-    });
+    };
+    return await fetch(url, options);
   } catch {
     throw new SynzaError({
       code: "TRANSPORT_ERROR",
