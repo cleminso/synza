@@ -67,7 +67,7 @@ describe("trusted config import", () => {
       const source = await readFile(output, "utf8");
       expect(source).toContain('from "jazz-tools"');
       expect(source).toContain("s.table(");
-      expect(source).toContain('["extension_state"]: s.table(');
+      expect(source).toContain("extension_state: s.table(");
       expect(source).not.toMatch(/from ["'](?:synza|@synza\/stripe)/);
     },
   );

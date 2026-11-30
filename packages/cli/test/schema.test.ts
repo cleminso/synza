@@ -50,6 +50,41 @@ it("loads both package alias graphs and lazy managed assets through Jiti", async
 });
 
 // @lat: [[setup#Integration configuration and lifecycle#Host-managed generation]]
+it("prints readable builder calls with bare identifiers and quoted special keys", () => {
+  const source = renderBillingSchemas({
+    extension_state: s.table(
+      {
+        customerId: s.uuid(),
+        "display-name": s.string(),
+      },
+      { customer: s.rel("synza_customers", "customerId") },
+    ),
+    "extension-empty": s.table({}),
+  });
+  expect(source).toContain(`export const tables = {
+  extension_state: s.table(
+    {
+      customerId: s.uuid(),
+      "display-name": s.string(),
+    },
+    {
+      customer: s.rel("synza_customers", "customerId"),
+    },
+  ),
+  "extension-empty": s.table(
+    {},
+    {},
+  ),
+};`);
+  expect(source).toContain(
+    "  extension_state: { read: false, insert: false, update: false, delete: false },",
+  );
+  expect(source).toContain(
+    '  "extension-empty": { read: false, insert: false, update: false, delete: false },',
+  );
+});
+
+// @lat: [[setup#Integration configuration and lifecycle#Host-managed generation]]
 it("generates native billing definitions and denies every direct client operation in one module", async () => {
   const directory = await createHostDirectory(["jazz-tools"]);
   const definitions = {
@@ -59,10 +94,17 @@ it("generates native billing definitions and denies every direct client operatio
       .table({
         customerId: s.uuid().references("synza_customers"),
         label: s.string().default('a "quoted" label'),
+        ["__proto__"]: s.json().default({
+          ["__proto__"]: { safe: true },
+          "display-name": "unchanged",
+          café: "unicode",
+          $value: -0,
+        }),
       })
       .indexOnly(["customerId"])
       .branchBy("customerId")
       .history("latest"),
+    "special-table": s.table({ "special-column": s.string() }),
   };
   const tableNames = Object.keys(definitions);
   const source = renderBillingSchemas(definitions);
@@ -107,6 +149,19 @@ it("generates native billing definitions and denies every direct client operatio
   expect(source).not.toMatch(/from ["'](?:synza|@synza\/stripe)/);
   expect(source).toContain('from "jazz-tools"');
   expect(source).toContain("s.table(");
+  expect(source).toContain(`      ["__proto__"]: s.json().default({
+        ["__proto__"]: {
+          safe: true,
+        },
+        "display-name": "unchanged",
+        café: "unicode",
+        $value: -0,
+      }),`);
+  const defaultColumn = generated.tables.extension_state!.columns.__proto__!;
+  if (!("_build" in defaultColumn)) throw new Error("Unexpected computed column");
+  const defaultValue = defaultColumn._build("__proto__").default as Record<string, unknown>;
+  expect(Object.hasOwn(defaultValue, "__proto__")).toBe(true);
+  expect(Object.getPrototypeOf(defaultValue)).toBe(Object.prototype);
   await promisify(execFile)(
     fileURLToPath(new URL("../../../node_modules/.bin/tsrs", import.meta.url)),
     [
@@ -125,6 +180,23 @@ it("generates native billing definitions and denies every direct client operatio
   ).catch((cause: { stdout: string; stderr: string }) => {
     throw new Error(`${cause.stdout}\n${cause.stderr}`);
   });
+});
+
+it("preserves an own __proto__ table and its deny permissions when rendering", async () => {
+  // Jazz reserves this table name at schema composition. Rendering must not turn it into a prototype.
+  const definitions = { ["__proto__"]: s.table({ value: s.string() }) };
+  const output = join(await createHostDirectory(["jazz-tools"]), "billingSchemas.ts");
+  await writeFile(output, renderBillingSchemas(definitions));
+  const generated = await createJiti(import.meta.url, { moduleCache: false }).import<{
+    tables: Record<string, s.Table>;
+    permissions: Record<string, { read: false; insert: false; update: false; delete: false }>;
+  }>(output);
+  expect(Object.keys(generated.tables)).toEqual(["__proto__"]);
+  expect(Object.getPrototypeOf(generated.tables)).toBe(Object.prototype);
+  expect(generated.permissions).toEqual({
+    ["__proto__"]: { read: false, insert: false, update: false, delete: false },
+  });
+  expect(Object.getPrototypeOf(generated.permissions)).toBe(Object.prototype);
 });
 
 it.each([

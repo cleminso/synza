@@ -11,7 +11,17 @@ function unsupported(location: string): never {
   throw new GenerationError(`Cannot generate unsupported billing definition: ${location}.`);
 }
 
-function literal(value: unknown, location: string, ancestors = new Set<object>()): string {
+function propertyKey(key: string): string {
+  if (key === "__proto__") return '["__proto__"]';
+  return /^[$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*$/u.test(key) ? key : JSON.stringify(key);
+}
+
+function literal(
+  value: unknown,
+  location: string,
+  ancestors = new Set<object>(),
+  indentation = 6,
+): string {
   if (value === null) return "null";
   if (typeof value === "bigint") return `${value}n`;
   if (typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
@@ -21,8 +31,15 @@ function literal(value: unknown, location: string, ancestors = new Set<object>()
   if (typeof value !== "object" || ancestors.has(value)) return unsupported(location);
   ancestors.add(value);
   try {
+    const indent = " ".repeat(indentation);
+    const childIndent = " ".repeat(indentation + 2);
     if (Array.isArray(value)) {
-      return `[${Array.from(value, (entry) => literal(entry, location, ancestors)).join(", ")}]`;
+      const multiline = value.some((entry) => entry !== null && typeof entry === "object");
+      const entries = Array.from(value, (entry) =>
+        literal(entry, location, ancestors, multiline ? indentation + 2 : indentation),
+      );
+      if (!multiline) return `[${entries.join(", ")}]`;
+      return `[\n${entries.map((entry) => `${childIndent}${entry},`).join("\n")}\n${indent}]`;
     }
     if (
       Object.getPrototypeOf(value) !== Object.prototype &&
@@ -30,9 +47,14 @@ function literal(value: unknown, location: string, ancestors = new Set<object>()
     ) {
       return unsupported(location);
     }
-    return `{ ${Object.entries(value)
-      .map(([key, entry]) => `[${JSON.stringify(key)}]: ${literal(entry, location, ancestors)}`)
-      .join(", ")} }`;
+    const entries = Object.entries(value);
+    if (entries.length === 0) return "{}";
+    return `{\n${entries
+      .map(
+        ([key, entry]) =>
+          `${childIndent}${propertyKey(key)}: ${literal(entry, location, ancestors, indentation + 2)},`,
+      )
+      .join("\n")}\n${indent}}`;
   } finally {
     ancestors.delete(value);
   }
@@ -79,7 +101,7 @@ export function renderBillingSchemas(tables: BillingDefinitions): string {
   const blocks = Object.entries(tables).map(([name, table]) => {
     const columns = Object.entries(table.columns).map(
       ([key, builder]) =>
-        `    [${JSON.stringify(key)}]: ${columnSource(builder, key, `${name}.${key}`)},`,
+        `      ${propertyKey(key)}: ${columnSource(builder, key, `${name}.${key}`)},`,
     );
     const relations = Object.entries(table.relations).map(([key, relation]) => {
       const args =
@@ -88,7 +110,7 @@ export function renderBillingSchemas(tables: BillingDefinitions): string {
           : relation.kind === "reverse"
             ? `s.reverse(${literal(relation.table, name)}, ${literal(relation.relation, name)})`
             : unsupported(`${name}.${key}`);
-      return `    [${JSON.stringify(key)}]: ${args},`;
+      return `      ${propertyKey(key)}: ${args},`;
     });
     let suffix = "";
     if (table.indexedColumns !== undefined)
@@ -100,11 +122,10 @@ export function renderBillingSchemas(tables: BillingDefinitions): string {
     if (table.historyRetention !== undefined)
       suffix += `.history(${literal(table.historyRetention, name)})`;
     return [
-      `  [${JSON.stringify(name)}]: s.table({`,
-      ...columns,
-      "  }, {",
-      ...relations,
-      `  })${suffix},`,
+      `  ${propertyKey(name)}: s.table(`,
+      ...(columns.length > 0 ? ["    {", ...columns, "    },"] : ["    {},"]),
+      ...(relations.length > 0 ? ["    {", ...relations, "    },"] : ["    {},"]),
+      `  )${suffix},`,
     ].join("\n");
   });
   return [
@@ -120,7 +141,7 @@ export function renderBillingSchemas(tables: BillingDefinitions): string {
     "export const permissions = {",
     ...Object.keys(tables).map(
       (name) =>
-        `  [${JSON.stringify(name)}]: { read: false, insert: false, update: false, delete: false },`,
+        `  ${propertyKey(name)}: { read: false, insert: false, update: false, delete: false },`,
     ),
     "} as const;",
     "",
