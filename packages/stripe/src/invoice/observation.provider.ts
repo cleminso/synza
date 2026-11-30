@@ -6,7 +6,7 @@ import { SynzaError } from "synza/error";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import {
   amount,
-  completeList,
+  completeListEffect,
   instant,
   resourceId,
   signedAmount,
@@ -131,16 +131,9 @@ export const readInvoiceObservation = Effect.fnUntraced(function* (options: {
     Schema.NullOr(Schema.Literals(["draft", "open", "paid", "uncollectible", "void"])),
   )(invoiceFields.status).pipe(Effect.mapError(invalidObservation));
   // Native SDK iteration follows all pages and rejects repeated allocation IDs.
-  const allocations = yield* Effect.tryPromise({
-    try: () =>
-      completeList(
-        options.stripe.invoicePayments.list(
-          { invoice: invoice.id, limit: 100 },
-          stripeRequestOptions,
-        ),
-      ),
-    catch: invalidObservation,
-  });
+  const allocations = yield* completeListEffect(() =>
+    options.stripe.invoicePayments.list({ invoice: invoice.id, limit: 100 }, stripeRequestOptions),
+  ).pipe(Effect.mapError(invalidObservation));
   const paymentSummaries = yield* Effect.try({
     try: () => allocations.map((allocation) => paymentSummary(allocation, invoice)),
     catch: invalidObservation,

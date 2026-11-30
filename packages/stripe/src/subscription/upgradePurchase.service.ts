@@ -10,7 +10,7 @@ import { checkoutPageUrl } from "#checkout/purchase.storage.ts";
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
-import { resourceId, stripeListStream } from "#internal/stripeResource.ts";
+import { completeListEffect, resourceId, stripeListStream } from "#internal/stripeResource.ts";
 import { readInvoiceRevision } from "#invoice/projection.storage.ts";
 import {
   RetainedRequestsReadSchema,
@@ -666,13 +666,9 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
       sourceItem.price.id === state.sourceMapping.stripePriceId &&
       subscription.billing_cycle_anchor === context.billingCycleAnchor
     ) {
-      const allocations = yield* stripeListStream(() =>
+      const allocations = yield* completeListEffect(() =>
         stripe.invoicePayments.list({ invoice: invoiceId, limit: 100 }, stripeRequestOptions),
-      ).pipe(
-        Stream.runCollect,
-        Effect.mapError(unknown),
-        Effect.catchDefect(() => Effect.fail(unknown())),
-      );
+      ).pipe(Effect.mapError(unknown));
       terminalUnpaid =
         invoice.amount_paid === 0 &&
         invoice.amount_paid_off_stripe === 0 &&

@@ -1,4 +1,4 @@
-import { DateTime, Effect, Predicate, Schema, Stream } from "effect";
+import { DateTime, Effect, Predicate, Schema } from "effect";
 import type { JazzError, JazzTransaction } from "jazz-tools/effect";
 
 import { billingOperationError, SynzaError } from "synza/error";
@@ -22,7 +22,7 @@ import {
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
-import { resourceId, stripeListStream } from "#internal/stripeResource.ts";
+import { completeListEffect, resourceId } from "#internal/stripeResource.ts";
 import { readInvoiceRevision } from "#invoice/projection.storage.ts";
 import {
   AppliedTermsSchema,
@@ -790,16 +790,12 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
         ),
       catch: unknownEvidence,
     });
-    const items = yield* stripeListStream(() =>
+    const items = yield* completeListEffect(() =>
       stripe.subscriptionItems.list(
         { subscription: captured.subscriptionId, limit: 100 },
         stripeRequestOptions,
       ),
-    ).pipe(
-      Stream.runCollect,
-      Effect.mapError(unknownEvidence),
-      Effect.catchDefect(() => Effect.fail(unknownEvidence())),
-    );
+    ).pipe(Effect.mapError(unknownEvidence));
     yield* Effect.try({
       try: () =>
         requireEvidence(

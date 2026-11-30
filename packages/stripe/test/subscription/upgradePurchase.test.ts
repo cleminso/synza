@@ -947,6 +947,60 @@ describe("same-currency paid upgrade", () => {
     }),
   );
 
+  // @lat: [[stripe#Subscription operations]]
+  it.effect("does not close a void invoice with duplicate allocation IDs across pages", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedUpgradePurchase(db);
+      const transport = makeUpgradeTransport(seed);
+      const options = optionsFor(db, transport);
+      yield* subscribe(options, inputFor(seed));
+      transport.invoice.status = "void";
+      transport.invoice.status_transitions.voided_at = scheduledAt / 1000;
+      transport.payment.status = "canceled";
+      transport.subscription.pending_update = null;
+      const allocation = { ...transport.payment };
+      const allocationCursors: Array<string | null> = [];
+      const httpClient: typeof transport.httpClient = {
+        ...transport.httpClient,
+        makeRequest: async (...args) => {
+          const response = await transport.httpClient.makeRequest(...args);
+          const url = new URL(args[2], "https://stripe.invalid");
+          if (
+            url.pathname !== "/v1/invoice_payments" ||
+            url.searchParams.get("invoice") !== transport.invoice.id
+          )
+            return response;
+          const cursor = url.searchParams.get("starting_after");
+          allocationCursors.push(cursor);
+          const page = {
+            object: "list",
+            url: url.pathname,
+            data: [allocation],
+            has_more: cursor === null,
+          };
+          return {
+            ...response,
+            getRawResponse: () => page,
+            toJSON: async () => page,
+          };
+        },
+      };
+      const before = yield* billingState(db);
+      const mutations = transport.mutations.length;
+      const result = yield* Effect.result(
+        subscribe({ ...options, stripeConfig: { httpClient } }, inputFor(seed)),
+      );
+      assert.strictEqual(result._tag, "Failure");
+      if (result._tag === "Failure") assert.strictEqual(result.failure.code, "OUTCOME_UNKNOWN");
+      const after = yield* billingState(db);
+      assertSourceRetained(before, after, seed);
+      assert.strictEqual(transport.mutations.length, mutations);
+      assert.lengthOf(transport.upgrades, 1);
+      assert.deepStrictEqual(allocationCursors, [null, allocation.id]);
+    }),
+  );
+
   it.effect(
     "retains verified target cancellation and schedule facts without repeating cleanup",
     () =>

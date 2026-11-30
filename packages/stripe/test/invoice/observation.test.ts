@@ -1,10 +1,15 @@
+import { setImmediate } from "node:timers/promises";
+
 import { assert, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Cause, Effect, Exit, Fiber } from "effect";
 import Stripe from "stripe";
 
 import { readInvoiceObservation } from "#invoice/observation.provider.ts";
 
-function fixture() {
+function fixture(
+  onAllocationPage?: (page: number) => Promise<void>,
+  onAllocationConsumed?: () => void,
+) {
   const invoice = {
     id: "in_history",
     customer: "cus_history",
@@ -60,13 +65,17 @@ function fixture() {
             statusCode = 400;
             value = { error: { type: "invalid_request_error", message: "Allocation read failed" } };
           }
+          await onAllocationPage?.(page);
         } else throw new Error(`Forbidden provider request: ${method} ${path}`);
         const body = structuredClone(value);
         return {
           getStatusCode: () => statusCode,
           getHeaders: () => ({}),
           getRawResponse: () => body,
-          toJSON: async () => body,
+          toJSON: async () => {
+            if (url.pathname === "/v1/invoice_payments") onAllocationConsumed?.();
+            return body;
+          },
           toStream: () => {
             throw new Error("Unexpected stream");
           },
@@ -186,6 +195,48 @@ it.effect("fails instead of returning a partial observation when a later page fa
     const result = yield* Effect.result(readInvoiceObservation(f.options));
     assert.strictEqual(result._tag, "Failure");
     if (result._tag === "Failure") assert.strictEqual(result.failure.code, "OUTCOME_UNKNOWN");
+  }),
+);
+
+// @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
+it.effect("stops allocation pagination after invoice observation interruption", () =>
+  Effect.gen(function* () {
+    let markEntered!: () => void;
+    let releaseResponse!: () => void;
+    let markConsumed!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve;
+    });
+    const release = new Promise<void>((resolve) => {
+      releaseResponse = resolve;
+    });
+    const consumed = new Promise<void>((resolve) => {
+      markConsumed = resolve;
+    });
+    const f = fixture(async (page) => {
+      if (page !== 0) return;
+      markEntered();
+      await release;
+    }, markConsumed);
+    let completed = false;
+    const processing = yield* readInvoiceObservation(f.options).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          completed = true;
+        }),
+      ),
+      Effect.forkChild,
+    );
+    const exit = yield* Effect.gen(function* () {
+      yield* Effect.promise(() => entered);
+      yield* Fiber.interrupt(processing);
+      return yield* Fiber.await(processing);
+    }).pipe(Effect.ensuring(Effect.sync(() => releaseResponse())));
+    yield* Effect.promise(() => consumed);
+    yield* Effect.promise(() => setImmediate());
+    assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+    assert.isFalse(completed);
+    assert.isFalse(f.requests.some((request) => request.includes("starting_after")));
   }),
 );
 

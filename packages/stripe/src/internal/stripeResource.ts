@@ -31,17 +31,6 @@ export function instant(seconds: number): string {
   return date.toISOString();
 }
 
-export async function completeList<T extends { readonly id: string }>(list: AsyncIterable<T>) {
-  const result: T[] = [];
-  const ids = new Set<string>();
-  // Native SDK iteration follows every page. Duplicate evidence is not additional coverage.
-  for await (const value of list) {
-    validateListItem(value, ids);
-    result.push(value);
-  }
-  return result;
-}
-
 function validateListItem(value: { readonly id: string }, ids: Set<string>) {
   requireEvidence(typeof value.id === "string" && value.id.length > 0 && !ids.has(value.id));
   ids.add(value.id);
