@@ -1,46 +1,48 @@
 import { DateTime, Effect, Predicate, Schema, Stream } from "effect";
 import type { JazzError, JazzTransaction } from "jazz-tools/effect";
+
+import { billingOperationError, SynzaError } from "synza/error";
+import { billingTransaction } from "synza/jazz";
 import {
   activateScheduledAssignment,
   assignmentStateAt,
-  billingTransaction,
   extendAssignmentCoverage,
   terminateAssignment,
-  SynzaError,
   type SubscriptionTables,
   type SubscribeResult,
-} from "synza/effect";
-import type { PriceTerms } from "../catalog/stripePriceTerms.provider.ts";
-import { makeStripeClient } from "../internal/stripeClient.ts";
-import { stripeRequestOptions } from "../internal/stripeRequest.ts";
-import { stripeDestination } from "../internal/stripeDestination.ts";
+} from "synza/subscription";
+import { hasLiveScheduledAssignment } from "synza/subscription";
+
+import type { PriceTerms } from "#catalog/stripePriceTerms.provider.ts";
+import {
+  operationMetadataKey,
+  requestMetadataKey,
+  versionMetadataKey,
+} from "#checkout/purchase.storage.ts";
+import { makeStripeClient } from "#internal/stripeClient.ts";
+import { stripeDestination } from "#internal/stripeDestination.ts";
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
+import { resourceId, stripeListStream } from "#internal/stripeResource.ts";
+import { readInvoiceRevision } from "#invoice/projection.storage.ts";
 import {
   AppliedTermsSchema,
   CapturedIntentSchema,
   RetainedRequestsReadSchema,
   RequestStepSchema,
   UpgradeParametersSchema,
-} from "../jazz/stripe.payloads.ts";
-import {
-  operationMetadataKey,
-  requestMetadataKey,
-  versionMetadataKey,
-} from "../checkout/purchase.storage.ts";
-import { resourceId, stripeListStream } from "../internal/stripeResource.ts";
-import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
-import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
-import { recordVerifiedInvoice } from "./invoiceEvidence.storage.ts";
-import { readInvoiceRevision } from "../invoice/projection.storage.ts";
-import { paidTransitionStep } from "./paidTransition.storage.ts";
-import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
-import { hasLiveScheduledAssignment } from "../../../synza/src/subscription/purchaseAdmission.service.ts";
-import { verifyAppliedSubscriptionTerms, verifyPrice } from "./terms.provider.ts";
+} from "#jazz/stripe.payloads.ts";
+
 import { verifySubscriptionEvidence } from "./evidence.provider.ts";
+import { recordVerifiedInvoice } from "./invoiceEvidence.storage.ts";
 import {
   acceptAssignmentObservation,
   checkAssignmentObservation,
   readAssignmentObservation,
 } from "./observation.storage.ts";
+import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
+import { paidTransitionStep } from "./paidTransition.storage.ts";
+import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
+import { verifyAppliedSubscriptionTerms, verifyPrice } from "./terms.provider.ts";
 
 type ReconciliationInput =
   | { readonly kind: "scheduled"; readonly operationId: string }
@@ -617,7 +619,9 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
           ? yield* readAssignmentObservation(tx, options.tables, {
               customerId: captured.operation.customerId,
               assignmentId: observesScheduledSource ? captured.source.id : captured.assignment.id,
-              planVersionId: observesScheduledSource ? captured.source.planVersionId : captured.target.id,
+              planVersionId: observesScheduledSource
+                ? captured.source.planVersionId
+                : captured.target.id,
               subscriptionId: captured.subscriptionId,
             })
           : undefined;

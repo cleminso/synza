@@ -2,12 +2,14 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { createJazz, memory } from "jazz-tools/backend";
 import { Jazz } from "jazz-tools/effect";
-import { CatalogReadinessError, feature, plan } from "../../src/catalog/catalog.model.ts";
+
+import { CatalogReadinessError, feature, plan } from "#catalog/catalog.model.ts";
 import {
   acceptReadyVersions,
   currentReadyVersions,
   retainCatalogVersions,
-} from "../../src/catalog/catalog.service.ts";
+} from "#catalog/catalog.service.ts";
+
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
 

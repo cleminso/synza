@@ -33,6 +33,7 @@ Start with [lat.md/lat.md](lat.md/lat.md).
 - Distinguish ownership moves from simplification. Support simplification claims with removed dependencies, cycles, duplication, or wrappers.
 - Extract shared code when repeated behavior has the same meaning.
 - Before completion, trace affected operations and callers. Check for unclear expressions, duplication, unused code or error variants, redundant wrappers, and unnecessary abstractions. Distinguish style preferences from defects.
+- Use named package APIs for production imports and re-exports between packages. In Synza and Stripe source, use package-local `#folder/file.ts` imports instead of parent-relative imports. Keep `./` imports, test fixtures, and filesystem paths relative. Use `synza/effect` for host-facing Effect imports. Follow [package-integration interfaces](lat.md/interfaces/setup.md#package-integration-interfaces).
 
 ## Testing
 

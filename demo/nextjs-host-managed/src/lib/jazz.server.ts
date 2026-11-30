@@ -1,4 +1,5 @@
 import { createJazz, sqlite, type Jazz } from "jazz-tools/backend";
+
 import { app } from "./jazz.generated.ts";
 import permissions from "./jazz.permissions.json" with { type: "json" };
 

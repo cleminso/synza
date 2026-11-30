@@ -1,9 +1,11 @@
 import type { Effect } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
-import type { CustomerTables, CustomerRow } from "../customer/customer.ts";
-import type { PlanFields } from "../catalog/catalog.model.ts";
-import type { PurchaseInput, SubscribeResult } from "./purchase.model.ts";
+
+import type { PlanFields } from "#catalog/catalog.model.ts";
+import type { CustomerTables, CustomerRow } from "#customer/customer.ts";
+
 import type { SubscriptionTables } from "./assignment.storage.ts";
+import type { PurchaseInput, SubscribeResult } from "./purchase.model.ts";
 
 export type PurchaseIntent = Pick<PurchaseInput, "planId" | "successUrl" | "cancelUrl"> & {
   readonly returnUrlBase?: string | undefined;

@@ -1,25 +1,29 @@
-import { assert, describe, it } from "@effect/vitest";
-import { Deferred, Effect, Exit, Fiber, Logger, Scope } from "effect";
-import { execFile } from "node:child_process";
 import { rejects } from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+
+import { assert, describe, it } from "@effect/vitest";
+import { Deferred, Effect, Exit, Fiber, Logger, Scope } from "effect";
 import { createJazz, memory, sqlite } from "jazz-tools/backend";
 import { testApp, type TestAppImplementations } from "jazz-tools/testing";
 import Stripe from "stripe";
 import { vi } from "vitest";
-import { createSynza, SynzaError } from "synza/effect";
+
 import { createSynza as createPromiseSynza } from "synza";
-import { stripe } from "../../src/index.ts";
+import { createSynza, SynzaError } from "synza/effect";
+import type { BillingApp, SynzaPlugin } from "synza/plugin";
 import { billingTables } from "synza/schema";
-import type { BillingApp, SynzaPlugin } from "../../../synza/src/setup/synza.plugin.ts";
+
+import { stripe } from "#index.ts";
+import { app as managedApp } from "#jazz/managed-app/jazz.generated.ts";
+import managedPermissions from "#jazz/managed-app/jazz.permissions.json" with { type: "json" };
+
 import appFile from "../fixtures/generatedHost/jazz.app.json" with { type: "json" };
 import permissionFile from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
-import { app as managedApp } from "../../src/jazz/managed-app/jazz.generated.ts";
-import managedPermissions from "../../src/jazz/managed-app/jazz.permissions.json" with { type: "json" };
 
 const hostTables = { host_notes: { columns: { text: "string" } } };
 const mixedTables = { ...appFile.tables, ...hostTables };

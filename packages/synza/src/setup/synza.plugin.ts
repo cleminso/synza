@@ -1,13 +1,15 @@
 import { Effect, type Scope } from "effect";
 import type { WasmSchema, schema as s } from "jazz-tools";
-import type { JazzDb } from "jazz-tools/effect";
 import type { CreateJazzOptions } from "jazz-tools/backend";
-import type { BillingHttpHandler } from "../http/billing.handler.ts";
-import type { SubscriptionCallbacks } from "../subscription/callbacks.service.ts";
-import { SynzaError } from "../error/synzaError.ts";
+import type { JazzDb } from "jazz-tools/effect";
+
+import { SynzaError } from "#error/synzaError.ts";
+import type { BillingHttpHandler } from "#http/billing.handler.ts";
+import { billingTables } from "#jazz/billing.schema.ts";
+import type { SubscriptionCallbacks } from "#subscription/callbacks.service.ts";
+
 import type { SynzaContext, SynzaIntegration } from "./synza.binding.ts";
 import type { startSynzaRuntime } from "./synza.runtime.ts";
-import { billingTables } from "../jazz/billing.schema.ts";
 
 export type BillingTable = Pick<
   s.Table,

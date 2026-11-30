@@ -2,25 +2,23 @@ import { Effect, Predicate, Schema } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
+
+import type { CustomerTables, CustomerRow } from "synza/customer";
+import { billingOperationError, SynzaError } from "synza/error";
 import {
-  SynzaError,
-  type CustomerTables,
-  type CustomerRow,
+  resolveCapturedSelection as resolveCoreCapturedSelection,
   type SubscriptionTables,
-} from "synza/effect";
-import { resolveCapturedSelection as resolveCoreCapturedSelection } from "../../../synza/src/subscription/purchaseAdmission.service.ts";
-import type {
-  PurchaseStore,
-  PurchaseAssignmentFacts,
-} from "../../../synza/src/subscription/purchaseIntegration.model.ts";
+} from "synza/subscription";
+import type { PurchaseStore, PurchaseAssignmentFacts } from "synza/subscription";
+
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import {
   CapturedIntentSchema,
   RetainedRequestsReadSchema,
   type CapturedIntent,
-} from "../jazz/stripe.payloads.ts";
-import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
+} from "#jazz/stripe.payloads.ts";
+
 import { paidTransitionStep } from "./paidTransition.storage.ts";
-import { stripeRequestOptions } from "../internal/stripeRequest.ts";
 
 export type PurchaseOperation = {
   id: string;
@@ -185,7 +183,9 @@ export function makePurchaseStore(tables: PurchaseTables): PurchaseStore<SynzaEr
         operation?.cancelAtPeriodEnd === true &&
         operation.subscriptionScheduleId === null
       ) {
-        const rows = yield* tx.all(tables.synza_stripe_subscription.where({ id: reentryOperationId }));
+        const rows = yield* tx.all(
+          tables.synza_stripe_subscription.where({ id: reentryOperationId }),
+        );
         const original = rows[0];
         const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
           original?.retainedRequests ?? [],

@@ -1,15 +1,17 @@
-import type { BillingHttpHandler } from "#synza/http/billing.handler.ts";
 import { Effect, Predicate, Schema, Struct } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 import Stripe from "stripe";
-import { stripeApiVersion } from "../internal/stripeRequest.ts";
+
+import type { BillingHttpHandler } from "synza/http";
+
 import {
   operationMetadataKey,
   requestMetadataKey,
   versionMetadataKey,
-} from "../checkout/purchase.storage.ts";
-import { resourceId } from "../internal/stripeResource.ts";
-import { receiveWebhookEvent } from "./receiveEvent.ts";
+} from "#checkout/purchase.storage.ts";
+import { stripeApiVersion } from "#internal/stripeRequest.ts";
+import { resourceId } from "#internal/stripeResource.ts";
+
 import {
   ScheduleEventTypeSchema,
   InvoiceEventTypeSchema,
@@ -17,6 +19,7 @@ import {
   PaymentMethodEventTypeSchema,
   WebhookProcessingInputSchema,
 } from "./processing.schema.ts";
+import { receiveWebhookEvent } from "./receiveEvent.ts";
 import type { WebhookTables } from "./webhook.storage.ts";
 
 const resourceIdentity = Schema.Union([

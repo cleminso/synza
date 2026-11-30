@@ -1,11 +1,13 @@
 import { DateTime, Effect, Equivalence, Predicate, Schema } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
-import { SynzaError } from "../error/synzaError.ts";
-import { initialMeteredAllowance } from "../entitlement/entitlement.model.ts";
-import { nextSequence } from "../jazz/quantity.ts";
-import { selectReadyVersions, type PlanFields } from "../catalog/catalog.model.ts";
-import { billingTransaction } from "../jazz/billingTransaction.ts";
-import { acceptedAssignmentFields, assignmentStateAt } from "../subscription/assignment.model.ts";
+
+import { selectReadyVersions, type PlanFields } from "#catalog/catalog.model.ts";
+import { initialMeteredAllowance } from "#entitlement/entitlement.model.ts";
+import { SynzaError } from "#error/synzaError.ts";
+import { billingTransaction } from "#jazz/billingTransaction.ts";
+import { nextSequence } from "#jazz/quantity.ts";
+import { acceptedAssignmentFields, assignmentStateAt } from "#subscription/assignment.model.ts";
+
 import {
   CustomerError,
   findCustomer,

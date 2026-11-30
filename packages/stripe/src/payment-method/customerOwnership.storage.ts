@@ -1,7 +1,8 @@
 import { Effect } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
-import { SynzaError } from "synza/effect";
+
+import { SynzaError } from "synza/error";
 
 type Customer = { id: string; removalId: string | null };
 type Association = {

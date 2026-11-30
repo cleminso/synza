@@ -1,27 +1,28 @@
 import { Effect } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
-import { billingTransaction, SynzaError } from "synza/effect";
-import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
-import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
-import { prepareSubscriptionReconciliation } from "./reconciliation.service.ts";
-import { makeSubscriptionRead, type SubscriptionReadTables } from "./subscription.query.ts";
-import {
-  notifySubscriptionChange,
-  type SubscriptionCallbacks,
-} from "../../../synza/src/subscription/callbacks.service.ts";
+
+import { SynzaError } from "synza/error";
+import { billingTransaction } from "synza/jazz";
+import { notifySubscriptionChange, type SubscriptionCallbacks } from "synza/subscription";
+
 import {
   preparePaymentDefaultObservation,
   retryPaymentDefaultObservation,
   type PaymentDefaultTables,
-} from "../payment-method/defaultObservation.service.ts";
-import { sameWebhookProcessingInput } from "../webhook/processing.schema.ts";
-import { webhookCompletionError } from "../webhook/acceptance.ts";
+} from "#payment-method/defaultObservation.service.ts";
+import { webhookCompletionError } from "#webhook/acceptance.ts";
+import { sameWebhookProcessingInput } from "#webhook/processing.schema.ts";
 import {
   markWebhookProcessed,
   readWebhookClaim,
   webhookStorageError,
   type WebhookTables,
-} from "../webhook/webhook.storage.ts";
+} from "#webhook/webhook.storage.ts";
+
+import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
+import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
+import { prepareSubscriptionReconciliation } from "./reconciliation.service.ts";
+import { makeSubscriptionRead, type SubscriptionReadTables } from "./subscription.query.ts";
 
 const unavailableClaim = () =>
   new SynzaError({ code: "CONFLICT", message: "Webhook processing ownership is unavailable." });
@@ -32,7 +33,10 @@ const unavailableClaim = () =>
 // supplies an accepted claim; the scoped processor owns automatic dispatch.
 export const consumeSubscriptionUpdate = Effect.fnUntraced(function* (
   options: PurchaseExecutionConfig & {
-    readonly tables: PaidPurchaseTables & WebhookTables & PaymentDefaultTables & SubscriptionReadTables;
+    readonly tables: PaidPurchaseTables &
+      WebhookTables &
+      PaymentDefaultTables &
+      SubscriptionReadTables;
     readonly on?: SubscriptionCallbacks | undefined;
   },
   input: {

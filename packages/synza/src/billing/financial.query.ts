@@ -1,9 +1,11 @@
 import { Effect, Schema } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
-import { CustomerIdSchema, findCustomer, mapStorageError } from "../customer/customer.ts";
-import type { CustomerTables } from "../customer/customer.ts";
-import { SynzaError } from "../error/synzaError.ts";
-import { billingTransaction } from "../jazz/billingTransaction.ts";
+
+import { CustomerIdSchema, findCustomer, mapStorageError } from "#customer/customer.ts";
+import type { CustomerTables } from "#customer/customer.ts";
+import { SynzaError } from "#error/synzaError.ts";
+import { billingTransaction } from "#jazz/billingTransaction.ts";
+
 import type { BillingReads, Page } from "./billingRead.model.ts";
 
 export type ListFinancialInput = {

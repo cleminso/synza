@@ -2,13 +2,16 @@ import { assert } from "@effect/vitest";
 import { Effect } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
+
 import { feature, plan } from "synza";
 import { acceptReadyVersions, billingTransaction, retainCatalogVersions } from "synza/effect";
+
+import { stripeApiVersion } from "#internal/stripeRequest.ts";
+import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
+
 import { app } from "./generatedHost/jazz.generated.ts";
 import { makeInvoicePaidTransport, seedInvoicePaid } from "./invoicePaid.fixture.ts";
 import { boundary, scheduledAt, sourceStartsAt } from "./scheduledFree.fixture.ts";
-import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
-import type { WebhookProcessingInput } from "../../src/webhook/processing.schema.ts";
 
 // Real accepted storage facts; Stripe settlement is verified through the HTTP double.
 export const seedUpgradePurchase = Effect.fnUntraced(function* (db: JazzDb) {
@@ -398,17 +401,31 @@ export function makeUpgradeTransport(seed: UpgradeSeed) {
           }),
         );
         const metadataKeys = [
-          "metadata[synza_operation_id]", "metadata[synza_plan_version_id]",
-          "metadata[synza_request_id]", "metadata[synza_transition_step]",
+          "metadata[synza_operation_id]",
+          "metadata[synza_plan_version_id]",
+          "metadata[synza_request_id]",
+          "metadata[synza_transition_step]",
         ];
         if (body.get("payment_behavior") === "pending_if_incomplete") {
-          assert.sameMembers([...body.keys()], [...metadataKeys,
-            "payment_behavior", "proration_behavior", "billing_cycle_anchor[type]", "proration_date",
-            "items[0][id]", "items[0][price]", "items[0][quantity]",
-          ]);
+          assert.sameMembers(
+            [...body.keys()],
+            [
+              ...metadataKeys,
+              "payment_behavior",
+              "proration_behavior",
+              "billing_cycle_anchor[type]",
+              "proration_date",
+              "items[0][id]",
+              "items[0][price]",
+              "items[0][quantity]",
+            ],
+          );
           assert.strictEqual(metadata.synza_transition_step, "upgrade");
         } else if (body.has("payment_settings[payment_method_types][0]")) {
-          assert.sameMembers([...body.keys()], [...metadataKeys, "payment_settings[payment_method_types][0]"]);
+          assert.sameMembers(
+            [...body.keys()],
+            [...metadataKeys, "payment_settings[payment_method_types][0]"],
+          );
           assert.strictEqual(metadata.synza_transition_step, "configureCardCollection");
           assert.strictEqual(body.get("payment_settings[payment_method_types][0]"), "card");
           subscription.payment_settings.payment_method_types = ["card"];
@@ -460,13 +477,16 @@ export function makeUpgradeTransport(seed: UpgradeSeed) {
       if (url.pathname === `/v1/prices/${seed.stripePriceId}`) return reply(originalPrice);
       if (url.pathname === "/v1/invoices")
         return reply(
-          list(
-            [source.invoice, ...[...prior.values()].map((value) => value.invoice),
-              ...(invoiceCreated ? [invoice] : []), ...transport.additionalInvoices],
-          ),
+          list([
+            source.invoice,
+            ...[...prior.values()].map((value) => value.invoice),
+            ...(invoiceCreated ? [invoice] : []),
+            ...transport.additionalInvoices,
+          ]),
         );
-      const additional = transport.additionalInvoices.find((value) =>
-        url.pathname === `/v1/invoices/${value.id}`);
+      const additional = transport.additionalInvoices.find(
+        (value) => url.pathname === `/v1/invoices/${value.id}`,
+      );
       if (additional) return reply(additional);
       if (url.pathname === `/v1/invoices/${invoice.id}`) {
         await transport.beforeInvoiceRead?.();
@@ -497,7 +517,7 @@ export function makeUpgradeTransport(seed: UpgradeSeed) {
     requests,
     subscription,
     invoice,
-    additionalInvoices: [] as typeof invoice[],
+    additionalInvoices: [] as (typeof invoice)[],
     lines,
     payment,
     source,

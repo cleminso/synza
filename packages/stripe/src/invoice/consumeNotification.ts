@@ -1,26 +1,30 @@
 import { Effect } from "effect";
 import type { JazzError, JazzTransaction } from "jazz-tools/effect";
-import { billingTransaction, SynzaError } from "synza/effect";
-import {
-  prepareInvoiceObservation,
-  retryInvoiceObservation,
-  type InvoiceObservationOptions,
-} from "./observation.service.ts";
-import {
-  sameWebhookProcessingInput,
-  type WebhookProcessingInput,
-} from "../webhook/processing.schema.ts";
-import { webhookCompletionError } from "../webhook/acceptance.ts";
+
+import { SynzaError } from "synza/error";
+import { billingTransaction } from "synza/jazz";
+
 import {
   readUpgradeNotificationBinding,
   type UpgradeBindingTables,
-} from "../subscription/upgradeNotificationBinding.ts";
+} from "#subscription/upgradeNotificationBinding.ts";
+import { webhookCompletionError } from "#webhook/acceptance.ts";
+import {
+  sameWebhookProcessingInput,
+  type WebhookProcessingInput,
+} from "#webhook/processing.schema.ts";
 import {
   markWebhookProcessed,
   readWebhookClaim,
   webhookStorageError,
   type WebhookTables,
-} from "../webhook/webhook.storage.ts";
+} from "#webhook/webhook.storage.ts";
+
+import {
+  prepareInvoiceObservation,
+  retryInvoiceObservation,
+  type InvoiceObservationOptions,
+} from "./observation.service.ts";
 
 type Options = Omit<InvoiceObservationOptions, "tables"> & {
   readonly tables: InvoiceObservationOptions["tables"] & WebhookTables & UpgradeBindingTables;

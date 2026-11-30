@@ -1,24 +1,33 @@
 import { DateTime, Effect, Equal, Option, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
+
+import { SynzaError } from "synza/error";
+import { billingTransaction } from "synza/jazz";
 import {
-  billingTransaction,
   retireScheduledAssignment,
   terminateAssignment,
-  SynzaError,
   type SubscriptionTables,
-} from "synza/effect";
-import { makeStripeClient } from "../internal/stripeClient.ts";
-import { stripeRequestOptions } from "../internal/stripeRequest.ts";
-import { stripeDestination } from "../internal/stripeDestination.ts";
+} from "synza/subscription";
+
+import { makeStripeClient } from "#internal/stripeClient.ts";
+import { stripeDestination } from "#internal/stripeDestination.ts";
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
+import { resourceId } from "#internal/stripeResource.ts";
 import {
   AppliedTermsSchema,
   CapturedIntentSchema,
   RetainedRequestsReadSchema,
   type RequestStep,
-} from "../jazz/stripe.payloads.ts";
-import { resourceId } from "../internal/stripeResource.ts";
-import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
+} from "#jazz/stripe.payloads.ts";
+import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
+import { webhookStorageError } from "#webhook/webhook.storage.ts";
+
+import {
+  acceptAssignmentObservation,
+  checkAssignmentObservation,
+  readAssignmentObservation,
+} from "./observation.storage.ts";
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import {
   paidTransitionStep,
@@ -26,13 +35,7 @@ import {
   transitionRequestMetadataKey,
   transitionVersionMetadataKey,
 } from "./paidTransition.storage.ts";
-import type { WebhookProcessingInput } from "../webhook/processing.schema.ts";
-import { webhookStorageError } from "../webhook/webhook.storage.ts";
-import {
-  acceptAssignmentObservation,
-  checkAssignmentObservation,
-  readAssignmentObservation,
-} from "./observation.storage.ts";
+import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 
 type ScheduleInput = Extract<WebhookProcessingInput, { kind: "schedule" }>;
 type Tables = PaidPurchaseTables;

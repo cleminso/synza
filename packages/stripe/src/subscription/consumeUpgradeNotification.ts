@@ -1,29 +1,31 @@
 import { Effect } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
-import { billingTransaction, CustomerError, PurchaseError, SynzaError } from "synza/effect";
+
+import { CustomerError } from "synza/customer";
+import { billingOperationError, SynzaError } from "synza/error";
+import { billingTransaction } from "synza/jazz";
+import { PurchaseError } from "synza/subscription";
+import { notifySubscriptionChange, type SubscriptionCallbacks } from "synza/subscription";
+
+import { prepareStripeCustomerRemoval } from "#customer/removeStripeCustomer.command.ts";
+import { completeInvoiceObservation } from "#invoice/consumeNotification.ts";
 import {
   prepareInvoiceObservation,
   retryInvoiceObservation,
-} from "../invoice/observation.service.ts";
-import { prepareStripeCustomerRemoval } from "../customer/removeStripeCustomer.command.ts";
-import { bindUpgradeReconciliation } from "./upgradePurchase.service.ts";
-import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
-import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
-import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
-import {
-  notifySubscriptionChange,
-  type SubscriptionCallbacks,
-} from "../../../synza/src/subscription/callbacks.service.ts";
-import { sameWebhookProcessingInput } from "../webhook/processing.schema.ts";
-import { webhookCompletionError } from "../webhook/acceptance.ts";
+} from "#invoice/observation.service.ts";
+import { webhookCompletionError } from "#webhook/acceptance.ts";
+import { sameWebhookProcessingInput } from "#webhook/processing.schema.ts";
 import {
   markWebhookProcessed,
   readWebhookClaim,
   type WebhookTables,
-} from "../webhook/webhook.storage.ts";
-import { completeInvoiceObservation } from "../invoice/consumeNotification.ts";
-import { readUpgradeNotificationBinding as readBinding } from "./upgradeNotificationBinding.ts";
+} from "#webhook/webhook.storage.ts";
+
+import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
+import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import { makeSubscriptionRead, type SubscriptionReadTables } from "./subscription.query.ts";
+import { readUpgradeNotificationBinding as readBinding } from "./upgradeNotificationBinding.ts";
+import { bindUpgradeReconciliation } from "./upgradePurchase.service.ts";
 
 type Options = PurchaseExecutionConfig & {
   readonly tables: PaidPurchaseTables & WebhookTables & SubscriptionReadTables;

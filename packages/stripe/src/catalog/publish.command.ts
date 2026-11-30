@@ -1,22 +1,27 @@
 import { randomUUID } from "node:crypto";
+
 import { Clock, DateTime, Effect } from "effect";
 import type { Jazz } from "jazz-tools/backend";
 import type { JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
-import type { PlanDeclaration } from "synza";
+
+import type { PlanDeclaration } from "synza/catalog";
 import {
-  billingTransaction,
   retainCatalogVersions,
   validateCatalog,
   validateRetainedFeatures,
   type RetainedPlanVersion,
-} from "synza/effect";
-import type { RequestStep } from "../jazz/stripe.payloads.ts";
+} from "synza/catalog";
+import { billingTransaction } from "synza/jazz";
+
 import {
   stripeRequestOptions,
   isWithinStripeRetryWindow,
   stripeApiVersion,
-} from "../internal/stripeRequest.ts";
+} from "#internal/stripeRequest.ts";
+import { completeListEffect } from "#internal/stripeResource.ts";
+import type { RequestStep } from "#jazz/stripe.payloads.ts";
+
 import {
   acceptStripeReadyVersions,
   CatalogPublicationError,
@@ -34,7 +39,6 @@ import {
   resolveStripeTaxTreatment,
   type PriceTerms,
 } from "./stripePriceTerms.provider.ts";
-import { completeListEffect } from "../internal/stripeResource.ts";
 
 type Inputs = {
   readonly jazz: Jazz;
@@ -219,7 +223,8 @@ const writeStripeCatalog = Effect.fnUntraced(function* <
   if (!isWithinStripeRetryWindow(step.firstAttemptAt, yield* Clock.currentTimeMillis)) {
     return yield* new CatalogPublicationError({
       code: "BLOCKED",
-      message: "Stripe request is outside its original retry window. Reconcile before publishing again.",
+      message:
+        "Stripe request is outside its original retry window. Reconcile before publishing again.",
     });
   }
   const resource = yield* Effect.tryPromise({

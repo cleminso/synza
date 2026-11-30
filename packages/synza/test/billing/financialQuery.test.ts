@@ -2,9 +2,11 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { createJazz, memory } from "jazz-tools/backend";
 import { Jazz } from "jazz-tools/effect";
-import { listInvoices, listPaymentMethods } from "../../src/billing/financial.query.ts";
-import type { BillingReads, InvoiceSummary } from "../../src/billing/billingRead.model.ts";
-import type { SynzaError } from "../../src/error/synzaError.ts";
+
+import type { BillingReads, InvoiceSummary } from "#billing/billingRead.model.ts";
+import { listInvoices, listPaymentMethods } from "#billing/financial.query.ts";
+import type { SynzaError } from "#error/synzaError.ts";
+
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
 
@@ -79,35 +81,42 @@ describe("local financial query boundary", () => {
     }),
   );
 
-  it.live("rejects invalid pagination and missing Customers before reading provider observations", () =>
-    Effect.gen(function* () {
-      const { db } = yield* openStore();
-      const forbidden = () => Effect.die(new Error("Invalid queries must not reach observations."));
-      const reads = { invoices: forbidden, paymentMethods: forbidden };
-      for (const pagination of [
-        { limit: 0 },
-        { limit: 1.5 },
-        { limit: Number.MAX_SAFE_INTEGER + 1 },
-        { offset: -1 },
-        { offset: Number.POSITIVE_INFINITY },
-        { offset: Number.MAX_SAFE_INTEGER + 1 },
-      ]) {
-        for (const query of [listInvoices, listPaymentMethods]) {
-          const result = yield* Effect.result<unknown, SynzaError, never>(
-            query(db, app, reads, { customerId: "public-customer", ...pagination }),
-          );
-          assert.strictEqual(result._tag, "Failure");
-          if (result._tag === "Failure") assert.strictEqual(result.failure.code, "INVALID_INPUT");
+  it.live(
+    "rejects invalid pagination and missing Customers before reading provider observations",
+    () =>
+      Effect.gen(function* () {
+        const { db } = yield* openStore();
+        const forbidden = () =>
+          Effect.die(new Error("Invalid queries must not reach observations."));
+        const reads = { invoices: forbidden, paymentMethods: forbidden };
+        for (const pagination of [
+          { limit: 0 },
+          { limit: 1.5 },
+          { limit: Number.MAX_SAFE_INTEGER + 1 },
+          { offset: -1 },
+          { offset: Number.POSITIVE_INFINITY },
+          { offset: Number.MAX_SAFE_INTEGER + 1 },
+        ]) {
+          for (const query of [listInvoices, listPaymentMethods]) {
+            const result = yield* Effect.result<unknown, SynzaError, never>(
+              query(db, app, reads, { customerId: "public-customer", ...pagination }),
+            );
+            assert.strictEqual(result._tag, "Failure");
+            if (result._tag === "Failure") assert.strictEqual(result.failure.code, "INVALID_INPUT");
+          }
         }
-      }
-      for (const query of [listInvoices, listPaymentMethods]) {
-        const absent = yield* Effect.result<unknown, SynzaError, never>(query(db, app, reads, { customerId: "missing" }));
-        assert.strictEqual(absent._tag, "Failure");
-        if (absent._tag === "Failure") assert.strictEqual(absent.failure.code, "NOT_FOUND");
-        const invalid = yield* Effect.result<unknown, SynzaError, never>(query(db, app, reads, { customerId: "" }));
-        assert.strictEqual(invalid._tag, "Failure");
-        if (invalid._tag === "Failure") assert.strictEqual(invalid.failure.code, "INVALID_INPUT");
-      }
-    }),
+        for (const query of [listInvoices, listPaymentMethods]) {
+          const absent = yield* Effect.result<unknown, SynzaError, never>(
+            query(db, app, reads, { customerId: "missing" }),
+          );
+          assert.strictEqual(absent._tag, "Failure");
+          if (absent._tag === "Failure") assert.strictEqual(absent.failure.code, "NOT_FOUND");
+          const invalid = yield* Effect.result<unknown, SynzaError, never>(
+            query(db, app, reads, { customerId: "" }),
+          );
+          assert.strictEqual(invalid._tag, "Failure");
+          if (invalid._tag === "Failure") assert.strictEqual(invalid.failure.code, "INVALID_INPUT");
+        }
+      }),
   );
 });

@@ -1,8 +1,10 @@
 import { Effect, Schema } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
-import { resolveReturnDestination } from "../billing/returnDestination.model.ts";
-import { SynzaError } from "../error/synzaError.ts";
-import { billingTransaction } from "../jazz/billingTransaction.ts";
+
+import { resolveReturnDestination } from "#billing/returnDestination.model.ts";
+import { SynzaError } from "#error/synzaError.ts";
+import { billingTransaction } from "#jazz/billingTransaction.ts";
+
 import {
   CustomerIdSchema,
   findCustomer,

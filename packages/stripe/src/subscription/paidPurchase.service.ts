@@ -1,29 +1,31 @@
 import { DateTime, Effect } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
+
+import { billingOperationError, SynzaError } from "synza/error";
+import { billingTransaction } from "synza/jazz";
 import {
   assignmentStateAt,
-  billingTransaction,
   clearFutureAssignment,
   scheduleAssignment,
-  SynzaError,
   type SubscribeResult,
-} from "synza/effect";
-import { makeStripeClient } from "../internal/stripeClient.ts";
-import { stripeRequestOptions } from "../internal/stripeRequest.ts";
-import { stripeDestination } from "../internal/stripeDestination.ts";
-import { continuePaidTransition, type PaidTransitionContext } from "./paidTransition.provider.ts";
-import { paidTransitionError } from "./paidTransition.storage.ts";
-import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
-import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
-import { continueUpgradePurchase } from "./upgradePurchase.service.ts";
-import { continueCheckoutPurchase } from "../checkout/purchase.service.ts";
+} from "synza/subscription";
+
+import { continueCheckoutPurchase } from "#checkout/purchase.service.ts";
+import { makeStripeClient } from "#internal/stripeClient.ts";
+import { stripeDestination } from "#internal/stripeDestination.ts";
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
+
+import { acceptAssignmentObservation, readAssignmentObservation } from "./observation.storage.ts";
 import {
   makeObservedPaidTransitionStore,
   readFuturePurchases,
   readPaidPurchase,
   type PaidPurchaseTables,
 } from "./paidPurchase.storage.ts";
-import { acceptAssignmentObservation, readAssignmentObservation } from "./observation.storage.ts";
+import { continuePaidTransition, type PaidTransitionContext } from "./paidTransition.provider.ts";
+import { paidTransitionError } from "./paidTransition.storage.ts";
+import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
+import { continueUpgradePurchase } from "./upgradePurchase.service.ts";
 
 export const continuePaidPurchase = Effect.fnUntraced(function* (
   options: PurchaseExecutionConfig & { readonly tables: PaidPurchaseTables },

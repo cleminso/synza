@@ -1,12 +1,14 @@
 import { Effect } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
-import { reconcileAssignmentAllowances } from "../entitlement/entitlement.storage.ts";
-import type { Assignment, AssignmentAllowanceTables } from "../entitlement/entitlement.tables.ts";
-import { parseCoverage } from "../entitlement/accounting.model.ts";
-import type { CustomerTables } from "../customer/customer.ts";
-import { SynzaError } from "../error/synzaError.ts";
-import { nextSequence, nonnegativeCounter } from "../jazz/quantity.ts";
+
+import type { CustomerTables } from "#customer/customer.ts";
+import { parseCoverage } from "#entitlement/accounting.model.ts";
+import { reconcileAssignmentAllowances } from "#entitlement/entitlement.storage.ts";
+import type { Assignment, AssignmentAllowanceTables } from "#entitlement/entitlement.tables.ts";
+import { SynzaError } from "#error/synzaError.ts";
+import { nextSequence, nonnegativeCounter } from "#jazz/quantity.ts";
+
 import { acceptedAssignmentFields, assignmentStateAt } from "./assignment.model.ts";
 import { selectPaidPurchaseTransition } from "./purchase.policy.ts";
 
@@ -22,8 +24,7 @@ const readAssignmentState = (assignment: Assignment, now: Date) =>
           }),
   });
 
-export type AssignmentTables = AssignmentAllowanceTables &
-  Pick<CustomerTables, "synza_products">;
+export type AssignmentTables = AssignmentAllowanceTables & Pick<CustomerTables, "synza_products">;
 
 export type SubscriptionTables = Omit<AssignmentTables, "synza_subscriptions"> & {
   readonly synza_subscriptions: TableProxy<

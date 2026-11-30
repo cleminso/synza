@@ -17,7 +17,12 @@
       "update": "false",
       "delete": "false"
     },
-    "better_auth_user": { "read": "false", "insert": "false", "update": "false", "delete": "false" },
+    "better_auth_user": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
     "better_auth_verification": {
       "read": "false",
       "insert": "false",

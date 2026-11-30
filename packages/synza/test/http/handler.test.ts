@@ -1,8 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, SchemaAST } from "effect";
-import { makeBillingHandler, portalSchema, subscribeSchema } from "../../src/http/billing.handler.ts";
-import { billingCommands } from "../../src/http/billing.contract.ts";
-import { SynzaError } from "../../src/error/synzaError.ts";
+
+import { SynzaError } from "#error/synzaError.ts";
+import { billingCommands } from "#http/billing.contract.ts";
+import { makeBillingHandler, portalSchema, subscribeSchema } from "#http/billing.handler.ts";
 
 const request = (path = "/synza/api/subscribe", options: RequestInit = {}) =>
   new Request(`https://api.example${path}`, {

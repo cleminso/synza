@@ -1,8 +1,10 @@
+import { setImmediate } from "node:timers/promises";
+
 import { assert, it } from "@effect/vitest";
 import { Cause, Effect, Exit, Fiber } from "effect";
-import { setImmediate } from "node:timers/promises";
 import Stripe from "stripe";
-import { verifyUpgradeInvoice } from "../../src/subscription/upgradeEvidence.provider.ts";
+
+import { verifyUpgradeInvoice } from "#subscription/upgradeEvidence.provider.ts";
 
 function fixture(hooks?: {
   readonly beforeResponse?: (pathname: string) => Promise<void>;
@@ -214,9 +216,15 @@ it.effect("stops dependent receipt reads after upgrade verification is interrupt
     let markEntered!: () => void;
     let releaseResponse!: () => void;
     let markConsumed!: () => void;
-    const entered = new Promise<void>((resolve) => { markEntered = resolve; });
-    const release = new Promise<void>((resolve) => { releaseResponse = resolve; });
-    const consumed = new Promise<void>((resolve) => { markConsumed = resolve; });
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve;
+    });
+    const release = new Promise<void>((resolve) => {
+      releaseResponse = resolve;
+    });
+    const consumed = new Promise<void>((resolve) => {
+      markConsumed = resolve;
+    });
     const f = fixture({
       beforeResponse: async (pathname) => {
         if (pathname !== "/v1/invoice_payments") return;
@@ -229,7 +237,11 @@ it.effect("stops dependent receipt reads after upgrade verification is interrupt
     });
     let accepted = false;
     const verification = yield* verifyUpgradeInvoice(f.options).pipe(
-      Effect.tap(() => Effect.sync(() => { accepted = true; })),
+      Effect.tap(() =>
+        Effect.sync(() => {
+          accepted = true;
+        }),
+      ),
       Effect.forkChild,
     );
     const exit = yield* Effect.gen(function* () {

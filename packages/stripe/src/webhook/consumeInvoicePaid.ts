@@ -1,15 +1,19 @@
 import { Effect } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
-import { billingTransaction, SynzaError } from "synza/effect";
+
+import { SynzaError } from "synza/error";
+import { billingTransaction } from "synza/jazz";
+
 import {
   prepareInvoiceObservation,
   retryInvoiceObservation,
-} from "../invoice/observation.service.ts";
-import type { PurchaseExecutionConfig } from "../subscription/purchaseExecution.model.ts";
-import type { PaidPurchaseTables } from "../subscription/paidPurchase.storage.ts";
-import { bindSubscriptionReconciliation } from "../subscription/reconciliation.service.ts";
-import { sameWebhookProcessingInput } from "./processing.schema.ts";
+} from "#invoice/observation.service.ts";
+import type { PaidPurchaseTables } from "#subscription/paidPurchase.storage.ts";
+import type { PurchaseExecutionConfig } from "#subscription/purchaseExecution.model.ts";
+import { bindSubscriptionReconciliation } from "#subscription/reconciliation.service.ts";
+
 import { webhookCompletionError } from "./acceptance.ts";
+import { sameWebhookProcessingInput } from "./processing.schema.ts";
 import {
   markWebhookProcessed,
   readWebhookClaim,

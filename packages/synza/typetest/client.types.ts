@@ -5,19 +5,23 @@ import {
   type SubscribeInput,
   type SubscribeResult,
 } from "synza/client";
-import type { CustomerPortalResult } from "../src/customer/customerPortal.command.ts";
-import { billingCommands } from "../src/http/billing.contract.ts";
-import type { portalSchema, subscribeSchema } from "../src/http/billing.handler.ts";
+
+import type { CustomerPortalResult } from "#customer/customerPortal.command.ts";
+import { billingCommands } from "#http/billing.contract.ts";
+import type { portalSchema, subscribeSchema } from "#http/billing.handler.ts";
 
 // Every public input key must be serialized; metadata rejects unknown keys at declaration.
 export function browserContractFields(
   subscribeFields: Record<
-    typeof billingCommands.subscribe.required[number] | typeof billingCommands.subscribe.optional[number],
+    | (typeof billingCommands.subscribe.required)[number]
+    | (typeof billingCommands.subscribe.optional)[number],
     true
   >,
   portalFields: Record<
-    [...typeof billingCommands.customerPortal.required,
-      ...typeof billingCommands.customerPortal.optional][number],
+    [
+      ...typeof billingCommands.customerPortal.required,
+      ...typeof billingCommands.customerPortal.optional,
+    ][number],
     true
   >,
   subscribeWire: Omit<typeof subscribeSchema.Encoded, "customerId">,
@@ -32,8 +36,12 @@ export function browserContractFields(
   const encodedSubscribe: Omit<typeof subscribeSchema.Encoded, "customerId"> = subscribeInput;
   const encodedPortal: Omit<typeof portalSchema.Encoded, "customerId"> = portalInput;
   return {
-    allSubscribeFields, allPortalFields,
-    decodedSubscribe, decodedPortal, encodedSubscribe, encodedPortal,
+    allSubscribeFields,
+    allPortalFields,
+    decodedSubscribe,
+    decodedPortal,
+    encodedSubscribe,
+    encodedPortal,
   };
 }
 

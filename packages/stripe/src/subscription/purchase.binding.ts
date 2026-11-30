@@ -1,19 +1,21 @@
 import { Effect } from "effect";
-import { SynzaError, billingTransaction } from "synza/effect";
-import { selectPaidPurchaseTransition } from "../../../synza/src/subscription/purchase.policy.ts";
-import type { PurchaseIntegration } from "../../../synza/src/subscription/purchaseIntegration.model.ts";
+import type { JazzDb } from "jazz-tools/effect";
+
+import { billingOperationError, SynzaError } from "synza/error";
+import { billingTransaction } from "synza/jazz";
+import { selectPaidPurchaseTransition, type PurchaseIntegration } from "synza/subscription";
+
+import { continueCheckoutPurchase } from "#checkout/purchase.service.ts";
+
+import { continuePaidPurchase } from "./paidPurchase.service.ts";
+import { readPaidPurchase } from "./paidPurchase.storage.ts";
+import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import {
   incompletePurchaseEvidenceError,
   makePurchaseStore,
   purchaseOperationFacts,
   readSourceOperation,
 } from "./purchase.storage.ts";
-import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
-import { continueCheckoutPurchase } from "../checkout/purchase.service.ts";
-import { continuePaidPurchase } from "./paidPurchase.service.ts";
-import { readPaidPurchase } from "./paidPurchase.storage.ts";
-import type { JazzDb } from "jazz-tools/effect";
-import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 
 const unavailable = () =>
@@ -25,14 +27,12 @@ const unavailable = () =>
 // @lat: [[storage#Purchase admission]]
 // Admission methods join the caller's acceptance transaction. Continuation
 // reads the admitted identity separately, then executes outside database retries.
-export function makePurchaseIntegration(
-  options: {
-    readonly db: JazzDb;
-    readonly tables: PaidPurchaseTables;
-    readonly apiKey?: string | undefined;
-    readonly stripeConfig?: PurchaseExecutionConfig["stripeConfig"] | undefined;
-  },
-): PurchaseIntegration<SynzaError> {
+export function makePurchaseIntegration(options: {
+  readonly db: JazzDb;
+  readonly tables: PaidPurchaseTables;
+  readonly apiKey?: string | undefined;
+  readonly stripeConfig?: PurchaseExecutionConfig["stripeConfig"] | undefined;
+}): PurchaseIntegration<SynzaError> {
   const { tables } = options;
   return {
     ...makePurchaseStore(tables),

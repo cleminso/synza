@@ -1,14 +1,15 @@
 import { assert, describe, it } from "@effect/vitest";
+
+import { PurchaseError } from "#subscription/purchase.model.ts";
 import {
   hasLiveScheduledAssignment,
   selectAdmission,
-} from "../../src/subscription/purchaseAdmission.service.ts";
+} from "#subscription/purchaseAdmission.service.ts";
 import type {
   PurchaseVersion,
   PurchaseAssignmentFacts,
   PurchaseOperationFacts,
-} from "../../src/subscription/purchaseIntegration.model.ts";
-import { PurchaseError } from "../../src/subscription/purchase.model.ts";
+} from "#subscription/purchaseIntegration.model.ts";
 
 const now = new Date("2026-01-10T00:00:00Z");
 const version = (

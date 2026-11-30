@@ -1,11 +1,17 @@
 import { Effect } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
-import { SynzaError, type PurchaseInput, type SubscribeResult } from "synza/effect";
-import { subscribe as subscribeWithIntegration } from "../../../synza/src/subscription/subscribe.service.ts";
+
+import { SynzaError } from "synza/error";
+import {
+  subscribe as subscribeWithIntegration,
+  type PurchaseInput,
+  type SubscribeResult,
+} from "synza/subscription";
+import type { SubscriptionCallbacks } from "synza/subscription";
+
+import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import { makePurchaseIntegration } from "./purchase.binding.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
-import type { SubscriptionCallbacks } from "../../../synza/src/subscription/callbacks.service.ts";
-import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import { makeSubscriptionRead, type SubscriptionReadTables } from "./subscription.query.ts";
 
 export type SubscribeTables = PaidPurchaseTables & SubscriptionReadTables;

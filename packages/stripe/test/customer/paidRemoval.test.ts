@@ -3,21 +3,23 @@ import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { JazzError, type JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
+
 import {
   deleteStripeOwnedRecords,
   prepareStripeCustomerRemoval,
-} from "../../src/customer/removeStripeCustomer.command.ts";
-import { stripeRequestOptions } from "../../src/internal/stripeRequest.ts";
-import type { RequestStep } from "../../src/jazz/stripe.payloads.ts";
-import { consumeSubscriptionUpdate } from "../../src/subscription/consumeLifecycleNotification.ts";
-import { consumeInvoicePaid } from "../../src/webhook/consumeInvoicePaid.ts";
-import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
-import { claimWebhookEvent } from "../../src/webhook/attempts.ts";
-import { app } from "../fixtures/generatedHost/jazz.generated.ts";
-import { seedUpgradePurchase, makeUpgradeTransport } from "../fixtures/upgradePurchase.fixture.ts";
+} from "#customer/removeStripeCustomer.command.ts";
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
+import type { RequestStep } from "#jazz/stripe.payloads.ts";
+import { consumeSubscriptionUpdate } from "#subscription/consumeLifecycleNotification.ts";
+import { claimWebhookEvent } from "#webhook/attempts.ts";
+import { consumeInvoicePaid } from "#webhook/consumeInvoicePaid.ts";
+import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+
 import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
-import { boundary, scheduledAt, sourceStartsAt } from "../fixtures/scheduledFree.fixture.ts";
+import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { makeInvoicePaidTransport, renewalEndsAt } from "../fixtures/invoicePaid.fixture.ts";
+import { boundary, scheduledAt, sourceStartsAt } from "../fixtures/scheduledFree.fixture.ts";
+import { seedUpgradePurchase, makeUpgradeTransport } from "../fixtures/upgradePurchase.fixture.ts";
 
 // @lat: [[stripeExecution#Customer removal coordination]]
 // Real Jazz acceptance and SDK HTTP doubles. Removal must not resume billing.
@@ -366,23 +368,26 @@ describe("interrupted paid removal", () => {
             if (method !== "GET") mutations.push(`${method} ${url.pathname}`);
             if (url.pathname === "/v1/events") {
               if (mode === "createReorderedIntent" || mode === "createChangedIntent") {
-                await runWithServices(db.serializableTransaction((tx) =>
-                  Effect.gen(function* () {
-                    const rows = yield* tx.all(
-                      app.synza_stripe_subscription.where({ id: seed.operationId }),
-                    );
-                    const intent = rows[0]!.capturedIntent!;
-                    yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
-                      capturedIntent: mode === "createReorderedIntent"
-                        ? {
-                            cancelUrl: intent.cancelUrl,
-                            successUrl: intent.successUrl,
-                            planId: intent.planId,
-                          }
-                        : { ...intent, successUrl: "https://example.test/changed" },
-                    });
-                  }),
-                ));
+                await runWithServices(
+                  db.serializableTransaction((tx) =>
+                    Effect.gen(function* () {
+                      const rows = yield* tx.all(
+                        app.synza_stripe_subscription.where({ id: seed.operationId }),
+                      );
+                      const intent = rows[0]!.capturedIntent!;
+                      yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
+                        capturedIntent:
+                          mode === "createReorderedIntent"
+                            ? {
+                                cancelUrl: intent.cancelUrl,
+                                successUrl: intent.successUrl,
+                                planId: intent.planId,
+                              }
+                            : { ...intent, successUrl: "https://example.test/changed" },
+                      });
+                    }),
+                  ),
+                );
               }
               const event = {
                 type: "subscription_schedule.created",
@@ -546,7 +551,8 @@ describe("interrupted paid removal", () => {
           assert.deepStrictEqual(changed.subscriptions, before.subscriptions);
           assert.deepStrictEqual(changed.entitlements, before.entitlements);
           assert.deepStrictEqual(
-            changed.stripeSubscriptions.find((row) => row.id === seed.operationId)!.retainedRequests,
+            changed.stripeSubscriptions.find((row) => row.id === seed.operationId)!
+              .retainedRequests,
             before.stripeSubscriptions.find((row) => row.id === seed.operationId)!.retainedRequests,
           );
           return;

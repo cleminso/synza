@@ -1,15 +1,19 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { createJazz, sqlite } from "jazz-tools/backend";
 import { Jazz } from "jazz-tools/effect";
 import Stripe from "stripe";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
-import { subscribe } from "../../src/subscription/subscribe.command.ts";
-import { makeStripeWebhookIngress } from "../../src/webhook/webhook.ingress.ts";
+
+import { stripeApiVersion } from "#internal/stripeRequest.ts";
+import { subscribe } from "#subscription/subscribe.command.ts";
+import { makeStripeWebhookIngress } from "#webhook/webhook.ingress.ts";
+
+import { billingState, startStripeBilling } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
 import { scheduledAt, sourceStartsAt } from "../fixtures/scheduledFree.fixture.ts";
@@ -18,7 +22,6 @@ import {
   seedUpgradePurchase,
   upgradeInput,
 } from "../fixtures/upgradePurchase.fixture.ts";
-import { billingState, startStripeBilling } from "../fixtures/billing.fixture.ts";
 
 const signingSecret = "whsec_upgrade_restart_fixture";
 const webhookRequest = (invoice: unknown, eventId: string) => {

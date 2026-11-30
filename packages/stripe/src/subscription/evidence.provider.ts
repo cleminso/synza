@@ -1,20 +1,18 @@
 import { Effect } from "effect";
 import type Stripe from "stripe";
-import { SynzaError } from "synza/effect";
-import type { PriceTerms } from "../catalog/stripePriceTerms.provider.ts";
-import { stripeRequestOptions } from "../internal/stripeRequest.ts";
-import { operationMetadataKey, versionMetadataKey } from "../checkout/purchase.storage.ts";
-import type { AppliedTerms } from "../jazz/stripe.payloads.ts";
-import { appliedItem, verifyPrice } from "./terms.provider.ts";
-import { verifyInvoiceSettlement } from "../invoice/settlement.provider.ts";
+
+import { SynzaError } from "synza/error";
+
+import type { PriceTerms } from "#catalog/stripePriceTerms.provider.ts";
+import { operationMetadataKey, versionMetadataKey } from "#checkout/purchase.storage.ts";
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
+import { resourceId, amount, instant, completeListEffect } from "#internal/stripeResource.ts";
+import type { InvoiceRevision } from "#invoice/projection.storage.ts";
+import { verifyInvoiceSettlement } from "#invoice/settlement.provider.ts";
+import type { AppliedTerms } from "#jazz/stripe.payloads.ts";
+
 import type { VerifiedInvoice } from "./invoiceEvidence.storage.ts";
-import type { InvoiceRevision } from "../invoice/projection.storage.ts";
-import {
-  resourceId,
-  amount,
-  instant,
-  completeListEffect,
-} from "../internal/stripeResource.ts";
+import { appliedItem, verifyPrice } from "./terms.provider.ts";
 
 export type VerifiedSubscriptionEvidence = {
   readonly subscriptionItemId: string;
@@ -85,12 +83,13 @@ type SubscriptionEvidenceOptions = {
     | undefined;
 };
 
-const readSubscriptionIdentity = Effect.fnUntraced(function* (options: SubscriptionEvidenceOptions) {
+const readSubscriptionIdentity = Effect.fnUntraced(function* (
+  options: SubscriptionEvidenceOptions,
+) {
   const { stripe, intent, terms, operationId, planVersionId, stripeCustomerId } = options;
   if (intent.kind === "checkout") {
     const session = yield* Effect.tryPromise({
-      try: () =>
-        stripe.checkout.sessions.retrieve(intent.session.id, {}, stripeRequestOptions),
+      try: () => stripe.checkout.sessions.retrieve(intent.session.id, {}, stripeRequestOptions),
       catch: unknownOutcome,
     });
     return yield* Effect.try({
@@ -125,7 +124,9 @@ const readSubscriptionIdentity = Effect.fnUntraced(function* (options: Subscript
           intent.subscriptionItemId.length > 0 &&
           typeof intent.livemode === "boolean",
       );
-      requireEvidence(intent.assignmentId.length > 0 && intent.periodStartsAt < intent.periodEndsAt);
+      requireEvidence(
+        intent.assignmentId.length > 0 && intent.periodStartsAt < intent.periodEndsAt,
+      );
       instant(intent.periodStartsAt);
       instant(intent.periodEndsAt);
       return { subscriptionId: intent.subscriptionId, livemode: intent.livemode };
@@ -236,7 +237,9 @@ function verifyInvoiceObligation(options: {
   return { total, discountAmount };
 }
 
-const readSubscriptionCoverage = Effect.fnUntraced(function* (options: SubscriptionEvidenceOptions) {
+const readSubscriptionCoverage = Effect.fnUntraced(function* (
+  options: SubscriptionEvidenceOptions,
+) {
   const { stripe, terms, operationId, planVersionId, stripeCustomerId } = options;
   const { intent } = options;
   const requestOptions = stripeRequestOptions;
@@ -327,13 +330,23 @@ const readSubscriptionCoverage = Effect.fnUntraced(function* (options: Subscript
       const invoiceId =
         intent.kind !== "checkout" ? intent.invoiceId : resourceId(subscription.latest_invoice);
       if (!invoiceId) return undefined;
-      return { subscription, subscriptionId, livemode, item, periodStartsAt, periodEndsAt, invoiceId };
+      return {
+        subscription,
+        subscriptionId,
+        livemode,
+        item,
+        periodStartsAt,
+        periodEndsAt,
+        invoiceId,
+      };
     },
     catch: unknownOutcome,
   });
 });
 
-type SubscriptionCoverage = NonNullable<Effect.Success<ReturnType<typeof readSubscriptionCoverage>>>;
+type SubscriptionCoverage = NonNullable<
+  Effect.Success<ReturnType<typeof readSubscriptionCoverage>>
+>;
 
 const verifySubscriptionInvoice = Effect.fnUntraced(function* (
   options: SubscriptionEvidenceOptions,
@@ -456,7 +469,9 @@ const verifySubscriptionInvoice = Effect.fnUntraced(function* (
         periodStartsAt,
         periodEndsAt,
         appliedTerms:
-          intent.kind !== "coverage" ? { subscriptionItemId: item.id, priceId: options.priceId } : null,
+          intent.kind !== "coverage"
+            ? { subscriptionItemId: item.id, priceId: options.priceId }
+            : null,
         cancelAtPeriodEnd: subscription.cancel_at_period_end,
         subscriptionScheduleId,
         status: subscription.status,

@@ -1,40 +1,42 @@
 import { Effect } from "effect";
 import type { JazzError, JazzTransaction } from "jazz-tools/effect";
-import { billingTransaction, CustomerError, PurchaseError, SynzaError } from "synza/effect";
-import { connectStripeCustomer, readAssociation } from "../customer/customer.storage.ts";
-import { stripeRequestOptions } from "../internal/stripeRequest.ts";
-import { prepareStripeCustomerRemoval } from "../customer/removeStripeCustomer.command.ts";
-import { prepareCheckoutActivation } from "./purchase.service.ts";
+
+import { CustomerError } from "synza/customer";
+import { billingOperationError, SynzaError } from "synza/error";
+import { billingTransaction } from "synza/jazz";
+import { PurchaseError } from "synza/subscription";
+import { notifySubscriptionChange, type SubscriptionCallbacks } from "synza/subscription";
+
+import { connectStripeCustomer, readAssociation } from "#customer/customer.storage.ts";
+import { prepareStripeCustomerRemoval } from "#customer/removeStripeCustomer.command.ts";
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
+import { resourceId } from "#internal/stripeResource.ts";
+import type {
+  PurchaseExecutionConfig,
+  PaidPurchaseExecutionTables as PaidPurchaseTables,
+} from "#subscription/purchaseExecution.model.ts";
 import {
   makeSubscriptionRead,
   type SubscriptionReadTables,
-} from "../subscription/subscription.query.ts";
+} from "#subscription/subscription.query.ts";
+import { webhookCompletionError } from "#webhook/acceptance.ts";
+import {
+  sameWebhookProcessingInput,
+  type WebhookProcessingInput,
+} from "#webhook/processing.schema.ts";
+import {
+  markWebhookProcessed,
+  readWebhookClaim,
+  type WebhookTables,
+} from "#webhook/webhook.storage.ts";
+
+import { prepareCheckoutActivation } from "./purchase.service.ts";
 import {
   checkoutTransaction,
   decodeCheckoutRequest,
   readCheckoutPurchase,
   sameCheckoutRequest,
 } from "./purchase.storage.ts";
-import type {
-  PurchaseExecutionConfig,
-  PaidPurchaseExecutionTables as PaidPurchaseTables,
-} from "../subscription/purchaseExecution.model.ts";
-import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
-import { resourceId } from "../internal/stripeResource.ts";
-import {
-  notifySubscriptionChange,
-  type SubscriptionCallbacks,
-} from "../../../synza/src/subscription/callbacks.service.ts";
-import {
-  sameWebhookProcessingInput,
-  type WebhookProcessingInput,
-} from "../webhook/processing.schema.ts";
-import { webhookCompletionError } from "../webhook/acceptance.ts";
-import {
-  markWebhookProcessed,
-  readWebhookClaim,
-  type WebhookTables,
-} from "../webhook/webhook.storage.ts";
 
 type Input = Extract<WebhookProcessingInput, { kind: "checkoutCompleted" }>;
 type Options = PurchaseExecutionConfig & {

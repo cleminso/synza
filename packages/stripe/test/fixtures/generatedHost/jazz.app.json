@@ -1253,7 +1253,10 @@
                   "possibleUpgrade": {
                     "additionalProperties": true,
                     "properties": {
-                      "metadata": { "additionalProperties": { "type": "string" }, "type": "object" },
+                      "metadata": {
+                        "additionalProperties": { "type": "string" },
+                        "type": "object"
+                      },
                       "requestKey": {
                         "anyOf": [{ "minLength": 1, "type": "string" }, { "type": "null" }]
                       },

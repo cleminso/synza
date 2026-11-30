@@ -2,12 +2,15 @@ import { DateTime, Effect, Schema } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
-import { billingTransaction, SynzaError } from "synza/effect";
-import { makeStripeClient } from "../internal/stripeClient.ts";
-import { stripeRequestOptions } from "../internal/stripeRequest.ts";
-import { stripeDestination } from "../internal/stripeDestination.ts";
-import { resourceId } from "../internal/stripeResource.ts";
-import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
+
+import { billingOperationError, SynzaError } from "synza/error";
+import { billingTransaction } from "synza/jazz";
+
+import { makeStripeClient } from "#internal/stripeClient.ts";
+import { stripeDestination } from "#internal/stripeDestination.ts";
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
+import { resourceId } from "#internal/stripeResource.ts";
+
 import {
   paymentObservationUnknown,
   readPaymentObservationCustomer,

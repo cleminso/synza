@@ -1,11 +1,13 @@
 import { Effect } from "effect";
 import { createJazz, memory } from "jazz-tools/backend";
 import { Jazz, type JazzDb } from "jazz-tools/effect";
-import { startSynzaOperations } from "../../../synza/src/setup/createSynza.ts";
-import type { SynzaContext } from "../../../synza/src/setup/synza.binding.ts";
-import { prepareStripeBilling, type StripeBillingOptions } from "../../src/setup/stripe.runtime.ts";
-import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
-import type { WebhookProcessingInput } from "../../src/webhook/processing.schema.ts";
+
+import { stripeApiVersion } from "#internal/stripeRequest.ts";
+import { prepareStripeBilling, type StripeBillingOptions } from "#setup/stripe.runtime.ts";
+import { startSynzaOperations } from "#test/synza/createSynza.ts";
+import type { SynzaContext } from "#test/synza/synza.binding.ts";
+import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
+
 import { app } from "./generatedHost/jazz.generated.ts";
 import permissions from "./generatedHost/jazz.permissions.json" with { type: "json" };
 

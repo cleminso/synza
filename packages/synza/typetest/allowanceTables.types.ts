@@ -1,13 +1,16 @@
 import type { JazzDb } from "jazz-tools/effect";
+
 import { check, report, type AllowanceTables } from "synza";
 import { check as checkEffect, report as reportEffect } from "synza/effect";
-import type { BillingHttpHandler } from "../src/http/billing.handler.ts";
+
+import type { BillingHttpHandler } from "#http/billing.handler.ts";
 import {
   bindSynzaOperations,
   type SynzaContext,
   type SynzaIntegration,
-} from "../src/setup/synza.binding.ts";
-import type { SynzaRuntime } from "../src/setup/synza.runtime.ts";
+} from "#setup/synza.binding.ts";
+import type { SynzaRuntime } from "#setup/synza.runtime.ts";
+
 import { app } from "../test/fixtures/generatedHost/jazz.generated.ts";
 
 type SubscriptionQuery = ReturnType<typeof app.synza_subscriptions.where>;
@@ -47,7 +50,11 @@ export function preservesNativeSetupTypes(
   const tables: AllowanceTables<SubscriptionQuery> = app;
   const context: SynzaContext<SubscriptionQuery> = { db, tables: app };
   const binding = bindSynzaOperations({
-    context, integration, handler, runtime, approvedReturnOrigins: ["https://app.example"],
+    context,
+    integration,
+    handler,
+    runtime,
+    approvedReturnOrigins: ["https://app.example"],
   });
   const inferredBinding = bindSynzaOperations({
     context: { db, tables: app },
@@ -63,7 +70,10 @@ export function preservesNativeSetupTypes(
     inferredEffect: inferredBinding.effects.check(input),
     inferredPromise: inferredBinding.promise.report(input),
     subscribe: binding.effects.subscribe({
-      customerId: "customer", planId: "plan", successUrl: "/success", cancelUrl: "/cancel",
+      customerId: "customer",
+      planId: "plan",
+      successUrl: "/success",
+      cancelUrl: "/cancel",
     }),
   };
 }

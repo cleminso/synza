@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { link, lstat, open, readFile, rename, stat, unlink } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { createJiti } from "jiti";
+
 import { Effect } from "effect";
+import { createJiti } from "jiti";
+
 import type { SynzaConfig } from "synza";
-import { resolveSynzaDefinition } from "../../synza/src/setup/synza.plugin.ts";
+import { resolveSynzaDefinition } from "synza/plugin";
+
 import { GenerationError, renderBillingSchemas } from "./schema.ts";
 
 function isMissing(cause: unknown) {

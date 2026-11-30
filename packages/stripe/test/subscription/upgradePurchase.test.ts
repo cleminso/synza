@@ -1,24 +1,24 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
-import { JazzError, type JazzDb } from "jazz-tools/effect";
 import { TestClock } from "effect/testing";
+import { JazzError, type JazzDb } from "jazz-tools/effect";
+
 import { billingTransaction } from "synza/effect";
-import { subscribe } from "../../src/subscription/subscribe.command.ts";
+
+import { consumeUpgradeNotification } from "#subscription/consumeUpgradeNotification.ts";
+import { subscribe } from "#subscription/subscribe.command.ts";
+import { claimWebhookEvent, webhookClaimLeaseMilliseconds } from "#webhook/attempts.ts";
+import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+
+import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import { app } from "../fixtures/generatedHost/jazz.generated.ts";
+import { sourceStartsAt } from "../fixtures/scheduledFree.fixture.ts";
+import { boundary, scheduledAt } from "../fixtures/scheduledFree.fixture.ts";
 import {
   makeUpgradeTransport,
   seedUpgradePurchase,
   upgradeInput,
 } from "../fixtures/upgradePurchase.fixture.ts";
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
-import { app } from "../fixtures/generatedHost/jazz.generated.ts";
-import { sourceStartsAt } from "../fixtures/scheduledFree.fixture.ts";
-import { boundary, scheduledAt } from "../fixtures/scheduledFree.fixture.ts";
-import { consumeUpgradeNotification } from "../../src/subscription/consumeUpgradeNotification.ts";
-import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
-import {
-  claimWebhookEvent,
-  webhookClaimLeaseMilliseconds,
-} from "../../src/webhook/attempts.ts";
 
 const optionsFor = (
   db: Effect.Success<ReturnType<typeof openWebhookStore>>,

@@ -1,12 +1,14 @@
-import { assert, describe, it } from "@effect/vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { createJazz, sqlite } from "jazz-tools/backend";
 import { Jazz, JazzError, JazzWriteRejected, type JazzDb } from "jazz-tools/effect";
 import Stripe from "stripe";
+
 import { plan } from "synza";
 import {
   acceptReadyVersions,
@@ -17,13 +19,16 @@ import {
   scheduleAssignment,
   terminateAssignment,
 } from "synza/effect";
-import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
-import { RetainedRequestsReadSchema } from "../../src/jazz/stripe.payloads.ts";
-import { consumeScheduleNotification } from "../../src/subscription/consumeScheduleNotification.ts";
-import { makeStripeWebhookIngress } from "../../src/webhook/webhook.ingress.ts";
-import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
-import type { WebhookProcessingInput } from "../../src/webhook/processing.schema.ts";
-import { claimWebhookEvent } from "../../src/webhook/attempts.ts";
+
+import { stripeApiVersion } from "#internal/stripeRequest.ts";
+import { RetainedRequestsReadSchema } from "#jazz/stripe.payloads.ts";
+import { consumeScheduleNotification } from "#subscription/consumeScheduleNotification.ts";
+import { claimWebhookEvent } from "#webhook/attempts.ts";
+import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
+import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+import { makeStripeWebhookIngress } from "#webhook/webhook.ingress.ts";
+
+import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
 import {
@@ -33,7 +38,6 @@ import {
   seedScheduledFree,
   sourceStartsAt,
 } from "../fixtures/scheduledFree.fixture.ts";
-import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
 
 const seedSchedule = Effect.fnUntraced(function* (db: JazzDb) {
   const seed = yield* seedScheduledFree(db);

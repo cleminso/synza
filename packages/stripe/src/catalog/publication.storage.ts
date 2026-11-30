@@ -4,15 +4,13 @@ import type { Jazz } from "jazz-tools/backend";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import { JazzBackend } from "jazz-tools/effect/backend";
 import type Stripe from "stripe";
-import {
-  acceptReadyVersions,
-  billingTransaction,
-  type CatalogTables,
-  type RetainedPlanVersion,
-} from "synza/effect";
-import { RetainedRequestsReadSchema, type RequestStep } from "../jazz/stripe.payloads.ts";
-import { stripeRequestOptions } from "../internal/stripeRequest.ts";
-import { stripeDestination, type StripeDestination } from "../internal/stripeDestination.ts";
+
+import { acceptReadyVersions, type CatalogTables, type RetainedPlanVersion } from "synza/catalog";
+import { billingTransaction } from "synza/jazz";
+
+import { stripeDestination, type StripeDestination } from "#internal/stripeDestination.ts";
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
+import { RetainedRequestsReadSchema, type RequestStep } from "#jazz/stripe.payloads.ts";
 
 type Mapping = {
   id: string;

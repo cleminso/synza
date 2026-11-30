@@ -1,32 +1,32 @@
 import { DateTime, Effect, Schema, Stream } from "effect";
-import { readAssignmentObservation } from "./observation.storage.ts";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
-import {
-  activatePaidAssignment,
-  billingTransaction,
-  SynzaError,
-  type SubscribeResult,
-} from "synza/effect";
-import { makeStripeClient } from "../internal/stripeClient.ts";
-import { stripeRequestOptions } from "../internal/stripeRequest.ts";
-import { stripeDestination } from "../internal/stripeDestination.ts";
+
+import { billingOperationError, SynzaError } from "synza/error";
+import { billingTransaction } from "synza/jazz";
+import { activatePaidAssignment, type SubscribeResult } from "synza/subscription";
+
+import { checkoutPageUrl } from "#checkout/purchase.storage.ts";
+import { makeStripeClient } from "#internal/stripeClient.ts";
+import { stripeDestination } from "#internal/stripeDestination.ts";
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
+import { resourceId, stripeListStream } from "#internal/stripeResource.ts";
+import { readInvoiceRevision } from "#invoice/projection.storage.ts";
 import {
   RetainedRequestsReadSchema,
   type RequestStep,
   type UpgradeContext,
-} from "../jazz/stripe.payloads.ts";
-import { resolveCapturedSelection } from "./purchase.storage.ts";
-import { checkoutPageUrl } from "../checkout/purchase.storage.ts";
-import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
-import { resourceId, stripeListStream } from "../internal/stripeResource.ts";
+} from "#jazz/stripe.payloads.ts";
+import { CapturedIntentSchema } from "#jazz/stripe.payloads.ts";
+
+import { verifySubscriptionEvidence } from "./evidence.provider.ts";
+import { recordVerifiedInvoice } from "./invoiceEvidence.storage.ts";
+import { readAssignmentObservation } from "./observation.storage.ts";
 import {
   makeObservedPaidTransitionStore,
   readPaidPurchase,
   type PaidPurchaseTables,
 } from "./paidPurchase.storage.ts";
-import { recordVerifiedInvoice } from "./invoiceEvidence.storage.ts";
-import { readInvoiceRevision } from "../invoice/projection.storage.ts";
 import {
   continuePaidTransition,
   paidTransitionMetadata,
@@ -37,12 +37,11 @@ import {
   paidTransitionStep,
   type PaidTransitionStore,
 } from "./paidTransition.storage.ts";
-import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
-import { verifyAppliedSubscriptionTerms } from "./terms.provider.ts";
-import { verifySubscriptionEvidence } from "./evidence.provider.ts";
-import { verifyUpgradeInvoice } from "./upgradeEvidence.provider.ts";
+import { resolveCapturedSelection } from "./purchase.storage.ts";
+import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import { resolveSourceObservationOwner } from "./reconciliation.service.ts";
-import { CapturedIntentSchema } from "../jazz/stripe.payloads.ts";
+import { verifyAppliedSubscriptionTerms } from "./terms.provider.ts";
+import { verifyUpgradeInvoice } from "./upgradeEvidence.provider.ts";
 
 type Options = PurchaseExecutionConfig & { readonly tables: PaidPurchaseTables };
 export type UpgradeObservation = {

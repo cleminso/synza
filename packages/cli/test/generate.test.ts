@@ -1,7 +1,10 @@
 import { readFile, readdir, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
-import { generate, writeGeneratedFile } from "../src/generate.ts";
+
+import { generate, writeGeneratedFile } from "#generate.ts";
+
 import { createHostDirectory } from "./host.fixture.ts";
 
 describe("generated file protection", () => {

@@ -1,13 +1,13 @@
-import type { CustomerPortalResult } from "../customer/customerPortal.command.ts";
-import { SynzaError } from "../error/synzaError.ts";
-import type { SubscribeResult } from "../subscription/purchase.model.ts";
+import type { CustomerPortalResult } from "#customer/customerPortal.command.ts";
+import { SynzaError } from "#error/synzaError.ts";
 import {
   billingCommands,
   billingDefaultBasePath,
   billingHttpMethod,
   type CustomerPortalInput,
   type SubscribeInput,
-} from "../http/billing.contract.ts";
+} from "#http/billing.contract.ts";
+import type { SubscribeResult } from "#subscription/purchase.model.ts";
 
 export { SynzaError };
 export type { CustomerPortalInput, CustomerPortalResult, SubscribeInput, SubscribeResult };

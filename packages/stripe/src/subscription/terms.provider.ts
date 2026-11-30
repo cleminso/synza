@@ -1,11 +1,13 @@
 import { Effect } from "effect";
 import type Stripe from "stripe";
-import { SynzaError } from "synza/effect";
-import { resolveStripeTaxTreatment, type PriceTerms } from "../catalog/stripePriceTerms.provider.ts";
-import { operationMetadataKey, versionMetadataKey } from "../checkout/purchase.storage.ts";
-import { stripeRequestOptions } from "../internal/stripeRequest.ts";
-import { amount, completeListEffect, instant, resourceId } from "../internal/stripeResource.ts";
-import type { AppliedTerms } from "../jazz/stripe.payloads.ts";
+
+import { SynzaError } from "synza/error";
+
+import { resolveStripeTaxTreatment, type PriceTerms } from "#catalog/stripePriceTerms.provider.ts";
+import { operationMetadataKey, versionMetadataKey } from "#checkout/purchase.storage.ts";
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
+import { amount, completeListEffect, instant, resourceId } from "#internal/stripeResource.ts";
+import type { AppliedTerms } from "#jazz/stripe.payloads.ts";
 
 const unknownOutcome = () =>
   new SynzaError({
@@ -47,7 +49,8 @@ export const verifyPrice = Effect.fnUntraced(function* (
           price.recurring.trial_period_days == null &&
           amount(price.unit_amount) === terms.amountMinor &&
           (price.unit_amount_decimal == null ||
-            price.unit_amount_decimal.toString().replace(/\.0+$/, "") === terms.amountMinor.toString()),
+            price.unit_amount_decimal.toString().replace(/\.0+$/, "") ===
+              terms.amountMinor.toString()),
       );
       return price.tax_behavior === "inclusive"
         ? ("inclusive" as const)
@@ -172,11 +175,7 @@ export const verifyAppliedSubscriptionTerms = Effect.fnUntraced(function* (optio
   });
   const subscription = yield* Effect.tryPromise({
     try: () =>
-      options.stripe.subscriptions.retrieve(
-        options.subscriptionId,
-        {},
-        stripeRequestOptions,
-      ),
+      options.stripe.subscriptions.retrieve(options.subscriptionId, {}, stripeRequestOptions),
     catch: unknownOutcome,
   });
   yield* Effect.try({

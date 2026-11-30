@@ -1,17 +1,19 @@
 import { DateTime, Effect } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
-import { billingTransaction } from "../jazz/billingTransaction.ts";
-import { SynzaError } from "../error/synzaError.ts";
-import { billingOperationError } from "../error/billingOperationError.ts";
-import { notifySubscriptionChange, type SubscriptionCallbacks } from "./callbacks.service.ts";
-import type { BillingReads } from "../billing/billingRead.model.ts";
+
+import type { BillingReads } from "#billing/billingRead.model.ts";
+import { billingOperationError } from "#error/billingOperationError.ts";
+import { SynzaError } from "#error/synzaError.ts";
+import { billingTransaction } from "#jazz/billingTransaction.ts";
+
 import { activateFreeAssignment } from "./assignment.storage.ts";
+import { notifySubscriptionChange, type SubscriptionCallbacks } from "./callbacks.service.ts";
+import type { PurchaseInput, SubscribeResult } from "./purchase.model.ts";
 import {
   preparePurchase,
   resolveCapturedSelection,
   resolvePurchase,
 } from "./purchaseAdmission.service.ts";
-import type { PurchaseInput, SubscribeResult } from "./purchase.model.ts";
 import type {
   PurchaseCoreTables,
   PurchaseIntegration,
@@ -37,7 +39,9 @@ export const subscribe = Effect.fnUntraced(function* <E>(
   input: PurchaseInput,
 ): Effect.fn.Return<SubscribeResult, SynzaError> {
   const on = { ...options.on };
-  const outcome = yield* selectSubscription(options, input).pipe(Effect.mapError(billingOperationError));
+  const outcome = yield* selectSubscription(options, input).pipe(
+    Effect.mapError(billingOperationError),
+  );
   // @lat: [[appEvents#Dispatch and failures]]
   // Notification is outside retry and acceptance. Failure never reopens work.
   if (outcome.changed) yield* notifySubscriptionChange({ ...options, on }, outcome.customerId);

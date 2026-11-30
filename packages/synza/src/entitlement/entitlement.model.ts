@@ -1,9 +1,11 @@
 import { Predicate, Schema } from "effect";
-import { CustomerError, CustomerIdSchema } from "../customer/customer.ts";
-import { SynzaError } from "../error/synzaError.ts";
-import { billingStorageErrorCode } from "../error/billingStorageError.ts";
+
+import { CustomerError, CustomerIdSchema } from "#customer/customer.ts";
+import { billingStorageErrorCode } from "#error/billingStorageError.ts";
+import { SynzaError } from "#error/synzaError.ts";
+import type { Deduction } from "#jazz/billing.payloads.ts";
+
 import type { MeteredAllowance } from "./accounting.model.ts";
-import type { Deduction } from "../jazz/billing.payloads.ts";
 
 // @lat: [[customers#Public Customer ID]]
 // Preserve exact Unicode scalar IDs, excluding controls and unpaired surrogates.

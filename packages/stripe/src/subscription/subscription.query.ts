@@ -1,13 +1,11 @@
 import { Effect, Schema } from "effect";
 import type { QueryBuilder } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
-import { SynzaError } from "synza/effect";
-import type {
-  BillingReads,
-  SubscriptionObservation,
-} from "../../../synza/src/billing/billingRead.model.ts";
-import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
-import { AppliedTermsSchema, ItemPeriodSchema, type AppliedTerms } from "../jazz/stripe.payloads.ts";
+
+import type { BillingReads, SubscriptionObservation } from "synza/billing";
+import { billingOperationError, SynzaError } from "synza/error";
+
+import { AppliedTermsSchema, ItemPeriodSchema, type AppliedTerms } from "#jazz/stripe.payloads.ts";
 
 type SubscriptionRow = {
   readonly planVersionId: string;

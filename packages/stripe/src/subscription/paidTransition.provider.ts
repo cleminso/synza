@@ -1,10 +1,13 @@
 import { DateTime, Effect, Option, Schema } from "effect";
 import type Stripe from "stripe";
-import { SynzaError } from "synza/effect";
-import { makeStripeClient } from "../internal/stripeClient.ts";
-import { stripeRequestOptions } from "../internal/stripeRequest.ts";
-import type { RequestStep } from "../jazz/stripe.payloads.ts";
-import { resourceId } from "../internal/stripeResource.ts";
+
+import { SynzaError } from "synza/error";
+
+import { makeStripeClient } from "#internal/stripeClient.ts";
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
+import { resourceId } from "#internal/stripeResource.ts";
+import type { RequestStep } from "#jazz/stripe.payloads.ts";
+
 import {
   paidTransitionError,
   paidTransitionStep,

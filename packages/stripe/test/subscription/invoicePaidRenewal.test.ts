@@ -2,14 +2,15 @@ import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { JazzError, type JazzDb } from "jazz-tools/effect";
+
 import { SynzaError } from "synza";
-import { consumeInvoicePaid } from "../../src/webhook/consumeInvoicePaid.ts";
-import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
-import { WebhookAcceptanceUnknown } from "../../src/webhook/acceptance.ts";
-import {
-  claimWebhookEvent,
-  webhookClaimLeaseMilliseconds,
-} from "../../src/webhook/attempts.ts";
+
+import { WebhookAcceptanceUnknown } from "#webhook/acceptance.ts";
+import { claimWebhookEvent, webhookClaimLeaseMilliseconds } from "#webhook/attempts.ts";
+import { consumeInvoicePaid } from "#webhook/consumeInvoicePaid.ts";
+import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+
+import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import {
   assertRenewedAllowances,
@@ -18,7 +19,6 @@ import {
   seedInvoicePaid,
 } from "../fixtures/invoicePaid.fixture.ts";
 import { boundary, sourceStartsAt } from "../fixtures/scheduledFree.fixture.ts";
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 // Native Jazz acceptance and provider HTTP doubles; no live settlement or signatures.
@@ -335,10 +335,10 @@ describe("invoice.paid renewal acceptance", () => {
         assert.deepStrictEqual(after.customers, accepted.customers);
         assert.deepStrictEqual(after.stripeSubscriptions, accepted.stripeSubscriptions);
         assert.deepStrictEqual(after.reportReceipts, accepted.reportReceipts);
-        assert.sameMembers(after.stripeInvoices.map((row) => row.invoiceId), [
-          seed.input.invoiceId,
-          older.invoiceId,
-        ]);
+        assert.sameMembers(
+          after.stripeInvoices.map((row) => row.invoiceId),
+          [seed.input.invoiceId, older.invoiceId],
+        );
         assert.deepStrictEqual(
           after.stripeInvoices.find((row) => row.invoiceId === seed.input.invoiceId),
           accepted.stripeInvoices[0],
@@ -361,10 +361,10 @@ describe("invoice.paid renewal acceptance", () => {
         ]);
         // @lat: [[stripeExecution#Processing and recovery decisions]]
         // Retain both receipt identities and completion evidence for duplicate protection.
-        assert.sameMembers(after.webhookEvents.map((row) => row.id), [
-          receipt.eventRowId,
-          oldReceipt.eventRowId,
-        ]);
+        assert.sameMembers(
+          after.webhookEvents.map((row) => row.id),
+          [receipt.eventRowId, oldReceipt.eventRowId],
+        );
         for (const row of after.webhookEvents) assert.strictEqual(row.status, "processed");
       }),
   );

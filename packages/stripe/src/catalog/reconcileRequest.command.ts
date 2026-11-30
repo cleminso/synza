@@ -1,10 +1,12 @@
 import { DateTime, Effect, Equal } from "effect";
 import type { Jazz } from "jazz-tools/backend";
 import type Stripe from "stripe";
-import { billingTransaction } from "synza/effect";
-import type { RequestStep } from "../jazz/stripe.payloads.ts";
-import { stripeRequestOptions, stripeApiVersion } from "../internal/stripeRequest.ts";
-import { matchesStripePrice, type PriceTerms } from "./stripePriceTerms.provider.ts";
+
+import { billingTransaction } from "synza/jazz";
+
+import { stripeRequestOptions, stripeApiVersion } from "#internal/stripeRequest.ts";
+import type { RequestStep } from "#jazz/stripe.payloads.ts";
+
 import {
   CatalogPublicationError,
   decodeRetainedRequests,
@@ -15,6 +17,7 @@ import {
   type PublicationTables,
   type MappingInsert,
 } from "./publication.storage.ts";
+import { matchesStripePrice, type PriceTerms } from "./stripePriceTerms.provider.ts";
 
 // @lat: [[stripeExecution#Completion and recovery#Catalog recovery limits]]
 // The operator stops the former publisher first. Reconciliation only reads Stripe.

@@ -1,5 +1,6 @@
 import type { schema as s } from "jazz-tools";
-import type { BillingDefinitions } from "../../synza/src/setup/synza.plugin.ts";
+
+import type { BillingDefinitions } from "synza/plugin";
 
 export class GenerationError extends Error {
   readonly _tag = "GenerationError";

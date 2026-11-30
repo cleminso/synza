@@ -2,13 +2,15 @@ import { Effect, Schema } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
-import { SynzaError } from "synza/effect";
+
+import { SynzaError } from "synza/error";
+
 import {
   AppliedTermsSchema,
   ItemPeriodSchema,
   type AppliedTerms,
   type ItemPeriod,
-} from "../jazz/stripe.payloads.ts";
+} from "#jazz/stripe.payloads.ts";
 
 type ObservationRow = {
   readonly id: string;

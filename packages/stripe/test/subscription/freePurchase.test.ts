@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
+
 import { feature, plan } from "synza";
 import {
   acceptReadyVersions,
@@ -10,11 +11,13 @@ import {
   SynzaError,
   upsertCustomer,
 } from "synza/effect";
-import { selectSubscription } from "../../../synza/src/subscription/subscribe.service.ts";
-import { makePurchaseIntegration } from "../../src/subscription/purchase.binding.ts";
-import { subscribe } from "../../src/subscription/subscribe.command.ts";
-import { app } from "../fixtures/generatedHost/jazz.generated.ts";
+import { selectSubscription } from "synza/subscription";
+
+import { makePurchaseIntegration } from "#subscription/purchase.binding.ts";
+import { subscribe } from "#subscription/subscribe.command.ts";
+
 import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 
 const messages = feature({ id: "messages", kind: "metered", unit: "message" });
 const customerId = "free-purchase-customer";

@@ -3,12 +3,14 @@ import { DateTime, Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { createJazz, memory } from "jazz-tools/backend";
 import { Jazz, JazzWriteRejected, type JazzDb } from "jazz-tools/effect";
-import { feature, plan } from "../../src/catalog/catalog.model.ts";
-import { acceptReadyVersions, retainCatalogVersions } from "../../src/catalog/catalog.service.ts";
-import { getCustomer, listCustomers } from "../../src/customer/customer.query.ts";
-import { upsertCustomer } from "../../src/customer/upsertCustomer.command.ts";
-import { report } from "../../src/entitlement/entitlement.service.ts";
-import { activateFreeAssignment } from "../../src/subscription/assignment.storage.ts";
+
+import { feature, plan } from "#catalog/catalog.model.ts";
+import { acceptReadyVersions, retainCatalogVersions } from "#catalog/catalog.service.ts";
+import { getCustomer, listCustomers } from "#customer/customer.query.ts";
+import { upsertCustomer } from "#customer/upsertCustomer.command.ts";
+import { report } from "#entitlement/entitlement.service.ts";
+import { activateFreeAssignment } from "#subscription/assignment.storage.ts";
+
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
 

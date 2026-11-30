@@ -1,4 +1,5 @@
 import type { Effect } from "effect";
+
 import type {
   createSynza,
   CustomerSummary,
@@ -27,14 +28,14 @@ export function acceptsConfiguredReads(
   });
   const effectCustomer: Effect.Effect<EffectCustomerSummary | null, SynzaError> =
     effects.getCustomer({ id: "customer" });
-  const effectInvoices: Effect.Effect<Page<EffectInvoiceSummary>, SynzaError> =
-    effects.listInvoices({ customerId: "customer" });
+  const effectInvoices: Effect.Effect<
+    Page<EffectInvoiceSummary>,
+    SynzaError
+  > = effects.listInvoices({ customerId: "customer" });
   return { customer, customers, invoices, methods, effectCustomer, effectInvoices };
 }
 
-export function rejectsInvalidReadInputs(
-  billing: Awaited<ReturnType<typeof createSynza>>,
-) {
+export function rejectsInvalidReadInputs(billing: Awaited<ReturnType<typeof createSynza>>) {
   return {
     // @ts-expect-error Trusted Customer get uses an explicit public ID.
     customer: billing.getCustomer({ id: 42 }),

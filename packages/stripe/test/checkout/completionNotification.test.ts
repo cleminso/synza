@@ -1,34 +1,38 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { assert, describe, it } from "@effect/vitest";
 import { Cause, Deferred, Effect, Exit, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { createJazz, sqlite } from "jazz-tools/backend";
 import { Jazz, JazzError, type JazzDb } from "jazz-tools/effect";
 import Stripe from "stripe";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+
 import { SynzaError } from "synza";
+import { plan } from "synza";
 import { activateFreeAssignment } from "synza/effect";
-import { continueCheckoutPurchase } from "../../src/checkout/purchase.service.ts";
-import { verifyCheckoutActivation } from "../../src/checkout/evidence.provider.ts";
-import { consumeCheckoutCompleted } from "../../src/checkout/consumeCompletedNotification.ts";
-import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
-import { WebhookAcceptanceUnknown } from "../../src/webhook/acceptance.ts";
-import { claimWebhookEvent, webhookClaimLeaseMilliseconds } from "../../src/webhook/attempts.ts";
-import { app } from "../fixtures/generatedHost/jazz.generated.ts";
+import { acceptReadyVersions, retainCatalogVersions } from "synza/effect";
+
+import { consumeCheckoutCompleted } from "#checkout/consumeCompletedNotification.ts";
+import { verifyCheckoutActivation } from "#checkout/evidence.provider.ts";
+import { continueCheckoutPurchase } from "#checkout/purchase.service.ts";
+import { removeStripeCustomer } from "#customer/removeStripeCustomer.command.ts";
+import { WebhookAcceptanceUnknown } from "#webhook/acceptance.ts";
+import { claimWebhookEvent, webhookClaimLeaseMilliseconds } from "#webhook/attempts.ts";
+import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
+import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+import { makeStripeWebhookIngress } from "#webhook/webhook.ingress.ts";
+
+import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
 import {
   makeCheckoutCompletedTransport,
   seedCheckoutCompleted,
 } from "../fixtures/checkoutCompleted.fixture.ts";
-import { boundary } from "../fixtures/scheduledFree.fixture.ts";
-import { renewalEndsAt } from "../fixtures/invoicePaid.fixture.ts";
-import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
+import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
-import { makeStripeWebhookIngress } from "../../src/webhook/webhook.ingress.ts";
-import type { WebhookProcessingInput } from "../../src/webhook/processing.schema.ts";
-import { plan } from "synza";
-import { acceptReadyVersions, retainCatalogVersions } from "synza/effect";
-import { removeStripeCustomer } from "../../src/customer/removeStripeCustomer.command.ts";
+import { renewalEndsAt } from "../fixtures/invoicePaid.fixture.ts";
+import { boundary } from "../fixtures/scheduledFree.fixture.ts";
 
 const admit = Effect.fnUntraced(function* (
   db: JazzDb,

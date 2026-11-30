@@ -2,9 +2,11 @@ import { assert } from "@effect/vitest";
 import { Effect } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
-import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
-import { operationMetadataKey, versionMetadataKey } from "../../src/checkout/purchase.storage.ts";
-import type { WebhookProcessingInput } from "../../src/webhook/processing.schema.ts";
+
+import { operationMetadataKey, versionMetadataKey } from "#checkout/purchase.storage.ts";
+import { stripeApiVersion } from "#internal/stripeRequest.ts";
+import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
+
 import type { billingState } from "./billing.fixture.ts";
 import {
   boundary,

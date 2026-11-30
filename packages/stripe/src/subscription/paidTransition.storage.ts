@@ -1,16 +1,19 @@
 import { DateTime, Effect, Predicate, Schema, Struct } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
-import { billingTransaction, SynzaError } from "synza/effect";
-import { isWithinStripeRetryWindow, stripeRequestOptions } from "../internal/stripeRequest.ts";
+
+import { billingOperationError, SynzaError } from "synza/error";
+import { billingTransaction } from "synza/jazz";
+
+import { isWithinStripeRetryWindow, stripeRequestOptions } from "#internal/stripeRequest.ts";
 import {
   RequestStepSchema,
   RetainedRequestsReadSchema,
   UpgradeParametersSchema,
   type RequestStep,
   type UpgradeContext,
-} from "../jazz/stripe.payloads.ts";
+} from "#jazz/stripe.payloads.ts";
+
 import { type PurchaseOperation, type PurchaseTables } from "./purchase.storage.ts";
-import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 
 export const sameOriginalPaidRequest = Schema.toEquivalence(
   RequestStepSchema.mapFields(

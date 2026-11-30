@@ -1,6 +1,7 @@
 import { Data, Effect } from "effect";
 import type Stripe from "stripe";
-import { stripeRequestOptions } from "../internal/stripeRequest.ts";
+
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 
 type Currency = "usd" | "eur";
 type TaxTreatment = "inclusive" | "exclusive";

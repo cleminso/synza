@@ -1,6 +1,9 @@
 import { DateTime, Effect, Schema } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
-import { billingTransaction, SynzaError } from "synza/effect";
+
+import { SynzaError } from "synza/error";
+import { billingTransaction } from "synza/jazz";
+
 import {
   sameWebhookProcessingInput,
   WebhookProcessingInputSchema,
@@ -34,12 +37,12 @@ export const receiveWebhookEvent = Effect.fnUntraced(function* (
   },
   input: WebhookProcessingInput,
 ): Effect.fn.Return<{ readonly eventRowId: string; readonly duplicate: boolean }, SynzaError> {
-  const processingInput = yield* Schema.decodeEffect(
-    WebhookProcessingInputSchema,
-    { onExcessProperty: "error" },
-  )(input).pipe(
-    Effect.mapError(() =>
-      new SynzaError({ code: "INVALID_INPUT", message: "Webhook processing input is invalid." }),
+  const processingInput = yield* Schema.decodeEffect(WebhookProcessingInputSchema, {
+    onExcessProperty: "error",
+  })(input).pipe(
+    Effect.mapError(
+      () =>
+        new SynzaError({ code: "INVALID_INPUT", message: "Webhook processing input is invalid." }),
     ),
   );
   const { webhookIdentities } = processingInput;
@@ -50,14 +53,20 @@ export const receiveWebhookEvent = Effect.fnUntraced(function* (
       );
       if (rows.length > 1)
         return yield* Effect.fail(
-          new SynzaError({ code: "CONFLICT", message: "Multiple webhook records have the same event ID." }),
+          new SynzaError({
+            code: "CONFLICT",
+            message: "Multiple webhook records have the same event ID.",
+          }),
         );
       const existing = rows[0];
       if (existing) {
         const original = yield* decodeWebhookEventInput(existing);
         if (!hasValidWebhookState(existing) || !sameReceiptInput(original, processingInput))
           return yield* Effect.fail(
-            new SynzaError({ code: "CONFLICT", message: "Webhook receipt conflicts with stored work." }),
+            new SynzaError({
+              code: "CONFLICT",
+              message: "Webhook receipt conflicts with stored work.",
+            }),
           );
         // Duplicate receipt cannot reset a claim, retry budget, completion, or
         // first receipt instant. Missing input is not repaired from diagnostics.
@@ -67,8 +76,8 @@ export const receiveWebhookEvent = Effect.fnUntraced(function* (
       const row = yield* tx.insert(options.tables.synza_stripe_webhook_event, {
         eventId: webhookIdentities.eventId,
         type: webhookIdentities.type,
-        paymentMethodId: processingInput.kind === "paymentMethod"
-          ? processingInput.paymentMethodId : null,
+        paymentMethodId:
+          processingInput.kind === "paymentMethod" ? processingInput.paymentMethodId : null,
         processingInput,
         status: "pending",
         nextAttemptAt: now,

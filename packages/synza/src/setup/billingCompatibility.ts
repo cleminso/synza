@@ -1,6 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
+
 import type { ColumnDescriptor, ColumnType, schema as s } from "jazz-tools";
-import { SynzaError } from "../error/synzaError.ts";
+
+import { SynzaError } from "#error/synzaError.ts";
+
 import type { BillingApp, BillingDefinitions } from "./synza.plugin.ts";
 
 const incompatible = (location: string) =>

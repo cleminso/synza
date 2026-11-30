@@ -1,7 +1,10 @@
 import { Effect, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
-import { SynzaError } from "synza/effect";
-import { RetainedRequestsReadSchema } from "../jazz/stripe.payloads.ts";
+
+import { SynzaError } from "synza/error";
+
+import { RetainedRequestsReadSchema } from "#jazz/stripe.payloads.ts";
+
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import { decodeUpgradeRequest, paidTransitionStep } from "./paidTransition.storage.ts";
 

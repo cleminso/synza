@@ -1,5 +1,6 @@
 import type { Effect, Scope } from "effect";
 import type { Jazz } from "jazz-tools/backend";
+
 import {
   createSynza,
   type SubscriptionSummary,
@@ -7,7 +8,9 @@ import {
   type SynzaStoreConfig,
 } from "synza";
 import { createSynza as createEffectSynza, type SynzaError } from "synza/effect";
-import { stripe } from "../src/index.ts";
+
+import { stripe } from "#index.ts";
+
 import { app } from "../test/fixtures/generatedHost/jazz.generated.ts";
 
 // @lat: [[appEvents#Registration and payload]]

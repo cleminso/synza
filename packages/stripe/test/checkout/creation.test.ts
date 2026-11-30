@@ -2,15 +2,18 @@ import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import type Stripe from "stripe";
+
 import { upsertCustomer } from "synza/effect";
+
 import {
   checkoutRoute,
   operationMetadataKey,
   productMetadataKey,
   requestMetadataKey,
   versionMetadataKey,
-} from "../../src/checkout/purchase.storage.ts";
-import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
+} from "#checkout/purchase.storage.ts";
+import { stripeApiVersion } from "#internal/stripeRequest.ts";
+
 import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { seedInvoicePaid } from "../fixtures/invoicePaid.fixture.ts";

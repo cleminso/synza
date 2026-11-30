@@ -3,11 +3,23 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "imports": {
+    "#*": "./src/*"
+  },
   "exports": {
     ".": "./src/index.ts",
     "./client": "./src/client.ts",
     "./effect": "./src/effect.ts",
-    "./schema": "./src/schema.ts"
+    "./schema": "./src/schema.ts",
+    "./catalog": "./src/catalog/index.ts",
+    "./customer": "./src/customer/index.ts",
+    "./subscription": "./src/subscription/index.ts",
+    "./entitlement": "./src/entitlement/index.ts",
+    "./billing": "./src/billing/index.ts",
+    "./error": "./src/error/index.ts",
+    "./jazz": "./src/jazz/index.ts",
+    "./http": "./src/http/index.ts",
+    "./plugin": "./src/setup/synza.plugin.ts"
   },
   "devDependencies": {
     "effect": "catalog:",

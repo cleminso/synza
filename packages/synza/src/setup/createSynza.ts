@@ -1,18 +1,20 @@
 import { Cause, Effect, Exit, Scope } from "effect";
 import { Jazz } from "jazz-tools/effect";
-import { SynzaError } from "../error/synzaError.ts";
-import { executePromise } from "../error/executePromise.ts";
-import { validateBillingHttpOptions, type BillingHttpOptions } from "../http/billing.handler.ts";
-import type { SubscriptionCallbacks } from "../subscription/callbacks.service.ts";
-import { startSynzaRuntime } from "./synza.runtime.ts";
-import { acquireSynzaStorage, type SynzaStorageOptions } from "./synza.storage.ts";
+
 import {
   CatalogValidationError,
   validateCatalog,
   type PlanDeclaration,
-} from "../catalog/catalog.model.ts";
+} from "#catalog/catalog.model.ts";
+import { executePromise } from "#error/executePromise.ts";
+import { SynzaError } from "#error/synzaError.ts";
+import { validateBillingHttpOptions, type BillingHttpOptions } from "#http/billing.handler.ts";
+import type { SubscriptionCallbacks } from "#subscription/callbacks.service.ts";
+
 import { bindSynzaOperations, type SynzaContext } from "./synza.binding.ts";
 import { resolveSynzaDefinition, type PreparedPayment, type SynzaPlugin } from "./synza.plugin.ts";
+import { startSynzaRuntime } from "./synza.runtime.ts";
+import { acquireSynzaStorage, type SynzaStorageOptions } from "./synza.storage.ts";
 
 export type SynzaConfig = BillingHttpOptions & {
   readonly plans: readonly PlanDeclaration[];

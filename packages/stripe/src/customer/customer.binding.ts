@@ -1,5 +1,7 @@
 import { Effect } from "effect";
-import { customerStorageError, type upsertCustomer } from "synza/effect";
+
+import { customerStorageError, type upsertCustomer } from "synza/customer";
+
 import { decodeRequests, type StripeCustomerOptions } from "./customer.storage.ts";
 import { deleteStripeOwnedRecords, removeStripeCustomer } from "./removeStripeCustomer.command.ts";
 import { synchronizeCustomer } from "./syncStripeCustomer.command.ts";

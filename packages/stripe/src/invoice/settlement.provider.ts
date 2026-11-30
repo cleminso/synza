@@ -1,9 +1,11 @@
 import { Effect } from "effect";
 import type Stripe from "stripe";
-import { SynzaError } from "synza/effect";
-import { stripeRequestOptions } from "../internal/stripeRequest.ts";
-import { amount, completeListEffect, resourceId, signedAmount } from "../internal/stripeResource.ts";
-import type { PaymentSummary } from "../jazz/stripe.payloads.ts";
+
+import { SynzaError } from "synza/error";
+
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
+import { amount, completeListEffect, resourceId, signedAmount } from "#internal/stripeResource.ts";
+import type { PaymentSummary } from "#jazz/stripe.payloads.ts";
 
 const unknownOutcome = () =>
   new SynzaError({
@@ -69,10 +71,13 @@ export const verifyInvoiceSettlement = Effect.fnUntraced(function* (options: {
       let balanceCredit = 0n;
       for (const transaction of balanceTransactions) {
         requireEvidence(
-          resourceId(transaction.customer) === stripeCustomerId && transaction.livemode === livemode,
+          resourceId(transaction.customer) === stripeCustomerId &&
+            transaction.livemode === livemode,
         );
         if (resourceId(transaction.invoice) !== invoiceId) continue;
-        requireEvidence(transaction.currency === currency && transaction.type === "applied_to_invoice");
+        requireEvidence(
+          transaction.currency === currency && transaction.type === "applied_to_invoice",
+        );
         balanceCredit += amount(transaction.amount);
       }
       // A positive starting balance is older debt, not this invoice's obligation.
@@ -149,7 +154,8 @@ export const verifyInvoiceSettlement = Effect.fnUntraced(function* (options: {
           invoicePaymentId: payment.id,
           paymentType: payment.payment.type,
           paymentId,
-          status: payment.status === "paid" ? "paid" : payment.status === "open" ? "open" : "canceled",
+          status:
+            payment.status === "paid" ? "paid" : payment.status === "open" ? "open" : "canceled",
           amountPaid: payment.amount_paid === null ? null : amount(payment.amount_paid).toString(),
         });
         if (payment.status === "open" || payment.status === "canceled") return undefined;

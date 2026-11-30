@@ -1,20 +1,25 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { createJazz, sqlite } from "jazz-tools/backend";
 import { Jazz, JazzError, type JazzDb } from "jazz-tools/effect";
 import Stripe from "stripe";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+
 import { feature, plan, SynzaError } from "synza";
 import { acceptReadyVersions, retainCatalogVersions } from "synza/effect";
-import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
-import { RetainedRequestsReadSchema } from "../../src/jazz/stripe.payloads.ts";
-import { consumeSubscriptionUpdate } from "../../src/subscription/consumeLifecycleNotification.ts";
-import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
-import { claimWebhookEvent } from "../../src/webhook/attempts.ts";
-import { makeStripeWebhookIngress } from "../../src/webhook/webhook.ingress.ts";
+
+import { stripeApiVersion } from "#internal/stripeRequest.ts";
+import { RetainedRequestsReadSchema } from "#jazz/stripe.payloads.ts";
+import { consumeSubscriptionUpdate } from "#subscription/consumeLifecycleNotification.ts";
+import { claimWebhookEvent } from "#webhook/attempts.ts";
+import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+import { makeStripeWebhookIngress } from "#webhook/webhook.ingress.ts";
+
+import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
 import {
@@ -28,7 +33,6 @@ import {
   scheduledAt,
   sourceStartsAt,
 } from "../fixtures/scheduledFree.fixture.ts";
-import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
 
 // Equal-priced, different Plans use scheduled replacement. Keep the existing
 // 2000-cent card settlement double, but bind all target facts to a new version.

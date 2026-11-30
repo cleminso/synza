@@ -1,19 +1,21 @@
 import { Effect, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
-import { SynzaError } from "synza/effect";
+
+import { SynzaError } from "synza/error";
+
 import {
   assertInvoiceRevision,
   writeInvoiceProjection,
   type InvoiceProjection,
   type InvoiceProjectionTables,
   type InvoiceRevision,
-} from "../invoice/projection.storage.ts";
+} from "#invoice/projection.storage.ts";
 import {
   InvoiceLineEvidenceReadSchema,
   PaymentSummariesSchema,
   type InvoiceLineEvidence,
   type PaymentSummary,
-} from "../jazz/stripe.payloads.ts";
+} from "#jazz/stripe.payloads.ts";
 
 export type VerifiedInvoice = InvoiceProjection & {
   readonly status: "paid";

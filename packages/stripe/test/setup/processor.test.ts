@@ -3,12 +3,14 @@ import { Cause, Clock, Deferred, Effect, Exit, Fiber, Logger, Predicate, Stream 
 import { TestClock } from "effect/testing";
 import { JazzError, type JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
-import { startSynzaRuntime } from "../../../synza/src/setup/synza.runtime.ts";
-import { makeStripeProcessor } from "../../src/setup/stripe.processor.ts";
-import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
-import { claimWebhookEvent, webhookClaimLeaseMilliseconds } from "../../src/webhook/attempts.ts";
-import { app } from "../fixtures/generatedHost/jazz.generated.ts";
+
+import { makeStripeProcessor } from "#setup/stripe.processor.ts";
+import { startSynzaRuntime } from "#test/synza/synza.runtime.ts";
+import { claimWebhookEvent, webhookClaimLeaseMilliseconds } from "#webhook/attempts.ts";
+import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+
 import { openWebhookStore, processingInput } from "../fixtures/billing.fixture.ts";
+import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 
 const providerRequests: string[] = [];
 const httpClient: Stripe.HttpClient = {

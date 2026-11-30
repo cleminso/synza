@@ -3,16 +3,58 @@
 import { bindApp, type AppTypes } from "jazz-tools";
 
 export type SynzaCustomerMetadata = { [key: string]: string };
-export type SynzaEntitlementAccountingEvents = ({ boundaryAt: string; decisionSequence: string; eventId: string; periodId: string; periodOrdinal: string; previousBaseConsumed: string; previousLimit: string; productFeatureId: string; type: "boundary"; [key: string]: unknown } | { allocated: string; allocationId: string; before: string; discardedByReplace: string; eventId: string; originalBoundaryAt: string; type: "allocation"; [key: string]: unknown } | { boundaryAt: string; correctsEventId: string; decisionSequence: string; eventId: string; replacementAssignmentId: string; type: "correction"; [key: string]: unknown })[];
+export type SynzaEntitlementAccountingEvents = (
+  | {
+      boundaryAt: string;
+      decisionSequence: string;
+      eventId: string;
+      periodId: string;
+      periodOrdinal: string;
+      previousBaseConsumed: string;
+      previousLimit: string;
+      productFeatureId: string;
+      type: "boundary";
+      [key: string]: unknown;
+    }
+  | {
+      allocated: string;
+      allocationId: string;
+      before: string;
+      discardedByReplace: string;
+      eventId: string;
+      originalBoundaryAt: string;
+      type: "allocation";
+      [key: string]: unknown;
+    }
+  | {
+      boundaryAt: string;
+      correctsEventId: string;
+      decisionSequence: string;
+      eventId: string;
+      replacementAssignmentId: string;
+      type: "correction";
+      [key: string]: unknown;
+    }
+)[];
 export type SynzaFeatureKind = "boolean" | "metered";
 export type SynzaProductFeatureResetInterval = "day" | "week" | "month" | "year";
 export type SynzaProductFeatureReplacementPolicy = "fresh" | "continue";
 export type SynzaProductCurrency = "usd" | "eur";
 export type SynzaProductBillingInterval = "month" | "year";
 export type SynzaProductTaxTreatment = "inclusive" | "exclusive";
-export type SynzaReportReceiptDeductions = { allocationId: string; entitlementId: string; periodId: string; quantity: string; [key: string]: unknown }[];
+export type SynzaReportReceiptDeductions = {
+  allocationId: string;
+  entitlementId: string;
+  periodId: string;
+  quantity: string;
+  [key: string]: unknown;
+}[];
 export type SynzaSubscriptionPhase = "scheduled" | "assigned" | "ended";
-export type SynzaSubscriptionAcceptedCoverage = { endsAt: string | null; startsAt: string; [key: string]: unknown }[];
+export type SynzaSubscriptionAcceptedCoverage = {
+  endsAt: string | null;
+  startsAt: string;
+  [key: string]: unknown;
+}[];
 
 export type SynzaCustomer = {
   readonly id: string;
@@ -263,7 +305,11 @@ interface Types extends AppTypes {
       featureId: { kind: "uuid"; nullable: false; value: string };
       limit: { kind: "bigint"; nullable: true; value: bigint };
       resetInterval: { kind: "enum"; nullable: true; value: SynzaProductFeatureResetInterval };
-      replacementPolicy: { kind: "enum"; nullable: true; value: SynzaProductFeatureReplacementPolicy };
+      replacementPolicy: {
+        kind: "enum";
+        nullable: true;
+        value: SynzaProductFeatureReplacementPolicy;
+      };
       recordedAt: { kind: "timestamp"; nullable: false; value: Date };
       updatedAt: { kind: "timestamp"; nullable: false; value: Date };
     };

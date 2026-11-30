@@ -1,40 +1,44 @@
 import { DateTime, Effect, Predicate } from "effect";
-import {
-  acceptAssignmentObservation,
-  checkAssignmentObservation,
-  readAssignmentObservation,
-} from "../subscription/observation.storage.ts";
-import type Stripe from "stripe";
 import type { JazzTransaction } from "jazz-tools/effect";
-import { activatePaidAssignment, SynzaError, type SubscribeResult } from "synza/effect";
+import type Stripe from "stripe";
+
+import { billingOperationError, SynzaError } from "synza/error";
+import { activatePaidAssignment, type SubscribeResult } from "synza/subscription";
+
 import {
   connectStripeCustomer,
   customerPages,
   readAssociation,
-} from "../customer/customer.storage.ts";
-import { synchronizeCustomer } from "../customer/syncStripeCustomer.command.ts";
-import { makeStripeClient } from "../internal/stripeClient.ts";
-import type { RequestStep } from "../jazz/stripe.payloads.ts";
-import { isWithinStripeRetryWindow, stripeRequestOptions } from "../internal/stripeRequest.ts";
-import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
-import { resolveCapturedSelection } from "../subscription/purchase.storage.ts";
-import { verifyCheckoutActivation } from "./evidence.provider.ts";
-import { recordVerifiedInvoice } from "../subscription/invoiceEvidence.storage.ts";
-import { readInvoiceRevision } from "../invoice/projection.storage.ts";
-import { readPaidPurchase } from "../subscription/paidPurchase.storage.ts";
-import type {
-  PurchaseExecutionConfig,
-  PaidPurchaseExecutionTables as PaidPurchaseTables,
-} from "../subscription/purchaseExecution.model.ts";
+} from "#customer/customer.storage.ts";
+import { synchronizeCustomer } from "#customer/syncStripeCustomer.command.ts";
+import { makeStripeClient } from "#internal/stripeClient.ts";
+import { isWithinStripeRetryWindow, stripeRequestOptions } from "#internal/stripeRequest.ts";
+import { resourceId } from "#internal/stripeResource.ts";
+import { readInvoiceRevision } from "#invoice/projection.storage.ts";
+import type { RequestStep } from "#jazz/stripe.payloads.ts";
+import { recordVerifiedInvoice } from "#subscription/invoiceEvidence.storage.ts";
+import {
+  acceptAssignmentObservation,
+  checkAssignmentObservation,
+  readAssignmentObservation,
+} from "#subscription/observation.storage.ts";
+import { readPaidPurchase } from "#subscription/paidPurchase.storage.ts";
 import {
   continuePaidTransition,
   type PaidTransitionContext,
-} from "../subscription/paidTransition.provider.ts";
+} from "#subscription/paidTransition.provider.ts";
 import {
   makePaidTransitionStore,
   paidTransitionStep,
   sameOriginalPaidRequest,
-} from "../subscription/paidTransition.storage.ts";
+} from "#subscription/paidTransition.storage.ts";
+import { resolveCapturedSelection } from "#subscription/purchase.storage.ts";
+import type {
+  PurchaseExecutionConfig,
+  PaidPurchaseExecutionTables as PaidPurchaseTables,
+} from "#subscription/purchaseExecution.model.ts";
+
+import { verifyCheckoutActivation } from "./evidence.provider.ts";
 import {
   changeCheckoutRequest,
   checkoutError,
@@ -53,7 +57,6 @@ import {
   type CheckoutOptions,
   type CheckoutRecoveryOptions,
 } from "./purchase.storage.ts";
-import { resourceId } from "../internal/stripeResource.ts";
 
 const acceptedResult = {
   status: "accepted",

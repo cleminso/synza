@@ -1,6 +1,8 @@
 import { DateTime, Effect, Option } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
-import { billingTransaction } from "../jazz/billingTransaction.ts";
+
+import { billingTransaction } from "#jazz/billingTransaction.ts";
+
 import { CustomerError, findCustomer, mapStorageError, validateCustomerId } from "./customer.ts";
 import type { CustomerProvider, CustomerTables } from "./customer.ts";
 

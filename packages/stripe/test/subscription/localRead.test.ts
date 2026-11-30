@@ -1,9 +1,12 @@
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
+
 import { billingTransaction, SynzaError } from "synza/effect";
-import { makeBillingReads } from "../../src/billing/billing.read.ts";
-import { app } from "../fixtures/generatedHost/jazz.generated.ts";
+
+import { makeBillingReads } from "#billing/billing.read.ts";
+
 import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { seedScheduledFree, sourceStartsAt, boundary } from "../fixtures/scheduledFree.fixture.ts";
 
 // @lat: [[billingReads#Customer summaries]]
@@ -150,11 +153,13 @@ it.effect.each(["item", "price"] as const)(
             subscriptionItemId: itemId,
             priceId: different === "price" ? "price_other" : seed.stripePriceId,
           },
-          itemPeriods: [{
-            subscriptionItemId: itemId,
-            periodStartAt: new Date(sourceStartsAt).toISOString(),
-            periodEndAt: new Date(boundary).toISOString(),
-          }],
+          itemPeriods: [
+            {
+              subscriptionItemId: itemId,
+              periodStartAt: new Date(sourceStartsAt).toISOString(),
+              periodEndAt: new Date(boundary).toISOString(),
+            },
+          ],
           recordedAt: new Date(sourceStartsAt),
           updatedAt: new Date(boundary),
         }),
@@ -176,53 +181,55 @@ it.effect.each(["item", "price"] as const)(
     }),
 );
 
-it.effect("keeps assignment observations independent of source recovery values and timestamps", () =>
-  Effect.gen(function* () {
-    const db = yield* openWebhookStore();
-    const seed = yield* seedScheduledFree(db);
-    yield* billingTransaction(db, (tx) =>
-      Effect.gen(function* () {
-        yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
-          sourceCancelAtPeriodEnd: true,
-          sourceCancellationObservedAt: new Date(sourceStartsAt),
-          updatedAt: new Date(boundary + 1),
-          // A source observation cannot establish these target facts.
-          status: "canceled",
-          subscriptionId: seed.subscriptionId,
-        });
-        yield* tx.insert(app.synza_stripe_subscription, {
-          customerId: seed.customerRowId,
-          planVersionId: seed.freeVersionId,
-          requestedTransition: "selectPlan",
-          outcome: "unresolved",
-          sourceAssignmentId: seed.sourceAssignmentId,
-          sourceSubscriptionId: seed.subscriptionId,
-          sourceCancelAtPeriodEnd: false,
-          sourceCancellationObservedAt: new Date(boundary),
-          recordedAt: new Date(sourceStartsAt),
-          updatedAt: new Date(boundary),
-        });
-      }),
-    );
-    const read = () =>
-      billingTransaction(db, (tx) =>
-        makeBillingReads(app).subscriptions(tx, seed.customerRowId, [
-          { id: seed.sourceAssignmentId, planVersionId: seed.paidVersionId },
-          { id: seed.targetAssignmentId, planVersionId: seed.freeVersionId },
-        ]),
+it.effect(
+  "keeps assignment observations independent of source recovery values and timestamps",
+  () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedScheduledFree(db);
+      yield* billingTransaction(db, (tx) =>
+        Effect.gen(function* () {
+          yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
+            sourceCancelAtPeriodEnd: true,
+            sourceCancellationObservedAt: new Date(sourceStartsAt),
+            updatedAt: new Date(boundary + 1),
+            // A source observation cannot establish these target facts.
+            status: "canceled",
+            subscriptionId: seed.subscriptionId,
+          });
+          yield* tx.insert(app.synza_stripe_subscription, {
+            customerId: seed.customerRowId,
+            planVersionId: seed.freeVersionId,
+            requestedTransition: "selectPlan",
+            outcome: "unresolved",
+            sourceAssignmentId: seed.sourceAssignmentId,
+            sourceSubscriptionId: seed.subscriptionId,
+            sourceCancelAtPeriodEnd: false,
+            sourceCancellationObservedAt: new Date(boundary),
+            recordedAt: new Date(sourceStartsAt),
+            updatedAt: new Date(boundary),
+          });
+        }),
       );
-    const established = yield* read();
-    assert.strictEqual(established.get(seed.sourceAssignmentId)!.cancelAtPeriodEnd, false);
-    assert.strictEqual(established.get(seed.sourceAssignmentId)!.billingStatus, "active");
-    assert.isFalse(established.has(seed.targetAssignmentId));
-    yield* billingTransaction(db, (tx) =>
-      tx.update(app.synza_stripe_subscription, seed.sourceOperationId, {
-        cancelAtPeriodEnd: null,
-      }),
-    );
-    const unknown = yield* read();
-    assert.isNull(unknown.get(seed.sourceAssignmentId)!.cancelAtPeriodEnd);
-    assert.strictEqual(unknown.get(seed.sourceAssignmentId)!.billingStatus, "active");
-    assert.isFalse(unknown.has(seed.targetAssignmentId));
-  }),
+      const read = () =>
+        billingTransaction(db, (tx) =>
+          makeBillingReads(app).subscriptions(tx, seed.customerRowId, [
+            { id: seed.sourceAssignmentId, planVersionId: seed.paidVersionId },
+            { id: seed.targetAssignmentId, planVersionId: seed.freeVersionId },
+          ]),
+        );
+      const established = yield* read();
+      assert.strictEqual(established.get(seed.sourceAssignmentId)!.cancelAtPeriodEnd, false);
+      assert.strictEqual(established.get(seed.sourceAssignmentId)!.billingStatus, "active");
+      assert.isFalse(established.has(seed.targetAssignmentId));
+      yield* billingTransaction(db, (tx) =>
+        tx.update(app.synza_stripe_subscription, seed.sourceOperationId, {
+          cancelAtPeriodEnd: null,
+        }),
+      );
+      const unknown = yield* read();
+      assert.isNull(unknown.get(seed.sourceAssignmentId)!.cancelAtPeriodEnd);
+      assert.strictEqual(unknown.get(seed.sourceAssignmentId)!.billingStatus, "active");
+      assert.isFalse(unknown.has(seed.targetAssignmentId));
+    }),
 );

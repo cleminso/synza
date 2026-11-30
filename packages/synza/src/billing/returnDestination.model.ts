@@ -1,5 +1,6 @@
 import { Option, Schema } from "effect";
-import { SynzaError } from "../error/synzaError.ts";
+
+import { SynzaError } from "#error/synzaError.ts";
 
 const decodeUrl = Schema.decodeUnknownOption(Schema.URLFromString);
 const invalidDestination = () =>

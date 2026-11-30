@@ -1,17 +1,20 @@
 import { assert, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber } from "effect";
+
 import { billingTransaction } from "synza/effect";
+
+import { consumePaymentDefaultObservation } from "#payment-method/consumeNotification.ts";
 import {
   PaymentDefaultObservationChanged,
   preparePaymentDefaultObservation,
-} from "../../src/payment-method/defaultObservation.service.ts";
-import { consumePaymentDefaultObservation } from "../../src/payment-method/consumeNotification.ts";
+} from "#payment-method/defaultObservation.service.ts";
+
+import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import {
   paymentObservationFixture,
   receivePaymentClaim,
 } from "../fixtures/paymentMethodObservation.fixture.ts";
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 
 // @lat: [[stripeSchema#Stripe tables#Customer association]]
 it.effect(

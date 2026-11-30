@@ -1,6 +1,7 @@
 import type { Effect } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
-import type { SynzaError } from "../error/synzaError.ts";
+
+import type { SynzaError } from "#error/synzaError.ts";
 
 export type Page<A> = {
   readonly data: readonly A[];

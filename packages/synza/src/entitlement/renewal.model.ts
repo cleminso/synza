@@ -1,4 +1,4 @@
-import type { ResetInterval } from "../catalog/catalog.model.ts";
+import type { ResetInterval } from "#catalog/catalog.model.ts";
 
 const dayMilliseconds = 86_400_000n;
 const maximumDateMilliseconds = 8_640_000_000_000_000n;

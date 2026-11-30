@@ -2,15 +2,15 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import type Stripe from "stripe";
+
 import { SynzaError } from "synza";
-import { consumeSubscriptionUpdate } from "../../src/subscription/consumeLifecycleNotification.ts";
-import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
-import {
-  claimWebhookEvent,
-  webhookClaimLeaseMilliseconds,
-} from "../../src/webhook/attempts.ts";
-import { app } from "../fixtures/generatedHost/jazz.generated.ts";
+
+import { consumeSubscriptionUpdate } from "#subscription/consumeLifecycleNotification.ts";
+import { claimWebhookEvent, webhookClaimLeaseMilliseconds } from "#webhook/attempts.ts";
+import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+
 import { billingState, openWebhookStore, processingInput } from "../fixtures/billing.fixture.ts";
+import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 describe("Webhook processing ownership", () => {

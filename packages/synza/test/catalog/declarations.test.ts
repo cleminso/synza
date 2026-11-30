@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+
 import { CatalogValidationError, feature, plan } from "synza";
 import { validateCatalog } from "synza/effect";
 

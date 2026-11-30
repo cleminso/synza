@@ -2,16 +2,18 @@ import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber } from "effect";
 import { createJazz, memory } from "jazz-tools/backend";
 import { Jazz, type JazzDb } from "jazz-tools/effect";
-import { feature, plan } from "../../src/catalog/catalog.model.ts";
-import { acceptReadyVersions, retainCatalogVersions } from "../../src/catalog/catalog.service.ts";
-import { upsertCustomer } from "../../src/customer/upsertCustomer.command.ts";
-import { setupHttpCustomer } from "../../src/http/setupCustomer.service.ts";
+
+import { feature, plan } from "#catalog/catalog.model.ts";
+import { acceptReadyVersions, retainCatalogVersions } from "#catalog/catalog.service.ts";
+import { mapStorageError } from "#customer/customer.ts";
+import { upsertCustomer } from "#customer/upsertCustomer.command.ts";
+import { SynzaError } from "#error/synzaError.ts";
+import { setupHttpCustomer } from "#http/setupCustomer.service.ts";
 import type {
   PurchaseOperationFacts,
   PurchaseStore,
-} from "../../src/subscription/purchaseIntegration.model.ts";
-import { SynzaError } from "../../src/error/synzaError.ts";
-import { mapStorageError } from "../../src/customer/customer.ts";
+} from "#subscription/purchaseIntegration.model.ts";
+
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
 
@@ -141,14 +143,22 @@ describe("automatic HTTP Customer setup", () => {
       assert.strictEqual(result.input.customerId, "customer");
       assert.strictEqual((yield* db.all(app.synza_customers))[0]!.email, "email@example.com");
       assert.lengthOf(yield* db.all(app.synza_subscriptions), 1);
-      assert.deepStrictEqual(notifications, [{
-        customerId: "customer",
-        subscriptions: [{
-          planId: "free", phase: "assigned", scheduledFor: null,
-          billingStatus: null, currentPeriodStart: null, currentPeriodEnd: null,
-          cancelAtPeriodEnd: null,
-        }],
-      }]);
+      assert.deepStrictEqual(notifications, [
+        {
+          customerId: "customer",
+          subscriptions: [
+            {
+              planId: "free",
+              phase: "assigned",
+              scheduledFor: null,
+              billingStatus: null,
+              currentPeriodStart: null,
+              currentPeriodEnd: null,
+              cancelAtPeriodEnd: null,
+            },
+          ],
+        },
+      ]);
     }),
   );
 
@@ -172,54 +182,52 @@ describe("automatic HTTP Customer setup", () => {
 
   // @lat: [[purchases#Reentry and replay]]
   it.live.each(
-    (["accepted", "scheduled", "confirmedFailure", "terminalUnpaid"] as const).flatMap(
-      (outcome) => [false, true].map((removing) => ({ outcome, removing })),
+    (["accepted", "scheduled", "confirmedFailure", "terminalUnpaid"] as const).flatMap((outcome) =>
+      [false, true].map((removing) => ({ outcome, removing })),
     ),
-  )(
-    "replays $outcome intent without setup when removing=$removing",
-    ({ outcome, removing }) =>
-      Effect.gen(function* () {
-        const { db, options, retain } = yield* openStore();
-        yield* upsertCustomer(db, app, { id: "customer", name: "Original" }, provider);
-        const customer = (yield* db.all(app.synza_customers))[0]!;
-        yield* db.serializableTransaction((tx) =>
-          Effect.gen(function* () {
-            if (removing)
-              yield* tx.update(app.synza_customers, customer.id, {
-                removalId: crypto.randomUUID(),
-              });
-            const assignments = yield* tx.all(app.synza_subscriptions);
-            for (const assignment of assignments)
-              yield* tx.delete(app.synza_subscriptions, assignment.id);
-          }),
-        );
-        retain(customer.id, outcome);
-        const before = yield* db.all(app.synza_customers);
-        const assignments = yield* db.all(app.synza_subscriptions);
-        const entitlements = yield* db.all(app.synza_entitlements);
-        const notifications: string[] = [];
-        const result = yield* setupHttpCustomer(
-          {
-            ...options,
-            returnUrlBase: "https://new.example",
-            on: {
-              "customer.updated": ({ payload }) => {
-                notifications.push(payload.customerId);
-              },
+  )("replays $outcome intent without setup when removing=$removing", ({ outcome, removing }) =>
+    Effect.gen(function* () {
+      const { db, options, retain } = yield* openStore();
+      yield* upsertCustomer(db, app, { id: "customer", name: "Original" }, provider);
+      const customer = (yield* db.all(app.synza_customers))[0]!;
+      yield* db.serializableTransaction((tx) =>
+        Effect.gen(function* () {
+          if (removing)
+            yield* tx.update(app.synza_customers, customer.id, {
+              removalId: crypto.randomUUID(),
+            });
+          const assignments = yield* tx.all(app.synza_subscriptions);
+          for (const assignment of assignments)
+            yield* tx.delete(app.synza_subscriptions, assignment.id);
+        }),
+      );
+      retain(customer.id, outcome);
+      const before = yield* db.all(app.synza_customers);
+      const assignments = yield* db.all(app.synza_subscriptions);
+      const entitlements = yield* db.all(app.synza_entitlements);
+      const notifications: string[] = [];
+      const result = yield* setupHttpCustomer(
+        {
+          ...options,
+          returnUrlBase: "https://new.example",
+          on: {
+            "customer.updated": ({ payload }) => {
+              notifications.push(payload.customerId);
             },
           },
-          { customerId: "customer", name: "Must not patch" },
-          subscribe,
-        );
-        assert.deepStrictEqual(result, {
-          action: "subscribe",
-          input: { customerId: "customer", ...subscribe.input },
-        });
-        assert.deepStrictEqual(yield* db.all(app.synza_customers), before);
-        assert.deepStrictEqual(yield* db.all(app.synza_subscriptions), assignments);
-        assert.deepStrictEqual(yield* db.all(app.synza_entitlements), entitlements);
-        assert.deepStrictEqual(notifications, []);
-      }),
+        },
+        { customerId: "customer", name: "Must not patch" },
+        subscribe,
+      );
+      assert.deepStrictEqual(result, {
+        action: "subscribe",
+        input: { customerId: "customer", ...subscribe.input },
+      });
+      assert.deepStrictEqual(yield* db.all(app.synza_customers), before);
+      assert.deepStrictEqual(yield* db.all(app.synza_subscriptions), assignments);
+      assert.deepStrictEqual(yield* db.all(app.synza_entitlements), entitlements);
+      assert.deepStrictEqual(notifications, []);
+    }),
   );
 
   it.live("rejects changed retained intent before profile patches or missing defaults", () =>

@@ -1,9 +1,10 @@
 import { Data } from "effect";
+
 import {
   approveReturnDestination,
   resolveReturnDestination,
-} from "../billing/returnDestination.model.ts";
-import { SynzaError } from "../error/synzaError.ts";
+} from "#billing/returnDestination.model.ts";
+import { SynzaError } from "#error/synzaError.ts";
 
 export class PurchaseError extends Data.TaggedError("PurchaseError")<{
   readonly code:

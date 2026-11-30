@@ -10,6 +10,7 @@ packageExtensions:
 allowBuilds:
   esbuild: true
   protobufjs: false
+  sharp: false
 catalog:
   "@types/node": "^26.6.11"
   "@effect/tsgo": "0.73.7"

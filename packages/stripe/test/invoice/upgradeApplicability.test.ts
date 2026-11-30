@@ -1,20 +1,23 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import type Stripe from "stripe";
+
 import { billingTransaction } from "synza/effect";
-import { subscribe } from "../../src/subscription/subscribe.command.ts";
-import { consumeInvoiceObservation } from "../../src/invoice/consumeNotification.ts";
-import { consumeUpgradeNotification } from "../../src/subscription/consumeUpgradeNotification.ts";
-import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
-import { claimWebhookEvent } from "../../src/webhook/attempts.ts";
-import type { WebhookProcessingInput } from "../../src/webhook/processing.schema.ts";
+
+import { consumeInvoiceObservation } from "#invoice/consumeNotification.ts";
+import { consumeUpgradeNotification } from "#subscription/consumeUpgradeNotification.ts";
+import { subscribe } from "#subscription/subscribe.command.ts";
+import { claimWebhookEvent } from "#webhook/attempts.ts";
+import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
+import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+
+import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import {
   makeUpgradeTransport,
   seedUpgradePurchase,
   upgradeInput,
 } from "../fixtures/upgradePurchase.fixture.ts";
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 
 // @lat: [[stripeNotifications#Notifications and reconciliation]]
 // @lat: [[stripe#Subscription operations]]

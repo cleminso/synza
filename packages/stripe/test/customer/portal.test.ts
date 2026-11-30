@@ -1,12 +1,16 @@
-import { assert, describe, it } from "@effect/vitest";
 import { ok, rejects } from "node:assert/strict";
+
+import { assert, describe, it } from "@effect/vitest";
 import { Effect, Exit, Schema, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { JazzError, type JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
+
 import { upsertCustomer } from "synza/effect";
-import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
-import { RetainedRequestsReadSchema } from "../../src/jazz/stripe.payloads.ts";
+
+import { stripeApiVersion } from "#internal/stripeRequest.ts";
+import { RetainedRequestsReadSchema } from "#jazz/stripe.payloads.ts";
+
 import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { seedScheduledFree } from "../fixtures/scheduledFree.fixture.ts";

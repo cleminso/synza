@@ -1,7 +1,8 @@
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import Stripe from "stripe";
-import { readInvoiceObservation } from "../../src/invoice/observation.provider.ts";
+
+import { readInvoiceObservation } from "#invoice/observation.provider.ts";
 
 function fixture() {
   const invoice = {

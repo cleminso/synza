@@ -1,7 +1,9 @@
 import { Predicate } from "effect";
+
+import { CustomerError } from "#customer/customer.ts";
+import { PurchaseError } from "#subscription/purchase.model.ts";
+
 import { billingStorageErrorCode } from "./billingStorageError.ts";
-import { CustomerError } from "../customer/customer.ts";
-import { PurchaseError } from "../subscription/purchase.model.ts";
 import { SynzaError } from "./synzaError.ts";
 
 // @lat: [[billingApi#Shared errors]]

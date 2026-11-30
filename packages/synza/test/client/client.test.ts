@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
 import { Effect } from "effect";
-import { createSynzaClient, SynzaError } from "../../src/client.ts";
-import { makeBillingHandler } from "../../src/http/billing.handler.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { createSynzaClient, SynzaError } from "#client.ts";
+import { makeBillingHandler } from "#http/billing.handler.ts";
 
 const purchase = {
   planId: "pro",
@@ -41,29 +42,34 @@ describe("browser commands", () => {
           return { customerId: "trusted-customer", email: "billing@example.com" };
         },
         webhook: () => Effect.die("Unexpected webhook."),
-        execute: (identity, command) => Effect.sync(() => {
-          executed.push({ identity, command });
-          return command.action === "subscribe"
-            ? { status: "accepted" as const, paymentUrl: null }
-            : portal;
-        }),
+        execute: (identity, command) =>
+          Effect.sync(() => {
+            executed.push({ identity, command });
+            return command.action === "subscribe"
+              ? { status: "accepted" as const, paymentUrl: null }
+              : portal;
+          }),
       });
-      vi.stubGlobal("fetch", vi.fn(async (input: string, init: RequestInit) => {
-        const request = new Request(new URL(input, "https://api.example"), init);
-        requests.push({
-          url: input,
-          method: request.method,
-          credentials: request.credentials,
-          contentType: request.headers.get("content-type"),
-          body: await request.clone().json(),
-        });
-        return Effect.runPromise(handler(request));
-      }));
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: string, init: RequestInit) => {
+          const request = new Request(new URL(input, "https://api.example"), init);
+          requests.push({
+            url: input,
+            method: request.method,
+            credentials: request.credentials,
+            contentType: request.headers.get("content-type"),
+            body: await request.clone().json(),
+          });
+          return Effect.runPromise(handler(request));
+        }),
+      );
       const client = createSynzaClient({ baseURL });
       const withoutKey = { planId: "pro", successUrl: "/success", cancelUrl: "/cancel" };
       await expect(client.subscribe(withoutKey)).resolves.toEqual(accepted);
-      await expect(client.subscribe({ ...withoutKey, requestKey: purchase.requestKey }))
-        .resolves.toEqual(accepted);
+      await expect(
+        client.subscribe({ ...withoutKey, requestKey: purchase.requestKey }),
+      ).resolves.toEqual(accepted);
       await expect(client.customerPortal({ returnUrl: "/billing" })).resolves.toEqual(portal);
       const commands = [
         { action: "subscribe", input: withoutKey },
@@ -71,16 +77,21 @@ describe("browser commands", () => {
         { action: "customerPortal", input: { returnUrl: "/billing" } },
       ];
       expect(identified).toEqual(commands.map((command) => ({ ...command, bodyUsed: true })));
-      expect(executed).toEqual(commands.map((command) => ({
-        identity: { customerId: "trusted-customer", email: "billing@example.com" }, command,
-      })));
-      expect(requests).toEqual(commands.map((command) => ({
-        url: `${root}/api/${command.action === "subscribe" ? "subscribe" : "customer-portal"}`,
-        method: "POST",
-        credentials: "include",
-        contentType: "application/json",
-        body: command.input,
-      })));
+      expect(executed).toEqual(
+        commands.map((command) => ({
+          identity: { customerId: "trusted-customer", email: "billing@example.com" },
+          command,
+        })),
+      );
+      expect(requests).toEqual(
+        commands.map((command) => ({
+          url: `${root}/api/${command.action === "subscribe" ? "subscribe" : "customer-portal"}`,
+          method: "POST",
+          credentials: "include",
+          contentType: "application/json",
+          body: command.input,
+        })),
+      );
     },
   );
 
@@ -173,9 +184,11 @@ describe("browser failures", () => {
   it.each([200, 502])("preserves status %i for unreadable JSON", async (status) => {
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(
-        new Response("<html>bad", { status, headers: { "content-type": "application/json" } }),
-      ),
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response("<html>bad", { status, headers: { "content-type": "application/json" } }),
+        ),
     );
     await expect(createSynzaClient().subscribe(purchase)).rejects.toMatchObject({
       code: "RESPONSE_ERROR",

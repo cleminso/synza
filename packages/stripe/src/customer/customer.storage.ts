@@ -2,22 +2,20 @@ import { Effect, Option, Schema } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzDb, JazzError, JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
-import {
-  billingTransaction,
-  CustomerError,
-  customerStorageError,
-  type CustomerTables,
-} from "synza/effect";
+
+import { CustomerError, customerStorageError, type CustomerTables } from "synza/customer";
+import { billingTransaction } from "synza/jazz";
+
+import { makeStripeClient } from "#internal/stripeClient.ts";
+import { stripeDestination } from "#internal/stripeDestination.ts";
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import {
   RetainedRequestsReadSchema,
   RemovalCleanupSchema,
   type RequestStep,
   type RemovalCleanup,
-} from "../jazz/stripe.payloads.ts";
-import { stripeDestination } from "../internal/stripeDestination.ts";
-import { makeStripeClient } from "../internal/stripeClient.ts";
-import { stripeRequestOptions } from "../internal/stripeRequest.ts";
-import type { PurchaseTables } from "../subscription/purchase.storage.ts";
+} from "#jazz/stripe.payloads.ts";
+import type { PurchaseTables } from "#subscription/purchase.storage.ts";
 
 type Row = { id: string };
 type CustomerScoped<RowType extends Row, Init = unknown> = TableProxy<RowType, Init> & {
@@ -55,13 +53,15 @@ export type AssociationInsert = Omit<
 };
 export type StripeCustomerTables = CustomerTables &
   Pick<PurchaseTables, "synza_subscriptions" | "synza_stripe_product"> & {
-  synza_stripe_customer: TableProxy<Association, StoredAssociationInsert> & {
-    where(filter: { customerId: string } | { stripeCustomerId: string }): QueryBuilder<Association>;
+    synza_stripe_customer: TableProxy<Association, StoredAssociationInsert> & {
+      where(
+        filter: { customerId: string } | { stripeCustomerId: string },
+      ): QueryBuilder<Association>;
+    };
+    synza_stripe_subscription: PurchaseTables["synza_stripe_subscription"];
+    synza_stripe_invoice: CustomerScoped<Row & { invoiceId: string; lineEvidence: unknown }>;
+    synza_stripe_payment_method: CustomerScoped<Row>;
   };
-  synza_stripe_subscription: PurchaseTables["synza_stripe_subscription"];
-  synza_stripe_invoice: CustomerScoped<Row & { invoiceId: string; lineEvidence: unknown }>;
-  synza_stripe_payment_method: CustomerScoped<Row>;
-};
 export type StripeCustomerOptions = {
   readonly db: JazzDb;
   readonly tables: StripeCustomerTables;

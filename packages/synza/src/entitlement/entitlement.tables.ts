@@ -1,6 +1,7 @@
 import type { QueryBuilder, TableProxy } from "jazz-tools";
-import type { ResetInterval, ReplacementPolicy } from "../catalog/catalog.model.ts";
-import type { CustomerTables } from "../customer/customer.ts";
+
+import type { ResetInterval, ReplacementPolicy } from "#catalog/catalog.model.ts";
+import type { CustomerTables } from "#customer/customer.ts";
 
 type Recorded = { readonly recordedAt: Date; readonly updatedAt: Date };
 type Table<

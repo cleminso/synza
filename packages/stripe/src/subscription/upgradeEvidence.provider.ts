@@ -1,16 +1,19 @@
 import { Effect } from "effect";
 import type Stripe from "stripe";
-import { SynzaError } from "synza/effect";
-import { stripeRequestOptions } from "../internal/stripeRequest.ts";
+
+import { SynzaError } from "synza/error";
+
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import {
   resourceId,
   amount,
   completeListEffect,
   instant,
   signedAmount,
-} from "../internal/stripeResource.ts";
+} from "#internal/stripeResource.ts";
+import { verifyInvoiceSettlement } from "#invoice/settlement.provider.ts";
+
 import type { VerifiedInvoice } from "./invoiceEvidence.storage.ts";
-import { verifyInvoiceSettlement } from "../invoice/settlement.provider.ts";
 
 const unknownOutcome = () =>
   new SynzaError({
@@ -210,7 +213,8 @@ export const verifyUpgradeInvoice = Effect.fnUntraced(function* (options: {
             (invoice.total_pretax_credit_amounts ?? []).every((value) => value.type === "discount"),
         );
         // Native credit provenance, not a floating-point reconstruction of Stripe rounding.
-        const credited = credit.parent!.subscription_item_details!.proration_details!.credited_items!;
+        const credited =
+          credit.parent!.subscription_item_details!.proration_details!.credited_items!;
         requireEvidence(credited.invoice_line_items.length === 1);
         return { credit, gross, lineTax, exclusiveTax, lineDiscounts, discounts, credited };
       },

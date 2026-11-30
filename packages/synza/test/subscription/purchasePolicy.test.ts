@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { selectPaidPurchaseTransition as paidPurchaseKind } from "../../src/subscription/purchase.policy.ts";
+
+import { selectPaidPurchaseTransition as paidPurchaseKind } from "#subscription/purchase.policy.ts";
 
 // @lat: [[subscriptions#Immediate upgrade charges]]
 it("selects immediate execution only for a higher same-currency, same-interval paid target", () => {

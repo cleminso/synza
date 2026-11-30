@@ -9,8 +9,9 @@
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
     "paths": {
-      "#synza/*": ["./packages/synza/src/*"],
-      "#stripe/*": ["./packages/stripe/src/*"]
+      "#test/synza/createSynza.ts": ["./packages/synza/src/setup/createSynza.ts"],
+      "#test/synza/synza.binding.ts": ["./packages/synza/src/setup/synza.binding.ts"],
+      "#test/synza/synza.runtime.ts": ["./packages/synza/src/setup/synza.runtime.ts"]
     },
     "plugins": [
       {

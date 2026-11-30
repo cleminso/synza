@@ -1,19 +1,21 @@
 import { Effect, Option, Schema, Struct } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
-import { billingTransaction, SynzaError } from "synza/effect";
+
+import { billingOperationError, SynzaError } from "synza/error";
+import { billingTransaction } from "synza/jazz";
+
+import { stripeApiVersion } from "#internal/stripeRequest.ts";
 import {
   CapturedIntentSchema,
   RetainedRequestsReadSchema,
   RequestStepSchema,
   type RequestStep,
-} from "../jazz/stripe.payloads.ts";
-import { stripeApiVersion } from "../internal/stripeRequest.ts";
-import type { PurchaseOperation, PurchaseTables } from "../subscription/purchase.storage.ts";
-import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
+} from "#jazz/stripe.payloads.ts";
+import type { PurchaseOperation, PurchaseTables } from "#subscription/purchase.storage.ts";
 import type {
   PurchaseExecutionConfig,
   PurchaseExecutionTables,
-} from "../subscription/purchaseExecution.model.ts";
+} from "#subscription/purchaseExecution.model.ts";
 
 export type CheckoutTables = PurchaseExecutionTables;
 export type CheckoutOptions = PurchaseExecutionConfig & {

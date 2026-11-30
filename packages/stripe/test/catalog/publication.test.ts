@@ -3,14 +3,20 @@ import { Effect } from "effect";
 import { createJazz, memory } from "jazz-tools/backend";
 import { Jazz } from "jazz-tools/effect";
 import Stripe from "stripe";
+
 import { plan } from "synza";
-import { publishCatalog } from "../../src/catalog/publish.command.ts";
-import { CatalogPublicationError } from "../../src/catalog/publication.storage.ts";
+
+import { CatalogPublicationError } from "#catalog/publication.storage.ts";
+import { publishCatalog } from "#catalog/publish.command.ts";
+
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
 
 const declaration = plan({
-  id: "paid", name: "Paid", price: { amount: 20, interval: "month" }, includes: [],
+  id: "paid",
+  name: "Paid",
+  price: { amount: 20, interval: "month" },
+  includes: [],
 });
 
 const openStore = Effect.fnUntraced(function* () {
@@ -58,14 +64,20 @@ function makeTransport() {
     pages: undefined as unknown[][] | undefined,
     httpClient: {
       getClientName: () => "catalog-local",
-      makeRequest: async (_host, _port, path, method, _headers, body): Promise<Stripe.HttpClientResponse> => {
+      makeRequest: async (
+        _host,
+        _port,
+        path,
+        method,
+        _headers,
+        body,
+      ): Promise<Stripe.HttpClientResponse> => {
         requests.push({ path, method });
         const url = new URL(path, "https://stripe.invalid");
         if (url.pathname === "/v1/account") return response({ id: "acct_local" });
         if (url.pathname === "/v1/balance") return response({ livemode: false });
         if (url.pathname.startsWith("/v1/products")) {
-          if (method === "POST")
-            assert.strictEqual(new URLSearchParams(body).get("name"), "Paid");
+          if (method === "POST") assert.strictEqual(new URLSearchParams(body).get("name"), "Paid");
           return response({ ...product });
         }
         if (url.pathname === "/v1/prices" && method === "GET") {
@@ -97,11 +109,13 @@ it.effect("reuses a matching Price from a later native SDK page", () =>
     ];
     const stripe = new Stripe("unused-local-key", { httpClient: transport.httpClient });
     const [version] = yield* publishCatalog({
-      jazz, app, stripe, plans: [declaration], taxTreatment: "exclusive",
+      jazz,
+      app,
+      stripe,
+      plans: [declaration],
+      taxTreatment: "exclusive",
     });
-    const mappings = yield* db.all(
-      app.synza_stripe_product.where({ planVersionId: version!.id }),
-    );
+    const mappings = yield* db.all(app.synza_stripe_product.where({ planVersionId: version!.id }));
     assert.lengthOf(mappings, 1);
     assert.strictEqual(mappings[0]!.stripePriceId, "price_paid");
     assert.deepStrictEqual(
@@ -111,7 +125,10 @@ it.effect("reuses a matching Price from a later native SDK page", () =>
           const parameters = new URL(path, "https://stripe.invalid").searchParams;
           return [parameters.get("product"), parameters.get("starting_after")];
         }),
-      [["prod_paid", null], ["prod_paid", "price_wrong"]],
+      [
+        ["prod_paid", null],
+        ["prod_paid", "price_wrong"],
+      ],
     );
     assert.isFalse(
       transport.requests.some((entry) => entry.method === "POST" && entry.path === "/v1/prices"),
@@ -138,7 +155,10 @@ it.effect("duplicate Price evidence fails publication without creating a Price",
           const parameters = new URL(path, "https://stripe.invalid").searchParams;
           return [parameters.get("product"), parameters.get("starting_after")];
         }),
-      [["prod_paid", null], ["prod_paid", "price_paid"]],
+      [
+        ["prod_paid", null],
+        ["prod_paid", "price_paid"],
+      ],
     );
     assert.isFalse(
       transport.requests.some((entry) => entry.method === "POST" && entry.path === "/v1/prices"),

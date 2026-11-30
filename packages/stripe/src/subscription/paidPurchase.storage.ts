@@ -1,8 +1,14 @@
 import { DateTime, Effect, Schema } from "effect";
 import type { QueryBuilder } from "jazz-tools";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
-import { assignmentStateAt, clearFutureAssignment, SynzaError } from "synza/effect";
-import { selectPaidPurchaseTransition } from "../../../synza/src/subscription/purchase.policy.ts";
+
+import { billingOperationError, SynzaError } from "synza/error";
+import {
+  assignmentStateAt,
+  clearFutureAssignment,
+  selectPaidPurchaseTransition,
+} from "synza/subscription";
+
 import {
   AppliedTermsSchema,
   CapturedIntentSchema,
@@ -11,22 +17,22 @@ import {
   type AppliedTerms,
   type InvoiceLineEvidence,
   type RequestStep,
-} from "../jazz/stripe.payloads.ts";
-import { resolveCapturedSelection } from "./purchase.storage.ts";
+} from "#jazz/stripe.payloads.ts";
+
+import {
+  acceptAssignmentObservation,
+  checkAssignmentObservation,
+  readAssignmentObservation,
+} from "./observation.storage.ts";
 import {
   makePaidTransitionStore,
   paidTransitionError,
   paidTransitionStep,
   type PaidTransitionClearance,
 } from "./paidTransition.storage.ts";
+import { resolveCapturedSelection } from "./purchase.storage.ts";
 import type { PurchaseOperation, PurchaseAssignment } from "./purchase.storage.ts";
-import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
 import type { PaidPurchaseExecutionTables } from "./purchaseExecution.model.ts";
-import {
-  acceptAssignmentObservation,
-  checkAssignmentObservation,
-  readAssignmentObservation,
-} from "./observation.storage.ts";
 
 export type SourcePeriodEvidence = {
   readonly operationId: string;

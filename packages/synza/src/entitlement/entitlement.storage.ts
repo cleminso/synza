@@ -1,8 +1,11 @@
 import { Effect } from "effect";
-import type { JazzError, JazzTransaction, JazzWriteRejected } from "jazz-tools/effect";
 import type { QueryBuilder } from "jazz-tools";
-import { findCustomer } from "../customer/customer.ts";
-import { SynzaError } from "../error/synzaError.ts";
+import type { JazzError, JazzTransaction, JazzWriteRejected } from "jazz-tools/effect";
+
+import { findCustomer } from "#customer/customer.ts";
+import { SynzaError } from "#error/synzaError.ts";
+import { nonnegativeCounter } from "#jazz/quantity.ts";
+
 import {
   accountingEvents,
   currentAllowances,
@@ -18,7 +21,6 @@ import type {
   Entitlement,
   Inclusion,
 } from "./entitlement.tables.ts";
-import { nonnegativeCounter } from "../jazz/quantity.ts";
 
 export const requireCustomer = Effect.fnUntraced(function* (
   tx: JazzTransaction,

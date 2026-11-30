@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import type { JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
+
 import { feature, plan } from "synza";
 import {
   acceptReadyVersions,
@@ -13,14 +15,16 @@ import {
   scheduleAssignment,
   upsertCustomer,
 } from "synza/effect";
-import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
+
 import {
   operationMetadataKey,
   requestMetadataKey,
   versionMetadataKey,
-} from "../../src/checkout/purchase.storage.ts";
-import { transitionStepMetadataKey } from "../../src/subscription/paidTransition.storage.ts";
-import type { WebhookProcessingInput } from "../../src/webhook/processing.schema.ts";
+} from "#checkout/purchase.storage.ts";
+import { stripeApiVersion } from "#internal/stripeRequest.ts";
+import { transitionStepMetadataKey } from "#subscription/paidTransition.storage.ts";
+import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
+
 import { app } from "./generatedHost/jazz.generated.ts";
 
 export const sourceStartsAt: number = Date.parse("2026-01-10T00:00:00.000Z");

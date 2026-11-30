@@ -1,34 +1,33 @@
 import { Deferred, Effect, Exit } from "effect";
 import { JazzError, type JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
-import { SynzaError } from "synza/effect";
-import type { SubscriptionCallbacks } from "../../../synza/src/subscription/callbacks.service.ts";
-import type { PaidPurchaseTables } from "../subscription/paidPurchase.storage.ts";
-import type { PaymentDefaultTables } from "../payment-method/defaultObservation.service.ts";
-import type { PaymentMethodObservationTables } from "../payment-method/observation.service.ts";
-import { consumeSubscriptionUpdate } from "../subscription/consumeLifecycleNotification.ts";
-import { consumeInvoicePaid } from "../webhook/consumeInvoicePaid.ts";
-import { consumeInvoiceObservation } from "../invoice/consumeNotification.ts";
+
+import { SynzaError } from "synza/error";
+import type { SubscriptionCallbacks } from "synza/subscription";
+
+import { consumeCheckoutCompleted } from "#checkout/consumeCompletedNotification.ts";
+import { consumeInvoiceObservation } from "#invoice/consumeNotification.ts";
 import {
   consumePaymentMethodObservation,
   consumePaymentDefaultObservation,
-} from "../payment-method/consumeNotification.ts";
-import { consumeCheckoutCompleted } from "../checkout/consumeCompletedNotification.ts";
-import { consumeUpgradeNotification } from "../subscription/consumeUpgradeNotification.ts";
-import { consumeScheduleNotification } from "../subscription/consumeScheduleNotification.ts";
-import {
-  discoverWebhookWork,
-  type WebhookDiscoveryTables,
-} from "../webhook/discoverWebhookWork.ts";
-import { claimWebhookEvent, recordWebhookFailure } from "../webhook/attempts.ts";
-import { WebhookAcceptanceUnknown } from "../webhook/acceptance.ts";
-import type { WebhookProcessingInput } from "../webhook/processing.schema.ts";
-import type { SubscriptionReadTables } from "../subscription/subscription.query.ts";
+} from "#payment-method/consumeNotification.ts";
+import type { PaymentDefaultTables } from "#payment-method/defaultObservation.service.ts";
+import type { PaymentMethodObservationTables } from "#payment-method/observation.service.ts";
+import { consumeSubscriptionUpdate } from "#subscription/consumeLifecycleNotification.ts";
+import { consumeScheduleNotification } from "#subscription/consumeScheduleNotification.ts";
+import { consumeUpgradeNotification } from "#subscription/consumeUpgradeNotification.ts";
+import type { PaidPurchaseTables } from "#subscription/paidPurchase.storage.ts";
+import type { SubscriptionReadTables } from "#subscription/subscription.query.ts";
+import { WebhookAcceptanceUnknown } from "#webhook/acceptance.ts";
+import { claimWebhookEvent, recordWebhookFailure } from "#webhook/attempts.ts";
+import { consumeInvoicePaid } from "#webhook/consumeInvoicePaid.ts";
+import { discoverWebhookWork, type WebhookDiscoveryTables } from "#webhook/discoverWebhookWork.ts";
+import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
 import {
   decodeWebhookEventInput,
   hasValidWebhookState,
   webhookStorageError,
-} from "../webhook/webhook.storage.ts";
+} from "#webhook/webhook.storage.ts";
 
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 export type StripeProcessor<E = SynzaError> = {

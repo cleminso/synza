@@ -1,5 +1,6 @@
 import { Effect, Stream } from "effect";
-import { SynzaError } from "synza/effect";
+
+import { SynzaError } from "synza/error";
 
 export function resourceId(value: string | { readonly id: string } | null | undefined) {
   return typeof value === "string" ? value : value?.id;
@@ -52,9 +53,7 @@ const invalidEvidence = () =>
     message: "Stripe did not establish qualifying subscription activation evidence.",
   });
 
-export const stripeListStream = <T>(
-  read: () => AsyncIterable<T>,
-): Stream.Stream<T, SynzaError> =>
+export const stripeListStream = <T>(read: () => AsyncIterable<T>): Stream.Stream<T, SynzaError> =>
   Stream.unwrap(
     Effect.try({
       try: () => {

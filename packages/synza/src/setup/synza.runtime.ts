@@ -1,6 +1,7 @@
 import { Cause, Deferred, Effect, Exit, Fiber, Scope } from "effect";
-import { SynzaError } from "../error/synzaError.ts";
-import type { BillingHttpHandler } from "../http/billing.handler.ts";
+
+import { SynzaError } from "#error/synzaError.ts";
+import type { BillingHttpHandler } from "#http/billing.handler.ts";
 
 const diagnosticCodes = new Set([
   "SERVICE_UNAVAILABLE",

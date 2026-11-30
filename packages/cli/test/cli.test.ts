@@ -1,10 +1,13 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Effect } from "effect";
 import { Command } from "effect/cli";
 import { describe, expect, it } from "vitest";
-import { command } from "../src/cli.ts";
+
+import { command } from "#cli.ts";
+
 import { createHostDirectory } from "./host.fixture.ts";
 
 const run = (args: string[]) =>

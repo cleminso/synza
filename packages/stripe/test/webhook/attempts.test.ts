@@ -2,17 +2,20 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { JazzError, JazzWriteRejected, type JazzDb } from "jazz-tools/effect";
+
 import { SynzaError } from "synza";
-import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
+
 import {
   claimWebhookEvent,
   recordWebhookFailure,
   webhookAttemptLimit,
   webhookClaimLeaseMilliseconds,
   webhookRetryDelayMilliseconds,
-} from "../../src/webhook/attempts.ts";
-import { app } from "../fixtures/generatedHost/jazz.generated.ts";
+} from "#webhook/attempts.ts";
+import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+
 import { billingState, openWebhookStore, processingInput } from "../fixtures/billing.fixture.ts";
+import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 // Real Jazz memory acceptance. No processor, ingress, or provider execution.

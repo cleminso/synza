@@ -1,5 +1,6 @@
 import { betterAuth } from "better-auth";
 import { jazzAdapter } from "jazz-tools/better-auth-adapter";
+
 import { authOptions } from "./authOptions.ts";
 
 export const auth = betterAuth({

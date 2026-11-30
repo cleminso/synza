@@ -1,7 +1,11 @@
 import { DateTime, Effect, Schema } from "effect";
-import type { JazzDb } from "jazz-tools/effect";
 import type { QueryBuilder } from "jazz-tools";
-import { billingTransaction } from "../jazz/billingTransaction.ts";
+import type { JazzDb } from "jazz-tools/effect";
+
+import { SynzaError } from "#error/synzaError.ts";
+import { billingTransaction } from "#jazz/billingTransaction.ts";
+import { nextSequence, nonnegativeCounter } from "#jazz/quantity.ts";
+
 import {
   accountingError,
   checkAllowance,
@@ -12,11 +16,9 @@ import {
   ReportInputSchema,
 } from "./entitlement.model.ts";
 import type { CheckInput, CheckResult, ReportInput } from "./entitlement.model.ts";
-import type { AllowanceTables, Assignment } from "./entitlement.tables.ts";
-import { evaluateAllowances, requireCustomer } from "./entitlement.storage.ts";
-import { nextSequence, nonnegativeCounter } from "../jazz/quantity.ts";
-import { SynzaError } from "../error/synzaError.ts";
 import { readReceiptResult } from "./entitlement.read.ts";
+import { evaluateAllowances, requireCustomer } from "./entitlement.storage.ts";
+import type { AllowanceTables, Assignment } from "./entitlement.tables.ts";
 
 const decodeCheck = Schema.decodeUnknownEffect(CheckInputSchema);
 const decodeReport = Schema.decodeUnknownEffect(ReportInputSchema);

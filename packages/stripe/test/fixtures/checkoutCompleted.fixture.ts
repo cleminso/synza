@@ -1,16 +1,19 @@
 import { Effect } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
-import type { RequestStep } from "../../src/jazz/stripe.payloads.ts";
+
 import { upsertCustomer } from "synza/effect";
+
 import {
   checkoutRoute,
   operationMetadataKey,
   productMetadataKey,
   requestMetadataKey,
   versionMetadataKey,
-} from "../../src/checkout/purchase.storage.ts";
-import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
+} from "#checkout/purchase.storage.ts";
+import { stripeApiVersion } from "#internal/stripeRequest.ts";
+import type { RequestStep } from "#jazz/stripe.payloads.ts";
+
 import { app } from "./generatedHost/jazz.generated.ts";
 import { makeInvoicePaidTransport, seedInvoicePaid } from "./invoicePaid.fixture.ts";
 import { boundary, makeScheduledFreeTransport } from "./scheduledFree.fixture.ts";
@@ -130,7 +133,12 @@ export const seedCheckoutCompleted = Effect.fnUntraced(function* (db: JazzDb) {
 export function makeCheckoutCompletedTransport(
   seed: Pick<
     Effect.Success<ReturnType<typeof seedCheckoutCompleted>>,
-    "history" | "operationId" | "stripeCustomerId" | "subscriptionId" | "checkoutSessionId" | "metadata"
+    | "history"
+    | "operationId"
+    | "stripeCustomerId"
+    | "subscriptionId"
+    | "checkoutSessionId"
+    | "metadata"
   > & {
     request: {
       parameters: Pick<

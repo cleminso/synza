@@ -4,7 +4,9 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+
 import { assert, beforeAll, describe, expect, it } from "vitest";
+
 import { createHostDirectory } from "./host.fixture.ts";
 
 const execute = promisify(execFile);

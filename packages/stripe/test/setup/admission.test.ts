@@ -1,6 +1,9 @@
-import { assert, describe, it } from "@effect/vitest";
 import { rejects } from "node:assert/strict";
+
+import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect, Exit, Fiber, Scope } from "effect";
+import { vi } from "vitest";
+
 import { feature, plan } from "synza";
 import {
   acceptReadyVersions,
@@ -8,13 +11,14 @@ import {
   SynzaError,
   upsertCustomer,
 } from "synza/effect";
-import { bindSynzaOperations } from "../../../synza/src/setup/synza.binding.ts";
-import { startSynzaRuntime } from "../../../synza/src/setup/synza.runtime.ts";
-import { vi } from "vitest";
-import { app } from "../fixtures/generatedHost/jazz.generated.ts";
+
+import { makeBillingReads } from "#billing/billing.read.ts";
+import { makePurchaseIntegration } from "#subscription/purchase.binding.ts";
+import { bindSynzaOperations } from "#test/synza/synza.binding.ts";
+import { startSynzaRuntime } from "#test/synza/synza.runtime.ts";
+
 import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
-import { makePurchaseIntegration } from "../../src/subscription/purchase.binding.ts";
-import { makeBillingReads } from "../../src/billing/billing.read.ts";
+import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 
 const customerProvider = {
   occupiedPlanVersions: () => Effect.succeed([]),

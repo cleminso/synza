@@ -68,10 +68,7 @@
         "nullable": false
       }
     ],
-    "indexed_columns": [
-      "customerId",
-      "recordedAt"
-    ]
+    "indexed_columns": ["customerId", "recordedAt"]
   },
   "synza_entitlements": {
     "columns": [
@@ -190,9 +187,7 @@
                       "type": "string"
                     },
                     "type": {
-                      "enum": [
-                        "boundary"
-                      ],
+                      "enum": ["boundary"],
                       "type": "string"
                     }
                   },
@@ -235,9 +230,7 @@
                       "type": "string"
                     },
                     "type": {
-                      "enum": [
-                        "allocation"
-                      ],
+                      "enum": ["allocation"],
                       "type": "string"
                     }
                   },
@@ -277,9 +270,7 @@
                       "type": "string"
                     },
                     "type": {
-                      "enum": [
-                        "correction"
-                      ],
+                      "enum": ["correction"],
                       "type": "string"
                     }
                   },
@@ -322,19 +313,10 @@
       }
     ],
     "composite_indexes": [
-      [
-        "customerId",
-        "featureId"
-      ],
-      [
-        "subscriptionId",
-        "featureId"
-      ]
+      ["customerId", "featureId"],
+      ["subscriptionId", "featureId"]
     ],
-    "indexed_columns": [
-      "subscriptionId",
-      "customerId"
-    ],
+    "indexed_columns": ["subscriptionId", "customerId"],
     "relations": {
       "customer": {
         "kind": "forward",
@@ -375,10 +357,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": [
-            "boolean",
-            "metered"
-          ]
+          "variants": ["boolean", "metered"]
         },
         "name": "kind",
         "nullable": false
@@ -405,9 +384,7 @@
         "nullable": false
       }
     ],
-    "indexed_columns": [
-      "featureId"
-    ]
+    "indexed_columns": ["featureId"]
   },
   "synza_product_features": {
     "columns": [
@@ -437,12 +414,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": [
-            "day",
-            "week",
-            "month",
-            "year"
-          ]
+          "variants": ["day", "week", "month", "year"]
         },
         "name": "resetInterval",
         "nullable": true
@@ -450,10 +422,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": [
-            "fresh",
-            "continue"
-          ]
+          "variants": ["fresh", "continue"]
         },
         "name": "replacementPolicy",
         "nullable": true
@@ -473,15 +442,8 @@
         "nullable": false
       }
     ],
-    "composite_indexes": [
-      [
-        "planVersionId",
-        "featureId"
-      ]
-    ],
-    "indexed_columns": [
-      "planVersionId"
-    ],
+    "composite_indexes": [["planVersionId", "featureId"]],
+    "indexed_columns": ["planVersionId"],
     "relations": {
       "planVersion": {
         "kind": "forward",
@@ -546,10 +508,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": [
-            "usd",
-            "eur"
-          ]
+          "variants": ["usd", "eur"]
         },
         "name": "currency",
         "nullable": true
@@ -557,10 +516,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": [
-            "month",
-            "year"
-          ]
+          "variants": ["month", "year"]
         },
         "name": "billingInterval",
         "nullable": true
@@ -568,10 +524,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": [
-            "inclusive",
-            "exclusive"
-          ]
+          "variants": ["inclusive", "exclusive"]
         },
         "name": "taxTreatment",
         "nullable": true
@@ -599,18 +552,10 @@
       }
     ],
     "composite_indexes": [
-      [
-        "groupId",
-        "isDefault"
-      ],
-      [
-        "planId",
-        "version"
-      ]
+      ["groupId", "isDefault"],
+      ["planId", "version"]
     ],
-    "indexed_columns": [
-      "planId"
-    ]
+    "indexed_columns": ["planId"]
   },
   "synza_report_receipts": {
     "columns": [
@@ -698,12 +643,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "entitlementId",
-                "periodId",
-                "allocationId",
-                "quantity"
-              ],
+              "required": ["entitlementId", "periodId", "allocationId", "quantity"],
               "type": "object"
             },
             "type": "array"
@@ -729,23 +669,11 @@
       }
     ],
     "composite_indexes": [
-      [
-        "customerId",
-        "attemptId"
-      ],
-      [
-        "customerId",
-        "decisionSequence"
-      ],
-      [
-        "customerId",
-        "featureId",
-        "decidedAt"
-      ]
+      ["customerId", "attemptId"],
+      ["customerId", "decisionSequence"],
+      ["customerId", "featureId", "decidedAt"]
     ],
-    "indexed_columns": [
-      "customerId"
-    ],
+    "indexed_columns": ["customerId"],
     "relations": {
       "customer": {
         "kind": "forward",
@@ -788,11 +716,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": [
-            "scheduled",
-            "assigned",
-            "ended"
-          ]
+          "variants": ["scheduled", "assigned", "ended"]
         },
         "name": "phase",
         "nullable": false
@@ -860,10 +784,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "startsAt",
-                "endsAt"
-              ],
+              "required": ["startsAt", "endsAt"],
               "type": "object"
             },
             "type": "array"
@@ -892,17 +813,8 @@
         "nullable": false
       }
     ],
-    "composite_indexes": [
-      [
-        "planVersionId",
-        "phase",
-        "customerId"
-      ]
-    ],
-    "indexed_columns": [
-      "customerId",
-      "sourceAssignmentId"
-    ],
+    "composite_indexes": [["planVersionId", "phase", "customerId"]],
+    "indexed_columns": ["customerId", "sourceAssignmentId"],
     "relations": {
       "customer": {
         "kind": "forward",

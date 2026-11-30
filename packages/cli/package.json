@@ -6,6 +6,9 @@
     "synza": "./dist/index.mjs"
   },
   "type": "module",
+  "imports": {
+    "#*": "./src/*"
+  },
   "scripts": {
     "build": "vp pack"
   },
@@ -15,5 +18,8 @@
     "jazz-tools": "catalog:",
     "jiti": "^2.6.1",
     "synza": "workspace:*"
+  },
+  "devDependencies": {
+    "@synza/stripe": "workspace:*"
   }
 }

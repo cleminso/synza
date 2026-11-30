@@ -1,4 +1,5 @@
 import type { Effect } from "effect";
+
 import type { createSynza, CustomerPortalInput, CustomerPortalResult } from "synza";
 import type {
   createSynza as createEffectSynza,

@@ -1,20 +1,23 @@
 import { assert, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber } from "effect";
 import { JazzError, type JazzDb } from "jazz-tools/effect";
+
 import { billingTransaction } from "synza/effect";
+
+import { consumePaymentMethodObservation } from "#payment-method/consumeNotification.ts";
 import {
   PaymentMethodObservationChanged,
   preparePaymentMethodObservation,
-} from "../../src/payment-method/observation.service.ts";
-import { consumePaymentMethodObservation } from "../../src/payment-method/consumeNotification.ts";
-import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
-import { claimWebhookEvent, recordWebhookFailure } from "../../src/webhook/attempts.ts";
+} from "#payment-method/observation.service.ts";
+import { claimWebhookEvent, recordWebhookFailure } from "#webhook/attempts.ts";
+import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+
+import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import {
   paymentObservationFixture,
   receivePaymentClaim,
 } from "../fixtures/paymentMethodObservation.fixture.ts";
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 
 // @lat: [[stripeSchema#Stripe tables#Saved payment method]]
 it.effect("accepts complete card and non-card summaries without changing billing state", () =>

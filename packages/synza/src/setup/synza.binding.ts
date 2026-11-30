@@ -1,43 +1,45 @@
 import { Effect } from "effect";
-import type { JazzDb } from "jazz-tools/effect";
 import type { QueryBuilder } from "jazz-tools";
-import { check, report } from "../entitlement/entitlement.service.ts";
-import type { CheckInput, ReportInput } from "../entitlement/entitlement.model.ts";
-import type { AllowanceTables, Assignment } from "../entitlement/entitlement.tables.ts";
-import type { CustomerProvider, CustomerTables } from "../customer/customer.ts";
-import {
-  upsertCustomerWithNotification,
-  type UpsertCustomerInput,
-} from "../customer/upsertCustomer.command.ts";
-import { deleteCustomer } from "../customer/deleteCustomer.command.ts";
-import {
-  makeBillingHandler,
-  type BillingHttpHandler,
-  type BillingHttpOptions,
-} from "../http/billing.handler.ts";
-import { setupHttpCustomer } from "../http/setupCustomer.service.ts";
-import { SynzaError } from "../error/synzaError.ts";
+import type { JazzDb } from "jazz-tools/effect";
+
+import type { BillingReads } from "#billing/billingRead.model.ts";
+import { listInvoices, listPaymentMethods } from "#billing/financial.query.ts";
+import type { ListFinancialInput } from "#billing/financial.query.ts";
+import { getCustomer, listCustomers } from "#customer/customer.query.ts";
+import type { GetCustomerInput, ListCustomersInput } from "#customer/customer.query.ts";
+import type { CustomerProvider, CustomerTables } from "#customer/customer.ts";
 import {
   customerPortal,
   type CustomerPortalInput,
   type CreateCustomerPortalSession,
-} from "../customer/customerPortal.command.ts";
-import { executePromise } from "../error/executePromise.ts";
-import { getCustomer, listCustomers } from "../customer/customer.query.ts";
-import type { GetCustomerInput, ListCustomersInput } from "../customer/customer.query.ts";
-import type { BillingReads } from "../billing/billingRead.model.ts";
-import { listInvoices, listPaymentMethods } from "../billing/financial.query.ts";
-import type { ListFinancialInput } from "../billing/financial.query.ts";
-import type { PurchaseInput } from "../subscription/purchase.model.ts";
-import type {
-  PurchaseCoreTables,
-  PurchaseIntegration,
-} from "../subscription/purchaseIntegration.model.ts";
-import { subscribe } from "../subscription/subscribe.service.ts";
+} from "#customer/customerPortal.command.ts";
+import { deleteCustomer } from "#customer/deleteCustomer.command.ts";
+import {
+  upsertCustomerWithNotification,
+  type UpsertCustomerInput,
+} from "#customer/upsertCustomer.command.ts";
+import type { CheckInput, ReportInput } from "#entitlement/entitlement.model.ts";
+import { check, report } from "#entitlement/entitlement.service.ts";
+import type { AllowanceTables, Assignment } from "#entitlement/entitlement.tables.ts";
+import { executePromise } from "#error/executePromise.ts";
+import { SynzaError } from "#error/synzaError.ts";
+import {
+  makeBillingHandler,
+  type BillingHttpHandler,
+  type BillingHttpOptions,
+} from "#http/billing.handler.ts";
+import { setupHttpCustomer } from "#http/setupCustomer.service.ts";
 import {
   notifySubscriptionChange,
   type SubscriptionCallbacks,
-} from "../subscription/callbacks.service.ts";
+} from "#subscription/callbacks.service.ts";
+import type { PurchaseInput } from "#subscription/purchase.model.ts";
+import type {
+  PurchaseCoreTables,
+  PurchaseIntegration,
+} from "#subscription/purchaseIntegration.model.ts";
+import { subscribe } from "#subscription/subscribe.service.ts";
+
 import type { SynzaRuntime } from "./synza.runtime.ts";
 
 export type SynzaContext<

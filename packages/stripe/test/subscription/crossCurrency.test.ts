@@ -1,22 +1,25 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Cause, Deferred, Effect, Exit, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
-import Stripe from "stripe";
-import { check } from "synza/effect";
 import { JazzError, type JazzDb } from "jazz-tools/effect";
-import { subscribe } from "../../src/subscription/subscribe.command.ts";
-import { consumeCheckoutCompleted } from "../../src/checkout/consumeCompletedNotification.ts";
-import { consumeSubscriptionUpdate } from "../../src/subscription/consumeLifecycleNotification.ts";
-import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
-import { claimWebhookEvent } from "../../src/webhook/attempts.ts";
-import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
-import { checkoutRoute } from "../../src/checkout/purchase.storage.ts";
-import { app } from "../fixtures/generatedHost/jazz.generated.ts";
+import Stripe from "stripe";
+
+import { check } from "synza/effect";
+
+import { consumeCheckoutCompleted } from "#checkout/consumeCompletedNotification.ts";
+import { checkoutRoute } from "#checkout/purchase.storage.ts";
+import { stripeApiVersion } from "#internal/stripeRequest.ts";
+import { consumeSubscriptionUpdate } from "#subscription/consumeLifecycleNotification.ts";
+import { subscribe } from "#subscription/subscribe.command.ts";
+import { claimWebhookEvent } from "#webhook/attempts.ts";
+import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+
 import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
-import { seedUpgradePurchase, makeUpgradeTransport } from "../fixtures/upgradePurchase.fixture.ts";
 import { makeCheckoutCompletedTransport } from "../fixtures/checkoutCompleted.fixture.ts";
-import { boundary, scheduledAt } from "../fixtures/scheduledFree.fixture.ts";
+import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { renewalEndsAt } from "../fixtures/invoicePaid.fixture.ts";
+import { boundary, scheduledAt } from "../fixtures/scheduledFree.fixture.ts";
+import { seedUpgradePurchase, makeUpgradeTransport } from "../fixtures/upgradePurchase.fixture.ts";
 
 const seedCrossCurrency = Effect.fnUntraced(function* (db: JazzDb) {
   const seed = yield* seedUpgradePurchase(db);
@@ -26,8 +29,12 @@ const seedCrossCurrency = Effect.fnUntraced(function* (db: JazzDb) {
       yield* tx.delete(app.synza_stripe_subscription, seed.futureOperationId);
       yield* tx.delete(app.synza_subscriptions, seed.targetAssignmentId);
       yield* tx.update(app.synza_products, seed.targetVersionId, { currency: "eur" });
-      const associations = yield* tx.all(app.synza_stripe_customer.where({ customerId: seed.customerRowId }));
-      yield* tx.update(app.synza_stripe_customer, associations[0]!.id, { stripeCustomerId: "cus_checkout" });
+      const associations = yield* tx.all(
+        app.synza_stripe_customer.where({ customerId: seed.customerRowId }),
+      );
+      yield* tx.update(app.synza_stripe_customer, associations[0]!.id, {
+        stripeCustomerId: "cus_checkout",
+      });
     }),
   );
   return { ...seed, stripeCustomerId: "cus_checkout" as const };
@@ -66,9 +73,14 @@ function makeTransport(seed: Effect.Success<ReturnType<typeof seedCrossCurrency>
   });
   const settlement = target.settlement;
   for (const value of [
-    target.session, settlement.subscription, settlement.invoice, settlement.line,
-    settlement.payment, target.item.price,
-  ]) value.currency = "eur";
+    target.session,
+    settlement.subscription,
+    settlement.invoice,
+    settlement.line,
+    settlement.payment,
+    target.item.price,
+  ])
+    value.currency = "eur";
   target.item.price.unit_amount = 4000;
   target.item.price.unit_amount_decimal = "4000";
   settlement.invoice.total = 4000;
@@ -92,28 +104,46 @@ function makeTransport(seed: Effect.Success<ReturnType<typeof seedCrossCurrency>
     url: "https://checkout.stripe.com/c/pay/cs_target",
     expires_at: boundary / 1000,
   });
-  const requests: Array<{ method: string; path: string; body: string; key: string | undefined }> = [];
+  const requests: Array<{ method: string; path: string; body: string; key: string | undefined }> =
+    [];
   const response = (value: unknown) => {
     const snapshot = structuredClone(value);
     return {
-      getStatusCode: () => 200, getHeaders: () => ({}), getRawResponse: () => snapshot,
-      toJSON: async () => snapshot, toStream: () => { throw new Error("Unexpected stream."); },
+      getStatusCode: () => 200,
+      getHeaders: () => ({}),
+      getRawResponse: () => snapshot,
+      toJSON: async () => snapshot,
+      toStream: () => {
+        throw new Error("Unexpected stream.");
+      },
     };
   };
   const transport = {
-    source, target, requests, unknownCancellation: false,
+    source,
+    target,
+    requests,
+    unknownCancellation: false,
     beforeCancellation: undefined as (() => Promise<void>) | undefined,
     paid() {
       Object.assign(target.session, {
-        status: "complete", payment_status: "paid", subscription: "sub_checkout",
-        invoice: settlement.invoice.id, url: null,
+        status: "complete",
+        payment_status: "paid",
+        subscription: "sub_checkout",
+        invoice: settlement.invoice.id,
+        url: null,
       });
     },
     httpClient: {
       getClientName: () => "cross-currency",
       makeRequest: async (...args) => {
         const [, , path, method, headers, body] = args;
-        requests.push({ method, path, body, key: typeof headers["Idempotency-Key"] === "string" ? headers["Idempotency-Key"] : undefined });
+        requests.push({
+          method,
+          path,
+          body,
+          key:
+            typeof headers["Idempotency-Key"] === "string" ? headers["Idempotency-Key"] : undefined,
+        });
         const url = new URL(path, "https://stripe.invalid");
         if (method === "POST" && url.pathname === checkoutRoute) {
           const params = new URLSearchParams(body);
@@ -122,21 +152,26 @@ function makeTransport(seed: Effect.Success<ReturnType<typeof seedCrossCurrency>
           assert.strictEqual(params.get("line_items[0][quantity]"), "1");
           assert.strictEqual(params.get("metadata[synza_plan_version_id]"), seed.targetVersionId);
           const metadata = Object.fromEntries(
-            [...params].filter(([key]) => key.startsWith("metadata["))
+            [...params]
+              .filter(([key]) => key.startsWith("metadata["))
               .map(([key, value]) => [key.slice(9, -1), value]),
           );
           assert.strictEqual(metadata.synza_operation_id, params.get("client_reference_id"));
           assert.strictEqual(metadata.synza_request_id, headers["Idempotency-Key"]);
           assert.strictEqual(metadata.synza_product_id, "prod_higher");
           const subscriptionMetadata = Object.fromEntries(
-            [...params].filter(([key]) => key.startsWith("subscription_data[metadata]["))
+            [...params]
+              .filter(([key]) => key.startsWith("subscription_data[metadata]["))
               .map(([key, value]) => [key.slice("subscription_data[metadata][".length, -1), value]),
           );
           assert.deepStrictEqual(subscriptionMetadata, metadata);
           Object.assign(target.session.metadata, metadata);
           target.session.client_reference_id = params.get("client_reference_id")!;
           Object.assign(settlement.subscription.metadata, subscriptionMetadata);
-          Object.assign(settlement.invoice.parent.subscription_details.metadata, subscriptionMetadata);
+          Object.assign(
+            settlement.invoice.parent.subscription_details.metadata,
+            subscriptionMetadata,
+          );
           return response(target.session);
         }
         if (url.pathname === `/v1/subscriptions/${seed.subscriptionId}`) {
@@ -146,24 +181,42 @@ function makeTransport(seed: Effect.Success<ReturnType<typeof seedCrossCurrency>
             const params = new URLSearchParams(body);
             assert.strictEqual(params.get("cancel_at_period_end"), "true");
             for (const [key, value] of params) {
-              if (key.startsWith("metadata[")) source.subscription.metadata[key.slice(9, -1)] = value;
+              if (key.startsWith("metadata["))
+                source.subscription.metadata[key.slice(9, -1)] = value;
             }
             source.subscription.cancel_at_period_end = true;
             source.subscription.cancel_at = boundary / 1000;
           }
           return response(source.subscription);
         }
-        if (url.pathname === "/v1/subscription_items" &&
-            url.searchParams.get("subscription") === seed.subscriptionId) {
-          return response({ object: "list", data: source.subscription.items.data, has_more: false });
+        if (
+          url.pathname === "/v1/subscription_items" &&
+          url.searchParams.get("subscription") === seed.subscriptionId
+        ) {
+          return response({
+            object: "list",
+            data: source.subscription.items.data,
+            has_more: false,
+          });
         }
-        if (url.pathname === "/v1/charges/ch_renewal") return response({
-          id: "ch_renewal", object: "charge", payment_intent: null,
-          customer: seed.stripeCustomerId, currency: "eur", livemode: false,
-          status: "succeeded", paid: true, captured: true, refunded: false,
-          disputed: false, amount: 4000, amount_captured: 4000, amount_refunded: 0,
-          payment_method_details: { type: "card" },
-        });
+        if (url.pathname === "/v1/charges/ch_renewal")
+          return response({
+            id: "ch_renewal",
+            object: "charge",
+            payment_intent: null,
+            customer: seed.stripeCustomerId,
+            currency: "eur",
+            livemode: false,
+            status: "succeeded",
+            paid: true,
+            captured: true,
+            refunded: false,
+            disputed: false,
+            amount: 4000,
+            amount_captured: 4000,
+            amount_refunded: 0,
+            payment_method_details: { type: "card" },
+          });
         return target.httpClient.makeRequest(...args);
       },
     } satisfies Stripe.HttpClient,
@@ -172,26 +225,43 @@ function makeTransport(seed: Effect.Success<ReturnType<typeof seedCrossCurrency>
 }
 
 const inputFor = (seed: Effect.Success<ReturnType<typeof seedCrossCurrency>>) => ({
-  customerId: seed.customerId, planId: "higher", requestKey: seed.requestKey,
-  successUrl: "https://example.test/success", cancelUrl: "https://example.test/cancel",
+  customerId: seed.customerId,
+  planId: "higher",
+  requestKey: seed.requestKey,
+  successUrl: "https://example.test/success",
+  cancelUrl: "https://example.test/cancel",
 });
 const optionsFor = (db: JazzDb, transport: ReturnType<typeof makeTransport>) => ({
-  db, tables: app, apiKey: "unused-local-key",
+  db,
+  tables: app,
+  apiKey: "unused-local-key",
   approvedReturnOrigins: ["https://example.test"],
   stripeConfig: { httpClient: transport.httpClient, maxNetworkRetries: 0 },
 });
-const completion = (seed: Effect.Success<ReturnType<typeof seedCrossCurrency>>, requestId: string) => ({
-  version: 1 as const, kind: "checkoutCompleted" as const,
-  webhookIdentities: {
-    eventId: "evt_cross_paid", type: "checkout.session.completed" as const,
-    apiVersion: stripeApiVersion, accountId: "acct_local", livemode: false,
-    stripeCustomerId: seed.stripeCustomerId, operationId: seed.operationId,
-    planVersionId: seed.targetVersionId, subscriptionId: "sub_checkout",
-  },
-  checkoutSessionId: "cs_checkout", requestId,
-} as const);
+const completion = (
+  seed: Effect.Success<ReturnType<typeof seedCrossCurrency>>,
+  requestId: string,
+) =>
+  ({
+    version: 1 as const,
+    kind: "checkoutCompleted" as const,
+    webhookIdentities: {
+      eventId: "evt_cross_paid",
+      type: "checkout.session.completed" as const,
+      apiVersion: stripeApiVersion,
+      accountId: "acct_local",
+      livemode: false,
+      stripeCustomerId: seed.stripeCustomerId,
+      operationId: seed.operationId,
+      planVersionId: seed.targetVersionId,
+      subscriptionId: "sub_checkout",
+    },
+    checkoutSessionId: "cs_checkout",
+    requestId,
+  }) as const;
 const admit = Effect.fnUntraced(function* (
-  db: JazzDb, input: Parameters<typeof receiveWebhookEvent>[1],
+  db: JazzDb,
+  input: Parameters<typeof receiveWebhookEvent>[1],
 ) {
   const receipt = yield* receiveWebhookEvent({ db, tables: app }, input);
   const claim = yield* claimWebhookEvent({ db, tables: app }, receipt);
@@ -202,443 +272,606 @@ const admit = Effect.fnUntraced(function* (
 // @lat: [[subscriptions#Cross-currency replacement]]
 // Real Jazz storage and existing Stripe HTTP doubles; no live provider calls.
 describe("cross-currency Checkout", () => {
-  it.effect("automatically completes a signed payment webhook after the Checkout result checkpoint was lost", () =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const seed = yield* seedCrossCurrency(db);
-      const transport = makeTransport(seed);
-      let lostCheckpoint = false;
-      const failing: JazzDb = {
-        ...db,
-        serializableTransaction: (body) => db.serializableTransaction((tx) => body({
-          ...tx,
-          update: Effect.fnUntraced(function* (table, id, data, updateOptions) {
-            yield* tx.update(table, id, data, updateOptions);
-            if (!lostCheckpoint && id === seed.operationId && "checkoutSessionId" in data) {
-              lostCheckpoint = true;
-              return yield* new JazzError({ operation: "update", cause: new Error("Lost Checkout result checkpoint.") });
-            }
+  it.effect(
+    "automatically completes a signed payment webhook after the Checkout result checkpoint was lost",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedCrossCurrency(db);
+        const transport = makeTransport(seed);
+        let lostCheckpoint = false;
+        const failing: JazzDb = {
+          ...db,
+          serializableTransaction: (body) =>
+            db.serializableTransaction((tx) =>
+              body({
+                ...tx,
+                update: Effect.fnUntraced(function* (table, id, data, updateOptions) {
+                  yield* tx.update(table, id, data, updateOptions);
+                  if (!lostCheckpoint && id === seed.operationId && "checkoutSessionId" in data) {
+                    lostCheckpoint = true;
+                    return yield* new JazzError({
+                      operation: "update",
+                      cause: new Error("Lost Checkout result checkpoint."),
+                    });
+                  }
+                }),
+              }),
+            ),
+        };
+        const signingSecret = "whsec_cross_currency_runtime";
+        const runtime = yield* startStripeBilling({
+          ...optionsFor(failing, transport),
+          signingSecret,
+          returnUrlBase: "https://example.test",
+        });
+        const result = yield* Effect.result(runtime.effects.subscribe(inputFor(seed)));
+        assert.strictEqual(result._tag, "Failure");
+        assert.isTrue(lostCheckpoint);
+        const retained = (yield* billingState(db)).stripeSubscriptions.find(
+          (row) => row.id === seed.operationId,
+        )!;
+        const checkout = retained.retainedRequests!.find(
+          (request) => request.route === checkoutRoute,
+        )!;
+        assert.strictEqual(checkout.outcome, "unresolved");
+        assert.isDefined(checkout.senderFinishedAt);
+        assert.isNull(retained.checkoutSessionId);
+        transport.paid();
+        const eventId = "evt_cross_currency_signed";
+        const payload = JSON.stringify({
+          id: eventId,
+          object: "event",
+          type: "checkout.session.completed",
+          api_version: stripeApiVersion,
+          livemode: false,
+          data: { object: transport.target.session },
+        });
+        const response = yield* runtime.effects.handler(
+          new Request("https://example.test/synza/webhook", {
+            method: "POST",
+            headers: {
+              "stripe-signature": Stripe.webhooks.generateTestHeaderString({
+                payload,
+                secret: signingSecret,
+              }),
+            },
+            body: payload,
           }),
-        })),
-      };
-      const signingSecret = "whsec_cross_currency_runtime";
-      const runtime = yield* startStripeBilling({
-        ...optionsFor(failing, transport),
-        signingSecret,
-        returnUrlBase: "https://example.test",
-      });
-      const result = yield* Effect.result(runtime.effects.subscribe(inputFor(seed)));
-      assert.strictEqual(result._tag, "Failure");
-      assert.isTrue(lostCheckpoint);
-      const retained = (yield* billingState(db)).stripeSubscriptions.find((row) => row.id === seed.operationId)!;
-      const checkout = retained.retainedRequests!.find((request) => request.route === checkoutRoute)!;
-      assert.strictEqual(checkout.outcome, "unresolved");
-      assert.isDefined(checkout.senderFinishedAt);
-      assert.isNull(retained.checkoutSessionId);
-      transport.paid();
-      const eventId = "evt_cross_currency_signed";
-      const payload = JSON.stringify({
-        id: eventId, object: "event", type: "checkout.session.completed",
-        api_version: stripeApiVersion, livemode: false,
-        data: { object: transport.target.session },
-      });
-      const response = yield* runtime.effects.handler(new Request("https://example.test/synza/webhook", {
-        method: "POST",
-        headers: {
-          "stripe-signature": Stripe.webhooks.generateTestHeaderString({ payload, secret: signingSecret }),
-        },
-        body: payload,
-      }));
-      assert.strictEqual(response.status, 200);
-      yield* TestClock.adjust("1 second");
-      yield* Stream.runHead(db.stream(app.synza_stripe_webhook_event.where({ eventId })).pipe(
-        Stream.filter((rows) => rows[0]?.status === "processed"),
-      ));
-      const after = yield* billingState(db);
-      const accepted = after.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
-      assert.strictEqual(accepted.outcome, "accepted");
-      assert.strictEqual(accepted.checkoutSessionId, "cs_checkout");
-      assert.strictEqual(accepted.subscriptionId, "sub_checkout");
-      assert.strictEqual(after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!.phase, "ended");
-      assert.strictEqual(after.subscriptions.find((row) => row.id === accepted.resultAssignmentId)!.phase, "assigned");
-      assert.strictEqual(after.webhookEvents[0]!.status, "processed");
-      const mutations = transport.requests.filter((request) => request.method !== "GET");
-      assert.lengthOf(mutations, 2);
-      assert.strictEqual(mutations[0]!.key, checkout.idempotencyKey);
-      assert.strictEqual(mutations[1]!.path, `/v1/subscriptions/${seed.subscriptionId}`);
-    }),
-  );
-
-  it.effect("admits once and payment notification cancels the original source and activates without host reentry", () =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const seed = yield* seedCrossCurrency(db);
-      yield* db.serializableTransaction((tx) => tx.delete(app.synza_stripe_subscription, seed.operationId));
-      const transport = makeTransport(seed);
-      const options = optionsFor(db, transport);
-      const before = yield* billingState(db);
-      assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "interaction_required");
-      const state = yield* billingState(db);
-      const operation = state.stripeSubscriptions.find((row) => row.requestKey === seed.requestKey)!;
-      assert.notStrictEqual(operation.id, seed.operationId);
-      assert.strictEqual(operation.sourceAssignmentId, seed.sourceAssignmentId);
-      assert.strictEqual(operation.sourceSubscriptionId, seed.subscriptionId);
-      assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "interaction_required");
-      const reentered = yield* billingState(db);
-      assert.deepStrictEqual(
-        reentered.stripeSubscriptions.filter((row) => row.requestKey === seed.requestKey).map((row) => row.id),
-        [operation.id],
-      );
-      assert.lengthOf(transport.requests.filter((request) => request.method !== "GET"), 1);
-      assert.strictEqual(transport.target.session.client_reference_id, operation.id);
-      assert.strictEqual(transport.target.session.metadata.synza_operation_id, operation.id);
-      const checkout = operation.retainedRequests!.find((request) => request.route === checkoutRoute)!;
-      transport.paid();
-      const claim = yield* admit(db, completion({ ...seed, operationId: operation.id }, checkout.requestId));
-      assert.deepStrictEqual(yield* consumeCheckoutCompleted(options, claim), { changed: true });
-      const after = yield* billingState(db);
-      const accepted = after.stripeSubscriptions.find((row) => row.id === operation.id)!;
-      assert.strictEqual(accepted.outcome, "accepted");
-      assert.strictEqual(accepted.checkoutSessionId, "cs_checkout");
-      assert.strictEqual(accepted.subscriptionId, "sub_checkout");
-      assert.strictEqual(after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!.phase, "ended");
-      const target = after.subscriptions.find((row) => row.id === accepted.resultAssignmentId)!;
-      assert.strictEqual(target.phase, "assigned");
-      assert.strictEqual(target.planVersionId, seed.targetVersionId);
-      assert.lengthOf(after.entitlements.filter((row) => row.subscriptionId === target.id), 2);
-      const features = new Map(after.features.map((row) => [row.id, row.featureId]));
-      for (const [featureId, remaining] of [["fresh", 20n], ["continued", 17n]] as const) {
-        const prior = before.entitlements.find(
-          (row) => row.subscriptionId === seed.sourceAssignmentId &&
-            features.get(row.featureId) === featureId,
-        )!;
-        const current = after.entitlements.find(
-          (row) => row.subscriptionId === target.id && features.get(row.featureId) === featureId,
-        )!;
-        assert.strictEqual(prior.baseConsumed, 3n);
-        assert.strictEqual(current.limit, 20n);
-        assert.deepStrictEqual(
-          yield* check(db, app, { customerId: seed.customerId, featureId, required: 1 }),
-          { allowed: true, balance: { remaining } },
         );
-        if (featureId === "continued") {
-          assert.strictEqual(current.predecessorEntitlementId, prior.id);
-          assert.strictEqual(current.periodId, prior.periodId);
-          assert.deepStrictEqual(current.anchorAt, prior.anchorAt);
-          assert.strictEqual(current.baseConsumed, 3n);
-        } else {
-          assert.isNull(current.predecessorEntitlementId);
-          assert.notStrictEqual(current.periodId, prior.periodId);
-          assert.strictEqual(current.baseConsumed, 0n);
-        }
-      }
-      assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
-      assert.strictEqual(after.webhookEvents[0]!.status, "processed");
-      const mutations = transport.requests.filter((request) => request.method !== "GET");
-      assert.lengthOf(mutations, 2);
-      assert.strictEqual(mutations[0]!.key, checkout.idempotencyKey);
-      const count = transport.requests.length;
-      assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "accepted");
-      assert.deepStrictEqual(yield* consumeCheckoutCompleted(options, claim), { changed: false });
-      assert.strictEqual(transport.requests.length, count);
-      assert.deepStrictEqual(yield* billingState(db), after);
-    }),
+        assert.strictEqual(response.status, 200);
+        yield* TestClock.adjust("1 second");
+        yield* Stream.runHead(
+          db
+            .stream(app.synza_stripe_webhook_event.where({ eventId }))
+            .pipe(Stream.filter((rows) => rows[0]?.status === "processed")),
+        );
+        const after = yield* billingState(db);
+        const accepted = after.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
+        assert.strictEqual(accepted.outcome, "accepted");
+        assert.strictEqual(accepted.checkoutSessionId, "cs_checkout");
+        assert.strictEqual(accepted.subscriptionId, "sub_checkout");
+        assert.strictEqual(
+          after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!.phase,
+          "ended",
+        );
+        assert.strictEqual(
+          after.subscriptions.find((row) => row.id === accepted.resultAssignmentId)!.phase,
+          "assigned",
+        );
+        assert.strictEqual(after.webhookEvents[0]!.status, "processed");
+        const mutations = transport.requests.filter((request) => request.method !== "GET");
+        assert.lengthOf(mutations, 2);
+        assert.strictEqual(mutations[0]!.key, checkout.idempotencyKey);
+        assert.strictEqual(mutations[1]!.path, `/v1/subscriptions/${seed.subscriptionId}`);
+      }),
   );
 
-  it.effect("keeps unknown cancellation pending and retries the same retained cancellation and Checkout", () =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const seed = yield* seedCrossCurrency(db);
-      const transport = makeTransport(seed);
-      const options = optionsFor(db, transport);
-      yield* subscribe(options, inputFor(seed));
-      transport.paid();
-      transport.unknownCancellation = true;
-      const before = yield* billingState(db);
-      assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "pending");
-      const pending = yield* billingState(db);
-      assert.deepStrictEqual(pending.subscriptions, before.subscriptions);
-      assert.deepStrictEqual(pending.entitlements, before.entitlements);
-      const operation = pending.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
-      assert.strictEqual(operation.outcome, "unresolved");
-      assert.lengthOf(operation.retainedRequests!, 2);
-      const cancel = operation.retainedRequests!.find((request) => request.route !== checkoutRoute)!;
-      transport.unknownCancellation = false;
-      assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "accepted");
-      const mutations = transport.requests.filter((request) => request.method !== "GET");
-      assert.lengthOf(mutations.filter((request) => request.path === checkoutRoute), 1);
-      const cancellations = mutations.filter((request) => request.path !== checkoutRoute);
-      assert.isAtLeast(cancellations.length, 2);
-      assert(cancellations.every((request) => request.key === cancel.idempotencyKey));
-      assert(cancellations.every((request) => request.body === cancellations[0]!.body));
-    }),
+  it.effect(
+    "admits once and payment notification cancels the original source and activates without host reentry",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedCrossCurrency(db);
+        yield* db.serializableTransaction((tx) =>
+          tx.delete(app.synza_stripe_subscription, seed.operationId),
+        );
+        const transport = makeTransport(seed);
+        const options = optionsFor(db, transport);
+        const before = yield* billingState(db);
+        assert.strictEqual(
+          (yield* subscribe(options, inputFor(seed))).status,
+          "interaction_required",
+        );
+        const state = yield* billingState(db);
+        const operation = state.stripeSubscriptions.find(
+          (row) => row.requestKey === seed.requestKey,
+        )!;
+        assert.notStrictEqual(operation.id, seed.operationId);
+        assert.strictEqual(operation.sourceAssignmentId, seed.sourceAssignmentId);
+        assert.strictEqual(operation.sourceSubscriptionId, seed.subscriptionId);
+        assert.strictEqual(
+          (yield* subscribe(options, inputFor(seed))).status,
+          "interaction_required",
+        );
+        const reentered = yield* billingState(db);
+        assert.deepStrictEqual(
+          reentered.stripeSubscriptions
+            .filter((row) => row.requestKey === seed.requestKey)
+            .map((row) => row.id),
+          [operation.id],
+        );
+        assert.lengthOf(
+          transport.requests.filter((request) => request.method !== "GET"),
+          1,
+        );
+        assert.strictEqual(transport.target.session.client_reference_id, operation.id);
+        assert.strictEqual(transport.target.session.metadata.synza_operation_id, operation.id);
+        const checkout = operation.retainedRequests!.find(
+          (request) => request.route === checkoutRoute,
+        )!;
+        transport.paid();
+        const claim = yield* admit(
+          db,
+          completion({ ...seed, operationId: operation.id }, checkout.requestId),
+        );
+        assert.deepStrictEqual(yield* consumeCheckoutCompleted(options, claim), { changed: true });
+        const after = yield* billingState(db);
+        const accepted = after.stripeSubscriptions.find((row) => row.id === operation.id)!;
+        assert.strictEqual(accepted.outcome, "accepted");
+        assert.strictEqual(accepted.checkoutSessionId, "cs_checkout");
+        assert.strictEqual(accepted.subscriptionId, "sub_checkout");
+        assert.strictEqual(
+          after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!.phase,
+          "ended",
+        );
+        const target = after.subscriptions.find((row) => row.id === accepted.resultAssignmentId)!;
+        assert.strictEqual(target.phase, "assigned");
+        assert.strictEqual(target.planVersionId, seed.targetVersionId);
+        assert.lengthOf(
+          after.entitlements.filter((row) => row.subscriptionId === target.id),
+          2,
+        );
+        const features = new Map(after.features.map((row) => [row.id, row.featureId]));
+        for (const [featureId, remaining] of [
+          ["fresh", 20n],
+          ["continued", 17n],
+        ] as const) {
+          const prior = before.entitlements.find(
+            (row) =>
+              row.subscriptionId === seed.sourceAssignmentId &&
+              features.get(row.featureId) === featureId,
+          )!;
+          const current = after.entitlements.find(
+            (row) => row.subscriptionId === target.id && features.get(row.featureId) === featureId,
+          )!;
+          assert.strictEqual(prior.baseConsumed, 3n);
+          assert.strictEqual(current.limit, 20n);
+          assert.deepStrictEqual(
+            yield* check(db, app, { customerId: seed.customerId, featureId, required: 1 }),
+            { allowed: true, balance: { remaining } },
+          );
+          if (featureId === "continued") {
+            assert.strictEqual(current.predecessorEntitlementId, prior.id);
+            assert.strictEqual(current.periodId, prior.periodId);
+            assert.deepStrictEqual(current.anchorAt, prior.anchorAt);
+            assert.strictEqual(current.baseConsumed, 3n);
+          } else {
+            assert.isNull(current.predecessorEntitlementId);
+            assert.notStrictEqual(current.periodId, prior.periodId);
+            assert.strictEqual(current.baseConsumed, 0n);
+          }
+        }
+        assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
+        assert.strictEqual(after.webhookEvents[0]!.status, "processed");
+        const mutations = transport.requests.filter((request) => request.method !== "GET");
+        assert.lengthOf(mutations, 2);
+        assert.strictEqual(mutations[0]!.key, checkout.idempotencyKey);
+        const count = transport.requests.length;
+        assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "accepted");
+        assert.deepStrictEqual(yield* consumeCheckoutCompleted(options, claim), { changed: false });
+        assert.strictEqual(transport.requests.length, count);
+        assert.deepStrictEqual(yield* billingState(db), after);
+      }),
+  );
+
+  it.effect(
+    "keeps unknown cancellation pending and retries the same retained cancellation and Checkout",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedCrossCurrency(db);
+        const transport = makeTransport(seed);
+        const options = optionsFor(db, transport);
+        yield* subscribe(options, inputFor(seed));
+        transport.paid();
+        transport.unknownCancellation = true;
+        const before = yield* billingState(db);
+        assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "pending");
+        const pending = yield* billingState(db);
+        assert.deepStrictEqual(pending.subscriptions, before.subscriptions);
+        assert.deepStrictEqual(pending.entitlements, before.entitlements);
+        const operation = pending.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
+        assert.strictEqual(operation.outcome, "unresolved");
+        assert.lengthOf(operation.retainedRequests!, 2);
+        const cancel = operation.retainedRequests!.find(
+          (request) => request.route !== checkoutRoute,
+        )!;
+        transport.unknownCancellation = false;
+        assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "accepted");
+        const mutations = transport.requests.filter((request) => request.method !== "GET");
+        assert.lengthOf(
+          mutations.filter((request) => request.path === checkoutRoute),
+          1,
+        );
+        const cancellations = mutations.filter((request) => request.path !== checkoutRoute);
+        assert.isAtLeast(cancellations.length, 2);
+        assert(cancellations.every((request) => request.key === cancel.idempotencyKey));
+        assert(cancellations.every((request) => request.body === cancellations[0]!.body));
+      }),
   );
 
   it.effect.each(["scheduled", "ended", "renewed"] as const)(
     "correlates its own %s source cancellation and recovers activation without a new purchase",
-    (phase) => Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const seed = yield* seedCrossCurrency(db);
-      const transport = makeTransport(seed);
-      const options = optionsFor(db, transport);
-      yield* subscribe(options, inputFor(seed));
-      transport.paid();
-      const operation = (yield* billingState(db)).stripeSubscriptions.find((row) => row.id === seed.operationId)!;
-      const checkout = operation.retainedRequests!.find((request) => request.route === checkoutRoute)!;
-      const claim = yield* admit(db, completion(seed, checkout.requestId));
-      const beforeFailure = yield* billingState(db);
-      const failing: JazzDb = {
-        ...db,
-        serializableTransaction: (body) => db.serializableTransaction((tx) => body({
-          ...tx,
-          insert: Effect.fnUntraced(function* (table, data, insertOptions) {
-            if (Object.is(table, app.synza_stripe_invoice))
-              return yield* new JazzError({ operation: "insert", cause: new Error("Injected invoice failure.") });
-            return yield* tx.insert(table, data, insertOptions);
-          }),
-        })),
-      };
-      assert.strictEqual(
-        (yield* Effect.flip(consumeCheckoutCompleted({ ...options, db: failing }, claim))).code,
-        "SERVICE_UNAVAILABLE",
-      );
-      const pending = yield* billingState(db);
-      assert.deepStrictEqual(pending.subscriptions, beforeFailure.subscriptions);
-      assert.deepStrictEqual(pending.entitlements, beforeFailure.entitlements);
-      assert.deepStrictEqual(pending.stripeInvoices, beforeFailure.stripeInvoices);
-      assert.deepStrictEqual(pending.webhookEvents, beforeFailure.webhookEvents);
-      const retained = pending.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
-      assert.strictEqual(retained.outcome, "unresolved");
-      assert.strictEqual(retained.sourceAssignmentId, seed.sourceAssignmentId);
-      assert.strictEqual(retained.sourceSubscriptionId, seed.subscriptionId);
-      const cancellation = retained.retainedRequests!.find((request) => request.route !== checkoutRoute)!;
-      assert.strictEqual(cancellation.outcome, "verifiedResult");
-      assert.strictEqual(cancellation.route, `/v1/subscriptions/${seed.subscriptionId}`);
-      assert.strictEqual(cancellation.targetResourceId, seed.subscriptionId);
-      assert.strictEqual(cancellation.observedResourceId, seed.subscriptionId);
-      assert.strictEqual(cancellation.idempotencyKey, cancellation.requestId);
-      assert.deepStrictEqual(cancellation.parameters, {
-        cancel_at_period_end: true,
-        metadata: {
-          synza_operation_id: seed.operationId,
-          synza_plan_version_id: seed.targetVersionId,
-          synza_request_id: cancellation.requestId,
-          synza_transition_step: "cancelAtPeriodEnd",
-        },
-      });
-      const sentCancellation = transport.requests.find(
-        (request) => request.method === "POST" && request.path === cancellation.route,
-      )!;
-      assert.strictEqual(sentCancellation.key, cancellation.idempotencyKey);
-      const sentParameters = new URLSearchParams(sentCancellation.body);
-      assert.strictEqual(sentParameters.get("cancel_at_period_end"), "true");
-      assert.strictEqual(sentParameters.get("metadata[synza_request_id]"), cancellation.requestId);
-      if (phase !== "scheduled") {
-        yield* TestClock.setTime(phase === "renewed" ? renewalEndsAt : boundary);
-        Object.assign(transport.source.subscription, {
-          status: "canceled", ended_at: boundary / 1000,
-          canceled_at: scheduledAt / 1000,
-          cancellation_details: { reason: "cancellation_requested" },
-        });
-        if (phase === "renewed") {
-          const settlement = transport.target.settlement;
-          const endsAt = renewalEndsAt + (renewalEndsAt - boundary);
-          settlement.invoice.id = "in_target_renewal";
-          settlement.invoice.billing_reason = "subscription_cycle";
-          settlement.invoice.created = renewalEndsAt / 1000;
-          settlement.invoice.status_transitions.finalized_at = renewalEndsAt / 1000;
-          settlement.invoice.period_start = renewalEndsAt / 1000;
-          settlement.invoice.period_end = endsAt / 1000;
-          settlement.line.invoice = settlement.invoice.id;
-          settlement.line.period = { start: renewalEndsAt / 1000, end: endsAt / 1000 };
-          settlement.payment.invoice = settlement.invoice.id;
-          Object.assign(settlement.subscription, { latest_invoice: settlement.invoice.id });
-          transport.target.item.current_period_start = renewalEndsAt / 1000;
-          transport.target.item.current_period_end = endsAt / 1000;
-        }
-      }
-      const lifecycle = yield* admit(db, {
-        version: 1, kind: "lifecycle",
-        webhookIdentities: {
-          ...completion(seed, checkout.requestId).webhookIdentities,
-          eventId: "evt_source_cancel",
-          type: "customer.subscription.updated",
-          subscriptionId: seed.subscriptionId,
-        },
-      });
-      yield* consumeSubscriptionUpdate(options, lifecycle);
-      const observed = yield* billingState(db);
-      assert.strictEqual(observed.stripeSubscriptions.find((row) => row.id === seed.sourceOperationId)!.cancelAtPeriodEnd, true);
-      assert.strictEqual(observed.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome, "unresolved");
-      assert.deepStrictEqual(yield* consumeCheckoutCompleted(options, claim), { changed: true });
-      const accepted = yield* billingState(db);
-      const targetId = accepted.stripeSubscriptions.find((row) => row.id === seed.operationId)!.resultAssignmentId;
-      assert.strictEqual(accepted.subscriptions.find((row) => row.id === targetId)!.phase, "assigned");
-      assert.lengthOf(accepted.subscriptions.filter((row) => row.planVersionId === seed.targetVersionId), 1);
-      assert.deepStrictEqual(
-        accepted.stripeSubscriptions.find((row) => row.id === seed.operationId)!
-          .retainedRequests!.find((request) => request.requestId === cancellation.requestId),
-        cancellation,
-      );
-      if (phase === "renewed") {
-        assert.deepStrictEqual(
-          accepted.subscriptions.find((row) => row.id === targetId)!.activationAcceptedAt,
-          new Date(renewalEndsAt),
+    (phase) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedCrossCurrency(db);
+        const transport = makeTransport(seed);
+        const options = optionsFor(db, transport);
+        yield* subscribe(options, inputFor(seed));
+        transport.paid();
+        const operation = (yield* billingState(db)).stripeSubscriptions.find(
+          (row) => row.id === seed.operationId,
+        )!;
+        const checkout = operation.retainedRequests!.find(
+          (request) => request.route === checkoutRoute,
+        )!;
+        const claim = yield* admit(db, completion(seed, checkout.requestId));
+        const beforeFailure = yield* billingState(db);
+        const failing: JazzDb = {
+          ...db,
+          serializableTransaction: (body) =>
+            db.serializableTransaction((tx) =>
+              body({
+                ...tx,
+                insert: Effect.fnUntraced(function* (table, data, insertOptions) {
+                  if (Object.is(table, app.synza_stripe_invoice))
+                    return yield* new JazzError({
+                      operation: "insert",
+                      cause: new Error("Injected invoice failure."),
+                    });
+                  return yield* tx.insert(table, data, insertOptions);
+                }),
+              }),
+            ),
+        };
+        assert.strictEqual(
+          (yield* Effect.flip(consumeCheckoutCompleted({ ...options, db: failing }, claim))).code,
+          "SERVICE_UNAVAILABLE",
         );
-        assert(accepted.stripeInvoices.some((row) => row.invoiceId === "in_target_renewal"));
-      }
-      assert.lengthOf(transport.requests.filter((request) => request.method !== "GET"), 2);
-      assert.deepStrictEqual(yield* consumeCheckoutCompleted(options, claim), { changed: false });
-      assert.deepStrictEqual(yield* billingState(db), accepted);
-      const stale = yield* admit(db, {
-        version: 1, kind: "lifecycle",
-        webhookIdentities: {
-          ...completion(seed, checkout.requestId).webhookIdentities,
-          eventId: "evt_source_stale",
-          type: "customer.subscription.updated",
-          subscriptionId: seed.subscriptionId,
-        },
-      });
-      yield* consumeSubscriptionUpdate(options, stale);
-      const replay = yield* billingState(db);
-      assert.deepStrictEqual(replay.subscriptions, accepted.subscriptions);
-      assert.deepStrictEqual(replay.entitlements, accepted.entitlements);
-    }),
-  );
-
-  it.effect.each(["claim", "input", "request"] as const)(
-    "fences changed %s after source cancellation without granting target access",
-    (changed) => Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const seed = yield* seedCrossCurrency(db);
-      const transport = makeTransport(seed);
-      const options = optionsFor(db, transport);
-      yield* subscribe(options, inputFor(seed));
-      transport.paid();
-      const operation = (yield* billingState(db)).stripeSubscriptions.find((row) => row.id === seed.operationId)!;
-      const checkout = operation.retainedRequests!.find((request) => request.route === checkoutRoute)!;
-      const input = completion(seed, checkout.requestId);
-      const claim = yield* admit(db, input);
-      const before = yield* billingState(db);
-      const run = Effect.runPromiseWith(yield* Effect.context<never>());
-      transport.beforeCancellation = () => run(db.serializableTransaction((tx) =>
-        Effect.gen(function* () {
-          if (changed === "claim") {
-            yield* tx.update(app.synza_stripe_webhook_event, claim.eventRowId, { claimId: crypto.randomUUID() });
-          } else if (changed === "input") {
-            yield* tx.update(app.synza_stripe_webhook_event, claim.eventRowId, {
-              processingInput: { ...input, checkoutSessionId: "cs_substituted" },
-            });
-          } else {
-            const rows = yield* tx.all(app.synza_stripe_subscription.where({ id: seed.operationId }));
-            yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
-              retainedRequests: rows[0]!.retainedRequests!.map((request) =>
-                request.requestId === checkout.requestId
-                  ? { ...request, firstAttemptAt: new Date(scheduledAt - 1).toISOString() }
-                  : request),
-            });
+        const pending = yield* billingState(db);
+        assert.deepStrictEqual(pending.subscriptions, beforeFailure.subscriptions);
+        assert.deepStrictEqual(pending.entitlements, beforeFailure.entitlements);
+        assert.deepStrictEqual(pending.stripeInvoices, beforeFailure.stripeInvoices);
+        assert.deepStrictEqual(pending.webhookEvents, beforeFailure.webhookEvents);
+        const retained = pending.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
+        assert.strictEqual(retained.outcome, "unresolved");
+        assert.strictEqual(retained.sourceAssignmentId, seed.sourceAssignmentId);
+        assert.strictEqual(retained.sourceSubscriptionId, seed.subscriptionId);
+        const cancellation = retained.retainedRequests!.find(
+          (request) => request.route !== checkoutRoute,
+        )!;
+        assert.strictEqual(cancellation.outcome, "verifiedResult");
+        assert.strictEqual(cancellation.route, `/v1/subscriptions/${seed.subscriptionId}`);
+        assert.strictEqual(cancellation.targetResourceId, seed.subscriptionId);
+        assert.strictEqual(cancellation.observedResourceId, seed.subscriptionId);
+        assert.strictEqual(cancellation.idempotencyKey, cancellation.requestId);
+        assert.deepStrictEqual(cancellation.parameters, {
+          cancel_at_period_end: true,
+          metadata: {
+            synza_operation_id: seed.operationId,
+            synza_plan_version_id: seed.targetVersionId,
+            synza_request_id: cancellation.requestId,
+            synza_transition_step: "cancelAtPeriodEnd",
+          },
+        });
+        const sentCancellation = transport.requests.find(
+          (request) => request.method === "POST" && request.path === cancellation.route,
+        )!;
+        assert.strictEqual(sentCancellation.key, cancellation.idempotencyKey);
+        const sentParameters = new URLSearchParams(sentCancellation.body);
+        assert.strictEqual(sentParameters.get("cancel_at_period_end"), "true");
+        assert.strictEqual(
+          sentParameters.get("metadata[synza_request_id]"),
+          cancellation.requestId,
+        );
+        if (phase !== "scheduled") {
+          yield* TestClock.setTime(phase === "renewed" ? renewalEndsAt : boundary);
+          Object.assign(transport.source.subscription, {
+            status: "canceled",
+            ended_at: boundary / 1000,
+            canceled_at: scheduledAt / 1000,
+            cancellation_details: { reason: "cancellation_requested" },
+          });
+          if (phase === "renewed") {
+            const settlement = transport.target.settlement;
+            const endsAt = renewalEndsAt + (renewalEndsAt - boundary);
+            settlement.invoice.id = "in_target_renewal";
+            settlement.invoice.billing_reason = "subscription_cycle";
+            settlement.invoice.created = renewalEndsAt / 1000;
+            settlement.invoice.status_transitions.finalized_at = renewalEndsAt / 1000;
+            settlement.invoice.period_start = renewalEndsAt / 1000;
+            settlement.invoice.period_end = endsAt / 1000;
+            settlement.line.invoice = settlement.invoice.id;
+            settlement.line.period = { start: renewalEndsAt / 1000, end: endsAt / 1000 };
+            settlement.payment.invoice = settlement.invoice.id;
+            Object.assign(settlement.subscription, { latest_invoice: settlement.invoice.id });
+            transport.target.item.current_period_start = renewalEndsAt / 1000;
+            transport.target.item.current_period_end = endsAt / 1000;
           }
-        }),
-      ));
-      const error = yield* Effect.flip(consumeCheckoutCompleted(options, claim));
-      assert.strictEqual(error.code, changed === "request" ? "OUTCOME_UNKNOWN" : "CONFLICT");
-      const after = yield* billingState(db);
-      assert.deepStrictEqual(after.subscriptions, before.subscriptions);
-      assert.deepStrictEqual(after.entitlements, before.entitlements);
-      assert.deepStrictEqual(after.stripeInvoices, before.stripeInvoices);
-      assert.strictEqual(after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome, "unresolved");
-      assert.strictEqual(after.webhookEvents[0]!.status, "processing");
-      assert.isTrue(transport.source.subscription.cancel_at_period_end);
-    }),
-  );
-
-  it.effect.each(["unpaid", "ineligible", "unknownCancellation"] as const)(
-    "keeps %s webhook completion unresolved with no target grant",
-    (reason) => Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const seed = yield* seedCrossCurrency(db);
-      const transport = makeTransport(seed);
-      const options = optionsFor(db, transport);
-      yield* subscribe(options, inputFor(seed));
-      transport.paid();
-      if (reason === "unpaid") transport.target.settlement.payment.amount_paid = 0;
-      if (reason === "ineligible") transport.target.settlement.subscription.status = "canceled";
-      if (reason === "unknownCancellation") transport.unknownCancellation = true;
-      const operation = (yield* billingState(db)).stripeSubscriptions.find((row) => row.id === seed.operationId)!;
-      const checkout = operation.retainedRequests!.find((request) => request.route === checkoutRoute)!;
-      const claim = yield* admit(db, completion(seed, checkout.requestId));
-      const before = yield* billingState(db);
-      assert.strictEqual((yield* Effect.flip(consumeCheckoutCompleted(options, claim))).code, "OUTCOME_UNKNOWN");
-      const after = yield* billingState(db);
-      assert.deepStrictEqual(after.subscriptions, before.subscriptions);
-      assert.deepStrictEqual(after.entitlements, before.entitlements);
-      assert.deepStrictEqual(after.stripeInvoices, before.stripeInvoices);
-      assert.strictEqual(after.webhookEvents[0]!.status, "processing");
-      assert.strictEqual(after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome, "unresolved");
-      if (reason !== "unknownCancellation")
-        assert.lengthOf(transport.requests.filter((request) => request.method !== "GET"), 1);
-    }),
-  );
-
-  it.effect("closes expired unpaid Checkout without source cancellation and replays its terminal result", () =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const seed = yield* seedCrossCurrency(db);
-      const transport = makeTransport(seed);
-      const options = optionsFor(db, transport);
-      yield* subscribe(options, inputFor(seed));
-      Object.assign(transport.target.session, { status: "expired", subscription: null, payment_status: "unpaid" });
-      const before = yield* billingState(db);
-      assert.strictEqual((yield* Effect.flip(subscribe(options, inputFor(seed)))).code, "CONFLICT");
-      const after = yield* billingState(db);
-      assert.strictEqual(after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome, "terminalUnpaid");
-      assert.deepStrictEqual(after.subscriptions, before.subscriptions);
-      assert.deepStrictEqual(after.entitlements, before.entitlements);
-      assert.lengthOf(transport.requests.filter((request) => request.method !== "GET"), 1);
-      const count = transport.requests.length;
-      assert.strictEqual((yield* Effect.flip(subscribe(options, inputFor(seed)))).code, "CONFLICT");
-      assert.strictEqual(transport.requests.length, count);
-    }),
-  );
-
-  it.effect.each(["command", "lifecycle"] as const)(
-    "does not attribute another request's cancellation to its original %s operation",
-    (entry) => Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const seed = yield* seedCrossCurrency(db);
-      const transport = makeTransport(seed);
-      const options = optionsFor(db, transport);
-      yield* subscribe(options, inputFor(seed));
-      transport.paid();
-      transport.unknownCancellation = true;
-      assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "pending");
-      const before = yield* billingState(db);
-      const operation = before.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
-      const cancellation = operation.retainedRequests!.find((request) => request.route !== checkoutRoute)!;
-      Object.assign(transport.source.subscription.metadata, cancellation.parameters!.metadata, {
-        synza_request_id: "another-request",
-      });
-      transport.source.subscription.cancel_at_period_end = true;
-      transport.source.subscription.cancel_at = boundary / 1000;
-      if (entry === "command") {
-        assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "pending");
-      } else {
-        const claim = yield* admit(db, {
-          version: 1, kind: "lifecycle",
+        }
+        const lifecycle = yield* admit(db, {
+          version: 1,
+          kind: "lifecycle",
           webhookIdentities: {
-            ...completion(seed, "unused").webhookIdentities,
-            eventId: "evt_wrong_cancellation",
+            ...completion(seed, checkout.requestId).webhookIdentities,
+            eventId: "evt_source_cancel",
             type: "customer.subscription.updated",
             subscriptionId: seed.subscriptionId,
           },
         });
-        assert.strictEqual((yield* Effect.flip(consumeSubscriptionUpdate(options, claim))).code, "OUTCOME_UNKNOWN");
-      }
-      const after = yield* billingState(db);
-      assert.deepStrictEqual(after.subscriptions, before.subscriptions);
-      assert.deepStrictEqual(after.entitlements, before.entitlements);
-      assert.strictEqual(after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome, "unresolved");
-    }),
+        yield* consumeSubscriptionUpdate(options, lifecycle);
+        const observed = yield* billingState(db);
+        assert.strictEqual(
+          observed.stripeSubscriptions.find((row) => row.id === seed.sourceOperationId)!
+            .cancelAtPeriodEnd,
+          true,
+        );
+        assert.strictEqual(
+          observed.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
+          "unresolved",
+        );
+        assert.deepStrictEqual(yield* consumeCheckoutCompleted(options, claim), { changed: true });
+        const accepted = yield* billingState(db);
+        const targetId = accepted.stripeSubscriptions.find(
+          (row) => row.id === seed.operationId,
+        )!.resultAssignmentId;
+        assert.strictEqual(
+          accepted.subscriptions.find((row) => row.id === targetId)!.phase,
+          "assigned",
+        );
+        assert.lengthOf(
+          accepted.subscriptions.filter((row) => row.planVersionId === seed.targetVersionId),
+          1,
+        );
+        assert.deepStrictEqual(
+          accepted.stripeSubscriptions
+            .find((row) => row.id === seed.operationId)!
+            .retainedRequests!.find((request) => request.requestId === cancellation.requestId),
+          cancellation,
+        );
+        if (phase === "renewed") {
+          assert.deepStrictEqual(
+            accepted.subscriptions.find((row) => row.id === targetId)!.activationAcceptedAt,
+            new Date(renewalEndsAt),
+          );
+          assert(accepted.stripeInvoices.some((row) => row.invoiceId === "in_target_renewal"));
+        }
+        assert.lengthOf(
+          transport.requests.filter((request) => request.method !== "GET"),
+          2,
+        );
+        assert.deepStrictEqual(yield* consumeCheckoutCompleted(options, claim), { changed: false });
+        assert.deepStrictEqual(yield* billingState(db), accepted);
+        const stale = yield* admit(db, {
+          version: 1,
+          kind: "lifecycle",
+          webhookIdentities: {
+            ...completion(seed, checkout.requestId).webhookIdentities,
+            eventId: "evt_source_stale",
+            type: "customer.subscription.updated",
+            subscriptionId: seed.subscriptionId,
+          },
+        });
+        yield* consumeSubscriptionUpdate(options, stale);
+        const replay = yield* billingState(db);
+        assert.deepStrictEqual(replay.subscriptions, accepted.subscriptions);
+        assert.deepStrictEqual(replay.entitlements, accepted.entitlements);
+      }),
+  );
+
+  it.effect.each(["claim", "input", "request"] as const)(
+    "fences changed %s after source cancellation without granting target access",
+    (changed) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedCrossCurrency(db);
+        const transport = makeTransport(seed);
+        const options = optionsFor(db, transport);
+        yield* subscribe(options, inputFor(seed));
+        transport.paid();
+        const operation = (yield* billingState(db)).stripeSubscriptions.find(
+          (row) => row.id === seed.operationId,
+        )!;
+        const checkout = operation.retainedRequests!.find(
+          (request) => request.route === checkoutRoute,
+        )!;
+        const input = completion(seed, checkout.requestId);
+        const claim = yield* admit(db, input);
+        const before = yield* billingState(db);
+        const run = Effect.runPromiseWith(yield* Effect.context<never>());
+        transport.beforeCancellation = () =>
+          run(
+            db.serializableTransaction((tx) =>
+              Effect.gen(function* () {
+                if (changed === "claim") {
+                  yield* tx.update(app.synza_stripe_webhook_event, claim.eventRowId, {
+                    claimId: crypto.randomUUID(),
+                  });
+                } else if (changed === "input") {
+                  yield* tx.update(app.synza_stripe_webhook_event, claim.eventRowId, {
+                    processingInput: { ...input, checkoutSessionId: "cs_substituted" },
+                  });
+                } else {
+                  const rows = yield* tx.all(
+                    app.synza_stripe_subscription.where({ id: seed.operationId }),
+                  );
+                  yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
+                    retainedRequests: rows[0]!.retainedRequests!.map((request) =>
+                      request.requestId === checkout.requestId
+                        ? { ...request, firstAttemptAt: new Date(scheduledAt - 1).toISOString() }
+                        : request,
+                    ),
+                  });
+                }
+              }),
+            ),
+          );
+        const error = yield* Effect.flip(consumeCheckoutCompleted(options, claim));
+        assert.strictEqual(error.code, changed === "request" ? "OUTCOME_UNKNOWN" : "CONFLICT");
+        const after = yield* billingState(db);
+        assert.deepStrictEqual(after.subscriptions, before.subscriptions);
+        assert.deepStrictEqual(after.entitlements, before.entitlements);
+        assert.deepStrictEqual(after.stripeInvoices, before.stripeInvoices);
+        assert.strictEqual(
+          after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
+          "unresolved",
+        );
+        assert.strictEqual(after.webhookEvents[0]!.status, "processing");
+        assert.isTrue(transport.source.subscription.cancel_at_period_end);
+      }),
+  );
+
+  it.effect.each(["unpaid", "ineligible", "unknownCancellation"] as const)(
+    "keeps %s webhook completion unresolved with no target grant",
+    (reason) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedCrossCurrency(db);
+        const transport = makeTransport(seed);
+        const options = optionsFor(db, transport);
+        yield* subscribe(options, inputFor(seed));
+        transport.paid();
+        if (reason === "unpaid") transport.target.settlement.payment.amount_paid = 0;
+        if (reason === "ineligible") transport.target.settlement.subscription.status = "canceled";
+        if (reason === "unknownCancellation") transport.unknownCancellation = true;
+        const operation = (yield* billingState(db)).stripeSubscriptions.find(
+          (row) => row.id === seed.operationId,
+        )!;
+        const checkout = operation.retainedRequests!.find(
+          (request) => request.route === checkoutRoute,
+        )!;
+        const claim = yield* admit(db, completion(seed, checkout.requestId));
+        const before = yield* billingState(db);
+        assert.strictEqual(
+          (yield* Effect.flip(consumeCheckoutCompleted(options, claim))).code,
+          "OUTCOME_UNKNOWN",
+        );
+        const after = yield* billingState(db);
+        assert.deepStrictEqual(after.subscriptions, before.subscriptions);
+        assert.deepStrictEqual(after.entitlements, before.entitlements);
+        assert.deepStrictEqual(after.stripeInvoices, before.stripeInvoices);
+        assert.strictEqual(after.webhookEvents[0]!.status, "processing");
+        assert.strictEqual(
+          after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
+          "unresolved",
+        );
+        if (reason !== "unknownCancellation")
+          assert.lengthOf(
+            transport.requests.filter((request) => request.method !== "GET"),
+            1,
+          );
+      }),
+  );
+
+  it.effect(
+    "closes expired unpaid Checkout without source cancellation and replays its terminal result",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedCrossCurrency(db);
+        const transport = makeTransport(seed);
+        const options = optionsFor(db, transport);
+        yield* subscribe(options, inputFor(seed));
+        Object.assign(transport.target.session, {
+          status: "expired",
+          subscription: null,
+          payment_status: "unpaid",
+        });
+        const before = yield* billingState(db);
+        assert.strictEqual(
+          (yield* Effect.flip(subscribe(options, inputFor(seed)))).code,
+          "CONFLICT",
+        );
+        const after = yield* billingState(db);
+        assert.strictEqual(
+          after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
+          "terminalUnpaid",
+        );
+        assert.deepStrictEqual(after.subscriptions, before.subscriptions);
+        assert.deepStrictEqual(after.entitlements, before.entitlements);
+        assert.lengthOf(
+          transport.requests.filter((request) => request.method !== "GET"),
+          1,
+        );
+        const count = transport.requests.length;
+        assert.strictEqual(
+          (yield* Effect.flip(subscribe(options, inputFor(seed)))).code,
+          "CONFLICT",
+        );
+        assert.strictEqual(transport.requests.length, count);
+      }),
+  );
+
+  it.effect.each(["command", "lifecycle"] as const)(
+    "does not attribute another request's cancellation to its original %s operation",
+    (entry) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedCrossCurrency(db);
+        const transport = makeTransport(seed);
+        const options = optionsFor(db, transport);
+        yield* subscribe(options, inputFor(seed));
+        transport.paid();
+        transport.unknownCancellation = true;
+        assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "pending");
+        const before = yield* billingState(db);
+        const operation = before.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
+        const cancellation = operation.retainedRequests!.find(
+          (request) => request.route !== checkoutRoute,
+        )!;
+        Object.assign(transport.source.subscription.metadata, cancellation.parameters!.metadata, {
+          synza_request_id: "another-request",
+        });
+        transport.source.subscription.cancel_at_period_end = true;
+        transport.source.subscription.cancel_at = boundary / 1000;
+        if (entry === "command") {
+          assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "pending");
+        } else {
+          const claim = yield* admit(db, {
+            version: 1,
+            kind: "lifecycle",
+            webhookIdentities: {
+              ...completion(seed, "unused").webhookIdentities,
+              eventId: "evt_wrong_cancellation",
+              type: "customer.subscription.updated",
+              subscriptionId: seed.subscriptionId,
+            },
+          });
+          assert.strictEqual(
+            (yield* Effect.flip(consumeSubscriptionUpdate(options, claim))).code,
+            "OUTCOME_UNKNOWN",
+          );
+        }
+        const after = yield* billingState(db);
+        assert.deepStrictEqual(after.subscriptions, before.subscriptions);
+        assert.deepStrictEqual(after.entitlements, before.entitlements);
+        assert.strictEqual(
+          after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
+          "unresolved",
+        );
+      }),
   );
 
   it.effect("rechecks the frozen cancellation request after its provider checkpoint", () =>
@@ -653,30 +886,45 @@ describe("cross-currency Checkout", () => {
       let replaced = false;
       const changing: JazzDb = {
         ...db,
-        serializableTransaction: (body) => db.serializableTransaction((tx) => body({
-          ...tx,
-          update: Effect.fnUntraced(function* (table, id, data, updateOptions) {
-            yield* tx.update(table, id, data, updateOptions);
-            if (id !== seed.operationId || replaced) return;
-            const rows = yield* tx.all(app.synza_stripe_subscription.where({ id }));
-            if (!rows[0]!.retainedRequests?.some((request) =>
-              request.route !== checkoutRoute && request.outcome === "verifiedResult")) return;
-            replaced = true;
-            yield* tx.update(app.synza_stripe_subscription, id, {
-              retainedRequests: rows[0]!.retainedRequests!.map((request) =>
-                request.route !== checkoutRoute
-                  ? { ...request, firstAttemptAt: new Date(scheduledAt - 1).toISOString() }
-                  : request),
-            });
-          }),
-        })),
+        serializableTransaction: (body) =>
+          db.serializableTransaction((tx) =>
+            body({
+              ...tx,
+              update: Effect.fnUntraced(function* (table, id, data, updateOptions) {
+                yield* tx.update(table, id, data, updateOptions);
+                if (id !== seed.operationId || replaced) return;
+                const rows = yield* tx.all(app.synza_stripe_subscription.where({ id }));
+                if (
+                  !rows[0]!.retainedRequests?.some(
+                    (request) =>
+                      request.route !== checkoutRoute && request.outcome === "verifiedResult",
+                  )
+                )
+                  return;
+                replaced = true;
+                yield* tx.update(app.synza_stripe_subscription, id, {
+                  retainedRequests: rows[0]!.retainedRequests!.map((request) =>
+                    request.route !== checkoutRoute
+                      ? { ...request, firstAttemptAt: new Date(scheduledAt - 1).toISOString() }
+                      : request,
+                  ),
+                });
+              }),
+            }),
+          ),
       };
-      assert.strictEqual((yield* Effect.flip(subscribe({ ...options, db: changing }, inputFor(seed)))).code, "OUTCOME_UNKNOWN");
+      assert.strictEqual(
+        (yield* Effect.flip(subscribe({ ...options, db: changing }, inputFor(seed)))).code,
+        "OUTCOME_UNKNOWN",
+      );
       assert.isTrue(replaced);
       const after = yield* billingState(db);
       assert.deepStrictEqual(after.subscriptions, before.subscriptions);
       assert.deepStrictEqual(after.entitlements, before.entitlements);
-      assert.strictEqual(after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome, "unresolved");
+      assert.strictEqual(
+        after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
+        "unresolved",
+      );
     }),
   );
 
@@ -688,20 +936,25 @@ describe("cross-currency Checkout", () => {
       const options = optionsFor(db, transport);
       yield* subscribe(options, inputFor(seed));
       transport.paid();
-      const operation = (yield* billingState(db)).stripeSubscriptions.find((row) => row.id === seed.operationId)!;
-      const checkout = operation.retainedRequests!.find((request) => request.route === checkoutRoute)!;
+      const operation = (yield* billingState(db)).stripeSubscriptions.find(
+        (row) => row.id === seed.operationId,
+      )!;
+      const checkout = operation.retainedRequests!.find(
+        (request) => request.route === checkoutRoute,
+      )!;
       const claim = yield* admit(db, completion(seed, checkout.requestId));
       const before = yield* billingState(db);
       const entered = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       const run = Effect.runPromiseWith(yield* Effect.context<never>());
-      transport.beforeCancellation = () => run(
-        Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
-      );
+      transport.beforeCancellation = () =>
+        run(Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))));
       const exit = yield* Effect.gen(function* () {
         const worker = yield* consumeCheckoutCompleted(options, claim).pipe(Effect.forkChild);
         yield* Deferred.await(entered);
-        const interrupt = yield* Fiber.interrupt(worker).pipe(Effect.forkChild({ startImmediately: true }));
+        const interrupt = yield* Fiber.interrupt(worker).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
         yield* Deferred.succeed(release, undefined);
         yield* Fiber.join(interrupt);
         return yield* Fiber.await(worker);
@@ -712,77 +965,109 @@ describe("cross-currency Checkout", () => {
       assert.deepStrictEqual(interrupted.subscriptions, before.subscriptions);
       assert.deepStrictEqual(interrupted.entitlements, before.entitlements);
       assert.strictEqual(interrupted.webhookEvents[0]!.status, "processing");
-      const cancellation = interrupted.stripeSubscriptions.find((row) => row.id === seed.operationId)!
+      const cancellation = interrupted.stripeSubscriptions
+        .find((row) => row.id === seed.operationId)!
         .retainedRequests!.find((request) => request.route !== checkoutRoute)!;
       assert.isDefined(cancellation.senderFinishedAt);
       assert.strictEqual(cancellation.outcome, "unresolved");
       assert.deepStrictEqual(yield* consumeCheckoutCompleted(options, claim), { changed: true });
-      assert.lengthOf(transport.requests.filter((request) => request.method !== "GET"), 2);
+      assert.lengthOf(
+        transport.requests.filter((request) => request.method !== "GET"),
+        2,
+      );
     }),
   );
 
-  it.effect("recovers its original cancellation after confirmation persistence fails and lifecycle arrives first", () =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const seed = yield* seedCrossCurrency(db);
-      const transport = makeTransport(seed);
-      const options = optionsFor(db, transport);
-      yield* subscribe(options, inputFor(seed));
-      transport.paid();
-      const before = yield* billingState(db);
-      const operation = before.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
-      const checkout = operation.retainedRequests!.find((request) => request.route === checkoutRoute)!;
-      const claim = yield* admit(db, completion(seed, checkout.requestId));
-      let rejected = false;
-      const failing: JazzDb = {
-        ...db,
-        serializableTransaction: (body) => db.serializableTransaction((tx) => body({
-          ...tx,
-          update: Effect.fnUntraced(function* (table, id, data, updateOptions) {
-            yield* tx.update(table, id, data, updateOptions);
-            if (id !== seed.operationId) return;
-            const rows = yield* tx.all(app.synza_stripe_subscription.where({ id }));
-            if (rows[0]!.retainedRequests?.some((request) =>
-              request.route !== checkoutRoute && request.outcome === "verifiedResult")) {
-              rejected = true;
-              return yield* new JazzError({ operation: "update", cause: new Error("Lost cancellation confirmation.") });
-            }
-          }),
-        })),
-      };
-      assert.strictEqual(
-        (yield* Effect.flip(consumeCheckoutCompleted({ ...options, db: failing }, claim))).code,
-        "SERVICE_UNAVAILABLE",
-      );
-      assert.isTrue(rejected);
-      const pending = yield* billingState(db);
-      const cancellation = pending.stripeSubscriptions.find((row) => row.id === seed.operationId)!
-        .retainedRequests!.find((request) => request.route !== checkoutRoute)!;
-      assert.strictEqual(cancellation.outcome, "unresolved");
-      assert.isDefined(cancellation.senderFinishedAt);
-      const lifecycle = yield* admit(db, {
-        version: 1, kind: "lifecycle",
-        webhookIdentities: {
-          ...completion(seed, checkout.requestId).webhookIdentities,
-          eventId: "evt_source_before_confirmation",
-          type: "customer.subscription.updated", subscriptionId: seed.subscriptionId,
-        },
-      });
-      yield* consumeSubscriptionUpdate(options, lifecycle);
-      const observed = yield* billingState(db);
-      assert.strictEqual(observed.stripeSubscriptions.find((row) => row.id === seed.sourceOperationId)!.cancelAtPeriodEnd, true);
-      assert.deepStrictEqual(observed.subscriptions, before.subscriptions);
-      assert.deepStrictEqual(observed.entitlements, before.entitlements);
-      assert.deepStrictEqual(yield* consumeCheckoutCompleted(options, claim), { changed: true });
-      const after = yield* billingState(db);
-      const accepted = after.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
-      assert.strictEqual(accepted.outcome, "accepted");
-      const confirmed = accepted.retainedRequests!.find((request) => request.requestId === cancellation.requestId)!;
-      assert.deepStrictEqual(confirmed, {
-        ...cancellation, outcome: "verifiedResult", observedResourceId: seed.subscriptionId,
-        outcomeObservedAt: new Date(scheduledAt).toISOString(),
-      });
-      assert.lengthOf(transport.requests.filter((request) => request.method !== "GET"), 2);
-    }),
+  it.effect(
+    "recovers its original cancellation after confirmation persistence fails and lifecycle arrives first",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedCrossCurrency(db);
+        const transport = makeTransport(seed);
+        const options = optionsFor(db, transport);
+        yield* subscribe(options, inputFor(seed));
+        transport.paid();
+        const before = yield* billingState(db);
+        const operation = before.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
+        const checkout = operation.retainedRequests!.find(
+          (request) => request.route === checkoutRoute,
+        )!;
+        const claim = yield* admit(db, completion(seed, checkout.requestId));
+        let rejected = false;
+        const failing: JazzDb = {
+          ...db,
+          serializableTransaction: (body) =>
+            db.serializableTransaction((tx) =>
+              body({
+                ...tx,
+                update: Effect.fnUntraced(function* (table, id, data, updateOptions) {
+                  yield* tx.update(table, id, data, updateOptions);
+                  if (id !== seed.operationId) return;
+                  const rows = yield* tx.all(app.synza_stripe_subscription.where({ id }));
+                  if (
+                    rows[0]!.retainedRequests?.some(
+                      (request) =>
+                        request.route !== checkoutRoute && request.outcome === "verifiedResult",
+                    )
+                  ) {
+                    rejected = true;
+                    return yield* new JazzError({
+                      operation: "update",
+                      cause: new Error("Lost cancellation confirmation."),
+                    });
+                  }
+                }),
+              }),
+            ),
+        };
+        assert.strictEqual(
+          (yield* Effect.flip(consumeCheckoutCompleted({ ...options, db: failing }, claim))).code,
+          "SERVICE_UNAVAILABLE",
+        );
+        assert.isTrue(rejected);
+        const pending = yield* billingState(db);
+        const cancellation = pending.stripeSubscriptions
+          .find((row) => row.id === seed.operationId)!
+          .retainedRequests!.find((request) => request.route !== checkoutRoute)!;
+        assert.strictEqual(cancellation.outcome, "unresolved");
+        assert.isDefined(cancellation.senderFinishedAt);
+        const lifecycle = yield* admit(db, {
+          version: 1,
+          kind: "lifecycle",
+          webhookIdentities: {
+            ...completion(seed, checkout.requestId).webhookIdentities,
+            eventId: "evt_source_before_confirmation",
+            type: "customer.subscription.updated",
+            subscriptionId: seed.subscriptionId,
+          },
+        });
+        yield* consumeSubscriptionUpdate(options, lifecycle);
+        const observed = yield* billingState(db);
+        assert.strictEqual(
+          observed.stripeSubscriptions.find((row) => row.id === seed.sourceOperationId)!
+            .cancelAtPeriodEnd,
+          true,
+        );
+        assert.deepStrictEqual(observed.subscriptions, before.subscriptions);
+        assert.deepStrictEqual(observed.entitlements, before.entitlements);
+        assert.deepStrictEqual(yield* consumeCheckoutCompleted(options, claim), { changed: true });
+        const after = yield* billingState(db);
+        const accepted = after.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
+        assert.strictEqual(accepted.outcome, "accepted");
+        const confirmed = accepted.retainedRequests!.find(
+          (request) => request.requestId === cancellation.requestId,
+        )!;
+        assert.deepStrictEqual(confirmed, {
+          ...cancellation,
+          outcome: "verifiedResult",
+          observedResourceId: seed.subscriptionId,
+          outcomeObservedAt: new Date(scheduledAt).toISOString(),
+        });
+        assert.lengthOf(
+          transport.requests.filter((request) => request.method !== "GET"),
+          2,
+        );
+      }),
   );
 });

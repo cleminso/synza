@@ -1,11 +1,14 @@
-import { assert, describe, it } from "@effect/vitest";
 import { rejects } from "node:assert/strict";
+
+import { assert, describe, it } from "@effect/vitest";
 import { startLocalJazzServer } from "jazz-tools/testing";
 import Stripe from "stripe";
+
 import { createSynza } from "synza";
-import { stripe } from "../../src/index.ts";
-import { app } from "../../src/jazz/managed-app/jazz.generated.ts";
-import permissions from "../../src/jazz/managed-app/jazz.permissions.json" with { type: "json" };
+
+import { stripe } from "#index.ts";
+import { app } from "#jazz/managed-app/jazz.generated.ts";
+import permissions from "#jazz/managed-app/jazz.permissions.json" with { type: "json" };
 
 // @lat: [[storage#Store options]]
 // @lat: [[storage#Database sharing and connections]]

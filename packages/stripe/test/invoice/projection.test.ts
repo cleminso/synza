@@ -1,16 +1,19 @@
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
+
 import { billingTransaction, SynzaError } from "synza/effect";
+
 import {
   InvoiceObservationChanged,
   readInvoiceRevision,
   writeInvoiceProjection,
   type InvoiceProjection,
-} from "../../src/invoice/projection.storage.ts";
-import { recordVerifiedInvoice } from "../../src/subscription/invoiceEvidence.storage.ts";
+} from "#invoice/projection.storage.ts";
+import { recordVerifiedInvoice } from "#subscription/invoiceEvidence.storage.ts";
+
+import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { makeInvoicePaidTransport, seedInvoicePaid } from "../fixtures/invoicePaid.fixture.ts";
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 
 // @lat: [[stripeSchema#Stripe tables#Invoice payment summaries]]
 it.effect(

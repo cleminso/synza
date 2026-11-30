@@ -1,8 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
+
 import { SynzaError } from "synza";
 import { SynzaError as EffectSynzaError } from "synza/effect";
-import { executePromise } from "../../src/error/executePromise.ts";
+
+import { executePromise } from "#error/executePromise.ts";
 
 // @lat: [[billingApi#Shared errors]]
 describe("Promise execution error contract", () => {
@@ -25,9 +27,9 @@ describe("Promise execution error contract", () => {
   );
 
   it("replaces unexpected defects with a safe internal error", async () => {
-    const error = await executePromise(
-      Effect.die(new Error("private provider credentials")),
-    ).catch((error: unknown) => error);
+    const error = await executePromise(Effect.die(new Error("private provider credentials"))).catch(
+      (error: unknown) => error,
+    );
     assert(error instanceof SynzaError);
     assert.strictEqual(error.code, "INTERNAL_ERROR");
     assert.strictEqual(error.message, "The billing operation failed.");

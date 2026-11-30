@@ -68,10 +68,7 @@
         "nullable": false
       }
     ],
-    "indexed_columns": [
-      "customerId",
-      "recordedAt"
-    ]
+    "indexed_columns": ["customerId", "recordedAt"]
   },
   "synza_entitlements": {
     "columns": [
@@ -190,9 +187,7 @@
                       "type": "string"
                     },
                     "type": {
-                      "enum": [
-                        "boundary"
-                      ],
+                      "enum": ["boundary"],
                       "type": "string"
                     }
                   },
@@ -235,9 +230,7 @@
                       "type": "string"
                     },
                     "type": {
-                      "enum": [
-                        "allocation"
-                      ],
+                      "enum": ["allocation"],
                       "type": "string"
                     }
                   },
@@ -277,9 +270,7 @@
                       "type": "string"
                     },
                     "type": {
-                      "enum": [
-                        "correction"
-                      ],
+                      "enum": ["correction"],
                       "type": "string"
                     }
                   },
@@ -322,19 +313,10 @@
       }
     ],
     "composite_indexes": [
-      [
-        "customerId",
-        "featureId"
-      ],
-      [
-        "subscriptionId",
-        "featureId"
-      ]
+      ["customerId", "featureId"],
+      ["subscriptionId", "featureId"]
     ],
-    "indexed_columns": [
-      "subscriptionId",
-      "customerId"
-    ],
+    "indexed_columns": ["subscriptionId", "customerId"],
     "relations": {
       "customer": {
         "kind": "forward",
@@ -375,10 +357,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": [
-            "boolean",
-            "metered"
-          ]
+          "variants": ["boolean", "metered"]
         },
         "name": "kind",
         "nullable": false
@@ -405,9 +384,7 @@
         "nullable": false
       }
     ],
-    "indexed_columns": [
-      "featureId"
-    ]
+    "indexed_columns": ["featureId"]
   },
   "synza_product_features": {
     "columns": [
@@ -437,12 +414,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": [
-            "day",
-            "week",
-            "month",
-            "year"
-          ]
+          "variants": ["day", "week", "month", "year"]
         },
         "name": "resetInterval",
         "nullable": true
@@ -450,10 +422,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": [
-            "fresh",
-            "continue"
-          ]
+          "variants": ["fresh", "continue"]
         },
         "name": "replacementPolicy",
         "nullable": true
@@ -473,15 +442,8 @@
         "nullable": false
       }
     ],
-    "composite_indexes": [
-      [
-        "planVersionId",
-        "featureId"
-      ]
-    ],
-    "indexed_columns": [
-      "planVersionId"
-    ],
+    "composite_indexes": [["planVersionId", "featureId"]],
+    "indexed_columns": ["planVersionId"],
     "relations": {
       "planVersion": {
         "kind": "forward",
@@ -546,10 +508,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": [
-            "usd",
-            "eur"
-          ]
+          "variants": ["usd", "eur"]
         },
         "name": "currency",
         "nullable": true
@@ -557,10 +516,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": [
-            "month",
-            "year"
-          ]
+          "variants": ["month", "year"]
         },
         "name": "billingInterval",
         "nullable": true
@@ -568,10 +524,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": [
-            "inclusive",
-            "exclusive"
-          ]
+          "variants": ["inclusive", "exclusive"]
         },
         "name": "taxTreatment",
         "nullable": true
@@ -599,18 +552,10 @@
       }
     ],
     "composite_indexes": [
-      [
-        "groupId",
-        "isDefault"
-      ],
-      [
-        "planId",
-        "version"
-      ]
+      ["groupId", "isDefault"],
+      ["planId", "version"]
     ],
-    "indexed_columns": [
-      "planId"
-    ]
+    "indexed_columns": ["planId"]
   },
   "synza_report_receipts": {
     "columns": [
@@ -698,12 +643,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "entitlementId",
-                "periodId",
-                "allocationId",
-                "quantity"
-              ],
+              "required": ["entitlementId", "periodId", "allocationId", "quantity"],
               "type": "object"
             },
             "type": "array"
@@ -729,23 +669,11 @@
       }
     ],
     "composite_indexes": [
-      [
-        "customerId",
-        "attemptId"
-      ],
-      [
-        "customerId",
-        "decisionSequence"
-      ],
-      [
-        "customerId",
-        "featureId",
-        "decidedAt"
-      ]
+      ["customerId", "attemptId"],
+      ["customerId", "decisionSequence"],
+      ["customerId", "featureId", "decidedAt"]
     ],
-    "indexed_columns": [
-      "customerId"
-    ],
+    "indexed_columns": ["customerId"],
     "relations": {
       "customer": {
         "kind": "forward",
@@ -875,11 +803,7 @@
                   "type": "string"
                 },
                 "outcome": {
-                  "enum": [
-                    "unresolved",
-                    "verifiedResult",
-                    "confirmedFailure"
-                  ],
+                  "enum": ["unresolved", "verifiedResult", "confirmedFailure"],
                   "type": "string"
                 },
                 "outcomeObservedAt": {
@@ -947,10 +871,7 @@
                   "type": "object"
                 }
               },
-              "required": [
-                "requestId",
-                "outcome"
-              ],
+              "required": ["requestId", "outcome"],
               "type": "object"
             },
             "type": "array"
@@ -1023,10 +944,7 @@
         "nullable": true
       }
     ],
-    "indexed_columns": [
-      "customerId",
-      "stripeCustomerId"
-    ],
+    "indexed_columns": ["customerId", "stripeCustomerId"],
     "relations": {
       "customer": {
         "kind": "forward",
@@ -1097,13 +1015,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": [
-            "draft",
-            "open",
-            "paid",
-            "uncollectible",
-            "void"
-          ]
+          "variants": ["draft", "open", "paid", "uncollectible", "void"]
         },
         "name": "status",
         "nullable": true
@@ -1163,21 +1075,11 @@
                   "type": "string"
                 },
                 "status": {
-                  "enum": [
-                    "open",
-                    "paid",
-                    "canceled"
-                  ],
+                  "enum": ["open", "paid", "canceled"],
                   "type": "string"
                 }
               },
-              "required": [
-                "invoicePaymentId",
-                "paymentType",
-                "paymentId",
-                "status",
-                "amountPaid"
-              ],
+              "required": ["invoicePaymentId", "paymentType", "paymentId", "status", "amountPaid"],
               "type": "object"
             },
             "type": "array"
@@ -1290,15 +1192,8 @@
         "nullable": true
       }
     ],
-    "composite_indexes": [
-      [
-        "customerId",
-        "createdAt"
-      ]
-    ],
-    "indexed_columns": [
-      "invoiceId"
-    ],
+    "composite_indexes": [["customerId", "createdAt"]],
+    "indexed_columns": ["invoiceId"],
     "relations": {
       "customer": {
         "kind": "forward",
@@ -1395,15 +1290,8 @@
         "nullable": true
       }
     ],
-    "composite_indexes": [
-      [
-        "customerId",
-        "detachedAt"
-      ]
-    ],
-    "indexed_columns": [
-      "paymentMethodId"
-    ],
+    "composite_indexes": [["customerId", "detachedAt"]],
+    "indexed_columns": ["paymentMethodId"],
     "relations": {
       "customer": {
         "kind": "forward",
@@ -1501,11 +1389,7 @@
                   "type": "string"
                 },
                 "outcome": {
-                  "enum": [
-                    "unresolved",
-                    "verifiedResult",
-                    "confirmedFailure"
-                  ],
+                  "enum": ["unresolved", "verifiedResult", "confirmedFailure"],
                   "type": "string"
                 },
                 "outcomeObservedAt": {
@@ -1573,10 +1457,7 @@
                   "type": "object"
                 }
               },
-              "required": [
-                "requestId",
-                "outcome"
-              ],
+              "required": ["requestId", "outcome"],
               "type": "object"
             },
             "type": "array"
@@ -1608,10 +1489,7 @@
         "nullable": true
       }
     ],
-    "indexed_columns": [
-      "planVersionId",
-      "planId"
-    ],
+    "indexed_columns": ["planVersionId", "planId"],
     "relations": {
       "planVersion": {
         "kind": "forward",
@@ -1641,10 +1519,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": [
-            "selectPlan",
-            "resume"
-          ]
+          "variants": ["selectPlan", "resume"]
         },
         "name": "requestedTransition",
         "nullable": false
@@ -1675,11 +1550,7 @@
                 "type": "string"
               }
             },
-            "required": [
-              "planId",
-              "successUrl",
-              "cancelUrl"
-            ],
+            "required": ["planId", "successUrl", "cancelUrl"],
             "type": "object"
           },
           "type": "Json"
@@ -1690,13 +1561,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": [
-            "unresolved",
-            "scheduled",
-            "accepted",
-            "confirmedFailure",
-            "terminalUnpaid"
-          ]
+          "variants": ["unresolved", "scheduled", "accepted", "confirmedFailure", "terminalUnpaid"]
         },
         "name": "outcome",
         "nullable": false
@@ -1821,11 +1686,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "subscriptionItemId",
-                "periodStartAt",
-                "periodEndAt"
-              ],
+              "required": ["subscriptionItemId", "periodStartAt", "periodEndAt"],
               "type": "object"
             },
             "type": "array"
@@ -1850,10 +1711,7 @@
                 "type": "string"
               }
             },
-            "required": [
-              "subscriptionItemId",
-              "priceId"
-            ],
+            "required": ["subscriptionItemId", "priceId"],
             "type": "object"
           },
           "type": "Json"
@@ -1947,11 +1805,7 @@
                   "type": "string"
                 },
                 "outcome": {
-                  "enum": [
-                    "unresolved",
-                    "verifiedResult",
-                    "confirmedFailure"
-                  ],
+                  "enum": ["unresolved", "verifiedResult", "confirmedFailure"],
                   "type": "string"
                 },
                 "outcomeObservedAt": {
@@ -2019,10 +1873,7 @@
                   "type": "object"
                 }
               },
-              "required": [
-                "requestId",
-                "outcome"
-              ],
+              "required": ["requestId", "outcome"],
               "type": "object"
             },
             "type": "array"
@@ -2054,12 +1905,7 @@
         "nullable": true
       }
     ],
-    "composite_indexes": [
-      [
-        "customerId",
-        "requestKey"
-      ]
-    ],
+    "composite_indexes": [["customerId", "requestKey"]],
     "indexed_columns": [
       "customerId",
       "sourceAssignmentId",
@@ -2122,21 +1968,15 @@
                 "additionalProperties": true,
                 "properties": {
                   "kind": {
-                    "enum": [
-                      "lifecycle"
-                    ],
+                    "enum": ["lifecycle"],
                     "type": "string"
                   },
                   "observePaymentDefault": {
-                    "enum": [
-                      true
-                    ],
+                    "enum": [true],
                     "type": "boolean"
                   },
                   "version": {
-                    "enum": [
-                      1
-                    ],
+                    "enum": [1],
                     "type": "number"
                   },
                   "webhookIdentities": {
@@ -2147,9 +1987,7 @@
                         "type": "string"
                       },
                       "apiVersion": {
-                        "enum": [
-                          "2026-10-28.endive"
-                        ],
+                        "enum": ["2026-10-28.endive"],
                         "type": "string"
                       },
                       "eventId": {
@@ -2198,11 +2036,7 @@
                     "type": "object"
                   }
                 },
-                "required": [
-                  "version",
-                  "kind",
-                  "webhookIdentities"
-                ],
+                "required": ["version", "kind", "webhookIdentities"],
                 "type": "object"
               },
               {
@@ -2213,9 +2047,7 @@
                     "type": "string"
                   },
                   "kind": {
-                    "enum": [
-                      "invoicePaid"
-                    ],
+                    "enum": ["invoicePaid"],
                     "type": "string"
                   },
                   "lines": {
@@ -2237,20 +2069,14 @@
                           "type": "string"
                         }
                       },
-                      "required": [
-                        "subscriptionItemId",
-                        "periodStartsAt",
-                        "periodEndsAt"
-                      ],
+                      "required": ["subscriptionItemId", "periodStartsAt", "periodEndsAt"],
                       "type": "object"
                     },
                     "minItems": 1,
                     "type": "array"
                   },
                   "version": {
-                    "enum": [
-                      1
-                    ],
+                    "enum": [1],
                     "type": "number"
                   },
                   "webhookIdentities": {
@@ -2261,9 +2087,7 @@
                         "type": "string"
                       },
                       "apiVersion": {
-                        "enum": [
-                          "2026-10-28.endive"
-                        ],
+                        "enum": ["2026-10-28.endive"],
                         "type": "string"
                       },
                       "eventId": {
@@ -2290,9 +2114,7 @@
                         "type": "string"
                       },
                       "type": {
-                        "enum": [
-                          "invoice.paid"
-                        ],
+                        "enum": ["invoice.paid"],
                         "type": "string"
                       }
                     },
@@ -2310,22 +2132,14 @@
                     "type": "object"
                   }
                 },
-                "required": [
-                  "version",
-                  "kind",
-                  "webhookIdentities",
-                  "invoiceId",
-                  "lines"
-                ],
+                "required": ["version", "kind", "webhookIdentities", "invoiceId", "lines"],
                 "type": "object"
               },
               {
                 "additionalProperties": true,
                 "properties": {
                   "kind": {
-                    "enum": [
-                      "schedule"
-                    ],
+                    "enum": ["schedule"],
                     "type": "string"
                   },
                   "requestKey": {
@@ -2367,10 +2181,7 @@
                         ]
                       },
                       "endBehavior": {
-                        "enum": [
-                          "release",
-                          "cancel"
-                        ],
+                        "enum": ["release", "cancel"],
                         "type": "string"
                       },
                       "metadata": {
@@ -2410,11 +2221,7 @@
                             ]
                           }
                         },
-                        "required": [
-                          "operationId",
-                          "planVersionId",
-                          "requestId"
-                        ],
+                        "required": ["operationId", "planVersionId", "requestId"],
                         "type": "object"
                       },
                       "phases": {
@@ -2447,10 +2254,7 @@
                                     ]
                                   }
                                 },
-                                "required": [
-                                  "priceId",
-                                  "quantity"
-                                ],
+                                "required": ["priceId", "quantity"],
                                 "type": "object"
                               },
                               "type": "array"
@@ -2492,11 +2296,7 @@
                                   ]
                                 }
                               },
-                              "required": [
-                                "operationId",
-                                "planVersionId",
-                                "requestId"
-                              ],
+                              "required": ["operationId", "planVersionId", "requestId"],
                               "type": "object"
                             },
                             "startsAt": {
@@ -2505,12 +2305,7 @@
                               "type": "integer"
                             }
                           },
-                          "required": [
-                            "startsAt",
-                            "endsAt",
-                            "items",
-                            "metadata"
-                          ],
+                          "required": ["startsAt", "endsAt", "items", "metadata"],
                           "type": "object"
                         },
                         "type": "array"
@@ -2543,13 +2338,7 @@
                         "type": "string"
                       },
                       "status": {
-                        "enum": [
-                          "not_started",
-                          "active",
-                          "completed",
-                          "released",
-                          "canceled"
-                        ],
+                        "enum": ["not_started", "active", "completed", "released", "canceled"],
                         "type": "string"
                       },
                       "subscriptionId": {
@@ -2579,9 +2368,7 @@
                     "type": "object"
                   },
                   "version": {
-                    "enum": [
-                      1
-                    ],
+                    "enum": [1],
                     "type": "number"
                   },
                   "webhookIdentities": {
@@ -2592,9 +2379,7 @@
                         "type": "string"
                       },
                       "apiVersion": {
-                        "enum": [
-                          "2026-10-28.endive"
-                        ],
+                        "enum": ["2026-10-28.endive"],
                         "type": "string"
                       },
                       "eventId": {
@@ -2631,13 +2416,7 @@
                     "type": "object"
                   }
                 },
-                "required": [
-                  "version",
-                  "kind",
-                  "webhookIdentities",
-                  "requestKey",
-                  "schedule"
-                ],
+                "required": ["version", "kind", "webhookIdentities", "requestKey", "schedule"],
                 "type": "object"
               },
               {
@@ -2648,9 +2427,7 @@
                     "type": "string"
                   },
                   "kind": {
-                    "enum": [
-                      "checkoutCompleted"
-                    ],
+                    "enum": ["checkoutCompleted"],
                     "type": "string"
                   },
                   "requestId": {
@@ -2658,9 +2435,7 @@
                     "type": "string"
                   },
                   "version": {
-                    "enum": [
-                      1
-                    ],
+                    "enum": [1],
                     "type": "number"
                   },
                   "webhookIdentities": {
@@ -2671,9 +2446,7 @@
                         "type": "string"
                       },
                       "apiVersion": {
-                        "enum": [
-                          "2026-10-28.endive"
-                        ],
+                        "enum": ["2026-10-28.endive"],
                         "type": "string"
                       },
                       "eventId": {
@@ -2700,9 +2473,7 @@
                         "type": "string"
                       },
                       "type": {
-                        "enum": [
-                          "checkout.session.completed"
-                        ],
+                        "enum": ["checkout.session.completed"],
                         "type": "string"
                       }
                     },
@@ -2744,9 +2515,7 @@
                     ]
                   },
                   "kind": {
-                    "enum": [
-                      "upgrade"
-                    ],
+                    "enum": ["upgrade"],
                     "type": "string"
                   },
                   "lines": {
@@ -2799,9 +2568,7 @@
                     ]
                   },
                   "version": {
-                    "enum": [
-                      1
-                    ],
+                    "enum": [1],
                     "type": "number"
                   },
                   "webhookIdentities": {
@@ -2812,9 +2579,7 @@
                         "type": "string"
                       },
                       "apiVersion": {
-                        "enum": [
-                          "2026-10-28.endive"
-                        ],
+                        "enum": ["2026-10-28.endive"],
                         "type": "string"
                       },
                       "eventId": {
@@ -2967,9 +2732,7 @@
                     "type": "string"
                   },
                   "kind": {
-                    "enum": [
-                      "invoice"
-                    ],
+                    "enum": ["invoice"],
                     "type": "string"
                   },
                   "possibleUpgrade": {
@@ -2997,17 +2760,11 @@
                         "type": "string"
                       }
                     },
-                    "required": [
-                      "subscriptionId",
-                      "requestKey",
-                      "metadata"
-                    ],
+                    "required": ["subscriptionId", "requestKey", "metadata"],
                     "type": "object"
                   },
                   "version": {
-                    "enum": [
-                      1
-                    ],
+                    "enum": [1],
                     "type": "number"
                   },
                   "webhookIdentities": {
@@ -3018,9 +2775,7 @@
                         "type": "string"
                       },
                       "apiVersion": {
-                        "enum": [
-                          "2026-10-28.endive"
-                        ],
+                        "enum": ["2026-10-28.endive"],
                         "type": "string"
                       },
                       "eventId": {
@@ -3067,13 +2822,7 @@
                     "type": "object"
                   }
                 },
-                "required": [
-                  "version",
-                  "kind",
-                  "webhookIdentities",
-                  "invoiceId",
-                  "deletedInvoice"
-                ],
+                "required": ["version", "kind", "webhookIdentities", "invoiceId", "deletedInvoice"],
                 "type": "object"
               },
               {
@@ -3083,9 +2832,7 @@
                     "type": "boolean"
                   },
                   "kind": {
-                    "enum": [
-                      "paymentMethod"
-                    ],
+                    "enum": ["paymentMethod"],
                     "type": "string"
                   },
                   "paymentMethodId": {
@@ -3093,9 +2840,7 @@
                     "type": "string"
                   },
                   "version": {
-                    "enum": [
-                      1
-                    ],
+                    "enum": [1],
                     "type": "number"
                   },
                   "webhookIdentities": {
@@ -3106,9 +2851,7 @@
                         "type": "string"
                       },
                       "apiVersion": {
-                        "enum": [
-                          "2026-10-28.endive"
-                        ],
+                        "enum": ["2026-10-28.endive"],
                         "type": "string"
                       },
                       "eventId": {
@@ -3150,29 +2893,18 @@
                     "type": "object"
                   }
                 },
-                "required": [
-                  "version",
-                  "kind",
-                  "paymentMethodId",
-                  "detached",
-                  "webhookIdentities"
-                ],
+                "required": ["version", "kind", "paymentMethodId", "detached", "webhookIdentities"],
                 "type": "object"
               },
               {
                 "additionalProperties": true,
                 "properties": {
                   "kind": {
-                    "enum": [
-                      "paymentDefault"
-                    ],
+                    "enum": ["paymentDefault"],
                     "type": "string"
                   },
                   "resource": {
-                    "enum": [
-                      "customer",
-                      "subscription"
-                    ],
+                    "enum": ["customer", "subscription"],
                     "type": "string"
                   },
                   "subscriptionId": {
@@ -3187,9 +2919,7 @@
                     ]
                   },
                   "version": {
-                    "enum": [
-                      1
-                    ],
+                    "enum": [1],
                     "type": "number"
                   },
                   "webhookIdentities": {
@@ -3200,9 +2930,7 @@
                         "type": "string"
                       },
                       "apiVersion": {
-                        "enum": [
-                          "2026-10-28.endive"
-                        ],
+                        "enum": ["2026-10-28.endive"],
                         "type": "string"
                       },
                       "eventId": {
@@ -3237,13 +2965,7 @@
                     "type": "object"
                   }
                 },
-                "required": [
-                  "version",
-                  "kind",
-                  "resource",
-                  "subscriptionId",
-                  "webhookIdentities"
-                ],
+                "required": ["version", "kind", "resource", "subscriptionId", "webhookIdentities"],
                 "type": "object"
               }
             ]
@@ -3267,12 +2989,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": [
-            "pending",
-            "processing",
-            "processed",
-            "blocked"
-          ]
+          "variants": ["pending", "processing", "processed", "blocked"]
         },
         "name": "status",
         "nullable": false
@@ -3353,22 +3070,11 @@
       }
     ],
     "composite_indexes": [
-      [
-        "paymentMethodId",
-        "type"
-      ],
-      [
-        "status",
-        "claimedAt"
-      ],
-      [
-        "status",
-        "nextAttemptAt"
-      ]
+      ["paymentMethodId", "type"],
+      ["status", "claimedAt"],
+      ["status", "nextAttemptAt"]
     ],
-    "indexed_columns": [
-      "eventId"
-    ]
+    "indexed_columns": ["eventId"]
   },
   "synza_subscriptions": {
     "columns": [
@@ -3399,11 +3105,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": [
-            "scheduled",
-            "assigned",
-            "ended"
-          ]
+          "variants": ["scheduled", "assigned", "ended"]
         },
         "name": "phase",
         "nullable": false
@@ -3471,10 +3173,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "startsAt",
-                "endsAt"
-              ],
+              "required": ["startsAt", "endsAt"],
               "type": "object"
             },
             "type": "array"
@@ -3503,17 +3202,8 @@
         "nullable": false
       }
     ],
-    "composite_indexes": [
-      [
-        "planVersionId",
-        "phase",
-        "customerId"
-      ]
-    ],
-    "indexed_columns": [
-      "customerId",
-      "sourceAssignmentId"
-    ],
+    "composite_indexes": [["planVersionId", "phase", "customerId"]],
+    "indexed_columns": ["customerId", "sourceAssignmentId"],
     "relations": {
       "customer": {
         "kind": "forward",

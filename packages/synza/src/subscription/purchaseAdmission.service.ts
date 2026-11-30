@@ -1,15 +1,17 @@
 import { DateTime, Effect, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
-import { findCustomer, validateCustomerId, type CustomerRow } from "../customer/customer.ts";
-import { SynzaError } from "../error/synzaError.ts";
-import { selectReadyVersions } from "../catalog/catalog.model.ts";
+
+import { selectReadyVersions } from "#catalog/catalog.model.ts";
+import { findCustomer, validateCustomerId, type CustomerRow } from "#customer/customer.ts";
+import { SynzaError } from "#error/synzaError.ts";
+
+import { assignmentStateAt } from "./assignment.model.ts";
 import {
   captureDestinations,
   resolveDestinations,
   PurchaseError,
   type PurchaseInput,
 } from "./purchase.model.ts";
-import { assignmentStateAt } from "./assignment.model.ts";
 import { selectPaidPurchaseTransition } from "./purchase.policy.ts";
 import type {
   PurchaseAssignmentFacts as PurchaseAssignment,

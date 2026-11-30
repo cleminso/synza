@@ -1,11 +1,13 @@
 import { Cause, Effect, Schema } from "effect";
-import type { CustomerProfile } from "../customer/customer.ts";
-import { validateCustomerInput } from "../customer/upsertCustomer.command.ts";
-import { CustomerIdSchema } from "../customer/customer.ts";
-import { SynzaError } from "../error/synzaError.ts";
-import type { SubscribeResult } from "../subscription/purchase.model.ts";
-import type { CustomerPortalResult } from "../customer/customerPortal.command.ts";
-import type { SynzaRuntime } from "../setup/synza.runtime.ts";
+
+import type { CustomerProfile } from "#customer/customer.ts";
+import { CustomerIdSchema } from "#customer/customer.ts";
+import type { CustomerPortalResult } from "#customer/customerPortal.command.ts";
+import { validateCustomerInput } from "#customer/upsertCustomer.command.ts";
+import { SynzaError } from "#error/synzaError.ts";
+import type { SynzaRuntime } from "#setup/synza.runtime.ts";
+import type { SubscribeResult } from "#subscription/purchase.model.ts";
+
 import {
   billingCommands,
   billingDefaultBasePath,
@@ -76,7 +78,7 @@ function commandError(error: unknown) {
     { code: safe.code, message: safe.message },
     {
       status: statuses[safe.code],
-        ...(safe.code === "METHOD_NOT_ALLOWED" ? { headers: { Allow: billingHttpMethod } } : {}),
+      ...(safe.code === "METHOD_NOT_ALLOWED" ? { headers: { Allow: billingHttpMethod } } : {}),
     },
   );
 }

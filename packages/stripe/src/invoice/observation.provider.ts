@@ -1,15 +1,18 @@
 import { Effect, Schema } from "effect";
 import type Stripe from "stripe";
-import { SynzaError } from "synza/effect";
-import { stripeRequestOptions } from "../internal/stripeRequest.ts";
-import type { PaymentSummary } from "../jazz/stripe.payloads.ts";
+
+import { SynzaError } from "synza/error";
+
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import {
   amount,
   completeList,
   instant,
   resourceId,
   signedAmount,
-} from "../internal/stripeResource.ts";
+} from "#internal/stripeResource.ts";
+import type { PaymentSummary } from "#jazz/stripe.payloads.ts";
+
 import type { InvoiceProjection } from "./projection.storage.ts";
 
 const invalidObservation = () =>

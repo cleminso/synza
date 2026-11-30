@@ -1,17 +1,23 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect, Exit, Fiber, Scope } from "effect";
-import { feature, plan } from "synza";
-import { acceptReadyVersions, retainCatalogVersions } from "synza/effect";
-import { createSynzaClient } from "synza/client";
 import { vi } from "vitest";
-import { bindSynzaOperations } from "../../../synza/src/setup/synza.binding.ts";
-import { startSynzaRuntime } from "../../../synza/src/setup/synza.runtime.ts";
-import type { Identify } from "../../../synza/src/http/billing.handler.ts";
-import { SynzaError } from "../../../synza/src/error/synzaError.ts";
-import { makePurchaseIntegration } from "../../src/subscription/purchase.binding.ts";
-import { makeBillingReads } from "../../src/billing/billing.read.ts";
-import { app } from "../fixtures/generatedHost/jazz.generated.ts";
+
+import { feature, plan } from "synza";
+import { createSynzaClient } from "synza/client";
+import {
+  acceptReadyVersions,
+  retainCatalogVersions,
+  SynzaError,
+  type Identify,
+} from "synza/effect";
+
+import { makeBillingReads } from "#billing/billing.read.ts";
+import { makePurchaseIntegration } from "#subscription/purchase.binding.ts";
+import { bindSynzaOperations } from "#test/synza/synza.binding.ts";
+import { startSynzaRuntime } from "#test/synza/synza.runtime.ts";
+
 import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 
 const provider = {
   occupiedPlanVersions: () => Effect.succeed([]),

@@ -1,8 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, Logger, Scope } from "effect";
 import { TestClock } from "effect/testing";
+
 import { SynzaError } from "synza/effect";
-import { startSynzaRuntime } from "../../src/setup/synza.runtime.ts";
+
+import { startSynzaRuntime } from "#setup/synza.runtime.ts";
 
 // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
 describe("Synza runtime startup", () => {

@@ -1,5 +1,6 @@
 import { Console, Effect } from "effect";
 import { Command, Flag } from "effect/cli";
+
 import { generate } from "./generate.ts";
 import { GenerationError } from "./schema.ts";
 

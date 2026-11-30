@@ -42,6 +42,8 @@ Browser SDK
 
 Trusted server calls bypass HTTP. The [[billingApi#Execution surfaces|Promise and Effect surfaces]] expose the same billing behavior, not separate implementations. The configured HTTP handler routes requests to those operations under [[billingApi#Client commands|Billing API]]. [[setup|Setup]] owns startup and admission; [[deployment|Deployment]] owns execution targets and their verification limits.
 
+[[setup#Integration configuration and lifecycle#Package-integration interfaces|Setup]] owns integration-package API access.
+
 Configured Synza binds core Customer and Subscription operations directly. Integrations supply capabilities, not replacement core commands. Direct Stripe subscription entry points delegate shared orchestration to core.
 
 Customer binding follows `Synza → Synza setup → Stripe provider operations`. Provider work is optional. This shows ownership, not a mandatory setup step for every command.

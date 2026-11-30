@@ -1,9 +1,10 @@
 import { Data, Effect, Predicate, Schema } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
-import type { CatalogTables } from "../catalog/catalog.storage.ts";
-import type { CoverageInterval } from "../jazz/billing.payloads.ts";
-import { billingStorageErrorCode } from "../error/billingStorageError.ts";
+
+import type { CatalogTables } from "#catalog/catalog.storage.ts";
+import { billingStorageErrorCode } from "#error/billingStorageError.ts";
+import type { CoverageInterval } from "#jazz/billing.payloads.ts";
 
 export class CustomerError extends Data.TaggedError("CustomerError")<{
   readonly code:
@@ -43,9 +44,10 @@ export type CustomerRow = Cell & {
   readonly billingSequence: bigint;
   readonly removalId: string | null;
 };
-type CustomerTable = TableProxy<CustomerRow, StoredCustomerInsert> & QueryBuilder<CustomerRow> & {
-  where(filter: { customerId: string } | { id: string }): QueryBuilder<CustomerRow>;
-};
+type CustomerTable = TableProxy<CustomerRow, StoredCustomerInsert> &
+  QueryBuilder<CustomerRow> & {
+    where(filter: { customerId: string } | { id: string }): QueryBuilder<CustomerRow>;
+  };
 type OwnedTable<Row extends Cell, Init> = TableProxy<Row, Init> & {
   where(filter: { customerId: string }): QueryBuilder<Row>;
 };

@@ -1,11 +1,12 @@
 import { Cause, Effect } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
-import type { BillingReads } from "../billing/billingRead.model.ts";
+
+import type { BillingReads } from "#billing/billingRead.model.ts";
 import {
   readCustomerSubscriptions,
   type CustomerSubscriptionTables,
   type SubscriptionSummary,
-} from "../customer/customer.query.ts";
+} from "#customer/customer.query.ts";
 
 type Payload = {
   readonly customerId: string;

@@ -1,5 +1,5 @@
-import { SynzaError } from "../error/synzaError.ts";
-import { nonnegativeCounter } from "../jazz/quantity.ts";
+import { SynzaError } from "#error/synzaError.ts";
+import { nonnegativeCounter } from "#jazz/quantity.ts";
 
 // @lat: [[subscriptions#Assignment identity]]
 // Callers select occupancy, sequence, and coverage under their own acceptance

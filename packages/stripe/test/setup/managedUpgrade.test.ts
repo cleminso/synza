@@ -4,7 +4,9 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+
 import { assert, describe, it } from "vitest";
+
 import { createHostDirectory } from "../../../cli/test/host.fixture.ts";
 
 const execute = promisify(execFile);
@@ -15,7 +17,6 @@ const jazzExecutable = fileURLToPath(
 const stripeModule = createRequire(new URL("../../src/index.ts", import.meta.url)).resolve(
   "stripe",
 );
-const sourceUrl = (relative: string) => JSON.stringify(new URL(relative, import.meta.url).href);
 
 // @lat: [[setup#Integration configuration and lifecycle#Host-managed generation]]
 // @lat: [[storage#Storage modes]]
@@ -164,10 +165,8 @@ describe("populated managed SQLite schema migration", () => {
       join(directory, "schema.ts"),
       `
       import { schema as s } from "jazz-tools";
-      import { billingTables } from ${sourceUrl("../../../synza/src/jazz/billing.schema.ts")};
-      import { billingPermissions } from ${sourceUrl("../../../synza/src/jazz/billing.permissions.ts")};
-      import { stripeTables } from ${sourceUrl("../../src/jazz/stripe.schema.ts")};
-      import { stripePermissions } from ${sourceUrl("../../src/jazz/stripe.permissions.ts")};
+      import { billingTables, billingPermissions } from "synza/jazz";
+      import { stripeTables, stripePermissions } from "@synza/stripe/schema";
       export const schema = s.defineSchema({
         ...billingTables,
         ...stripeTables,

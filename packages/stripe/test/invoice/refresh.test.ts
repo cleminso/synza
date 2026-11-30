@@ -1,17 +1,20 @@
 import { assert, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber } from "effect";
 import { JazzError, type JazzDb } from "jazz-tools/effect";
+
 import { billingTransaction, SynzaError } from "synza/effect";
-import { consumeInvoiceObservation } from "../../src/invoice/consumeNotification.ts";
-import { prepareInvoiceObservation } from "../../src/invoice/observation.service.ts";
-import { InvoiceObservationChanged } from "../../src/invoice/projection.storage.ts";
-import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
-import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
-import { claimWebhookEvent } from "../../src/webhook/attempts.ts";
-import type { WebhookProcessingInput } from "../../src/webhook/processing.schema.ts";
+
+import { stripeApiVersion } from "#internal/stripeRequest.ts";
+import { consumeInvoiceObservation } from "#invoice/consumeNotification.ts";
+import { prepareInvoiceObservation } from "#invoice/observation.service.ts";
+import { InvoiceObservationChanged } from "#invoice/projection.storage.ts";
+import { claimWebhookEvent } from "#webhook/attempts.ts";
+import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
+import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+
+import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { makeInvoicePaidTransport, seedInvoicePaid } from "../fixtures/invoicePaid.fixture.ts";
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 
 const inputFor = (
   seed: Effect.Success<ReturnType<typeof seedInvoicePaid>>,

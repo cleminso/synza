@@ -1,5 +1,6 @@
 import type { Effect } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
+
 import { check, report } from "synza";
 import {
   check as checkEffect,
@@ -7,7 +8,9 @@ import {
   upsertCustomer,
   type CustomerError,
 } from "synza/effect";
-import type { CustomerProvider } from "../src/customer/customer.ts";
+
+import type { CustomerProvider } from "#customer/customer.ts";
+
 import { app } from "../test/fixtures/generatedHost/jazz.generated.ts";
 
 // @lat: [[billingApi#Allowance checks and reporting]]

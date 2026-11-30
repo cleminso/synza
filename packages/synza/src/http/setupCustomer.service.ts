@@ -1,24 +1,20 @@
 import { Effect } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
-import { resolveReturnDestination } from "../billing/returnDestination.model.ts";
-import type { CustomerProvider, CustomerTables } from "../customer/customer.ts";
-import { upsertCustomerWithNotification } from "../customer/upsertCustomer.command.ts";
-import { SynzaError } from "../error/synzaError.ts";
-import { billingOperationError } from "../error/billingOperationError.ts";
+
+import type { BillingReads } from "#billing/billingRead.model.ts";
+import { resolveReturnDestination } from "#billing/returnDestination.model.ts";
+import type { CustomerProvider, CustomerTables } from "#customer/customer.ts";
+import { upsertCustomerWithNotification } from "#customer/upsertCustomer.command.ts";
+import { billingOperationError } from "#error/billingOperationError.ts";
+import { SynzaError } from "#error/synzaError.ts";
 import {
   notifySubscriptionChange,
   type SubscriptionCallbacks,
-} from "../subscription/callbacks.service.ts";
-import {
-  preparePurchase,
-  resolvePurchaseIntent,
-} from "../subscription/purchaseAdmission.service.ts";
-import type {
-  PurchaseCoreTables,
-  PurchaseStore,
-} from "../subscription/purchaseIntegration.model.ts";
+} from "#subscription/callbacks.service.ts";
+import { preparePurchase, resolvePurchaseIntent } from "#subscription/purchaseAdmission.service.ts";
+import type { PurchaseCoreTables, PurchaseStore } from "#subscription/purchaseIntegration.model.ts";
+
 import type { BillingCommand, CustomerIdentity } from "./billing.handler.ts";
-import type { BillingReads } from "../billing/billingRead.model.ts";
 
 // @lat: [[setupCustomer#Execution flow]]
 // Setup shares public upsert acceptance, reconciliation, and default notifications.

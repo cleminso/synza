@@ -1,22 +1,26 @@
 import { Effect } from "effect";
 import type { JazzError, JazzTransaction } from "jazz-tools/effect";
-import { billingTransaction, SynzaError } from "synza/effect";
-import {
-  preparePaymentMethodObservation,
-  retryPaymentMethodObservation,
-} from "./observation.service.ts";
-import {
-  preparePaymentDefaultObservation,
-  retryPaymentDefaultObservation,
-} from "./defaultObservation.service.ts";
-import { sameWebhookProcessingInput } from "../webhook/processing.schema.ts";
-import { webhookCompletionError } from "../webhook/acceptance.ts";
+
+import { SynzaError } from "synza/error";
+import { billingTransaction } from "synza/jazz";
+
+import { webhookCompletionError } from "#webhook/acceptance.ts";
+import { sameWebhookProcessingInput } from "#webhook/processing.schema.ts";
 import {
   markWebhookProcessed,
   readWebhookClaim,
   webhookStorageError,
   type WebhookTables,
-} from "../webhook/webhook.storage.ts";
+} from "#webhook/webhook.storage.ts";
+
+import {
+  preparePaymentDefaultObservation,
+  retryPaymentDefaultObservation,
+} from "./defaultObservation.service.ts";
+import {
+  preparePaymentMethodObservation,
+  retryPaymentMethodObservation,
+} from "./observation.service.ts";
 
 type Options = Parameters<typeof preparePaymentMethodObservation>[0] &
   Parameters<typeof preparePaymentDefaultObservation>[0] & {

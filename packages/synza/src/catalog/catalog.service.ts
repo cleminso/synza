@@ -1,6 +1,8 @@
 import { DateTime, Effect, Option } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
-import { billingTransaction } from "../jazz/billingTransaction.ts";
+
+import { billingTransaction } from "#jazz/billingTransaction.ts";
+
 import {
   CatalogValidationError,
   CatalogReadinessError,

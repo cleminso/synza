@@ -1,11 +1,13 @@
-import { assert, describe, it } from "@effect/vitest";
 import { throws } from "node:assert/strict";
-import { resolveReturnDestination } from "../../src/billing/returnDestination.model.ts";
+
+import { assert, describe, it } from "@effect/vitest";
+
+import { resolveReturnDestination } from "#billing/returnDestination.model.ts";
 import {
   captureDestinations,
   PurchaseError,
   resolveDestinations,
-} from "../../src/subscription/purchase.model.ts";
+} from "#subscription/purchase.model.ts";
 
 // @lat: [[billingApi#Return destinations]]
 describe("shared return destinations", () => {

@@ -1,23 +1,21 @@
 import { DateTime, Effect, Schema } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
-import type { BillingReads, Page, SubscriptionObservation } from "../billing/billingRead.model.ts";
-import type { ResetInterval } from "../catalog/catalog.model.ts";
-import { allowanceAt } from "../entitlement/accounting.model.ts";
+
+import type { BillingReads, Page, SubscriptionObservation } from "#billing/billingRead.model.ts";
+import type { ResetInterval } from "#catalog/catalog.model.ts";
+import { allowanceAt } from "#entitlement/accounting.model.ts";
 import {
   accountingError,
   invalidInput,
   mapAllowanceError,
-} from "../entitlement/entitlement.model.ts";
-import { reconcileEntitlements } from "../entitlement/entitlement.storage.ts";
-import type {
-  AllowanceTables,
-  Assignment,
-  Entitlement,
-} from "../entitlement/entitlement.tables.ts";
-import { billingTransaction } from "../jazz/billingTransaction.ts";
-import { nextSequence, nonnegativeCounter } from "../jazz/quantity.ts";
-import { assignmentStateAt } from "../subscription/assignment.model.ts";
-import type { SubscriptionTables } from "../subscription/assignment.storage.ts";
+} from "#entitlement/entitlement.model.ts";
+import { reconcileEntitlements } from "#entitlement/entitlement.storage.ts";
+import type { AllowanceTables, Assignment, Entitlement } from "#entitlement/entitlement.tables.ts";
+import { billingTransaction } from "#jazz/billingTransaction.ts";
+import { nextSequence, nonnegativeCounter } from "#jazz/quantity.ts";
+import { assignmentStateAt } from "#subscription/assignment.model.ts";
+import type { SubscriptionTables } from "#subscription/assignment.storage.ts";
+
 import {
   CustomerError,
   CustomerIdSchema,
@@ -67,7 +65,8 @@ type CustomerQueryTables = SubscriptionTables & {
 export type CustomerSubscriptionTables = Pick<
   SubscriptionTables,
   "synza_products" | "synza_subscriptions"
-> & Pick<CustomerTables, "synza_customers">;
+> &
+  Pick<CustomerTables, "synza_customers">;
 
 const readPlanId = Effect.fnUntraced(function* (
   tx: JazzTransaction,

@@ -298,6 +298,10 @@ importers:
       synza:
         specifier: workspace:*
         version: link:../synza
+    devDependencies:
+      '@synza/stripe':
+        specifier: workspace:*
+        version: link:../stripe
 
   packages/stripe:
     dependencies:

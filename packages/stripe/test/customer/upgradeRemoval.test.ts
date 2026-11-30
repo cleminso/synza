@@ -1,13 +1,15 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import type Stripe from "stripe";
-import { prepareStripeCustomerRemoval } from "../../src/customer/removeStripeCustomer.command.ts";
-import { stripeRequestOptions } from "../../src/internal/stripeRequest.ts";
-import type { RequestStep } from "../../src/jazz/stripe.payloads.ts";
-import { app } from "../fixtures/generatedHost/jazz.generated.ts";
-import { seedUpgradePurchase, makeUpgradeTransport } from "../fixtures/upgradePurchase.fixture.ts";
+
+import { prepareStripeCustomerRemoval } from "#customer/removeStripeCustomer.command.ts";
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
+import type { RequestStep } from "#jazz/stripe.payloads.ts";
+
 import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { boundary, scheduledAt, sourceStartsAt } from "../fixtures/scheduledFree.fixture.ts";
+import { seedUpgradePurchase, makeUpgradeTransport } from "../fixtures/upgradePurchase.fixture.ts";
 
 // @lat: [[stripeExecution#Customer removal coordination]]
 // Native Jazz storage and SDK HTTP doubles; no live Stripe.

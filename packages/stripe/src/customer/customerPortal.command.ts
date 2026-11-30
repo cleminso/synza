@@ -1,8 +1,11 @@
 import { DateTime, Effect, Schema } from "effect";
 import Stripe from "stripe";
-import { SynzaError } from "synza/effect";
-import { makeStripeClient } from "../internal/stripeClient.ts";
-import { stripeRequestOptions } from "../internal/stripeRequest.ts";
+
+import { SynzaError } from "synza/error";
+
+import { makeStripeClient } from "#internal/stripeClient.ts";
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
+
 import {
   customerTransaction,
   readAssociation,

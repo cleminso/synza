@@ -1,16 +1,19 @@
 import { Effect } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
-import { SynzaError } from "synza/effect";
-import type { SubscriptionCallbacks } from "../../../synza/src/subscription/callbacks.service.ts";
-import { stripeCustomerProvider } from "../customer/customer.binding.ts";
-import { createStripeCustomerPortalSession } from "../customer/customerPortal.command.ts";
-import { makeBillingReads, type BillingReadTables } from "../billing/billing.read.ts";
-import { makePurchaseIntegration } from "../subscription/purchase.binding.ts";
-import { makeStripeClient } from "../internal/stripeClient.ts";
-import { stripeRequestOptions } from "../internal/stripeRequest.ts";
-import { stripeDestination } from "../internal/stripeDestination.ts";
-import { makeStripeWebhookIngress } from "../webhook/webhook.ingress.ts";
+
+import { SynzaError } from "synza/error";
+import type { SubscriptionCallbacks } from "synza/subscription";
+
+import { makeBillingReads, type BillingReadTables } from "#billing/billing.read.ts";
+import { stripeCustomerProvider } from "#customer/customer.binding.ts";
+import { createStripeCustomerPortalSession } from "#customer/customerPortal.command.ts";
+import { makeStripeClient } from "#internal/stripeClient.ts";
+import { stripeDestination } from "#internal/stripeDestination.ts";
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
+import { makePurchaseIntegration } from "#subscription/purchase.binding.ts";
+import { makeStripeWebhookIngress } from "#webhook/webhook.ingress.ts";
+
 import { makeStripeProcessor, type StripeProcessorTables } from "./stripe.processor.ts";
 
 // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]

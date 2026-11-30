@@ -1,11 +1,10 @@
 import { DateTime, Effect, Schema } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
-import { billingTransaction, SynzaError } from "synza/effect";
-import {
-  readWebhookEvent,
-  webhookStorageError,
-  type WebhookTables,
-} from "./webhook.storage.ts";
+
+import { SynzaError } from "synza/error";
+import { billingTransaction } from "synza/jazz";
+
+import { readWebhookEvent, webhookStorageError, type WebhookTables } from "./webhook.storage.ts";
 
 // Internal processing bounds, not Stripe SDK retries or delivery retention.
 export const webhookClaimLeaseMilliseconds = 60_000;

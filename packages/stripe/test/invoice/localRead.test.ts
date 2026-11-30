@@ -1,16 +1,22 @@
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
+
 import { billingTransaction, SynzaError } from "synza/effect";
-import { makeBillingReads } from "../../src/billing/billing.read.ts";
+
+import { makeBillingReads } from "#billing/billing.read.ts";
+
+import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import {
   app,
   type SynzaStripeInvoicePaymentSummaries,
 } from "../fixtures/generatedHost/jazz.generated.ts";
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { seedInvoicePaid } from "../fixtures/invoicePaid.fixture.ts";
 
 const instant = new Date("2026-01-01T00:00:00.000Z");
-const allocation = <Amount extends string | null>(invoicePaymentId: string, amountPaid: Amount) => ({
+const allocation = <Amount extends string | null>(
+  invoicePaymentId: string,
+  amountPaid: Amount,
+) => ({
   invoicePaymentId,
   paymentType: "payment_record" as const,
   paymentId: "pyr_shared",

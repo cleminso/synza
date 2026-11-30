@@ -1,7 +1,9 @@
-import Stripe from "stripe";
 import { Clock, Effect } from "effect";
+import Stripe from "stripe";
+
+import type { RequestStep } from "#jazz/stripe.payloads.ts";
+
 import { isWithinStripeRetryWindow } from "./stripeRequest.ts";
-import type { RequestStep } from "../jazz/stripe.payloads.ts";
 
 // @lat: [[stripe#Remote execution and local acceptance]]
 // The transport runs before every SDK attempt, including retries after backoff.

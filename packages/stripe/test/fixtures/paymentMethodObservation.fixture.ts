@@ -2,10 +2,12 @@ import { assert } from "@effect/vitest";
 import { Effect } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
-import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
-import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
-import type { WebhookProcessingInput } from "../../src/webhook/processing.schema.ts";
-import { claimWebhookEvent } from "../../src/webhook/attempts.ts";
+
+import { stripeApiVersion } from "#internal/stripeRequest.ts";
+import { claimWebhookEvent } from "#webhook/attempts.ts";
+import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
+import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+
 import { app } from "./generatedHost/jazz.generated.ts";
 import { makeInvoicePaidTransport, seedInvoicePaid } from "./invoicePaid.fixture.ts";
 

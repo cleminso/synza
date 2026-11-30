@@ -1,13 +1,15 @@
 import { Effect } from "effect";
 import type Stripe from "stripe";
-import { SynzaError } from "synza/effect";
-import type { PriceTerms } from "../catalog/stripePriceTerms.provider.ts";
-import type { AppliedTerms } from "../jazz/stripe.payloads.ts";
-import type { InvoiceRevision } from "../invoice/projection.storage.ts";
+
+import { SynzaError } from "synza/error";
+
+import type { PriceTerms } from "#catalog/stripePriceTerms.provider.ts";
+import type { InvoiceRevision } from "#invoice/projection.storage.ts";
+import type { AppliedTerms } from "#jazz/stripe.payloads.ts";
 import {
   verifySubscriptionEvidence,
   type VerifiedSubscriptionEvidence,
-} from "../subscription/evidence.provider.ts";
+} from "#subscription/evidence.provider.ts";
 
 export type VerifiedCheckoutActivation = VerifiedSubscriptionEvidence & {
   readonly appliedTerms: AppliedTerms;

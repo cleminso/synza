@@ -2,29 +2,32 @@ import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { JazzError, JazzWriteRejected, type JazzDb } from "jazz-tools/effect";
+
 import { billingTransaction, clearFutureAssignment, SynzaError } from "synza/effect";
-import { makeBillingReads } from "../../src/billing/billing.read.ts";
+
+import { makeBillingReads } from "#billing/billing.read.ts";
+import { acceptAssignmentObservation } from "#subscription/observation.storage.ts";
+import { continuePaidPurchase } from "#subscription/paidPurchase.service.ts";
 import {
   prepareSubscriptionReconciliation,
   reconcileSubscription,
-} from "../../src/subscription/reconciliation.service.ts";
-import { continuePaidPurchase } from "../../src/subscription/paidPurchase.service.ts";
-import { acceptAssignmentObservation } from "../../src/subscription/observation.storage.ts";
+} from "#subscription/reconciliation.service.ts";
+
+import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import {
   assertRenewedAllowances,
   makeInvoicePaidTransport,
   renewalEndsAt,
   seedInvoicePaid,
 } from "../fixtures/invoicePaid.fixture.ts";
-import { makeUpgradeTransport, seedUpgradePurchase } from "../fixtures/upgradePurchase.fixture.ts";
-import { app } from "../fixtures/generatedHost/jazz.generated.ts";
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import {
   boundary,
   makeScheduledFreeTransport,
   seedScheduledFree,
   sourceStartsAt,
 } from "../fixtures/scheduledFree.fixture.ts";
+import { makeUpgradeTransport, seedUpgradePurchase } from "../fixtures/upgradePurchase.fixture.ts";
 
 const seedAliases = Effect.fnUntraced(function* () {
   const db = yield* openWebhookStore();
@@ -324,25 +327,29 @@ it.effect("historical settlement preserves all current alias observations", () =
     assert.deepStrictEqual(after.stripeSubscriptions, before.stripeSubscriptions);
     assert.deepStrictEqual(
       after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!.acceptedCoverage,
-      [{
-        startsAt: new Date(sourceStartsAt).toISOString(),
-        endsAt: new Date(renewalEndsAt).toISOString(),
-      }],
+      [
+        {
+          startsAt: new Date(sourceStartsAt).toISOString(),
+          endsAt: new Date(renewalEndsAt).toISOString(),
+        },
+      ],
     );
     assertRenewedAllowances(before, after, seed);
     assert.deepStrictEqual(
       after.stripeInvoices.find((row) => row.invoiceId === seed.input.invoiceId)!.lineEvidence,
-      [{
-        lineId: "il_renewal",
-        operationId: seed.sourceOperationId,
-        assignmentId: seed.sourceAssignmentId,
-        subscriptionId: seed.subscriptionId,
-        subscriptionItemId: seed.subscriptionItemId,
-        priceId: seed.stripePriceId,
-        periodStartsAt: new Date(boundary).toISOString(),
-        periodEndsAt: new Date(renewalEndsAt).toISOString(),
-        proration: false,
-      }],
+      [
+        {
+          lineId: "il_renewal",
+          operationId: seed.sourceOperationId,
+          assignmentId: seed.sourceAssignmentId,
+          subscriptionId: seed.subscriptionId,
+          subscriptionItemId: seed.subscriptionItemId,
+          priceId: seed.stripePriceId,
+          periodStartsAt: new Date(boundary).toISOString(),
+          periodEndsAt: new Date(renewalEndsAt).toISOString(),
+          proration: false,
+        },
+      ],
     );
     assert.isTrue(transport.requests.every((request) => request.method === "GET"));
   }),
@@ -381,38 +388,44 @@ for (const transition of ["resume", "upgrade"] as const) {
           ...db,
           serializableTransaction: (body) => {
             let clearanceStaged = false;
-            return db.serializableTransaction((tx) =>
-              Effect.gen(function* () {
-                const result = yield* body(tx);
-                const operations = yield* tx.all(app.synza_stripe_subscription.where({
-                  id: seed.operationId,
-                }));
-                const confirmed = operations[0]?.retainedRequests?.some(
-                  (request) =>
-                    request.outcome === "verifiedResult" &&
-                    request.route === `/v1/subscriptions/${seed.subscriptionId}`,
-                );
-                if (!injected && confirmed) {
-                  injected = true;
-                  clearanceStaged = true;
-                  if (verdict === "rejected" || verdict === "serializationConflict")
-                    return yield* new JazzWriteRejected({
-                      transactionId: "rejected-clearance",
-                      code: verdict === "rejected" ? "permission_denied" : "serialization_conflict",
-                      reason: "Injected rejection after clearance staging.",
-                    });
-                }
-                return result;
-              }),
-            ).pipe(
-              Effect.filterOrFail(
-                () => !clearanceStaged || verdict !== "unknownAfterAcceptance",
-                () => new JazzError({
-                  operation: "serializableTransaction",
-                  cause: "Injected lost clearance confirmation after acceptance.",
+            return db
+              .serializableTransaction((tx) =>
+                Effect.gen(function* () {
+                  const result = yield* body(tx);
+                  const operations = yield* tx.all(
+                    app.synza_stripe_subscription.where({
+                      id: seed.operationId,
+                    }),
+                  );
+                  const confirmed = operations[0]?.retainedRequests?.some(
+                    (request) =>
+                      request.outcome === "verifiedResult" &&
+                      request.route === `/v1/subscriptions/${seed.subscriptionId}`,
+                  );
+                  if (!injected && confirmed) {
+                    injected = true;
+                    clearanceStaged = true;
+                    if (verdict === "rejected" || verdict === "serializationConflict")
+                      return yield* new JazzWriteRejected({
+                        transactionId: "rejected-clearance",
+                        code:
+                          verdict === "rejected" ? "permission_denied" : "serialization_conflict",
+                        reason: "Injected rejection after clearance staging.",
+                      });
+                  }
+                  return result;
                 }),
-              ),
-            );
+              )
+              .pipe(
+                Effect.filterOrFail(
+                  () => !clearanceStaged || verdict !== "unknownAfterAcceptance",
+                  () =>
+                    new JazzError({
+                      operation: "serializableTransaction",
+                      cause: "Injected lost clearance confirmation after acceptance.",
+                    }),
+                ),
+              );
           },
         };
         const options = {
@@ -470,7 +483,10 @@ for (const transition of ["resume", "upgrade"] as const) {
               assert.strictEqual(alias.status, "active");
               assert.strictEqual(alias.cancelAtPeriodEnd, false);
             }
-            assert.lengthOf(transport.requests.filter((request) => request.method !== "GET"), 1);
+            assert.lengthOf(
+              transport.requests.filter((request) => request.method !== "GET"),
+              1,
+            );
           }
           return;
         }
@@ -481,7 +497,9 @@ for (const transition of ["resume", "upgrade"] as const) {
             verdict === "rejected" ? "INTERNAL_ERROR" : "OUTCOME_UNKNOWN",
           );
         const interrupted = yield* billingState(db);
-        const operation = interrupted.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
+        const operation = interrupted.stripeSubscriptions.find(
+          (row) => row.id === seed.operationId,
+        )!;
         assert.strictEqual(operation.outcome, "unresolved");
         const retained = operation.retainedRequests!.find(
           (request) => request.route === `/v1/subscriptions/${seed.subscriptionId}`,
@@ -506,7 +524,8 @@ for (const transition of ["resume", "upgrade"] as const) {
             "ended",
           );
           assert.strictEqual(
-            interrupted.stripeSubscriptions.find((row) => row.id === seed.sourceOperationId)!.cancelAtPeriodEnd,
+            interrupted.stripeSubscriptions.find((row) => row.id === seed.sourceOperationId)!
+              .cancelAtPeriodEnd,
             false,
           );
         }
@@ -524,11 +543,13 @@ for (const transition of ["resume", "upgrade"] as const) {
         const replayed = accepted.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
         assert.strictEqual(replayed.requestKey, seed.requestKey);
         assert.strictEqual(
-          replayed.retainedRequests!.find((request) => request.requestId === retained.requestId)!.outcome,
+          replayed.retainedRequests!.find((request) => request.requestId === retained.requestId)!
+            .outcome,
           "verifiedResult",
         );
         assert.strictEqual(
-          replayed.retainedRequests!.find((request) => request.requestId === retained.requestId)!.observedResourceId,
+          replayed.retainedRequests!.find((request) => request.requestId === retained.requestId)!
+            .observedResourceId,
           seed.subscriptionId,
         );
         assert.lengthOf(

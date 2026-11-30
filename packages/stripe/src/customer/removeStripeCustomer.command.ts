@@ -1,17 +1,38 @@
 import { DateTime, Effect, Option, Predicate, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
-import { SynzaError } from "synza/effect";
-import type { RemovalCleanup, RequestStep } from "../jazz/stripe.payloads.ts";
+
+import { SynzaError } from "synza/error";
+import { selectPaidPurchaseTransition } from "synza/subscription";
+
+import {
+  acceptUnsentCheckoutRemoval,
+  reconcileCheckoutForRemoval,
+} from "#checkout/purchase.service.ts";
+import {
+  checkoutRoute,
+  isUnsentCheckout,
+  readCheckoutPurchase,
+} from "#checkout/purchase.storage.ts";
+import { makeStripeClient } from "#internal/stripeClient.ts";
+import { stripeRequestOptions as settings } from "#internal/stripeRequest.ts";
+import { resourceId } from "#internal/stripeResource.ts";
+import type { RemovalCleanup, RequestStep } from "#jazz/stripe.payloads.ts";
 import {
   AppliedTermsSchema,
   CapturedIntentSchema,
   RetainedRequestsReadSchema,
   UpgradeParametersSchema,
-} from "../jazz/stripe.payloads.ts";
-import { makeStripeClient } from "../internal/stripeClient.ts";
-import { stripeRequestOptions as settings } from "../internal/stripeRequest.ts";
-import { resourceId } from "../internal/stripeResource.ts";
+} from "#jazz/stripe.payloads.ts";
+import {
+  decodeSourcePeriodEvidence,
+  readSourceInvoiceLines,
+  selectOriginalSourcePeriod,
+  type SourcePeriodEvidence,
+} from "#subscription/paidPurchase.storage.ts";
+import { recoverScheduleCreation } from "#subscription/paidTransition.provider.ts";
+import type { PurchaseOperation } from "#subscription/purchase.storage.ts";
+
 import {
   connectStripeCustomer,
   customerPages,
@@ -27,24 +48,6 @@ import {
   type StripeCustomerOptions,
 } from "./customer.storage.ts";
 import { destinationFields, reconcileSync } from "./syncStripeCustomer.command.ts";
-import {
-  acceptUnsentCheckoutRemoval,
-  reconcileCheckoutForRemoval,
-} from "../checkout/purchase.service.ts";
-import {
-  checkoutRoute,
-  isUnsentCheckout,
-  readCheckoutPurchase,
-} from "../checkout/purchase.storage.ts";
-import type { PurchaseOperation } from "../subscription/purchase.storage.ts";
-import {
-  decodeSourcePeriodEvidence,
-  readSourceInvoiceLines,
-  selectOriginalSourcePeriod,
-  type SourcePeriodEvidence,
-} from "../subscription/paidPurchase.storage.ts";
-import { recoverScheduleCreation } from "../subscription/paidTransition.provider.ts";
-import { selectPaidPurchaseTransition } from "../../../synza/src/subscription/purchase.policy.ts";
 
 type CleanupScope = Pick<CustomerConnection, "accountId" | "livemode">;
 type Operation = { customerId: string; removalId: string; scope?: CleanupScope };
@@ -425,9 +428,11 @@ const stoppedPaidTransition = Effect.fnUntraced(function* (
         const sourceEvidence: SourcePeriodEvidence[] = [];
         for (const history of original) {
           if (Option.isNone(decodeAppliedTerms(history.appliedTerms))) return false;
-          sourceEvidence.push(yield* decodeSourcePeriodEvidence(history).pipe(
-            Effect.mapError((error) => unknownOutcome(error.message)),
-          ));
+          sourceEvidence.push(
+            yield* decodeSourcePeriodEvidence(history).pipe(
+              Effect.mapError((error) => unknownOutcome(error.message)),
+            ),
+          );
         }
         const fact = yield* Effect.result(
           Effect.try({

@@ -1,5 +1,7 @@
-import { assert, it } from "@effect/vitest";
 import { existsSync } from "node:fs";
+
+import { assert, it } from "@effect/vitest";
+
 import packageDefinition from "../../package.json" with { type: "json" };
 
 // @lat: [[setup#Integration configuration and lifecycle]]

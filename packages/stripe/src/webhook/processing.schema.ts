@@ -1,5 +1,6 @@
 import { Schema } from "effect";
-import { stripeApiVersion } from "../internal/stripeRequest.ts";
+
+import { stripeApiVersion } from "#internal/stripeRequest.ts";
 
 // @lat: [[stripeNotifications#Notifications and reconciliation]]
 // These identities come from a verified snapshot and trusted destination.
@@ -50,9 +51,11 @@ const paymentMethodInput = Schema.Struct({
     livemode: Schema.Boolean,
     stripeCustomerId: Schema.NullOr(Schema.NonEmptyString),
   }),
-}).check(Schema.makeFilter(
-  (input) => input.detached === (input.webhookIdentities.type === "payment_method.detached"),
-));
+}).check(
+  Schema.makeFilter(
+    (input) => input.detached === (input.webhookIdentities.type === "payment_method.detached"),
+  ),
+);
 const paymentDefaultInput = Schema.Struct({
   version: Schema.Literal(1),
   kind: Schema.Literal("paymentDefault"),
@@ -71,11 +74,13 @@ const paymentDefaultInput = Schema.Struct({
     livemode: Schema.Boolean,
     stripeCustomerId: Schema.NonEmptyString,
   }),
-}).check(Schema.makeFilter(
-  (input) => input.resource === "customer"
-    ? input.subscriptionId === null && input.webhookIdentities.type === "customer.updated"
-    : input.subscriptionId !== null && input.webhookIdentities.type !== "customer.updated",
-));
+}).check(
+  Schema.makeFilter((input) =>
+    input.resource === "customer"
+      ? input.subscriptionId === null && input.webhookIdentities.type === "customer.updated"
+      : input.subscriptionId !== null && input.webhookIdentities.type !== "customer.updated",
+  ),
+);
 
 const checkoutCompletedInput = Schema.Struct({
   version: Schema.Literal(1),

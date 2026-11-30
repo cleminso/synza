@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+
 import { Effect } from "effect";
 import {
   createJazz,
@@ -8,8 +10,9 @@ import {
   type Jazz,
   type JazzStore,
 } from "jazz-tools/backend";
-import { resolve } from "node:path";
-import { SynzaError } from "../error/synzaError.ts";
+
+import { SynzaError } from "#error/synzaError.ts";
+
 import { validateBillingCompatibility } from "./billingCompatibility.ts";
 import type { BillingApp, BillingDefinitions, SynzaPlugin } from "./synza.plugin.ts";
 

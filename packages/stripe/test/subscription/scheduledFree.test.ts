@@ -2,15 +2,16 @@ import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { JazzError, type JazzDb } from "jazz-tools/effect";
+
 import { SynzaError } from "synza";
 import { check, terminateAssignment } from "synza/effect";
-import { RetainedRequestsReadSchema } from "../../src/jazz/stripe.payloads.ts";
-import { consumeSubscriptionUpdate } from "../../src/subscription/consumeLifecycleNotification.ts";
-import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
-import {
-  claimWebhookEvent,
-  webhookClaimLeaseMilliseconds,
-} from "../../src/webhook/attempts.ts";
+
+import { RetainedRequestsReadSchema } from "#jazz/stripe.payloads.ts";
+import { consumeSubscriptionUpdate } from "#subscription/consumeLifecycleNotification.ts";
+import { claimWebhookEvent, webhookClaimLeaseMilliseconds } from "#webhook/attempts.ts";
+import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+
+import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import {
   boundary,
@@ -19,7 +20,6 @@ import {
   seedScheduledFree,
   sourceStartsAt,
 } from "../fixtures/scheduledFree.fixture.ts";
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 
 const admit = Effect.fnUntraced(function* (
   db: JazzDb,

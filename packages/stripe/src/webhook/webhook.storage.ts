@@ -1,7 +1,9 @@
 import { DateTime, Effect, Predicate, Schema } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
-import { billingStorageErrorCode, SynzaError } from "synza/effect";
+
+import { billingStorageErrorCode, SynzaError } from "synza/error";
+
 import { WebhookProcessingInputSchema } from "./processing.schema.ts";
 
 export type WebhookEvent = {
@@ -45,8 +47,9 @@ type WebhookEventInsert = {
 
 export type WebhookTables = {
   readonly synza_stripe_webhook_event: TableProxy<WebhookEvent, WebhookEventInsert> & {
-    where(filter: { id: string } | { eventId: string } |
-      { paymentMethodId: string; type: string }): QueryBuilder<WebhookEvent>;
+    where(
+      filter: { id: string } | { eventId: string } | { paymentMethodId: string; type: string },
+    ): QueryBuilder<WebhookEvent>;
   };
 };
 
@@ -64,30 +67,46 @@ export function hasValidWebhookState(row: WebhookEvent) {
     return false;
   const noClaim = row.claimId === null && row.claimedAt === null;
   if (row.status === "processed")
-    return row.attemptCount > 0 && noClaim && row.nextAttemptAt === null && row.blockedReason === null &&
-      validInstant(row.processedAt) && row.error === null;
+    return (
+      row.attemptCount > 0 &&
+      noClaim &&
+      row.nextAttemptAt === null &&
+      row.blockedReason === null &&
+      validInstant(row.processedAt) &&
+      row.error === null
+    );
   if (row.processedAt !== null) return false;
   if (row.status === "pending")
     return noClaim && validInstant(row.nextAttemptAt) && row.blockedReason === null;
   if (row.status === "blocked")
-    return noClaim && row.nextAttemptAt === null &&
-      typeof row.blockedReason === "string" && row.blockedReason.length > 0;
-  return row.status === "processing" && row.attemptCount > 0 &&
-    typeof row.claimId === "string" && row.claimId.length > 0 &&
-    validInstant(row.claimedAt) && row.nextAttemptAt === null &&
-    row.blockedReason === null && row.error === null;
+    return (
+      noClaim &&
+      row.nextAttemptAt === null &&
+      typeof row.blockedReason === "string" &&
+      row.blockedReason.length > 0
+    );
+  return (
+    row.status === "processing" &&
+    row.attemptCount > 0 &&
+    typeof row.claimId === "string" &&
+    row.claimId.length > 0 &&
+    validInstant(row.claimedAt) &&
+    row.nextAttemptAt === null &&
+    row.blockedReason === null &&
+    row.error === null
+  );
 }
 
 export const decodeWebhookEventInput = Effect.fnUntraced(function* (row: WebhookEvent) {
-  const processingInput = yield* Schema.decodeUnknownEffect(
-    WebhookProcessingInputSchema,
-    { onExcessProperty: "error" },
-  )(row.processingInput).pipe(
-    Effect.mapError(() =>
-      new SynzaError({
-        code: "OUTCOME_UNKNOWN",
-        message: "Stored webhook input is unavailable or incompatible.",
-      }),
+  const processingInput = yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema, {
+    onExcessProperty: "error",
+  })(row.processingInput).pipe(
+    Effect.mapError(
+      () =>
+        new SynzaError({
+          code: "OUTCOME_UNKNOWN",
+          message: "Stored webhook input is unavailable or incompatible.",
+        }),
     ),
   );
   if (
@@ -102,9 +121,11 @@ export const decodeWebhookEventInput = Effect.fnUntraced(function* (row: Webhook
   return processingInput;
 });
 
-const unavailableClaim = () => new SynzaError({
-  code: "CONFLICT", message: "Webhook processing ownership is unavailable.",
-});
+const unavailableClaim = () =>
+  new SynzaError({
+    code: "CONFLICT",
+    message: "Webhook processing ownership is unavailable.",
+  });
 
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 // Claims, failures, and consumers share stored-state and canonical-identity checks.
@@ -115,8 +136,13 @@ export const readWebhookEvent = Effect.fnUntraced(function* (
 ) {
   const rows = yield* tx.all(tables.synza_stripe_webhook_event.where({ id: eventRowId }));
   const row = rows[0];
-  if (!eventRowId || rows.length !== 1 || !row ||
-    row.id !== eventRowId || !hasValidWebhookState(row))
+  if (
+    !eventRowId ||
+    rows.length !== 1 ||
+    !row ||
+    row.id !== eventRowId ||
+    !hasValidWebhookState(row)
+  )
     return yield* Effect.fail(unavailableClaim());
   const processingInput = yield* decodeWebhookEventInput(row);
   const matching = yield* tx.all(tables.synza_stripe_webhook_event.where({ eventId: row.eventId }));
@@ -132,8 +158,7 @@ export const readWebhookClaim = Effect.fnUntraced(function* (
   tables: WebhookTables,
   input: { readonly eventRowId: string; readonly claimId: string },
 ) {
-  if (!input.claimId)
-    return yield* Effect.fail(unavailableClaim());
+  if (!input.claimId) return yield* Effect.fail(unavailableClaim());
   const { row, processingInput } = yield* readWebhookEvent(tx, tables, input.eventRowId);
   if (row.status === "processed") return { status: "processed" as const, processingInput };
   if (row.status !== "processing" || row.claimId !== input.claimId)

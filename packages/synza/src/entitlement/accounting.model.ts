@@ -1,15 +1,17 @@
 import { Array, Option, Schema } from "effect";
-import type { ResetInterval } from "../catalog/catalog.model.ts";
-import { SynzaError } from "../error/synzaError.ts";
-import type { AccountingEvent } from "../jazz/billing.payloads.ts";
+
+import type { ResetInterval } from "#catalog/catalog.model.ts";
+import { SynzaError } from "#error/synzaError.ts";
+import type { AccountingEvent } from "#jazz/billing.payloads.ts";
+import { nonnegativeCounter } from "#jazz/quantity.ts";
+
+import { accountingError, initialMeteredAllowance } from "./entitlement.model.ts";
 import {
   AcceptedCoverageReadSchema,
   AccountingEventsReadSchema,
   CanonicalInstantSchema,
 } from "./entitlement.read.ts";
-import { accountingError, initialMeteredAllowance } from "./entitlement.model.ts";
 import type { Assignment, Entitlement, Inclusion } from "./entitlement.tables.ts";
-import { nonnegativeCounter } from "../jazz/quantity.ts";
 import { boundaryAt, periodOrdinalAt } from "./renewal.model.ts";
 
 const decodeCoverage = Schema.decodeUnknownSync(AcceptedCoverageReadSchema);

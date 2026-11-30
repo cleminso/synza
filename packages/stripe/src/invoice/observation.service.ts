@@ -1,14 +1,17 @@
 import { DateTime, Effect } from "effect";
-import type Stripe from "stripe";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
-import { billingTransaction, SynzaError } from "synza/effect";
-import { makeStripeClient } from "../internal/stripeClient.ts";
-import { stripeRequestOptions } from "../internal/stripeRequest.ts";
-import type { StripeCustomerTables } from "../customer/customer.storage.ts";
-import { stripeDestination } from "../internal/stripeDestination.ts";
-import { instant, resourceId } from "../internal/stripeResource.ts";
-import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
-import type { WebhookProcessingInput } from "../webhook/processing.schema.ts";
+import type Stripe from "stripe";
+
+import { billingOperationError, SynzaError } from "synza/error";
+import { billingTransaction } from "synza/jazz";
+
+import type { StripeCustomerTables } from "#customer/customer.storage.ts";
+import { makeStripeClient } from "#internal/stripeClient.ts";
+import { stripeDestination } from "#internal/stripeDestination.ts";
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
+import { instant, resourceId } from "#internal/stripeResource.ts";
+import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
+
 import { readInvoiceObservation } from "./observation.provider.ts";
 import {
   assertInvoiceRevision,

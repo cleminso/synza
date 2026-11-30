@@ -2,10 +2,12 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { JazzError } from "jazz-tools/effect";
 import Stripe from "stripe";
-import { stripeApiVersion } from "../../src/internal/stripeRequest.ts";
-import { makeStripeWebhookIngress } from "../../src/webhook/webhook.ingress.ts";
-import { app } from "../fixtures/generatedHost/jazz.generated.ts";
+
+import { stripeApiVersion } from "#internal/stripeRequest.ts";
+import { makeStripeWebhookIngress } from "#webhook/webhook.ingress.ts";
+
 import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 
 const signingSecret = "whsec_ingress_fixture";
 // Real SDK signature verification; no Stripe API requests are available.
@@ -290,26 +292,37 @@ describe("Signed upgrade ingress", () => {
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
       const handler = makeStripeWebhookIngress({
-        db, tables: app, ...stripeOptions, signingSecret, destination,
+        db,
+        tables: app,
+        ...stripeOptions,
+        signingSecret,
+        destination,
       });
       const snapshot = upgradeSnapshot();
       const event = {
         ...snapshot,
-        data: { object: {
-          ...snapshot.data.object,
-          lines: {
-            ...snapshot.data.object.lines,
-            data: snapshot.data.object.lines.data.map((line) => ({
-              quantity: line.quantity, parent: line.parent, period: line.period,
-            })),
+        data: {
+          object: {
+            ...snapshot.data.object,
+            lines: {
+              ...snapshot.data.object.lines,
+              data: snapshot.data.object.lines.data.map((line) => ({
+                quantity: line.quantity,
+                parent: line.parent,
+                period: line.period,
+              })),
+            },
           },
-        } },
+        },
       };
       assert.strictEqual((yield* handler(signedRequest(event))).status, 200);
       const input = (yield* billingState(db)).webhookEvents[0]!.processingInput;
       assert(input?.kind === "upgrade");
       assert.deepStrictEqual(input.lines[0], {
-        subscriptionItemId: "si_local", proration: true, periodStartsAt: 150, periodEndsAt: 200,
+        subscriptionItemId: "si_local",
+        proration: true,
+        periodStartsAt: 150,
+        periodEndsAt: 200,
       });
     }),
   );

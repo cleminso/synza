@@ -1,15 +1,53 @@
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { createJiti } from "jiti";
+
 import { schema as s } from "jazz-tools";
+import { createJiti } from "jiti";
 import { expect, it } from "vitest";
-import { renderBillingSchemas } from "../src/schema.ts";
-import { billingTables } from "../../synza/src/schema.ts";
-import { stripeTables } from "../../stripe/src/schema.ts";
+
+import { stripeTables } from "@synza/stripe/schema";
+import { billingTables } from "synza/schema";
+
+import { renderBillingSchemas } from "#schema.ts";
+
 import { createHostDirectory } from "./host.fixture.ts";
+
+// @lat: [[setup#Integration configuration and lifecycle#Package-integration interfaces]]
+it("loads both package alias graphs and lazy managed assets through Jiti", async () => {
+  const jiti = createJiti(import.meta.url, { moduleCache: false, fsCache: false });
+  const loaded = (await jiti.evalModule(
+    `import { feature, plan, SynzaError } from "synza";
+     import { validateCatalog, SynzaError as EffectSynzaError } from "synza/effect";
+     import { stripe } from "@synza/stripe";
+     validateCatalog([plan({
+       id: "free", includes: [feature({ id: "access", kind: "boolean" })()]
+     })]);
+     export const sameError = SynzaError === EffectSynzaError;
+     export const managed = await stripe({
+       apiKey: "sk_test_imports", signingSecret: "whsec_imports"
+     }).payment.loadApp();`,
+    {
+      filename: fileURLToPath(new URL("./packageImports.fixture.ts", import.meta.url)),
+      async: true,
+    },
+  )) as {
+    sameError: boolean;
+    managed: { app: Record<string, unknown>; permissions: Record<string, unknown> };
+  };
+  expect(loaded.sameError).toBe(true);
+  expect(loaded.managed.app.synza_customers).toBeDefined();
+  expect(loaded.managed.app.synza_stripe_customer).toBeDefined();
+  const permissions = JSON.parse(
+    await readFile(
+      new URL("../../stripe/src/jazz/managed-app/jazz.permissions.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  expect(loaded.managed.permissions).toEqual(permissions);
+});
 
 // @lat: [[setup#Integration configuration and lifecycle#Host-managed generation]]
 it("generates native billing definitions and denies every direct client operation in one module", async () => {

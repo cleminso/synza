@@ -1,4 +1,4 @@
-import type { PurchaseInput } from "../subscription/purchase.model.ts";
+import type { PurchaseInput } from "#subscription/purchase.model.ts";
 
 export type SubscribeInput = Omit<PurchaseInput, "customerId">;
 export type CustomerPortalInput = { readonly returnUrl: string };
@@ -10,7 +10,11 @@ export const billingHttpMethod = "POST";
 export const billingCommands = {
   subscribe: {
     path: "/api/subscribe",
-    required: ["planId", "successUrl", "cancelUrl"] as const satisfies readonly (keyof SubscribeInput)[],
+    required: [
+      "planId",
+      "successUrl",
+      "cancelUrl",
+    ] as const satisfies readonly (keyof SubscribeInput)[],
     optional: ["requestKey"] as const satisfies readonly (keyof SubscribeInput)[],
   },
   customerPortal: {

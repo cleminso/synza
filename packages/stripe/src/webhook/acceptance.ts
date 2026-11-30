@@ -1,4 +1,5 @@
-import { SynzaError } from "synza/effect";
+import { SynzaError } from "synza/error";
+
 import { webhookStorageError } from "./webhook.storage.ts";
 
 // @lat: [[storage#Jazz transaction acceptance]]

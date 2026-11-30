@@ -2,14 +2,18 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { JazzError, type JazzDb } from "jazz-tools/effect";
+
 import { billingTransaction } from "synza/effect";
-import { subscribe } from "../../src/subscription/subscribe.command.ts";
-import { consumeInvoicePaid } from "../../src/webhook/consumeInvoicePaid.ts";
-import { consumeSubscriptionUpdate } from "../../src/subscription/consumeLifecycleNotification.ts";
-import { consumeUpgradeNotification } from "../../src/subscription/consumeUpgradeNotification.ts";
-import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
-import type { WebhookProcessingInput } from "../../src/webhook/processing.schema.ts";
-import { claimWebhookEvent } from "../../src/webhook/attempts.ts";
+
+import { consumeSubscriptionUpdate } from "#subscription/consumeLifecycleNotification.ts";
+import { consumeUpgradeNotification } from "#subscription/consumeUpgradeNotification.ts";
+import { subscribe } from "#subscription/subscribe.command.ts";
+import { claimWebhookEvent } from "#webhook/attempts.ts";
+import { consumeInvoicePaid } from "#webhook/consumeInvoicePaid.ts";
+import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
+import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+
+import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import {
   assertRenewedAllowances,
@@ -22,7 +26,6 @@ import {
   seedUpgradePurchase,
   upgradeInput,
 } from "../fixtures/upgradePurchase.fixture.ts";
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 
 // @lat: [[subscriptions#Immediate upgrade charges]]
 // Native Jazz acceptance with Stripe HTTP doubles; no live provider or signature checks.

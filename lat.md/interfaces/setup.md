@@ -8,6 +8,7 @@ Read the integration contract before choosing generation and lifecycle wiring.
 
 - [Integration configuration and lifecycle](#integration-configuration-and-lifecycle)
   - [Storage and platform configuration](#storage-and-platform-configuration)
+  - [Package-integration interfaces](#package-integration-interfaces)
   - [Store examples](#store-examples)
   - [Plugin configuration](#plugin-configuration)
   - [Host-managed generation](#host-managed-generation)
@@ -30,7 +31,7 @@ Synza supports host-managed Jazz and Synza-managed storage. The same billing API
 - The host can supply an optional `on` map for [[appEvents|app events]]. That contract owns lifecycle triggers, named and catch-all handlers, and best-effort delivery limits.
 - Server-only Jazz needs neither `authenticate` nor a mounted `/jazz` endpoint. Customer-scoped billing HTTP endpoints require host authentication, Customer resolution, and action authorization under [[authorization#Host boundary|Authorization]].
 
-`billing.handler(request)` is the sole Synza billing HTTP entry point, including webhook ingress. Queue storage and processing stay internal: no public enqueue callback, consumer method, standalone webhook handler, or queue-provider configuration. This keeps host setup focused on billing rather than queue mechanics.
+`billing.handler(request)` is the sole host-facing Synza billing HTTP entry point, including webhook ingress. Host configuration exposes no enqueue callback, consumer method, standalone webhook handler, or queue-provider configuration.
 
 [[deployment|Deployment]] owns the selected long-running target. [[vercelAdapter|Vercel adapter]] records the proposed platform integration. [[stripeExecution#Processing and recovery decisions|Stripe execution]] owns internal processing and recovery.
 
@@ -69,7 +70,7 @@ The root `createSynza(...)` is asynchronous. It initializes resources and starts
 
 For supplied Jazz, the host also supplies `app` from its complete `jazz.generated` module. Use the same app that configures Jazz. Synza checks required billing definitions, not arbitrary app/instance association. The host owns correct pairing.
 
-Expected billing metadata, initialization callbacks, operation binding, and processor controls stay internal. They are not host configuration or public package exports.
+Expected billing metadata, initialization callbacks, operation binding, and processor controls are not host configuration. [[setup#Integration configuration and lifecycle#Package-integration interfaces|Package-integration interfaces]] define permitted package access.
 
 Internal binding follows [[boundaries#Execution layers|core operation ownership]] and shares Effect/Promise operations over initialized, schema-compatible storage. Runtime owns processor readiness, admission, and cooperative disposal; Stripe owns discovery and dispatch.
 
@@ -78,6 +79,16 @@ For supplied Jazz, validate required billing schema compatibility before admissi
 For managed storage, the host supplies store configuration, Plans, and provider credentials. Synza ships the generated billing app, permissions, and migration history. The host supplies no `app` and runs no Jazz schema generation.
 
 Synza checks configured table compatibility, creates Jazz, awaits readiness, and starts processing before creation returns. [[setup#Integration configuration and lifecycle#Synza lifecycle|Synza lifecycle]] defines shutdown and resource cleanup. Startup does not compile a schema.
+
+### Package-integration interfaces
+
+Cohesive, named subpath exports expose billing contracts to integration packages. They are public package APIs, not additional host configuration.
+
+The [Synza export map](../../packages/synza/package.json) defines available entry points. `/http` is server-only. `/jazz` supplies tables, permissions, and transaction contracts. `/plugin` supplies plugin preparation and processor definitions.
+
+Stripe and CLI use Synza package APIs instead of cross-package source imports. Binding and runtime remain unexported. Cross-package test helpers use exact Vitest aliases with matching compiler paths; they are not package APIs or plain-Node aliases.
+
+Production uses native package resolution. Package-local aliases do not enforce cross-package privacy. [Setup work](../../todo.md/setup.md) owns execution evidence and installed-package validation gaps.
 
 ### Store examples
 

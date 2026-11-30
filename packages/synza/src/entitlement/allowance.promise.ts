@@ -1,9 +1,11 @@
-import type { JazzDb } from "jazz-tools/effect";
 import type { QueryBuilder } from "jazz-tools";
-import { executePromise } from "../error/executePromise.ts";
+import type { JazzDb } from "jazz-tools/effect";
+
+import { executePromise } from "#error/executePromise.ts";
+
 import type { CheckInput, ReportInput } from "./entitlement.model.ts";
-import type { AllowanceTables, Assignment } from "./entitlement.tables.ts";
 import { check as checkEffect, report as reportEffect } from "./entitlement.service.ts";
+import type { AllowanceTables, Assignment } from "./entitlement.tables.ts";
 
 export function check<SubscriptionQuery extends QueryBuilder<Assignment>>(
   db: JazzDb,

@@ -1,22 +1,23 @@
 import { Effect } from "effect";
-import { billingTransaction, SynzaError } from "synza/effect";
-import {
-  prepareScheduleReconciliation,
-  type ScheduleReconciliationOptions,
-} from "./scheduleReconciliation.service.ts";
-import {
-  notifySubscriptionChange,
-  type SubscriptionCallbacks,
-} from "../../../synza/src/subscription/callbacks.service.ts";
-import { sameWebhookProcessingInput } from "../webhook/processing.schema.ts";
-import { webhookCompletionError } from "../webhook/acceptance.ts";
-import { makeSubscriptionRead, type SubscriptionReadTables } from "./subscription.query.ts";
+
+import { SynzaError } from "synza/error";
+import { billingTransaction } from "synza/jazz";
+import { notifySubscriptionChange, type SubscriptionCallbacks } from "synza/subscription";
+
+import { webhookCompletionError } from "#webhook/acceptance.ts";
+import { sameWebhookProcessingInput } from "#webhook/processing.schema.ts";
 import {
   markWebhookProcessed,
   readWebhookClaim,
   webhookStorageError,
   type WebhookTables,
-} from "../webhook/webhook.storage.ts";
+} from "#webhook/webhook.storage.ts";
+
+import {
+  prepareScheduleReconciliation,
+  type ScheduleReconciliationOptions,
+} from "./scheduleReconciliation.service.ts";
+import { makeSubscriptionRead, type SubscriptionReadTables } from "./subscription.query.ts";
 
 type Options = Omit<ScheduleReconciliationOptions, "tables"> & {
   readonly tables: ScheduleReconciliationOptions["tables"] & WebhookTables & SubscriptionReadTables;

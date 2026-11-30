@@ -1,20 +1,24 @@
+import { setImmediate } from "node:timers/promises";
+
 import { assert, describe, it } from "@effect/vitest";
 import { Cause, Effect, Exit, Fiber } from "effect";
-import { setImmediate } from "node:timers/promises";
 import { JazzError, type JazzDb } from "jazz-tools/effect";
+
 import { billingTransaction } from "synza/effect";
-import { subscribe } from "../../src/subscription/subscribe.command.ts";
-import { consumeUpgradeNotification } from "../../src/subscription/consumeUpgradeNotification.ts";
-import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
-import { claimWebhookEvent } from "../../src/webhook/attempts.ts";
-import type { WebhookProcessingInput } from "../../src/webhook/processing.schema.ts";
+
+import { consumeUpgradeNotification } from "#subscription/consumeUpgradeNotification.ts";
+import { subscribe } from "#subscription/subscribe.command.ts";
+import { claimWebhookEvent } from "#webhook/attempts.ts";
+import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
+import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+
+import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import {
   makeUpgradeTransport,
   seedUpgradePurchase,
   upgradeInput,
 } from "../fixtures/upgradePurchase.fixture.ts";
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 
 type UpgradeInput = Extract<WebhookProcessingInput, { kind: "upgrade" }>;
 
@@ -201,9 +205,15 @@ describe("pending upgrade invoice correlation", () => {
       let markEntered!: () => void;
       let releaseResponse!: () => void;
       let markConsumed!: () => void;
-      const entered = new Promise<void>((resolve) => { markEntered = resolve; });
-      const release = new Promise<void>((resolve) => { releaseResponse = resolve; });
-      const consumed = new Promise<void>((resolve) => { markConsumed = resolve; });
+      const entered = new Promise<void>((resolve) => {
+        markEntered = resolve;
+      });
+      const release = new Promise<void>((resolve) => {
+        releaseResponse = resolve;
+      });
+      const consumed = new Promise<void>((resolve) => {
+        markConsumed = resolve;
+      });
       const httpClient: typeof transport.httpClient = {
         ...transport.httpClient,
         makeRequest: async (...args) => {
@@ -211,7 +221,7 @@ describe("pending upgrade invoice correlation", () => {
           const url = new URL(args[2], "https://stripe.invalid");
           if (url.pathname !== "/v1/invoices" || url.searchParams.has("starting_after"))
             return response;
-          const body = { ...await response.toJSON(), has_more: true };
+          const body = { ...(await response.toJSON()), has_more: true };
           assert.isAbove(body.data.length, 0);
           markEntered();
           await release;
@@ -228,11 +238,18 @@ describe("pending upgrade invoice correlation", () => {
       const before = yield* billingState(db);
       const requestCount = transport.requests.length;
       let accepted = false;
-      const processing = yield* consumeUpgradeNotification({
-        ...options,
-        stripeConfig: { httpClient },
-      }, claim).pipe(
-        Effect.tap(() => Effect.sync(() => { accepted = true; })),
+      const processing = yield* consumeUpgradeNotification(
+        {
+          ...options,
+          stripeConfig: { httpClient },
+        },
+        claim,
+      ).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            accepted = true;
+          }),
+        ),
         Effect.forkChild,
       );
       const exit = yield* Effect.gen(function* () {
@@ -247,10 +264,12 @@ describe("pending upgrade invoice correlation", () => {
       assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
       assert.isFalse(accepted);
       assert.deepStrictEqual(yield* billingState(db), before);
-      assert.isFalse(transport.requests.slice(requestCount).some((request) => {
-        const url = new URL(request.path, "https://stripe.invalid");
-        return url.pathname === "/v1/invoices" && url.searchParams.has("starting_after");
-      }));
+      assert.isFalse(
+        transport.requests.slice(requestCount).some((request) => {
+          const url = new URL(request.path, "https://stripe.invalid");
+          return url.pathname === "/v1/invoices" && url.searchParams.has("starting_after");
+        }),
+      );
     }),
   );
 

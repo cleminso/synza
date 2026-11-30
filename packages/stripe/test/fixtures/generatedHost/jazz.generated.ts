@@ -3,33 +3,439 @@
 import { bindApp, type AppTypes } from "jazz-tools";
 
 export type SynzaCustomerMetadata = { [key: string]: string };
-export type SynzaEntitlementAccountingEvents = ({ boundaryAt: string; decisionSequence: string; eventId: string; periodId: string; periodOrdinal: string; previousBaseConsumed: string; previousLimit: string; productFeatureId: string; type: "boundary"; [key: string]: unknown } | { allocated: string; allocationId: string; before: string; discardedByReplace: string; eventId: string; originalBoundaryAt: string; type: "allocation"; [key: string]: unknown } | { boundaryAt: string; correctsEventId: string; decisionSequence: string; eventId: string; replacementAssignmentId: string; type: "correction"; [key: string]: unknown })[];
+export type SynzaEntitlementAccountingEvents = (
+  | {
+      boundaryAt: string;
+      decisionSequence: string;
+      eventId: string;
+      periodId: string;
+      periodOrdinal: string;
+      previousBaseConsumed: string;
+      previousLimit: string;
+      productFeatureId: string;
+      type: "boundary";
+      [key: string]: unknown;
+    }
+  | {
+      allocated: string;
+      allocationId: string;
+      before: string;
+      discardedByReplace: string;
+      eventId: string;
+      originalBoundaryAt: string;
+      type: "allocation";
+      [key: string]: unknown;
+    }
+  | {
+      boundaryAt: string;
+      correctsEventId: string;
+      decisionSequence: string;
+      eventId: string;
+      replacementAssignmentId: string;
+      type: "correction";
+      [key: string]: unknown;
+    }
+)[];
 export type SynzaFeatureKind = "boolean" | "metered";
 export type SynzaProductFeatureResetInterval = "day" | "week" | "month" | "year";
 export type SynzaProductFeatureReplacementPolicy = "fresh" | "continue";
 export type SynzaProductCurrency = "usd" | "eur";
 export type SynzaProductBillingInterval = "month" | "year";
 export type SynzaProductTaxTreatment = "inclusive" | "exclusive";
-export type SynzaReportReceiptDeductions = { allocationId: string; entitlementId: string; periodId: string; quantity: string; [key: string]: unknown }[];
+export type SynzaReportReceiptDeductions = {
+  allocationId: string;
+  entitlementId: string;
+  periodId: string;
+  quantity: string;
+  [key: string]: unknown;
+}[];
 export type SynzaStripeCustomerSyncedMetadata = { [key: string]: string };
-export type SynzaStripeCustomerRetainedRequests = { accountId?: string; apiVersion?: string; error?: string; errorCode?: string; firstAttemptAt?: string; idempotencyKey?: string; livemode?: boolean; method?: string; observedResourceId?: string; outcome: "unresolved" | "verifiedResult" | "confirmedFailure"; outcomeObservedAt?: string; ownedEmptyMetadataKeys?: string[]; parameters?: { [key: string]: unknown }; requestId: string; route?: string; senderFinishedAt?: string; targetResourceId?: string; upgradeContext?: { billingCycleAnchor: number; periodEndsAt: number; periodStartsAt: number; sourceInvoiceId: string; sourceOperationId: string; [key: string]: unknown }; [key: string]: unknown }[];
-export type SynzaStripeCustomerRemovalCleanup = { checkoutSessionIds: string[]; discoveryComplete: boolean; scheduleIds: string[]; subscriptionIds: string[]; [key: string]: unknown };
+export type SynzaStripeCustomerRetainedRequests = {
+  accountId?: string;
+  apiVersion?: string;
+  error?: string;
+  errorCode?: string;
+  firstAttemptAt?: string;
+  idempotencyKey?: string;
+  livemode?: boolean;
+  method?: string;
+  observedResourceId?: string;
+  outcome: "unresolved" | "verifiedResult" | "confirmedFailure";
+  outcomeObservedAt?: string;
+  ownedEmptyMetadataKeys?: string[];
+  parameters?: { [key: string]: unknown };
+  requestId: string;
+  route?: string;
+  senderFinishedAt?: string;
+  targetResourceId?: string;
+  upgradeContext?: {
+    billingCycleAnchor: number;
+    periodEndsAt: number;
+    periodStartsAt: number;
+    sourceInvoiceId: string;
+    sourceOperationId: string;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}[];
+export type SynzaStripeCustomerRemovalCleanup = {
+  checkoutSessionIds: string[];
+  discoveryComplete: boolean;
+  scheduleIds: string[];
+  subscriptionIds: string[];
+  [key: string]: unknown;
+};
 export type SynzaStripeInvoiceStatus = "draft" | "open" | "paid" | "uncollectible" | "void";
-export type SynzaStripeInvoicePaymentSummaries = { amountPaid: string | null; invoicePaymentId: string; paymentId: string; paymentType: string; status: "open" | "paid" | "canceled"; [key: string]: unknown }[];
-export type SynzaStripeInvoiceLineEvidence = { assignmentId: string | null; lineId: string; operationId: string; periodEndsAt: string; periodStartsAt: string; priceId: string; proration: boolean; subscriptionId: string; subscriptionItemId: string; [key: string]: unknown }[];
-export type SynzaStripeProductRetainedRequests = { accountId?: string; apiVersion?: string; error?: string; errorCode?: string; firstAttemptAt?: string; idempotencyKey?: string; livemode?: boolean; method?: string; observedResourceId?: string; outcome: "unresolved" | "verifiedResult" | "confirmedFailure"; outcomeObservedAt?: string; ownedEmptyMetadataKeys?: string[]; parameters?: { [key: string]: unknown }; requestId: string; route?: string; senderFinishedAt?: string; targetResourceId?: string; upgradeContext?: { billingCycleAnchor: number; periodEndsAt: number; periodStartsAt: number; sourceInvoiceId: string; sourceOperationId: string; [key: string]: unknown }; [key: string]: unknown }[];
+export type SynzaStripeInvoicePaymentSummaries = {
+  amountPaid: string | null;
+  invoicePaymentId: string;
+  paymentId: string;
+  paymentType: string;
+  status: "open" | "paid" | "canceled";
+  [key: string]: unknown;
+}[];
+export type SynzaStripeInvoiceLineEvidence = {
+  assignmentId: string | null;
+  lineId: string;
+  operationId: string;
+  periodEndsAt: string;
+  periodStartsAt: string;
+  priceId: string;
+  proration: boolean;
+  subscriptionId: string;
+  subscriptionItemId: string;
+  [key: string]: unknown;
+}[];
+export type SynzaStripeProductRetainedRequests = {
+  accountId?: string;
+  apiVersion?: string;
+  error?: string;
+  errorCode?: string;
+  firstAttemptAt?: string;
+  idempotencyKey?: string;
+  livemode?: boolean;
+  method?: string;
+  observedResourceId?: string;
+  outcome: "unresolved" | "verifiedResult" | "confirmedFailure";
+  outcomeObservedAt?: string;
+  ownedEmptyMetadataKeys?: string[];
+  parameters?: { [key: string]: unknown };
+  requestId: string;
+  route?: string;
+  senderFinishedAt?: string;
+  targetResourceId?: string;
+  upgradeContext?: {
+    billingCycleAnchor: number;
+    periodEndsAt: number;
+    periodStartsAt: number;
+    sourceInvoiceId: string;
+    sourceOperationId: string;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}[];
 export type SynzaStripeSubscriptionRequestedTransition = "selectPlan" | "resume";
-export type SynzaStripeSubscriptionCapturedIntent = { cancelUrl: string; planId: string; returnUrlBase?: string; successUrl: string; [key: string]: unknown };
-export type SynzaStripeSubscriptionOutcome = "unresolved" | "scheduled" | "accepted" | "confirmedFailure" | "terminalUnpaid";
-export type SynzaStripeSubscriptionStatus = "incomplete" | "incomplete_expired" | "trialing" | "active" | "past_due" | "canceled" | "unpaid" | "paused";
-export type SynzaStripeSubscriptionItemPeriods = { periodEndAt: string; periodStartAt: string; subscriptionItemId: string; [key: string]: unknown }[];
-export type SynzaStripeSubscriptionAppliedTerms = { priceId: string; subscriptionItemId: string; [key: string]: unknown };
-export type SynzaStripeSubscriptionRetainedRequests = { accountId?: string; apiVersion?: string; error?: string; errorCode?: string; firstAttemptAt?: string; idempotencyKey?: string; livemode?: boolean; method?: string; observedResourceId?: string; outcome: "unresolved" | "verifiedResult" | "confirmedFailure"; outcomeObservedAt?: string; ownedEmptyMetadataKeys?: string[]; parameters?: { [key: string]: unknown }; requestId: string; route?: string; senderFinishedAt?: string; targetResourceId?: string; upgradeContext?: { billingCycleAnchor: number; periodEndsAt: number; periodStartsAt: number; sourceInvoiceId: string; sourceOperationId: string; [key: string]: unknown }; [key: string]: unknown }[];
-export type SynzaStripeWebhookEventProcessingInput = { kind: "lifecycle"; observePaymentDefault?: true; version: 1; webhookIdentities: { accountId: string; apiVersion: "2026-10-28.endive"; eventId: string; livemode: boolean; operationId: string; planVersionId: string; stripeCustomerId: string; subscriptionId: string; type: "customer.subscription.created" | "customer.subscription.updated" | "customer.subscription.deleted"; [key: string]: unknown }; [key: string]: unknown } | { invoiceId: string; kind: "invoicePaid"; lines: { periodEndsAt: number; periodStartsAt: number; subscriptionItemId: string; [key: string]: unknown }[]; version: 1; webhookIdentities: { accountId: string; apiVersion: "2026-10-28.endive"; eventId: string; livemode: boolean; operationId: string; planVersionId: string; stripeCustomerId: string; subscriptionId: string; type: "invoice.paid"; [key: string]: unknown }; [key: string]: unknown } | { kind: "schedule"; requestKey: string | null; schedule: { canceledAt: number | null; completedAt: number | null; endBehavior: "release" | "cancel"; metadata: { operationId: string | null; planVersionId: string | null; requestId: string | null; [key: string]: unknown }; phases: { endsAt: number; items: { priceId: string; quantity: number | null; [key: string]: unknown }[]; metadata: { operationId: string | null; planVersionId: string | null; requestId: string | null; [key: string]: unknown }; startsAt: number; [key: string]: unknown }[]; releasedAt: number | null; releasedSubscriptionId: string | null; scheduleId: string; status: "not_started" | "active" | "completed" | "released" | "canceled"; subscriptionId: string | null; [key: string]: unknown }; version: 1; webhookIdentities: { accountId: string; apiVersion: "2026-10-28.endive"; eventId: string; livemode: boolean; stripeCustomerId: string; type: "subscription_schedule.created" | "subscription_schedule.updated" | "subscription_schedule.released" | "subscription_schedule.completed" | "subscription_schedule.canceled" | "subscription_schedule.aborted"; [key: string]: unknown }; [key: string]: unknown } | { checkoutSessionId: string; kind: "checkoutCompleted"; requestId: string; version: 1; webhookIdentities: { accountId: string; apiVersion: "2026-10-28.endive"; eventId: string; livemode: boolean; operationId: string; planVersionId: string; stripeCustomerId: string; subscriptionId: string; type: "checkout.session.completed"; [key: string]: unknown }; [key: string]: unknown } | { invoiceId: string | null; kind: "upgrade"; lines: { periodEndsAt: number; periodStartsAt: number; proration: boolean; subscriptionItemId: string; [key: string]: unknown }[]; metadata: { [key: string]: string }; requestKey: string | null; version: 1; webhookIdentities: { accountId: string; apiVersion: "2026-10-28.endive"; eventId: string; livemode: boolean; stripeCustomerId: string; subscriptionId: string; type: "customer.subscription.pending_update_applied" | "customer.subscription.pending_update_expired" | "invoice.created" | "invoice.updated" | "invoice.finalized" | "invoice.paid" | "invoice.payment_failed" | "invoice.voided" | "invoice.marked_uncollectible"; [key: string]: unknown }; [key: string]: unknown } | { deletedInvoice: { amountPaid: number; amountRemaining: number; createdAt: number; currency: string; description: string | null; hostedUrl: string | null; number: string | null; periodEndAt: number; periodStartAt: number; total: number; [key: string]: unknown } | null; invoiceId: string; kind: "invoice"; possibleUpgrade?: { metadata: { [key: string]: string }; requestKey: string | null; subscriptionId: string; [key: string]: unknown }; version: 1; webhookIdentities: { accountId: string; apiVersion: "2026-10-28.endive"; eventId: string; livemode: boolean; stripeCustomerId: string | null; type: "invoice.created" | "invoice.updated" | "invoice.finalized" | "invoice.deleted" | "invoice.paid" | "invoice.payment_failed" | "invoice.voided" | "invoice.marked_uncollectible" | "invoice_payment.paid"; [key: string]: unknown }; [key: string]: unknown } | { detached: boolean; kind: "paymentMethod"; paymentMethodId: string; version: 1; webhookIdentities: { accountId: string; apiVersion: "2026-10-28.endive"; eventId: string; livemode: boolean; stripeCustomerId: string | null; type: "payment_method.attached" | "payment_method.updated" | "payment_method.automatically_updated" | "payment_method.detached"; [key: string]: unknown }; [key: string]: unknown } | { kind: "paymentDefault"; resource: "customer" | "subscription"; subscriptionId: string | null; version: 1; webhookIdentities: { accountId: string; apiVersion: "2026-10-28.endive"; eventId: string; livemode: boolean; stripeCustomerId: string; type: "customer.updated" | "customer.subscription.created" | "customer.subscription.updated" | "customer.subscription.deleted"; [key: string]: unknown }; [key: string]: unknown };
+export type SynzaStripeSubscriptionCapturedIntent = {
+  cancelUrl: string;
+  planId: string;
+  returnUrlBase?: string;
+  successUrl: string;
+  [key: string]: unknown;
+};
+export type SynzaStripeSubscriptionOutcome =
+  | "unresolved"
+  | "scheduled"
+  | "accepted"
+  | "confirmedFailure"
+  | "terminalUnpaid";
+export type SynzaStripeSubscriptionStatus =
+  | "incomplete"
+  | "incomplete_expired"
+  | "trialing"
+  | "active"
+  | "past_due"
+  | "canceled"
+  | "unpaid"
+  | "paused";
+export type SynzaStripeSubscriptionItemPeriods = {
+  periodEndAt: string;
+  periodStartAt: string;
+  subscriptionItemId: string;
+  [key: string]: unknown;
+}[];
+export type SynzaStripeSubscriptionAppliedTerms = {
+  priceId: string;
+  subscriptionItemId: string;
+  [key: string]: unknown;
+};
+export type SynzaStripeSubscriptionRetainedRequests = {
+  accountId?: string;
+  apiVersion?: string;
+  error?: string;
+  errorCode?: string;
+  firstAttemptAt?: string;
+  idempotencyKey?: string;
+  livemode?: boolean;
+  method?: string;
+  observedResourceId?: string;
+  outcome: "unresolved" | "verifiedResult" | "confirmedFailure";
+  outcomeObservedAt?: string;
+  ownedEmptyMetadataKeys?: string[];
+  parameters?: { [key: string]: unknown };
+  requestId: string;
+  route?: string;
+  senderFinishedAt?: string;
+  targetResourceId?: string;
+  upgradeContext?: {
+    billingCycleAnchor: number;
+    periodEndsAt: number;
+    periodStartsAt: number;
+    sourceInvoiceId: string;
+    sourceOperationId: string;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}[];
+export type SynzaStripeWebhookEventProcessingInput =
+  | {
+      kind: "lifecycle";
+      observePaymentDefault?: true;
+      version: 1;
+      webhookIdentities: {
+        accountId: string;
+        apiVersion: "2026-10-28.endive";
+        eventId: string;
+        livemode: boolean;
+        operationId: string;
+        planVersionId: string;
+        stripeCustomerId: string;
+        subscriptionId: string;
+        type:
+          | "customer.subscription.created"
+          | "customer.subscription.updated"
+          | "customer.subscription.deleted";
+        [key: string]: unknown;
+      };
+      [key: string]: unknown;
+    }
+  | {
+      invoiceId: string;
+      kind: "invoicePaid";
+      lines: {
+        periodEndsAt: number;
+        periodStartsAt: number;
+        subscriptionItemId: string;
+        [key: string]: unknown;
+      }[];
+      version: 1;
+      webhookIdentities: {
+        accountId: string;
+        apiVersion: "2026-10-28.endive";
+        eventId: string;
+        livemode: boolean;
+        operationId: string;
+        planVersionId: string;
+        stripeCustomerId: string;
+        subscriptionId: string;
+        type: "invoice.paid";
+        [key: string]: unknown;
+      };
+      [key: string]: unknown;
+    }
+  | {
+      kind: "schedule";
+      requestKey: string | null;
+      schedule: {
+        canceledAt: number | null;
+        completedAt: number | null;
+        endBehavior: "release" | "cancel";
+        metadata: {
+          operationId: string | null;
+          planVersionId: string | null;
+          requestId: string | null;
+          [key: string]: unknown;
+        };
+        phases: {
+          endsAt: number;
+          items: { priceId: string; quantity: number | null; [key: string]: unknown }[];
+          metadata: {
+            operationId: string | null;
+            planVersionId: string | null;
+            requestId: string | null;
+            [key: string]: unknown;
+          };
+          startsAt: number;
+          [key: string]: unknown;
+        }[];
+        releasedAt: number | null;
+        releasedSubscriptionId: string | null;
+        scheduleId: string;
+        status: "not_started" | "active" | "completed" | "released" | "canceled";
+        subscriptionId: string | null;
+        [key: string]: unknown;
+      };
+      version: 1;
+      webhookIdentities: {
+        accountId: string;
+        apiVersion: "2026-10-28.endive";
+        eventId: string;
+        livemode: boolean;
+        stripeCustomerId: string;
+        type:
+          | "subscription_schedule.created"
+          | "subscription_schedule.updated"
+          | "subscription_schedule.released"
+          | "subscription_schedule.completed"
+          | "subscription_schedule.canceled"
+          | "subscription_schedule.aborted";
+        [key: string]: unknown;
+      };
+      [key: string]: unknown;
+    }
+  | {
+      checkoutSessionId: string;
+      kind: "checkoutCompleted";
+      requestId: string;
+      version: 1;
+      webhookIdentities: {
+        accountId: string;
+        apiVersion: "2026-10-28.endive";
+        eventId: string;
+        livemode: boolean;
+        operationId: string;
+        planVersionId: string;
+        stripeCustomerId: string;
+        subscriptionId: string;
+        type: "checkout.session.completed";
+        [key: string]: unknown;
+      };
+      [key: string]: unknown;
+    }
+  | {
+      invoiceId: string | null;
+      kind: "upgrade";
+      lines: {
+        periodEndsAt: number;
+        periodStartsAt: number;
+        proration: boolean;
+        subscriptionItemId: string;
+        [key: string]: unknown;
+      }[];
+      metadata: { [key: string]: string };
+      requestKey: string | null;
+      version: 1;
+      webhookIdentities: {
+        accountId: string;
+        apiVersion: "2026-10-28.endive";
+        eventId: string;
+        livemode: boolean;
+        stripeCustomerId: string;
+        subscriptionId: string;
+        type:
+          | "customer.subscription.pending_update_applied"
+          | "customer.subscription.pending_update_expired"
+          | "invoice.created"
+          | "invoice.updated"
+          | "invoice.finalized"
+          | "invoice.paid"
+          | "invoice.payment_failed"
+          | "invoice.voided"
+          | "invoice.marked_uncollectible";
+        [key: string]: unknown;
+      };
+      [key: string]: unknown;
+    }
+  | {
+      deletedInvoice: {
+        amountPaid: number;
+        amountRemaining: number;
+        createdAt: number;
+        currency: string;
+        description: string | null;
+        hostedUrl: string | null;
+        number: string | null;
+        periodEndAt: number;
+        periodStartAt: number;
+        total: number;
+        [key: string]: unknown;
+      } | null;
+      invoiceId: string;
+      kind: "invoice";
+      possibleUpgrade?: {
+        metadata: { [key: string]: string };
+        requestKey: string | null;
+        subscriptionId: string;
+        [key: string]: unknown;
+      };
+      version: 1;
+      webhookIdentities: {
+        accountId: string;
+        apiVersion: "2026-10-28.endive";
+        eventId: string;
+        livemode: boolean;
+        stripeCustomerId: string | null;
+        type:
+          | "invoice.created"
+          | "invoice.updated"
+          | "invoice.finalized"
+          | "invoice.deleted"
+          | "invoice.paid"
+          | "invoice.payment_failed"
+          | "invoice.voided"
+          | "invoice.marked_uncollectible"
+          | "invoice_payment.paid";
+        [key: string]: unknown;
+      };
+      [key: string]: unknown;
+    }
+  | {
+      detached: boolean;
+      kind: "paymentMethod";
+      paymentMethodId: string;
+      version: 1;
+      webhookIdentities: {
+        accountId: string;
+        apiVersion: "2026-10-28.endive";
+        eventId: string;
+        livemode: boolean;
+        stripeCustomerId: string | null;
+        type:
+          | "payment_method.attached"
+          | "payment_method.updated"
+          | "payment_method.automatically_updated"
+          | "payment_method.detached";
+        [key: string]: unknown;
+      };
+      [key: string]: unknown;
+    }
+  | {
+      kind: "paymentDefault";
+      resource: "customer" | "subscription";
+      subscriptionId: string | null;
+      version: 1;
+      webhookIdentities: {
+        accountId: string;
+        apiVersion: "2026-10-28.endive";
+        eventId: string;
+        livemode: boolean;
+        stripeCustomerId: string;
+        type:
+          | "customer.updated"
+          | "customer.subscription.created"
+          | "customer.subscription.updated"
+          | "customer.subscription.deleted";
+        [key: string]: unknown;
+      };
+      [key: string]: unknown;
+    };
 export type SynzaStripeWebhookEventPayload = { [key: string]: unknown };
 export type SynzaStripeWebhookEventStatus = "pending" | "processing" | "processed" | "blocked";
 export type SynzaSubscriptionPhase = "scheduled" | "assigned" | "ended";
-export type SynzaSubscriptionAcceptedCoverage = { endsAt: string | null; startsAt: string; [key: string]: unknown }[];
+export type SynzaSubscriptionAcceptedCoverage = {
+  endsAt: string | null;
+  startsAt: string;
+  [key: string]: unknown;
+}[];
 
 export type SynzaCustomer = {
   readonly id: string;
@@ -532,7 +938,11 @@ interface Types extends AppTypes {
       featureId: { kind: "uuid"; nullable: false; value: string };
       limit: { kind: "bigint"; nullable: true; value: bigint };
       resetInterval: { kind: "enum"; nullable: true; value: SynzaProductFeatureResetInterval };
-      replacementPolicy: { kind: "enum"; nullable: true; value: SynzaProductFeatureReplacementPolicy };
+      replacementPolicy: {
+        kind: "enum";
+        nullable: true;
+        value: SynzaProductFeatureReplacementPolicy;
+      };
       recordedAt: { kind: "timestamp"; nullable: false; value: Date };
       updatedAt: { kind: "timestamp"; nullable: false; value: Date };
     };
@@ -595,7 +1005,11 @@ interface Types extends AppTypes {
       paymentDefaultRevision: { kind: "uuid"; nullable: true; value: string };
       testClockId: { kind: "string"; nullable: true; value: string };
       frozenTime: { kind: "timestamp"; nullable: true; value: Date };
-      retainedRequests: { kind: "json"; nullable: true; value: SynzaStripeCustomerRetainedRequests };
+      retainedRequests: {
+        kind: "json";
+        nullable: true;
+        value: SynzaStripeCustomerRetainedRequests;
+      };
       removalCleanup: { kind: "json"; nullable: true; value: SynzaStripeCustomerRemovalCleanup };
       recordedAt: { kind: "timestamp"; nullable: false; value: Date };
       updatedAt: { kind: "timestamp"; nullable: false; value: Date };
@@ -680,9 +1094,17 @@ interface Types extends AppTypes {
     columns: {
       customerId: { kind: "uuid"; nullable: false; value: string };
       planVersionId: { kind: "uuid"; nullable: false; value: string };
-      requestedTransition: { kind: "enum"; nullable: false; value: SynzaStripeSubscriptionRequestedTransition };
+      requestedTransition: {
+        kind: "enum";
+        nullable: false;
+        value: SynzaStripeSubscriptionRequestedTransition;
+      };
       requestKey: { kind: "string"; nullable: true; value: string };
-      capturedIntent: { kind: "json"; nullable: true; value: SynzaStripeSubscriptionCapturedIntent };
+      capturedIntent: {
+        kind: "json";
+        nullable: true;
+        value: SynzaStripeSubscriptionCapturedIntent;
+      };
       outcome: { kind: "enum"; nullable: false; value: SynzaStripeSubscriptionOutcome };
       outcomeRecordedAt: { kind: "timestamp"; nullable: true; value: Date };
       outcomeReason: { kind: "string"; nullable: true; value: string };
@@ -706,7 +1128,11 @@ interface Types extends AppTypes {
       sourceCancelAt: { kind: "timestamp"; nullable: true; value: Date };
       sourceCancellationObservedAt: { kind: "timestamp"; nullable: true; value: Date };
       sourceCancellationRequestId: { kind: "uuid"; nullable: true; value: string };
-      retainedRequests: { kind: "json"; nullable: true; value: SynzaStripeSubscriptionRetainedRequests };
+      retainedRequests: {
+        kind: "json";
+        nullable: true;
+        value: SynzaStripeSubscriptionRetainedRequests;
+      };
       recordedAt: { kind: "timestamp"; nullable: false; value: Date };
       updatedAt: { kind: "timestamp"; nullable: false; value: Date };
       syncedAt: { kind: "timestamp"; nullable: true; value: Date };
@@ -725,7 +1151,11 @@ interface Types extends AppTypes {
       eventId: { kind: "string"; nullable: false; value: string };
       type: { kind: "string"; nullable: false; value: string };
       paymentMethodId: { kind: "string"; nullable: true; value: string };
-      processingInput: { kind: "json"; nullable: true; value: SynzaStripeWebhookEventProcessingInput };
+      processingInput: {
+        kind: "json";
+        nullable: true;
+        value: SynzaStripeWebhookEventProcessingInput;
+      };
       payload: { kind: "json"; nullable: true; value: SynzaStripeWebhookEventPayload };
       status: { kind: "enum"; nullable: false; value: SynzaStripeWebhookEventStatus };
       nextAttemptAt: { kind: "timestamp"; nullable: true; value: Date };

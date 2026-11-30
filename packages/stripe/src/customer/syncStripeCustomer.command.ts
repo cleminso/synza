@@ -1,9 +1,12 @@
 import { DateTime, Effect, Equivalence, Predicate } from "effect";
 import type Stripe from "stripe";
-import { CustomerError, isCustomerMetadata } from "synza/effect";
-import type { RequestStep } from "../jazz/stripe.payloads.ts";
-import { makeStripeClient } from "../internal/stripeClient.ts";
-import { stripeRequestOptions } from "../internal/stripeRequest.ts";
+
+import { CustomerError, isCustomerMetadata } from "synza/customer";
+
+import { makeStripeClient } from "#internal/stripeClient.ts";
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
+import type { RequestStep } from "#jazz/stripe.payloads.ts";
+
 import {
   connectStripeCustomer,
   customerPages,

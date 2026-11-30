@@ -1,18 +1,15 @@
 import { Effect, Schema } from "effect";
 import type { QueryBuilder } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
-import { SynzaError } from "synza/effect";
-import type {
-  BillingReads,
-  InvoiceSummary,
-  PaymentMethodSummary,
-} from "../../../synza/src/billing/billingRead.model.ts";
-import { billingOperationError } from "../../../synza/src/error/billingOperationError.ts";
-import { CardSummarySchema, PaymentSummarySchema } from "../jazz/stripe.payloads.ts";
+
+import type { InvoiceSummary, PaymentMethodSummary, BillingReads } from "synza/billing";
+import { SynzaError, billingOperationError } from "synza/error";
+
+import { CardSummarySchema, PaymentSummarySchema } from "#jazz/stripe.payloads.ts";
 import {
   makeSubscriptionRead,
   type SubscriptionReadTables,
-} from "../subscription/subscription.query.ts";
+} from "#subscription/subscription.query.ts";
 
 type InvoiceRow = Omit<InvoiceSummary, "paymentSummaries"> & {
   readonly paymentSummaries: unknown;
