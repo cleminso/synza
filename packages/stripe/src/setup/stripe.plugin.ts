@@ -3,12 +3,13 @@ import type Stripe from "stripe";
 import { SynzaError } from "synza/error";
 import type { BillingApp, SynzaPlugin } from "synza/plugin";
 
+import { makeStripeCatalog } from "#catalog/catalog.binding.ts";
 import { stripeTables } from "#jazz/stripe.schema.ts";
 
 import { prepareStripeBilling, type StripeBillingOptions } from "./stripe.runtime.ts";
 
 // @lat: [[setup#Integration configuration and lifecycle#Plugin configuration]]
-// Capture declarations only. Destination checks and all provider work happen at startup.
+// Capture configuration only. Runtime and catalog capabilities perform their own provider work.
 export function stripe(options: {
   readonly apiKey: string;
   readonly signingSecret: string;
@@ -34,6 +35,7 @@ export function stripe(options: {
     id: "stripe",
     tables: stripeTables,
     payment: {
+      catalog: (context) => makeStripeCatalog({ ...captured, ...context }),
       loadApp: async () => {
         const [{ app }, { default: permissions }] = await Promise.all([
           import("#jazz/managed-app/jazz.generated.ts"),

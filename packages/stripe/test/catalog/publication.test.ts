@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { createJazz, memory } from "jazz-tools/backend";
@@ -5,9 +7,13 @@ import { Jazz } from "jazz-tools/effect";
 import Stripe from "stripe";
 
 import { plan } from "synza";
+import { retainCatalogVersions } from "synza/catalog";
+import { SynzaError } from "synza/error";
 
-import { CatalogPublicationError } from "#catalog/publication.storage.ts";
+import { previewCatalog } from "#catalog/preview.query.ts";
+import { CatalogPublicationError, claimPublication } from "#catalog/publication.storage.ts";
 import { publishCatalog } from "#catalog/publish.command.ts";
+import { stripe as stripePlugin } from "#setup/stripe.plugin.ts";
 
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
@@ -76,6 +82,9 @@ function makeTransport() {
         const url = new URL(path, "https://stripe.invalid");
         if (url.pathname === "/v1/account") return response({ id: "acct_local" });
         if (url.pathname === "/v1/balance") return response({ livemode: false });
+        if (url.pathname === "/v1/tax/settings") {
+          return response({ defaults: { tax_behavior: "inferred_by_currency" } });
+        }
         if (url.pathname.startsWith("/v1/products")) {
           if (method === "POST") assert.strictEqual(new URLSearchParams(body).get("name"), "Paid");
           return response({ ...product });
@@ -167,5 +176,320 @@ it.effect("duplicate Price evidence fails publication without creating a Price",
     assert.isNull(mapping!.stripePriceId);
     assert.isNull(mapping!.publicationClaim);
     assert.isNull((yield* db.all(app.synza_products))[0]!.publishedAt);
+    const preview = yield* previewCatalog({
+      jazz,
+      app,
+      stripe,
+      plans: [declaration],
+      taxTreatment: "exclusive",
+    });
+    assert.deepStrictEqual(preview.plans, [
+      { planId: "paid", version: 1n, change: "keep", publication: "incomplete" },
+    ]);
   }),
+);
+
+it.effect("previews an empty catalog without local or provider writes", () =>
+  Effect.gen(function* () {
+    const { jazz, db } = yield* openStore();
+    const transport = makeTransport();
+    const stripe = new Stripe("unused-local-key", { httpClient: transport.httpClient });
+    assert.deepStrictEqual(yield* previewCatalog({ jazz, app, stripe, plans: [] }), {
+      currency: "usd",
+      taxTreatment: null,
+      destination: null,
+      plans: [],
+    });
+    assert.deepStrictEqual(yield* db.all(app.synza_products), []);
+    assert.deepStrictEqual(yield* db.all(app.synza_features), []);
+    assert.deepStrictEqual(yield* db.all(app.synza_stripe_product), []);
+    assert.deepStrictEqual(transport.requests, []);
+  }),
+);
+
+it.effect("returns configured currency and resolved tax treatment without retaining terms", () =>
+  Effect.gen(function* () {
+    const { jazz, db } = yield* openStore();
+    const transport = makeTransport();
+    const stripe = new Stripe("unused-local-key", { httpClient: transport.httpClient });
+    const preview = yield* previewCatalog({
+      jazz,
+      app,
+      stripe,
+      plans: [declaration],
+      currency: "eur",
+    });
+    assert.strictEqual(preview.currency, "eur");
+    assert.strictEqual(preview.taxTreatment, "inclusive");
+    assert.deepStrictEqual(yield* db.all(app.synza_products), []);
+    assert.deepStrictEqual(yield* db.all(app.synza_stripe_product), []);
+    assert.isFalse(transport.requests.some(({ method }) => method !== "GET"));
+    const free = yield* previewCatalog({ jazz, app, stripe, plans: [], currency: "eur" });
+    assert.strictEqual(free.currency, "eur");
+    assert.isNull(free.taxTreatment);
+  }),
+);
+
+it.effect("keeps unchanged incomplete versions visible and requires exact accepted mapping", () =>
+  Effect.gen(function* () {
+    const { jazz, db } = yield* openStore();
+    const transport = makeTransport();
+    const stripe = new Stripe("unused-local-key", { httpClient: transport.httpClient });
+    const options = { jazz, app, stripe, plans: [declaration], taxTreatment: "exclusive" as const };
+    const fresh = yield* previewCatalog(options);
+    assert.deepStrictEqual(fresh, {
+      currency: "usd",
+      taxTreatment: "exclusive",
+      destination: { accountId: "acct_local", livemode: false },
+      plans: [{ planId: "paid", version: 1n, change: "createVersion", publication: "incomplete" }],
+    });
+    assert.deepStrictEqual(yield* db.all(app.synza_products), []);
+    const [version] = yield* retainCatalogVersions(db, app, options);
+    const expected = {
+      planId: "paid",
+      version: 1n,
+      change: "keep",
+      publication: "incomplete",
+    } as const;
+    assert.deepStrictEqual((yield* previewCatalog(options)).plans, [expected]);
+    const now = new Date();
+    const mapping = yield* db.insert(app.synza_stripe_product, {
+      planId: "paid",
+      planVersionId: version!.id,
+      stripeProductId: "prod_paid",
+      stripePriceId: "price_paid",
+      publicationScope: "acct_local:false",
+      mappingVerifiedAt: now,
+      recordedAt: now,
+      updatedAt: now,
+    });
+    assert.deepStrictEqual((yield* previewCatalog(options)).plans, [expected]);
+    yield* db.update(app.synza_products, version!.id, { publishedAt: now });
+    assert.deepStrictEqual((yield* previewCatalog(options)).plans, [
+      { ...expected, publication: "ready" },
+    ]);
+    const duplicate = yield* db.insert(app.synza_stripe_product, {
+      planId: "another-plan",
+      planVersionId: version!.id,
+      stripeProductId: "prod_paid",
+      stripePriceId: "price_paid",
+      publicationScope: "acct_local:false",
+      mappingVerifiedAt: now,
+      recordedAt: now,
+      updatedAt: now,
+    });
+    assert.strictEqual((yield* previewCatalog(options)).plans[0]!.publication, "blocked");
+    yield* db.update(app.synza_stripe_product, duplicate.id, { planVersionId: randomUUID() });
+    yield* db.update(app.synza_stripe_product, mapping.id, { mappingVerifiedAt: null });
+    assert.deepStrictEqual((yield* previewCatalog(options)).plans, [expected]);
+    yield* db.update(app.synza_stripe_product, mapping.id, {
+      mappingVerifiedAt: now,
+      planVersionId: randomUUID(),
+    });
+    assert.deepStrictEqual((yield* previewCatalog(options)).plans, [expected]);
+    assert.isFalse(transport.requests.some(({ method }) => method !== "GET"));
+    assert.isFalse(transport.requests.some(({ path }) => /products|prices/.test(path)));
+  }),
+);
+
+it.effect("previews free readiness and paid renames without accepting local changes", () =>
+  Effect.gen(function* () {
+    const { jazz, db } = yield* openStore();
+    const transport = makeTransport();
+    const stripe = new Stripe("unused-local-key", { httpClient: transport.httpClient });
+    const free = plan({ id: "free", includes: [] });
+    const options = { jazz, app, stripe, plans: [free] };
+    assert.deepStrictEqual((yield* previewCatalog(options)).plans, [
+      { planId: "free", version: 1n, change: "createVersion", publication: "incomplete" },
+    ]);
+    yield* publishCatalog(options);
+    assert.deepStrictEqual((yield* previewCatalog(options)).plans, [
+      { planId: "free", version: 1n, change: "keep", publication: "ready" },
+    ]);
+    assert.deepStrictEqual(transport.requests, []);
+    const [version] = yield* publishCatalog({
+      ...options,
+      plans: [declaration],
+      taxTreatment: "exclusive",
+    });
+    const beforeProducts = yield* db.all(app.synza_products);
+    const beforeMappings = yield* db.all(app.synza_stripe_product);
+    transport.requests.length = 0;
+    const renamed = plan({
+      id: "paid",
+      name: "Renamed",
+      price: { amount: 20, interval: "month" },
+      includes: [],
+    });
+    assert.deepStrictEqual(
+      (yield* previewCatalog({ ...options, plans: [renamed], taxTreatment: "exclusive" })).plans,
+      [{ planId: "paid", version: version!.version, change: "rename", publication: "ready" }],
+    );
+    assert.deepStrictEqual(yield* db.all(app.synza_products), beforeProducts);
+    assert.deepStrictEqual(yield* db.all(app.synza_stripe_product), beforeMappings);
+    assert.isFalse(transport.requests.some(({ path }) => /products|prices/.test(path)));
+    assert.isFalse(transport.requests.some(({ method }) => method !== "GET"));
+  }),
+);
+
+it.effect(
+  "blocks plan-wide active claims and conflicting retained mappings without changing state",
+  () =>
+    Effect.gen(function* () {
+      const { jazz, db } = yield* openStore();
+      const transport = makeTransport();
+      const stripe = new Stripe("unused-local-key", { httpClient: transport.httpClient });
+      const options = {
+        jazz,
+        app,
+        stripe,
+        plans: [declaration],
+        taxTreatment: "exclusive" as const,
+      };
+      const [version] = yield* retainCatalogVersions(db, app, options);
+      const now = new Date();
+      const mapping = yield* db.insert(app.synza_stripe_product, {
+        planId: "paid",
+        planVersionId: version!.id,
+        stripeProductId: "prod_paid",
+        publicationScope: "acct_local:false",
+        publicationClaim: randomUUID(),
+        recordedAt: now,
+        updatedAt: now,
+      });
+      const assertBlocked = Effect.fnUntraced(function* (code: string, message: string) {
+        const before = yield* db.all(app.synza_stripe_product);
+        const preview = yield* previewCatalog(options);
+        assert.strictEqual(preview.plans[0]!.change, "keep");
+        assert.strictEqual(preview.plans[0]!.publication, "blocked");
+        assert.isString(preview.plans[0]!.reason);
+        const claimError = yield* Effect.flip(
+          claimPublication(db, app, version!, "acct_local:false", randomUUID()),
+        );
+        assert(claimError instanceof CatalogPublicationError);
+        assert.strictEqual(claimError.code, code);
+        assert.strictEqual(claimError.message, message);
+        assert.strictEqual(preview.plans[0]!.reason, claimError.message);
+        assert.deepStrictEqual(yield* db.all(app.synza_stripe_product), before);
+        assert.isNull((yield* db.all(app.synza_products))[0]!.publishedAt);
+      });
+      yield* assertBlocked("BLOCKED", 'Publication for "paid" is active or needs reconciliation.');
+      const changed = plan({ id: "paid", price: { amount: 30, interval: "month" }, includes: [] });
+      assert.strictEqual(
+        (yield* previewCatalog({ ...options, plans: [changed] })).plans[0]!.publication,
+        "blocked",
+      );
+      yield* db.update(app.synza_stripe_product, mapping.id, {
+        publicationClaim: null,
+        publicationScope: "acct_other:test",
+        planId: "unrelated",
+      });
+      yield* assertBlocked("CONFLICT", "The billing store is bound to another Stripe destination.");
+      yield* db.update(app.synza_stripe_product, mapping.id, {
+        publicationScope: "acct_local:false",
+        planId: "paid",
+      });
+      const duplicate = yield* db.insert(app.synza_stripe_product, {
+        planId: "paid",
+        planVersionId: version!.id,
+        stripeProductId: "prod_other",
+        publicationScope: "acct_local:false",
+        recordedAt: now,
+        updatedAt: now,
+      });
+      yield* assertBlocked("CONFLICT", "The Plan version has duplicate Stripe mappings.");
+      yield* db.update(app.synza_stripe_product, duplicate.id, { planVersionId: randomUUID() });
+      yield* assertBlocked("CONFLICT", "The Plan has conflicting Stripe Product mappings.");
+      assert.isFalse(transport.requests.some(({ method }) => method !== "GET"));
+    }),
+);
+
+// @lat: [[stripeExecution#Publication coordination]]
+it.effect("revalidates a stale capability preview before sending provider catalog writes", () =>
+  Effect.gen(function* () {
+    const { jazz, db } = yield* openStore();
+    const [version] = yield* retainCatalogVersions(db, app, {
+      plans: [declaration],
+      taxTreatment: "exclusive",
+    });
+    const transport = makeTransport();
+    const plugin = stripePlugin({
+      apiKey: "unused-local-key",
+      signingSecret: "unused-local-secret",
+      stripeConfig: { httpClient: transport.httpClient },
+    });
+    const operations = yield* plugin.payment!.catalog!({ jazz, app, plans: [declaration] });
+    assert.deepStrictEqual((yield* operations.preview).plans, [
+      { planId: "paid", version: 1n, change: "keep", publication: "incomplete" },
+    ]);
+
+    const concurrentClaim = randomUUID();
+    yield* claimPublication(db, app, version!, "acct_local:false", concurrentClaim);
+    const claimedMappings = yield* db.all(app.synza_stripe_product);
+    assert.strictEqual(claimedMappings[0]!.publicationClaim, concurrentClaim);
+
+    const error = yield* Effect.flip(operations.publish);
+    assert(error instanceof SynzaError);
+    assert.strictEqual(error.code, "BLOCKED");
+    assert.strictEqual(error.message, 'Publication for "paid" is active or needs reconciliation.');
+    assert.deepStrictEqual(yield* db.all(app.synza_stripe_product), claimedMappings);
+    assert.isNull((yield* db.all(app.synza_products))[0]!.publishedAt);
+    assert.isFalse(
+      transport.requests.some(
+        ({ path, method }) => method === "POST" && /\/v1\/(?:products|prices)/.test(path),
+      ),
+    );
+  }),
+);
+
+it.effect(
+  "exposes catalog without starting the billing processor and sanitizes provider errors",
+  () =>
+    Effect.gen(function* () {
+      const { jazz, db } = yield* openStore();
+      const transport = makeTransport();
+      const plugin = stripePlugin({
+        apiKey: "unused-local-key",
+        signingSecret: "unused-local-secret",
+        stripeConfig: { httpClient: transport.httpClient },
+      });
+      assert.isFunction(plugin.payment?.catalog);
+      const catalog = yield* plugin.payment!.catalog!({ jazz, app, plans: [] });
+      assert.deepStrictEqual(transport.requests, []);
+      assert.deepStrictEqual(yield* catalog.preview, {
+        currency: "usd",
+        taxTreatment: null,
+        destination: null,
+        plans: [],
+      });
+      assert.deepStrictEqual(yield* catalog.publish, []);
+      assert.deepStrictEqual(yield* db.all(app.synza_stripe_product), []);
+      const paidCatalog = yield* plugin.payment!.catalog!({ jazz, app, plans: [declaration] });
+      assert.deepStrictEqual(transport.requests, []);
+      assert.deepStrictEqual((yield* paidCatalog.preview).plans, [
+        { planId: "paid", version: 1n, change: "createVersion", publication: "incomplete" },
+      ]);
+      assert.isTrue(transport.requests.some(({ path }) => path === "/v1/tax/settings"));
+      assert.isFalse(transport.requests.some(({ method }) => method !== "GET"));
+      assert.deepStrictEqual(yield* db.all(app.synza_products), []);
+      const broken = stripePlugin({
+        apiKey: "unused-local-key",
+        signingSecret: "unused-local-secret",
+        stripeConfig: {
+          maxNetworkRetries: 0,
+          httpClient: {
+            getClientName: () => "broken-local",
+            makeRequest: async () => {
+              throw new Error("secret-provider-details");
+            },
+          },
+        },
+      });
+      const paid = yield* broken.payment!.catalog!({ jazz, app, plans: [declaration] });
+      const error = yield* Effect.flip(paid.preview);
+      assert(error instanceof SynzaError);
+      assert.strictEqual(error.code, "STRIPE_READ");
+      assert.isFalse(JSON.stringify(error).includes("secret-provider-details"));
+      assert.isUndefined((error as Error).cause);
+    }),
 );

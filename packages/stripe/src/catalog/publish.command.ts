@@ -1,17 +1,10 @@
 import { randomUUID } from "node:crypto";
 
 import { Clock, DateTime, Effect } from "effect";
-import type { Jazz } from "jazz-tools/backend";
 import type { JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
-import type { PlanDeclaration } from "synza/catalog";
-import {
-  retainCatalogVersions,
-  validateCatalog,
-  validateRetainedFeatures,
-  type RetainedPlanVersion,
-} from "synza/catalog";
+import { retainCatalogVersions, type RetainedPlanVersion } from "synza/catalog";
 import { billingTransaction } from "synza/jazz";
 
 import {
@@ -22,58 +15,23 @@ import {
 import { completeListEffect } from "#internal/stripeResource.ts";
 import type { RequestStep } from "#jazz/stripe.payloads.ts";
 
+import { prepareCatalog, type CatalogInputs } from "./prepare.ts";
 import {
   acceptStripeReadyVersions,
   CatalogPublicationError,
   claimPublication,
   ownedMapping,
-  publicationDatabase,
-  catalogDestination,
   stripeRead,
   type Destination,
   type MappingInsert,
   type PublicationTables,
 } from "./publication.storage.ts";
-import {
-  matchesStripePrice,
-  resolveStripeTaxTreatment,
-  type PriceTerms,
-} from "./stripePriceTerms.provider.ts";
-
-type Inputs = {
-  readonly jazz: Jazz;
-  readonly app: PublicationTables;
-  readonly stripe: Stripe;
-  readonly plans: readonly PlanDeclaration[];
-  readonly currency?: "usd" | "eur";
-  readonly taxTreatment?: "inclusive" | "exclusive";
-};
+import { matchesStripePrice, type PriceTerms } from "./stripePriceTerms.provider.ts";
 
 // @lat: [[stripe#Catalog publication]]
-export const publishCatalog = Effect.fnUntraced(function* (options: Inputs) {
-  const { jazz, app, stripe, currency = "usd" } = options;
-  const plans = [...options.plans];
-  yield* Effect.try({
-    try: () => {
-      validateCatalog(plans);
-      if (currency !== "usd" && currency !== "eur") throw new Error("Invalid catalog currency.");
-    },
-    catch: (cause) =>
-      new CatalogPublicationError({
-        code: "SETUP",
-        message: "Invalid catalog declarations.",
-        cause,
-      }),
-  });
-  const db = yield* publicationDatabase(jazz);
-  const paid = plans.some((plan) => plan.price !== undefined);
-  // @lat: [[catalog#Catalog validation]]
-  // Reject existing conflicts before Stripe reads. Retention rechecks under its own transaction.
-  if (paid) yield* validateRetainedFeatures(db, app, plans);
-  const destination = paid ? yield* catalogDestination(stripe) : undefined;
-  const taxTreatment = destination
-    ? yield* resolveStripeTaxTreatment(stripe, currency, options.taxTreatment)
-    : undefined;
+export const publishCatalog = Effect.fnUntraced(function* (options: CatalogInputs) {
+  const { app, stripe } = options;
+  const { db, plans, currency, destination, taxTreatment } = yield* prepareCatalog(options);
   const versions = yield* retainCatalogVersions(db, app, { plans, currency, taxTreatment });
   if (destination && taxTreatment) {
     for (const [index, plan] of plans.entries()) {

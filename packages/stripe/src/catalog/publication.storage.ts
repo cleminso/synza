@@ -102,6 +102,43 @@ export const catalogDestination = Effect.fnUntraced(function* (stripe: Stripe) {
   );
 });
 
+// Shared admission rules. Preview can call these without claiming or accepting state.
+export function publicationConflict(
+  rows: readonly StoredMapping[],
+  planId: string,
+  versionId: string | null,
+  scope: string,
+): CatalogPublicationError | undefined {
+  const planRows = rows.filter((row) => row.planId === planId);
+  if (rows.some((row) => row.publicationScope !== null && row.publicationScope !== scope)) {
+    return new CatalogPublicationError({
+      code: "CONFLICT",
+      message: "The billing store is bound to another Stripe destination.",
+    });
+  }
+  if (planRows.some((row) => row.publicationClaim !== null)) {
+    return new CatalogPublicationError({
+      code: "BLOCKED",
+      message: `Publication for "${planId}" is active or needs reconciliation.`,
+    });
+  }
+  if (planRows.filter((row) => row.planVersionId === versionId).length > 1) {
+    return new CatalogPublicationError({
+      code: "CONFLICT",
+      message: "The Plan version has duplicate Stripe mappings.",
+    });
+  }
+  const knownProducts = new Set(
+    planRows.flatMap((row) => (row.stripeProductId === null ? [] : [row.stripeProductId])),
+  );
+  if (knownProducts.size > 1) {
+    return new CatalogPublicationError({
+      code: "CONFLICT",
+      message: "The Plan has conflicting Stripe Product mappings.",
+    });
+  }
+}
+
 // @lat: [[stripeExecution#Publication coordination]]
 // The Plan-wide claim does not expire. A missing response is not permission to send another write.
 export function claimPublication(
@@ -115,36 +152,11 @@ export function claimPublication(
     Effect.gen(function* () {
       const mappings = tables.synza_stripe_product;
       const rows = yield* tx.all(mappings);
+      const conflict = publicationConflict(rows, version.planId, version.id, scope);
+      if (conflict) return yield* conflict;
       const planRows = rows.filter((row) => row.planId === version.planId);
-      if (rows.some((row) => row.publicationScope !== null && row.publicationScope !== scope)) {
-        return yield* new CatalogPublicationError({
-          code: "CONFLICT",
-          message: "The billing store is bound to another Stripe destination.",
-        });
-      }
-      if (planRows.some((row) => row.publicationClaim !== null)) {
-        return yield* new CatalogPublicationError({
-          code: "BLOCKED",
-          message: `Publication for "${version.planId}" is active or needs reconciliation.`,
-        });
-      }
-      const exactRows = planRows.filter((row) => row.planVersionId === version.id);
-      if (exactRows.length > 1) {
-        return yield* new CatalogPublicationError({
-          code: "CONFLICT",
-          message: "The Plan version has duplicate Stripe mappings.",
-        });
-      }
-      const current = exactRows[0];
-      const knownProducts = new Set(
-        planRows.flatMap((row) => (row.stripeProductId === null ? [] : [row.stripeProductId])),
-      );
-      if (knownProducts.size > 1) {
-        return yield* new CatalogPublicationError({
-          code: "CONFLICT",
-          message: "The Plan has conflicting Stripe Product mappings.",
-        });
-      }
+      const current = planRows.find((row) => row.planVersionId === version.id);
+      const productId = planRows.find((row) => row.stripeProductId !== null)?.stripeProductId;
       const now = yield* DateTime.nowAsDate;
       const fields = {
         publicationClaim: claim,
@@ -162,7 +174,7 @@ export function claimPublication(
         } satisfies MappingInsert));
       return {
         mappingId: row.id,
-        productId: knownProducts.values().next().value,
+        productId: productId ?? undefined,
         priceId: row.stripePriceId,
         verified: row.mappingVerifiedAt !== null,
       };

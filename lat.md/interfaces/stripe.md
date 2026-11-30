@@ -75,7 +75,7 @@ Check publication completeness separately from declaration changes. Repeating un
 
 Use sufficient authenticated API responses or retained mapping evidence to establish matching terms. This does not require an extra GET after every successful creation. [[stripe#Remote execution and local acceptance|Remote recovery]] owns unknown creation outcomes and uncertain local acceptance.
 
-The server-side `@synza/stripe` library exposes `publishCatalog` for trusted deployment code. Supply host-managed Jazz, its generated app with the core and Stripe tables and permissions, and a Stripe SDK client. Synza does not close the supplied Jazz instance. The `/effect` export runs the same operation. This library does not implement `synza push` or startup publication.
+The server-side `@synza/stripe` library exposes `publishCatalog` and read-only `previewCatalog` for trusted deployment code. Supply Jazz, its generated app with the core and Stripe tables and permissions, and a Stripe SDK client. These library calls do not close supplied Jazz. The `/effect` exports run the same operations.
 
 Use `reconcileCatalogRequest` only after stopping the publisher that owns the blocked claim. Supply the exact Plan version ID, original request ID, and observed Stripe resource ID. The function verifies the resource and records progress without publishing or sending a Stripe write.
 

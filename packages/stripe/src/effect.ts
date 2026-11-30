@@ -1,4 +1,5 @@
 export { publishCatalog } from "./catalog/publish.command.ts";
+export { previewCatalog } from "./catalog/preview.query.ts";
 export { reconcileCatalogRequest } from "./catalog/reconcileRequest.command.ts";
 export { currentReadyVersions } from "synza/catalog";
 export type { PublicationTables } from "./catalog/publication.storage.ts";

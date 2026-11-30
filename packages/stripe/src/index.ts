@@ -2,6 +2,7 @@ import { Effect } from "effect";
 
 import { executePromise } from "synza/error";
 
+import { previewCatalog as previewCatalogEffect } from "./catalog/preview.query.ts";
 import { publishCatalog as publishCatalogEffect } from "./catalog/publish.command.ts";
 import { reconcileCatalogRequest as reconcileCatalogRequestEffect } from "./catalog/reconcileRequest.command.ts";
 import { subscribe as subscribeEffect } from "./subscription/subscribe.command.ts";
@@ -23,6 +24,10 @@ export async function subscribe(
 
 export function publishCatalog(options: Parameters<typeof publishCatalogEffect>[0]) {
   return Effect.runPromise(publishCatalogEffect(options));
+}
+
+export function previewCatalog(options: Parameters<typeof previewCatalogEffect>[0]) {
+  return Effect.runPromise(previewCatalogEffect(options));
 }
 
 export function reconcileCatalogRequest(

@@ -1,8 +1,9 @@
 import { Effect, type Scope } from "effect";
 import type { WasmSchema, schema as s } from "jazz-tools";
-import type { CreateJazzOptions } from "jazz-tools/backend";
+import type { CreateJazzOptions, Jazz } from "jazz-tools/backend";
 import type { JazzDb } from "jazz-tools/effect";
 
+import type { PlanDeclaration, RetainedPlanVersion } from "#catalog/catalog.model.ts";
 import { SynzaError } from "#error/synzaError.ts";
 import type { BillingHttpHandler } from "#http/billing.handler.ts";
 import { billingTables } from "#jazz/billing.schema.ts";
@@ -35,6 +36,19 @@ export type PreparedPayment = {
   readonly handler: BillingHttpHandler;
 };
 
+export type CatalogPublicationPreview = {
+  readonly destination: { readonly accountId: string; readonly livemode: boolean } | null;
+  readonly currency: "usd" | "eur";
+  readonly taxTreatment: "inclusive" | "exclusive" | null;
+  readonly plans: readonly {
+    readonly planId: string;
+    readonly version: bigint;
+    readonly change: "createVersion" | "rename" | "keep";
+    readonly publication: "ready" | "incomplete" | "blocked";
+    readonly reason?: string | undefined;
+  }[];
+};
+
 export type SynzaPlugin = {
   readonly id: string;
   readonly tables: BillingDefinitions;
@@ -45,6 +59,19 @@ export type SynzaPlugin = {
               readonly app: BillingApp;
               readonly permissions: CreateJazzOptions["permissions"];
             }>)
+          | undefined;
+        readonly catalog?:
+          | ((context: {
+              readonly jazz: Jazz;
+              readonly app: BillingApp;
+              readonly plans: readonly PlanDeclaration[];
+            }) => Effect.Effect<
+              {
+                readonly preview: Effect.Effect<CatalogPublicationPreview, SynzaError>;
+                readonly publish: Effect.Effect<readonly RetainedPlanVersion[], SynzaError>;
+              },
+              SynzaError
+            >)
           | undefined;
         readonly prepare: (context: {
           readonly db: JazzDb;
