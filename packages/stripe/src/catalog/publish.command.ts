@@ -286,28 +286,25 @@ const ensureProduct = Effect.fnUntraced(function* (publication: Publication, nam
       message: "The mapped Stripe Product is not usable.",
     });
   }
-  const product =
-    existing?.name === name
-      ? existing
-      : yield* writeStripeCatalog(publication, {
-          route: productId ? `/v1/products/${productId}` : "/v1/products",
-          params: { name },
-          send: (params, request) =>
-            productId
-              ? stripe.products.update(productId, params, request)
-              : stripe.products.create(params, request),
-          verify: (value) =>
-            Effect.succeed(
-              value.active && value.name === name && (!productId || value.id === productId),
-            ),
-          record: (value) => ({ stripeProductId: value.id }),
-          targetResourceId: productId,
-        });
-  yield* checkpoint(publication, {
-    stripeProductId: product.id,
-    syncedAt: yield* DateTime.nowAsDate,
+  if (existing?.name === name) {
+    yield* checkpoint(publication, {
+      stripeProductId: existing.id,
+      syncedAt: yield* DateTime.nowAsDate,
+    });
+    return existing;
+  }
+  return yield* writeStripeCatalog(publication, {
+    route: productId ? `/v1/products/${productId}` : "/v1/products",
+    params: { name },
+    send: (params, request) =>
+      productId
+        ? stripe.products.update(productId, params, request)
+        : stripe.products.create(params, request),
+    verify: (value) =>
+      Effect.succeed(value.active && value.name === name && (!productId || value.id === productId)),
+    record: (value) => ({ stripeProductId: value.id }),
+    targetResourceId: productId,
   });
-  return product;
 });
 
 const findMatchingPrice = Effect.fnUntraced(function* (
