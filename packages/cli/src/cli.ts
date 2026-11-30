@@ -1,7 +1,8 @@
 import { Console, Effect } from "effect";
-import { Command, Flag } from "effect/cli";
+import { CliError, Command, Flag } from "effect/cli";
 
 import { generate } from "./generate.ts";
+import { publish } from "./publish.ts";
 import { GenerationError } from "./schema.ts";
 
 const generateCommand = Command.make(
@@ -27,4 +28,22 @@ const generateCommand = Command.make(
   Command.withDescription("Generate billing tables and deny permissions from trusted host code."),
 );
 
-export const command = Command.make("synza").pipe(Command.withSubcommands([generateCommand]));
+const publishCommand = Command.make(
+  "publish",
+  {
+    config: Flag.String("config").pipe(Flag.withDefault("./billingOptions.ts")),
+    dryRun: Flag.Boolean("dry-run").pipe(Flag.withDefault(false)),
+    yes: Flag.Boolean("yes").pipe(Flag.withDefault(false)),
+  },
+  (options) =>
+    publish(options).pipe(
+      // @effect-diagnostics-next-line unstableApiUsage:off Native CLI error rendering is covered by command checks.
+      Effect.mapError((error) => Object.assign(error, { [CliError.userMessage]: error.message })),
+    ),
+).pipe(
+  Command.withDescription("Preview and publish catalog data without starting billing processing."),
+);
+
+export const command = Command.make("synza").pipe(
+  Command.withSubcommands([generateCommand, publishCommand]),
+);

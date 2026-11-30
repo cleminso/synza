@@ -125,6 +125,17 @@ describe("configured instance to generated host app", () => {
           plugins: [stripe({ apiKey: "sk_test_host", signingSecret: "whsec_host",
             stripeConfig: { httpClient, maxNetworkRetries: 0 } })],
         };
+        export async function publicationTarget() {
+          const [{ app }, { default: permissions }, { sqlite }] = await Promise.all([
+            import("./jazz.generated.ts"),
+            import("./jazz.permissions.json", { with: { type: "json" } }),
+            import("jazz-tools/backend"),
+          ]);
+          return {
+            app, permissions,
+            store: sqlite({ path: ${JSON.stringify(join(directory, "publication"))} }),
+          };
+        }
       `,
     );
     const serverSource = `
@@ -194,6 +205,26 @@ describe("configured instance to generated host app", () => {
       env,
       timeout: 30_000,
     });
+    // The CLI opens the complete host app, not billing.ts or its processor.
+    // The provider double rejects every call here; Free publication needs none.
+    const preview = await execute(process.execPath, [executable, "publish", "--dry-run"], {
+      cwd: directory,
+      env,
+      timeout: 30_000,
+    });
+    assert.match(preview.stdout, /free.*createVersion.*incomplete/);
+    const publication = await execute(process.execPath, [executable, "publish", "--yes"], {
+      cwd: directory,
+      env,
+      timeout: 30_000,
+    });
+    assert.include(publication.stdout, "Published: free v1");
+    const publishedPreview = await execute(process.execPath, [executable, "publish", "--dry-run"], {
+      cwd: directory,
+      env,
+      timeout: 30_000,
+    });
+    assert.match(publishedPreview.stdout, /free.*keep.*ready/);
     const result = await execute(
       process.execPath,
       [

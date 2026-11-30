@@ -18,10 +18,20 @@ Follow declaration evaluation, provider publication, and accepted readiness as s
 The host supplies declarations. Synza evaluates their terms and uses the bound integration to publish required provider resources.
 
 - **Goal:** make exact validated Plan versions purchase-ready without changing existing assignments.
-- **Trigger:** the host runs `synza push` as an explicit deployment step.
+- **Trigger:** the host runs `synza publish` as an explicit deployment step.
 - **Completion:** required publication evidence and local readiness are accepted, or publication remains explicitly incomplete, failed, or blocked.
 
-Before publishing, `synza push` shows planned catalog changes and unfinished publication work, even when declarations are unchanged. It then publishes Free and paid Plan versions. Application startup does not publish the catalog.
+Before publishing, `synza publish` shows planned catalog changes and unfinished publication work, even when declarations are unchanged. It then publishes Free and paid Plan versions. Application startup does not publish the catalog.
+
+The command reads `billingOptions.ts` by default; `--config` selects another module. It uses the same configuration export rules as [[setup#Integration configuration and lifecycle#Host-managed generation|generation]]. [[setup#Integration configuration and lifecycle#Catalog publication configuration|Publication configuration]] selects storage.
+
+The preview shows the Stripe destination, resolved tax treatment, proposed terms, version decisions, and incomplete or blocked publication. It does not retain catalog rows, acquire publication claims, or mutate Stripe. Preview reserves neither versions nor provider facts; publication revalidates them.
+
+`--dry-run` exits after preview. Otherwise, confirmation defaults to no. `--yes` skips confirmation, not validation or ownership checks. Noninteractive publication requires `--yes`; noninteractive preview requires no confirmation. Blocked publication fails without replacement provider work. A dry run can display blocked work without attempting it.
+
+The CLI follows [[setup#Integration configuration and lifecycle#Catalog publication configuration|publication storage ownership and cleanup rules]]. Jazz initialization can open storage and apply the generated app, permissions, and reviewed migrations. A dry run is not a side-effect-free initialization check.
+
+The CLI uses the publication library's USD default and merchant tax settings. It adds no currency or tax override flags. Library callers retain the explicit options under [[stripe#Catalog publication|Stripe publication]].
 
 ## Prerequisites
 
@@ -71,6 +81,6 @@ Stripe work and Jazz acceptance do not form one transaction. Preserve known prog
 
 The sequence describes agreed contracts, not implemented or tested publication behavior.
 
-Preview flags and confirmation behavior remain unspecified. [[stripeExecution#Publication coordination|Coordination]] blocks overlapping Stripe writes; it selects no cross-run queue, dispatch order, or latest-name guarantee.
+[[stripeExecution#Publication coordination|Coordination]] blocks overlapping Stripe writes; it selects no cross-run queue, dispatch order, or latest-name guarantee.
 
 [[stripe#Implementation research|Stripe research]] owns matching and recovery evidence. This journey changes no records, fields, or persistence gates.

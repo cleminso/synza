@@ -3,8 +3,12 @@
 Complete access checks and usage accounting. Subscription activation supplies eligibility facts; this scope does not decide payment acceptance.
 
 - [ ] [ready] Implement the agreed Allowance capability.
-  - Next action: connect configured Billing API execution and verify remaining acceptance and query bounds.
+  - Next action: resolve native allowance transaction conflicts, then verify remaining acceptance and query bounds.
   - Steps:
+    - [ ] [ready] Resolve native allowance evaluation returning `transaction_conflict` without competing usage.
+      - Evidence: baseline `e8adac6b5c6cb897a0505bef33a4cdf35e2c8e5b` reproduces the failure in [report checks](../packages/synza/test/entitlement/report.test.ts) and the [configured host](../packages/cli/test/integration.test.ts).
+      - Next action: investigate the ended-Subscription include query in [allowance storage](../packages/synza/src/entitlement/entitlement.storage.ts). Direct transactional reads remove the failure in a disposable probe; the underlying query cause is not confirmed.
+      - Complete when: the existing report and configured-host checks pass without sleeps, weakened assertions, or changed allowance rules.
     - [x] Implement Boolean and metered evaluation, exact arithmetic, quantity validation, and consumption ordering.
     - [x] Implement lazy renewal, boundary reconciliation, and Fresh/Continue accounting without rewriting accepted deductions.
     - [x] Implement non-reserving checks and atomic full-or-zero reports, with distinct validation errors and business refusals.

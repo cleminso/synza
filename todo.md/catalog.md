@@ -22,11 +22,11 @@ Existing assignments must keep their exact versions. Incomplete publication must
 
 ## Work
 
-Core retention and the Stripe publication library are implemented. Sandbox and cross-process verification remain open. `synza push` stays deferred.
+Core retention, shared preview, and `synza publish` are implemented. Sandbox and cross-process verification remain open.
 
 - [ ] [ready] Implement the complete Catalog capability.
-  - Next action: resolve supplied-client retry guarding. Sandbox and cross-process checks remain open.
-  - Complete when: a host can use `synza push` to preview and publish Free and paid versions; repeat, concurrent, incomplete, and uncertain publication satisfy the owning contracts, with explicit verification evidence.
+  - Next action: resolve the [Allowance validation blocker](allowances.md), then complete configured-host validation. Sandbox and cross-process checks remain separate.
+  - Complete when: a host can use `synza publish` to preview and publish Free and paid versions; repeat, concurrent, incomplete, and uncertain publication satisfy the owning contracts, with explicit verification evidence.
   - Steps, in dependency order. Mark each complete only with supporting evidence:
     - [x] [done] Expose synchronous `feature` and `plan` declarations with callable Feature inclusions and inferred IDs through the [package root](../packages/synza/src/index.ts).
     - [x] [done] [Validate and normalize](../packages/synza/src/catalog/catalog.model.ts) declarations. Core retention checks catalog conflicts, currency, and supplied tax treatment before opening a Jazz transaction.
@@ -39,12 +39,18 @@ Core retention and the Stripe publication library are implemented. Sandbox and c
     - [x] [done] Preserve remote progress and support read-only reconciliation of an unresolved request. Missing evidence or only verified results leave the claim blocked.
     - [x] [superseded] Per-attempt Catalog transport guarding is replaced by the approved [Catalog retry limitation](../lat.md/interfaces/stripe.md#agreed-rule).
     - [x] [done] [Accept readiness](../packages/synza/src/catalog/catalog.service.ts) with Jazz transactions and Group/default checks; [pure selection](../packages/synza/src/catalog/catalog.model.ts) selects the highest ready version. Stripe rereads retained mapping evidence in the same transaction.
-    - [ ] [deferred] Implement [catalog preview and publication through `synza push`](../lat.md/journeys/publishCatalog.md#goal-and-invocation) during CLI work.
-    - [ ] [deferred] Verify publication through `synza push` once CLI wiring exists.
+    - [x] [done] Implement [catalog preview and publication through `synza publish`](../lat.md/journeys/publishCatalog.md#goal-and-invocation).
+      - Outcome: the CLI uses the shared configuration module to preview and publish Plans. Both storage modes use owned publication connections, without runtime processing or a separate deployment file.
+      - Evidence: [core evaluation](../packages/synza/src/catalog/catalog.service.ts), [Stripe preview](../packages/stripe/src/catalog/preview.query.ts), [publication command](../packages/cli/src/publish.ts), and [target acquisition](../packages/synza/src/setup/synza.storage.ts).
+    - [ ] [blocked] Complete configured-host validation through `synza publish`.
+      - Implemented checks: native managed SQLite, lazy complete-host configuration, default-no confirmation, dry-run mutation exclusion, paid publication through a Stripe HTTP double, and unchanged blocked work.
+      - Blocked by: the pre-existing [Allowance conflict](allowances.md) in the configured-host journey. Built CLI publication completes before that journey fails.
+      - Evidence: [CLI checks](../packages/cli/test/publish.test.ts), [built host](../packages/cli/test/integration.test.ts), and [owned storage](../packages/synza/test/setup/publicationStorage.test.ts).
+      - Limits: live Stripe and separate-process acceptance remain unverified.
 
 ## Evidence
 
-Public declarations, internal version retention, and the Stripe publication library have local verification evidence. CLI publication is not implemented.
+Public declarations, shared evaluation, Stripe publication, and local CLI boundaries have verification evidence. Full configured-host acceptance remains blocked under the publication verification item.
 
 - Type evidence: disposable probes checked host-handle compatibility and rejection of non-JSON request parameters.
 - Core runtime: disposable Jazz memory and SQLite probes passed for public imports, validation, normalization, retention, single-authority concurrency, rollback, and reopen. Retained Feature conflicts were rejected before Stripe calls.

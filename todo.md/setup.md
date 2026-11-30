@@ -33,7 +33,7 @@ Complete host integration for the selected long-running backend, with supplied o
       - Evidence: [creation](../packages/stripe/test/setup/creation.test.ts), [runtime](../packages/synza/test/setup/runtime.test.ts), and [processor](../packages/stripe/test/setup/processor.test.ts) cover these lifecycle boundaries. Remaining direct-client permission and installed-package checks retain their own open items.
   - Complete when: the host can await creation and use billing under the selected lifecycle contract, without managing internal queue consumers.
 
-Exclusions: dashboard execution, a plugin-authoring SDK, `push`, and automatic catalog publication. [Billing API](billingApi.md) owns HTTP and browser work.
+Exclusions: dashboard execution, a plugin-authoring SDK, and automatic catalog publication. [Catalog](catalog.md) owns explicit `synza publish`; [Billing API](billingApi.md) owns HTTP and browser work.
 
 Owners: [Setup](../lat.md/interfaces/setup.md), [Resource ownership](../lat.md/architecture/storage.md#resource-ownership-and-effect-bridges), [Native data access](../lat.md/architecture/authorization.md#native-data-access), [Deployment](../lat.md/architecture/deployment.md).
 

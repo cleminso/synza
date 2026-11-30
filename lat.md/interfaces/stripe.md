@@ -77,6 +77,8 @@ Use sufficient authenticated API responses or retained mapping evidence to estab
 
 The server-side `@synza/stripe` library exposes `publishCatalog` and read-only `previewCatalog` for trusted deployment code. Supply Jazz, its generated app with the core and Stripe tables and permissions, and a Stripe SDK client. These library calls do not close supplied Jazz. The `/effect` exports run the same operations.
 
+`synza publish` uses the configured Stripe plugin's catalog capability. It reuses captured credentials without starting billing processing. [[setup#Integration configuration and lifecycle#Catalog publication configuration|Publication configuration]] owns connection acquisition in both storage modes. Startup does not publish the catalog.
+
 Use `reconcileCatalogRequest` only after stopping the publisher that owns the blocked claim. Supply the exact Plan version ID, original request ID, and observed Stripe resource ID. The function verifies the resource and records progress without publishing or sending a Stripe write.
 
 ### Stripe behavior

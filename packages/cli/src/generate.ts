@@ -2,12 +2,7 @@ import { randomUUID } from "node:crypto";
 import { link, lstat, open, readFile, rename, stat, unlink } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 
-import { Effect } from "effect";
-import { createJiti } from "jiti";
-
-import type { SynzaConfig } from "synza";
-import { resolveSynzaDefinition } from "synza/plugin";
-
+import { loadConfiguration } from "./configuration.ts";
 import { GenerationError, renderBillingSchemas } from "./schema.ts";
 
 function isMissing(cause: unknown) {
@@ -69,49 +64,7 @@ export async function generate(options: {
   } catch (cause) {
     if (!isMissing(cause)) throw cause;
   }
-  let loaded: {
-    configuration: Record<string, unknown>;
-    validateCatalog: (plans: SynzaConfig["plans"]) => void;
-  };
-  try {
-    // Configuration is trusted host code. The CLI never invokes a runtime entry point.
-    const jiti = createJiti(config, { moduleCache: false, fsCache: false });
-    // Plans are branded by their SDK module. Load the host validator and config in
-    // one graph so they share that module without retaining a global loader cache.
-    loaded = (await jiti.evalModule(
-      `import * as configuration from ${JSON.stringify(config)};
-       export { configuration };
-       export { validateCatalog } from "synza/effect";`,
-      { filename: `${config}.synza-cli.ts`, async: true },
-    )) as typeof loaded;
-  } catch {
-    throw new GenerationError(
-      `Cannot load configuration ${config}. Check its exports and imports. Configuration imports execute trusted host code.`,
-    );
-  }
-  const imported = loaded.configuration;
-  const billingOptions = Object.hasOwn(imported, "billingOptions")
-    ? imported.billingOptions
-    : Object.hasOwn(imported, "billing")
-      ? imported.billing
-      : imported.default;
-  if (
-    typeof billingOptions !== "object" ||
-    billingOptions === null ||
-    !("plugins" in billingOptions) ||
-    !("plans" in billingOptions)
-  ) {
-    throw new GenerationError(
-      "Config must export billingOptions, billing, or default configuration with plans and plugins.",
-    );
-  }
-  if (!Array.isArray(billingOptions.plans)) throw new GenerationError("Plans must be an array.");
-  try {
-    loaded.validateCatalog(billingOptions.plans);
-  } catch {
-    throw new GenerationError("Invalid billing catalog.");
-  }
-  const definition = await Effect.runPromise(resolveSynzaDefinition(billingOptions as SynzaConfig));
+  const { definition } = await loadConfiguration(config);
   const source = renderBillingSchemas(definition.tables);
   return await writeGeneratedFile(output, source, options.yes);
 }
