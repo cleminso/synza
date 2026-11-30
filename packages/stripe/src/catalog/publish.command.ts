@@ -218,8 +218,8 @@ const writeStripeCatalog = Effect.fnUntraced(function* <
   // Ownership is mandatory; request context capture is best-effort.
   yield* Effect.ignore(checkpoint(publication, {}, step));
   yield* billingTransaction(db, (tx) => ownedMapping(tx, app, mappingId, claim));
-  // Jazz waits can exhaust the window. The supplied client's internal attempts
-  // still need a transport guard; this check cannot constrain its SDK retries.
+  // Jazz waits can exhaust the window. Supplied-client SDK retries are an
+  // accepted limitation: this boundary check cannot constrain those attempts.
   if (!isWithinStripeRetryWindow(step.firstAttemptAt, yield* Clock.currentTimeMillis)) {
     return yield* new CatalogPublicationError({
       code: "BLOCKED",

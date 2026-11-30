@@ -37,8 +37,7 @@ Core retention and the Stripe publication library are implemented. Sandbox and c
     - [x] [done] Implement [shared Product coordination](../lat.md/architecture/stripeExecution.md#publication-coordination) with a non-expiring claim. Separate-process verification remains open.
     - [x] [done] [Publish Product and Price mappings](../packages/stripe/src/catalog/publish.command.ts) through the Stripe library. Reuse matching Prices and continue incomplete versions.
     - [x] [done] Preserve remote progress and support read-only reconciliation of an unresolved request. Missing evidence or only verified results leave the claim blocked.
-    - [ ] [blocked] Enforce the retry cutoff before each catalog SDK attempt.
-      - Blocked by: unresolved supplied-client transport strategy.
+    - [x] [superseded] Per-attempt Catalog transport guarding is replaced by the approved [Catalog retry limitation](../lat.md/interfaces/stripe.md#agreed-rule).
     - [x] [done] [Accept readiness](../packages/synza/src/catalog/catalog.service.ts) with Jazz transactions and Group/default checks; [pure selection](../packages/synza/src/catalog/catalog.model.ts) selects the highest ready version. Stripe rereads retained mapping evidence in the same transaction.
     - [ ] [deferred] Implement [catalog preview and publication through `synza push`](../lat.md/journeys/publishCatalog.md#goal-and-invocation) during CLI work.
     - [ ] [deferred] Verify publication through `synza push` once CLI wiring exists.

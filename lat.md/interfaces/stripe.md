@@ -298,7 +298,11 @@ Use Stripe SDK network retries with `maxNetworkRetries: 3` under the original-re
 
 Retries across SDK calls or process restarts require the original key, parameters, and retry-window origin. If these are unavailable or the original request age is uncertain, reconcile the outcome instead of retrying.
 
-Limit unresolved API v1 POST retries to the first 24 hours with the original key and parameters. Restart does not reset that original window. After that, reconcile the outcome before repeating the operation. A key is not lasting evidence that the business operation completed.
+Limit unresolved API v1 POST retries to the first 24 hours with the original key and parameters, subject to the Catalog exception below. Restart does not reset that original window. After that, reconcile the outcome before repeating the operation. A key is not lasting evidence that the business operation completed.
+
+Catalog checks the original cutoff before one SDK invocation per request step. It retains three SDK retries but does not enforce the cutoff before internal SDK attempts. It does not automatically resend an unresolved POST after that invocation. Unknown outcomes remain blocked for read-only reconciliation.
+
+An internal Catalog retry can cross the cutoff after delayed persistence, authentication, transport work, or process suspension. If Stripe has removed the key, a duplicate Product or Price can result. This accepted limitation does not weaken Customer transport guarding or permit replacement requests after an unknown outcome.
 
 For Customer operations, check the original cutoff at the transport boundary before each SDK POST attempt, including internal retries. A blocked attempt does not resolve any earlier attempt.
 

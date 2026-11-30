@@ -43,6 +43,8 @@ Match each completion to its original request. Distinguish confirmed failure fro
 
 Catalog publication context is recorded best-effort. Product and Price calls require no mandatory pre-call Jazz acceptance of that context.
 
+See [[stripe#Remote execution and local acceptance#Agreed rule|Catalog retry rules]] for cutoff and duplicate-creation limits.
+
 This exception does not change shared Product coordination, accepted verified mappings before purchase readiness, payment verification, or captured Checkout terms.
 
 A crash can lose context that was not retained. Automatic recovery across restart is not guaranteed. Manual reconciliation may be inconclusive and leave publication blocked. Missing evidence establishes neither noncreation nor confirmed failure.
