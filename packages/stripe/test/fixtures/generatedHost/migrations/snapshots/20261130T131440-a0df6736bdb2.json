@@ -106,14 +106,6 @@
       },
       {
         "column_type": {
-          "type": "Uuid"
-        },
-        "name": "predecessorEntitlementId",
-        "nullable": true,
-        "references": "synza_entitlements"
-      },
-      {
-        "column_type": {
           "type": "BigInt"
         },
         "name": "limit",
@@ -149,152 +141,13 @@
       },
       {
         "column_type": {
-          "schema": {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "items": {
-              "anyOf": [
-                {
-                  "additionalProperties": true,
-                  "properties": {
-                    "boundaryAt": {
-                      "type": "string"
-                    },
-                    "decisionSequence": {
-                      "type": "string"
-                    },
-                    "eventId": {
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-                      "type": "string"
-                    },
-                    "periodId": {
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-                      "type": "string"
-                    },
-                    "periodOrdinal": {
-                      "type": "string"
-                    },
-                    "previousBaseConsumed": {
-                      "type": "string"
-                    },
-                    "previousLimit": {
-                      "type": "string"
-                    },
-                    "productFeatureId": {
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-                      "type": "string"
-                    },
-                    "type": {
-                      "enum": ["boundary"],
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "type",
-                    "eventId",
-                    "boundaryAt",
-                    "periodId",
-                    "periodOrdinal",
-                    "productFeatureId",
-                    "decisionSequence",
-                    "previousLimit",
-                    "previousBaseConsumed"
-                  ],
-                  "type": "object"
-                },
-                {
-                  "additionalProperties": true,
-                  "properties": {
-                    "allocated": {
-                      "type": "string"
-                    },
-                    "allocationId": {
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-                      "type": "string"
-                    },
-                    "before": {
-                      "type": "string"
-                    },
-                    "discardedByReplace": {
-                      "type": "string"
-                    },
-                    "eventId": {
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-                      "type": "string"
-                    },
-                    "originalBoundaryAt": {
-                      "type": "string"
-                    },
-                    "type": {
-                      "enum": ["allocation"],
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "type",
-                    "eventId",
-                    "allocationId",
-                    "originalBoundaryAt",
-                    "before",
-                    "discardedByReplace",
-                    "allocated"
-                  ],
-                  "type": "object"
-                },
-                {
-                  "additionalProperties": true,
-                  "properties": {
-                    "boundaryAt": {
-                      "type": "string"
-                    },
-                    "correctsEventId": {
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-                      "type": "string"
-                    },
-                    "decisionSequence": {
-                      "type": "string"
-                    },
-                    "eventId": {
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-                      "type": "string"
-                    },
-                    "replacementAssignmentId": {
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-                      "type": "string"
-                    },
-                    "type": {
-                      "enum": ["correction"],
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "type",
-                    "eventId",
-                    "boundaryAt",
-                    "correctsEventId",
-                    "replacementAssignmentId",
-                    "decisionSequence"
-                  ],
-                  "type": "object"
-                }
-              ]
-            },
-            "type": "array"
-          },
-          "type": "Json"
+          "type": "Boolean"
         },
         "default": {
-          "type": "Text",
-          "value": "[]"
+          "type": "Boolean",
+          "value": false
         },
-        "name": "accountingEvents",
+        "name": "periodGranted",
         "nullable": false
       },
       {
@@ -337,11 +190,6 @@
         "kind": "forward",
         "table": "synza_features",
         "column": "featureId"
-      },
-      "predecessorEntitlement": {
-        "kind": "forward",
-        "table": "synza_entitlements",
-        "column": "predecessorEntitlementId"
       }
     }
   },
@@ -615,42 +463,6 @@
           "type": "BigInt"
         },
         "name": "consumed",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "schema": {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "items": {
-              "additionalProperties": true,
-              "properties": {
-                "allocationId": {
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-                  "type": "string"
-                },
-                "entitlementId": {
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-                  "type": "string"
-                },
-                "periodId": {
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-                  "type": "string"
-                },
-                "quantity": {
-                  "type": "string"
-                }
-              },
-              "required": ["entitlementId", "periodId", "allocationId", "quantity"],
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "type": "Json"
-        },
-        "name": "deductions",
         "nullable": false
       },
       {

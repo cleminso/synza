@@ -49,7 +49,7 @@ Return a historical decision or accept one new decision without duplicate or par
 4. Accept the decision, replay protection, and accounting changes atomically. Consume the full amount or refuse without consumption deductions. Due renewal still applies on refusal.
 5. Return the original or newly accepted `ReportResult` under [[billingApi#Allowance results|Billing API]]. It contains `success` and `consumed`, not a balance snapshot.
 
-Identity lookup and new-decision acceptance must remain correct under competing requests and lifecycle changes. The sequence above describes required outcomes, not separate transactions or a prescribed locking mechanism. Preserve actual deductions under [[allowances#Renewal boundaries|replacement reconciliation]].
+Identity lookup and new-decision acceptance must remain correct under competing requests and lifecycle changes. The sequence above describes required outcomes, not separate transactions or a prescribed locking mechanism. Preserve accepted consumption effects under [[allowances#Renewal boundaries|replacement reconciliation]].
 
 Completion means the attempt has one accepted success or refusal, with lasting replay evidence. A replayed success does not authorize new application work.
 
@@ -57,7 +57,7 @@ Completion means the attempt has one accepted success or refusal, with lasting r
 
 Retry must discover an existing decision or safely establish one, not consume the same attempt again.
 
-Follow [[allowances#Report identity and replay|the identity contract]] for concurrency, changed intent, historical results, and retention. [[storage#Report acceptance|Report acceptance]] owns confirmed rejection and uncertain-outcome recovery.
+Follow [[allowances#Report identity and replay|the identity contract]] for concurrency, changed intent, historical results, and retention. [[allowances#Report decision time|Decision time]] distinguishes accepted replay, confirmed-conflict reevaluation, and uncertain acceptance. [[storage#Report acceptance|Report acceptance]] owns atomic recovery.
 
 A business refusal completes the attempt; validation or authorization failure does not. After uncertain acceptance, continue with the original report identity rather than repeating the host's application work. The cases below illustrate these contracts.
 

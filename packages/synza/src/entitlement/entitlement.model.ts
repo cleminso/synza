@@ -3,7 +3,6 @@ import { Predicate, Schema } from "effect";
 import { CustomerError, CustomerIdSchema } from "#customer/customer.ts";
 import { billingStorageErrorCode } from "#error/billingStorageError.ts";
 import { SynzaError } from "#error/synzaError.ts";
-import type { Deduction } from "#jazz/billing.payloads.ts";
 
 import type { MeteredAllowance } from "./accounting.model.ts";
 
@@ -34,7 +33,14 @@ export type ReportResult = { readonly success: boolean; readonly consumed: bigin
 // @lat: [[allowances#Safety requirements]]
 // Only new allocations use these fields. Reentry must retain the existing period.
 export function initialMeteredAllowance(limit: bigint, activationAt: Date, periodId: string) {
-  return { limit, baseConsumed: 0n, anchorAt: activationAt, periodId, periodOrdinal: 0n };
+  return {
+    limit,
+    baseConsumed: 0n,
+    anchorAt: activationAt,
+    periodId,
+    periodOrdinal: 0n,
+    periodGranted: true,
+  };
 }
 
 export function checkAllowance(
@@ -56,32 +62,36 @@ export function checkAllowance(
 
 // @lat: [[allowances#Safety requirements]]
 // Decide the full report before staging any deduction. A refusal changes no balance.
-export function prepareConsumption(allocations: readonly MeteredAllowance[], amount: bigint) {
+export function prepareConsumption(
+  allocations: readonly MeteredAllowance[],
+  amount: bigint,
+  unsafeSourceEntitlementIds?: ReadonlySet<string>,
+) {
   const available = allocations.reduce((sum, allocation) => sum + allocation.remaining, 0n);
   const success = available >= amount;
   let needed = success ? amount : 0n;
-  const deductions: Deduction[] = [];
   const updates: { readonly entitlementId: string; readonly baseConsumed: bigint }[] = [];
   for (const allocation of allocations) {
     if (needed === 0n) break;
     const quantity = allocation.remaining < needed ? allocation.remaining : needed;
     if (quantity === 0n) continue;
     const entitlement = allocation.entitlement;
+    // @lat: [[storage#Report acceptance]]
+    // Refusals and unused sources are safe; only an actual deduction can lose inheritance.
+    if (unsafeSourceEntitlementIds?.has(entitlement.id)) {
+      throw new SynzaError({
+        code: "CONFLICT",
+        message: "Allowance consumption was already inherited by a Continue successor.",
+      });
+    }
     updates.push({
       entitlementId: entitlement.id,
       baseConsumed: entitlement.baseConsumed + quantity,
-    });
-    deductions.push({
-      entitlementId: entitlement.id,
-      periodId: entitlement.periodId,
-      allocationId: allocation.allocationId,
-      quantity: quantity.toString(),
     });
     needed -= quantity;
   }
   return {
     result: { success, consumed: success ? amount : 0n } satisfies ReportResult,
-    deductions,
     updates,
   };
 }

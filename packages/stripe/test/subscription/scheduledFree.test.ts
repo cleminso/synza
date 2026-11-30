@@ -223,7 +223,7 @@ describe("Scheduled Free notification acceptance", () => {
             assert.isNull(row.anchorAt);
             assert.isNull(row.periodId);
             assert.isNull(row.baseConsumed);
-            assert.deepStrictEqual(row.accountingEvents, []);
+            assert.isFalse(row.periodGranted);
           }
           assert.deepStrictEqual(
             yield* check(db, app, { customerId: seed.customerId, featureId: "fresh", required: 1 }),
@@ -264,7 +264,6 @@ describe("Scheduled Free notification acceptance", () => {
             row.subscriptionId === seed.sourceAssignmentId &&
             featureIds.get(row.featureId) === "continued",
         )!;
-        assert.strictEqual(continued.predecessorEntitlementId, predecessor.id);
         assert.deepStrictEqual(continued.anchorAt, predecessor.anchorAt);
         assert.strictEqual(continued.periodOrdinal, 1n);
         assert.strictEqual(continued.baseConsumed, 0n);
@@ -786,8 +785,7 @@ describe("Scheduled Free notification acceptance", () => {
           new Date(feature.featureId === "fresh" ? boundary : sourceStartsAt),
         );
         assert.strictEqual(entitlement.periodOrdinal, feature.featureId === "fresh" ? 0n : 1n);
-        assert(Array.isArray(entitlement.accountingEvents));
-        assert.isAbove(entitlement.accountingEvents.length, 0);
+        assert.isTrue(entitlement.periodGranted);
       }
       assert.deepStrictEqual(accepted.reportReceipts, seed.reportReceipts);
       const reads = transport.requests.length;

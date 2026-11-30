@@ -194,7 +194,6 @@ const summarizeCustomer = Effect.fnUntraced(function* (
     const reconciled = yield* reconcileEntitlements(tx, tables, {
       entitlements: roots,
       asOf,
-      sequence,
     });
     for (const row of reconciled.entitlements) {
       const assignment = reconciled.assignmentRows.get(row.subscriptionId)!;

@@ -29,15 +29,19 @@ Describe how accepted billing facts are represented, not new billing behavior.
 
 ## Representation status
 
-Keep owner-local values in the existing tables. Native columns hold fixed details; validated JSON groups related snapshots and accounting evidence.
+Keep owner-local values in the existing tables. Current-period state supports allowance accounting; retained report intent and results support replay.
 
 | Stored facts | Status and direction |
 | --- | --- |
-| Accounting events | JSON on the Entitlement keeps boundary effects and appended corrections together. These are accounting evidence, not [[appEvents]]. |
-| Report deductions | Immutable JSON on the receipt preserves original attribution for replay. |
+| Current allowance period | Native `limit`, `baseConsumed`, `anchorAt`, `periodId`, `periodOrdinal`, and `periodGranted` hold current state. Derive remaining units; do not store a second total. |
+| Report decisions | Retain normalized intent, success or refusal, and consumed quantity. Do not persist receipt `deductions`; historical allocation attribution is not required for replay. |
 | Accepted access intervals | JSON on the assignment preserves gaps and open ends under [[subscriptions#Accepted access]]. |
 
-This shape adds no tables or observation flags. Keeping related values together simplifies ownership and atomic writes; collection growth remains subject to query validation.
+The [native schema](../../packages/synza/src/jazz/billing.schema.ts) uses the existing tables. Accepted access intervals and Stripe coverage evidence are unchanged.
+
+Null period fields mean uninitialized metered accounting; Boolean allocations have no metered period. `periodGranted` defaults to `false` and distinguishes an unearned period from an earned period, including an exhausted one. A zero balance or consumption count alone does not establish earning.
+
+`periodId` is the stable allocation identity across Continue replacements. `periodOrdinal` selects a boundary derived from `anchorAt` and the reset interval. Assignment `sourceAssignmentId` identifies the immediate predecessor for one-time consumption inheritance; no Entitlement predecessor pointer is retained.
 
 [[storage#Exact quantity representation|Separate amounts]] preserve allocation identity without one row per amount. [[storage#Report acceptance|Storage]] owns atomic acceptance across receipts, Entitlements, and assignments.
 
@@ -49,16 +53,15 @@ Effect Schemas provide one definition for stored shapes, validation, inferred ty
 
 - JSON quantities use decimal strings because JSON cannot hold native `bigint`. Convert directly to `bigint` at accounting boundaries, never through `number`.
 - Instants use UTC text in `YYYY-MM-DDTHH:mm:ss.sssZ` form so JSON preserves their precision.
-- Accounting entries use `type` to distinguish variants. Other entries need no tag.
 - Nullable fields are explicit nulls. Provider collections distinguish unobserved null from observed empty `[]`.
-- Coverage and accounting entries default to `[]`. Deductions are required; refusals store `[]`.
+- Coverage entries default to `[]`.
 - Generate Jazz definitions with `Schema.toStandardJSONSchemaV1`. Payload schemas describe structure; encoding validation and conversion belong at actual read/write boundaries, not a separate public codec API.
 
-Native columns outside these collections remain unchanged. [[setup#Integration configuration and lifecycle#Host-managed generation|Whole-app migrations]] govern existing stores; declarations alone do not migrate data.
+The current-period representation targets fresh stores with replacement generated baselines. It requires no existing-store migration or legacy decoder. General [[setup#Integration configuration and lifecycle#Host-managed generation|whole-app migration ownership]] is unchanged.
 
 ### Accounting query validation
 
-Embedded collections simplify storage but require reading relevant entries. Growth, historical reconciliation, and transaction-query costs remain unverified.
+Candidate growth, snapshot reconstruction, and transaction-query costs remain unverified for current-period accounting.
 
 Preserve [[allowances#Consumption ordering|reset boundaries and tie-breakers]], not array order. Do not load unrelated history or limit allowance to meet a storage constraint.
 

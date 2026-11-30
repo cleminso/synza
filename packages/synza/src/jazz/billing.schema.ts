@@ -1,11 +1,7 @@
 import { Schema } from "effect";
 import { schema as s } from "jazz-tools";
 
-import {
-  AcceptedCoverageSchema,
-  AccountingEventsSchema,
-  DeductionsSchema,
-} from "./billing.payloads.ts";
+import { AcceptedCoverageSchema } from "./billing.payloads.ts";
 
 // Lookup indexes and relationships do not enforce uniqueness or ownership.
 // Billing writes must validate those invariants in accepted serializable transactions.
@@ -180,8 +176,6 @@ export const billingTables = {
         productFeatureId: s.uuid(),
         /** Internal Feature reference; must match the inclusion. */
         featureId: s.uuid(),
-        /** Previous allocation in the Continue lineage. */
-        predecessorEntitlementId: s.uuid().optional(),
         // Boolean allocations have no metered accounting.
         /** Captured base allowance for the assigned inclusion. */
         limit: s.bigint().optional(),
@@ -194,9 +188,8 @@ export const billingTables = {
         /** Cumulative period base consumption, including inherited consumption. */
         baseConsumed: s.bigint().optional(),
         // Derive base remaining from limit and baseConsumed; do not store a second total.
-        // Retain original boundary effects. Append corrections; never rewrite deductions.
-        /** Historical boundary effects and appended replacement corrections. */
-        accountingEvents: s.json(Schema.toStandardJSONSchemaV1(AccountingEventsSchema)).default([]),
+        /** Current-period earning accepted; zero consumption does not prove an unearned grant. */
+        periodGranted: s.boolean().default(false),
         /** First accepted local creation. */
         recordedAt: s.timestamp(),
         /** Most recent accepted local write. */
@@ -211,8 +204,6 @@ export const billingTables = {
         productFeature: s.rel("synza_product_features", "productFeatureId"),
         /** Reusable Feature allocated to the Customer. */
         feature: s.rel("synza_features", "featureId"),
-        /** Previous allocation continued without restarting its period. */
-        predecessorEntitlement: s.rel("synza_entitlements", "predecessorEntitlementId"),
       },
     )
     .indexOnly(["subscriptionId", "customerId"])
@@ -239,8 +230,6 @@ export const billingTables = {
         success: s.boolean(),
         /** Requested amount on success; zero on refusal. */
         consumed: s.bigint(),
-        /** Original deduction attribution; empty for refusals and unchanged on replay. */
-        deductions: s.json(Schema.toStandardJSONSchemaV1(DeductionsSchema)),
         /** First accepted local creation. */
         recordedAt: s.timestamp(),
         /** Most recent accepted local write. */

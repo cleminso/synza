@@ -33,7 +33,7 @@ These actions cover Entitlement accounting and derived access. The [Allowance le
 | Initialize allocations | Create new Entitlements without resetting existing allocations during setup. | [[allowances#Safety requirements]] |
 | Renew allowance | Process eligible boundaries using the assigned terms and original schedule. | [[allowances#Renewal]], [[allowances#Renewal boundaries]] |
 | Apply replacement accounting | Apply Fresh or Continue while preserving consumption and unrelated allocations. | [[allowances#Replacement policies]] |
-| Reconcile boundary effects | Preserve accepted report results and actual deduction attribution. | [[allowances#Renewal boundaries]] |
+| Reconcile current periods | Preserve accepted report results and consumption effects without granting twice. | [[allowances#Renewal boundaries]] |
 
 ## Allocations and access
 
@@ -41,7 +41,7 @@ Keep catalog terms, customer allocations, and combined results distinct without 
 
 - [[catalog|Plan feature terms]] describe what a plan version offers.
 - An Entitlement records one Customer's allocation of one Feature.
-- Metered allocations retain their limit, remaining balance, and reset boundary. Boolean allocations represent access without a metered balance.
+- Metered allocations retain their limit, remaining balance, reset boundary, and cumulative current-period consumption. Boolean allocations represent access without a metered balance.
 - Multiple eligible allocations combine for access checks and consumption. A combined result does not erase individual allocation identity or source.
 
 ## Quantity accounting
@@ -50,7 +50,7 @@ Consumption uses whole accounting units with exact arithmetic. [[catalog#Feature
 
 - A report amount defaults to `1`. Otherwise require a positive safe-integer number; reject zero, negative, fractional, non-finite, and unsafe values before accepting a consumption decision.
 - Never silently round consumption or change a Feature's unit to make an amount valid. Fractional quantity support is deferred until its precision, range, and equality rules are agreed.
-- Addition, subtraction, comparison, and scoped consumption counts must remain exact. Safe individual inputs do not bound combined totals or retained consumption history.
+- Addition, subtraction, comparison, and scoped consumption counts must remain exact. Safe individual inputs do not bound combined totals or cumulative current-period consumption.
 - [[storage#Exact quantity representation|Storage]] owns exact integer representation and its remaining range constraints. A representation limit must not silently round, truncate, or limit available allowance.
 
 ## Check eligibility
@@ -90,9 +90,17 @@ A replayed success describes earlier consumption; it does not authorize new appl
 
 Keep replay protection while the same Customer identity is retained. Subscription cancellation or payment failure must not erase it. This requires lasting evidence of successes and refusals, with no automatic expiry; the storage cost is deliberate. Final full Customer deletion is the exception under [[customers#Removal|Customer removal]].
 
+Retain normalized intent and the original result, not a per-allocation deduction list. Replay does not reconstruct allocation history. Removing historical evidence must not undo, reassign, or repeat accepted consumption effects.
+
 ## Report decision time
 
-Use Synza's accepted decision instant for new reports, not request arrival, an earlier read, or a caller-supplied occurrence time. Caller backdating is not supported initially. Retries retain the original decision instant.
+Use Synza's decision instant for new reports, not request arrival, an earlier read, or a caller-supplied occurrence time. Caller backdating is not supported.
+
+An accepted decision retains its original instant and success or refusal. Replay never reevaluates it. After confirmed transaction conflict rejection, reread current state and sample a fresh decision instant under the same report identity. Before the first accepted decision, renewal or replacement can therefore change the result.
+
+Uncertain acceptance requires reconciliation under the same identity. A missing receipt alone does not prove rejection or permit an automatic new decision.
+
+Fresh sampling does not guarantee a monotonic clock or valid accounting state. Preserve clock/state validity checks, including the period-ahead and Continue safety guards.
 
 [[storage#Report acceptance|Storage]] owns atomic acceptance and ordering guarantees.
 
@@ -112,7 +120,7 @@ Replacement policy controls an inclusion when its target Plan version replaces a
 
 | Policy | Accepted replacement outcome |
 | --- | --- |
-| Fresh | Make predecessor units ineligible, grant the full target allowance once, and start a new schedule at accepted activation. Preserve the predecessor's history. |
+| Fresh | Make predecessor units ineligible, grant the full target allowance once, and start a new schedule at accepted activation. Preserve accepted report decisions and consumption effects. |
 | Continue | Keep the predecessor's period and anchor. Adjust its current-period allowance to the target limit while retaining scoped consumption. |
 
 Match the same Feature and unit meaning within the replaced assignment only. Continue requires the same reset interval. Reject incompatible continuation; do not silently substitute Fresh. Removed Features lose eligibility. Unrelated Entitlements remain unchanged.
@@ -133,21 +141,21 @@ Renewal uses an activation-based UTC schedule. Execution frequency must not chan
 
 Anchor an initial or Fresh schedule to accepted assignment activation, not allocation insertion or provider billing dates. Continue inherits the predecessor's schedule under [[allowances#Replacement policies|replacement rules]]. Preserve the original anchor across ordinary renewals and Customer setup. Compute calendar boundaries from that anchor; clamp missing days without shifting subsequent boundaries. For example, a monthly January 31 anchor reaches February's last day, then March 31.
 
-Process every logically due boundary during eligible periods in chronological order. At each boundary, discard unused units, begin a new consumption period, and grant the assigned allowance once.
+Apply logically due boundaries in chronological order during eligible periods. At each boundary, discard unused units, begin a new consumption period, and grant the assigned allowance once.
 
 At a boundary, the previous period's unused units become unavailable and the new allocation becomes available. [[storage#Allowance evaluation|Storage]] owns when maintenance runs; execution timing must preserve these boundary outcomes.
 
 When an accepted Continue replacement takes effect exactly at an inherited renewal boundary, the target owns that boundary. Discard previous-period unused units and grant the target allowance once. Earlier boundaries use source terms; units lost there remain lost.
 
-Renewal and reconciliation must produce the same result for the same accepted reports and replacements in the same business order. This does not make reports and replacements interchangeable. Preserve each accepted report's success or refusal, consumed quantity, and actual allocation deductions. Do not reassign an accepted deduction because a replacement takes effect at an earlier boundary.
+Renewal and reconciliation must produce the same current result for the same accepted reports and replacements in the same business order. This does not make reports and replacements interchangeable. Preserve each accepted report's success or refusal, consumed quantity, and consumption effects. Do not retrospectively reassign consumption or turn an accepted success into a refusal.
 
-If source renewal already ran at the shared boundary, reconcile its discard and allocation effects to the target-owned result. Do not restore previous-period units or grant both source and target allowances. Distinguish earlier losses from effects at this boundary. Reconciliation preserves accepted deduction attribution; it does not replay accepted reports under a different Plan.
+If source renewal already ran at the shared boundary, derive the target-owned current-period result while retaining cumulative consumption for that period. Do not restore previous-period units or grant both source and target allowances. Do not replay accepted reports under a different Plan.
 
 [[subscriptions|Subscriptions]] owns eligibility during lifecycle transitions. A missed boundary alone does not establish eligibility or payment.
 
-For [[subscriptions#Late confirmation of existing coverage|late-confirmed coverage of an existing accepted assignment]], process each missed eligible boundary chronologically from the original anchor under its applicable terms. Only the current period's remaining units become available. Preserve accepted report results and actual deductions. Exclude superseded periods and coverage gaps; payment alone does not establish continuity.
+For [[subscriptions#Late confirmation of existing coverage|late-confirmed coverage of an existing accepted assignment]], derive the current eligible period from the original anchor and applicable terms. Only its remaining units become available, once. Preserve current-period consumption and accepted report results and effects. Exclude superseded periods and coverage gaps; payment alone does not establish continuity. Repeated confirmation must not refill an already earned period.
 
-This catch-up rule does not backdate [[subscriptions#Scheduled activation|new scheduled-target activation]]. Immediate termination stops access and new earning at its verified instant; accounting history and unrelated Entitlements remain unchanged.
+This catch-up rule does not backdate [[subscriptions#Scheduled activation|new scheduled-target activation]]. Immediate termination stops access and new earning at its verified instant; accepted report decisions, consumption effects, and unrelated Entitlements remain unchanged.
 
 ## Replacement examples
 
@@ -179,7 +187,7 @@ There are 800 unused units before the boundary. The source limit is 2,000 and th
 
 Discard the 800 and grant 5,000 once. The result is **5,000**, not 5,800 or 7,000. Source renewal already processed at this boundary must reconcile to that result. Losses at earlier boundaries remain final.
 
-### Preserve accepted deduction attribution
+### Preserve accepted consumption
 
 Changing the order of accepted reports and replacements can change the balance. Changing only renewal processing order must not.
 
@@ -202,7 +210,7 @@ Model simplicity must preserve accounting correctness.
 - Repeating Customer setup or synchronizing a profile must not duplicate an existing allocation or restart its consumption.
 - Repeating replacement acceptance must not grant again, restart an inherited schedule, restore previous-period units, or change unrelated Entitlements. Target access requires [[subscriptions#Accepted access|verified acceptance]].
 
-Preserve existing allocation identities, remaining balances, reset boundaries, and history during setup. When [[customers#Free defaults|default initialization]] creates a new assignment after ended history, create new allocations; do not restore or reset the old ones.
+Preserve existing allocation identities, remaining balances, reset boundaries, current-period consumption, and report replay evidence during setup and restart. When [[customers#Free defaults|default initialization]] creates a new assignment after ended history, create new allocations; do not restore or reset the old ones.
 
 [[reportUsage|Report usage]] defines the journey. These are required outcomes, not claims of implemented or verified behavior.
 
@@ -210,7 +218,7 @@ Preserve existing allocation identities, remaining balances, reset boundaries, a
 
 Historical usage analytics is outside the current scope. [[historicalUsageAnalytics|Historical usage analytics]] records it for later consideration, not as an implementation requirement.
 
-Current checks follow [[allowances#Check eligibility|check eligibility]], with public encoding in [[billingApi#Allowance results|Allowance results]]. New reports use the agreed [[allowances#Report decision time|decision time]]. Retained consumption records serve accounting and replay without adding a historical analytics interface.
+Current checks follow [[allowances#Check eligibility|check eligibility]], with public encoding in [[billingApi#Allowance results|Allowance results]]. New reports use the agreed [[allowances#Report decision time|decision time]]. Current-period counters serve accounting; retained intent and results serve replay. Historical boundary explanations and actual historical allocation attribution are not promised.
 
 Subscription eligibility and transitions belong to [[subscriptions|Subscriptions]]. [[purchases#Reentry and replay|Purchases]] owns purchase replay; exact public types remain [[billingApi#Interface completion|interface work]].
 

@@ -41,7 +41,7 @@ Synza separates received evidence, business acceptance, and optional host notifi
 1. Resolve the original assignment, operation, and covered period. Recognize effects that were already accepted.
 2. Verify the required terms, qualifying settlement where required, and supported lifecycle facts. Obtain related resources when evidence is insufficient.
 3. Evaluate coverage and external-change rules for that assignment. Do not import an unsupported Plan replacement or external future phase.
-4. Apply due [[allowances#Renewal boundaries|allowance accounting]] only for established eligible periods, preserving accepted reports and actual deductions.
+4. Apply due [[allowances#Renewal boundaries|allowance accounting]] only for established eligible periods, preserving accepted reports and consumption effects.
 5. Obtain [[storage#Jazz transaction acceptance|Jazz acceptance]] of related local changes. For queued Stripe work, accept effects and processing completion together under [[stripeExecution#Processing and recovery decisions|the processing contract]].
 6. After acceptance, attempt optional [[appEvents|app callbacks]] only when their lifecycle trigger applies. A financial refresh or lazy renewal alone does not emit a lifecycle event.
 
@@ -65,7 +65,7 @@ Accept supported external lifecycle changes only after verification under [[subs
 
 - **Period-end cancellation:** verify the resulting cancellation and coverage end → accept the future coverage change → retain the assignment and coverage through its verified end.
 - **Cancellation reversal:** verify reversal → check for conflicting scheduled work → accept only an unconflicted reversal. Retain the assignment, version, allowances, and clocks.
-- **Immediate termination:** verify the termination instant → end coverage and new allowance earning at that instant → preserve accounting history and unrelated Entitlements.
+- **Immediate termination:** verify the termination instant → end coverage and new allowance earning at that instant → preserve accepted report decisions, consumption effects, and unrelated Entitlements.
 
 Synchronize provider status and dates without promising consistency after direct external Plan edits. Do not import external Plan replacements, externally authored phases, or new external subscriptions. Synza-initiated scheduled activation continues in [[selectPlan#Scheduled activation|Select a plan]].
 
@@ -75,8 +75,8 @@ Historical evidence can establish missed eligible periods for an already accepte
 
 1. Verify exact uninterrupted historical coverage and applicable terms under [[subscriptions#Late confirmation of existing coverage|late-coverage eligibility]].
 2. Exclude coverage gaps and periods superseded by another assignment. Payment alone does not establish continuity.
-3. Run [[allowances#Renewal boundaries|allowance catch-up]] from the original anchor, processing missed eligible boundaries in order.
-4. Make only current-period remaining units available. Preserve accepted report outcomes and actual deduction attribution.
+3. Derive the current eligible allowance period from the original anchor under [[allowances#Renewal boundaries|allowance catch-up]].
+4. Make only current-period remaining units available, once. Preserve cumulative current-period consumption and accepted report outcomes and effects.
 
 If evidence does not establish historical eligibility, keep that coverage unresolved. For a newly activating scheduled target, use [[selectPlan#Scheduled activation|prospective activation]], not this catch-up path.
 

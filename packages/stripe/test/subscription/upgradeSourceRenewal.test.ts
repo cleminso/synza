@@ -139,8 +139,10 @@ describe("source renewal after an unpaid upgrade", () => {
       );
       for (const prior of before.entitlements) {
         const current = after.entitlements.find((row) => row.id === prior.id)!;
-        for (const event of prior.accountingEvents)
-          assert.deepInclude(current.accountingEvents, event);
+        assert.strictEqual(current.periodId, prior.periodId);
+        assert.strictEqual(current.baseConsumed, prior.baseConsumed);
+        assert.strictEqual(current.periodGranted, prior.periodGranted);
+        assert.deepStrictEqual(current.anchorAt, prior.anchorAt);
       }
       assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
       assert.deepStrictEqual(after.stripeInvoices, before.stripeInvoices);

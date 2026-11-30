@@ -405,7 +405,7 @@ Intent conflicts, invalid input, authorization failures, operational failures, a
 
 Invalid report targets follow [[allowances#Report eligibility|eligibility rules]]; they do not return a `ReportResult` or establish replay evidence.
 
-Per-Entitlement recurring limits and renewal boundaries belong in [[billingReads#Customer summaries|Customer Entitlement summaries]], not these check/report results. Total Feature consumption, scoped period consumption, and available balance remain distinct. Calculate period usage from consumption records, not from a limit minus remaining balance.
+Per-Entitlement recurring limits and renewal boundaries belong in [[billingReads#Customer summaries|Customer Entitlement summaries]], not these check/report results. Total Feature consumption, scoped period consumption, and available balance remain distinct under [[allowances#Replacement policies|current-period accounting]].
 
 [[schema#Quantity fields|Schema]] owns persisted integer ranges; [[storage#Quantity bounds and verification|Storage]] owns allocation bounds and atomic range failures. Both execution surfaces return the same quantities; these types do not define a complete error contract.
 

@@ -7,7 +7,6 @@ import { SynzaError } from "#error/synzaError.ts";
 import { nonnegativeCounter } from "#jazz/quantity.ts";
 
 import {
-  accountingEvents,
   currentAllowances,
   reconcileEntitlementAccounting,
   validateActivationCoverage,
@@ -43,7 +42,6 @@ export const reconcileEntitlements = Effect.fnUntraced(function* (
   options: {
     readonly entitlements: readonly Entitlement[];
     readonly asOf: Date;
-    readonly sequence: bigint;
   },
 ) {
   const completed = new Map<string, Entitlement>();
@@ -71,13 +69,12 @@ export const reconcileEntitlements = Effect.fnUntraced(function* (
   });
   const persist = Effect.fnUntraced(function* (row: Entitlement) {
     yield* tx.update(tables.synza_entitlements, row.id, {
-      predecessorEntitlementId: row.predecessorEntitlementId,
       limit: row.limit,
       anchorAt: row.anchorAt,
       periodId: row.periodId,
       periodOrdinal: row.periodOrdinal,
       baseConsumed: row.baseConsumed,
-      accountingEvents: row.accountingEvents,
+      periodGranted: row.periodGranted,
       updatedAt: options.asOf,
     });
     completed.set(row.id, row);
@@ -94,12 +91,9 @@ export const reconcileEntitlements = Effect.fnUntraced(function* (
     const assignment = yield* assignmentFor(original.subscriptionId);
     const inclusion = yield* inclusionFor(original.productFeatureId);
     let predecessor: Predecessor | undefined;
-    const events = yield* Effect.try({
-      try: () => accountingEvents(original),
-      catch: () => accountingError(),
-    });
     if (
-      events.length === 0 &&
+      original.anchorAt === null &&
+      original.periodId === null &&
       inclusion.replacementPolicy === "continue" &&
       assignment.sourceAssignmentId !== null &&
       assignment.effectiveAt !== null &&
@@ -140,20 +134,16 @@ export const reconcileEntitlements = Effect.fnUntraced(function* (
     }
     const reconciled = yield* Effect.try({
       try: () =>
-        reconcileEntitlementAccounting(
-          original,
-          assignment,
-          inclusion,
-          { ...options, asOf, predecessor },
-          events,
-        ),
+        reconcileEntitlementAccounting(original, assignment, inclusion, {
+          asOf,
+          predecessor,
+        }),
       catch: (error) => (error instanceof SynzaError ? error : accountingError()),
     });
-    if (reconciled.sourceCorrection !== undefined) yield* persist(reconciled.sourceCorrection);
-    if (reconciled.entitlement !== original) yield* persist(reconciled.entitlement);
+    if (reconciled !== original) yield* persist(reconciled);
     visiting.delete(original.id);
-    completed.set(original.id, reconciled.entitlement);
-    return reconciled.entitlement;
+    completed.set(original.id, reconciled);
+    return reconciled;
   });
   const roots: Entitlement[] = [];
   for (const row of options.entitlements) {
@@ -166,13 +156,18 @@ export const reconcileEntitlements = Effect.fnUntraced(function* (
       assignment.phase === "ended" &&
       assignment.effectiveAt !== null &&
       assignment.endedAt?.getTime() === assignment.effectiveAt.getTime()
-    )
+    ) {
+      // An initialized intermediate can have copied consumption before ending here.
+      // Keep its terms as safety evidence without visiting or initializing retired targets.
+      if (row.anchorAt !== null && row.periodId !== null) yield* inclusionFor(row.productFeatureId);
       continue;
+    }
     roots.push(row);
     yield* visit(row, options.asOf);
   }
   return {
     entitlements: roots.map((row) => completed.get(row.id) ?? row),
+    entitlementsBeforeReconciliation: options.entitlements,
     assignmentRows,
     termRows,
     changed,
@@ -188,7 +183,6 @@ export const evaluateAllowances = Effect.fnUntraced(function* <
     readonly customerRowId: string;
     readonly featureRowId: string;
     readonly asOf: Date;
-    readonly sequence: bigint;
   },
 ) {
   // @lat: [[schema#Representation status#Accounting query validation]]
@@ -224,6 +218,7 @@ export const evaluateAllowances = Effect.fnUntraced(function* <
         reconciled.assignmentRows,
         reconciled.termRows,
         options.asOf,
+        reconciled.entitlementsBeforeReconciliation,
       ),
       changed: reconciled.changed,
     }),
@@ -300,7 +295,6 @@ export const reconcileAssignmentAllowances = Effect.fnUntraced(function* (
   const reconciled = yield* reconcileEntitlements(tx, tables, {
     entitlements,
     asOf: options.asOf,
-    sequence,
   });
   return { changed: inserted || reconciled.changed };
 }, Effect.mapError(mapAllowanceError));

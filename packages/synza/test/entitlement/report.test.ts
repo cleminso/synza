@@ -6,7 +6,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { createJazz, memory, sqlite, type JazzStore } from "jazz-tools/backend";
-import { Jazz, JazzWriteRejected, type JazzDb } from "jazz-tools/effect";
+import { Jazz, JazzError, JazzWriteRejected, type JazzDb } from "jazz-tools/effect";
 
 import { check, feature, plan, report, SynzaError } from "synza";
 import {
@@ -17,6 +17,7 @@ import {
   upsertCustomer,
 } from "synza/effect";
 
+import { activateFreeAssignment } from "../../src/subscription/assignment.storage.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
 
@@ -98,7 +99,7 @@ const seedActiveAllowance = Effect.fnUntraced(function* (db: JazzDb) {
   );
 });
 
-const assertMessageDeduction = Effect.fnUntraced(function* (
+const assertMessageConsumption = Effect.fnUntraced(function* (
   db: JazzDb,
   attemptId: string,
   quantity: bigint,
@@ -119,20 +120,111 @@ const assertMessageDeduction = Effect.fnUntraced(function* (
   const entitlement = entitlements[0]!;
   assert.strictEqual(entitlement.customerId, receipt.customerId);
   assert.strictEqual(entitlement.baseConsumed, quantity);
-  assert.lengthOf(receipt.deductions, 1);
-  const deduction = receipt.deductions[0]!;
-  assert.strictEqual(deduction.entitlementId, entitlement.id);
-  assert.strictEqual(deduction.periodId, entitlement.periodId);
-  assert.isNotEmpty(deduction.allocationId);
-  assert.strictEqual(deduction.quantity, quantity.toString());
+  assert.isTrue(entitlement.periodGranted);
+  assert.notProperty(entitlement, "accountingEvents");
+  assert.notProperty(receipt, "deductions");
   return receipt;
 });
 
 describe("Usage report acceptance with native Jazz", () => {
+  // @lat: [[allowances#Report identity and replay]]
+  it.live("accepts concurrent identical reports once without an attribution ledger", () =>
+    Effect.gen(function* () {
+      const db = yield* openStore(memory());
+      yield* seedActiveAllowance(db);
+      const input = {
+        customerId,
+        featureId: "messages",
+        attemptId: "same-attempt",
+        amount: 7,
+      };
+      const results = yield* Effect.promise(() =>
+        Promise.all([report(db, tables, input), report(db, tables, input)]),
+      );
+      assert.deepStrictEqual(results, [
+        { success: true, consumed: 7n },
+        { success: true, consumed: 7n },
+      ]);
+      const accepted = yield* accountingState(db);
+      assert.lengthOf(accepted.receipts, 1);
+      yield* assertMessageConsumption(db, input.attemptId, 7n);
+      assert.deepStrictEqual(
+        yield* checkEffect(db, tables, { customerId, featureId: "messages" }),
+        { allowed: true, balance: { remaining: 3n } },
+      );
+    }),
+  );
+
+  // @lat: [[allowances#Report identity and replay]]
+  it.effect("replays a refusal after renewal without consuming the new allowance", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.UTC(2024, 0, 1));
+      const db = yield* openStore(memory());
+      yield* seedActiveAllowance(db);
+      yield* reportEffect(db, tables, {
+        customerId,
+        featureId: "messages",
+        attemptId: "exhaust",
+        amount: 10,
+      });
+      const input = { customerId, featureId: "messages", attemptId: "refused" };
+      assert.deepStrictEqual(yield* reportEffect(db, tables, input), {
+        success: false,
+        consumed: 0n,
+      });
+      yield* TestClock.setTime(Date.UTC(2025, 0, 1));
+      assert.deepStrictEqual(
+        yield* checkEffect(db, tables, { customerId, featureId: "messages" }),
+        { allowed: true, balance: { remaining: 10n } },
+      );
+      const renewed = yield* accountingState(db);
+      assert.deepStrictEqual(yield* reportEffect(db, tables, input), {
+        success: false,
+        consumed: 0n,
+      });
+      assert.deepStrictEqual(yield* accountingState(db), renewed);
+    }),
+  );
+
+  // @lat: [[storage#Report acceptance]]
+  it.live("recovers an accepted result after lost confirmation without another deduction", () =>
+    Effect.gen(function* () {
+      const db = yield* openStore(memory());
+      yield* seedActiveAllowance(db);
+      const uncertainDb: JazzDb = {
+        ...db,
+        serializableTransaction: (body) =>
+          db.serializableTransaction(body).pipe(
+            Effect.flatMap(() =>
+              Effect.fail(
+                new JazzError({
+                  operation: "serializableTransaction",
+                  cause: "Injected lost confirmation after authority acceptance.",
+                }),
+              ),
+            ),
+          ),
+      };
+      const input = { customerId, featureId: "messages", attemptId: "lost-confirmation" };
+      assert.deepStrictEqual(yield* reportEffect(uncertainDb, tables, input), {
+        success: true,
+        consumed: 1n,
+      });
+      yield* assertMessageConsumption(db, input.attemptId, 1n);
+      const accepted = yield* accountingState(db);
+      assert.lengthOf(accepted.receipts, 1);
+      assert.deepStrictEqual(yield* reportEffect(db, tables, input), {
+        success: true,
+        consumed: 1n,
+      });
+      assert.deepStrictEqual(yield* accountingState(db), accepted);
+    }),
+  );
+
   // @lat: [[storage#Report acceptance]]
   // @lat: [[allowances#Report decision time]]
   it.effect.each([2, 5, 11])(
-    "rejects a retained decision after a competing renewal commits for %i units",
+    "reevaluates at fresh time after a competing renewal commits for %i units",
     (amount) =>
       Effect.gen(function* () {
         yield* TestClock.setTime(Date.UTC(2024, 0, 1));
@@ -147,17 +239,18 @@ describe("Usage report acceptance with native Jazz", () => {
         const previousResult = yield* reportEffect(db, tables, previousInput);
         const before = yield* accountingState(db);
         const previousReceipt = before.receipts[0]!;
-        const entitlementId = previousReceipt.deductions[0]!.entitlementId;
+        const previousEntitlement = before.entitlements.find(
+          (row) => row.featureId === previousReceipt.featureId,
+        )!;
+        const entitlementId = previousEntitlement.id;
         const renewalAt = Date.UTC(2025, 0, 1);
         yield* TestClock.setTime(renewalAt - 1);
-        let attempts = 0;
         let renewed: typeof before | undefined;
         const competingDb: JazzDb = {
           ...db,
           serializableTransaction: (body) => {
             return db.serializableTransaction((tx) =>
               Effect.gen(function* () {
-                attempts += 1;
                 const result = yield* body(tx);
                 if (renewed === undefined) {
                   yield* TestClock.setTime(renewalAt);
@@ -172,135 +265,222 @@ describe("Usage report acceptance with native Jazz", () => {
             );
           },
         };
-        const input = { ...previousInput, attemptId: "stale-report", amount };
-        const error = yield* Effect.flip(reportEffect(competingDb, tables, input));
-        assert.strictEqual(error.code, "CONFLICT");
-        assert.strictEqual(attempts, 2);
+        const input = { ...previousInput, attemptId: "retried-report", amount };
+        const result = yield* reportEffect(competingDb, tables, input);
+        assert.deepStrictEqual(result, {
+          success: amount <= 10,
+          consumed: amount <= 10 ? BigInt(amount) : 0n,
+        });
         assert.isDefined(renewed);
         const entitlement = renewed!.entitlements.find((row) => row.id === entitlementId)!;
         assert.strictEqual(entitlement.periodOrdinal, 1n);
-        assert.notStrictEqual(entitlement.periodId, previousReceipt.deductions[0]!.periodId);
+        assert.notStrictEqual(entitlement.periodId, previousEntitlement.periodId);
         assert.strictEqual(entitlement.baseConsumed, 0n);
         assert.deepStrictEqual(renewed!.receipts, before.receipts);
-        assert.deepStrictEqual(yield* accountingState(db), renewed);
+        const accepted = yield* accountingState(db);
+        const receipt = accepted.receipts.find((row) => row.attemptId === input.attemptId)!;
+        assert.strictEqual(receipt.decidedAt.getTime(), renewalAt);
+        assert.deepStrictEqual({ success: receipt.success, consumed: receipt.consumed }, result);
+        assert.strictEqual(
+          accepted.entitlements.find((row) => row.id === entitlementId)!.baseConsumed,
+          result.consumed,
+        );
+        assert.strictEqual(
+          accepted.entitlements.find((row) => row.id === entitlementId)!.periodId,
+          entitlement.periodId,
+        );
+        assert.deepStrictEqual(
+          accepted.receipts.find((row) => row.id === previousReceipt.id),
+          previousReceipt,
+        );
         assert.deepStrictEqual(yield* reportEffect(db, tables, previousInput), previousResult);
-        assert.deepStrictEqual(yield* accountingState(db), renewed);
-        // Rejection did not bind the identity. A fresh execution uses the new period.
-        const result = yield* reportEffect(db, tables, input);
+        assert.deepStrictEqual(yield* accountingState(db), accepted);
+        assert.deepStrictEqual(yield* reportEffect(db, tables, input), result);
+        assert.deepStrictEqual(yield* accountingState(db), accepted);
+      }),
+  );
+
+  // @lat: [[storage#Report acceptance]]
+  // @lat: [[allowances#Replacement policies]]
+  it.effect("preserves Continue consumption when replacement commits before a report retry", () =>
+    Effect.gen(function* () {
+      const decisionAt = Date.UTC(2024, 0, 2);
+      const replacementAt = decisionAt + 1000;
+      yield* TestClock.setTime(Date.UTC(2024, 0, 1));
+      const db = yield* openStore(memory());
+      yield* seedActiveAllowance(db);
+      const versions = yield* retainCatalogVersions(db, tables, {
+        plans: [
+          plan({
+            id: "continued",
+            group: "main",
+            includes: [messages({ limit: 10, reset: "year", replacementPolicy: "continue" })],
+          }),
+        ],
+      });
+      yield* acceptReadyVersions(db, tables, versions, () =>
+        Effect.die(new Error("A free Plan must not require paid-version evidence.")),
+      );
+      const before = yield* accountingState(db);
+      yield* TestClock.setTime(decisionAt);
+      let replaced: typeof before | undefined;
+      let targetId: string | undefined;
+      const competingDb: JazzDb = {
+        ...db,
+        serializableTransaction: (body) =>
+          db.serializableTransaction((tx) =>
+            Effect.gen(function* () {
+              const result = yield* body(tx);
+              if (replaced === undefined) {
+                yield* TestClock.setTime(replacementAt);
+                // Commit Continue after report staging, before report acceptance.
+                targetId = yield* db
+                  .serializableTransaction((replacementTx) =>
+                    activateFreeAssignment(replacementTx, tables, {
+                      customerRowId: before.customers[0]!.id,
+                      planVersionId: versions[0]!.id,
+                      sourceAssignmentId: before.assignments[0]!.id,
+                      now: new Date(replacementAt),
+                    }),
+                  )
+                  .pipe(Effect.orDie);
+                replaced = yield* accountingState(db);
+              }
+              return result;
+            }),
+          ),
+      };
+      const input = { customerId, featureId: "messages", attemptId: "replacement-race", amount: 7 };
+      const result = yield* reportEffect(competingDb, tables, input);
+      assert.isDefined(replaced);
+      assert.isDefined(targetId);
+      assert.deepStrictEqual(result, { success: true, consumed: 7n });
+      const accepted = yield* accountingState(db);
+      assert.lengthOf(accepted.receipts, before.receipts.length + 1);
+      const receipt = accepted.receipts.find((row) => row.attemptId === input.attemptId)!;
+      assert.strictEqual(receipt.decidedAt.getTime(), replacementAt);
+      const target = accepted.entitlements.find((row) => row.subscriptionId === targetId)!;
+      const originalTarget = replaced!.entitlements.find((row) => row.id === target.id)!;
+      assert.strictEqual(target.periodId, originalTarget.periodId);
+      assert.strictEqual(target.baseConsumed, 7n);
+      assert.deepStrictEqual(
+        accepted.entitlements.filter((row) => row.id !== target.id),
+        replaced!.entitlements.filter((row) => row.id !== target.id),
+      );
+      assert.deepStrictEqual(
+        yield* checkEffect(db, tables, { customerId, featureId: "messages" }),
+        { allowed: true, balance: { remaining: 3n } },
+      );
+      assert.deepStrictEqual(yield* reportEffect(db, tables, input), {
+        success: true,
+        consumed: 7n,
+      });
+      assert.deepStrictEqual(yield* accountingState(db), accepted);
+    }),
+  );
+
+  // @lat: [[allowances#Report decision time]]
+  // @lat: [[storage#Report acceptance]]
+  it.effect.each([2, 5, 11])(
+    "samples fresh time after a rejected renewal attempt for %i units",
+    (amount) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.UTC(2024, 0, 1));
+        const db = yield* openStore(memory());
+        yield* seedActiveAllowance(db);
+        yield* reportEffect(db, tables, {
+          customerId,
+          featureId: "messages",
+          attemptId: "earlier-consumption",
+          amount: 7,
+        });
+        const before = yield* accountingState(db);
+        const previousReceipt = before.receipts[0]!;
+        const previousEntitlement = before.entitlements.find(
+          (row) => row.featureId === previousReceipt.featureId,
+        )!;
+        const entitlementId = previousEntitlement.id;
+        const renewalAt = Date.UTC(2025, 0, 1);
+        const decidedAt = renewalAt - 1;
+        yield* TestClock.setTime(decidedAt - 1000);
+        let conflictInjected = false;
+        // Real Jazz rolls back the staged decision; only the conflict and clock advance are doubles.
+        const conflictingDb: JazzDb = {
+          ...db,
+          serializableTransaction: (body) =>
+            db.serializableTransaction((tx) =>
+              Effect.gen(function* () {
+                // Delay the first decision so request arrival cannot supply its timestamp.
+                if (!conflictInjected) yield* TestClock.setTime(decidedAt);
+                const result = yield* body(tx);
+                if (!conflictInjected) {
+                  conflictInjected = true;
+                  yield* TestClock.setTime(renewalAt);
+                  return yield* new JazzWriteRejected({
+                    transactionId: "injected-report-conflict",
+                    code: "serialization_conflict",
+                    reason: "Injected conflict after report staging.",
+                  });
+                }
+                return result;
+              }),
+            ),
+        };
+        const input = { customerId, featureId: "messages", attemptId: "retried-report", amount };
+        const operation = reportEffect(conflictingDb, tables, input);
+        const result = yield* operation;
         assert.deepStrictEqual(result, {
           success: amount <= 10,
           consumed: amount <= 10 ? BigInt(amount) : 0n,
         });
         const accepted = yield* accountingState(db);
         const receipt = accepted.receipts.find((row) => row.attemptId === input.attemptId)!;
-        assert.strictEqual(receipt.decidedAt.getTime(), renewalAt);
-        assert.strictEqual(receipt.deductions.length, amount <= 10 ? 1 : 0);
-        assert.strictEqual(
-          accepted.entitlements.find((row) => row.id === entitlementId)!.baseConsumed,
-          result.consumed,
+        assert.isTrue(conflictInjected);
+        assert.strictEqual(accepted.receipts.length, 2);
+        assert.deepStrictEqual(
+          accepted.receipts.find((row) => row.id === previousReceipt.id),
+          previousReceipt,
         );
-        assert.deepStrictEqual(yield* reportEffect(db, tables, input), result);
+        assert.strictEqual(receipt.decidedAt.getTime(), renewalAt);
+        assert.deepStrictEqual({ success: receipt.success, consumed: receipt.consumed }, result);
+        assert.strictEqual(
+          accepted.customers[0]!.billingSequence,
+          before.customers[0]!.billingSequence + 1n,
+        );
+        const entitlement = accepted.entitlements.find((row) => row.id === entitlementId)!;
+        assert.notStrictEqual(entitlement.periodId, previousEntitlement.periodId);
+        assert.strictEqual(entitlement.baseConsumed, result.consumed);
+        assert.isTrue(entitlement.periodGranted);
+        assert.deepStrictEqual(entitlement.anchorAt, previousEntitlement.anchorAt);
+        assert.strictEqual(entitlement.periodOrdinal, 1n);
+        assert.deepStrictEqual(
+          accepted.entitlements.filter((row) => row.id !== entitlementId),
+          before.entitlements.filter((row) => row.id !== entitlementId),
+        );
+
+        assert.deepStrictEqual(
+          yield* checkEffect(db, tables, { customerId, featureId: "messages" }),
+          {
+            allowed: true,
+            balance: { remaining: 10n - result.consumed },
+          },
+        );
+        assert.deepStrictEqual(yield* operation, result);
+        assert.deepStrictEqual(yield* Effect.promise(() => report(db, tables, input)), result);
         assert.deepStrictEqual(yield* accountingState(db), accepted);
+        assert.deepStrictEqual(
+          yield* reportEffect(db, tables, { ...input, attemptId: "after-renewal", amount: 5 }),
+          { success: true, consumed: 5n },
+        );
+        const afterFollowUp = yield* accountingState(db);
+        const newReceipt = afterFollowUp.receipts.find((row) => row.attemptId === "after-renewal")!;
+        assert.strictEqual(newReceipt.decidedAt.getTime(), renewalAt);
+        assert.strictEqual(newReceipt.consumed, 5n);
+        assert.strictEqual(
+          afterFollowUp.entitlements.find((row) => row.id === entitlementId)!.baseConsumed,
+          result.consumed + 5n,
+        );
       }),
-  );
-
-  // @lat: [[allowances#Report decision time]]
-  // @lat: [[storage#Report acceptance]]
-  it.effect.each([
-    { amount: 2, success: true },
-    { amount: 5, success: false },
-  ])("retains decision time across a renewal conflict for $amount units", ({ amount, success }) =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(Date.UTC(2024, 0, 1));
-      const db = yield* openStore(memory());
-      yield* seedActiveAllowance(db);
-      yield* reportEffect(db, tables, {
-        customerId,
-        featureId: "messages",
-        attemptId: "earlier-consumption",
-        amount: 7,
-      });
-      const before = yield* accountingState(db);
-      const previousReceipt = before.receipts[0]!;
-      const entitlementId = previousReceipt.deductions[0]!.entitlementId;
-      const previousEntitlement = before.entitlements.find((row) => row.id === entitlementId)!;
-      const renewalAt = Date.UTC(2025, 0, 1);
-      const decidedAt = renewalAt - 1;
-      yield* TestClock.setTime(decidedAt - 1000);
-      let conflictInjected = false;
-      // Real Jazz rolls back the staged decision; only the conflict and clock advance are doubles.
-      const conflictingDb: JazzDb = {
-        ...db,
-        serializableTransaction: (body) =>
-          db.serializableTransaction((tx) =>
-            Effect.gen(function* () {
-              // Delay the first decision so request arrival cannot supply its timestamp.
-              if (!conflictInjected) yield* TestClock.setTime(decidedAt);
-              const result = yield* body(tx);
-              if (!conflictInjected) {
-                conflictInjected = true;
-                yield* TestClock.setTime(renewalAt);
-                return yield* new JazzWriteRejected({
-                  transactionId: "injected-report-conflict",
-                  code: "serialization_conflict",
-                  reason: "Injected conflict after report staging.",
-                });
-              }
-              return result;
-            }),
-          ),
-      };
-      const input = { customerId, featureId: "messages", attemptId: "retried-report", amount };
-      const operation = reportEffect(conflictingDb, tables, input);
-      const result = yield* operation;
-      assert.deepStrictEqual(result, { success, consumed: success ? BigInt(amount) : 0n });
-      const accepted = yield* accountingState(db);
-      const receipt = accepted.receipts.find((row) => row.attemptId === input.attemptId)!;
-      assert.isTrue(conflictInjected);
-      assert.strictEqual(accepted.receipts.length, 2);
-      assert.deepStrictEqual(
-        accepted.receipts.find((row) => row.id === previousReceipt.id),
-        previousReceipt,
-      );
-      assert.strictEqual(receipt.decidedAt.getTime(), decidedAt);
-      assert.deepStrictEqual({ success: receipt.success, consumed: receipt.consumed }, result);
-      assert.deepStrictEqual(
-        receipt.deductions,
-        success
-          ? previousReceipt.deductions.map((deduction) => ({
-              ...deduction,
-              quantity: amount.toString(),
-            }))
-          : [],
-      );
-      assert.strictEqual(
-        accepted.customers[0]!.billingSequence,
-        before.customers[0]!.billingSequence + 1n,
-      );
-      const entitlement = accepted.entitlements.find((row) => row.id === entitlementId)!;
-      assert.strictEqual(entitlement.periodId, previousEntitlement.periodId);
-      assert.strictEqual(entitlement.baseConsumed, 7n + (success ? BigInt(amount) : 0n));
-      assert.deepStrictEqual(entitlement.accountingEvents, previousEntitlement.accountingEvents);
-      assert.deepStrictEqual(
-        accepted.entitlements.filter((row) => row.id !== entitlementId),
-        before.entitlements.filter((row) => row.id !== entitlementId),
-      );
-
-      assert.deepStrictEqual(
-        yield* checkEffect(db, tables, { customerId, featureId: "messages" }),
-        {
-          allowed: true,
-          balance: { remaining: 10n },
-        },
-      );
-      const renewed = yield* accountingState(db);
-      assert.deepStrictEqual(yield* operation, result);
-      assert.deepStrictEqual(yield* Effect.promise(() => report(db, tables, input)), result);
-      assert.deepStrictEqual(yield* accountingState(db), renewed);
-      yield* reportEffect(db, tables, { ...input, attemptId: "after-renewal", amount: 5 });
-      const newReceipt = yield* assertMessageDeduction(db, "after-renewal", 5n);
-      assert.strictEqual(newReceipt.decidedAt.getTime(), renewalAt);
-    }),
   );
 
   // @lat: [[allowances#Report identity and replay]]
@@ -341,7 +521,7 @@ describe("Usage report acceptance with native Jazz", () => {
       assert.deepStrictEqual(yield* accountingState(db), before);
       yield* TestClock.setTime(startedAt + 1000);
       assert.deepStrictEqual(yield* operation, { success: true, consumed: 1n });
-      const receipt = yield* assertMessageDeduction(db, "reexecuted-report", 1n);
+      const receipt = yield* assertMessageConsumption(db, "reexecuted-report", 1n);
       assert.strictEqual(receipt.decidedAt.getTime(), startedAt + 1000);
     }),
   );
@@ -355,7 +535,7 @@ describe("Usage report acceptance with native Jazz", () => {
       const input = { customerId, featureId: "messages", attemptId: "request-42" };
       const result = yield* Effect.promise(() => report(db, tables, input));
       assert.deepStrictEqual(result, { success: true, consumed: 1n });
-      const receipt = yield* assertMessageDeduction(db, input.attemptId, 1n);
+      const receipt = yield* assertMessageConsumption(db, input.attemptId, 1n);
       const accepted = yield* accountingState(db);
 
       assert.deepStrictEqual(yield* reportEffect(db, tables, { ...input, amount: 1 }), result);
@@ -417,10 +597,10 @@ describe("Usage report acceptance with native Jazz", () => {
           results[index],
         );
         if (receipt.success) {
-          yield* assertMessageDeduction(db, input.attemptId, 7n);
+          yield* assertMessageConsumption(db, input.attemptId, 7n);
         } else {
           assert.deepStrictEqual(results[index], { success: false, consumed: 0n });
-          assert.deepStrictEqual(receipt.deductions, []);
+          assert.strictEqual(receipt.consumed, 0n);
         }
         assert.deepStrictEqual(yield* reportEffect(db, tables, input), results[index]);
       }
@@ -450,7 +630,7 @@ describe("Usage report acceptance with native Jazz", () => {
             success: true,
             consumed: 1n,
           });
-          yield* assertMessageDeduction(db, input.attemptId, 1n);
+          yield* assertMessageConsumption(db, input.attemptId, 1n);
           return yield* accountingState(db);
         }),
       );
@@ -461,7 +641,7 @@ describe("Usage report acceptance with native Jazz", () => {
         { success: true, consumed: 1n },
       );
       assert.deepStrictEqual(yield* accountingState(db), accepted);
-      const receipt = yield* assertMessageDeduction(db, input.attemptId, 1n);
+      const receipt = yield* assertMessageConsumption(db, input.attemptId, 1n);
       assert.strictEqual(receipt.id, accepted.receipts[0]!.id);
       assert.strictEqual(accepted.receipts.length, 1);
       assert.deepStrictEqual(

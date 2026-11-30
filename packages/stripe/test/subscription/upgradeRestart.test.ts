@@ -210,13 +210,11 @@ describe("Assembled upgrade recovery", () => {
         const current = allowances.find((row) => features.get(row.featureId) === policy)!;
         assert.strictEqual(current.limit, 20n);
         if (policy === "continued") {
-          assert.strictEqual(current.predecessorEntitlementId, prior.id);
           assert.strictEqual(current.periodId, prior.periodId);
           assert.deepStrictEqual(current.anchorAt, prior.anchorAt);
           assert.strictEqual(current.baseConsumed, prior.baseConsumed);
         } else {
           assert.notStrictEqual(current.periodId, prior.periodId);
-          assert.isNull(current.predecessorEntitlementId);
           assert.strictEqual(current.baseConsumed, 0n);
         }
       }

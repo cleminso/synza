@@ -136,7 +136,7 @@ Follow [Jazz's backup and restore requirements](https://jazz.tools/docs/operatin
 
 Storage isolation does not isolate copied billing work or provider references. Do not activate copied unfinished work with production provider credentials outside a controlled recovery procedure.
 
-Production restore support requires a verified recovery procedure before [[setup#Integration configuration and lifecycle#Synza lifecycle|startup processing]]. Provider reconciliation cannot reconstruct lost [[allowances#Report identity and replay|usage decisions and deductions]].
+Production restore support requires a verified recovery procedure before [[setup#Integration configuration and lifecycle#Synza lifecycle|startup processing]]. Provider reconciliation cannot reconstruct lost [[allowances#Report identity and replay|usage decisions and consumption state]].
 
 ## Billing state
 
@@ -223,9 +223,9 @@ Reporting must order correctly against competing reports, renewal, and replaceme
 
 Read Customer removal state with the decision. Reject new reports after accepted removal intent; retained receipts may still replay under [[customers#Removal|removal rules]].
 
-[[allowances#Report decision time|Allowances]] owns report decision time and the prohibition on caller backdating.
+[[allowances#Report decision time|Allowances]] owns decision time, confirmed-conflict reevaluation, uncertain-acceptance limits, and clock/state validity guards.
 
-Confirmed rejection of acceptance leaves no partially accepted decision or deductions. When acceptance is uncertain, retry or reconcile using the same report identity; do not assume rollback or choose another identity. [[allowances#Report identity and replay|Allowances]] owns the lasting evidence and historical replay requirements.
+Confirmed rejection of acceptance leaves no partially accepted decision or deductions. Recovery follows [[allowances#Report decision time|the decision-time contract]]; do not assume rollback or choose another identity. [[allowances#Report identity and replay|Allowances]] owns the lasting evidence and historical replay requirements.
 
 ## Allowance evaluation
 
@@ -233,7 +233,9 @@ Evaluate due renewal lazily during current allowance reads and new reports. No s
 
 Apply [[allowances#Renewal boundaries|domain boundary outcomes]] regardless of maintenance timing. Keep related accepted accounting changes atomic under [[storage#Jazz transaction acceptance|Jazz acceptance]] and [[storage#Report acceptance|report acceptance]].
 
-Implement replacement-acceptance correlation and reconciliation, including source renewal already processed at a target-owned boundary. Preserve accepted report decisions and actual deductions under the domain rules. [[schema#Representation status#Accounting query validation|Schema]] owns query-cost validation.
+Implement replacement-acceptance correlation and current-period reconciliation under [[allowances#Renewal boundaries|renewal rules]], including source renewal already processed at a target-owned boundary. [[schema#Representation status#Accounting query validation|Schema]] owns query-cost validation.
+
+Use [[schema#Representation status|native current-period state]] for accounting and retained report decisions for replay. Preserve both across restart under [[allowances#Safety requirements|safety requirements]].
 
 ## Exact quantity representation
 
@@ -257,9 +259,9 @@ Do not silently round, clamp, truncate, or limit allowance to fit the storage ra
 
 Separate amounts avoid combined-total overflow. Native field bounds, accounting conservation, and storage growth remain separate concerns.
 
-- Verify period consumption, boundary effects, corrections, and report deductions against their bounded source allocations or reports.
-- Continue preserves period consumption once; corrections must not duplicate grants or accepted deductions. Use the owning [[allowances#Replacement policies|replacement]] and [[allowances#Renewal boundaries|renewal]] rules, not an assumed bound from the first Plan's limit.
-- Verify exact totals above signed 64-bit, repeated Continue changes, and corrections. Keep native values within [[schema#Quantity fields|their field range]]. JSON text does not impose that range.
+- Verify current-period consumption, remaining units, and accepted report quantities against their source allocations or reports.
+- Continue preserves cumulative period consumption once; reconciliation must not duplicate grants or consumption. Use the owning [[allowances#Replacement policies|replacement]] and [[allowances#Renewal boundaries|renewal]] rules, not an assumed bound from the first Plan's limit.
+- Verify exact totals above signed 64-bit and repeated Continue changes. Keep native values within [[schema#Quantity fields|their field range]]. JSON text does not impose that range.
 - Allocation separation does not bound sequence counters, period ordinals, retained history, or the cost of calculating totals.
 
 If a required sequence counter or period ordinal cannot fit its persisted field, fail atomically with an operational error and preserve existing records. Never wrap, reset, or reuse a sequence value. This defensive range check adds no exhaustion or recovery subsystem and must not become a business refusal.

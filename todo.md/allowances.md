@@ -3,26 +3,21 @@
 Complete access checks and usage accounting. Subscription activation supplies eligibility facts; this scope does not decide payment acceptance.
 
 - [ ] [ready] Implement the agreed Allowance capability.
-  - Next action: resolve native allowance transaction conflicts, then verify remaining acceptance and query bounds.
+  - Next action: complete Synza acceptance checks and query-bound verification.
   - Steps:
-    - [ ] [ready] Resolve native allowance evaluation returning `transaction_conflict` without competing usage.
-      - Evidence: baseline `e8adac6b5c6cb897a0505bef33a4cdf35e2c8e5b` reproduces the failure in [report checks](../packages/synza/test/entitlement/report.test.ts) and the [configured host](../packages/cli/test/integration.test.ts).
-      - Next action: investigate the ended-Subscription include query in [allowance storage](../packages/synza/src/entitlement/entitlement.storage.ts). Direct transactional reads remove the failure in a disposable probe; the underlying query cause is not confirmed.
-      - Complete when: the existing report and configured-host checks pass without sleeps, weakened assertions, or changed allowance rules.
     - [x] Implement Boolean and metered evaluation, exact arithmetic, quantity validation, and consumption ordering.
-    - [x] Implement lazy renewal, boundary reconciliation, and Fresh/Continue accounting without rewriting accepted deductions.
+    - [x] Implement [renewal and Fresh/Continue accounting](../lat.md/domain/allowances.md#renewal-boundaries) using [current-period state](../lat.md/architecture/schema.md#representation-status).
     - [x] Implement non-reserving checks and atomic full-or-zero reports, with distinct validation errors and business refusals.
-    - [x] Implement lasting report identity, normalized intent, conflicts, and replay before current allowance evaluation.
+    - [x] Implement lasting [report identity and replay](../lat.md/domain/allowances.md#report-identity-and-replay) and [decision-time handling](../lat.md/domain/allowances.md#report-decision-time).
     - [x] [done] Connect shared checks and reports to both configured server surfaces; preserve one authority-acceptance path.
       - [Setup](setup.md) owns initialization. The [configured-host check](../packages/cli/test/integration.test.ts) covers explicit Free publication, default allocation, reporting replay, and preserved consumption after Customer reentry.
       - [x] [done] Accept native generated tables on both direct surfaces.
         - Evidence: [consumer calls](../packages/synza/typetest/generatedTables.types.ts) compile without casts. [Type checks](../packages/synza/typetest/allowanceTables.types.ts) cover setup, structural builders, and incompatible query rejection.
-    - [ ] Verify competing consumption, invalid-target correction, retained refusals, historical replay, renewal/replacement ordering, confirmed conflicts, uncertain acceptance, quantity bounds, and actual query work.
-      - Local and clean-reopen evidence is below. Physical candidate growth is observed; remote acceptance and production query bounds remain unverified.
-      - [x] [done] Preserve the original [report decision instant](../lat.md/domain/allowances.md#report-decision-time) across confirmed-conflict retries.
-        - Outcome: [report](../packages/synza/src/entitlement/entitlement.service.ts) lazily retains time per execution, not transaction facts. A competing renewal beyond that instant returns `CONFLICT` without consuming the later allocation.
-        - Evidence: [regression checks](../packages/synza/test/entitlement/report.test.ts) cover success/refusal across renewal, preserved deductions, replay, and fresh time when reexecuting after rollback.
-        - Limits: native Jazz memory with competing committed renewal, injected rejection, and controlled Clock; not separate-process contention or remote acceptance.
+    - [ ] [ready] Complete Synza verification of [Allowance safety](../lat.md/domain/allowances.md#safety-requirements), [decision time](../lat.md/domain/allowances.md#report-decision-time), and [query bounds](../lat.md/architecture/schema.md#accounting-query-validation).
+      - Evidence: [pure accounting checks](../packages/synza/test/entitlement/accounting.test.ts), [native report checks](../packages/synza/test/entitlement/report.test.ts), [Customer queries](../packages/synza/test/customer/query.test.ts), and the [configured host](../packages/cli/test/integration.test.ts).
+      - Complete when: native checks verify competing consumption, invalid-target correction, accepted replay and refusals, renewal/Continue ordering, confirmed-conflict retries, uncertain acceptance, exact quantities, clean reopen, and actual query work.
+      - Remaining coverage: native first-attempt clock regression and initialized Continue chains.
+      - Limits: pure checks and compiler validation do not establish native acceptance, rollback, or restart. Native verification remains incomplete.
   - Complete when: authorized callers can check and report through both server surfaces, and the owning reporting scenarios pass with explicit evidence.
 
 Owners: [Allowances](../lat.md/domain/allowances.md), [Reporting scenarios](../lat.md/journeys/reportUsage.md#reporting-scenarios), [Storage acceptance and evaluation](../lat.md/architecture/storage.md), [Query validation](../lat.md/architecture/schema.md#accounting-query-validation).
@@ -33,7 +28,7 @@ Decision: [unknown-Feature checks](../lat.md/domain/allowances.md#check-eligibil
 
 Implementation: [accounting decisions](../packages/synza/src/entitlement/accounting.model.ts), [Jazz evaluation and assignment reconciliation](../packages/synza/src/entitlement/entitlement.storage.ts), [storage types](../packages/synza/src/entitlement/entitlement.tables.ts), and [check and report](../packages/synza/src/entitlement/entitlement.service.ts). Reconciliation reads already-verified assignment facts in the caller's transaction. It does not verify payment or accept that transaction.
 
-Read validation preserves generated storage definitions. Malformed accounting evidence returns `INTERNAL_ERROR`. Customer reentry preserves existing periods and history.
+Read validation preserves generated storage definitions. Malformed retained accounting state returns `INTERNAL_ERROR`. Customer reentry preserves existing periods, consumption state, and replay evidence.
 
 Retained [report checks](../packages/synza/test/entitlement/report.test.ts) cover normalized replay, unchanged accounting on intent conflicts, competing consumption, and clean SQLite reopen. They use native Jazz and generated tables.
 

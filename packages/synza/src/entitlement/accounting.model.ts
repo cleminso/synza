@@ -1,22 +1,15 @@
-import { Array, Option, Schema } from "effect";
+import { Schema } from "effect";
 
 import type { ResetInterval } from "#catalog/catalog.model.ts";
 import { SynzaError } from "#error/synzaError.ts";
-import type { AccountingEvent } from "#jazz/billing.payloads.ts";
 import { nonnegativeCounter } from "#jazz/quantity.ts";
 
 import { accountingError, initialMeteredAllowance } from "./entitlement.model.ts";
-import {
-  AcceptedCoverageReadSchema,
-  AccountingEventsReadSchema,
-  CanonicalInstantSchema,
-} from "./entitlement.read.ts";
+import { AcceptedCoverageReadSchema } from "./entitlement.read.ts";
 import type { Assignment, Entitlement, Inclusion } from "./entitlement.tables.ts";
 import { boundaryAt, periodOrdinalAt } from "./renewal.model.ts";
 
 const decodeCoverage = Schema.decodeUnknownSync(AcceptedCoverageReadSchema);
-const decodeEvents = Schema.decodeUnknownSync(AccountingEventsReadSchema);
-const instant = Schema.decodeUnknownSync(CanonicalInstantSchema);
 const isValidDate = Schema.is(Schema.Date);
 
 export function currentAllowances(
@@ -24,6 +17,7 @@ export function currentAllowances(
   assignments: ReadonlyMap<string, Assignment>,
   inclusions: ReadonlyMap<string, Inclusion>,
   asOf: Date,
+  entitlementsBeforeReconciliation: readonly Entitlement[] = entitlements,
 ) {
   const allocations: MeteredAllowance[] = [];
   let booleanAccess = false;
@@ -42,7 +36,35 @@ export function currentAllowances(
       a.allocationAt.getTime() - b.allocationAt.getTime() ||
       (a.allocationId < b.allocationId ? -1 : a.allocationId > b.allocationId ? 1 : 0),
   );
-  return { allocations, booleanAccess };
+  // @lat: [[storage#Report acceptance]]
+  // A clock/state mismatch must not change consumption already copied by Continue.
+  // This pass can initialize targets; only prior initialization proves an earlier copy.
+  // Include zero-length intermediates excluded from usable allocations.
+  const unsafeSourceEntitlementIds = new Set<string>();
+  for (const target of entitlementsBeforeReconciliation) {
+    if (!isMeteredEntitlement(target)) continue;
+    const assignment = assignments.get(target.subscriptionId);
+    const terms = inclusions.get(target.productFeatureId);
+    if (
+      assignment === undefined ||
+      terms === undefined ||
+      assignment.customerId !== target.customerId ||
+      terms.planVersionId !== assignment.planVersionId ||
+      terms.featureId !== target.featureId
+    )
+      throw accountingError();
+    if (assignment.sourceAssignmentId === null || terms.replacementPolicy !== "continue") continue;
+    for (const source of entitlements) {
+      if (
+        source.subscriptionId === assignment.sourceAssignmentId &&
+        source.customerId === target.customerId &&
+        source.featureId === target.featureId &&
+        assignments.get(source.subscriptionId)?.phase === "ended"
+      )
+        unsafeSourceEntitlementIds.add(source.id);
+    }
+  }
+  return { allocations, booleanAccess, unsafeSourceEntitlementIds };
 }
 
 function validDate(value: Date): Date {
@@ -114,10 +136,6 @@ export function eligibleAt(
   );
 }
 
-export function accountingEvents(row: Entitlement): readonly AccountingEvent[] {
-  return decodeEvents(row.accountingEvents);
-}
-
 type MeteredEntitlement = Entitlement & {
   readonly limit: bigint;
   readonly baseConsumed: bigint;
@@ -143,113 +161,6 @@ function remaining(row: Entitlement): bigint {
   return row.limit > row.baseConsumed ? row.limit - row.baseConsumed : 0n;
 }
 
-type AllocationEvent = Extract<AccountingEvent, { readonly type: "allocation" }>;
-type AllocationIdentity = Pick<AllocationEvent, "allocationId" | "originalBoundaryAt">;
-
-function allocationIdentityFor(
-  row: Entitlement,
-  events = accountingEvents(row),
-): AllocationIdentity {
-  // Setup already owns this initial allocation. Recording evidence must not
-  // turn an otherwise read-only check into a new business decision.
-  if (
-    events.length === 0 &&
-    row.periodOrdinal === 0n &&
-    row.periodId !== null &&
-    row.anchorAt !== null
-  ) {
-    return {
-      allocationId: row.periodId,
-      originalBoundaryAt: validDate(row.anchorAt).toISOString(),
-    };
-  }
-  const boundary = Option.getOrUndefined(
-    Array.findLast(events, (event) => event.type === "boundary" && event.periodId === row.periodId),
-  );
-  if (boundary?.type !== "boundary") throw accountingError();
-  const allocation = Option.getOrUndefined(
-    Array.findLast(
-      events,
-      (event) =>
-        event.type === "allocation" &&
-        event.eventId === boundary.eventId &&
-        event.originalBoundaryAt === boundary.boundaryAt,
-    ),
-  );
-  if (allocation?.type !== "allocation") throw accountingError();
-  return {
-    allocationId: allocation.allocationId,
-    originalBoundaryAt: allocation.originalBoundaryAt,
-  };
-}
-
-// Each effect replaces available units, so it discards the full previous balance.
-function allocationEffect(
-  eventId: string,
-  allocation: AllocationIdentity,
-  before: bigint,
-  allocated: bigint,
-): AllocationEvent {
-  return {
-    type: "allocation",
-    eventId,
-    allocationId: allocation.allocationId,
-    originalBoundaryAt: allocation.originalBoundaryAt,
-    before: before.toString(),
-    discardedByReplace: before.toString(),
-    allocated: allocated.toString(),
-  };
-}
-
-function boundaryEvents(options: {
-  readonly productFeatureId: string;
-  readonly previousLimit: bigint;
-  readonly previousBaseConsumed: bigint;
-  readonly ordinal: bigint;
-  readonly at: Date;
-  readonly sequence: bigint;
-  readonly periodId: string;
-  readonly allocationId: string;
-  readonly before: bigint;
-  readonly allocated: bigint;
-  readonly previousAllocation?: AllocationIdentity | undefined;
-}): AccountingEvent[] {
-  const { ordinal, at, sequence, periodId, allocationId, before, allocated, previousAllocation } =
-    options;
-  nonnegativeCounter(sequence);
-  const eventId = crypto.randomUUID();
-  const boundaryAt = at.toISOString();
-  const events: AccountingEvent[] = [
-    {
-      type: "boundary",
-      eventId,
-      boundaryAt,
-      periodId,
-      periodOrdinal: ordinal.toString(),
-      productFeatureId: options.productFeatureId,
-      decisionSequence: sequence.toString(),
-      previousLimit: options.previousLimit.toString(),
-      previousBaseConsumed: options.previousBaseConsumed.toString(),
-    },
-  ];
-  if (
-    previousAllocation !== undefined &&
-    previousAllocation.allocationId !== allocationId &&
-    before > 0n
-  ) {
-    events.push(allocationEffect(eventId, previousAllocation, before, 0n));
-  }
-  events.push(
-    allocationEffect(
-      eventId,
-      { allocationId, originalBoundaryAt: boundaryAt },
-      previousAllocation?.allocationId === allocationId ? before : 0n,
-      allocated,
-    ),
-  );
-  return events;
-}
-
 // Evaluation supplies the scoped, reconciled source; accounting checks continuation terms.
 export type Predecessor = {
   readonly entitlement: Entitlement;
@@ -257,22 +168,16 @@ export type Predecessor = {
 };
 
 // @lat: [[allowances#Replacement policies]]
-// The predecessor is the immediate source only. Its cumulative count is inherited once.
-// IDs are supplied by the existing rows or generated only for newly earned allocations.
+// Inherit the immediate predecessor's cumulative count once, never a sum of its chain.
 export function reconcileEntitlementAccounting(
   original: Entitlement,
   assignment: Assignment,
   terms: Inclusion,
   options: {
     readonly asOf: Date;
-    readonly sequence: bigint;
     readonly predecessor?: Predecessor | undefined;
   },
-  originalEvents: readonly AccountingEvent[],
-): {
-  readonly entitlement: Entitlement;
-  readonly sourceCorrection?: Entitlement;
-} {
+): Entitlement {
   validDate(options.asOf);
   if (
     original.subscriptionId !== assignment.id ||
@@ -291,16 +196,15 @@ export function reconcileEntitlementAccounting(
       original.anchorAt !== null ||
       original.periodId !== null ||
       original.periodOrdinal !== null ||
-      originalEvents.length !== 0
+      original.periodGranted
     )
       throw accountingError();
-    return { entitlement: original };
+    return original;
   }
   nonnegativeCounter(terms.limit);
   if (terms.resetInterval === null) throw accountingError();
   const source = options.predecessor;
-  // Validate the same continuation contract at acceptance, even when activation
-  // is future-effective. The temporal guard below still prevents allocation.
+  // Check future Continue terms without allocating before accepted activation.
   if (
     terms.replacementPolicy === "continue" &&
     source !== undefined &&
@@ -318,219 +222,91 @@ export function reconcileEntitlementAccounting(
     assignment.phase === "scheduled" ||
     options.asOf < validDate(assignment.effectiveAt)
   )
-    return { entitlement: original };
+    return original;
   nonnegativeCounter(assignment.activationSequence);
   let row = original;
-  let events = [...originalEvents];
-  let sourceCorrection: Entitlement | undefined;
-  const initializedBySetup =
-    events.length === 0 &&
-    assignment.sourceAssignmentId === null &&
-    original.anchorAt !== null &&
-    original.periodId !== null &&
-    original.periodOrdinal === 0n &&
-    original.limit === terms.limit &&
-    original.baseConsumed !== null &&
-    original.anchorAt.getTime() === assignment.effectiveAt.getTime();
-  if (events.length === 0 && !initializedBySetup) {
+  if (row.anchorAt === null && row.periodId === null) {
     validateActivationCoverage(assignment, coverage);
+    if (
+      row.limit !== null ||
+      row.baseConsumed !== null ||
+      row.periodOrdinal !== null ||
+      row.periodGranted
+    )
+      throw accountingError();
     const initial = initialMeteredAllowance(
       terms.limit,
       assignment.effectiveAt,
-      original.periodId ?? crypto.randomUUID(),
+      crypto.randomUUID(),
     );
-    let anchor = initial.anchorAt;
-    let ordinal = initial.periodOrdinal;
-    let consumed = original.baseConsumed ?? initial.baseConsumed;
-    let periodId = initial.periodId;
-    let allocationId = periodId;
-    let sourceAllocation: AllocationIdentity | undefined;
+    row = { ...row, ...initial };
     if (terms.replacementPolicy === "continue" && source !== undefined) {
-      anchor = source.entitlement.anchorAt!;
-      ordinal = nonnegativeCounter(
-        periodOrdinalAt(anchor, terms.resetInterval, assignment.effectiveAt),
+      const predecessor = source.entitlement;
+      if (!isMeteredEntitlement(predecessor)) throw accountingError();
+      remaining(predecessor);
+      const ordinal = nonnegativeCounter(
+        periodOrdinalAt(predecessor.anchorAt, terms.resetInterval, assignment.effectiveAt),
       );
-      const sourceRow = source.entitlement;
-      const sourceEvents = accountingEvents(sourceRow);
-      sourceAllocation = allocationIdentityFor(sourceRow, sourceEvents);
-      if (sourceRow.periodOrdinal !== null && sourceRow.periodOrdinal > ordinal)
-        throw accountingError();
-      consumed = sourceRow.periodOrdinal === ordinal ? (sourceRow.baseConsumed ?? 0n) : 0n;
-      if (sourceRow.periodOrdinal === ordinal) {
-        if (sourceRow.periodId === null) throw accountingError();
-        periodId = sourceRow.periodId;
-        allocationId = sourceAllocation.allocationId;
-      } else {
-        periodId = crypto.randomUUID();
-        allocationId = periodId;
-      }
-      // @lat: [[allowances#Renewal boundaries]]
-      // Keep the source event and its deductions. Append the target-ownership correction.
-      const shared = sourceEvents.find(
-        (event) =>
-          event.type === "boundary" && event.boundaryAt === assignment.effectiveAt?.toISOString(),
-      );
-      if (
-        shared?.type === "boundary" &&
-        !sourceEvents.some(
-          (event) =>
-            event.type === "correction" &&
-            event.correctsEventId === shared.eventId &&
-            event.replacementAssignmentId === assignment.id,
-        )
-      ) {
-        const correctionId = crypto.randomUUID();
-        const sourceRemaining = remaining(sourceRow);
-        sourceCorrection = {
-          ...sourceRow,
-          accountingEvents: [
-            ...sourceEvents,
-            {
-              type: "correction",
-              eventId: correctionId,
-              boundaryAt: shared.boundaryAt,
-              correctsEventId: shared.eventId,
-              replacementAssignmentId: assignment.id,
-              decisionSequence: assignment.activationSequence.toString(),
-            },
-            allocationEffect(
-              correctionId,
-              { allocationId, originalBoundaryAt: shared.boundaryAt },
-              sourceRemaining,
-              0n,
-            ),
-          ] satisfies readonly AccountingEvent[],
-          updatedAt: options.asOf,
-        };
-      }
-    } else if (original.anchorAt !== null && original.anchorAt.getTime() !== anchor.getTime()) {
-      throw accountingError();
+      if (predecessor.periodOrdinal > ordinal) throw accountingError();
+      row = {
+        ...row,
+        anchorAt: predecessor.anchorAt,
+        periodOrdinal: ordinal,
+        periodId: predecessor.periodOrdinal === ordinal ? predecessor.periodId : initial.periodId,
+        baseConsumed: predecessor.periodOrdinal === ordinal ? predecessor.baseConsumed : 0n,
+      };
     }
-    nonnegativeCounter(consumed);
-    const at = boundaryAt(anchor, terms.resetInterval, ordinal);
-    const before =
-      source !== undefined &&
-      sourceCorrection === undefined &&
-      terms.replacementPolicy === "continue"
-        ? remaining(source.entitlement)
-        : 0n;
-    const initialLimit = eligibleAt(assignment, assignment.effectiveAt, coverage)
-      ? terms.limit
-      : 0n;
-    events = boundaryEvents({
-      productFeatureId: terms.id,
-      previousLimit: source?.entitlement.limit ?? 0n,
-      // The expired source period and the target's new period have different counts.
-      previousBaseConsumed: source?.entitlement.baseConsumed ?? 0n,
-      ordinal,
-      at,
-      sequence: assignment.activationSequence,
-      periodId,
-      allocationId,
-      before,
-      allocated: initialLimit > consumed ? initialLimit - consumed : 0n,
-      previousAllocation: sourceAllocation,
-    });
-    row = {
-      ...original,
-      anchorAt: anchor,
-      periodOrdinal: ordinal,
-      periodId,
-      predecessorEntitlementId:
-        source !== undefined && terms.replacementPolicy === "continue"
-          ? source.entitlement.id
-          : null,
-      limit: initialLimit,
-      baseConsumed: consumed,
-    };
   }
   if (!isMeteredEntitlement(row)) throw accountingError();
   validDate(row.anchorAt);
   nonnegativeCounter(row.periodOrdinal);
   remaining(row);
-  const anchorAt = row.anchorAt;
-  const currentOrdinal = row.periodOrdinal;
-  const activationOrdinal = periodOrdinalAt(anchorAt, terms.resetInterval, assignment.effectiveAt);
-  // @lat: [[subscriptions#Late confirmation of existing coverage]]
-  // A zero allocation can later gain verified coverage. Append its earning and
-  // expiry effects; do not rewrite evidence or any accepted report deduction.
-  // Repair only the original boundaries, not the evidence appended during this pass.
-  for (const event of events.filter((entry) => entry.type === "boundary")) {
-    if (
-      event.productFeatureId !== terms.id ||
-      !eligibleAt(assignment, instant(event.boundaryAt), coverage)
-    )
-      continue;
-    if (row.predecessorEntitlementId !== null && BigInt(event.periodOrdinal) === activationOrdinal)
-      // Initialization already accounts for inherited consumption, including exhaustion.
-      // A later reset can share its business sequence, but never its period ordinal.
-      continue;
-    const allocations = events.filter(
-      (entry): entry is AllocationEvent =>
-        entry.type === "allocation" &&
-        entry.eventId === event.eventId &&
-        entry.originalBoundaryAt === event.boundaryAt,
-    );
-    if (allocations.some((entry) => BigInt(entry.allocated) > 0n) || terms.limit === 0n) continue;
-    const allocation = allocations[0];
-    if (allocation === undefined) throw accountingError();
-    const ordinal = BigInt(event.periodOrdinal);
-    const additions = [allocationEffect(event.eventId, allocation, 0n, terms.limit)];
-    if (ordinal < currentOrdinal) {
-      const expiryAt = boundaryAt(anchorAt, terms.resetInterval, ordinal + 1n);
-      const expiry = events.find(
-        (entry) => entry.type === "boundary" && entry.boundaryAt === expiryAt.toISOString(),
-      );
-      if (expiry === undefined) throw accountingError();
-      additions.push(allocationEffect(expiry.eventId, allocation, terms.limit, 0n));
-    }
-    events.push(...additions);
-    row = {
-      ...row,
-      limit: ordinal === currentOrdinal ? terms.limit : row.limit,
-    };
-    nonnegativeCounter(options.sequence);
-  }
-  // @lat: [[subscriptions#Scheduled activation without grace]]
-  // Ended history is retained. No boundary at or after its cutoff can earn source units.
   const finalOrdinal = nonnegativeCounter(
-    periodOrdinalAt(anchorAt, terms.resetInterval, options.asOf),
+    periodOrdinalAt(row.anchorAt, terms.resetInterval, options.asOf),
   );
-  let currentAllocation: AllocationIdentity | undefined;
-  for (let ordinal = currentOrdinal + 1n; ordinal <= finalOrdinal; ordinal += 1n) {
-    const at = boundaryAt(anchorAt, terms.resetInterval, ordinal);
-    if (assignment.endedAt !== null && at >= validDate(assignment.endedAt)) break;
-    const limit = eligibleAt(assignment, at, coverage) ? terms.limit : 0n;
-    const periodId = crypto.randomUUID();
-    events.push(
-      ...boundaryEvents({
-        productFeatureId: terms.id,
-        previousLimit: row.limit ?? 0n,
-        previousBaseConsumed: row.baseConsumed ?? 0n,
-        ordinal,
-        at,
-        sequence: options.sequence,
-        periodId,
-        allocationId: periodId,
-        before: remaining(row),
-        allocated: limit,
-        previousAllocation: currentAllocation ?? allocationIdentityFor(row, events),
-      }),
+  // @lat: [[subscriptions#Scheduled activation without grace]]
+  // An ended source cannot earn at its cutoff, even when maintenance runs later.
+  let dueOrdinal = finalOrdinal;
+  if (assignment.endedAt !== null) {
+    const cutoff = validDate(assignment.endedAt);
+    if (cutoff <= row.anchorAt) return original;
+    const cutoffOrdinal = periodOrdinalAt(row.anchorAt, terms.resetInterval, cutoff);
+    const lastOrdinal =
+      boundaryAt(row.anchorAt, terms.resetInterval, cutoffOrdinal).getTime() === cutoff.getTime()
+        ? cutoffOrdinal - 1n
+        : cutoffOrdinal;
+    if (lastOrdinal < dueOrdinal) dueOrdinal = lastOrdinal;
+  }
+  // @lat: [[allowances#Renewal boundaries]]
+  // Every reset replaces the prior balance. Only the final due period remains usable.
+  if (dueOrdinal > row.periodOrdinal) {
+    const granted = eligibleAt(
+      assignment,
+      boundaryAt(row.anchorAt, terms.resetInterval, dueOrdinal),
+      coverage,
     );
-    currentAllocation = { allocationId: periodId, originalBoundaryAt: at.toISOString() };
     row = {
       ...row,
-      limit,
+      limit: granted ? terms.limit : 0n,
       baseConsumed: 0n,
-      periodOrdinal: ordinal,
-      periodId,
+      periodOrdinal: dueOrdinal,
+      periodId: crypto.randomUUID(),
+      periodGranted: granted,
     };
   }
-  return {
-    entitlement:
-      row === original ? original : { ...row, accountingEvents: events, updatedAt: options.asOf },
-    ...(sourceCorrection === undefined ? {} : { sourceCorrection }),
-  };
+  // @lat: [[subscriptions#Late confirmation of existing coverage]]
+  // Repair an unearned current period once. Exhaustion is not missing coverage.
+  if (
+    !row.periodGranted &&
+    eligibleAt(
+      assignment,
+      boundaryAt(row.anchorAt!, terms.resetInterval, row.periodOrdinal!),
+      coverage,
+    )
+  ) {
+    row = { ...row, limit: terms.limit, periodGranted: true };
+  }
+  return row === original ? original : { ...row, updatedAt: options.asOf };
 }
 
 export type MeteredAllowance = {
@@ -542,8 +318,7 @@ export type MeteredAllowance = {
   readonly allocationId: string;
 };
 
-// Persisted rows can be Boolean or awaiting initialization. Only an eligible,
-// initialized metered allocation crosses this seam into consumption.
+// Only eligible, initialized metered state crosses this seam into consumption.
 export function allowanceAt(
   row: Entitlement,
   assignment: Assignment,
@@ -554,15 +329,13 @@ export function allowanceAt(
   if (terms.limit === null) return { kind: "boolean" };
   if (!isMeteredEntitlement(row) || terms.resetInterval === null) throw accountingError();
   // @lat: [[storage#Report acceptance]]
-  // Renewal can commit before a retained-time retry. Current counters cannot
-  // recover the earlier period, and its decision cannot consume a future allocation.
+  // Current counters cannot satisfy an evaluation instant from an earlier period.
   if (row.periodOrdinal > periodOrdinalAt(row.anchorAt, terms.resetInterval, at)) {
     throw new SynzaError({
       code: "CONFLICT",
       message: "Allowance period advanced beyond the report decision instant.",
     });
   }
-  const allocation = allocationIdentityFor(row);
   return {
     kind: "metered",
     entitlement: row,
@@ -572,7 +345,7 @@ export function allowanceAt(
       terms.resetInterval,
       nonnegativeCounter(row.periodOrdinal + 1n),
     ),
-    allocationAt: instant(allocation.originalBoundaryAt),
-    allocationId: allocation.allocationId,
+    allocationAt: boundaryAt(row.anchorAt, terms.resetInterval, row.periodOrdinal),
+    allocationId: row.periodId,
   };
 }

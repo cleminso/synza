@@ -56,7 +56,6 @@ export const check = Effect.fnUntraced(function* <
         customerRowId: customer.id,
         featureRowId: features[0]!.id,
         asOf: now,
-        sequence,
       });
       if (evaluated.changed) {
         yield* Effect.try({
@@ -86,9 +85,6 @@ export const report = Effect.fnUntraced(function* <
     Effect.mapError(() => invalidInput("Invalid allowance input.")),
   );
   const amount = BigInt(input.amount ?? 1);
-  // @lat: [[allowances#Report decision time]]
-  // Sample at the first new decision; conflict retries retain time, not transaction facts.
-  const decisionTime = yield* Effect.cached(DateTime.nowAsDate);
   let attempted: { customerRowId: string; featureRowId: string } | undefined;
   return yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
@@ -126,18 +122,22 @@ export const report = Effect.fnUntraced(function* <
       if (!feature || feature.kind !== "metered") {
         return yield* Effect.fail(invalidInput("Reports require a known metered Feature."));
       }
-      const now = yield* decisionTime;
+      // @lat: [[allowances#Report decision time]]
+      // Confirmed rejection leaves no accepted instant; replay above keeps an accepted one.
+      const now = yield* DateTime.nowAsDate;
       const sequence = yield* Effect.try({
         try: () => nextSequence(customer.billingSequence),
         catch: mapAllowanceError,
       });
-      const { allocations } = yield* evaluateAllowances(tx, tables, {
+      const { allocations, unsafeSourceEntitlementIds } = yield* evaluateAllowances(tx, tables, {
         customerRowId: customer.id,
         featureRowId: feature.id,
         asOf: now,
-        sequence,
       });
-      const prepared = prepareConsumption(allocations, amount);
+      const prepared = yield* Effect.try({
+        try: () => prepareConsumption(allocations, amount, unsafeSourceEntitlementIds),
+        catch: mapAllowanceError,
+      });
       for (const update of prepared.updates) {
         yield* tx.update(tables.synza_entitlements, update.entitlementId, {
           baseConsumed: update.baseConsumed,
@@ -152,7 +152,6 @@ export const report = Effect.fnUntraced(function* <
         decidedAt: now,
         decisionSequence: sequence,
         ...prepared.result,
-        deductions: prepared.deductions,
         recordedAt: now,
         updatedAt: now,
       });

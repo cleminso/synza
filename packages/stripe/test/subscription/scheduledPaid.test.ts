@@ -557,20 +557,15 @@ describe("Scheduled paid lifecycle activation", () => {
       );
       for (const row of allowances) {
         const featureId = accepted.features.find((value) => value.id === row.featureId)!.featureId;
-        const predecessor = before.entitlements.find(
-          (value) => value.subscriptionId === source.id && value.featureId === row.featureId,
-        )!;
         assert.strictEqual(row.limit, 5n);
         assert.strictEqual(row.baseConsumed, 0n);
         assert.isNotEmpty(row.periodId);
-        assert.isAbove(row.accountingEvents.length, 0);
+        assert.isTrue(row.periodGranted);
         assert.deepStrictEqual(
           row.anchorAt,
           new Date(featureId === "fresh" ? now : sourceStartsAt),
         );
         assert.strictEqual(row.periodOrdinal, featureId === "fresh" ? 0n : 1n);
-        if (featureId === "continued")
-          assert.strictEqual(row.predecessorEntitlementId, predecessor.id);
       }
       assert.deepStrictEqual(accepted.reportReceipts, before.reportReceipts);
       assert.lengthOf(accepted.stripeInvoices, 1);

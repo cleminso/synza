@@ -298,7 +298,7 @@ const activateAssignment = Effect.fnUntraced(function* (
   }
   // @lat: [[storage#Allowance evaluation]]
   // Finish source earning through its cutoff, including removed Features. The
-  // target seam owns Fresh/Continue and any shared-boundary corrections.
+  // target seam owns Fresh/Continue and current-period consumption inheritance.
   if (options.sourceAssignmentId !== null && !sourceAlreadyEnded) {
     yield* reconcileAssignmentAllowances(tx, tables, {
       assignmentId: options.sourceAssignmentId,
@@ -702,7 +702,7 @@ export const retireScheduledAssignment = Effect.fnUntraced(function* (
 
 // @lat: [[subscriptions#External changes]]
 // A verified actual termination cuts eligibility without deleting allocations,
-// deductions, or another assignment's history.
+// accepted report outcomes, or another assignment's state.
 export const terminateAssignment = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: AssignmentTables,

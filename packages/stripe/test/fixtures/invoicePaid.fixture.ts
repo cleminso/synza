@@ -36,10 +36,11 @@ export function assertRenewedAllowances(
     assert.strictEqual(row.periodOrdinal, 1n);
     assert.strictEqual(row.baseConsumed, 0n);
     // @lat: [[allowances#Renewal boundaries]]
-    // Renewal preserves prior accounting evidence and accepted report deductions.
+    // Renewal changes the current period without replacing accepted report outcomes.
     const prior = before.entitlements.find((value) => value.id === row.id)!;
-    assert.isAbove(prior.accountingEvents.length, 0);
-    for (const event of prior.accountingEvents) assert.deepInclude(row.accountingEvents, event);
+    assert.isTrue(row.periodGranted);
+    assert.notStrictEqual(row.periodId, prior.periodId);
+    assert.deepStrictEqual(row.anchorAt, prior.anchorAt);
   }
   assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
   const future = before.entitlements.filter(
@@ -53,7 +54,7 @@ export function assertRenewedAllowances(
   );
 }
 
-// Reuse native accepted source and allowance history. The future Free target
+// Reuse the native accepted source and allowance state. The future Free target
 // remains unactivated; renewal must not select it or rewrite its operation.
 export const seedInvoicePaid = Effect.fnUntraced(function* (db: JazzDb) {
   const seed = yield* seedScheduledFree(db);

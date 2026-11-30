@@ -122,7 +122,7 @@ External period-end cancellation can change an existing accepted assignment's fu
 
 Accept verified external period-end cancellation without replacing the assignment. Existing coverage continues through its verified end. Accept reversal when no conflicting scheduled work exists; keep the same assignment, version, allowances, and clocks.
 
-Actual immediate termination ends access coverage and new allowance earning at the verified termination instant. Preserve accounting history; unrelated Entitlements remain unchanged.
+Actual immediate termination ends access coverage and new allowance earning at the verified termination instant. Preserve accepted report decisions and consumption effects; unrelated Entitlements remain unchanged.
 
 Synchronize provider status and dates, but do not promise Synza consistency after a direct external Plan edit. Do not import external Plan replacements or future schedule phases as local assignments. Continue supported activation of schedules initiated by Synza under [[subscriptions#Scheduled activation|the existing rules]]. These rules do not promise adoption of new external subscriptions.
 
@@ -313,7 +313,7 @@ Subscriptions owns acceptance and its access consequences. [[provider|Provider i
 
 Do not grant target access before the integration verifies the target terms and [[subscriptions#Qualifying settlement|required settlement]]. Record an explicit effective activation instant for accepted replacements. [[subscriptions#Scheduled activation|Scheduled activation]] defines that instant for a scheduled target; a provider event or billing-period date does not choose it.
 
-Reject retrospective activation that would change an accepted usage report's success or refusal. An earlier effective instant does not authorize changing accepted deduction attribution. [[allowances#Renewal boundaries|Allowances]] owns the resulting balances and the distinction between maintenance order and accepted business order.
+Reject retrospective activation that would change an accepted usage report's success or refusal. An earlier effective instant does not authorize reassigning accepted consumption. [[allowances#Renewal boundaries|Allowances]] owns the resulting balances and the distinction between maintenance order and accepted business order.
 
 [[allowances#Replacement policies|Replacement policy]] defines allowance treatment after acceptance. It does not select transition timing or monetary proration. [[allowances#Renewal boundaries|Renewal boundaries]] owns accounting when activation coincides with renewal.
 
@@ -357,7 +357,7 @@ No proof of cancellation or nonpayment is needed to let that verified period end
 
 The target grants nothing until [[subscriptions#Accepted access|its terms and required payment are verified]]. A verified Free target needs no payment when none is required.
 
-Preserve [[allowances#Safety requirements|accounting history and unrelated Entitlements]]. Other eligible allocations can still provide access. Denial does not automatically assign Free; existing occupancy and unresolved work still govern [[customers#Free defaults|Free-default initialization]].
+Preserve [[allowances#Safety requirements|accepted report decisions, consumption effects, and unrelated Entitlements]]. Other eligible allocations can still provide access. Denial does not automatically assign Free; existing occupancy and unresolved work still govern [[customers#Free defaults|Free-default initialization]].
 
 Payment can succeed while confirmation is delayed. Under no grace, the Customer can temporarily lose access from this Group despite having paid. That is an accepted trade-off, not evidence of nonpayment.
 
@@ -375,7 +375,7 @@ The source stops providing access and earning allocations when its verified peri
 
 **Result:** From July 10, Team no longer provides access or earns new allocations, and Pro grants nothing. Records remain, and unrelated eligible Entitlements remain usable. The unresolved Group does not automatically receive Free.
 
-These access results do not classify delayed confirmation as payment failure. When the target is first verified later, apply [[subscriptions#Scheduled activation|scheduled activation]] without backdating new target eligibility. Follow the [[selectPlan#Scheduled activation|journey examples]] for its allowance consequences. Preserve accepted report decisions and deduction attribution; do not restore previous-period units.
+These access results do not classify delayed confirmation as payment failure. When the target is first verified later, apply [[subscriptions#Scheduled activation|scheduled activation]] without backdating new target eligibility. Follow the [[selectPlan#Scheduled activation|journey examples]] for its allowance consequences. Preserve accepted report decisions and consumption effects; do not restore previous-period units.
 
 ## Late confirmation of existing coverage
 
@@ -383,7 +383,7 @@ Late verification can establish missed eligible renewals for an already accepted
 
 Require evidence of exact uninterrupted historical coverage and applicable terms for that existing assignment. Payment alone does not prove continuity. Exclude coverage gaps and periods superseded by another assignment.
 
-Established historical eligibility feeds [[allowances#Renewal boundaries|allowance catch-up]]. That contract owns boundary processing, current-period remaining allowance, and preservation of accepted reports and deductions.
+Established historical eligibility feeds [[allowances#Renewal boundaries|allowance catch-up]]. That contract owns current-period remaining allowance, earning once, and preservation of accepted reports and consumption effects.
 
 For example, late verification of uninterrupted coverage across two missed monthly resets can establish eligibility at both boundaries. A newly accepted scheduled target still starts prospectively.
 

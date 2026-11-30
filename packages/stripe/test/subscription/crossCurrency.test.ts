@@ -452,12 +452,10 @@ describe("cross-currency Checkout", () => {
             { allowed: true, balance: { remaining } },
           );
           if (featureId === "continued") {
-            assert.strictEqual(current.predecessorEntitlementId, prior.id);
             assert.strictEqual(current.periodId, prior.periodId);
             assert.deepStrictEqual(current.anchorAt, prior.anchorAt);
             assert.strictEqual(current.baseConsumed, 3n);
           } else {
-            assert.isNull(current.predecessorEntitlementId);
             assert.notStrictEqual(current.periodId, prior.periodId);
             assert.strictEqual(current.baseConsumed, 0n);
           }

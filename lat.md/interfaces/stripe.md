@@ -209,7 +209,7 @@ Use the returned Stripe state to confirm the required result. Do not require an 
 
 [[subscriptions#Accepted access|Subscriptions]] owns acceptance of external changes. Synchronize Stripe status and dates without treating every provider edit as a supported local Plan transition.
 
-Accept verified period-end cancellation. Accept its reversal when no conflicting scheduled work exists. Verify immediate termination as the end of source coverage and new allowance earning; preserve accounting history and unrelated Entitlements.
+Accept verified period-end cancellation. Accept its reversal when no conflicting scheduled work exists. Verify immediate termination as the end of source coverage and new allowance earning; preserve accepted report decisions, consumption effects, and unrelated Entitlements.
 
 External Plan replacements and externally authored schedule phases are unsupported by Synza's Stripe integration. Do not promise exact-version import or automatic correction back to local terms. Continue verification of Synza-initiated operations and their captured scheduled targets.
 

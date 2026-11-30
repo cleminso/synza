@@ -346,19 +346,19 @@ describe("same-currency paid upgrade", () => {
           assert.isDefined(current);
           assert.strictEqual(current.limit, 20n);
           if (policy === "continued") {
-            assert.strictEqual(current.predecessorEntitlementId, prior.id);
             assert.strictEqual(current.periodId, prior.periodId);
             assert.deepStrictEqual(current.anchorAt, prior.anchorAt);
             assert.strictEqual(current.baseConsumed, prior.baseConsumed);
           } else {
             assert.notStrictEqual(current.id, prior.id);
             assert.notStrictEqual(current.periodId, prior.periodId);
-            assert.isNull(current.predecessorEntitlementId);
             assert.strictEqual(current.baseConsumed, 0n);
           }
           const retained = after.entitlements.find((row) => row.id === prior.id)!;
-          for (const event of prior.accountingEvents)
-            assert.deepInclude(retained.accountingEvents, event);
+          assert.strictEqual(retained.periodId, prior.periodId);
+          assert.strictEqual(retained.baseConsumed, prior.baseConsumed);
+          assert.deepStrictEqual(retained.anchorAt, prior.anchorAt);
+          assert.isTrue(current.periodGranted);
         }
         const sends = transport.requests.length;
         assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "accepted");

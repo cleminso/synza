@@ -38,25 +38,18 @@ export type Entitlement = {
   readonly subscriptionId: string;
   readonly productFeatureId: string;
   readonly featureId: string;
-  readonly predecessorEntitlementId: string | null;
   readonly limit: bigint | null;
   readonly anchorAt: Date | null;
   readonly periodId: string | null;
   readonly periodOrdinal: bigint | null;
   readonly baseConsumed: bigint | null;
-  readonly accountingEvents: unknown;
+  readonly periodGranted: boolean;
   readonly recordedAt: Date;
   readonly updatedAt: Date;
 };
 type OptionalEntitlementFields = Pick<
   Entitlement,
-  | "predecessorEntitlementId"
-  | "accountingEvents"
-  | "anchorAt"
-  | "periodId"
-  | "periodOrdinal"
-  | "baseConsumed"
-  | "limit"
+  "periodGranted" | "anchorAt" | "periodId" | "periodOrdinal" | "baseConsumed" | "limit"
 >;
 export type Receipt = {
   readonly id: string;
@@ -68,7 +61,6 @@ export type Receipt = {
   readonly decisionSequence: bigint;
   readonly success: boolean;
   readonly consumed: bigint;
-  readonly deductions: unknown;
 };
 // Infer native relation metadata from the subscription query, not its include consumer.
 type EntitlementQuery<SubscriptionQuery extends QueryBuilder<Assignment>> =
