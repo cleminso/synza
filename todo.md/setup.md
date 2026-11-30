@@ -32,7 +32,7 @@ Exclusions: dashboard execution, a plugin-authoring SDK, `push`, and automatic c
 
 Owners: [Setup](../lat.md/interfaces/setup.md), [Resource ownership](../lat.md/architecture/storage.md#resource-ownership-and-effect-bridges), [Native data access](../lat.md/architecture/authorization.md#native-data-access), [Deployment](../lat.md/architecture/deployment.md).
 
-Dependencies: [Stripe execution](stripeExecution.md) owns processor mechanics. Reuse [Catalog](catalog.md) wiring rather than create a second publication path. The host owns process supervision.
+Dependencies: [Stripe execution](stripeExecution.md) owns processor mechanics and internal discovery recovery. Reuse [Catalog](catalog.md) wiring rather than create a second publication path. The host runs the application process, not a separate billing worker.
 
 Limits: [process claims](../lat.md/architecture/storage.md#database-sharing-and-connections) cannot detect all aliases, separately created host Jazz, or other processes. Managed targets must remain dedicated.
 

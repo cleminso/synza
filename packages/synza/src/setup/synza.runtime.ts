@@ -17,6 +17,7 @@ export const startSynzaRuntime = Effect.fnUntraced(function* (worker: {
   readonly run: Effect.Effect<void, SynzaError>;
   readonly ready: Effect.Effect<void, SynzaError>;
   readonly stop: () => void;
+  readonly isAvailable?: (() => boolean) | undefined;
 }) {
   const parent = yield* Scope.Scope;
   const lifetime = yield* Scope.fork(parent);
@@ -25,7 +26,7 @@ export const startSynzaRuntime = Effect.fnUntraced(function* (worker: {
   let activeCalls = 0;
   const drained = yield* Deferred.make<void>();
   const acquireAdmission = Effect.sync(() => {
-    if (!available || closing) return false;
+    if (!available || closing || !(worker.isAvailable?.() ?? true)) return false;
     activeCalls++;
     return true;
   });
@@ -93,7 +94,7 @@ export const startSynzaRuntime = Effect.fnUntraced(function* (worker: {
       yield* terminalExit;
       return yield* Effect.fail(unavailable());
     }
-    if (closing) return yield* Effect.fail(unavailable());
+    if (closing || !(worker.isAvailable?.() ?? true)) return yield* Effect.fail(unavailable());
     available = true;
     return {
       guard: <A, E, R>(operation: Effect.Effect<A, E, R>) =>

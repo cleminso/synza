@@ -6,6 +6,28 @@ import { startSynzaRuntime } from "../../src/setup/synza.runtime.ts";
 
 // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
 describe("Synza runtime startup", () => {
+  it.effect("rejects stale initial readiness when the worker is no longer available", () =>
+    Effect.gen(function* () {
+      const stopped = yield* Deferred.make<void>();
+      let available = true;
+      let stopRequested = false;
+      const worker = {
+        run: Deferred.await(stopped),
+        ready: Effect.sync(() => {
+          available = false;
+        }),
+        isAvailable: () => available,
+        stop: () => {
+          stopRequested = true;
+          Deferred.doneUnsafe(stopped, Effect.void);
+        },
+      };
+      const error = yield* Effect.flip(startSynzaRuntime(worker));
+      assert.strictEqual(error.code, "SERVICE_UNAVAILABLE");
+      assert.isTrue(stopRequested);
+    }),
+  );
+
   it.effect("runs admitted work with caller services rather than startup services", () =>
     Effect.gen(function* () {
       const callerValue = Context.Service<{ readonly value: string }>("test/synza-caller-value");

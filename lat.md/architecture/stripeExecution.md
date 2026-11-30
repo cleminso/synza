@@ -117,19 +117,25 @@ Each accepted claim or reclaim moves eligible work to `processing`, increments `
 
 Processing retries, Stripe SDK retries, and Stripe redelivery are separate. Retry confirmed transient failures only where doing so preserves the original operation. Stripe mutations retain the original request identity, key, and parameters under [[stripe#Remote execution and local acceptance|the retry-window rules]]. Lease expiry, interruption, and retry exhaustion prove neither remote failure nor permission to replace an operation. Reconcile uncertain remote outcomes and uncertain local acceptance rather than blindly repeating effects.
 
-Claim duration, retry budgets, concurrency, and cleanup bounds stay internal. Select finite bounds and verify their interaction against supported operation paths, indexed due-work discovery, and crash tests. Retry exhaustion stops automatic attempts and preserves blocked work and recovery evidence; it does not authorize deletion.
+Claim duration, processing-attempt budgets, concurrency, and cleanup bounds stay internal. Select finite bounds and verify their interaction against supported operation paths, indexed due-work discovery, and crash tests. Processing-attempt exhaustion stops automatic attempts and preserves blocked work and recovery evidence; it does not authorize deletion.
 
 The current database-only attempt helpers use a uniform 60-second lease, five accepted attempts, and a five-second retry delay. Eligible exhausted work becomes `blocked` without another claim or count increment. Unexpired ownership remains valid.
 
 Only a trusted `transient_read_failure` classification permits another pending attempt within budget. Missing evidence, unknown processing outcomes, and other failures block. Current consumer errors do not prove this retry classification. Uncertain attempt persistence propagates without automatic retry or compensation.
 
-The processor discovers due work and expired claims in separate bounded, indexed batches, then processes claims sequentially. Uncertain completion preserves the claim for original-event reconciliation; discovery, claim, or failure-persistence errors stop the loop. Public error codes do not establish safe-read retries.
+The processor discovers due work and expired claims in separate bounded, indexed batches, then processes claims sequentially. Uncertain completion preserves the claim for original-event reconciliation. Claim, processing-input, or failure-persistence errors outside item handling stop the loop; recovery never blindly repeats these operations.
+
+Synza can reattempt the read-only discovery scan when native Jazz reports an `all` failure. Discard partial scan results and rebuild both queries. Before the first successful scan, stop after five failed scans, with waits of one, two, four, and eight seconds.
+
+After startup discovery succeeds, continue these safe-read probes until recovery or shutdown. Cap waiting at eight seconds and emit one sanitized diagnostic at the fifth consecutive failure. A complete successful scan resets backoff and diagnostic escalation and restores admission; an empty scan counts as success. Probes do not consume processing attempts.
+
+Native read errors do not distinguish transient outages from every permanent query or decoding failure. Safe-read reattempts do not establish transience. Explicit validation failures, defects, interruption, and arbitrary public error codes do not authorize another attempt. Startup exhaustion rejects creation. Unsafe failures stop processing, preserve retained work, and keep admission closed. Stop wakes recovery waiting and prevents another scan or admission reopening.
 
 Worker termination diagnostics contain only reason kinds and allowlisted error codes. Clean shutdown stays silent; diagnostics do not change admission, cleanup, or billing outcomes.
 
 [[stripeSchema#Stripe tables#Webhook event|Stripe schema]] defines processing fields. Delivery verification and ordering follow [[stripeNotifications#Notifications and reconciliation|Stripe notification rules]]; correlation follows [[stripe#Operation identity and correlation|its operation contract]].
 
-For the selected backend, Synza starts and stops its internal processor through the host's normal lifecycle. It discovers unfinished webhook work at startup, including work accepted before a crash could dispatch its wake-up. Reuse the existing webhook-event resource for durable pending work; no host-supplied queue is required. [[setup#Integration configuration and lifecycle|Setup and lifecycle]] owns the public surface and lifecycle obligations.
+Startup discovery finds unfinished webhook work even if a crash prevented its wake-up. Reuse webhook-event records; no host queue is required. [[setup#Integration configuration and lifecycle|Setup]] owns the public surface and lifecycle.
 
 Verify restart recovery by stopping after confirmed durable webhook receipt but before dispatch, reopening the same persistent SQLite store, and demonstrating startup discovery of recoverable pending work. Memory or an isolated scheduling check cannot establish this result.
 

@@ -740,7 +740,7 @@ describe("Assembled Stripe billing", () => {
   );
 
   // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
-  it.effect("closes admission after a fatal discovery failure without closing borrowed storage", () =>
+  it.effect("closes admission during discovery recovery without closing borrowed storage", () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
       const seed = yield* seedInvoicePaid(db);

@@ -24,6 +24,11 @@ Configured startup connects the scoped runtime. Setup owns remaining host-integr
 
 - Managed storage and supplied-Jazz startup use the same [scoped runtime](../packages/stripe/src/setup/stripe.runtime.ts). [Setup](setup.md) owns native compatibility, remaining validation, and implemented [shutdown wiring](setup.md).
 
+- [x] [done] Recover read-only discovery failures inside the running processor.
+  - Outcome: [discovery](../packages/stripe/src/webhook/discoverWebhookWork.ts) retains native read errors for [processor recovery](../packages/stripe/src/setup/stripe.processor.ts). Startup remains finite; running probes continue with capped backoff and sanitized escalation. Complete scans restore lifecycle admission under the [recovery contract](../lat.md/architecture/stripeExecution.md#processing-and-recovery-decisions). [App events](../lat.md/interfaces/appEvents.md#registration-and-payload) documents startup-safe ID-only callbacks.
+  - Evidence: [processor checks](../packages/stripe/test/setup/processor.test.ts) and [runtime checks](../packages/synza/test/setup/runtime.test.ts) cover startup exhaustion, running recovery beyond five failures, unavailable handlers, backoff reset, partial scans, prompt stop, and unchanged claims after uncertain persistence.
+  - Limits: native errors do not prove transience. Recovery never repeats uncertain writes or provider mutations. Claim, input, persistence, and defect failures outside this read-only boundary remain terminal.
+
 ## Verification
 
 Keep unverified deployment and compatibility guarantees visible.

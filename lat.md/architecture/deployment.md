@@ -37,11 +37,11 @@ Deploy this backend on a server, VM, or container with a supported runtime and d
 
 The store can contain billing tables alone or application and billing tables together under [[storage#Database sharing and connections|database sharing rules]]. This topology does not establish tested support for every deployment environment.
 
-The host supplies a supported runtime, awaits creation before billing traffic, and provides process restart supervision and monitoring. Synza resource handling stays internal under [[setup#Integration configuration and lifecycle#Synza lifecycle|setup]]. SQLite needs durable disk; Remote Core needs supported authenticated connections. Memory is disposable, not production recovery storage.
+The host supplies a supported runtime, awaits creation before billing traffic, and runs the application process. Synza manages its processor and discovery recovery internally under [[setup#Integration configuration and lifecycle#Synza lifecycle|setup]]. SQLite needs durable disk; Remote Core needs supported authenticated connections. Memory is disposable, not production recovery storage.
 
 Startup discovery and ongoing discovery must recover accepted work even when a crash prevented an in-memory wakeup. An HTTP server being alive does not establish processor progress. The host must monitor processing failures and blocked work.
 
-Processor-loop failure stops billing admission under [[setup#Integration configuration and lifecycle#Synza lifecycle|Synza lifecycle]]. The host's existing process supervision supplies recovery.
+Synza manages discovery recovery and admission under [[stripeExecution#Processing and recovery decisions]]. No host-managed worker is required. Synza cannot execute while the application process is stopped or suspended.
 
 A frontend on Vercel can use an existing backend elsewhere for Synza. A separate application worker is a possible topology, not an additional verified execution target. Cross-process startup, credentials, and authority access need verification.
 
