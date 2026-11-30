@@ -11,6 +11,9 @@ import type { SubscriptionCallbacks } from "#subscription/callbacks.service.ts";
 import type { SynzaContext, SynzaIntegration } from "./synza.binding.ts";
 import type { startSynzaRuntime } from "./synza.runtime.ts";
 
+export { acquirePublicationStorage } from "./synza.storage.ts";
+export type { PublicationTarget } from "./synza.storage.ts";
+
 export type BillingTable = Pick<
   s.Table,
   | "__jazzTableDefinition"

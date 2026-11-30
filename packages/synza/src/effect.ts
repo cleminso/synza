@@ -67,3 +67,4 @@ export type {
   InvoicePaymentSummary,
   PaymentMethodSummary,
 } from "./billing/billingRead.model.ts";
+export type { PublicationTarget } from "./setup/synza.storage.ts";

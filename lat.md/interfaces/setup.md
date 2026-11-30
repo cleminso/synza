@@ -11,6 +11,7 @@ Read the integration contract before choosing generation and lifecycle wiring.
   - [Package-integration interfaces](#package-integration-interfaces)
   - [Store examples](#store-examples)
   - [Plugin configuration](#plugin-configuration)
+  - [Catalog publication configuration](#catalog-publication-configuration)
   - [Host-managed generation](#host-managed-generation)
   - [First principles](#first-principles)
   - [Synza lifecycle](#synza-lifecycle)
@@ -204,6 +205,44 @@ Reject duplicate plugin identifiers, table-name collisions, and multiple payment
 The host passes Plan declarations as `plans`. Creation validates declarations but does not retain or publish the catalog. Dashboard execution and a plugin-authoring SDK are outside the implemented interface.
 
 Both storage modes expose the [[billingApi|server methods]], Customer HTTP commands, and Stripe webhook ingress.
+
+### Catalog publication configuration
+
+The same options module supplies declarations to generation and publication. A named `publicationTarget` export selects the publication database without importing the server instance.
+
+For Synza-managed storage, export its store configuration. Reuse the same value in runtime configuration:
+
+```ts
+import type { PublicationTarget } from "synza";
+
+export const publicationTarget = {
+  type: "sqlite",
+  path: "./data/billing",
+} satisfies PublicationTarget;
+```
+
+For host-managed Jazz, export a lazy function returning native Jazz creation options. Reuse the host's complete generated app, permissions, and store selection. Do not return an existing Jazz or billing instance:
+
+```ts
+import type { PublicationTarget } from "synza";
+
+export const publicationTarget = (async () => {
+  const [{ app }, { default: permissions }, { sqlite }] = await Promise.all([
+    import("./jazz.generated"),
+    import("./jazz.permissions.json", { with: { type: "json" } }),
+    import("jazz-tools/backend"),
+  ]);
+  return { app, permissions, store: sqlite({ path: "./data/app" }) };
+}) satisfies PublicationTarget;
+```
+
+Generation does not invoke this function. Keep generated-artifact imports inside it so generation can run before those artifacts exist. Configuration imports still execute trusted host code.
+
+Publication creates and closes its own connection in both modes, including after failure or interruption. It does not start billing processing. It validates billing compatibility before readiness and does not invoke provider runtime preparation. The provider supplies catalog operations through its captured credentials; the host adds no separate Stripe client configuration.
+
+For SQLite, stop the application and release its directory before running the command. Publication does not support opening the same directory in another process. Remote storage still requires the host's complete generated app; a backend-client session is not a native Jazz configuration.
+
+Synza does not author host migrations. Jazz readiness applies the supplied generated app and included migrations under [[setup#Integration configuration and lifecycle#Jazz lifecycle|Jazz lifecycle]]. [[publishCatalog#Goal and invocation|Publication]] owns preview, confirmation, and catalog effects.
 
 ### Host-managed generation
 
