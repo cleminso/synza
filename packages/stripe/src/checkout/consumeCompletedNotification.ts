@@ -6,6 +6,10 @@ import { stripeRequestOptions } from "../internal/stripeRequest.ts";
 import { prepareStripeCustomerRemoval } from "../customer/removeStripeCustomer.command.ts";
 import { prepareCheckoutActivation } from "./purchase.service.ts";
 import {
+  makeSubscriptionRead,
+  type SubscriptionReadTables,
+} from "../subscription/subscription.query.ts";
+import {
   checkoutTransaction,
   decodeCheckoutRequest,
   readCheckoutPurchase,
@@ -34,7 +38,7 @@ import {
 
 type Input = Extract<WebhookProcessingInput, { kind: "checkoutCompleted" }>;
 type Options = PurchaseExecutionConfig & {
-  readonly tables: PaidPurchaseTables & WebhookTables;
+  readonly tables: PaidPurchaseTables & WebhookTables & SubscriptionReadTables;
   readonly on?: SubscriptionCallbacks | undefined;
 };
 const unknownEvidence = () =>
@@ -202,6 +206,10 @@ export const consumeCheckoutCompleted = Effect.fnUntraced(function* (
       return { changed: result?.changed ?? false };
     }),
   ).pipe(Effect.mapError(webhookCompletionError));
-  if (accepted.changed) yield* notifySubscriptionChange(options.on, binding.customer.customerId);
+  if (accepted.changed)
+    yield* notifySubscriptionChange(
+      { ...options, reads: { subscriptions: makeSubscriptionRead(options.tables) } },
+      binding.customer.customerId,
+    );
   return accepted;
 });

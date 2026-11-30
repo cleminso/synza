@@ -32,22 +32,39 @@ No event entity, event table, outbound queue, or separate event service is selec
 
 The host supplies an optional `on` map in existing server configuration. `customer.updated` selects one app event; `*` selects every defined app event.
 
-The agreed event payload contains only the public `customerId`. The named handler receives `{ payload }`. The catch-all handler (`*`) receives `{ event: { name, payload } }`. No provider object, subscription snapshot, or delivery identity is supplied.
+The event payload contains `readonly customerId: string` and `readonly subscriptions: ReadonlyArray<SubscriptionSummary>`. Reuse the public [[billingReads#Customer summaries|SubscriptionSummary]] type. Do not supply raw provider objects or a delivery identity.
+
+The named handler receives `{ payload }`. The catch-all handler (`*`) receives `{ event: { name, payload } }`. Both receive the same payload object, built once for that dispatch.
+
+Read accepted local state after lifecycle acceptance. Use the same current and scheduled assignment selection and nullable provider observations as Customer reads. This is not a historical snapshot of the triggering change; a later accepted change can appear.
+
+An existing Customer with no selected subscriptions receives `subscriptions: []`. A Customer with removal in progress remains eligible under the same subscription read rules. Skip both handlers if the Customer is missing.
 
 Callbacks can run during startup recovery before creation returns. Use the payload and host resources available before creation. Do not depend on the returned `billing` variable.
 
 ```ts
 const on = {
   "customer.updated": ({ payload }) => {
-    console.log("Billing changed for", payload.customerId);
+    for (const subscription of payload.subscriptions) {
+      console.log(
+        payload.customerId,
+        subscription.planId,
+        subscription.phase,
+        subscription.billingStatus,
+      );
+    }
   },
   "*": async ({ event }) => {
-    console.log("App event", event.name, event.payload.customerId);
+    console.log(
+      event.name,
+      event.payload.customerId,
+      event.payload.subscriptions,
+    );
   },
 };
 ```
 
-After creation, consumers can use [[billingApi#Server-only Customer methods|Customer reads]] rather than an event-specific summary. The returned Customer can be missing or reflect later accepted changes. It is not a snapshot of the triggering change. Use [[billingApi#Allowance checks and reporting|allowance checks]] for current access decisions.
+The payload is a subscription observation, not proof of payment or access. After creation, consumers can use [[billingApi#Server-only Customer methods|Customer reads]] for a fuller summary. That read can return missing or later state. Use [[billingApi#Allowance checks and reporting|allowance checks]] for current access decisions.
 
 Stripe and Synza use `customer.updated` for different facts. Synza does not forward provider events by matching names.
 
@@ -77,6 +94,10 @@ Dispatch follows the accepted business decision, not arbitrary table writes. Acc
 
 Invoke callbacks after confirmed Jazz acceptance, outside transactions and retry scopes. For webhook processing, confirm billing effects and processed status together before dispatch.
 
+If neither handler is configured, do not read callback summaries. Otherwise, build the payload through an independent read-only enrichment step. Do not run allowance maintenance, synchronize providers, or make provider calls.
+
+If enrichment fails, log a safe diagnostic and skip both handlers. Do not log raw error details or provider payloads. Do not fail accepted billing, reopen processed webhook work, or retry billing or notification to repair enrichment.
+
 Invoke the named handler before the catch-all handler. Await each handler with separate error handling. A named-handler rejection must not suppress the catch-all handler. Log failures without changing an accepted billing result or reopening processed webhook work.
 
 Synza adds no internal handler timeout. The host bounds its callback work. A handler that never settles delays the enclosing command or processor and prevents catch-all dispatch while Synza is waiting. Rejection allows dispatch to continue under the separate error handling above.
@@ -100,7 +121,8 @@ A Customer pays for Pro. The incoming webhook and the outgoing app notification 
 1. Synza verifies the webhook and durably accepts recoverable pending work before returning `2xx`.
 2. The internal processor verifies Pro terms and qualifying settlement. Checkout completion alone grants no access.
 3. Jazz accepts Pro activation, related Entitlement changes, and processing completion atomically.
-4. Synza attempts the named callback, then the catch-all handler. Both receive the Customer ID, not a subscription snapshot.
+4. Synza reads the Customer's current and scheduled subscription summaries from accepted local state.
+5. Synza attempts the named callback, then the catch-all handler. Both receive the same payload with the Customer ID and `subscriptions`.
 
 The same callback contract applies when a server command replaces one Free Plan with another. A provider webhook is not required to produce an app event.
 
@@ -114,7 +136,6 @@ The same callback contract applies when a server command replaces one Free Plan 
 | Caller cancels while a handler is pending | Billing remains accepted. Host callback work can continue; remaining delivery is not guaranteed. |
 | The host receives a repeated callback | The host must tolerate the repetition; the callback does not represent another billing acceptance. |
 | Pro activation is followed by another accepted change, but callbacks arrive in reverse order | The host must not reconstruct lifecycle order from callbacks. Read current billing state instead. |
-| Another change is accepted before `getCustomer` runs | The read can show the later state. The notification is not a historical snapshot. |
 
 These are agreed target outcomes and explanatory examples, not evidence of implemented or tested behavior.
 

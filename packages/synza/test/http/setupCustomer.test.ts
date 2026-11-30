@@ -60,6 +60,7 @@ const openStore = Effect.fnUntraced(function* () {
     tables: app,
     customerProvider: provider,
     purchaseIntegration: integration,
+    reads: { subscriptions: () => Effect.succeed(new Map()) },
     returnUrlBase: "https://old.example",
     approvedReturnOrigins: ["https://old.example", "https://new.example"],
   };
@@ -115,13 +116,13 @@ describe("automatic HTTP Customer setup", () => {
   it.live("returns one generated key and original relative destinations after accepted setup", () =>
     Effect.gen(function* () {
       const { db, options } = yield* openStore();
-      const notifications: string[] = [];
+      const notifications: unknown[] = [];
       const result = yield* setupHttpCustomer(
         {
           ...options,
           on: {
             "customer.updated": ({ payload }) => {
-              notifications.push(payload.customerId);
+              notifications.push(payload);
             },
           },
         },
@@ -140,7 +141,14 @@ describe("automatic HTTP Customer setup", () => {
       assert.strictEqual(result.input.customerId, "customer");
       assert.strictEqual((yield* db.all(app.synza_customers))[0]!.email, "email@example.com");
       assert.lengthOf(yield* db.all(app.synza_subscriptions), 1);
-      assert.deepStrictEqual(notifications, ["customer"]);
+      assert.deepStrictEqual(notifications, [{
+        customerId: "customer",
+        subscriptions: [{
+          planId: "free", phase: "assigned", scheduledFor: null,
+          billingStatus: null, currentPeriodStart: null, currentPeriodEnd: null,
+          cancelAtPeriodEnd: null,
+        }],
+      }]);
     }),
   );
 

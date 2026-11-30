@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJazz, sqlite } from "jazz-tools/backend";
 import { Jazz, JazzError, type JazzDb } from "jazz-tools/effect";
-import { feature, plan } from "synza";
+import { feature, plan, type SubscriptionSummary } from "synza";
 import {
   acceptReadyVersions,
   createSynza as createBilling,
@@ -63,10 +63,12 @@ describe("Assembled Stripe billing", () => {
       yield* acceptReadyVersions(db, app, versions, () => Effect.die("Unexpected paid mapping."));
       const observed: Array<Effect.Success<ReturnType<typeof billingState>>> = [];
       const notifications: unknown[] = [];
+      const summaries: Array<readonly SubscriptionSummary[]> = [];
       const runWithServices = Effect.runPromiseWith(yield* Effect.context<never>());
       const on = {
         "customer.updated": async (event) => {
           notifications.push(event);
+          summaries.push(event.payload.subscriptions);
           observed.push(await runWithServices(billingState(db)));
         },
         "*": (event) => { notifications.push(event); },
@@ -84,9 +86,16 @@ describe("Assembled Stripe billing", () => {
           : Effect.promise(() => runtime.promise.upsertCustomer(input));
       assert.deepStrictEqual(yield* upsert({ id: "setup-callback" }), { id: "setup-callback" });
       assert.deepStrictEqual(notifications, [
-        { payload: { customerId: "setup-callback" } },
-        { event: { name: "customer.updated", payload: { customerId: "setup-callback" } } },
+        { payload: { customerId: "setup-callback", subscriptions: summaries[0] } },
+        { event: { name: "customer.updated", payload: {
+          customerId: "setup-callback", subscriptions: summaries[0],
+        } } },
       ]);
+      assert.sameDeepMembers([...summaries[0]!], ["main", "extra"].map((group) => ({
+        planId: `default-${group}`, phase: "assigned", scheduledFor: null,
+        billingStatus: null, currentPeriodStart: null, currentPeriodEnd: null,
+        cancelAtPeriodEnd: null,
+      })));
       assert.lengthOf(observed, 1);
       const customer = observed[0]!.customers.find((row) => row.customerId === "setup-callback")!;
       const assignments = observed[0]!.subscriptions.filter((row) => row.customerId === customer.id);
@@ -125,7 +134,17 @@ describe("Assembled Stripe billing", () => {
         id: "setup-callback", name: "Changed profile",
       });
       assert.lengthOf(notifications, 4);
-      assert.deepStrictEqual(notifications.slice(2), notifications.slice(0, 2));
+      assert.deepStrictEqual(notifications.slice(2), [
+        { payload: { customerId: "setup-callback", subscriptions: summaries[1] } },
+        { event: { name: "customer.updated", payload: {
+          customerId: "setup-callback", subscriptions: summaries[1],
+        } } },
+      ]);
+      assert.sameDeepMembers([...summaries[1]!], [...summaries[0]!, {
+        planId: "default-later", phase: "assigned", scheduledFor: null,
+        billingStatus: null, currentPeriodStart: null, currentPeriodEnd: null,
+        cancelAtPeriodEnd: null,
+      }]);
       assert.lengthOf(observed, 2);
       const laterState = observed[1]!;
       assert.strictEqual(
@@ -444,6 +463,9 @@ describe("Assembled Stripe billing", () => {
       const { backend, db } = yield* open();
       assert.deepStrictEqual(yield* billingState(db), retained.before);
       const transport = makeScheduledFreeTransport(retained.seed);
+      const notified = yield* Deferred.make<void>();
+      const notifications: string[] = [];
+      const summaries: Array<readonly SubscriptionSummary[]> = [];
       const runtime = yield* createBilling({
         storage: backend, app, plans: [],
         plugins: [stripe({
@@ -451,10 +473,27 @@ describe("Assembled Stripe billing", () => {
           stripeConfig: { httpClient: transport.httpClient },
         })],
         returnUrlBase: "https://app.example", approvedReturnOrigins: ["https://app.example"],
+        on: {
+          "customer.updated": ({ payload }) => {
+            notifications.push(payload.customerId);
+            summaries.push(payload.subscriptions);
+          },
+          "*": ({ event }) => {
+            notifications.push(event.payload.customerId);
+            summaries.push(event.payload.subscriptions);
+            Deferred.doneUnsafe(notified, Effect.void);
+          },
+        },
       });
       yield* Stream.runHead(db.stream(app.synza_stripe_webhook_event.where({
         eventId: retained.seed.input.webhookIdentities.eventId,
       })).pipe(Stream.filter((rows) => rows[0]?.status === "processed")));
+      yield* Deferred.await(notified);
+      assert.deepStrictEqual(notifications, [retained.seed.customerId, retained.seed.customerId]);
+      assert.deepStrictEqual(summaries[0], summaries[1]);
+      assert.deepStrictEqual(summaries[0]!.map(({ planId, phase }) => ({ planId, phase })), [
+        { planId: "free", phase: "assigned" },
+      ]);
       const accepted = yield* billingState(db);
       const target = accepted.subscriptions.find((row) => row.id === retained.seed.targetAssignmentId)!;
       assert.strictEqual(target.phase, "assigned");
@@ -469,6 +508,7 @@ describe("Assembled Stripe billing", () => {
         transport.subscription, "customer.subscription.updated", retained.seed.input.webhookIdentities.eventId,
       ))).status, 200);
       assert.deepStrictEqual(yield* billingState(db), accepted);
+      assert.lengthOf(notifications, 2);
       assert(transport.requests.every((request) => request.method === "GET"));
     }),
   );

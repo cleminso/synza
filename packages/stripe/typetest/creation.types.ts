@@ -1,9 +1,36 @@
 import type { Effect, Scope } from "effect";
 import type { Jazz } from "jazz-tools/backend";
-import { createSynza, type SynzaConfig, type SynzaStoreConfig } from "synza";
+import {
+  createSynza,
+  type SubscriptionSummary,
+  type SynzaConfig,
+  type SynzaStoreConfig,
+} from "synza";
 import { createSynza as createEffectSynza, type SynzaError } from "synza/effect";
 import { stripe } from "../src/index.ts";
 import { app } from "../test/fixtures/generatedHost/jazz.generated.ts";
+
+// @lat: [[appEvents#Registration and payload]]
+export function acceptsEnrichedCallbacks() {
+  return {
+    "customer.updated": async ({ payload }) => {
+      const subscriptions: readonly SubscriptionSummary[] = payload.subscriptions;
+      const customerId: string = payload.customerId;
+      void subscriptions;
+      void customerId;
+      // @ts-expect-error Subscription summaries are readonly.
+      payload.subscriptions.push(payload.subscriptions[0]!);
+      // @ts-expect-error Callback summaries do not expose storage identities.
+      void payload.subscriptions[0]!.planVersionId;
+    },
+    "*": ({ event }) => {
+      const subscriptions: readonly SubscriptionSummary[] = event.payload.subscriptions;
+      const name: "customer.updated" = event.name;
+      void subscriptions;
+      void name;
+    },
+  } satisfies NonNullable<SynzaConfig["on"]>;
+}
 
 // @lat: [[setup#Integration configuration and lifecycle#Plugin configuration]]
 // Compile actual public factories and generated bindings without executing startup.

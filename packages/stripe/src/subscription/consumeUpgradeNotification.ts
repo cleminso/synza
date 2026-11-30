@@ -23,9 +23,10 @@ import {
 } from "../webhook/webhook.storage.ts";
 import { completeInvoiceObservation } from "../invoice/consumeNotification.ts";
 import { readUpgradeNotificationBinding as readBinding } from "./upgradeNotificationBinding.ts";
+import { makeSubscriptionRead, type SubscriptionReadTables } from "./subscription.query.ts";
 
 type Options = PurchaseExecutionConfig & {
-  readonly tables: PaidPurchaseTables & WebhookTables;
+  readonly tables: PaidPurchaseTables & WebhookTables & SubscriptionReadTables;
   readonly on?: SubscriptionCallbacks | undefined;
 };
 const unknown = () =>
@@ -124,6 +125,10 @@ export const consumeUpgradeNotification = Effect.fnUntraced(function* (
       return result;
     }),
   ).pipe(Effect.mapError(webhookCompletionError));
-  if (accepted.changed) yield* notifySubscriptionChange(options.on, binding.customer.customerId);
+  if (accepted.changed)
+    yield* notifySubscriptionChange(
+      { ...options, reads: { subscriptions: makeSubscriptionRead(options.tables) } },
+      binding.customer.customerId,
+    );
   return accepted;
 }, retryInvoiceObservation);

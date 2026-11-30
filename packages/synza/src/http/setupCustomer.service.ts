@@ -18,6 +18,7 @@ import type {
   PurchaseStore,
 } from "../subscription/purchaseIntegration.model.ts";
 import type { BillingCommand, CustomerIdentity } from "./billing.handler.ts";
+import type { BillingReads } from "../billing/billingRead.model.ts";
 
 // @lat: [[setupCustomer#Execution flow]]
 // Setup shares public upsert acceptance, reconciliation, and default notifications.
@@ -29,6 +30,7 @@ export const setupHttpCustomer = Effect.fnUntraced(function* (
     readonly customerProvider: CustomerProvider;
     readonly purchaseIntegration: PurchaseStore<SynzaError>;
     readonly on?: SubscriptionCallbacks | undefined;
+    readonly reads: Pick<BillingReads, "subscriptions">;
     readonly returnUrlBase?: string | undefined;
     readonly approvedReturnOrigins: readonly string[];
   },
@@ -41,7 +43,7 @@ export const setupHttpCustomer = Effect.fnUntraced(function* (
     name: identity.name,
     metadata: identity.metadata,
   };
-  const notify = (customerId: string) => notifySubscriptionChange(options.on, customerId);
+  const notify = (customerId: string) => notifySubscriptionChange(options, customerId);
   if (action.action === "customerPortal") {
     const returnUrl = yield* Effect.try({
       try: () =>

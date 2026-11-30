@@ -25,6 +25,7 @@ import {
   isCustomerMetadata,
   type CustomerProfile,
   type CustomerRow,
+  type CustomerTables,
 } from "./customer.ts";
 
 export type SubscriptionSummary = SubscriptionObservation & {
@@ -63,9 +64,14 @@ export type ListCustomersInput = typeof ListCustomersInputSchema.Encoded;
 type CustomerQueryTables = SubscriptionTables & {
   readonly synza_features: AllowanceTables["synza_features"];
 };
+export type CustomerSubscriptionTables = Pick<
+  SubscriptionTables,
+  "synza_products" | "synza_subscriptions"
+> & Pick<CustomerTables, "synza_customers">;
+
 const readPlanId = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: CustomerQueryTables,
+  tables: Pick<CustomerSubscriptionTables, "synza_products">,
   planVersionId: string,
 ) {
   const plans = yield* tx.all(tables.synza_products.where({ id: planVersionId }));
@@ -75,7 +81,7 @@ const readPlanId = Effect.fnUntraced(function* (
 
 const readAssignments = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: CustomerQueryTables,
+  tables: Pick<CustomerSubscriptionTables, "synza_subscriptions">,
   customerRowId: string,
   asOf: Date,
 ) {
@@ -92,6 +98,59 @@ const readAssignments = Effect.fnUntraced(function* (
         .filter((entry) => entry.state !== "ended"),
     catch: mapAllowanceError,
   });
+});
+
+const summarizeSubscriptions = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: Pick<CustomerSubscriptionTables, "synza_products">,
+  reads: Pick<BillingReads, "subscriptions">,
+  customerRowId: string,
+  assignments: Readonly<Effect.Success<ReturnType<typeof readAssignments>>>,
+) {
+  const observations = yield* reads.subscriptions(
+    tx,
+    customerRowId,
+    assignments.map(({ assignment }) => assignment),
+  );
+  const subscriptions: SubscriptionSummary[] = [];
+  for (const { assignment, state } of assignments) {
+    const planId = yield* readPlanId(tx, tables, assignment.planVersionId);
+    const observation = observations.get(assignment.id);
+    subscriptions.push({
+      planId,
+      phase: state === "current" ? "assigned" : "scheduled",
+      scheduledFor: state === "current" ? null : assignment.scheduledFor,
+      billingStatus: observation?.billingStatus ?? null,
+      currentPeriodStart: observation?.currentPeriodStart ?? null,
+      currentPeriodEnd: observation?.currentPeriodEnd ?? null,
+      cancelAtPeriodEnd: observation?.cancelAtPeriodEnd ?? null,
+    });
+  }
+  return subscriptions;
+});
+
+// @lat: [[appEvents#Registration and payload]]
+// Callback enrichment shares the Customer projection without allowance maintenance.
+// No retry is needed: a failed read only skips this best-effort notification.
+export const readCustomerSubscriptions = Effect.fnUntraced(function* (
+  db: JazzDb,
+  tables: CustomerSubscriptionTables,
+  reads: Pick<BillingReads, "subscriptions">,
+  customerId: string,
+) {
+  return yield* db.serializableTransaction((tx) =>
+    Effect.gen(function* () {
+      const customer = yield* findCustomer(tx, tables.synza_customers, customerId);
+      if (customer === undefined) return undefined;
+      const assignments = yield* readAssignments(
+        tx,
+        tables,
+        customer.id,
+        yield* DateTime.nowAsDate,
+      );
+      return yield* summarizeSubscriptions(tx, tables, reads, customer.id, assignments);
+    }),
+  );
 });
 
 const summarizeCustomer = Effect.fnUntraced(function* (
@@ -117,25 +176,7 @@ const summarizeCustomer = Effect.fnUntraced(function* (
     },
     catch: mapAllowanceError,
   });
-  const observations = yield* reads.subscriptions(
-    tx,
-    customer.id,
-    assignments.map(({ assignment }) => assignment),
-  );
-  const subscriptions: SubscriptionSummary[] = [];
-  for (const { assignment, state } of assignments) {
-    const planId = yield* readPlanId(tx, tables, assignment.planVersionId);
-    const observation = observations.get(assignment.id);
-    subscriptions.push({
-      planId,
-      phase: state === "current" ? "assigned" : "scheduled",
-      scheduledFor: state === "current" ? null : assignment.scheduledFor,
-      billingStatus: observation?.billingStatus ?? null,
-      currentPeriodStart: observation?.currentPeriodStart ?? null,
-      currentPeriodEnd: observation?.currentPeriodEnd ?? null,
-      cancelAtPeriodEnd: observation?.cancelAtPeriodEnd ?? null,
-    });
-  }
+  const subscriptions = yield* summarizeSubscriptions(tx, tables, reads, customer.id, assignments);
   const entitlements: EntitlementSummary[] = [];
   if (customer.removalId === null) {
     const roots: Entitlement[] = [];

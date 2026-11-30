@@ -4,6 +4,7 @@ import { billingTransaction } from "../jazz/billingTransaction.ts";
 import { SynzaError } from "../error/synzaError.ts";
 import { billingOperationError } from "../error/billingOperationError.ts";
 import { notifySubscriptionChange, type SubscriptionCallbacks } from "./callbacks.service.ts";
+import type { BillingReads } from "../billing/billingRead.model.ts";
 import { activateFreeAssignment } from "./assignment.storage.ts";
 import {
   preparePurchase,
@@ -29,14 +30,17 @@ type SubscriptionOptions<E> = {
 // @lat: [[boundaries#Execution layers]]
 // Direct and configured calls share selection, error encoding, and callback decisions.
 export const subscribe = Effect.fnUntraced(function* <E>(
-  options: SubscriptionOptions<E> & { readonly on?: SubscriptionCallbacks | undefined },
+  options: SubscriptionOptions<E> & {
+    readonly on?: SubscriptionCallbacks | undefined;
+    readonly reads: Pick<BillingReads, "subscriptions">;
+  },
   input: PurchaseInput,
 ): Effect.fn.Return<SubscribeResult, SynzaError> {
   const on = { ...options.on };
   const outcome = yield* selectSubscription(options, input).pipe(Effect.mapError(billingOperationError));
   // @lat: [[appEvents#Dispatch and failures]]
   // Notification is outside retry and acceptance. Failure never reopens work.
-  if (outcome.changed) yield* notifySubscriptionChange(on, outcome.customerId);
+  if (outcome.changed) yield* notifySubscriptionChange({ ...options, on }, outcome.customerId);
   return outcome.result;
 });
 

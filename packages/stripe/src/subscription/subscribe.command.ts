@@ -6,8 +6,9 @@ import { makePurchaseIntegration } from "./purchase.binding.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import type { SubscriptionCallbacks } from "../../../synza/src/subscription/callbacks.service.ts";
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
+import { makeSubscriptionRead, type SubscriptionReadTables } from "./subscription.query.ts";
 
-export type SubscribeTables = PaidPurchaseTables;
+export type SubscribeTables = PaidPurchaseTables & SubscriptionReadTables;
 
 export type SubscribeOptions = {
   readonly db: JazzDb;
@@ -25,7 +26,11 @@ export const subscribe = Effect.fnUntraced(function* (
   input: PurchaseInput,
 ): Effect.fn.Return<SubscribeResult, SynzaError> {
   return yield* subscribeWithIntegration(
-    { ...options, integration: makePurchaseIntegration(options) },
+    {
+      ...options,
+      integration: makePurchaseIntegration(options),
+      reads: { subscriptions: makeSubscriptionRead(options.tables) },
+    },
     input,
   );
 });

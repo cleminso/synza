@@ -1,5 +1,7 @@
 import { assert, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Logger } from "effect";
+import { randomUUID } from "node:crypto";
+import { Cause, Deferred, Effect, Exit, Fiber, Logger } from "effect";
+import { TestClock } from "effect/testing";
 import { JazzError, type JazzDb } from "jazz-tools/effect";
 import { SynzaError } from "synza/effect";
 import { feature, plan } from "synza";
@@ -11,6 +13,13 @@ import { makeBillingReads } from "../../src/billing/billing.read.ts";
 import { bindSynzaOperations } from "../../../synza/src/setup/synza.binding.ts";
 import { startSynzaRuntime } from "../../../synza/src/setup/synza.runtime.ts";
 import type { SubscriptionCallbacks } from "../../../synza/src/subscription/callbacks.service.ts";
+import { notifySubscriptionChange } from "../../../synza/src/subscription/callbacks.service.ts";
+import type { BillingReads } from "../../../synza/src/billing/billingRead.model.ts";
+import { billingTransaction } from "../../../synza/src/jazz/billingTransaction.ts";
+import { seedScheduledFree, makeScheduledFreeTransport, boundary } from "../fixtures/scheduledFree.fixture.ts";
+import { receiveWebhookEvent } from "../../src/webhook/receiveEvent.ts";
+import { claimWebhookEvent } from "../../src/webhook/attempts.ts";
+import { consumeSubscriptionUpdate } from "../../src/subscription/consumeLifecycleNotification.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 
@@ -44,7 +53,11 @@ const options = (db: JazzDb, on: SubscriptionCallbacks) => ({
   returnUrlBase: "https://app.example",
   on,
 });
-const bind = Effect.fnUntraced(function* (db: JazzDb, on: SubscriptionCallbacks) {
+const bind = Effect.fnUntraced(function* (
+  db: JazzDb,
+  on: SubscriptionCallbacks,
+  reads: BillingReads = makeBillingReads(app),
+) {
   const stop = yield* Deferred.make<void>();
   const runtime = yield* startSynzaRuntime({
     run: Deferred.await(stop),
@@ -55,7 +68,7 @@ const bind = Effect.fnUntraced(function* (db: JazzDb, on: SubscriptionCallbacks)
   return bindSynzaOperations({
     context: { db, tables: app },
     integration: {
-      billingReads: makeBillingReads(app),
+      billingReads: reads,
       createCustomerPortalSession: () => Effect.die("Unexpected portal session."),
       customerProvider: stripeCustomerProvider(dependencies),
       purchaseIntegration: makePurchaseIntegration(dependencies),
@@ -121,16 +134,19 @@ it.live.each(["direct", "effect", "promise"] as const)(
   (surface) => Effect.gen(function* () {
     const db = yield* seed();
     const notifications: string[] = [];
+    const payloads: unknown[] = [];
     const runWithServices = Effect.runPromiseWith(yield* Effect.context<never>());
     const on = {
       "customer.updated": async ({ payload }) => {
         const state = await runWithServices(billingState(db));
         assert.lengthOf(state.subscriptions, 1);
         assert.lengthOf(state.entitlements, 1);
+        payloads.push(payload);
         notifications.push(`named:${payload.customerId}`);
       },
       "*": ({ event }) => {
         assert.strictEqual(event.name, "customer.updated");
+        payloads.push(event.payload);
         notifications.push(`all:${event.payload.customerId}`);
       },
     } satisfies SubscriptionCallbacks;
@@ -147,8 +163,287 @@ it.live.each(["direct", "effect", "promise"] as const)(
     assert.deepStrictEqual(yield* select(input), result);
     assert.deepStrictEqual(yield* billingState(db), beforeReplay);
     assert.deepStrictEqual(notifications, ["named:original-customer", "all:original-customer"]);
+    assert.deepStrictEqual(payloads, [0, 1].map(() => ({
+      customerId: "original-customer",
+      subscriptions: [{
+        planId: "free",
+        phase: "assigned",
+        scheduledFor: null,
+        billingStatus: null,
+        currentPeriodStart: null,
+        currentPeriodEnd: null,
+        cancelAtPeriodEnd: null,
+      }],
+    })));
     assert.isEmpty(beforeReplay.stripeCustomers);
     assert.isEmpty(beforeReplay.stripeInvoices);
+  }),
+);
+
+// @lat: [[appEvents#Registration and payload]]
+it.live("skips absent handlers and missing Customers without inventing empty state", () =>
+  Effect.gen(function* () {
+    const db = yield* seed();
+    const reads = makeBillingReads(app);
+    const payloads: unknown[] = [];
+    let unexpectedReads = 0;
+    const on: SubscriptionCallbacks = {
+      "customer.updated": ({ payload }) => { payloads.push(payload); },
+    };
+    yield* notifySubscriptionChange({
+      db: {
+        ...db,
+        serializableTransaction: () => {
+          unexpectedReads++;
+          return Effect.die("Unexpected enrichment.");
+        },
+      },
+      tables: app,
+      reads,
+    }, "original-customer");
+    assert.strictEqual(unexpectedReads, 0);
+    yield* notifySubscriptionChange({ db, tables: app, reads, on }, "missing-customer");
+    assert.isEmpty(payloads);
+    yield* notifySubscriptionChange({ db, tables: app, reads, on }, "original-customer");
+    assert.deepStrictEqual(payloads, [{ customerId: "original-customer", subscriptions: [] }]);
+    yield* subscribe(options(db, {}), request());
+    const customer = (yield* billingState(db)).customers[0]!;
+    yield* billingTransaction(db, (tx) =>
+      tx.update(app.synza_customers, customer.id, { removalId: randomUUID() }),
+    );
+    const before = yield* billingState(db);
+    yield* notifySubscriptionChange({ db, tables: app, reads, on }, "original-customer");
+    assert.deepStrictEqual(payloads[1], {
+      customerId: "original-customer",
+      subscriptions: [{
+        planId: "free", phase: "assigned", scheduledFor: null,
+        billingStatus: null, currentPeriodStart: null, currentPeriodEnd: null,
+        cancelAtPeriodEnd: null,
+      }],
+    });
+    assert.deepStrictEqual(yield* billingState(db), before);
+  }),
+);
+
+// @lat: [[appEvents#Registration and payload]]
+it.effect("loads one shared payload without renewing expired allowances or calling Stripe", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(100_000);
+    const db = yield* seed();
+    const versions = yield* retainCatalogVersions(db, app, {
+      plans: [plan({
+        id: "metered",
+        includes: [feature({ id: "messages", kind: "metered", unit: "message" })({
+          limit: 10, reset: "year",
+        })],
+      })],
+    });
+    yield* acceptReadyVersions(db, app, versions, () => Effect.die("Unexpected paid mapping."));
+    yield* subscribe(options(db, {}), { ...request(), planId: "metered" });
+    yield* TestClock.adjust("400 days");
+    const before = yield* billingState(db);
+    let loads = 0;
+    const localReads = makeBillingReads(app);
+    const payloads: unknown[] = [];
+    yield* notifySubscriptionChange({
+      db,
+      tables: app,
+      reads: {
+        subscriptions: (...args) => {
+          loads++;
+          return localReads.subscriptions(...args);
+        },
+      },
+      on: {
+        "customer.updated": ({ payload }) => { payloads.push(payload); },
+        "*": ({ event }) => { payloads.push(event.payload); },
+      },
+    }, "original-customer");
+    assert.strictEqual(loads, 1);
+    assert.deepStrictEqual(payloads, [0, 1].map(() => ({
+      customerId: "original-customer",
+      subscriptions: [{
+        planId: "metered", phase: "assigned", scheduledFor: null,
+        billingStatus: null, currentPeriodStart: null, currentPeriodEnd: null,
+        cancelAtPeriodEnd: null,
+      }],
+    })));
+    assert.strictEqual(payloads[0], payloads[1]);
+    assert.deepStrictEqual(yield* billingState(db), before);
+  }),
+);
+
+// @lat: [[appEvents#Registration and payload]]
+it.live("includes later accepted changes read after the triggering acceptance", () =>
+  Effect.gen(function* () {
+    const db = yield* seed();
+    const versions = yield* retainCatalogVersions(db, app, {
+      plans: [plan({
+        id: "later",
+        includes: [feature({ id: "later-access", kind: "boolean" })()],
+      })],
+    });
+    yield* acceptReadyVersions(db, app, versions, () => Effect.die("Unexpected paid mapping."));
+    let laterAccepted = false;
+    const concurrent: JazzDb = {
+      ...db,
+      serializableTransaction: (body) => db.serializableTransaction(body).pipe(
+        Effect.tap(() => Effect.gen(function* () {
+          if (laterAccepted || (yield* db.all(app.synza_subscriptions)).length === 0) return;
+          laterAccepted = true;
+          yield* subscribe(options(db, {}), {
+            ...request(), planId: "later", requestKey: "later-selection",
+          }).pipe(Effect.orDie);
+        })),
+      ),
+    };
+    const plans: string[][] = [];
+    const billing = yield* bind(concurrent, {
+      "customer.updated": ({ payload }) => {
+        plans.push(payload.subscriptions.map(({ planId }) => planId));
+      },
+    });
+    const result = yield* billing.effects.subscribe(request());
+    assert.strictEqual(result.status, "accepted");
+    assert.isTrue(laterAccepted);
+    assert.lengthOf(plans, 1);
+    assert.sameMembers(plans[0]!, ["free", "later"]);
+  }),
+);
+
+// @lat: [[appEvents#Dispatch and failures]]
+it.live.each(["failure", "defect"] as const)(
+  "skips enrichment %s without failing accepted billing or retrying notification",
+  (kind) => Effect.gen(function* () {
+    const db = yield* seed();
+    const messages: unknown[] = [];
+    const logger = Logger.make((entry) => { messages.push(entry.message); });
+    let loads = 0;
+    let notifications = 0;
+    const billing = yield* bind(db, {
+      "customer.updated": () => { notifications++; },
+      "*": () => { notifications++; },
+    }, {
+      ...makeBillingReads(app),
+      subscriptions: () => {
+        loads++;
+        return kind === "failure"
+          ? Effect.fail(new SynzaError({ code: "INTERNAL_ERROR", message: "private payload" }))
+          : Effect.die("private payload");
+      },
+    });
+    const input = request();
+    const result = yield* billing.effects.subscribe(input).pipe(
+      Effect.provide(Logger.layer([logger])),
+    );
+    assert.strictEqual(result.status, "accepted");
+    const accepted = yield* billingState(db);
+    assert.lengthOf(accepted.subscriptions, 1);
+    assert.strictEqual(notifications, 0);
+    assert.deepStrictEqual(messages, [["Subscription callback data could not be loaded."]]);
+    assert.notInclude(JSON.stringify(messages), "private payload");
+    assert.deepStrictEqual(yield* billing.effects.subscribe(input), result);
+    assert.deepStrictEqual(yield* billingState(db), accepted);
+    assert.strictEqual(loads, 1);
+  }),
+);
+
+// @lat: [[appEvents#Dispatch and failures]]
+it.effect("keeps webhook completion accepted when enrichment fails and does not replay delivery", () =>
+  Effect.gen(function* () {
+    const db = yield* openWebhookStore();
+    const seed = yield* seedScheduledFree(db);
+    yield* TestClock.setTime(boundary);
+    const transport = makeScheduledFreeTransport(seed);
+    const receipt = yield* receiveWebhookEvent({ db, tables: app }, seed.input);
+    const claim = yield* claimWebhookEvent({ db, tables: app }, receipt);
+    assert.isNotNull(claim);
+    if (!claim) return;
+    let completed = false;
+    let failures = 0;
+    let notifications = 0;
+    const failing: JazzDb = {
+      ...db,
+      serializableTransaction: (body) => {
+        if (completed) {
+          failures++;
+          return Effect.fail(new JazzError({ operation: "all", cause: "private payload" }));
+        }
+        return db.serializableTransaction(body).pipe(
+          Effect.tap(() =>
+            db.all(app.synza_stripe_webhook_event.where({ id: receipt.eventRowId })).pipe(
+              Effect.tap((rows) => Effect.sync(() => {
+                completed = rows[0]?.status === "processed";
+              })),
+            ),
+          ),
+        );
+      },
+    };
+    const on = {
+      "customer.updated": () => { notifications++; },
+      "*": () => { notifications++; },
+    };
+    const configured = {
+      db: failing, tables: app, apiKey: "unused_test_key", on,
+      stripeConfig: { httpClient: transport.httpClient },
+    };
+    assert.deepStrictEqual(yield* consumeSubscriptionUpdate(configured, claim), { changed: true });
+    assert.strictEqual(failures, 1);
+    assert.strictEqual(notifications, 0);
+    const accepted = yield* billingState(db);
+    assert.strictEqual(accepted.webhookEvents[0]!.status, "processed");
+    assert.strictEqual(accepted.webhookEvents[0]!.attemptCount, 1);
+    const target = accepted.subscriptions.find((row) => row.id === seed.targetAssignmentId)!;
+    assert.strictEqual(target.customerId, seed.customerRowId);
+    assert.strictEqual(target.planVersionId, seed.freeVersionId);
+    assert.strictEqual(target.phase, "assigned");
+    assert.deepStrictEqual(target.effectiveAt, new Date(boundary));
+    const source = accepted.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!;
+    assert.strictEqual(source.phase, "ended");
+    assert.deepStrictEqual(source.endedAt, new Date(boundary));
+    const operation = accepted.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
+    assert.strictEqual(operation.outcome, "accepted");
+    assert.strictEqual(operation.resultAssignmentId, seed.targetAssignmentId);
+    assert.lengthOf(accepted.entitlements.filter((row) => row.subscriptionId === target.id), 2);
+    const requests = [...transport.requests];
+    assert.deepStrictEqual(yield* consumeSubscriptionUpdate({ ...configured, db }, claim), {
+      changed: false,
+    });
+    assert.strictEqual(notifications, 0);
+    assert.deepStrictEqual(transport.requests, requests);
+    assert.deepStrictEqual(yield* billingState(db), accepted);
+  }),
+);
+
+// @lat: [[appEvents#Dispatch and failures]]
+it.effect.each(["interruption", "mixed"] as const)(
+  "preserves enrichment %s after acceptance without dispatch",
+  (kind) => Effect.gen(function* () {
+    const db = yield* seed();
+    let notifications = 0;
+    const messages: unknown[] = [];
+    const billing = yield* bind(db, {
+      "customer.updated": () => { notifications++; },
+      "*": () => { notifications++; },
+    }, {
+      ...makeBillingReads(app),
+      subscriptions: () => kind === "interruption"
+        ? Effect.interrupt
+        : Effect.failCause(Cause.combine(
+          Cause.fail(new SynzaError({ code: "INTERNAL_ERROR", message: "private payload" })),
+          Cause.interrupt(),
+        )),
+    });
+    const result = yield* billing.effects.subscribe(request()).pipe(
+      Effect.exit,
+      Effect.provide(Logger.layer([Logger.make((entry) => { messages.push(entry.message); })])),
+    );
+    assert.isTrue(Exit.isFailure(result));
+    if (Exit.isFailure(result)) assert.isTrue(Cause.hasInterrupts(result.cause));
+    assert.strictEqual(notifications, 0);
+    assert.isEmpty(messages);
+    assert.lengthOf((yield* billingState(db)).subscriptions, 1);
   }),
 );
 

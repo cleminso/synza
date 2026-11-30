@@ -23,6 +23,7 @@ import {
 import { claimWebhookEvent, recordWebhookFailure } from "../webhook/attempts.ts";
 import { WebhookAcceptanceUnknown } from "../webhook/acceptance.ts";
 import type { WebhookProcessingInput } from "../webhook/processing.schema.ts";
+import type { SubscriptionReadTables } from "../subscription/subscription.query.ts";
 import {
   decodeWebhookEventInput,
   hasValidWebhookState,
@@ -39,6 +40,7 @@ export type StripeProcessor<E = SynzaError> = {
 };
 
 export type StripeProcessorTables = PaidPurchaseTables &
+  SubscriptionReadTables &
   PaymentDefaultTables &
   PaymentMethodObservationTables &
   WebhookDiscoveryTables;

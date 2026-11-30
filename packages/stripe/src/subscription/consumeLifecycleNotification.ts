@@ -4,6 +4,7 @@ import { billingTransaction, SynzaError } from "synza/effect";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import { prepareSubscriptionReconciliation } from "./reconciliation.service.ts";
+import { makeSubscriptionRead, type SubscriptionReadTables } from "./subscription.query.ts";
 import {
   notifySubscriptionChange,
   type SubscriptionCallbacks,
@@ -31,7 +32,7 @@ const unavailableClaim = () =>
 // supplies an accepted claim; the scoped processor owns automatic dispatch.
 export const consumeSubscriptionUpdate = Effect.fnUntraced(function* (
   options: PurchaseExecutionConfig & {
-    readonly tables: PaidPurchaseTables & WebhookTables & PaymentDefaultTables;
+    readonly tables: PaidPurchaseTables & WebhookTables & PaymentDefaultTables & SubscriptionReadTables;
     readonly on?: SubscriptionCallbacks | undefined;
   },
   input: {
@@ -90,6 +91,9 @@ export const consumeSubscriptionUpdate = Effect.fnUntraced(function* (
     }),
   ).pipe(Effect.mapError(webhookCompletionError));
   if (accepted.changed && accepted.customerId !== null)
-    yield* notifySubscriptionChange(on, accepted.customerId);
+    yield* notifySubscriptionChange(
+      { ...options, on, reads: { subscriptions: makeSubscriptionRead(options.tables) } },
+      accepted.customerId,
+    );
   return { changed: accepted.changed };
 }, retryPaymentDefaultObservation);

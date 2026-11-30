@@ -78,6 +78,7 @@ export function bindSynzaOperations<SubscriptionQuery extends QueryBuilder<Assig
     tables,
     integration: purchaseIntegration,
     on,
+    reads: billingReads,
     returnUrlBase: options.returnUrlBase,
     approvedReturnOrigins: [...options.approvedReturnOrigins],
   };
@@ -102,6 +103,7 @@ export function bindSynzaOperations<SubscriptionQuery extends QueryBuilder<Assig
           customerProvider,
           purchaseIntegration,
           on,
+          reads: billingReads,
           returnUrlBase: options.returnUrlBase,
           approvedReturnOrigins: subscriptionOptions.approvedReturnOrigins,
         },
@@ -126,7 +128,7 @@ export function bindSynzaOperations<SubscriptionQuery extends QueryBuilder<Assig
     upsertCustomer: (input: UpsertCustomerInput) =>
       guard(
         upsertCustomerWithNotification(db, tables, input, customerProvider, (customerId) =>
-          notifySubscriptionChange(on, customerId),
+          notifySubscriptionChange({ db, tables, reads: billingReads, on }, customerId),
         ).pipe(Effect.mapError((error) => new SynzaError(error))),
       ),
     deleteCustomer: (input: Parameters<typeof deleteCustomer>[2]) =>

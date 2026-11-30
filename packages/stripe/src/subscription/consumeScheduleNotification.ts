@@ -10,6 +10,7 @@ import {
 } from "../../../synza/src/subscription/callbacks.service.ts";
 import { sameWebhookProcessingInput } from "../webhook/processing.schema.ts";
 import { webhookCompletionError } from "../webhook/acceptance.ts";
+import { makeSubscriptionRead, type SubscriptionReadTables } from "./subscription.query.ts";
 import {
   markWebhookProcessed,
   readWebhookClaim,
@@ -18,7 +19,7 @@ import {
 } from "../webhook/webhook.storage.ts";
 
 type Options = Omit<ScheduleReconciliationOptions, "tables"> & {
-  readonly tables: ScheduleReconciliationOptions["tables"] & WebhookTables;
+  readonly tables: ScheduleReconciliationOptions["tables"] & WebhookTables & SubscriptionReadTables;
   readonly on?: SubscriptionCallbacks | undefined;
 };
 type Claim = { readonly eventRowId: string; readonly claimId: string };
@@ -52,6 +53,10 @@ export const consumeScheduleNotification = Effect.fnUntraced(function* (
       return accepted;
     }),
   ).pipe(Effect.mapError(webhookCompletionError));
-  if (accepted.changed) yield* notifySubscriptionChange(options.on, prepared.customerId);
+  if (accepted.changed)
+    yield* notifySubscriptionChange(
+      { ...options, reads: { subscriptions: makeSubscriptionRead(options.tables) } },
+      prepared.customerId,
+    );
   return accepted;
 });
