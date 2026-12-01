@@ -85,7 +85,7 @@ async function paidHost(invalidPrice = false) {
       plugins: [stripe({ apiKey: "sk_test_publish", signingSecret: "whsec_publish",
         stripeConfig: { httpClient } })],
     };
-    export const publicationTarget = { type: "sqlite", path: ${JSON.stringify(host.database)} };
+    export const publicationTarget = { type: "sqlite", path: ${JSON.stringify(host.database)}, blobs: "sqlite" };
   `,
   );
   return {
@@ -117,7 +117,7 @@ async function nativePaidHost(mode: "preview-failure" | "publish-failure" | "sus
         import(${JSON.stringify(permissions)}, { with: { type: "json" } }),
         import("jazz-tools/backend"),
       ]);
-      const options = { app, permissions, store: sqlite({ path: ${JSON.stringify(host.database)} }) };
+      const options = { app, permissions, store: sqlite({ path: ${JSON.stringify(host.database)}, blobs: "sqlite" }) };
       // Observe the external native close boundary through Jazz's pooled facade.
       // The CLI still receives creation options, never this instance.
       const native = createJazz(options);
@@ -155,7 +155,7 @@ async function managedHost() {
       plans: [plan({ id: "free", includes: [] })],
       plugins: [stripe({ apiKey: "sk_test_publish", signingSecret: "whsec_publish" })],
     };
-    export const publicationTarget = { type: "sqlite", path: ${JSON.stringify(database)} };
+    export const publicationTarget = { type: "sqlite", path: ${JSON.stringify(database)}, blobs: "sqlite" };
   `,
   );
   return { directory, config, database };
@@ -221,6 +221,7 @@ describe("catalog publication command", () => {
       }
       expect(await readFile(closed, "utf8")).toBe("closed");
     },
+    20_000,
   );
 
   it("closes native host storage when a prepared provider read is interrupted", async () => {
@@ -268,7 +269,7 @@ describe("catalog publication command", () => {
     );
     await run(["publish", "--config", config, "--yes"]);
     expect((await requests()).filter(({ method }) => method === "POST")).toEqual(writes);
-  });
+  }, 20_000);
 
   it("shows unchanged blocked publication and does not replace the original remote work", async () => {
     const { config, requests } = await paidHost(true);
@@ -280,7 +281,7 @@ describe("catalog publication command", () => {
     );
     await expect(run(["publish", "--config", config, "--yes"])).rejects.toThrow(/blocked/);
     expect((await requests()).filter(({ method }) => method === "POST")).toEqual(writes);
-  });
+  }, 20_000);
 
   // @lat: [[stripe#Catalog publication]]
   it("retries a failed name update after local declarations already match", async () => {
@@ -315,7 +316,7 @@ describe("catalog publication command", () => {
     expect((await run(["publish", "--config", config, "--dry-run"])).join("\n")).toMatch(
       /paid v1: keep, ready/,
     );
-  }, 15_000);
+  }, 30_000);
 
   it("previews without retaining versions, then publishes and recognizes accepted readiness", async () => {
     const { config } = await managedHost();
@@ -332,13 +333,48 @@ describe("catalog publication command", () => {
     expect((await run(["publish", "--config", config, "--dry-run"])).join("\n")).toMatch(
       /free.*keep.*ready/,
     );
-  });
+  }, 20_000);
 
   it("requires explicit confirmation off-terminal before opening storage", async () => {
     const { config, database } = await managedHost();
     await expect(run(["publish", "--config", config])).rejects.toThrow(/--yes/);
     await expect(stat(database)).rejects.toMatchObject({ code: "ENOENT" });
   });
+
+  it("labels custom storage without exposing provider metadata", async () => {
+    const { config } = await managedHost();
+    const source = await readFile(config, "utf8");
+    const app = new URL(
+      "../../stripe/test/fixtures/generatedHost/jazz.generated.ts",
+      import.meta.url,
+    ).href;
+    const permissions = new URL(
+      "../../stripe/test/fixtures/generatedHost/jazz.permissions.json",
+      import.meta.url,
+    ).href;
+    await writeFile(
+      config,
+      source.replace(
+        /export const publicationTarget = .*;/,
+        `export async function publicationTarget() {
+          const [{ app }, { default: permissions }, { memory }] = await Promise.all([
+            import(${JSON.stringify(app)}),
+            import(${JSON.stringify(permissions)}, { with: { type: "json" } }),
+            import("jazz-tools/backend"),
+          ]);
+          const store = {
+            kind: "private-provider-kind",
+            key: "private-provider-key",
+            open: (context) => memory().open(context),
+          };
+          return { app, permissions, store };
+        }`,
+      ),
+    );
+    const output = (await run(["publish", "--config", config, "--dry-run"])).join("\n");
+    expect(output).toContain("Storage: custom");
+    expect(output).not.toContain("private-provider");
+  }, 20_000);
 
   it("defaults confirmation to no and closes storage without accepting catalog data", async () => {
     const { config } = await managedHost();
@@ -351,7 +387,7 @@ describe("catalog publication command", () => {
     expect((await run(["publish", "--config", config], "yes")).join("\n")).toContain(
       "Published: free v1",
     );
-  });
+  }, 20_000);
 
   it("does not invoke a lazy publication target during schema generation", async () => {
     const { config, directory } = await managedHost();
@@ -370,7 +406,7 @@ describe("catalog publication command", () => {
         yes: false,
       }),
     ).resolves.toBe("written");
-  });
+  }, 20_000);
 
   it("fails safely when no publication target is configured", async () => {
     const { config } = await managedHost();

@@ -7,6 +7,8 @@ import type Stripe from "stripe";
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { continuePaidPurchase } from "#subscription/paidPurchase.service.ts";
 import { preparePaidPurchase } from "#subscription/paidPurchase.storage.ts";
+import { makePurchaseIntegration } from "#subscription/purchase.binding.ts";
+import { purchaseOperationFacts } from "#subscription/purchase.storage.ts";
 import {
   readPreparedSource,
   stripeDate,
@@ -269,6 +271,81 @@ function sourceTransport(invoiceId = "in_source") {
 }
 
 describe("paid source preparation", () => {
+  // @lat: [[storage#Purchase admission]], [[purchases#Identity and captured intent]]
+  it.effect("admits an unprepared paid source without provider work or state changes", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedSource(db);
+      const transport = sourceTransport();
+      const integration = makePurchaseIntegration({
+        db,
+        tables: app,
+        apiKey: "local",
+        stripeConfig: { httpClient: transport.httpClient },
+      });
+      const before = yield* billingState(db);
+      yield* db.serializableTransaction((tx) =>
+        Effect.gen(function* () {
+          const [operation] = yield* tx.all(
+            app.synza_stripe_subscription.where({ id: seed.operationId }),
+          );
+          yield* integration.assertExecutable(tx, yield* purchaseOperationFacts(operation!));
+        }),
+      );
+      assert.deepStrictEqual(yield* billingState(db), before);
+      assert.lengthOf(transport.requests, 0);
+      assert.lengthOf(transport.mutations, 0);
+    }),
+  );
+
+  it.effect.each(["partial", "changed owner"] as const)(
+    "refuses admission for a %s prepared source without provider work or state changes",
+    (scenario) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedSource(db);
+        const transport = sourceTransport();
+        if (scenario === "changed owner") {
+          const stripe = yield* makeStripeClient("local", { httpClient: transport.httpClient });
+          yield* preparePaidPurchase({ db, tables: app }, stripe, seed.operationId);
+          yield* db.serializableTransaction((tx) =>
+            tx.update(app.synza_stripe_subscription, seed.ownerId, {
+              appliedSubscriptionItemId: "si_changed",
+            }),
+          );
+        } else {
+          yield* db.serializableTransaction((tx) =>
+            tx.update(app.synza_stripe_subscription, seed.operationId, {
+              preparedSourceOperationId: seed.ownerId,
+            }),
+          );
+        }
+        transport.requests.length = 0;
+        const integration = makePurchaseIntegration({
+          db,
+          tables: app,
+          apiKey: "local",
+          stripeConfig: { httpClient: transport.httpClient },
+        });
+        const before = yield* billingState(db);
+        const error = yield* Effect.flip(
+          db.serializableTransaction((tx) =>
+            Effect.gen(function* () {
+              const [operation] = yield* tx.all(
+                app.synza_stripe_subscription.where({ id: seed.operationId }),
+              );
+              yield* integration.assertExecutable(tx, yield* purchaseOperationFacts(operation!));
+            }),
+          ),
+        );
+        assert("code" in error);
+        assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
+        assert.deepStrictEqual(yield* billingState(db), before);
+        assert.lengthOf(transport.requests, 0);
+        assert.lengthOf(transport.mutations, 0);
+      }),
+  );
+
   it.effect.each(["missing", "ambiguous"] as const)(
     "blocks %s source invoice attribution before freezing or cleanup",
     (scenario) =>

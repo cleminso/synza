@@ -40,6 +40,12 @@ const seedCrossCurrency = Effect.fnUntraced(function* (db: JazzDb) {
   return { ...seed, stripeCustomerId: "cus_checkout" as const };
 });
 
+const readStripeOperation = Effect.fnUntraced(function* (db: JazzDb, operationId: string) {
+  const [operation] = yield* db.all(app.synza_stripe_subscription.where({ id: operationId }));
+  assert.isDefined(operation);
+  return operation!;
+});
+
 function makeTransport(seed: Effect.Success<ReturnType<typeof seedCrossCurrency>>) {
   const source = makeUpgradeTransport(seed);
   source.subscription.cancel_at_period_end = false;
@@ -290,9 +296,7 @@ describe("cross-currency Checkout", () => {
         const result = yield* Effect.result(runtime.effects.subscribe(inputFor(seed)));
         assert.strictEqual(result._tag, "Failure");
         assert.isTrue(lostCheckpoint);
-        const retained = (yield* billingState(db)).stripeSubscriptions.find(
-          (row) => row.id === seed.operationId,
-        )!;
+        const retained = yield* readStripeOperation(db, seed.operationId);
         const checkout = retained.retainedRequests!.find(
           (request) => request.route === checkoutRoute,
         )!;
@@ -365,10 +369,9 @@ describe("cross-currency Checkout", () => {
           (yield* subscribe(options, inputFor(seed))).status,
           "interaction_required",
         );
-        const state = yield* billingState(db);
-        const operation = state.stripeSubscriptions.find(
-          (row) => row.requestKey === seed.requestKey,
-        )!;
+        const operation = (yield* db.all(
+          app.synza_stripe_subscription.where({ requestKey: seed.requestKey }),
+        ))[0]!;
         assert.notStrictEqual(operation.id, seed.operationId);
         assert.strictEqual(operation.sourceAssignmentId, seed.sourceAssignmentId);
         assert.strictEqual(operation.sourceSubscriptionId, seed.subscriptionId);
@@ -376,11 +379,11 @@ describe("cross-currency Checkout", () => {
           (yield* subscribe(options, inputFor(seed))).status,
           "interaction_required",
         );
-        const reentered = yield* billingState(db);
+        const reentered = yield* db.all(
+          app.synza_stripe_subscription.where({ requestKey: seed.requestKey }),
+        );
         assert.deepStrictEqual(
-          reentered.stripeSubscriptions
-            .filter((row) => row.requestKey === seed.requestKey)
-            .map((row) => row.id),
+          reentered.map((row) => row.id),
           [operation.id],
         );
         assert.lengthOf(
@@ -501,9 +504,7 @@ describe("cross-currency Checkout", () => {
         const options = optionsFor(db, transport);
         yield* subscribe(options, inputFor(seed));
         transport.paid();
-        const operation = (yield* billingState(db)).stripeSubscriptions.find(
-          (row) => row.id === seed.operationId,
-        )!;
+        const operation = yield* readStripeOperation(db, seed.operationId);
         const checkout = operation.retainedRequests!.find(
           (request) => request.route === checkoutRoute,
         )!;
@@ -602,14 +603,10 @@ describe("cross-currency Checkout", () => {
           },
         });
         yield* consumeSubscriptionUpdate(options, lifecycle);
-        const observed = yield* billingState(db);
+        const observedSource = yield* readStripeOperation(db, seed.sourceOperationId);
+        assert.strictEqual(observedSource.cancelAtPeriodEnd, true);
         assert.strictEqual(
-          observed.stripeSubscriptions.find((row) => row.id === seed.sourceOperationId)!
-            .cancelAtPeriodEnd,
-          true,
-        );
-        assert.strictEqual(
-          observed.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
+          (yield* readStripeOperation(db, seed.operationId)).outcome,
           "unresolved",
         );
         assert.deepStrictEqual(yield* consumeCheckoutCompleted(options, claim), { changed: true });
@@ -671,9 +668,7 @@ describe("cross-currency Checkout", () => {
         const options = optionsFor(db, transport);
         yield* subscribe(options, inputFor(seed));
         transport.paid();
-        const operation = (yield* billingState(db)).stripeSubscriptions.find(
-          (row) => row.id === seed.operationId,
-        )!;
+        const operation = yield* readStripeOperation(db, seed.operationId);
         const checkout = operation.retainedRequests!.find(
           (request) => request.route === checkoutRoute,
         )!;
@@ -736,9 +731,7 @@ describe("cross-currency Checkout", () => {
         if (reason === "unpaid") transport.target.settlement.invoice.status = "uncollectible";
         if (reason === "ineligible") transport.target.settlement.subscription.status = "canceled";
         if (reason === "unknownCancellation") transport.unknownCancellation = true;
-        const operation = (yield* billingState(db)).stripeSubscriptions.find(
-          (row) => row.id === seed.operationId,
-        )!;
+        const operation = yield* readStripeOperation(db, seed.operationId);
         const checkout = operation.retainedRequests!.find(
           (request) => request.route === checkoutRoute,
         )!;
@@ -916,9 +909,7 @@ describe("cross-currency Checkout", () => {
       const options = optionsFor(db, transport);
       yield* subscribe(options, inputFor(seed));
       transport.paid();
-      const operation = (yield* billingState(db)).stripeSubscriptions.find(
-        (row) => row.id === seed.operationId,
-      )!;
+      const operation = yield* readStripeOperation(db, seed.operationId);
       const checkout = operation.retainedRequests!.find(
         (request) => request.route === checkoutRoute,
       )!;
@@ -1006,10 +997,10 @@ describe("cross-currency Checkout", () => {
           "SERVICE_UNAVAILABLE",
         );
         assert.isTrue(rejected);
-        const pending = yield* billingState(db);
-        const cancellation = pending.stripeSubscriptions
-          .find((row) => row.id === seed.operationId)!
-          .retainedRequests!.find((request) => request.route !== checkoutRoute)!;
+        const pending = yield* readStripeOperation(db, seed.operationId);
+        const cancellation = pending.retainedRequests!.find(
+          (request) => request.route !== checkoutRoute,
+        )!;
         assert.strictEqual(cancellation.outcome, "unresolved");
         assert.isDefined(cancellation.senderFinishedAt);
         const lifecycle = yield* admit(db, {
@@ -1032,8 +1023,7 @@ describe("cross-currency Checkout", () => {
         assert.deepStrictEqual(observed.subscriptions, before.subscriptions);
         assert.deepStrictEqual(observed.entitlements, before.entitlements);
         assert.deepStrictEqual(yield* consumeCheckoutCompleted(options, claim), { changed: true });
-        const after = yield* billingState(db);
-        const accepted = after.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
+        const accepted = yield* readStripeOperation(db, seed.operationId);
         assert.strictEqual(accepted.outcome, "accepted");
         const confirmed = accepted.retainedRequests!.find(
           (request) => request.requestId === cancellation.requestId,

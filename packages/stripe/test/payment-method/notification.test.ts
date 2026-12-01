@@ -344,7 +344,9 @@ it.effect("recovers ownerless detachment and rejects late attachment after SQLit
     );
     const open = Effect.fnUntraced(function* () {
       const backend = yield* Effect.acquireRelease(
-        Effect.sync(() => createJazz({ app, permissions, store: sqlite({ path: directory }) })),
+        Effect.sync(() =>
+          createJazz({ app, permissions, store: sqlite({ path: directory, blobs: "sqlite" }) }),
+        ),
         (value) => Effect.promise(() => value.close()),
       );
       yield* Effect.promise(() => backend.ready());

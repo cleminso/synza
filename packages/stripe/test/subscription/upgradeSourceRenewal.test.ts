@@ -162,6 +162,7 @@ describe("source renewal after an unpaid upgrade", () => {
     "preparationWithResume",
     "preparationWithTwoOwners",
     "wrongFrozenOwner",
+    "ownerAddedDuringVerification",
   ] as const)("resolves source ownership safely with %s", (scenario) =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
@@ -209,7 +210,7 @@ describe("source renewal after an unpaid upgrade", () => {
                 : observed.preparedSourceOperationId,
             retainedRequests: scenario === "wrongFrozenOwner" ? retained : preparation,
           });
-          if (scenario !== "wrongFrozenOwner") {
+          if (scenario === "preparationWithResume" || scenario === "preparationWithTwoOwners") {
             // Resume retains an assignment; it does not become its creating owner.
             yield* tx.insert(app.synza_stripe_subscription, {
               customerId: owner.customerId,
@@ -260,11 +261,53 @@ describe("source renewal after an unpaid upgrade", () => {
       };
       const receipt = yield* receiveWebhookEvent(options, input);
       const claim = (yield* claimWebhookEvent(options, receipt))!;
-      const before = yield* billingState(db);
+      let before = yield* billingState(db);
+      let injected = false;
+      if (scenario === "ownerAddedDuringVerification") {
+        const runWithServices = Effect.runPromiseWith(yield* Effect.context<never>());
+        renewal.beforeInvoiceRead = () =>
+          runWithServices(
+            Effect.gen(function* () {
+              if (injected) return;
+              yield* billingTransaction(db, (tx) =>
+                tx.insert(app.synza_stripe_subscription, {
+                  customerId: owner.customerId,
+                  planVersionId: owner.planVersionId,
+                  requestedTransition: "selectPlan",
+                  capturedIntent: owner.capturedIntent,
+                  outcome: "accepted",
+                  outcomeRecordedAt: new Date(scheduledAt),
+                  subscriptionId: owner.subscriptionId,
+                  sourceSubscriptionId: owner.subscriptionId,
+                  sourceAssignmentId: null,
+                  resultAssignmentId: seed.sourceAssignmentId,
+                  appliedSubscriptionItemId: owner.appliedSubscriptionItemId,
+                  appliedPriceId: owner.appliedPriceId,
+                  status: "active",
+                  cancelAtPeriodEnd: false,
+                  recordedAt: new Date(scheduledAt),
+                  updatedAt: new Date(scheduledAt),
+                }),
+              );
+              injected = true;
+              before = yield* billingState(db);
+            }),
+          );
+      }
       if (scenario !== "preparationWithResume") {
         const failure = yield* Effect.flip(consumeInvoicePaid(options, claim));
+        if (scenario === "ownerAddedDuringVerification") assert.isTrue(injected);
         assert.strictEqual(failure.code, "OUTCOME_UNKNOWN");
         assert.deepStrictEqual(yield* billingState(db), before);
+        assert.strictEqual(
+          before.webhookEvents.find((row) => row.id === receipt.eventRowId)!.status,
+          "processing",
+        );
+        assert.lengthOf(
+          before.subscriptions.filter((row) => row.planVersionId === seed.targetVersionId),
+          0,
+        );
+        assert(renewal.requests.every((request) => request.method === "GET"));
         return;
       }
       assert.deepStrictEqual(yield* consumeInvoicePaid(options, claim), { changed: false });

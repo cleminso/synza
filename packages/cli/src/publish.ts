@@ -80,11 +80,13 @@ export const publish = Effect.fn("synza.publish")(function* (options: {
       }),
     );
   }
-  const kind = "type" in store ? store.type : store.kind;
+  const kind = "type" in store ? store.type : "kind" in store ? store.kind : undefined;
   const label =
     kind === "sqlite" && "path" in store && typeof store.path === "string"
       ? resolve(store.path)
-      : kind;
+      : kind === "sqlite" || kind === "remote" || kind === "memory"
+        ? kind
+        : "custom";
   yield* Console.log(`Storage: ${label}`);
   yield* Console.log("Jazz initialization can apply the app's generated schema and migrations.");
   const { jazz, app } = yield* acquirePublicationStorage(

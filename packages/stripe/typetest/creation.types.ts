@@ -82,7 +82,10 @@ export function acceptsManagedStorage() {
   return {
     scoped,
     promise: createSynza({ ...configuration, storage }),
-    sqlite: createSynza({ ...configuration, storage: { type: "sqlite", path: "./billing" } }),
+    sqlite: createSynza({
+      ...configuration,
+      storage: { type: "sqlite", path: "./billing", blobs: "sqlite" },
+    }),
     remote: createSynza({
       ...configuration,
       storage: {

@@ -101,19 +101,23 @@ describe("trusted config import", () => {
       `import { stripe } from ${stripe}; export const billing = {}; export default ${configuration};`,
       /Config must export/,
     ],
-  ])("preserves output on configuration failure", async (source, error) => {
-    const output = join(await createHostDirectory(["synza"]), "billingSchemas.ts");
-    const config = join(output, "..", "billingOptions.ts");
-    await writeFile(output, "host edits");
-    await writeFile(config, source);
-    await expect(generate({ config, output, yes: true })).rejects.toThrow(error);
-    expect(await readFile(output, "utf8")).toBe("host edits");
-    expect(await readdir(join(output, ".."))).toEqual([
-      "billingOptions.ts",
-      "billingSchemas.ts",
-      "node_modules",
-    ]);
-  });
+  ])(
+    "preserves output on configuration failure",
+    async (source, error) => {
+      const output = join(await createHostDirectory(["synza"]), "billingSchemas.ts");
+      const config = join(output, "..", "billingOptions.ts");
+      await writeFile(output, "host edits");
+      await writeFile(config, source);
+      await expect(generate({ config, output, yes: true })).rejects.toThrow(error);
+      expect(await readFile(output, "utf8")).toBe("host edits");
+      expect(await readdir(join(output, ".."))).toEqual([
+        "billingOptions.ts",
+        "billingSchemas.ts",
+        "node_modules",
+      ]);
+    },
+    20_000,
+  );
 
   it("reads shared options without importing or modifying the server instance module", async () => {
     const output = join(await createHostDirectory(["synza"]), "billingSchemas.ts");

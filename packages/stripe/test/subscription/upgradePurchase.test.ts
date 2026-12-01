@@ -183,7 +183,12 @@ describe("same-currency paid upgrade", () => {
         ),
       );
       assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
-      assert.strictEqual(error.message, "The original upgrade requires verification.");
+      assert.strictEqual(
+        error.message,
+        corruption === "missing preparedSource"
+          ? "Provider work has no prepared source."
+          : "The original upgrade requires verification.",
+      );
       assert.deepStrictEqual(yield* billingState(db), before);
       assert.strictEqual(transport.mutations.length, mutations);
       assert.strictEqual(notifications, 0);

@@ -315,7 +315,9 @@ describe("Signed scheduled paid updates", () => {
       );
       const open = Effect.fnUntraced(function* () {
         const backend = yield* Effect.acquireRelease(
-          Effect.sync(() => createJazz({ app, permissions, store: sqlite({ path: directory }) })),
+          Effect.sync(() =>
+            createJazz({ app, permissions, store: sqlite({ path: directory, blobs: "sqlite" }) }),
+          ),
           (value) => Effect.promise(() => value.close()),
         );
         yield* Effect.promise(() => backend.ready());

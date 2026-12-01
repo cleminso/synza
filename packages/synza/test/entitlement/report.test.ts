@@ -622,7 +622,7 @@ describe("Usage report acceptance with native Jazz", () => {
       const input = { customerId, featureId: "messages", attemptId: "persistent-report" };
       const accepted = yield* Effect.scoped(
         Effect.gen(function* () {
-          const db = yield* openStore(sqlite({ path: directory }));
+          const db = yield* openStore(sqlite({ path: directory, blobs: "sqlite" }));
           yield* seedActiveAllowance(db);
           assert.deepStrictEqual(yield* reportEffect(db, tables, input), {
             success: true,
@@ -632,7 +632,7 @@ describe("Usage report acceptance with native Jazz", () => {
           return yield* accountingState(db);
         }),
       );
-      const db = yield* openStore(sqlite({ path: directory }));
+      const db = yield* openStore(sqlite({ path: directory, blobs: "sqlite" }));
       assert.deepStrictEqual(yield* accountingState(db), accepted);
       assert.deepStrictEqual(
         yield* Effect.promise(() => report(db, tables, { ...input, amount: 1 })),

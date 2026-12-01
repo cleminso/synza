@@ -223,10 +223,20 @@ function nativeStore(config: SynzaStoreConfig): JazzStore {
 }
 
 function targetKey(store: JazzStore): string | undefined {
+  if (!("kind" in store)) return undefined;
   switch (store.kind) {
     case "sqlite":
+      if (!("path" in store) || typeof store.path !== "string") throw invalidStorage();
       return `sqlite:${resolve(store.path)}`;
     case "remote":
+      if (
+        !("url" in store) ||
+        typeof store.url !== "string" ||
+        !("appId" in store) ||
+        typeof store.appId !== "string"
+      ) {
+        throw invalidStorage();
+      }
       return `remote:${new URL(store.url).href}:${store.appId}`;
     default:
       return undefined;

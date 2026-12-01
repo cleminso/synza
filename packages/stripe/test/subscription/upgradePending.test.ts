@@ -230,9 +230,12 @@ describe("pending upgrade invoice correlation", () => {
   );
 
   // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
-  it.effect("stops invoice search pagination after upgrade notification interruption", () =>
+  it.effect("stops invoice-line pagination after upgrade notification interruption", () =>
     Effect.gen(function* () {
       const { db, transport, options, claim } = yield* interruptedUpgrade();
+      transport.pay();
+      transport.apply();
+      const linesPath = `/v1/invoices/${transport.invoice.id}/lines`;
       let markEntered!: () => void;
       let releaseResponse!: () => void;
       let markConsumed!: () => void;
@@ -250,8 +253,7 @@ describe("pending upgrade invoice correlation", () => {
         makeRequest: async (...args) => {
           const response = await transport.httpClient.makeRequest(...args);
           const url = new URL(args[2], "https://stripe.invalid");
-          if (url.pathname !== "/v1/invoices" || url.searchParams.has("starting_after"))
-            return response;
+          if (url.pathname !== linesPath || url.searchParams.has("starting_after")) return response;
           const body = { ...(await response.toJSON()), has_more: true };
           assert.isAbove(body.data.length, 0);
           markEntered();
@@ -285,7 +287,11 @@ describe("pending upgrade invoice correlation", () => {
       );
       const exit = yield* Effect.gen(function* () {
         yield* Effect.promise(() => entered);
-        yield* Fiber.interrupt(processing);
+        const interrupted = yield* Fiber.interrupt(processing).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* Effect.sync(() => releaseResponse());
+        yield* Fiber.join(interrupted);
         return yield* Fiber.await(processing);
       }).pipe(Effect.ensuring(Effect.sync(() => releaseResponse())));
       yield* Effect.promise(() => consumed);
@@ -298,7 +304,7 @@ describe("pending upgrade invoice correlation", () => {
       assert.isFalse(
         transport.requests.slice(requestCount).some((request) => {
           const url = new URL(request.path, "https://stripe.invalid");
-          return url.pathname === "/v1/invoices" && url.searchParams.has("starting_after");
+          return url.pathname === linesPath && url.searchParams.has("starting_after");
         }),
       );
     }),

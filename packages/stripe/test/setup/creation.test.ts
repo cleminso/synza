@@ -84,7 +84,7 @@ describe("Synza-managed creation", () => {
           },
         },
       },
-      store: sqlite({ path: join(directory, "unopened") }),
+      store: sqlite({ path: join(directory, "unopened"), blobs: "sqlite" }),
     });
     try {
       await rejects(() => storage.ready(), /unknown function.*unknown_permission_function/);
@@ -130,13 +130,13 @@ describe("Synza-managed creation", () => {
         Scope.close(owned, Exit.void),
       );
       const billing = yield* createSynza({
-        storage: { type: "sqlite", path },
+        storage: { type: "sqlite", path, blobs: "sqlite" },
         plans: [],
         plugins: [first.plugin],
       }).pipe(Scope.provide(scope));
       yield* billing.upsertCustomer({ id: "retained-customer" });
       const duplicate = yield* createSynza({
-        storage: { type: "sqlite", path: join(path, ".") },
+        storage: { type: "sqlite", path: join(path, "."), blobs: "sqlite" },
         plans: [],
         plugins: [second.plugin],
       }).pipe(Effect.flip);
@@ -148,7 +148,7 @@ describe("Synza-managed creation", () => {
       );
       yield* Scope.close(scope, Exit.void);
       const reopened = yield* createSynza({
-        storage: { type: "sqlite", path },
+        storage: { type: "sqlite", path, blobs: "sqlite" },
         plans: [],
         plugins: [second.plugin],
       });
@@ -167,14 +167,14 @@ describe("Synza-managed creation", () => {
       );
       const failing = destinationTransport(true);
       const error = yield* createSynza({
-        storage: { type: "sqlite", path },
+        storage: { type: "sqlite", path, blobs: "sqlite" },
         plans: [],
         plugins: [failing.plugin],
       }).pipe(Effect.flip);
       assert.strictEqual(error.code, "SERVICE_UNAVAILABLE");
       const transport = destinationTransport();
       const billing = yield* createSynza({
-        storage: { type: "sqlite", path },
+        storage: { type: "sqlite", path, blobs: "sqlite" },
         plans: [],
         plugins: [transport.plugin],
       });
@@ -194,7 +194,7 @@ describe("Synza-managed creation", () => {
       yield* Effect.promise(() => writeFile(path, "not a directory"));
       const transport = destinationTransport();
       const error = yield* createSynza({
-        storage: { type: "sqlite", path },
+        storage: { type: "sqlite", path, blobs: "sqlite" },
         plans: [],
         plugins: [transport.plugin],
       }).pipe(Effect.flip);
@@ -202,7 +202,7 @@ describe("Synza-managed creation", () => {
       assert.deepStrictEqual(transport.requests, []);
       yield* Effect.promise(() => rm(path));
       const billing = yield* createSynza({
-        storage: { type: "sqlite", path },
+        storage: { type: "sqlite", path, blobs: "sqlite" },
         plans: [],
         plugins: [transport.plugin],
       });
@@ -222,7 +222,7 @@ describe("Synza-managed creation", () => {
       const blocked = yield* Deferred.make<never>();
       const transport = destinationTransport();
       const starting = yield* createSynza({
-        storage: { type: "sqlite", path },
+        storage: { type: "sqlite", path, blobs: "sqlite" },
         plans: [],
         plugins: [
           {
@@ -239,7 +239,7 @@ describe("Synza-managed creation", () => {
       yield* Fiber.interrupt(starting);
       assert.deepStrictEqual(transport.requests, []);
       const billing = yield* createSynza({
-        storage: { type: "sqlite", path },
+        storage: { type: "sqlite", path, blobs: "sqlite" },
         plans: [],
         plugins: [transport.plugin],
       });
@@ -402,7 +402,7 @@ describe("Synza-managed creation", () => {
         });
         const transport = destinationTransport();
         const options = {
-          storage: { type: "sqlite" as const, path },
+          storage: { type: "sqlite" as const, path, blobs: "sqlite" as const },
           plans: [],
           plugins: [
             {
@@ -415,7 +415,7 @@ describe("Synza-managed creation", () => {
                   const storage = createJazz({
                     app: managedApp,
                     permissions: managedPermissions,
-                    store: sqlite({ path }),
+                    store: sqlite({ path, blobs: "sqlite" }),
                   });
                   const nativeClose = storage.close.bind(storage);
                   storage.close = async () => {
@@ -469,7 +469,7 @@ describe("Synza-managed creation", () => {
           }
         }
         const duplicate = yield* createSynza({
-          storage: { type: "sqlite", path },
+          storage: { type: "sqlite", path, blobs: "sqlite" },
           plans: [],
           plugins: [transport.plugin],
         }).pipe(Effect.flip);
@@ -486,7 +486,7 @@ describe("Synza-managed creation", () => {
       );
       const transport = destinationTransport();
       const error = yield* createSynza({
-        storage: { type: "sqlite", path: join(directory, "unopened") },
+        storage: { type: "sqlite", path: join(directory, "unopened"), blobs: "sqlite" },
         plans: [],
         plugins: [
           transport.plugin,
@@ -641,7 +641,7 @@ describe("Promise host shutdown", () => {
     let shutdown: (() => Promise<void>) | undefined;
     let unregistered = 0;
     const billing = await createPromiseSynza({
-      storage: { type: "sqlite", path },
+      storage: { type: "sqlite", path, blobs: "sqlite" },
       plans: [],
       plugins: [
         {
@@ -712,7 +712,7 @@ describe("Promise host shutdown", () => {
       try {
         const reopened = await Effect.runPromise(
           createSynza({
-            storage: { type: "sqlite", path },
+            storage: { type: "sqlite", path, blobs: "sqlite" },
             plans: [],
             plugins: [transport.plugin],
           }).pipe(Scope.provide(scope)),
@@ -740,7 +740,7 @@ describe("Promise host shutdown", () => {
       await rejects(
         () =>
           createPromiseSynza({
-            storage: { type: "sqlite", path: join(directory, "unopened") },
+            storage: { type: "sqlite", path: join(directory, "unopened"), blobs: "sqlite" },
             plans: [],
             plugins: [transport.plugin],
             onShutdown: (cleanup) => {
@@ -933,7 +933,7 @@ describe("Promise host shutdown", () => {
     let preparedReleased = false;
     let unregisterObservedRelease = false;
     const billing = await createPromiseSynza({
-      storage: { type: "sqlite", path },
+      storage: { type: "sqlite", path, blobs: "sqlite" },
       plans: [],
       plugins: [
         {
@@ -977,7 +977,7 @@ describe("Promise host shutdown", () => {
         Effect.scoped(
           Effect.gen(function* () {
             const reopened = yield* createSynza({
-              storage: { type: "sqlite", path },
+              storage: { type: "sqlite", path, blobs: "sqlite" },
               plans: [],
               plugins: [transport.plugin],
             });

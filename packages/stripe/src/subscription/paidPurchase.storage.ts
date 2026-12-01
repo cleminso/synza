@@ -40,7 +40,7 @@ export type PaidPurchaseTables = PaidPurchaseExecutionTables;
 
 // @lat: [[purchases#Reentry and replay]]
 // Admission fixes assignment and target. First preparation fixes the provider period.
-const readPaidPurchaseSource = Effect.fnUntraced(function* (
+export const readPaidPurchaseSource = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: PaidPurchaseTables,
   operationId: string,

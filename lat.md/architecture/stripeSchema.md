@@ -300,6 +300,8 @@ Incomplete upgrade-shaped snapshots retain `possibleUpgrade` correlation. An app
 
 An unpaid upgrade can leave its target metadata on later source renewal invoices. For `subscription_cycle` only, resolve the exact retained source owner before verifying source coverage. Use the operation's prepared source binding; source-owner lookup excludes resume aliases. Preserve signed historical periods independently of current observations. Renewal neither activates nor closes the upgrade.
 
+Require exactly one creating source owner, then match its ID to the prepared binding; duplicate creators return `OUTCOME_UNKNOWN` without billing effects or receipt completion.
+
 Lifecycle observations with unpaid-upgrade metadata use the same source-owner binding. Verify current source terms before accepting cancellation or termination. Preserve the upgrade outcome and complete the receipt atomically with the source effects. Scheduled-operation dispatch keeps its existing path.
 
 Kind `upgrade` retains Customer and Subscription identities, the observed invoice, signed request key, selected Synza metadata, and signed item and proration-period facts. It covers pending-update applied/expired events and upgrade-specific invoice created, updated, finalized, paid, payment-failed, voided, and marked-uncollectible events. Receipt facts select the retained original request; provider reads still establish settlement and applied terms.

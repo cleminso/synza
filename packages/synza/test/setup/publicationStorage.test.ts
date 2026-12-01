@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
 import { Cause, Deferred, Effect, Exit, Fiber, Logger } from "effect";
-import { createJazz, memory, sqlite } from "jazz-tools/backend";
+import { createJazz, memory, remote, sqlite } from "jazz-tools/backend";
 import { Jazz } from "jazz-tools/effect";
 
 import { plan } from "synza";
@@ -23,8 +23,8 @@ const payment = { loadApp: async () => ({ app, permissions }) };
 const modes = ["managed", "native"] as const;
 const target = (mode: (typeof modes)[number], path: string) =>
   mode === "managed"
-    ? { type: "sqlite" as const, path }
-    : { app, permissions, store: sqlite({ path }) };
+    ? { type: "sqlite" as const, path, blobs: "sqlite" as const }
+    : { app, permissions, store: sqlite({ path, blobs: "sqlite" }) };
 
 // @lat: [[publishCatalog#Goal and invocation]]
 // @lat: [[storage#Database sharing and connections]]
@@ -142,6 +142,55 @@ describe("Publication storage acquisition", () => {
     }),
   );
 
+  it.live("rejects normalized remote aliases before opening another connection", () =>
+    Effect.gen(function* () {
+      const store = remote({
+        url: "https://billing.invalid:443/tenant/",
+        appId: "publication-remote-alias",
+        secret: "synthetic-remote-secret",
+      });
+      // Keep ownership checks real without connecting this test to an external core.
+      store.open = (context) => memory().open(context);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const first = yield* acquirePublicationStorage(
+            { app, permissions, store },
+            billingTables,
+            payment,
+          );
+          yield* retainCatalogVersions(Jazz.fromDb(first.jazz.db), app, {
+            plans: [plan({ id: "retained", includes: [] })],
+          });
+          for (const mode of modes) {
+            const config = {
+              url: "https://BILLING.invalid/tenant///",
+              appId: store.appId,
+              backendCredential: () => {
+                throw new Error("A duplicate target must not contact the core.");
+              },
+            };
+            const duplicate = yield* acquirePublicationStorage(
+              mode === "managed"
+                ? { type: "remote", ...config }
+                : { app, permissions, store: remote(config) },
+              billingTables,
+              payment,
+            ).pipe(Effect.flip);
+            assert.strictEqual(duplicate.code, "CONFLICT");
+          }
+          const products = yield* Jazz.fromDb(first.jazz.db).all(app.synza_products);
+          assert.deepStrictEqual(
+            products.map((product) => product.planId),
+            ["retained"],
+          );
+        }),
+      );
+      yield* acquirePublicationStorage({ app, permissions, store }, billingTables, payment).pipe(
+        Effect.scoped,
+      );
+    }),
+  );
+
   it.live.each(modes)("releases %s storage after readiness failure", (mode) =>
     Effect.gen(function* () {
       const path = yield* temporaryDirectory;
@@ -158,11 +207,11 @@ describe("Publication storage acquisition", () => {
       const selected =
         mode === "managed"
           ? target(mode, path)
-          : { app, permissions: invalidPermissions, store: sqlite({ path }) };
+          : { app, permissions: invalidPermissions, store: sqlite({ path, blobs: "sqlite" }) };
       const nativeJazz = createJazz({
         app,
         permissions: invalidPermissions,
-        store: sqlite({ path }),
+        store: sqlite({ path, blobs: "sqlite" }),
       });
       const nativeClose = nativeJazz.close.bind(nativeJazz);
       let closed = false;
@@ -187,7 +236,7 @@ describe("Publication storage acquisition", () => {
       const path = yield* temporaryDirectory;
       const entered = yield* Deferred.make<void>();
       // Reuse the native pooled facade only to inject a pending readiness boundary.
-      const nativeJazz = createJazz({ app, permissions, store: sqlite({ path }) });
+      const nativeJazz = createJazz({ app, permissions, store: sqlite({ path, blobs: "sqlite" }) });
       const originalReady = nativeJazz.ready.bind(nativeJazz);
       const nativeClose = nativeJazz.close.bind(nativeJazz);
       let closed = false;
@@ -289,7 +338,7 @@ describe("Publication storage acquisition", () => {
       const path = yield* temporaryDirectory;
       const entries: unknown[] = [];
       const secret = "private_native_storage_payload";
-      const nativeJazz = createJazz({ app, permissions, store: sqlite({ path }) });
+      const nativeJazz = createJazz({ app, permissions, store: sqlite({ path, blobs: "sqlite" }) });
       const originalClose = nativeJazz.close.bind(nativeJazz);
       const originalReady = nativeJazz.ready.bind(nativeJazz);
       nativeJazz.ready = async () => {

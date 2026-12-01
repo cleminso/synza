@@ -249,9 +249,11 @@ export const resolveSourceObservationOwner = Effect.fnUntraced(function* (
       row.resultAssignmentId === source.id &&
       row.planVersionId === sourceVersion.id &&
       row.subscriptionId === observed.sourceSubscriptionId &&
-      row.id === context.operationId,
+      row.requestedTransition === "selectPlan" &&
+      row.sourceAssignmentId !== source.id,
   );
-  if (owners.length !== 1 || !owners[0]) return yield* Effect.fail(unknownEvidence());
+  if (owners.length !== 1 || !owners[0] || owners[0].id !== context.operationId)
+    return yield* Effect.fail(unknownEvidence());
   const owner = owners[0];
   const applied = yield* Effect.try({
     try: () => readAppliedTerms(owner, true),

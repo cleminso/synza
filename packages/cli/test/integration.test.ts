@@ -133,7 +133,7 @@ describe("configured instance to generated host app", () => {
           ]);
           return {
             app, permissions,
-            store: sqlite({ path: ${JSON.stringify(join(directory, "publication"))} }),
+            store: sqlite({ path: ${JSON.stringify(join(directory, "publication"))}, blobs: "sqlite" }),
           };
         }
       `,

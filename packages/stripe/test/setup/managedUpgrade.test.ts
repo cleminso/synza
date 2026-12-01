@@ -109,7 +109,7 @@ describe("populated managed SQLite schema migration", () => {
         metadata: { source: "successor" },
       };
       const billing = await createSynza({
-        storage: { type: "sqlite", path }, plans: [], plugins: [plugin],
+        storage: { type: "sqlite", path, blobs: "sqlite" }, plans: [], plugins: [plugin],
       });
       try {
         if (stage === "baseline") await billing.upsertCustomer(original);
@@ -128,7 +128,7 @@ describe("populated managed SQLite schema migration", () => {
       // Inspect only after public managed disposal; never open the same SQLite
       // target through another Jazz instance while Synza is active.
       const artifacts = await plugin.payment.loadApp();
-      const native = createJazz({ ...artifacts, store: sqlite({ path }) });
+      const native = createJazz({ ...artifacts, store: sqlite({ path, blobs: "sqlite" }) });
       try {
         await native.ready();
         const app = artifacts.app;

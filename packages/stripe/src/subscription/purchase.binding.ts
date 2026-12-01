@@ -8,7 +8,7 @@ import { selectPaidPurchaseTransition, type PurchaseIntegration } from "synza/su
 import { continueCheckoutPurchase } from "#checkout/purchase.service.ts";
 
 import { continuePaidPurchase } from "./paidPurchase.service.ts";
-import { readPaidPurchase } from "./paidPurchase.storage.ts";
+import { readPaidPurchaseSource } from "./paidPurchase.storage.ts";
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import {
   incompletePurchaseEvidenceError,
@@ -81,7 +81,7 @@ export function makePurchaseIntegration(options: {
         return;
       }
       if (purchase.hasBoundSource) {
-        yield* readPaidPurchase(tx, tables, purchase.id);
+        yield* readPaidPurchaseSource(tx, tables, purchase.id);
       }
     }, Effect.mapError(billingOperationError)),
     continuePurchase: Effect.fnUntraced(function* (operationId) {

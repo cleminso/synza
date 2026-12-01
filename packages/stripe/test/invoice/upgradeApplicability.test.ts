@@ -88,8 +88,9 @@ describe("external invoice after an accepted upgrade", () => {
         app.synza_stripe_subscription.where({ id: seed.operationId }),
       ))[0]!;
       const request = operation.retainedRequests!.find(
-        (entry) => entry.upgradeContext !== undefined,
-      )!;
+        (entry) => entry.parameters?.payment_behavior === "pending_if_incomplete",
+      );
+      assert(request, "The accepted operation must retain its original upgrade request.");
       assert.strictEqual(operation.outcome, "accepted");
       assert.isNotNull(operation.resultAssignmentId);
       assert.strictEqual(request.observedResourceId, transport.invoice.id);
