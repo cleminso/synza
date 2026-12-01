@@ -80,26 +80,7 @@ const observedMetadata = (value: Record<string, string> | null | undefined) => (
   planVersionId: value?.[transitionVersionMetadataKey] ?? null,
   requestId: value?.[transitionRequestMetadataKey] ?? null,
 });
-type ScheduleTerms =
-  | {
-      readonly endBehavior: ScheduleInput["scheduleEndBehavior"];
-      readonly metadata: {
-        readonly operationId: string | null;
-        readonly planVersionId: string | null;
-        readonly requestId: string | null;
-      };
-      readonly phases: ScheduleInput["schedulePhases"];
-    }
-  | ReturnType<typeof observedTerms>;
-const notificationTerms = (input: ScheduleInput): ScheduleTerms => ({
-  endBehavior: input.scheduleEndBehavior,
-  metadata: {
-    operationId: input.operationId,
-    planVersionId: input.planVersionId,
-    requestId: input.metadataRequestId,
-  },
-  phases: input.schedulePhases,
-});
+type ScheduleTerms = ReturnType<typeof observedTerms>;
 const sameMetadata = (left: ScheduleTerms["metadata"], right: ScheduleTerms["metadata"]) =>
   left.operationId === right.operationId &&
   left.planVersionId === right.planVersionId &&
@@ -381,26 +362,6 @@ function observedTerms(schedule: Stripe.SubscriptionSchedule) {
   };
 }
 
-const matchesCreationSnapshot = (
-  event: ScheduleInput,
-  create: RequestStep | undefined,
-  sourcePriceId: string,
-  startsAt: number,
-  endsAt: number,
-) => {
-  const phase = event.schedulePhases[0];
-  return (
-    create !== undefined &&
-    event.type === "subscription_schedule.created" &&
-    event.requestKey === create.requestId &&
-    event.schedulePhases.length === 1 &&
-    phase?.startsAt === startsAt &&
-    phase.endsAt === endsAt &&
-    phase.items.length === 1 &&
-    phase.items[0]?.priceId === sourcePriceId &&
-    phase.items[0]?.quantity === 1
-  );
-};
 const closureAt = (schedule: Stripe.SubscriptionSchedule) =>
   schedule.status === "released"
     ? schedule.released_at
@@ -534,12 +495,6 @@ const readProviderFacts = Effect.fnUntraced(function* (
       resourceId(schedule.subscription) !== binding.operation.sourceSubscriptionId) ||
     (schedule.released_subscription !== null &&
       resourceId(schedule.released_subscription) !== binding.operation.sourceSubscriptionId) ||
-    (["released", "canceled", "completed"].includes(event.scheduleStatus) &&
-      (event.scheduleStatus !== schedule.status ||
-        event.scheduleReleasedAt !== schedule.released_at ||
-        event.scheduleCanceledAt !== schedule.canceled_at ||
-        event.scheduleCompletedAt !== schedule.completed_at)) ||
-    event.scheduleEndBehavior !== "release" ||
     (terminalAt !== null &&
       (!Number.isSafeInteger(terminalAt) ||
         terminalAt < 0 ||
@@ -561,8 +516,7 @@ const readProviderFacts = Effect.fnUntraced(function* (
     if (
       binding.target?.phase !== "ended" ||
       captured.kind !== "configured" ||
-      binding.requests.some((request) => request.outcome !== "verifiedResult") ||
-      !matchesConfigured(notificationTerms(event), captured)
+      binding.requests.some((request) => request.outcome !== "verifiedResult")
     )
       return yield* Effect.fail(unknownEvidence());
     const supersedingInput: ScheduleInput = {
@@ -589,39 +543,26 @@ const readProviderFacts = Effect.fnUntraced(function* (
       )
     )
       return yield* Effect.fail(unknownEvidence());
-    // Signed observations must also describe the original terms. A creation
-    // snapshot is allowed to precede the later configured target phase.
+    // Creation correlation is independent of historical phase conformity.
     if (
       !superseded &&
       captured.kind === "configured" &&
-      !(event.type === "subscription_schedule.created"
-        ? matchesCreationSnapshot(
-            event,
-            captured.create,
-            binding.sourcePriceId,
-            captured.sourceStartsAt,
-            captured.boundary,
-          )
-        : matchesConfigured(notificationTerms(event), captured))
+      event.type === "subscription_schedule.created" &&
+      (captured.create === undefined || event.requestKey !== captured.create.requestId)
     )
       return yield* Effect.fail(unknownEvidence());
   } else {
     // Only the from_subscription creation is supported before configuration.
     // No target metadata is required at that provider step.
     if (
+      event.type !== "subscription_schedule.created" ||
+      event.requestKey !== providerBinding.captured.create.requestId ||
       schedule.status !== "active" ||
       resourceId(schedule.subscription) !== binding.operation.sourceSubscriptionId ||
       schedule.phases.length !== 1 ||
       schedule.phases[0]?.items.length !== 1 ||
       resourceId(schedule.phases[0].items[0]?.price) !== binding.sourcePriceId ||
-      schedule.phases[0].items[0]?.quantity !== 1 ||
-      !matchesCreationSnapshot(
-        event,
-        providerBinding.captured.create,
-        binding.sourcePriceId,
-        schedule.phases[0].start_date,
-        schedule.phases[0].end_date,
-      )
+      schedule.phases[0].items[0]?.quantity !== 1
     )
       return yield* Effect.fail(unknownEvidence());
   }

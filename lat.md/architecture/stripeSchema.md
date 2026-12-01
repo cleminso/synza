@@ -33,7 +33,7 @@ Keep fixed billing facts in native columns on their existing owners. Use JSON fo
 | Applied target identity | Native item and Price columns retain the verified pair. |
 | Observed item period | Native timestamps retain the exact applied item's period, not unrelated item observations. |
 | Prepared source binding | Native identity and timestamp columns freeze the first verified source period before provider mutations. |
-| Webhook recovery | Native identity, scope, and work columns; JSON only for invoice lines, upgrade lines, and schedule phases. |
+| Webhook recovery | Native identity, scope, and work columns; JSON only for renewal `invoiceLines`. |
 | Terminal resource facts | Native shared receipt keys preserve detachment and completed draft deletion without full historical input. |
 
 This shape adds no tables or observation flags. Serializable acceptance groups related columns. Validate complete or absent groups, ordered periods, and exact conversion to Stripe seconds. Native columns do not enforce these cross-field rules by themselves.
@@ -270,7 +270,7 @@ Shared receipts retain ownerless terminal evidence under [[stripeNotifications#N
 | `paymentMethodId` | String or null | Signed payment-method recovery input | Index terminal detachment independently of processing status or Customer ownership. |
 | `invoiceId` | String or null | Signed invoice identity | Select invoice work; retain the key for completed draft deletion. |
 | Resource and correlation fields | Nullable native fields | Selected signed facts | Bind Subscription, Checkout, schedule, operation, version, and request identities. |
-| `invoiceLines`, `upgradeLines`, `schedulePhases` | Typed JSON collections or null | Required historical snapshot collections | Preserve repeated line and phase facts while work is unfinished. |
+| `invoiceLines` | Typed JSON collection or null | Signed renewal item periods | Preserve required historical service periods while renewal work is unfinished. |
 | `status` | `pending`, `processing`, `processed`, or `blocked` | Stripe integration processing state | Separate durable pending work, active claims, accepted completion, and stopped automatic attempts. |
 | `nextAttemptAt` | Timestamp or null | Stripe integration scheduling | Earliest eligible pending attempt; null outside `pending`. |
 | `claimId` | String or null | Stripe integration processing ownership | Prevent a superseded worker from committing; absent before claiming. |
@@ -297,13 +297,11 @@ Kind `paymentMethod` retains PaymentMethod ID, nullable Customer identity, and s
 
 Kind `checkoutCompleted` retains original operation, exact Plan version, metadata request, Checkout Session, Customer, and Subscription identities. Missing correlation blocks processing. Keep signed event `requestKey` distinct from `metadataRequestId`.
 
-Kind `schedule` retains native schedule identity, `scheduleStatus`, `scheduleEndBehavior`, Subscription identities, request correlation, and terminal dates. `schedulePhases` retains phase terms and items. Receipt `status` is not schedule status. Schedule observations do not activate targets.
+Kind `schedule` retains schedule, Customer, Subscription, released-Subscription, and request correlation identities. Do not store notification phases, schedule status, end behavior, or terminal dates. Verify provider configuration and closure against the captured operation. Preserve successor and acceptance checks. Schedule observations do not activate targets.
 
 Kind `invoicePaid` uses `invoiceLines` with `subscriptionItemId`, `periodStartsAt`, and `periodEndsAt` in Stripe seconds. The renewal consumer requires one item line; ingress can retain several before processing blocks. Parent metadata supplies the original operation and exact version. Paginated historical coverage remains unsupported.
 
 Kind `invoice` retains invoice identity and destination, not deleted-draft amounts, memo, URL, or display dates. Completed `invoice.deleted` receipts retain terminal deletion evidence. Pending and blocked receipts do not establish accepted deletion. Deletion creates no financial projection.
-
-Incomplete upgrade-shaped snapshots retain nullable Subscription, event request, and metadata correlation fields. An applicable or uncertain Synza upgrade remains blocked without historical line evidence. Recheck observation-only applicability during acceptance.
 
 An unpaid upgrade can leave its target metadata on later source renewal invoices. For `subscription_cycle` only, resolve the exact retained source owner before verifying source coverage. Use the operation's prepared source binding; source-owner lookup excludes resume aliases. Preserve signed historical periods independently of current observations. Renewal neither activates nor closes the upgrade.
 
@@ -311,9 +309,9 @@ Require exactly one creating source owner, then match its ID to the prepared bin
 
 Lifecycle observations with unpaid-upgrade metadata use the same source-owner binding. Verify current source terms before accepting cancellation or termination. Preserve the upgrade outcome and complete the receipt atomically with the source effects. Scheduled-operation dispatch keeps its existing path.
 
-Kind `upgrade` retains Customer, Subscription, invoice, event request, and selected metadata identities. `upgradeLines` preserves signed item and proration-period facts. Empty lines remain valid for pending-update events. Provider reads still establish payment outcome and applied terms.
+Kind `upgrade` retains Customer, Subscription, invoice, event request, and selected metadata identities. Do not require or store notification lines. Retrieve the identified original invoice and all its lines to verify payment and service periods. Verify applied target terms separately. Resolve applicable Synza work before observation-only completion. Recheck observation-only applicability during acceptance.
 
-Missing selected metadata maps to null. Upgrade and incomplete-invoice metadata preserve observed empty strings; schedule and phase metadata require nonempty values or null. Do not merge metadata request identity with an event request key. Unused notification metadata is not retained.
+Missing selected metadata maps to null. Upgrade metadata preserves observed empty strings; schedule metadata requires nonempty values or null. Do not merge metadata request identity with an event request key. Unused notification metadata is not retained.
 
 A verified original-invoice binding can be accepted with receipt completion while settlement or target application remains pending. Keep the purchase unresolved, preserve access and sender-completion evidence, and emit no lifecycle callback. [[stripeExecution#Processing and recovery decisions|Processing acceptance]] owns the atomic boundary.
 

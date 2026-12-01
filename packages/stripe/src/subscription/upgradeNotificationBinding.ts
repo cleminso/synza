@@ -19,8 +19,8 @@ const unknown = () =>
   });
 
 // @lat: [[stripe#Subscription operations]]
-// Both full upgrade receipts and incomplete invoice snapshots must use the
-// same applicability rule. Missing line evidence cannot authorize reconciliation.
+// Notification correlation selects the original operation. The shared provider
+// verifier, not notification line terms, establishes its permitted outcome.
 export const readUpgradeNotificationBinding = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   options: { readonly tables: UpgradeBindingTables },
@@ -35,14 +35,6 @@ export const readUpgradeNotificationBinding = Effect.fnUntraced(function* (
     readonly operationId: string | null;
     readonly planVersionId: string | null;
     readonly metadataRequestId: string | null;
-    readonly upgradeLines?:
-      | readonly {
-          readonly subscriptionItemId: string;
-          readonly proration: boolean;
-          readonly periodStartsAt: number;
-          readonly periodEndsAt: number;
-        }[]
-      | undefined;
   },
 ) {
   const identity = input;
@@ -87,24 +79,8 @@ export const readUpgradeNotificationBinding = Effect.fnUntraced(function* (
       // Copied target metadata cannot replace the frozen original invoice.
       continue;
     }
-    const { context, parameters } = yield* decodeUpgradeRequest(request, operation).pipe(
-      Effect.mapError(unknown),
-    );
-    if (
-      !input.upgradeLines ||
-      request.accountId !== identity.accountId ||
-      request.livemode !== identity.livemode
-    )
-      return yield* Effect.fail(unknown());
-    if (
-      input.upgradeLines.some(
-        (line) =>
-          line.subscriptionItemId !== parameters.items[0].id ||
-          !line.proration ||
-          line.periodStartsAt !== parameters.proration_date ||
-          line.periodEndsAt !== context.boundary,
-      )
-    )
+    yield* decodeUpgradeRequest(request, operation).pipe(Effect.mapError(unknown));
+    if (request.accountId !== identity.accountId || request.livemode !== identity.livemode)
       return yield* Effect.fail(unknown());
     candidates.push({ operation, request, customer });
   }

@@ -66,36 +66,57 @@ const states = [
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 // @lat: [[stripeSchema#Stripe tables#Webhook event]]
 describe("Durable webhook receipt", () => {
-  it.each(["invoice", "upgrade"] as const)(
-    "preserves empty selected signed metadata on %s work",
-    (kind) => {
-      const input = {
-        eventId: "evt_empty_metadata",
-        type: "invoice.updated",
-        apiVersion: processingInput.apiVersion,
-        accountId: processingInput.accountId,
-        livemode: false,
-        kind,
-        stripeCustomerId: "cus_local",
-        subscriptionId: "sub_local",
-        invoiceId: "in_local",
-        requestKey: null,
-        operationId: "",
-        planVersionId: "",
-        metadataRequestId: "",
-        ...(kind === "upgrade" ? { upgradeLines: [] } : {}),
-      };
-      const decode = Schema.decodeUnknownSync(WebhookProcessingInputSchema, {
-        onExcessProperty: "error",
-      });
-      const decoded = decode(input);
-      assert(decoded.kind === "invoice" || decoded.kind === "upgrade");
-      assert.strictEqual(decoded.kind, kind);
-      assert.strictEqual(decoded.operationId, "");
-      assert.strictEqual(decoded.planVersionId, "");
-      assert.strictEqual(decoded.metadataRequestId, "");
-    },
-  );
+  it.each([
+    "subscriptionId",
+    "requestKey",
+    "operationId",
+    "planVersionId",
+    "metadataRequestId",
+  ] as const)("rejects correlated observation-only invoice %s", (field) => {
+    const input = {
+      eventId: "evt_correlated_invoice",
+      type: "invoice.updated",
+      apiVersion: processingInput.apiVersion,
+      accountId: processingInput.accountId,
+      livemode: false,
+      kind: "invoice",
+      stripeCustomerId: "cus_local",
+      invoiceId: "in_local",
+      subscriptionId: null,
+      requestKey: null,
+      operationId: null,
+      planVersionId: null,
+      metadataRequestId: null,
+      [field]: "correlated",
+    };
+    assert.throws(() => Schema.decodeUnknownSync(WebhookProcessingInputSchema)(input));
+  });
+
+  it("preserves empty selected signed metadata on upgrade work", () => {
+    const input = {
+      eventId: "evt_empty_metadata",
+      type: "invoice.updated",
+      apiVersion: processingInput.apiVersion,
+      accountId: processingInput.accountId,
+      livemode: false,
+      kind: "upgrade",
+      stripeCustomerId: "cus_local",
+      subscriptionId: "sub_local",
+      invoiceId: "in_local",
+      requestKey: null,
+      operationId: "",
+      planVersionId: "",
+      metadataRequestId: "",
+    };
+    const decode = Schema.decodeUnknownSync(WebhookProcessingInputSchema, {
+      onExcessProperty: "error",
+    });
+    const decoded = decode(input);
+    assert(decoded.kind === "upgrade");
+    assert.strictEqual(decoded.operationId, "");
+    assert.strictEqual(decoded.planVersionId, "");
+    assert.strictEqual(decoded.metadataRequestId, "");
+  });
 
   it.each([
     {
@@ -285,77 +306,36 @@ describe("Durable webhook receipt", () => {
     }),
   );
 
-  it.effect.each(["invoicePaid", "upgrade", "schedule"] as const)(
-    "rejects persisted $0 collection fields that were not admitted",
-    (kind) =>
-      Effect.gen(function* () {
-        const db = yield* openWebhookStore();
-        const options = { db, tables: app };
-        const { observePaymentDefault: _observation, ...identities } = processingInput;
-        const line = {
-          subscriptionItemId: "si_local",
-          periodStartsAt: 100,
-          periodEndsAt: 200,
-        };
-        const phase = {
-          startsAt: 100,
-          endsAt: 200,
-          items: [{ priceId: "price_local", quantity: 1 }],
-          metadata: { operationId: null, planVersionId: null, requestId: null },
-        };
-        const input =
-          kind === "invoicePaid"
-            ? {
-                ...identities,
-                kind,
-                type: "invoice.paid" as const,
-                invoiceId: "in_native_collection",
-                invoiceLines: [line],
-              }
-            : kind === "upgrade"
-              ? {
-                  ...identities,
-                  kind,
-                  type: "invoice.paid" as const,
-                  requestKey: null,
-                  metadataRequestId: null,
-                  invoiceId: "in_native_collection",
-                  upgradeLines: [{ ...line, proration: true }],
-                }
-              : {
-                  ...identities,
-                  kind,
-                  type: "subscription_schedule.updated" as const,
-                  requestKey: null,
-                  metadataRequestId: null,
-                  scheduleId: "sched_native_collection",
-                  releasedSubscriptionId: null,
-                  scheduleStatus: "active" as const,
-                  scheduleEndBehavior: "release" as const,
-                  scheduleCanceledAt: null,
-                  scheduleReleasedAt: null,
-                  scheduleCompletedAt: null,
-                  schedulePhases: [phase],
-                };
-        const receipt = yield* receiveWebhookEvent(options, input);
-        yield* db.serializableTransaction((tx) =>
-          tx.update(
-            app.synza_stripe_webhook_event,
-            receipt.eventRowId,
-            kind === "invoicePaid"
-              ? { invoiceLines: [{ ...line, unexpected: true }] }
-              : kind === "upgrade"
-                ? { upgradeLines: [{ ...line, proration: true, unexpected: true }] }
-                : { schedulePhases: [{ ...phase, unexpected: true }] },
-          ),
-        );
-        const before = yield* billingState(db);
-        const error = yield* Effect.flip(claimWebhookEvent(options, receipt));
-        assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
-        assert.deepStrictEqual(yield* billingState(db), before);
-        assert.strictEqual(before.webhookEvents[0]!.status, "pending");
-        assert.strictEqual(before.webhookEvents[0]!.attemptCount, 0);
-      }),
+  it.effect("rejects persisted renewal collection fields that were not admitted", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const options = { db, tables: app };
+      const { observePaymentDefault: _observation, ...identities } = processingInput;
+      const line = {
+        subscriptionItemId: "si_local",
+        periodStartsAt: 100,
+        periodEndsAt: 200,
+      };
+      const input = {
+        ...identities,
+        kind: "invoicePaid" as const,
+        type: "invoice.paid" as const,
+        invoiceId: "in_native_collection",
+        invoiceLines: [line],
+      };
+      const receipt = yield* receiveWebhookEvent(options, input);
+      yield* db.serializableTransaction((tx) =>
+        tx.update(app.synza_stripe_webhook_event, receipt.eventRowId, {
+          invoiceLines: [{ ...line, unexpected: true }],
+        }),
+      );
+      const before = yield* billingState(db);
+      const error = yield* Effect.flip(claimWebhookEvent(options, receipt));
+      assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
+      assert.deepStrictEqual(yield* billingState(db), before);
+      assert.strictEqual(before.webhookEvents[0]!.status, "pending");
+      assert.strictEqual(before.webhookEvents[0]!.attemptCount, 0);
+    }),
   );
 
   it.effect.each(["invoice", "paymentMethod"] as const)(

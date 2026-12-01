@@ -149,7 +149,7 @@ Verify restart recovery by stopping after confirmed durable webhook receipt but 
 
 Persistent Jazz storage does not supply execution after an HTTP response. [[vercelAdapter|Proposed Vercel support]] separates Function ingress from Daemon processing. It is not verified support or a selected generic queue framework.
 
-Persist native event identity, destination, processing kind, and required snapshot facts before acknowledging receipt. Keep JSON only for repeated line and schedule-phase facts. Do not perform provider reads or mutations merely to prepare ingress. Retain sufficient recovery facts for each [[stripeNotifications#Notifications and reconciliation|selected event]]; current-resource reads cannot reconstruct omitted history. Event-ID retrieval alone is not durable recovery input.
+Persist native event identity, destination, processing kind, and required recovery facts before acknowledging receipt. Upgrade and schedule work retains original-operation correlation, not historical terms. Renewal `invoiceLines` retains required item periods. Do not perform provider reads or mutations merely to prepare ingress. Current-resource reads cannot reconstruct omitted required history. Event-ID retrieval alone is not durable recovery input.
 
 Signed ingress verifies the pinned API version. Unsupported event types return HTTP 422 without receipt. [[stripeNotifications#Notifications and reconciliation|Notification rules]] define selected events.
 

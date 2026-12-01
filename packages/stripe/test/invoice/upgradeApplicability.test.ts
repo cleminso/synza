@@ -4,11 +4,9 @@ import type Stripe from "stripe";
 
 import { billingTransaction } from "synza/effect";
 
-import { consumeInvoiceObservation } from "#invoice/consumeNotification.ts";
 import { consumeUpgradeNotification } from "#subscription/consumeUpgradeNotification.ts";
 import { subscribe } from "#subscription/subscribe.command.ts";
 import { claimWebhookEvent } from "#webhook/attempts.ts";
-import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 
 import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
@@ -27,39 +25,20 @@ describe("external invoice after an accepted upgrade", () => {
   it.effect.each([
     {
       name: "observes copied metadata without replacing the bound invoice",
-      envelope: "upgrade",
       originalRequestKey: false,
     },
     {
       name: "blocks an original request key that contradicts the bound invoice",
-      envelope: "upgrade",
       originalRequestKey: true,
     },
     {
-      name: "observes an invoice hint with copied metadata without replacing the bound invoice",
-      envelope: "invoice",
-      originalRequestKey: false,
-    },
-    {
-      name: "blocks an invoice hint whose original request key contradicts the bound invoice",
-      envelope: "invoice",
-      originalRequestKey: true,
-    },
-    {
-      name: "rechecks legacy upgrade applicability after the external invoice read",
-      envelope: "upgrade",
-      originalRequestKey: false,
-      race: true,
-    },
-    {
-      name: "rechecks invoice hint applicability after the external invoice read",
-      envelope: "invoice",
+      name: "rechecks upgrade applicability after the external invoice read",
       originalRequestKey: false,
       race: true,
     },
   ] as const)("$name", (scenario) =>
     Effect.gen(function* () {
-      const { envelope, originalRequestKey } = scenario;
+      const { originalRequestKey } = scenario;
       const race = "race" in scenario && scenario.race;
       const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
       const db = yield* openWebhookStore();
@@ -148,7 +127,7 @@ describe("external invoice after an accepted upgrade", () => {
         },
       };
       const originalInput = upgradeInput(seed, transport);
-      const legacyInput = {
+      const input = {
         ...originalInput,
         invoiceId: externalInvoice.id,
         requestKey: originalRequestKey ? request.requestId : null,
@@ -160,26 +139,6 @@ describe("external invoice after an accepted upgrade", () => {
           externalInvoice.parent.subscription_details.metadata.synza_request_id ?? null,
         type: "invoice.updated" as const,
       };
-      const input: WebhookProcessingInput =
-        envelope === "upgrade"
-          ? legacyInput
-          : {
-              kind: "invoice",
-              eventId: legacyInput.eventId,
-              type: legacyInput.type,
-              apiVersion: legacyInput.apiVersion,
-              accountId: legacyInput.accountId,
-              livemode: legacyInput.livemode,
-              stripeCustomerId: legacyInput.stripeCustomerId,
-              invoiceId: legacyInput.invoiceId,
-              subscriptionId: legacyInput.subscriptionId,
-              requestKey: legacyInput.requestKey,
-              operationId: legacyInput.operationId,
-              planVersionId: legacyInput.planVersionId,
-              metadataRequestId: legacyInput.metadataRequestId,
-            };
-      const consume =
-        envelope === "upgrade" ? consumeUpgradeNotification : consumeInvoiceObservation;
       const receipt = yield* receiveWebhookEvent(observationOptions, input);
       const claim = yield* claimWebhookEvent(observationOptions, receipt);
       assert(claim);
@@ -188,11 +147,8 @@ describe("external invoice after an accepted upgrade", () => {
       const reads = transport.requests.length;
 
       if (originalRequestKey || race) {
-        const error = yield* Effect.flip(consume(observationOptions, claim));
-        assert.strictEqual(
-          error.code,
-          race && envelope === "upgrade" ? "CONFLICT" : "OUTCOME_UNKNOWN",
-        );
+        const error = yield* Effect.flip(consumeUpgradeNotification(observationOptions, claim));
+        assert.strictEqual(error.code, race ? "CONFLICT" : "OUTCOME_UNKNOWN");
         const after = yield* billingState(db);
         if (race) {
           assert.isDefined(changedState);
@@ -215,7 +171,9 @@ describe("external invoice after an accepted upgrade", () => {
           "processing",
         );
       } else {
-        assert.deepStrictEqual(yield* consume(observationOptions, claim), { changed: false });
+        assert.deepStrictEqual(yield* consumeUpgradeNotification(observationOptions, claim), {
+          changed: false,
+        });
         const after = yield* billingState(db);
         const {
           stripeInvoices: beforeInvoices,

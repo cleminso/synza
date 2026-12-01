@@ -24,14 +24,7 @@ export const webhookWorkColumns = [
   "observePaymentDefault",
   "scheduleId",
   "releasedSubscriptionId",
-  "scheduleStatus",
-  "scheduleEndBehavior",
-  "scheduleCanceledAt",
-  "scheduleReleasedAt",
-  "scheduleCompletedAt",
   "invoiceLines",
-  "upgradeLines",
-  "schedulePhases",
 ] as const;
 type NativeWork = {
   readonly stripeCustomerId: string | null;
@@ -46,14 +39,7 @@ type NativeWork = {
   readonly observePaymentDefault: boolean | null;
   readonly scheduleId: string | null;
   readonly releasedSubscriptionId: string | null;
-  readonly scheduleStatus: string | null;
-  readonly scheduleEndBehavior: string | null;
-  readonly scheduleCanceledAt: number | null;
-  readonly scheduleReleasedAt: number | null;
-  readonly scheduleCompletedAt: number | null;
   readonly invoiceLines: unknown;
-  readonly upgradeLines: unknown;
-  readonly schedulePhases: unknown;
 };
 
 export type WebhookEvent = NativeWork & {

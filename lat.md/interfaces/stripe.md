@@ -179,7 +179,9 @@ Use [[subscriptions#Plan selection|selection rules]], [[subscriptions#Cross-curr
 
 [[stripeExecution#Subscription change coordination|First verified preparation]] freezes the source period and necessary execution facts before any provider mutation, including cleanup or card configuration. Capture the proration instant in the original upgrade request after prerequisite cleanup. Update one existing item and continue payment on the original invoice without repeating the upgrade. A verified unpaid void closes the operation only after its sender stopped, no live payment allocation remains, and the unchanged source terms are observed without a pending update. Read allocations only where needed for this closure evidence. Expiry alone does not establish closure.
 
-Recovery requires a causal link to the original invoice: a retained response result, original-request event evidence, or matching invoice target metadata. If the response and checkpoint are lost and invoice metadata retains source values, a later payment request does not supply that link. Keep the outcome unknown, even after payment; matching proration amounts or current Subscription state is insufficient.
+Retain the original invoice result when known. Without it, identify exactly one candidate through the original event request key or exact Invoice parent operation, request, and target-version metadata. Metadata alone identifies the invoice. It does not prove that the original request created the invoice or that no other writer changed it. Payment and applied-term verification remain separate.
+
+If the response and checkpoint are lost and invoice metadata retains source values, a later payment request does not identify the original invoice. Keep the outcome unknown, even after payment; matching proration amounts or current Subscription state is insufficient.
 
 Schedules do not grant target access or override [[subscriptions#Scheduled activation|activation timing]]. Synza accepts activation from verified facts, not merely because a local timer or scheduled boundary was reached.
 

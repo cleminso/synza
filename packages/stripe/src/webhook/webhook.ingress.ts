@@ -1,4 +1,4 @@
-import { Effect, Predicate, Schema, Struct } from "effect";
+import { Effect, Predicate, Schema } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 import Stripe from "stripe";
 
@@ -97,30 +97,7 @@ const scheduleSnapshot = Schema.Struct({
   livemode: Schema.Boolean,
   subscription: Schema.NullOr(resourceIdentity),
   released_subscription: Schema.NullOr(resourceIdentity),
-  status: Schema.Literals(["not_started", "active", "completed", "released", "canceled"]),
-  end_behavior: Schema.Literals(["release", "cancel"]),
-  canceled_at: Schema.NullOr(Schema.Finite),
-  released_at: Schema.NullOr(Schema.Finite),
-  completed_at: Schema.NullOr(Schema.Finite),
   metadata: Schema.NullOr(Schema.Record(Schema.String, Schema.String)),
-  phases: Schema.Array(
-    Schema.Struct({
-      start_date: Schema.Finite,
-      end_date: Schema.Finite,
-      items: Schema.Array(
-        Schema.Struct({
-          price: resourceIdentity,
-          quantity: Schema.NullOr(Schema.Int),
-        }),
-      ),
-      metadata: Schema.NullOr(Schema.Record(Schema.String, Schema.String)),
-    }),
-  ),
-});
-const scheduleMetadata = (metadata: Readonly<Record<string, string>> | null) => ({
-  operationId: metadata?.[operationMetadataKey] ?? null,
-  planVersionId: metadata?.[versionMetadataKey] ?? null,
-  requestId: metadata?.[requestMetadataKey] ?? null,
 });
 const invoiceSnapshot = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -189,30 +166,11 @@ const upgradeInvoiceSnapshot = Schema.Struct({
       metadata: Schema.NullOr(Schema.Record(Schema.String, Schema.String)),
     }),
   }),
-  lines: Schema.Struct({
-    object: Schema.Literal("list"),
-    has_more: Schema.Literal(false),
-    data: Schema.Array(
-      Schema.Struct({
-        quantity: Schema.Literal(1),
-        parent: Schema.Struct({
-          type: Schema.Literal("subscription_item_details"),
-          subscription_item_details: Schema.Struct({
-            subscription: Schema.NonEmptyString,
-            subscription_item: Schema.NonEmptyString,
-            proration: Schema.Boolean,
-          }),
-        }),
-        period: Schema.Struct({ start: Schema.Int, end: Schema.Int }),
-      }),
-    ),
-  }),
 });
 const upgradeInvoiceKind = Schema.Struct({
   object: Schema.Literal("invoice"),
   billing_reason: Schema.Literal("subscription_update"),
 });
-const upgradeInvoiceIdentity = upgradeInvoiceSnapshot.mapFields(Struct.omit(["lines"]));
 const pendingUpdateSnapshot = Schema.Struct({
   ...subscriptionSnapshot.fields,
   metadata: Schema.Record(Schema.String, Schema.String),
@@ -326,18 +284,12 @@ export function makeStripeWebhookIngress(options: {
           stripeCustomerId: customer.id,
         });
       }
-      if (upgradeInvoice && Schema.is(upgradeInvoiceSnapshot)(event.data.object)) {
-        const invoice = yield* Schema.decodeEffect(upgradeInvoiceSnapshot)(event.data.object);
+      if (upgradeInvoice) {
+        const invoice = yield* Schema.decodeUnknownEffect(upgradeInvoiceSnapshot)(
+          event.data.object,
+        );
         if (invoice.livemode !== destination.livemode) return yield* Effect.fail("invalid");
         const parent = invoice.parent.subscription_details;
-        if (
-          invoice.lines.data.some(
-            (line) =>
-              line.parent.subscription_item_details.subscription !==
-              resourceId(parent.subscription),
-          )
-        )
-          return yield* Effect.fail("invalid");
         return yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema)({
           ...identity,
           kind: "upgrade",
@@ -346,12 +298,6 @@ export function makeStripeWebhookIngress(options: {
           requestKey: event.request?.idempotency_key ?? null,
           invoiceId: invoice.id,
           ...correlationMetadata(parent.metadata),
-          upgradeLines: invoice.lines.data.map((line) => ({
-            subscriptionItemId: line.parent.subscription_item_details.subscription_item,
-            proration: line.parent.subscription_item_details.proration,
-            periodStartsAt: line.period.start,
-            periodEndsAt: line.period.end,
-          })),
         });
       }
       if (pendingEvent) {
@@ -367,7 +313,6 @@ export function makeStripeWebhookIngress(options: {
           requestKey: event.request?.idempotency_key ?? null,
           invoiceId: resourceId(subscription.latest_invoice) ?? null,
           ...correlationMetadata(subscription.metadata),
-          upgradeLines: [],
         });
       }
       if (checkoutEvent) {
@@ -399,21 +344,7 @@ export function makeStripeWebhookIngress(options: {
           scheduleId: schedule.id,
           subscriptionId: resourceId(schedule.subscription) ?? null,
           releasedSubscriptionId: resourceId(schedule.released_subscription) ?? null,
-          scheduleStatus: schedule.status,
-          scheduleEndBehavior: schedule.end_behavior,
-          scheduleCanceledAt: schedule.canceled_at,
-          scheduleReleasedAt: schedule.released_at,
-          scheduleCompletedAt: schedule.completed_at,
           ...correlationMetadata(schedule.metadata),
-          schedulePhases: schedule.phases.map((phase) => ({
-            startsAt: phase.start_date,
-            endsAt: phase.end_date,
-            items: phase.items.map((item) => ({
-              priceId: resourceId(item.price),
-              quantity: item.quantity,
-            })),
-            metadata: scheduleMetadata(phase.metadata),
-          })),
         });
       }
       if (subscriptionEvent) {
@@ -456,21 +387,14 @@ export function makeStripeWebhookIngress(options: {
             : yield* Schema.decodeUnknownEffect(observedInvoiceSnapshot)(event.data.object);
         if (invoice.livemode !== undefined && invoice.livemode !== destination.livemode)
           return yield* Effect.fail("invalid");
-        // An upgrade-shaped fallback must retain its correlation. Malformed
-        // parent identity is not permission to discard possible business work.
-        const partialUpgrade = upgradeInvoice
-          ? yield* Schema.decodeUnknownEffect(upgradeInvoiceIdentity)(event.data.object)
-          : undefined;
         return yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema)({
           ...identity,
           kind: "invoice",
           stripeCustomerId: resourceId(invoice.customer),
           invoiceId: invoice.id,
-          subscriptionId: partialUpgrade
-            ? resourceId(partialUpgrade.parent.subscription_details.subscription)
-            : null,
-          requestKey: partialUpgrade ? (event.request?.idempotency_key ?? null) : null,
-          ...correlationMetadata(partialUpgrade?.parent.subscription_details.metadata ?? null),
+          subscriptionId: null,
+          requestKey: null,
+          ...correlationMetadata(null),
         });
       }
       const invoice = yield* Schema.decodeUnknownEffect(invoiceSnapshot)(event.data.object);

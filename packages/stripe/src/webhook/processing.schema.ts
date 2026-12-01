@@ -89,14 +89,6 @@ const metadataFields = {
   planVersionId: Schema.NullOr(Schema.String),
   metadataRequestId: Schema.NullOr(Schema.String),
 };
-export const UpgradeLinesSchema = Schema.Array(
-  Schema.Struct({
-    subscriptionItemId: Schema.NonEmptyString,
-    proration: Schema.Boolean,
-    periodStartsAt: Schema.Int,
-    periodEndsAt: Schema.Int,
-  }),
-);
 const upgradeInput = Schema.Struct({
   ...WebhookIdentityFields,
   ...metadataFields,
@@ -106,7 +98,6 @@ const upgradeInput = Schema.Struct({
   subscriptionId: Schema.NonEmptyString,
   requestKey: Schema.NullOr(Schema.NonEmptyString),
   invoiceId: Schema.NullOr(Schema.NonEmptyString),
-  upgradeLines: UpgradeLinesSchema,
 });
 const stripeSeconds = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const InvoiceEventTypeSchema = Schema.Literals([
@@ -121,23 +112,16 @@ export const InvoiceEventTypeSchema = Schema.Literals([
 ]);
 const invoiceInput = Schema.Struct({
   ...WebhookIdentityFields,
-  ...metadataFields,
+  operationId: Schema.Null,
+  planVersionId: Schema.Null,
+  metadataRequestId: Schema.Null,
   type: InvoiceEventTypeSchema,
   kind: Schema.Literal("invoice"),
   stripeCustomerId: Schema.NonEmptyString,
   invoiceId: Schema.NonEmptyString,
-  subscriptionId: Schema.NullOr(Schema.NonEmptyString),
-  requestKey: Schema.NullOr(Schema.NonEmptyString),
-}).check(
-  Schema.makeFilter((input) =>
-    input.subscriptionId === null
-      ? input.requestKey === null &&
-        input.operationId === null &&
-        input.planVersionId === null &&
-        input.metadataRequestId === null
-      : input.type !== "invoice.deleted",
-  ),
-);
+  subscriptionId: Schema.Null,
+  requestKey: Schema.Null,
+});
 // Preserve original subscription-line periods, not the invoice aggregation window.
 export const InvoiceLinesSchema = Schema.Array(
   Schema.Struct({
@@ -162,29 +146,11 @@ export const ScheduleEventTypeSchema = Schema.Literals([
   "subscription_schedule.canceled",
   "subscription_schedule.aborted",
 ]);
-const scheduleMetadata = Schema.Struct({
-  operationId: Schema.NullOr(Schema.NonEmptyString),
-  planVersionId: Schema.NullOr(Schema.NonEmptyString),
-  requestId: Schema.NullOr(Schema.NonEmptyString),
-});
-export const SchedulePhasesSchema = Schema.Array(
-  Schema.Struct({
-    startsAt: stripeSeconds,
-    endsAt: stripeSeconds,
-    items: Schema.Array(
-      Schema.Struct({
-        priceId: Schema.NonEmptyString,
-        quantity: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-      }),
-    ),
-    metadata: scheduleMetadata,
-  }).check(Schema.makeFilter((phase) => phase.endsAt > phase.startsAt)),
-);
 const scheduleInput = Schema.Struct({
   ...WebhookIdentityFields,
-  operationId: scheduleMetadata.fields.operationId,
-  planVersionId: scheduleMetadata.fields.planVersionId,
-  metadataRequestId: scheduleMetadata.fields.requestId,
+  operationId: Schema.NullOr(Schema.NonEmptyString),
+  planVersionId: Schema.NullOr(Schema.NonEmptyString),
+  metadataRequestId: Schema.NullOr(Schema.NonEmptyString),
   type: ScheduleEventTypeSchema,
   kind: Schema.Literal("schedule"),
   stripeCustomerId: Schema.NonEmptyString,
@@ -192,12 +158,6 @@ const scheduleInput = Schema.Struct({
   scheduleId: Schema.NonEmptyString,
   subscriptionId: Schema.NullOr(Schema.NonEmptyString),
   releasedSubscriptionId: Schema.NullOr(Schema.NonEmptyString),
-  scheduleStatus: Schema.Literals(["not_started", "active", "completed", "released", "canceled"]),
-  scheduleEndBehavior: Schema.Literals(["release", "cancel"]),
-  scheduleCanceledAt: Schema.NullOr(stripeSeconds),
-  scheduleReleasedAt: Schema.NullOr(stripeSeconds),
-  scheduleCompletedAt: Schema.NullOr(stripeSeconds),
-  schedulePhases: SchedulePhasesSchema,
 });
 export const WebhookProcessingInputSchema = Schema.Union([
   lifecycleInput,

@@ -41,6 +41,13 @@ Recover retained paid mutations without activating disabled Customers.
 
 Configured startup connects the scoped runtime. Setup owns remaining host-integration verification.
 
+- [x] [done] Reconcile original upgrade and schedule outcomes without notification terms.
+  - Scope: [notification purpose](../lat.md/interfaces/stripeNotifications.md#notifications-and-reconciliation) and [retained work](../lat.md/architecture/stripeSchema.md#webhook-event).
+  - Outcome: upgrade and schedule work omits historical term collections and schedule-state copies. Original resource/request/metadata correlation and independent provider verification remain effective.
+  - Evidence: [signed upgrade verification](../packages/stripe/test/subscription/upgradePurchase.test.ts), [metadata-only invoice recovery](../packages/stripe/test/subscription/upgradePending.test.ts), [schedule outcomes and successor fencing](../packages/stripe/test/subscription/scheduleNotification.test.ts), and [restart recovery](../packages/stripe/test/subscription/upgradeRestart.test.ts) use the reduced generated schema.
+  - Limits: native Jazz memory and clean SQLite reopen with Stripe HTTP doubles. Live-provider and crash-loss behavior remain unverified.
+  - Exclusions: no new correlation restriction, snapshot mechanism, expiry, requeue, or operator-recovery interface. The fresh-store baseline policy applies.
+
 - [x] [done] Use native webhook facts and compact completed receipts.
   - Scope: [receipt acceptance and retention](../lat.md/architecture/stripeExecution.md#processing-and-recovery-decisions), [native representation](../lat.md/architecture/stripeSchema.md#webhook-event), and [terminal resource protection](../lat.md/interfaces/stripeNotifications.md#notifications-and-reconciliation).
   - Outcome: unfinished work uses native facts and required collections. Reentry for completed receipts requires no historical input. Compaction retains terminal method and completed invoice-deletion keys. First-seen draft deletion creates no financial projection.

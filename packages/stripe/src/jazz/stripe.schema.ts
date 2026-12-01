@@ -1,11 +1,7 @@
 import { Schema } from "effect";
 import { schema as s } from "jazz-tools";
 
-import {
-  InvoiceLinesSchema,
-  UpgradeLinesSchema,
-  SchedulePhasesSchema,
-} from "#webhook/processing.schema.ts";
+import { InvoiceLinesSchema } from "#webhook/processing.schema.ts";
 
 import {
   CapturedIntentSchema,
@@ -300,17 +296,7 @@ export const stripeTables = {
         observePaymentDefault: s.boolean().optional(),
         scheduleId: s.string().optional(),
         releasedSubscriptionId: s.string().optional(),
-        scheduleStatus: s
-          .enum("not_started", "active", "completed", "released", "canceled")
-          .optional(),
-        scheduleEndBehavior: s.enum("release", "cancel").optional(),
-        /** Stripe seconds; validated as integers without an int32 restriction. */
-        scheduleCanceledAt: s.float().optional(),
-        scheduleReleasedAt: s.float().optional(),
-        scheduleCompletedAt: s.float().optional(),
         invoiceLines: s.json(Schema.toStandardJSONSchemaV1(InvoiceLinesSchema)).optional(),
-        upgradeLines: s.json(Schema.toStandardJSONSchemaV1(UpgradeLinesSchema)).optional(),
-        schedulePhases: s.json(Schema.toStandardJSONSchemaV1(SchedulePhasesSchema)).optional(),
         /** Indexed signed method identity; terminal facts survive Customer removal. */
         paymentMethodId: s.string().optional(),
         /** Local scheduling state; neither receipt nor an active claim proves completion. */

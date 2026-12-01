@@ -256,17 +256,7 @@ describe("Signed invoice observation ingress", () => {
         const received = yield* billingState(db);
         // Applicability is decided from retained correlation during consumption,
         // not by selecting another receipt.
-        if (shape === "unit") {
-          assert.strictEqual(received.webhookEvents[0]!.kind, "upgrade");
-          assert.deepStrictEqual(received.webhookEvents[0]!.upgradeLines, [
-            {
-              subscriptionItemId: seed.subscriptionItemId,
-              proration: false,
-              periodStartsAt: transport.line.period.start,
-              periodEndsAt: transport.line.period.end,
-            },
-          ]);
-        } else assert.strictEqual(received.webhookEvents[0]!.kind, "invoice");
+        assert.strictEqual(received.webhookEvents[0]!.kind, "upgrade");
         yield* startStripeBilling({
           ...options,
           approvedReturnOrigins: ["https://example.test"],

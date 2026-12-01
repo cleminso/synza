@@ -53,7 +53,11 @@ The event list serves the selected automatic-card subscription scope. [Partial s
 
 Do not subscribe to all events. Async Checkout payment events, `subscription_schedule.expiring`, trial reminders, refunds, and disputes have no selected processing responsibility. Adding methods or responsibilities requires revising the scope and event list together.
 
-Retrieve related resources for current-state verification, not as substitutes for omitted historical facts. Retain the required snapshot facts before acknowledgment under [[stripeExecution#Processing and recovery decisions|durable recovery]]. Provider-free ingress cannot preserve history absent from the notification. Event-ID-only storage is insufficient durable input.
+Upgrade and schedule notifications identify the original operation and trigger independent outcome verification. They do not require historical terms to match the captured request. Retain resource and request correlation before acknowledgment under [[stripeExecution#Processing and recovery decisions|durable recovery]].
+
+Verify the original invoice, payment outcome, applied terms, and service period separately. Schedule verification uses current provider terms and the captured operation; retain source, closure, outstanding-invoice, and successor checks. A delayed event must not overwrite newer accepted intent. [[stripe#Subscription operations|Invoice identification]] still permits exact metadata correlation without an original event request key.
+
+Renewal notifications retain their required historical item periods. Current Subscription periods do not replace them. Terminal resource evidence follows the rules below. Event-ID-only storage is insufficient durable input.
 
 Resolve a detached PaymentMethod's existing local associations by scoped PaymentMethod ID; do not require the former Customer in that snapshot. Retain verified detachment even if attachment has not been processed. Delayed attachment or update deliveries must not restore the association. [[stripeSchema#Stripe tables#Saved payment method|Saved-method representation]] owns the terminal detachment field.
 
@@ -90,6 +94,7 @@ Use duplicate and reordered deliveries to test the processing boundary.
 - **Retry budget exhausted:** stop automatic attempts. Preserve blocked work, its identity, reason, and recovery evidence. Exhaustion must not establish remote failure or permit blind repetition of Stripe mutations.
 - **Completed duplicate:** verify signed ingress, then recognize scoped event completion without decoding or comparing cleared work.
 - **Deletion before observation:** accept draft deletion without creating an invoice summary. Later observations and prepared writes cannot restore it. Pending or blocked deletion alone does not establish this terminal state.
+- **Stale upgrade or schedule terms:** reconcile the correctly identified original operation when independent provider verification establishes its permitted outcome. Unpaid or unapplied upgrades do not activate targets. Wrong resources and unsafe closure remain blocked.
 
 ## Development delivery retry
 

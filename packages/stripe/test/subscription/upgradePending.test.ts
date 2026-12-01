@@ -46,10 +46,13 @@ function assertPreparedSourceUnchanged(
 }
 
 // Reuse the existing lost-response-checkpoint injection with real Jazz rollback.
-const interruptedUpgrade = Effect.fnUntraced(function* () {
+const interruptedUpgrade = Effect.fnUntraced(function* (
+  correlation: "event" | "metadata" = "event",
+) {
   const db = yield* openWebhookStore();
   const seed = yield* seedUpgradePurchase(db);
   const transport = makeUpgradeTransport(seed);
+  if (correlation === "metadata") transport.invoiceMetadataMode = "target";
   const options = {
     db,
     tables: app,
@@ -105,7 +108,7 @@ const interruptedUpgrade = Effect.fnUntraced(function* () {
   const input = upgradeInput(seed, transport);
   const original: UpgradeInput = {
     ...input,
-    requestKey: request.requestId,
+    requestKey: correlation === "metadata" ? null : request.requestId,
     type: "invoice.created",
   };
   const receipt = yield* receiveWebhookEvent(options, original);
@@ -131,6 +134,34 @@ function assertAccessUnchanged(
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 // Real Jazz and Stripe SDK HTTP doubles; no live provider or signature checks.
 describe("pending upgrade invoice correlation", () => {
+  it.effect(
+    "binds the original invoice from verified target metadata without an event request key",
+    () =>
+      Effect.gen(function* () {
+        const { db, seed, transport, options, request, claim, original } =
+          yield* interruptedUpgrade("metadata");
+        assert.isNull(original.requestKey);
+        assert.isUndefined(request.observedResourceId);
+        assert.strictEqual(original.metadataRequestId, request.requestId);
+        transport.pay();
+        transport.apply();
+        const mutations = transport.mutations.length;
+        assert.deepStrictEqual(yield* consumeUpgradeNotification(options, claim), {
+          changed: true,
+        });
+        const operation = yield* readOperation(db, seed.operationId);
+        assert.strictEqual(operation.outcome, "accepted");
+        const retained = operation.retainedRequests!.find(
+          (value) => value.requestId === request.requestId,
+        )!;
+        assert.strictEqual(retained.observedResourceId, transport.invoice.id);
+        assert.deepStrictEqual(retained.parameters, request.parameters);
+        assert.strictEqual(retained.senderFinishedAt, request.senderFinishedAt);
+        assert.strictEqual(transport.mutations.length, mutations);
+        assert.lengthOf(transport.upgrades, 1);
+      }),
+  );
+
   // @lat: [[stripeExecution#Completion and recovery]]
   it.effect.each([
     "route",

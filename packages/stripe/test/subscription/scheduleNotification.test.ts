@@ -205,27 +205,9 @@ const seedSchedule = Effect.fnUntraced(function* (db: JazzDb) {
     scheduleId: schedule.id,
     subscriptionId: seed.subscriptionId,
     releasedSubscriptionId: null,
-    scheduleStatus: "active",
-    scheduleEndBehavior: "release",
-    scheduleCanceledAt: null,
-    scheduleReleasedAt: null,
-    scheduleCompletedAt: null,
     operationId: seed.operationId,
     planVersionId: version.id,
     metadataRequestId: seed.requestId,
-    schedulePhases: phases.map((phase) => ({
-      startsAt: phase.start_date,
-      endsAt: phase.end_date,
-      items: phase.items.map((item) => ({ priceId: item.price, quantity: item.quantity })),
-      metadata:
-        phase.start_date === boundary / 1000
-          ? {
-              operationId: seed.operationId,
-              planVersionId: version.id,
-              requestId: seed.requestId,
-            }
-          : { operationId: null, planVersionId: null, requestId: null },
-    })),
   } as const satisfies Extract<WebhookProcessingInput, { kind: "schedule" }>;
   return { seed, schedule, source, httpClient, input, invoices, createRequestId };
 });
@@ -435,9 +417,7 @@ describe("Schedule notification acceptance", () => {
             yield* consume(db, fixture, {
               ...fixture.input,
               type: "subscription_schedule.canceled",
-              scheduleStatus: "canceled",
               subscriptionId: null,
-              scheduleCanceledAt: scheduledAt / 1000,
             }),
             { changed: true },
           );
@@ -490,10 +470,8 @@ describe("Schedule notification acceptance", () => {
           ...fixture.input,
           requestKey: null,
           type: "subscription_schedule.released",
-          scheduleStatus: "released",
           subscriptionId: null,
           releasedSubscriptionId: fixture.seed.subscriptionId,
-          scheduleReleasedAt: scheduledAt / 1000,
         });
         assert.deepStrictEqual(result, { changed: true });
         const target = (yield* db.all(
@@ -530,64 +508,108 @@ describe("Schedule notification acceptance", () => {
     }),
   );
 
-  it.effect("binds metadata-free creation to the original retained request key", () =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const fixture = yield* seedSchedule(db);
-      const operations = yield* db.all(
-        app.synza_stripe_subscription.where({ id: fixture.seed.operationId }),
-      );
-      const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-        operations[0]!.retainedRequests,
-      );
-      const original = requests[0];
-      assert.isDefined(original);
-      const {
-        observedResourceId: _resourceId,
-        ownedEmptyMetadataKeys,
-        ...createRequest
-      } = original!;
-      yield* db.serializableTransaction((tx) =>
-        tx.update(app.synza_stripe_subscription, fixture.seed.operationId, {
-          retainedRequests: [
-            {
-              ...createRequest,
-              outcome: "unresolved",
-              ...(ownedEmptyMetadataKeys
-                ? { ownedEmptyMetadataKeys: [...ownedEmptyMetadataKeys] }
-                : {}),
-            },
-          ],
-          subscriptionScheduleId: null,
-          resultAssignmentId: null,
-          outcome: "unresolved",
-        }),
-      );
-      fixture.schedule.phases.splice(1);
-      fixture.schedule.metadata = {} as typeof fixture.schedule.metadata;
-      const before = yield* billingFacts(db);
-      const input = {
-        ...fixture.input,
-        requestKey: fixture.createRequestId,
-        type: "subscription_schedule.created" as const,
-        operationId: null,
-        planVersionId: null,
-        metadataRequestId: null,
-        schedulePhases: [fixture.input.schedulePhases[0]!],
-      };
-      assert.deepStrictEqual(yield* consume(db, fixture, input), { changed: false });
-      const after = yield* billingFacts(db);
-      assert.deepStrictEqual(after.subscriptions, before.subscriptions);
-      const operation = after.stripeSubscriptions.find(
-        (row) => row.id === fixture.seed.operationId,
-      )!;
-      assert.strictEqual(operation.outcome, "unresolved");
-      const retained = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-        operation.retainedRequests,
-      );
-      assert.strictEqual(retained[0]?.outcome, "verifiedResult");
-      assert.strictEqual(retained[0]?.observedResourceId, "sched_local");
-    }),
+  it.effect.each(["matching", "wrong type", "wrong request"] as const)(
+    "binds unconfigured creation only to its original creation event: %s",
+    (evidence) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const fixture = yield* seedSchedule(db);
+        const operations = yield* db.all(
+          app.synza_stripe_subscription.where({ id: fixture.seed.operationId }),
+        );
+        const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
+          operations[0]!.retainedRequests,
+        );
+        const original = requests[0];
+        assert.isDefined(original);
+        const {
+          observedResourceId: _resourceId,
+          ownedEmptyMetadataKeys,
+          ...createRequest
+        } = original!;
+        yield* db.serializableTransaction((tx) =>
+          tx.update(app.synza_stripe_subscription, fixture.seed.operationId, {
+            retainedRequests: [
+              {
+                ...createRequest,
+                outcome: "unresolved",
+                ...(ownedEmptyMetadataKeys
+                  ? { ownedEmptyMetadataKeys: [...ownedEmptyMetadataKeys] }
+                  : {}),
+              },
+            ],
+            subscriptionScheduleId: null,
+            resultAssignmentId: null,
+            outcome: "unresolved",
+          }),
+        );
+        fixture.schedule.phases.splice(1);
+        fixture.schedule.metadata = {} as typeof fixture.schedule.metadata;
+        const before = yield* billingFacts(db);
+        const input = {
+          ...fixture.input,
+          requestKey:
+            evidence === "wrong request" ? fixture.seed.requestId : fixture.createRequestId,
+          type:
+            evidence === "wrong type"
+              ? ("subscription_schedule.updated" as const)
+              : ("subscription_schedule.created" as const),
+          operationId: evidence === "wrong request" ? fixture.seed.operationId : null,
+          planVersionId: null,
+          metadataRequestId: null,
+        };
+        if (evidence !== "matching") {
+          assert.strictEqual(
+            (yield* Effect.flip(consume(db, fixture, input))).code,
+            "OUTCOME_UNKNOWN",
+          );
+          assert.deepStrictEqual(yield* billingFacts(db), before);
+          const receipt = (yield* db.all(app.synza_stripe_webhook_event))[0]!;
+          assert.strictEqual(receipt.eventId, input.eventId);
+          assert.notStrictEqual(receipt.status, "processed");
+          return;
+        }
+        assert.deepStrictEqual(yield* consume(db, fixture, input), { changed: false });
+        const after = yield* billingFacts(db);
+        assert.deepStrictEqual(after.subscriptions, before.subscriptions);
+        const operation = after.stripeSubscriptions.find(
+          (row) => row.id === fixture.seed.operationId,
+        )!;
+        assert.strictEqual(operation.outcome, "unresolved");
+        const retained = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
+          operation.retainedRequests,
+        );
+        assert.strictEqual(retained[0]?.outcome, "verifiedResult");
+        assert.strictEqual(retained[0]?.observedResourceId, "sched_local");
+      }),
+  );
+
+  it.effect.each(["matching", "wrong request"] as const)(
+    "preserves original creation request correlation after configuration: %s",
+    (evidence) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const fixture = yield* seedSchedule(db);
+        const before = yield* billingFacts(db);
+        const input = {
+          ...fixture.input,
+          type: "subscription_schedule.created" as const,
+          requestKey: evidence === "matching" ? fixture.createRequestId : fixture.seed.requestId,
+        };
+        if (evidence === "wrong request") {
+          assert.strictEqual(
+            (yield* Effect.flip(consume(db, fixture, input))).code,
+            "OUTCOME_UNKNOWN",
+          );
+        } else {
+          assert.deepStrictEqual(yield* consume(db, fixture, input), { changed: false });
+        }
+        assert.deepStrictEqual(yield* billingFacts(db), before);
+        const receipt = (yield* db.all(app.synza_stripe_webhook_event))[0]!;
+        assert.strictEqual(receipt.eventId, input.eventId);
+        if (evidence === "matching") assert.strictEqual(receipt.status, "processed");
+        else assert.notStrictEqual(receipt.status, "processed");
+      }),
   );
 
   it.effect.each(["completed", "released", "canceled"] as const)(
@@ -633,12 +655,8 @@ describe("Schedule notification acceptance", () => {
                 : status === "released"
                   ? "subscription_schedule.released"
                   : "subscription_schedule.canceled",
-            scheduleStatus: status,
             subscriptionId: fixture.schedule.subscription,
             releasedSubscriptionId: fixture.schedule.released_subscription,
-            scheduleCompletedAt: fixture.schedule.completed_at,
-            scheduleCanceledAt: fixture.schedule.canceled_at,
-            scheduleReleasedAt: fixture.schedule.released_at,
           }),
           { changed: false },
         );
@@ -690,9 +708,7 @@ describe("Schedule notification acceptance", () => {
           yield* consume(db, fixture, {
             ...fixture.input,
             type: "subscription_schedule.canceled",
-            scheduleStatus: "canceled",
             subscriptionId: null,
-            scheduleCanceledAt: scheduledAt / 1000,
           }),
           { changed: true },
         );
@@ -710,31 +726,109 @@ describe("Schedule notification acceptance", () => {
       }),
   );
 
-  it.effect("rejects a terminal snapshot whose closure time conflicts with current evidence", () =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const fixture = yield* seedSchedule(db);
-      fixture.schedule.status = "released";
-      fixture.schedule.subscription = null;
-      fixture.schedule.released_subscription = fixture.seed.subscriptionId;
-      fixture.schedule.released_at = scheduledAt / 1000;
-      fixture.source.subscription.schedule = null;
-      const before = yield* billingFacts(db);
-      assert.strictEqual(
-        (yield* Effect.flip(
-          consume(db, fixture, {
-            ...fixture.input,
-            type: "subscription_schedule.released",
-            scheduleStatus: "released",
-            subscriptionId: null,
-            releasedSubscriptionId: fixture.seed.subscriptionId,
-            scheduleReleasedAt: scheduledAt / 1000 - 1,
-          }),
-        )).code,
-        "OUTCOME_UNKNOWN",
-      );
-      assert.deepStrictEqual(yield* billingFacts(db), before);
-    }),
+  it.effect.each(["active", "released"] as const)(
+    "reconciles a signed stale schedule snapshot against verified %s configuration",
+    (status) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const fixture = yield* seedSchedule(db);
+        const snapshot = structuredClone(fixture.schedule);
+        snapshot.phases[1]!.items[0]!.price = "price_stale";
+        snapshot.status = "canceled";
+        snapshot.end_behavior = "cancel";
+        snapshot.canceled_at = scheduledAt / 1000 - 1;
+        snapshot.released_at = scheduledAt / 1000 - 2;
+        snapshot.completed_at = scheduledAt / 1000 - 3;
+        if (status === "released") {
+          fixture.schedule.status = "released";
+          fixture.schedule.subscription = null;
+          fixture.schedule.released_subscription = fixture.seed.subscriptionId;
+          fixture.schedule.released_at = scheduledAt / 1000;
+          fixture.source.subscription.schedule = null;
+          snapshot.subscription = null;
+          snapshot.released_subscription = fixture.seed.subscriptionId;
+        }
+        const signingSecret = "whsec_stale_schedule";
+        const payload = JSON.stringify({
+          id: "evt_stale_schedule",
+          object: "event",
+          type:
+            status === "active"
+              ? "subscription_schedule.updated"
+              : "subscription_schedule.released",
+          api_version: stripeApiVersion,
+          livemode: false,
+          request: { idempotency_key: fixture.seed.requestId },
+          data: { object: { ...snapshot, object: "subscription_schedule" } },
+        });
+        const ingress = makeStripeWebhookIngress({
+          db,
+          tables: app,
+          apiKey: "unused-local-key",
+          signingSecret,
+          destination: { accountId: "acct_local", livemode: false },
+          stripeConfig: { httpClient: fixture.httpClient },
+        });
+        assert.strictEqual(
+          (yield* ingress(
+            new Request("https://example.test/webhook", {
+              method: "POST",
+              body: payload,
+              headers: {
+                "stripe-signature": Stripe.webhooks.generateTestHeaderString({
+                  payload,
+                  secret: signingSecret,
+                }),
+              },
+            }),
+          )).status,
+          200,
+        );
+        const event = (yield* db.all(app.synza_stripe_webhook_event))[0]!;
+        assert.strictEqual(event.scheduleId, fixture.schedule.id);
+        assert.strictEqual(event.operationId, fixture.seed.operationId);
+        const claim = (yield* claimWebhookEvent({ db, tables: app }, { eventRowId: event.id }))!;
+        const before = yield* billingFacts(db);
+        let notifications = 0;
+        const options = {
+          db,
+          tables: app,
+          apiKey: "unused-local-key",
+          stripeConfig: { httpClient: fixture.httpClient },
+          on: {
+            "customer.updated": () => {
+              notifications++;
+            },
+          },
+        };
+        assert.deepStrictEqual(yield* consumeScheduleNotification(options, claim), {
+          changed: status === "released",
+        });
+        const after = yield* billingFacts(db);
+        assert.deepStrictEqual(
+          after.subscriptions.find((row) => row.id === fixture.seed.sourceAssignmentId),
+          before.subscriptions.find((row) => row.id === fixture.seed.sourceAssignmentId),
+        );
+        assert.strictEqual(
+          after.subscriptions.find((row) => row.id === fixture.seed.targetAssignmentId)!.phase,
+          status === "released" ? "ended" : "scheduled",
+        );
+        assert.deepStrictEqual(after.entitlements, before.entitlements);
+        assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
+        assert.strictEqual(
+          after.stripeSubscriptions.find((row) => row.id === fixture.seed.operationId)!.outcome,
+          "scheduled",
+        );
+        assert.strictEqual((yield* db.all(app.synza_stripe_webhook_event))[0]!.status, "processed");
+        assert.strictEqual(notifications, status === "released" ? 1 : 0);
+        const requests = fixture.source.requests.length;
+        assert.deepStrictEqual(yield* consumeScheduleNotification(options, claim), {
+          changed: false,
+        });
+        assert.strictEqual(fixture.source.requests.length, requests);
+        assert.strictEqual(notifications, status === "released" ? 1 : 0);
+        assert(fixture.source.requests.every((request) => request.method === "GET"));
+      }),
   );
 
   // @lat: [[storage#Jazz transaction acceptance]]
@@ -1042,9 +1136,7 @@ describe("Schedule notification acceptance", () => {
         const result = yield* consume(db, fixture, {
           ...fixture.input,
           type,
-          scheduleStatus: "canceled",
           subscriptionId: null,
-          scheduleCanceledAt: scheduledAt / 1000,
         });
         assert.deepStrictEqual(result, { changed: true });
         const target = (yield* db.all(
@@ -1082,9 +1174,7 @@ describe("Schedule notification acceptance", () => {
           yield* consume(db, fixture, {
             ...fixture.input,
             type: "subscription_schedule.aborted",
-            scheduleStatus: "canceled",
             subscriptionId: null,
-            scheduleCanceledAt: scheduledAt / 1000,
           }),
           { changed: true },
         );
@@ -1119,9 +1209,7 @@ describe("Schedule notification acceptance", () => {
           consume(db, fixture, {
             ...fixture.input,
             type: "subscription_schedule.canceled",
-            scheduleStatus: "canceled",
             subscriptionId: null,
-            scheduleCanceledAt: scheduledAt / 1000,
           }),
         )).code,
         "OUTCOME_UNKNOWN",
@@ -1146,9 +1234,7 @@ describe("Schedule notification acceptance", () => {
         {
           ...fixture.input,
           type: "subscription_schedule.aborted",
-          scheduleStatus: "canceled",
           subscriptionId: null,
-          scheduleCanceledAt: scheduledAt / 1000,
         },
       );
       const claim = yield* claimWebhookEvent({ db, tables: app }, receipt);

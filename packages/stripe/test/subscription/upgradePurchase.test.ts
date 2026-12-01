@@ -2,13 +2,16 @@ import { assert, describe, it } from "@effect/vitest";
 import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { JazzError, type JazzDb } from "jazz-tools/effect";
+import Stripe from "stripe";
 
 import { billingTransaction } from "synza/effect";
 
+import { stripeApiVersion } from "#internal/stripeRequest.ts";
 import { consumeUpgradeNotification } from "#subscription/consumeUpgradeNotification.ts";
 import { subscribe } from "#subscription/subscribe.command.ts";
 import { claimWebhookEvent, webhookClaimLeaseMilliseconds } from "#webhook/attempts.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+import { makeStripeWebhookIngress } from "#webhook/webhook.ingress.ts";
 
 import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
@@ -762,26 +765,106 @@ describe("same-currency paid upgrade", () => {
   );
 
   // @lat: [[stripe#Payment coverage evidence]]
-  it.effect("rejects a mismatched upgrade item binding before any provider read", () =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const seed = yield* seedUpgradePurchase(db);
-      const transport = makeUpgradeTransport(seed);
-      const options = optionsFor(db, transport);
-      yield* subscribe(options, inputFor(seed));
-      transport.pay();
-      transport.apply();
-      const input = upgradeInput(seed, transport);
-      input.upgradeLines[0]!.subscriptionItemId = "si_unrelated";
-      const receipt = yield* receiveWebhookEvent(options, input);
-      const claim = (yield* claimWebhookEvent(options, receipt))!;
-      const before = yield* billingState(db);
-      const requests = transport.requests.length;
-      const error = yield* Effect.flip(consumeUpgradeNotification(options, claim));
-      assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
-      assert.strictEqual(transport.requests.length, requests);
-      assert.deepStrictEqual(yield* billingState(db), before);
-    }),
+  it.effect.each(["snapshot", "current"] as const)(
+    "uses verified current upgrade items rather than %s invoice lines",
+    (mismatch) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedUpgradePurchase(db);
+        const transport = makeUpgradeTransport(seed);
+        const options = optionsFor(db, transport);
+        yield* subscribe(options, inputFor(seed));
+        transport.pay();
+        transport.apply();
+        const snapshot = structuredClone(transport.invoice);
+        const lines = structuredClone(transport.lines);
+        if (mismatch === "snapshot")
+          lines[0]!.parent.subscription_item_details.subscription_item = "si_unrelated";
+        else transport.subscription.items.data[0]!.id = "si_unrelated";
+        const signingSecret = "whsec_upgrade_stale_lines";
+        const payload = JSON.stringify({
+          id: "evt_upgrade_stale_lines",
+          object: "event",
+          type: "invoice.paid",
+          api_version: stripeApiVersion,
+          livemode: false,
+          request: { idempotency_key: "payment-continuation" },
+          data: {
+            object: {
+              ...snapshot,
+              object: "invoice",
+              lines: { object: "list", data: lines, has_more: false },
+            },
+          },
+        });
+        const ingress = makeStripeWebhookIngress({
+          ...options,
+          signingSecret,
+          destination: { accountId: "acct_local", livemode: false },
+        });
+        assert.strictEqual(
+          (yield* ingress(
+            new Request("https://example.test/webhook", {
+              method: "POST",
+              body: payload,
+              headers: {
+                "stripe-signature": Stripe.webhooks.generateTestHeaderString({
+                  payload,
+                  secret: signingSecret,
+                }),
+              },
+            }),
+          )).status,
+          200,
+        );
+        const event = (yield* db.all(app.synza_stripe_webhook_event))[0]!;
+        assert.strictEqual(event.kind, "upgrade");
+        const receipt = { eventRowId: event.id };
+        const claim = (yield* claimWebhookEvent(options, receipt))!;
+        const before = yield* billingState(db);
+        const mutations = transport.mutations.length;
+        let notifications = 0;
+        const observed = {
+          ...options,
+          on: {
+            "customer.updated": () => {
+              notifications++;
+            },
+          },
+        };
+        if (mismatch === "current") {
+          const error = yield* Effect.flip(consumeUpgradeNotification(observed, claim));
+          assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
+          assert.deepStrictEqual(yield* billingState(db), before);
+          assert.strictEqual(notifications, 0);
+        } else {
+          assert.deepStrictEqual(yield* consumeUpgradeNotification(observed, claim), {
+            changed: true,
+          });
+          const after = yield* billingState(db);
+          const operation = after.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
+          assert.strictEqual(operation.outcome, "accepted");
+          assert.strictEqual(
+            after.subscriptions.find((row) => row.id === operation.resultAssignmentId)!
+              .planVersionId,
+            seed.targetVersionId,
+          );
+          assert.strictEqual(
+            after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!.phase,
+            "ended",
+          );
+          assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
+          assert.strictEqual(notifications, 1);
+          const requests = transport.requests.length;
+          assert.deepStrictEqual(yield* consumeUpgradeNotification(observed, claim), {
+            changed: false,
+          });
+          assert.strictEqual(transport.requests.length, requests);
+          assert.strictEqual(notifications, 1);
+        }
+        assert.strictEqual(transport.mutations.length, mutations);
+        assert.lengthOf(transport.upgrades, 1);
+      }),
   );
 
   it.effect("rejects a replaced upgrade webhook claim before any provider read", () =>

@@ -4,10 +4,6 @@ import type { JazzError, JazzTransaction } from "jazz-tools/effect";
 import { SynzaError } from "synza/error";
 import { billingTransaction } from "synza/jazz";
 
-import {
-  readUpgradeNotificationBinding,
-  type UpgradeBindingTables,
-} from "#subscription/upgradeNotificationBinding.ts";
 import { webhookCompletionError } from "#webhook/acceptance.ts";
 import {
   sameWebhookProcessingInput,
@@ -27,7 +23,7 @@ import {
 } from "./observation.service.ts";
 
 type Options = Omit<InvoiceObservationOptions, "tables"> & {
-  readonly tables: InvoiceObservationOptions["tables"] & WebhookTables & UpgradeBindingTables;
+  readonly tables: InvoiceObservationOptions["tables"] & WebhookTables;
 };
 
 // Callers first exclude applicable business reconciliation. An upgrade
@@ -76,25 +72,5 @@ export const consumeInvoiceObservation = Effect.fnUntraced(function* (
         message: "Stored invoice observation input is invalid.",
       }),
     );
-  let assertObservationOnly:
-    | ((tx: JazzTransaction) => Effect.Effect<void, SynzaError | JazzError>)
-    | undefined;
-  if (input.subscriptionId !== null) {
-    if (input.type === "invoice.deleted")
-      return yield* Effect.fail(
-        new SynzaError({
-          code: "OUTCOME_UNKNOWN",
-          message: "Stored invoice correlation is invalid.",
-        }),
-      );
-    assertObservationOnly = (tx) =>
-      readUpgradeNotificationBinding(tx, options, {
-        ...input,
-        subscriptionId: input.subscriptionId!,
-      }).pipe(Effect.asVoid);
-    yield* billingTransaction(options.db, assertObservationOnly).pipe(
-      Effect.mapError(webhookStorageError),
-    );
-  }
-  return yield* completeInvoiceObservation(options, claim, input, assertObservationOnly);
+  return yield* completeInvoiceObservation(options, claim, input);
 }, retryInvoiceObservation);

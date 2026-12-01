@@ -551,11 +551,5 @@ export function upgradeInput(
     operationId: metadata.synza_operation_id ?? null,
     planVersionId: metadata.synza_plan_version_id ?? null,
     metadataRequestId: metadata.synza_request_id ?? null,
-    upgradeLines: transport.lines.map((line) => ({
-      subscriptionItemId: seed.subscriptionItemId,
-      proration: true,
-      periodStartsAt: line.period.start,
-      periodEndsAt: line.period.end,
-    })),
   } satisfies Extract<WebhookProcessingInput, { kind: "upgrade" }>;
 }
