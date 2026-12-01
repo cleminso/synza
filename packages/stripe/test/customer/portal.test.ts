@@ -258,7 +258,7 @@ describe("trusted configured Customer portal", () => {
   );
 
   // @lat: [[provider#Customer synchronization]]
-  it.effect("recovers the original Customer after association persistence fails", () =>
+  it.effect("recovers the stored verified Customer without outcomeObservedAt", () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
       const customer = yield* seedCustomer(db);
@@ -313,10 +313,13 @@ describe("trusted configured Customer portal", () => {
         observedResourceId: "cus_portal",
       });
       assert.isString(requests[0]!.senderFinishedAt);
-      assert.isString(requests[0]!.outcomeObservedAt);
       assert.isEmpty(transport.requests.filter((request) => request.path === portalRoute));
       assert.deepStrictEqual({ ...interrupted, stripeCustomers: before.stripeCustomers }, before);
 
+      // @lat: [[stripeSchema#Stripe tables#Retained request context]]
+      const retainedRequests = interrupted.stripeCustomers[0]!.retainedRequests;
+      assert(Array.isArray(retainedRequests));
+      assert.isFalse(Object.hasOwn(retainedRequests[0], "outcomeObservedAt"));
       assert.deepStrictEqual(yield* billing.effects.customerPortal({ customerId, returnUrl }), {
         url: portalUrl,
       });

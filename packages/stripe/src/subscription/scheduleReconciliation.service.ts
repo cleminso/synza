@@ -736,7 +736,6 @@ const acceptScheduleReconciliation = Effect.fnUntraced(function* (
               ...request,
               outcome: "verifiedResult",
               observedResourceId: schedule.id,
-              outcomeObservedAt: now.toISOString(),
             }
           : request,
       ),

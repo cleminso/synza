@@ -57,7 +57,9 @@ Upgrade and schedule notifications identify the original operation and trigger i
 
 Verify the original invoice, payment outcome, applied terms, and service period separately. Schedule verification uses current provider terms and the captured operation; retain source, closure, outstanding-invoice, and successor checks. A delayed event must not overwrite newer accepted intent. [[stripe#Subscription operations|Invoice identification]] still permits exact metadata correlation without an original event request key.
 
-Renewal notifications retain their required historical item periods. Current Subscription periods do not replace them. Terminal resource evidence follows the rules below. Event-ID-only storage is insufficient durable input.
+Renewal notifications identify the original invoice and operation. [[stripe#Payment coverage evidence|Renewal verification]] uses those identities.
+
+Validate signed snapshots. Require `has_more: false` at admission. Several signed subscription lines alone do not block renewal. Terminal resource evidence follows the rules below. Event-ID-only storage is insufficient durable input.
 
 Resolve a detached PaymentMethod's existing local associations by scoped PaymentMethod ID; do not require the former Customer in that snapshot. Retain verified detachment even if attachment has not been processed. Delayed attachment or update deliveries must not restore the association. [[stripeSchema#Stripe tables#Saved payment method|Saved-method representation]] owns the terminal detachment field.
 
@@ -95,6 +97,8 @@ Use duplicate and reordered deliveries to test the processing boundary.
 - **Completed duplicate:** verify signed ingress, then recognize scoped event completion without decoding or comparing cleared work.
 - **Deletion before observation:** accept draft deletion without creating an invoice summary. Later observations and prepared writes cannot restore it. Pending or blocked deletion alone does not establish this terminal state.
 - **Stale upgrade or schedule terms:** reconcile the correctly identified original operation when independent provider verification establishes its permitted outcome. Unpaid or unapplied upgrades do not activate targets. Wrong resources and unsafe closure remain blocked.
+- **Renewal lines:** accept several valid signed subscription lines at ingress under the existing complete-snapshot gate. Processing selects exactly one non-proration provider line by retained Subscription, item, and Price before checking its terms and period.
+- **Delayed renewal:** obtain both coverage bounds from the original currently paid invoice's complete paginated lines. Newer Subscription periods and `latest_invoice` cannot replace them.
 
 ## Development delivery retry
 

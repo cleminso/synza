@@ -200,7 +200,6 @@ describe("interrupted paid removal", () => {
             route: "/v1/subscription_schedules",
             outcome: "verifiedResult",
             observedResourceId: scheduleId,
-            outcomeObservedAt: new Date(scheduledAt).toISOString(),
             parameters: { from_subscription: seed.subscriptionId },
           });
         }
@@ -597,12 +596,10 @@ describe("interrupted paid removal", () => {
           const original = prepared.stripeSubscriptions
             .find((row) => row.id === seed.operationId)!
             .retainedRequests!.find((entry) => entry.requestId === requestId)!;
-          assert.isString(original.outcomeObservedAt);
           assert.deepStrictEqual(original, {
             ...storedRequest,
             outcome: "verifiedResult",
             observedResourceId: scheduleId,
-            outcomeObservedAt: original.outcomeObservedAt,
           });
         }
         assert.strictEqual(

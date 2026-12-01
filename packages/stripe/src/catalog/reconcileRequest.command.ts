@@ -76,7 +76,6 @@ export const reconcileCatalogRequest = Effect.fnUntraced(function* (options: {
       }
       const updatedAt = yield* DateTime.nowAsDate;
       const syncedAt = yield* DateTime.nowAsDate;
-      const outcomeObservedAt = (yield* DateTime.nowAsDate).toISOString();
       const { parameters: _parameters, ...verifiedStep } = step;
       yield* tx.update(mappings, row.id, {
         ...checkpoint,
@@ -89,7 +88,6 @@ export const reconcileCatalogRequest = Effect.fnUntraced(function* (options: {
                 ...verifiedStep,
                 outcome: "verifiedResult",
                 observedResourceId: resourceId,
-                outcomeObservedAt,
               }
             : candidate,
         ),

@@ -22,7 +22,7 @@ import {
 } from "./webhook.storage.ts";
 
 // @lat: [[stripeNotifications#Notifications and reconciliation]]
-// Trusted stored history selects the existing coverage verifier. It does not
+// Original invoice identity selects the existing coverage verifier. It does not
 // import current terms, activate upgrades, or project arbitrary invoices.
 export const consumeInvoicePaid = Effect.fnUntraced(function* (
   options: PurchaseExecutionConfig & {
@@ -39,7 +39,7 @@ export const consumeInvoicePaid = Effect.fnUntraced(function* (
   const initial = yield* transaction((tx) => readWebhookClaim(tx, options.tables, input));
   if (initial.status === "processed") return { changed: false };
   const { processingInput } = initial;
-  if (processingInput.kind !== "invoicePaid" || processingInput.invoiceLines.length !== 1)
+  if (processingInput.kind !== "invoicePaid")
     return yield* Effect.fail(
       new SynzaError({
         code: "OUTCOME_UNKNOWN",
@@ -47,16 +47,12 @@ export const consumeInvoicePaid = Effect.fnUntraced(function* (
       }),
     );
   const webhookIdentities = processingInput;
-  const line = processingInput.invoiceLines[0]!;
   const prepare = yield* bindSubscriptionReconciliation(
     options,
     {
       kind: "coverage",
       operationId: webhookIdentities.operationId,
       invoiceId: processingInput.invoiceId,
-      subscriptionItemId: line.subscriptionItemId,
-      periodStartsAt: line.periodStartsAt,
-      periodEndsAt: line.periodEndsAt,
     },
     webhookIdentities,
   );

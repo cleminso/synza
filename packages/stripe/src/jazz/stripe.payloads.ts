@@ -52,8 +52,6 @@ export const RequestStepSchema = Schema.Struct({
   targetResourceId: Schema.optionalKey(Schema.String),
   /** Resource observed even before local mapping acceptance. */
   observedResourceId: Schema.optionalKey(Schema.String),
-  /** Time the retained outcome was established. */
-  outcomeObservedAt: Schema.optionalKey(requestTimestamp),
 });
 export type RequestStep = typeof RequestStepSchema.Type;
 export const RetainedRequestsSchema = Schema.Array(RequestStepSchema);
@@ -73,7 +71,6 @@ export const RetainedRequestsReadSchema = Schema.Array(
     ...RequestStepSchema.fields,
     firstAttemptAt: Schema.optionalKey(retainedRequestTimestamp),
     senderFinishedAt: Schema.optionalKey(retainedRequestTimestamp),
-    outcomeObservedAt: Schema.optionalKey(retainedRequestTimestamp),
   }),
 );
 

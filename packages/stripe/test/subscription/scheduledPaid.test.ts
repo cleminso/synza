@@ -127,7 +127,6 @@ const seedScheduledPaid = Effect.fnUntraced(function* (db: JazzDb) {
             senderFinishedAt: new Date(scheduledAt).toISOString(),
             targetResourceId: scheduleId,
             observedResourceId: scheduleId,
-            outcomeObservedAt: new Date(scheduledAt).toISOString(),
           },
         ],
       });
@@ -179,13 +178,6 @@ function makeScheduledPaidTransport(seed: Effect.Success<ReturnType<typeof seedS
       operationId: seed.input.operationId,
       planVersionId: seed.input.planVersionId,
       invoiceId: "in_renewal",
-      invoiceLines: [
-        {
-          subscriptionItemId: seed.subscriptionItemId,
-          periodStartsAt: boundary / 1000,
-          periodEndsAt: renewalEndsAt / 1000,
-        },
-      ],
     },
   });
   const current = makeScheduledFreeTransport(target);

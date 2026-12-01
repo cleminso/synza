@@ -336,7 +336,6 @@ export function makePaidTransitionStore(options: {
                     ...item,
                     outcome: "verifiedResult",
                     observedResourceId,
-                    outcomeObservedAt: now.toISOString(),
                   }
                 : item,
             ),

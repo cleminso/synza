@@ -194,14 +194,7 @@ const recordFinishedSender = Effect.fnUntraced(function* (
           {
             ...current,
             senderFinishedAt: now.toISOString(),
-            ...(current.outcome === "verifiedResult"
-              ? {}
-              : {
-                  ...conclusion,
-                  ...(conclusion.outcome === "unresolved"
-                    ? {}
-                    : { outcomeObservedAt: now.toISOString() }),
-                }),
+            ...(current.outcome === "verifiedResult" ? {} : conclusion),
           },
         ],
         updatedAt: now,
@@ -350,7 +343,6 @@ export const reconcileSync = Effect.fnUntraced(function* (
     // Retained verification proves the original result, not the current remote profile.
     if (
       !request.observedResourceId ||
-      !request.outcomeObservedAt ||
       (request.targetResourceId !== undefined &&
         request.targetResourceId !== request.observedResourceId)
     ) {

@@ -41,7 +41,6 @@ export const emptyWebhookWork = {
   scheduleId: null,
   releasedSubscriptionId: null,
   observePaymentDefault: null,
-  invoiceLines: null,
 } as const;
 
 export function assertCompactedWebhookWork(row: {

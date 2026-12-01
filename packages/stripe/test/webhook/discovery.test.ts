@@ -2,14 +2,49 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 
-import { claimWebhookEvent, webhookClaimLeaseMilliseconds } from "#webhook/attempts.ts";
+import {
+  claimWebhookEvent,
+  recordWebhookFailure,
+  webhookClaimLeaseMilliseconds,
+  webhookRetryDelayMilliseconds,
+} from "#webhook/attempts.ts";
 import { discoverWebhookWork } from "#webhook/discoverWebhookWork.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 
-import { openWebhookStore, processingInput } from "../fixtures/billing.fixture.ts";
+import { billingState, openWebhookStore, processingInput } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 
 describe("Indexed webhook discovery", () => {
+  // @lat: [[stripeExecution#Processing and recovery decisions]]
+  it.effect("discovers a safe pending retry only when due without consuming an attempt", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(1_000);
+      const db = yield* openWebhookStore();
+      const options = { db, tables: app };
+      const receipt = yield* receiveWebhookEvent(options, processingInput);
+      const claim = yield* claimWebhookEvent(options, receipt);
+      assert.isNotNull(claim);
+      yield* recordWebhookFailure(options, { ...claim!, failure: "transient_read_failure" });
+      const pending = yield* billingState(db);
+      const row = pending.webhookEvents[0]!;
+      assert.strictEqual(row.status, "pending");
+      assert.strictEqual(row.attemptCount, 1);
+      assert.isNull(row.blockedReason);
+      assert.isFalse(Object.hasOwn(row, "error"));
+      assert.deepStrictEqual(row.nextAttemptAt, new Date(1_000 + webhookRetryDelayMilliseconds));
+      yield* TestClock.setTime(1_000 + webhookRetryDelayMilliseconds - 1);
+      assert.isEmpty(yield* discoverWebhookWork(options));
+      assert.isNull(yield* claimWebhookEvent(options, receipt));
+      assert.deepStrictEqual(yield* billingState(db), pending);
+      yield* TestClock.setTime(1_000 + webhookRetryDelayMilliseconds);
+      assert.deepStrictEqual(
+        (yield* discoverWebhookWork(options)).map((candidate) => candidate.id),
+        [receipt.eventRowId],
+      );
+      assert.deepStrictEqual(yield* billingState(db), pending);
+    }),
+  );
+
   // @lat: [[stripeExecution#Processing and recovery decisions]]
   it.effect(
     "includes due and expired work at equality, but excludes future and terminal work",

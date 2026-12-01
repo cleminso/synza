@@ -26,7 +26,12 @@ import {
 } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
-import { makeInvoicePaidTransport, seedInvoicePaid } from "../fixtures/invoicePaid.fixture.ts";
+import {
+  assertRenewedAllowances,
+  makeInvoicePaidTransport,
+  renewalEndsAt,
+  seedInvoicePaid,
+} from "../fixtures/invoicePaid.fixture.ts";
 import { boundary } from "../fixtures/scheduledFree.fixture.ts";
 
 const signingSecret = "whsec_invoice_observation_fixture";
@@ -105,7 +110,7 @@ function assertNoAccessChange(
 describe("Signed invoice observation ingress", () => {
   // @lat: [[stripeNotifications#Notifications and reconciliation]]
   it.effect(
-    "acknowledges two signed renewal lines but blocks processing before provider or billing effects",
+    "acknowledges multiple signed lines and verifies the unique non-proration renewal",
     () =>
       Effect.gen(function* () {
         const db = yield* openWebhookStore();
@@ -115,15 +120,18 @@ describe("Signed invoice observation ingress", () => {
         const options = optionsFor(db, transport.httpClient);
         const before = yield* billingState(db);
         const eventId = "evt_two_line_renewal";
+        const proration = structuredClone(transport.line);
+        proration.id = "il_renewal_proration";
+        proration.parent.subscription_item_details.proration = true;
+        transport.lines.push(proration);
         const invoice = {
           ...transport.invoice,
           lines: {
             object: "list",
             has_more: false,
-            data: [transport.line, { ...transport.line, id: "il_renewal_second" }],
+            data: transport.lines,
           },
         };
-        const invoiceLines = [...seed.input.invoiceLines, ...seed.input.invoiceLines];
         const ingress = makeStripeWebhookIngress(options);
         assert.strictEqual(
           (yield* ingress(signedRequest("invoice.paid", invoice, eventId))).status,
@@ -135,9 +143,8 @@ describe("Signed invoice observation ingress", () => {
         assert.deepInclude(received.webhookEvents[0]!, {
           ...seed.input,
           eventId,
-          invoiceLines,
         });
-        assert.deepStrictEqual(received.webhookEvents[0]!.invoiceLines, invoiceLines);
+        assert.isFalse(Object.hasOwn(received.webhookEvents[0]!, "invoiceLines"));
         assert.isEmpty(transport.requests);
 
         const processor = yield* makeStripeProcessor(options);
@@ -153,15 +160,19 @@ describe("Signed invoice observation ingress", () => {
         );
         const after = yield* billingState(db);
         const receipt = after.webhookEvents[0]!;
-        assert.strictEqual(receipt.status, "blocked");
-        assert.strictEqual(receipt.blockedReason, "evidence_unavailable");
+        assert.strictEqual(receipt.status, "processed");
+        assert.isNull(receipt.blockedReason);
         assert.strictEqual(receipt.attemptCount, 1);
-        assert.isNull(receipt.processedAt);
+        assert.isNotNull(receipt.processedAt);
         assert.isNull(receipt.claimId);
-        assert.deepInclude(receipt, { ...seed.input, eventId, invoiceLines });
-        assert.deepStrictEqual(receipt.invoiceLines, invoiceLines);
-        assert.deepStrictEqual({ ...after, webhookEvents: before.webhookEvents }, before);
-        assert.isEmpty(transport.requests);
+        assertCompactedWebhookWork(receipt);
+        assert.deepStrictEqual(
+          after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!.coverageEndsAt,
+          new Date(renewalEndsAt),
+        );
+        assertRenewedAllowances(before, after, seed);
+        assert.deepStrictEqual(after.stripeSubscriptions, before.stripeSubscriptions);
+        assert(transport.requests.every((request) => request.method === "GET"));
       }),
   );
 

@@ -41,6 +41,14 @@ Recover retained paid mutations without activating disabled Customers.
 
 Configured startup connects the scoped runtime. Setup owns remaining host-integration verification.
 
+- [x] [done] Reduce retained request and webhook facts; verify renewal from the original paid invoice.
+  - Contracts: [request context](../lat.md/architecture/stripeSchema.md#retained-request-context), [webhook state](../lat.md/architecture/stripeSchema.md#webhook-event), [renewal verification](../lat.md/interfaces/stripe.md#payment-coverage-evidence), and [signed admission](../lat.md/interfaces/stripeNotifications.md#notifications-and-reconciliation).
+  - Outcome: retained requests omit observation timestamps. Webhook rows keep one first-receipt timestamp and no fixed error text or signed renewal lines. Verified-result context, resource identity, sender proof, and processing state remain intact.
+  - Outcome: [renewal verification](../packages/stripe/src/subscription/evidence.provider.ts) selects one non-proration Subscription/item/Price candidate from the original paid invoice before validating quantity and periods. [Acceptance](../packages/stripe/src/subscription/reconciliation.service.ts) preserves prepared source boundaries, continuity, local bindings, and transaction fences. Checkout and scheduled activation keep their applied-period checks.
+  - Evidence: [renewal checks](../packages/stripe/test/subscription/invoicePaidRenewal.test.ts), [signed multi-line processing](../packages/stripe/test/invoice/notification.test.ts), [receipt checks](../packages/stripe/test/webhook/receipt.test.ts), [attempt checks](../packages/stripe/test/webhook/attempts.test.ts), and [retained Customer recovery](../packages/stripe/test/customer/portal.test.ts) use regenerated native baselines.
+  - Supersedes: the retained collection outcome under [native receipts](#runtime-integration) and fixed diagnostic storage under [attempt helpers](#verification). Their prior evidence describes the former representation, not acceptance of this change.
+  - Limits: native Jazz memory and clean SQLite reopen with Stripe HTTP doubles. Live Stripe, abrupt crash durability, remote acceptance, and existing-store migration remain unverified or outside scope.
+
 - [x] [done] Reconcile original upgrade and schedule outcomes without notification terms.
   - Scope: [notification purpose](../lat.md/interfaces/stripeNotifications.md#notifications-and-reconciliation) and [retained work](../lat.md/architecture/stripeSchema.md#webhook-event).
   - Outcome: upgrade and schedule work omits historical term collections and schedule-state copies. Original resource/request/metadata correlation and independent provider verification remain effective.
@@ -53,6 +61,7 @@ Configured startup connects the scoped runtime. Setup owns remaining host-integr
   - Outcome: unfinished work uses native facts and required collections. Reentry for completed receipts requires no historical input. Compaction retains terminal method and completed invoice-deletion keys. First-seen draft deletion creates no financial projection.
   - Evidence: [receipt and validation checks](../packages/stripe/test/webhook/receipt.test.ts), [signed ingress and reopen](../packages/stripe/test/invoice/notification.test.ts), and [competing acceptance and rollback](../packages/stripe/test/invoice/refresh.test.ts). Consumers, invoice writers, and generated baselines use the same native representation.
   - Limits: native Jazz memory and SQLite stores with provider HTTP doubles. Existing-store migration, live Stripe, crash-loss durability, physical erasure, and receipt expiry are unverified or outside scope.
+  - Superseding work: [retained-fact reduction](#runtime-integration) removes renewal collections and duplicate receipt timestamps; this entry preserves evidence for the former representation.
 
 - [x] [done] Keep exact-assignment observations consistent across accepted operation aliases.
   - Outcome: [observation storage](../packages/stripe/src/subscription/observation.storage.ts) maintains exact-assignment observations under [Subscription linkage](../lat.md/architecture/stripeSchema.md#subscription-linkage).
@@ -130,6 +139,7 @@ Limits: historical store upgrades and live Stripe remain unverified. [Setup](set
   - Scope: accepted claim/reclaim, finite retry and exhaustion, ownership-checked failures, and fixed sanitized diagnostics. No public queue surface or provider calls.
   - Evidence: [attempt checks](../packages/stripe/test/webhook/attempts.test.ts) exercise cutoff equality, competition, retained evidence, stale failures, and storage-failure injection.
   - Limits: native memory state checks use injected rejection and lost-confirmation errors. No processor, persistent restart, or live Stripe verification. Safe-read retry classification is a trusted caller obligation, not inferred from current consumer errors.
+  - Superseding work: [retained-fact reduction](#runtime-integration) derives diagnostics from current state instead of storing fixed text; the prior evidence does not validate this change.
 
 - [x] [done] Reject invalid calendar instants in retained request evidence before reconciliation accepts another write.
   - Scope: Customer and Catalog read boundaries; preserve optional fields, existing failure codes, and generated storage definitions.

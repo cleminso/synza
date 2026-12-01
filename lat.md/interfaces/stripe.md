@@ -251,6 +251,12 @@ Original-invoice correlation, applied-term checks, unpaid-source checks, and ter
 
 For later-verified source coverage, apply the existing [[subscriptions#Accepted access|acceptance requirements]] to the intended terms and period. Payment alone does not establish uninterrupted eligibility or authorize changes to accepted reports.
 
+For renewal, retrieve the exact original invoice identified by the retained work and require its current paid outcome. Read all provider invoice-line pages. Do not substitute `latest_invoice`, current Subscription periods, or invoice-level summary periods.
+
+First require exactly one non-proration line matching the retained Subscription, authoritative locally applied item, and Price. Do not filter by period, quantity, or continuity to hide another matching candidate. Then verify invoice ownership and payment. Verify the operation, applied terms, Product, quantity, and currency. Require a valid ordered service period. Derive both coverage bounds from that line.
+
+Check continuity and the prepared source boundary where applicable. Revalidate local bindings, coverage eligibility, unchanged work, and claim ownership during acceptance. Do not require provider periods to match signed periods or require exactly one signed line. Do not retain line snapshots, markers, history, or fingerprints. This adds no multi-item subscription semantics.
+
 ### Stripe behavior
 
 Stripe's [ACH subscription guide](https://docs.stripe.com/billing/subscriptions/ach-debit?platform=web&payment-ui=stripe-hosted) explains that a subscription can become `active` while its initial payment is processing. ACH and its async Checkout notifications are outside the selected card-only scope; this provider example does not add support.
@@ -268,6 +274,8 @@ Use separate payment and terms evidence to test the acceptance gate.
 - Receive payment confirmation before the pending target terms are applied. Keep the two verification results distinct.
 - Verify a paid invoice with credits or discounts. Accept its payment outcome without independently reconstructing funding; require the intended applied terms.
 - Verify an externally marked-paid invoice or minimum-charge debt carry-forward. Accept Stripe's paid outcome when exact correlation and applied target terms are established.
+- Delay renewal until `latest_invoice` or Subscription periods advance. Verify both bounds from the original invoice's complete lines; do not substitute the newer period.
+- Find two matching non-proration lines, including one with invalid quantity or period. Reject ambiguity before validating either candidate; do not filter it away.
 
 ## Operation identity and correlation
 

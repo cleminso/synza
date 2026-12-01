@@ -1,8 +1,6 @@
 import { Schema } from "effect";
 import { schema as s } from "jazz-tools";
 
-import { InvoiceLinesSchema } from "#webhook/processing.schema.ts";
-
 import {
   CapturedIntentSchema,
   RemovalCleanupSchema,
@@ -296,7 +294,6 @@ export const stripeTables = {
         observePaymentDefault: s.boolean().optional(),
         scheduleId: s.string().optional(),
         releasedSubscriptionId: s.string().optional(),
-        invoiceLines: s.json(Schema.toStandardJSONSchemaV1(InvoiceLinesSchema)).optional(),
         /** Indexed signed method identity; terminal facts survive Customer removal. */
         paymentMethodId: s.string().optional(),
         /** Local scheduling state; neither receipt nor an active claim proves completion. */
@@ -315,10 +312,6 @@ export const stripeTables = {
         receivedAt: s.timestamp(),
         /** Accepted successful completion, never the time of a failed attempt. */
         processedAt: s.timestamp().optional(),
-        /** Sanitized latest failure diagnostic; cleared on reclaim. */
-        error: s.string().optional(),
-        /** First accepted local creation. */
-        recordedAt: s.timestamp(),
         /** Most recent accepted local write. */
         updatedAt: s.timestamp(),
       },

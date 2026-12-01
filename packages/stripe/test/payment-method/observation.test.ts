@@ -366,16 +366,16 @@ it.effect("rolls back a summary on completion failure and reenters with the same
       livemode: originalReceipt.livemode,
       apiVersion: originalReceipt.apiVersion,
       receivedAt: originalReceipt.receivedAt,
-      recordedAt: originalReceipt.recordedAt,
       attemptCount: originalReceipt.attemptCount,
       status: "processed",
       claimId: null,
       claimedAt: null,
       nextAttemptAt: null,
       blockedReason: null,
-      error: null,
     });
     assert.instanceOf(receipt.processedAt, Date);
+    assert.isFalse(Object.hasOwn(receipt, "recordedAt"));
+    assert.isFalse(Object.hasOwn(receipt, "error"));
     assertCompactedWebhookWork(receipt);
     assert.deepStrictEqual(
       { ...after, paymentMethods: before.paymentMethods, webhookEvents: before.webhookEvents },

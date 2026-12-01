@@ -29,7 +29,6 @@ const states = [
     claimedAt: null,
     processedAt: null,
     blockedReason: null,
-    error: "Safe retry diagnostic.",
   },
   {
     status: "processing",
@@ -39,7 +38,6 @@ const states = [
     claimedAt: new Date(2_000),
     processedAt: null,
     blockedReason: null,
-    error: null,
   },
   {
     status: "processed",
@@ -49,7 +47,6 @@ const states = [
     claimedAt: null,
     processedAt: new Date(2_000),
     blockedReason: null,
-    error: null,
   },
   {
     status: "blocked",
@@ -59,7 +56,6 @@ const states = [
     claimedAt: null,
     processedAt: null,
     blockedReason: "missing_evidence",
-    error: "Safe blocked diagnostic.",
   },
 ] as const;
 
@@ -155,6 +151,9 @@ describe("Durable webhook receipt", () => {
       assert.isFalse(Object.hasOwn(row, "processingInput"));
       assert.isFalse(Object.hasOwn(row, "payload"));
       assert.isFalse(Object.hasOwn(row, "version"));
+      assert.isFalse(Object.hasOwn(row, "recordedAt"));
+      assert.isFalse(Object.hasOwn(row, "error"));
+      assert.isFalse(Object.hasOwn(row, "invoiceLines"));
       assert.deepStrictEqual(row.receivedAt, new Date(1_000));
       assert.deepStrictEqual(row.nextAttemptAt, new Date(1_000));
       assert.deepStrictEqual(stored, { ...empty, webhookEvents: [row] });
@@ -306,27 +305,14 @@ describe("Durable webhook receipt", () => {
     }),
   );
 
-  it.effect("rejects persisted renewal collection fields that were not admitted", () =>
+  it.effect("rejects persisted work fields that do not apply to its kind", () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
       const options = { db, tables: app };
-      const { observePaymentDefault: _observation, ...identities } = processingInput;
-      const line = {
-        subscriptionItemId: "si_local",
-        periodStartsAt: 100,
-        periodEndsAt: 200,
-      };
-      const input = {
-        ...identities,
-        kind: "invoicePaid" as const,
-        type: "invoice.paid" as const,
-        invoiceId: "in_native_collection",
-        invoiceLines: [line],
-      };
-      const receipt = yield* receiveWebhookEvent(options, input);
+      const receipt = yield* receiveWebhookEvent(options, processingInput);
       yield* db.serializableTransaction((tx) =>
         tx.update(app.synza_stripe_webhook_event, receipt.eventRowId, {
-          invoiceLines: [{ ...line, unexpected: true }],
+          paymentMethodId: "pm_inapplicable",
         }),
       );
       const before = yield* billingState(db);

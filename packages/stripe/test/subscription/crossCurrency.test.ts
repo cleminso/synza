@@ -1008,7 +1008,6 @@ describe("cross-currency Checkout", () => {
           ...cancellation,
           outcome: "verifiedResult",
           observedResourceId: seed.subscriptionId,
-          outcomeObservedAt: new Date(scheduledAt).toISOString(),
         });
         assert.lengthOf(
           transport.requests.filter((request) => request.method !== "GET"),

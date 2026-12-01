@@ -388,7 +388,6 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
           ? {
               ...step,
               outcome: "verifiedResult",
-              outcomeObservedAt: activationAt.toISOString(),
             }
           : step,
       ),
@@ -706,7 +705,6 @@ const checkpointSession = Effect.fnUntraced(function* (
             ? {
                 ...step,
                 outcome: "verifiedResult",
-                outcomeObservedAt: now.toISOString(),
               }
             : step,
         ),

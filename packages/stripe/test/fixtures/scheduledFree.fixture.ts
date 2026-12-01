@@ -217,7 +217,6 @@ export const seedScheduledFree = Effect.fnUntraced(function* (db: JazzDb) {
             senderFinishedAt: scheduled.toISOString(),
             targetResourceId: subscriptionId,
             observedResourceId: subscriptionId,
-            outcomeObservedAt: scheduled.toISOString(),
           },
         ],
       });

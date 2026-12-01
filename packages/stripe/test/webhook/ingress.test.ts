@@ -689,42 +689,38 @@ describe("Signed schedule ingress", () => {
 
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 describe("Signed invoice ingress", () => {
-  it.effect(
-    "stores historical parent identities and line periods before acknowledging; duplicate is durable",
-    () =>
-      Effect.gen(function* () {
-        const db = yield* openWebhookStore();
-        const handler = makeStripeWebhookIngress({
-          db,
-          tables: app,
-          ...stripeOptions,
-          signingSecret,
-          destination,
-        });
-        assert.strictEqual((yield* handler(signedRequest(snapshot()))).status, 200);
-        const state = yield* billingState(db);
-        assert.strictEqual(state.webhookEvents.length, 1);
-        assert.deepInclude(state.webhookEvents[0]!, {
-          ...emptyWebhookWork,
-          kind: "invoicePaid",
-          eventId: "evt_invoice_paid",
-          type: "invoice.paid",
-          apiVersion: stripeApiVersion,
-          ...destination,
-          subscriptionId: "sub_local",
-          stripeCustomerId: "cus_local",
-          operationId: "operation_local",
-          planVersionId: "version_local",
-          invoiceId: "in_local",
-          invoiceLines: [
-            { subscriptionItemId: "si_local", periodStartsAt: 100, periodEndsAt: 200 },
-          ],
-        });
-        assert.strictEqual(state.webhookEvents[0]!.status, "pending");
-        assert.strictEqual(state.stripeInvoices.length, 0);
-        assert.strictEqual((yield* handler(signedRequest(snapshot()))).status, 200);
-        assert.deepStrictEqual(yield* billingState(db), state);
-      }),
+  it.effect("stores original invoice correlation before acknowledging; duplicate is durable", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const handler = makeStripeWebhookIngress({
+        db,
+        tables: app,
+        ...stripeOptions,
+        signingSecret,
+        destination,
+      });
+      assert.strictEqual((yield* handler(signedRequest(snapshot()))).status, 200);
+      const state = yield* billingState(db);
+      assert.strictEqual(state.webhookEvents.length, 1);
+      assert.deepInclude(state.webhookEvents[0]!, {
+        ...emptyWebhookWork,
+        kind: "invoicePaid",
+        eventId: "evt_invoice_paid",
+        type: "invoice.paid",
+        apiVersion: stripeApiVersion,
+        ...destination,
+        subscriptionId: "sub_local",
+        stripeCustomerId: "cus_local",
+        operationId: "operation_local",
+        planVersionId: "version_local",
+        invoiceId: "in_local",
+      });
+      assert.isFalse(Object.hasOwn(state.webhookEvents[0]!, "invoiceLines"));
+      assert.strictEqual(state.webhookEvents[0]!.status, "pending");
+      assert.strictEqual(state.stripeInvoices.length, 0);
+      assert.strictEqual((yield* handler(signedRequest(snapshot()))).status, 200);
+      assert.deepStrictEqual(yield* billingState(db), state);
+    }),
   );
 
   it.effect.each([
@@ -885,8 +881,27 @@ describe("Signed invoice ingress", () => {
       assert.strictEqual((yield* handler(signedRequest(snapshot()))).status, 200);
       const before = yield* billingState(db);
       const changed = snapshot();
-      changed.data.object.lines.data[0]!.period.end = 201;
+      changed.data.object.id = "in_other";
       assert.strictEqual((yield* handler(signedRequest(changed))).status, 500);
+      assert.deepStrictEqual(yield* billingState(db), before);
+    }),
+  );
+
+  it.effect("does not retain or compare signed periods on duplicate delivery", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const handler = makeStripeWebhookIngress({
+        db,
+        tables: app,
+        ...stripeOptions,
+        signingSecret,
+        destination,
+      });
+      assert.strictEqual((yield* handler(signedRequest(snapshot()))).status, 200);
+      const before = yield* billingState(db);
+      const changed = snapshot();
+      changed.data.object.lines.data[0]!.period.end++;
+      assert.strictEqual((yield* handler(signedRequest(changed))).status, 200);
       assert.deepStrictEqual(yield* billingState(db), before);
     }),
   );

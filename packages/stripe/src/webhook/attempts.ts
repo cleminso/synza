@@ -18,14 +18,6 @@ const failureSchema = Schema.Literals([
   "processing_failed",
 ]);
 
-const diagnostics = {
-  transient_read_failure: "A confirmed transient read failure stopped this attempt.",
-  evidence_unavailable: "Required verification evidence is unavailable.",
-  outcome_unknown: "The processing outcome requires reconciliation.",
-  processing_failed: "Processing stopped without a safe automatic retry.",
-  retry_exhausted: "The automatic processing attempt budget is exhausted.",
-} as const;
-
 const unavailableClaim = () =>
   new SynzaError({ code: "CONFLICT", message: "Webhook processing ownership is unavailable." });
 
@@ -59,7 +51,6 @@ export const claimWebhookEvent = Effect.fnUntraced(function* (
           claimedAt: null,
           nextAttemptAt: null,
           blockedReason: "retry_exhausted",
-          error: diagnostics.retry_exhausted,
           updatedAt: now,
         });
         return null;
@@ -71,7 +62,6 @@ export const claimWebhookEvent = Effect.fnUntraced(function* (
         attemptCount: row.attemptCount + 1,
         nextAttemptAt: null,
         blockedReason: null,
-        error: null,
         updatedAt: now,
       });
       return { eventRowId: row.id, claimId };
@@ -118,7 +108,6 @@ export const recordWebhookFailure = Effect.fnUntraced(function* (
         claimedAt: null,
         nextAttemptAt: retry ? new Date(now.getTime() + webhookRetryDelayMilliseconds) : null,
         blockedReason: retry ? null : reason,
-        error: diagnostics[reason],
         updatedAt: now,
       });
       return { status } as const;

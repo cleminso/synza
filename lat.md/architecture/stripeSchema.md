@@ -33,7 +33,7 @@ Keep fixed billing facts in native columns on their existing owners. Use JSON fo
 | Applied target identity | Native item and Price columns retain the verified pair. |
 | Observed item period | Native timestamps retain the exact applied item's period, not unrelated item observations. |
 | Prepared source binding | Native identity and timestamp columns freeze the first verified source period before provider mutations. |
-| Webhook recovery | Native identity, scope, and work columns; JSON only for renewal `invoiceLines`. |
+| Webhook recovery | Native identity, scope, and correlation columns; no retained renewal line collection. |
 | Terminal resource facts | Native shared receipt keys preserve detachment and completed draft deletion without full historical input. |
 
 This shape adds no tables or observation flags. Serializable acceptance groups related columns. Validate complete or absent groups, ordered periods, and exact conversion to Stripe seconds. Native columns do not enforce these cross-field rules by themselves.
@@ -66,7 +66,7 @@ Operation and recovery facts are local state. [[stripeSchema#Stripe tables#Retai
 
 Money is an exact integer in the currency's minor unit, not a floating-point value. Use the [[schema#Quantity fields|agreed integer representation]].
 
-Selected Stripe resource rows share these operational fields:
+Selected Stripe resource rows share these operational fields. Webhook rows use `receivedAt` instead of `recordedAt`; they retain `updatedAt` and have no `syncedAt`.
 
 | Field | Type | Source | Purpose |
 | --- | --- | --- | --- |
@@ -86,8 +86,8 @@ Customer associations, subscription operations, and version mappings each use on
 
 - A stable `requestId` identifies one request step, not the owning billing operation or Stripe's diagnostic Request ID.
 - Each entry groups the destination, method, route, API version, target, original parameters, attempt origin, and known result needed by its request kind and recovery state.
-- Encode attempt and observation instants as canonical UTC ISO strings. Outcomes are `unresolved`, `verifiedResult`, or `confirmedFailure`.
-- Preserve observation instants and verified result facts where recovery needs them. `senderFinishedAt` records independent sender-stop proof; observing an outcome does not prove the sender stopped.
+- Encode retained attempt and sender-completion instants as canonical UTC ISO strings. Outcomes are `unresolved`, `verifiedResult`, or `confirmedFailure`.
+- Do not retain `outcomeObservedAt`. Preserve verified result facts, destination, request context, and resource identity needed for recovery. `senderFinishedAt` records independent sender-stop proof; observing an outcome does not prove the sender stopped.
 - Preserve original Stripe wire parameter types and values. Exclude credentials and client secrets. Keep monetary verification evidence in dedicated exact [[schema#Quantity fields|quantity fields]], not arbitrary retained request parameters.
 
 Write paths validate entry shape, timestamps, and parameter values before acceptance. Missing facts remain absent; they do not establish failure or permit retry.
@@ -225,7 +225,7 @@ Signed draft deletion soft-deletes an existing draft without rebuilding its summ
 
 `amountPaid` can include payments outside Stripe. Do not infer the outstanding amount from `total - amountPaid`. Financial fields alone do not establish exact operation correlation or applied target terms.
 
-An invoice can cover several assignments. Do not add a single assignment reference that implies otherwise. Invoice-level `period_start` and `period_end` are not exact service coverage. [[stripe#Operation identity and correlation|Operation correlation]] and [[stripeSchema#Stripe tables#Webhook event|signed webhook periods]] remain separate from invoice observations.
+An invoice can cover several assignments. Do not add a single assignment reference that implies otherwise. Invoice-level `period_start` and `period_end` are not exact service coverage. [[stripe#Operation identity and correlation|Operation correlation]] and [[stripe#Payment coverage evidence|verified invoice-line periods]] remain separate from invoice observations.
 
 Local reads expose basic invoice facts, not allocations or permanent line attribution. All invoice projection writers check and advance `observationRevision`. `syncedAt` records provider verification, not transaction acceptance.
 
@@ -270,16 +270,14 @@ Shared receipts retain ownerless terminal evidence under [[stripeNotifications#N
 | `paymentMethodId` | String or null | Signed payment-method recovery input | Index terminal detachment independently of processing status or Customer ownership. |
 | `invoiceId` | String or null | Signed invoice identity | Select invoice work; retain the key for completed draft deletion. |
 | Resource and correlation fields | Nullable native fields | Selected signed facts | Bind Subscription, Checkout, schedule, operation, version, and request identities. |
-| `invoiceLines` | Typed JSON collection or null | Signed renewal item periods | Preserve required historical service periods while renewal work is unfinished. |
 | `status` | `pending`, `processing`, `processed`, or `blocked` | Stripe integration processing state | Separate durable pending work, active claims, accepted completion, and stopped automatic attempts. |
 | `nextAttemptAt` | Timestamp or null | Stripe integration scheduling | Earliest eligible pending attempt; null outside `pending`. |
 | `claimId` | String or null | Stripe integration processing ownership | Prevent a superseded worker from committing; absent before claiming. |
 | `claimedAt` | Timestamp or null | Stripe integration claim acceptance | Record the current accepted claim time for the execution owner's lease calculation. |
 | `attemptCount` | Integer, default `0` | Stripe integration accepted claims | Count accepted initial claims and reclaims, not Stripe SDK retries or redeliveries. |
-| `blockedReason` | String or null | Stripe integration classification | Stable machine reason required for `blocked` work; separate from diagnostic text. |
+| `blockedReason` | String or null | Stripe integration classification | Stable machine reason required for `blocked` work; derive blocked diagnostics from this value. |
 | `receivedAt` | Timestamp | Synza verified receipt | First verified local receipt recorded for this event; inspect receipt-to-processing delay. |
 | `processedAt` | Timestamp or null | Synza successful completion | Successful atomic completion time; null until completion is accepted. |
-| `error` | String or null | Synza processing failure | Sanitized diagnostic from the latest failed processing attempt. |
 
 Processing input belongs to the Stripe integration, not Synza core.
 
@@ -299,11 +297,13 @@ Kind `checkoutCompleted` retains original operation, exact Plan version, metadat
 
 Kind `schedule` retains schedule, Customer, Subscription, released-Subscription, and request correlation identities. Do not store notification phases, schedule status, end behavior, or terminal dates. Verify provider configuration and closure against the captured operation. Preserve successor and acceptance checks. Schedule observations do not activate targets.
 
-Kind `invoicePaid` uses `invoiceLines` with `subscriptionItemId`, `periodStartsAt`, and `periodEndsAt` in Stripe seconds. The renewal consumer requires one item line; ingress can retain several before processing blocks. Parent metadata supplies the original operation and exact version. Paginated historical coverage remains unsupported.
+Kind `invoicePaid` retains correlation to the original invoice and operation, not signed `invoiceLines` or periods. Parent metadata identifies the original operation and exact version. The authoritative item binding comes from retained local applied terms.
+
+See [[stripe#Payment coverage evidence|renewal verification]] and [[stripeNotifications#Notifications and reconciliation|signed admission]] for processing requirements.
 
 Kind `invoice` retains invoice identity and destination, not deleted-draft amounts, memo, URL, or display dates. Completed `invoice.deleted` receipts retain terminal deletion evidence. Pending and blocked receipts do not establish accepted deletion. Deletion creates no financial projection.
 
-An unpaid upgrade can leave its target metadata on later source renewal invoices. For `subscription_cycle` only, resolve the exact retained source owner before verifying source coverage. Use the operation's prepared source binding; source-owner lookup excludes resume aliases. Preserve signed historical periods independently of current observations. Renewal neither activates nor closes the upgrade.
+An unpaid upgrade can leave its target metadata on later source renewal invoices. For `subscription_cycle` only, resolve the exact retained source owner before verifying source coverage. Use the operation's prepared source binding; source-owner lookup excludes resume aliases. Derive both coverage bounds from the original paid invoice, not current Subscription periods. Renewal neither activates nor closes the upgrade.
 
 Require exactly one creating source owner, then match its ID to the prepared binding; duplicate creators return `OUTCOME_UNKNOWN` without billing effects or receipt completion.
 
@@ -317,7 +317,7 @@ A verified original-invoice binding can be accepted with receipt completion whil
 
 For scheduled Free targets, revalidate the original cancellation request and assignment bindings across provider reads. Accepted replay checks original identities without requiring pruned request steps or restoring retired assignments. This is not historical event recovery or general deletion support.
 
-Attempt helpers write fixed sanitized diagnostics. Blocked reasons are `evidence_unavailable`, `outcome_unknown`, `processing_failed`, and `retry_exhausted`. A safe pending retry records the fixed `transient_read_failure` diagnostic without a blocked reason. No raw error or stack is retained.
+Do not store fixed error text or add a diagnostic field or framework. Derive blocked diagnostics from `blockedReason`: `evidence_unavailable`, `outcome_unknown`, `processing_failed`, or `retry_exhausted`. Derive pending-retry diagnostics from `status: pending` and `attemptCount > 0`. This describes current state, not failure history. No raw error or stack is retained.
 
 Matching unfinished duplicates preserve the record. Reject conflicting required work, multiple matching rows, and invalid unfinished facts without replacing evidence. Completed duplicates use scoped event identity and completion; they do not compare cleared historical input. Signed ingress validation remains required.
 
@@ -328,16 +328,16 @@ After provider verification, check completion before comparing unfinished facts.
 Write boundaries must enforce the following state rules; column nullability alone does not enforce them:
 
 - `pending` requires `nextAttemptAt` and no claim fields. It represents both initial work and eligible retries.
-- `processing` requires `claimId` and `claimedAt`, with no `nextAttemptAt`. `attemptCount` is nonnegative; a newly accepted claim has no previous error.
+- `processing` requires `claimId` and `claimedAt`, with no `nextAttemptAt`. `attemptCount` is nonnegative.
 - `processed` requires atomic acceptance of local effects, `processedAt`, and cleared work-only fields and collections. Retain the method key for detachment and invoice key for draft deletion. No other state has `processedAt`.
 - `blocked` requires `blockedReason`. Other states have no blocked reason.
 - Claim fields are absent outside `processing`. `processed` and `blocked` also have no `nextAttemptAt`.
 
 [[stripeExecution#Processing and recovery decisions|Stripe execution]] owns claim freshness, lease expiry, state transitions, retry eligibility, and blocked-work retention. These fields represent that policy; they do not define a separate policy.
 
-Diagnostics support inspection, not replay or billing decisions. An optional diagnostic description may be stored. Exclude credentials, client secrets, raw signed bodies, and unfiltered provider errors. [[authorization#Native data access|Authorization]] denies direct client access.
+Diagnostics support inspection, not replay or billing decisions. Exclude credentials, client secrets, raw signed bodies, and unfiltered provider errors. [[authorization#Native data access|Authorization]] denies direct client access.
 
-Retain diagnostics with webhook records without automatic expiry under [[stripeExecution#Processing and recovery decisions|the retention contract]]. Diagnostics outside the attempt helpers remain implementation work; no custom filtering framework is selected. Required recovery input stays separate from optional diagnostics.
+Retain webhook state without automatic expiry under [[stripeExecution#Processing and recovery decisions|the retention contract]]. Derived diagnostics do not preserve prior failures. Required recovery input remains separate from diagnostic presentation.
 
 ### Plan version mapping
 

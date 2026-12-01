@@ -24,7 +24,6 @@ export const webhookWorkColumns = [
   "observePaymentDefault",
   "scheduleId",
   "releasedSubscriptionId",
-  "invoiceLines",
 ] as const;
 type NativeWork = {
   readonly stripeCustomerId: string | null;
@@ -39,7 +38,6 @@ type NativeWork = {
   readonly observePaymentDefault: boolean | null;
   readonly scheduleId: string | null;
   readonly releasedSubscriptionId: string | null;
-  readonly invoiceLines: unknown;
 };
 
 export type WebhookEvent = NativeWork & {
@@ -57,9 +55,7 @@ export type WebhookEvent = NativeWork & {
   readonly nextAttemptAt: Date | null;
   readonly processedAt: Date | null;
   readonly blockedReason: string | null;
-  readonly error: string | null;
   readonly receivedAt: Date;
-  readonly recordedAt: Date;
   readonly updatedAt: Date;
 };
 
@@ -79,9 +75,7 @@ type WebhookEventInsert = Partial<NativeWork> & {
   readonly nextAttemptAt?: Date | null;
   readonly processedAt?: Date | null;
   readonly blockedReason?: string | null;
-  readonly error?: string | null;
   readonly receivedAt: Date;
-  readonly recordedAt: Date;
   readonly updatedAt: Date;
 };
 
@@ -110,7 +104,7 @@ export function hasValidWebhookState(row: WebhookEvent) {
     !validType(webhookWorkSchemas[row.kind].fields.type, row.type) ||
     !Number.isSafeInteger(row.attemptCount) ||
     row.attemptCount < 0 ||
-    ![row.receivedAt, row.recordedAt, row.updatedAt].every(validInstant)
+    ![row.receivedAt, row.updatedAt].every(validInstant)
   )
     return false;
   const noClaim = row.claimId === null && row.claimedAt === null;
@@ -128,8 +122,7 @@ export function hasValidWebhookState(row: WebhookEvent) {
       noClaim &&
       row.nextAttemptAt === null &&
       row.blockedReason === null &&
-      validInstant(row.processedAt) &&
-      row.error === null
+      validInstant(row.processedAt)
     );
   if (row.processedAt !== null) return false;
   if (row.status === "pending")
@@ -148,8 +141,7 @@ export function hasValidWebhookState(row: WebhookEvent) {
     row.claimId.length > 0 &&
     validInstant(row.claimedAt) &&
     row.nextAttemptAt === null &&
-    row.blockedReason === null &&
-    row.error === null
+    row.blockedReason === null
   );
 }
 
@@ -159,7 +151,7 @@ export const decodeWebhookEventInput = Effect.fnUntraced(function* (row: Webhook
     return yield* Effect.fail(
       new SynzaError({ code: "OUTCOME_UNKNOWN", message: "Stored webhook work is invalid." }),
     );
-  // Select native kind fields so strict decoding also rejects nested JSON excess.
+  // Select native kind fields for strict processing-input decoding.
   // Scheduling and unrelated null columns are not processing input.
   const facts = Object.fromEntries(
     Object.keys(fields).map((key) => [key, row[key as keyof WebhookEvent]]),
@@ -248,7 +240,6 @@ export const markWebhookProcessed = Effect.fnUntraced(function* (
     claimedAt: null,
     nextAttemptAt: null,
     blockedReason: null,
-    error: null,
     updatedAt: now,
   });
 });

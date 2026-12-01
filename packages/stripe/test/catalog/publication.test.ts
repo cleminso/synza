@@ -211,7 +211,6 @@ it.effect("omits verified Price parameters from native catalog storage", () =>
     assert.isString(step!.requestId);
     assert.isString(step!.apiVersion);
     assert.isString(step!.firstAttemptAt);
-    assert.isString(step!.outcomeObservedAt);
   }),
 );
 
@@ -266,10 +265,8 @@ for (const kind of ["product", "price"] as const) {
         {
           ...context,
           outcome: "verifiedResult",
-          outcomeObservedAt: after!.retainedRequests![0]!.outcomeObservedAt,
         },
       ]);
-      assert.isString(after!.retainedRequests![0]!.outcomeObservedAt);
       assert.strictEqual(
         kind === "product" ? after!.stripeProductId : after!.stripePriceId,
         resource.id,

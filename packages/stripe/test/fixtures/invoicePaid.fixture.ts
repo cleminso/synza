@@ -72,13 +72,6 @@ export const seedInvoicePaid = Effect.fnUntraced(function* (db: JazzDb) {
       operationId: seed.sourceOperationId,
       planVersionId: seed.paidVersionId,
       invoiceId: "in_renewal",
-      invoiceLines: [
-        {
-          subscriptionItemId: seed.subscriptionItemId,
-          periodStartsAt: boundary / 1000,
-          periodEndsAt: renewalEndsAt / 1000,
-        },
-      ],
     } satisfies WebhookProcessingInput,
   };
 });
@@ -191,9 +184,15 @@ export function makeInvoicePaidTransport(seed: Effect.Success<ReturnType<typeof 
       else if (url.pathname === `/v1/invoices/${invoice.id}`) {
         await transport.beforeInvoiceRead?.();
         data = invoice;
-      } else if (url.pathname === `/v1/invoices/${invoice.id}/lines`)
-        data = list([line], url.pathname);
-      else throw new Error(`Unexpected Stripe read: ${path}`);
+      } else if (url.pathname === `/v1/invoices/${invoice.id}/lines`) {
+        const after = url.searchParams.get("starting_after");
+        const offset = after ? transport.lines.findIndex((entry) => entry.id === after) + 1 : 0;
+        const page = transport.lines.slice(offset, offset + transport.linePageSize);
+        data = {
+          ...list(page, url.pathname),
+          has_more: offset + page.length < transport.lines.length,
+        };
+      } else throw new Error(`Unexpected Stripe read: ${path}`);
       const snapshot = structuredClone(data);
       return {
         getStatusCode: () => 200,
@@ -210,6 +209,8 @@ export function makeInvoicePaidTransport(seed: Effect.Success<ReturnType<typeof 
     httpClient,
     invoice,
     line,
+    lines: [line],
+    linePageSize: 100,
     payment,
     subscription,
     requests,

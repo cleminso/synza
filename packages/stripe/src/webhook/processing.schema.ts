@@ -99,7 +99,6 @@ const upgradeInput = Schema.Struct({
   requestKey: Schema.NullOr(Schema.NonEmptyString),
   invoiceId: Schema.NullOr(Schema.NonEmptyString),
 });
-const stripeSeconds = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const InvoiceEventTypeSchema = Schema.Literals([
   "invoice.created",
   "invoice.updated",
@@ -122,21 +121,12 @@ const invoiceInput = Schema.Struct({
   subscriptionId: Schema.Null,
   requestKey: Schema.Null,
 });
-// Preserve original subscription-line periods, not the invoice aggregation window.
-export const InvoiceLinesSchema = Schema.Array(
-  Schema.Struct({
-    subscriptionItemId: Schema.NonEmptyString,
-    periodStartsAt: stripeSeconds,
-    periodEndsAt: stripeSeconds,
-  }).check(Schema.makeFilter((line) => line.periodEndsAt > line.periodStartsAt)),
-).check(Schema.isMinLength(1));
 const invoicePaidInput = Schema.Struct({
   ...WebhookIdentityFields,
   ...subscriptionFields,
   type: Schema.Literal("invoice.paid"),
   kind: Schema.Literal("invoicePaid"),
   invoiceId: Schema.NonEmptyString,
-  invoiceLines: InvoiceLinesSchema,
 });
 export const ScheduleEventTypeSchema = Schema.Literals([
   "subscription_schedule.created",

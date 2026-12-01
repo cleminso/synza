@@ -903,7 +903,7 @@ describe("Assembled Stripe billing", () => {
         assert.isNotNull(unresolved.claimedAt);
         assert.strictEqual(unresolved.attemptCount, 1);
         assert.isNull(unresolved.processedAt);
-        assert.isNull(unresolved.error);
+        assert.isFalse(Object.hasOwn(unresolved, "error"));
         assert.isNull(unresolved.blockedReason);
         assert.deepInclude(unresolved, seed.input);
         assert.deepStrictEqual(retained, original);
@@ -935,12 +935,12 @@ describe("Assembled Stripe billing", () => {
         assert.strictEqual(completed.eventId, unresolved.eventId);
         assertCompactedWebhookWork(completed);
         assert.deepStrictEqual(completed.receivedAt, unresolved.receivedAt);
-        assert.deepStrictEqual(completed.recordedAt, unresolved.recordedAt);
+        assert.isFalse(Object.hasOwn(completed, "recordedAt"));
         assert.strictEqual(completed.attemptCount, 2);
         assert.isNull(completed.claimId);
         assert.isNull(completed.claimedAt);
         assert.isNotNull(completed.processedAt);
-        assert.isNull(completed.error);
+        assert.isFalse(Object.hasOwn(completed, "error"));
         assert.isNull(completed.blockedReason);
         const assignment = after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!;
         assert.deepStrictEqual(assignment.coverageEndsAt, new Date(renewalEndsAt));

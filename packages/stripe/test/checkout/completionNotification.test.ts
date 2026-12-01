@@ -149,7 +149,6 @@ function assertActivated(
   assert.deepStrictEqual(request, {
     ...seed.request,
     outcome: "verifiedResult",
-    outcomeObservedAt: new Date(boundary).toISOString(),
   });
   assert.lengthOf(after.stripeInvoices, 1);
   assert.strictEqual(after.stripeInvoices[0]!.invoiceId, "in_checkout");
@@ -1122,7 +1121,6 @@ describe("checkout.session.completed acceptance", () => {
                 {
                   ...seed.request,
                   outcome: "verifiedResult",
-                  outcomeObservedAt: new Date(boundary).toISOString(),
                 },
               ],
             });
@@ -1191,7 +1189,6 @@ describe("checkout.session.completed acceptance", () => {
         assert.strictEqual(deletion.outcome, "unresolved");
         assert.strictEqual(deletion.targetResourceId, seed.stripeCustomerId);
         assert.isUndefined(deletion.observedResourceId);
-        assert.isUndefined(deletion.outcomeObservedAt);
         assert.deepStrictEqual(
           transport.requests.filter((request) => request.method !== "GET"),
           [{ method: "DELETE", path: `/v1/customers/${seed.stripeCustomerId}` }],

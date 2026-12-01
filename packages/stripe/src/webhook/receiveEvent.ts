@@ -142,9 +142,7 @@ export const receiveWebhookEvent = Effect.fnUntraced(function* (
         claimedAt: null,
         processedAt: null,
         blockedReason: null,
-        error: null,
         receivedAt: now,
-        recordedAt: now,
         updatedAt: now,
       });
       return { eventRowId: row.id, duplicate: false };

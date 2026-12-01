@@ -252,7 +252,6 @@ describe("Customer cleanup progress", () => {
         // Inspect raw stored JSON, not a decoder that can discard excess fields.
         for (const entry of [...pending, ...retained]) {
           assert.notProperty(entry, "parameters");
-          assert.notProperty(entry, "outcomeObservedAt");
         }
       }),
   );

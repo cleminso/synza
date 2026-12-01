@@ -367,7 +367,6 @@ it.effect("historical settlement preserves all current alias observations", () =
         kind: "coverage",
         operationId: seed.sourceOperationId,
         invoiceId: seed.input.invoiceId,
-        ...seed.input.invoiceLines[0],
       },
     );
     const after = yield* billingState(db);

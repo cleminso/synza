@@ -215,7 +215,6 @@ const writeStripeCatalog = Effect.fnUntraced(function* <
       ...verifiedStep,
       outcome: "verifiedResult",
       observedResourceId: resource.id,
-      outcomeObservedAt: (yield* DateTime.nowAsDate).toISOString(),
     },
   );
   return resource;

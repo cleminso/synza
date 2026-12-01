@@ -1091,7 +1091,6 @@ const recoverPaidRemoval = Effect.fnUntraced(function* (
                 ...request,
                 outcome: "verifiedResult" as const,
                 observedResourceId: created.id,
-                outcomeObservedAt: now.toISOString(),
               }
             : request,
         ),

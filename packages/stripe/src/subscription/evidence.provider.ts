@@ -62,11 +62,11 @@ type SubscriptionEvidenceOptions = {
         readonly subscriptionId: string;
         readonly invoiceId: string;
         readonly subscriptionItemId: string;
-        readonly assignmentId: string;
         readonly livemode: boolean;
-        /** Exact service-period bounds from the intended coverage, in Stripe seconds. */
-        readonly periodStartsAt: number;
-        readonly periodEndsAt: number;
+        /** Scheduled activation also verifies the already observed applied-item period. */
+        readonly expectedPeriod?:
+          | { readonly startsAt: number; readonly endsAt: number }
+          | undefined;
         /** Observed upgrade metadata, after its retained source owner is resolved. */
         readonly invoiceCorrelation?:
           | {
@@ -128,11 +128,6 @@ const readSubscriptionIdentity = Effect.fnUntraced(function* (
           intent.subscriptionItemId.length > 0 &&
           typeof intent.livemode === "boolean",
       );
-      requireEvidence(
-        intent.assignmentId.length > 0 && intent.periodStartsAt < intent.periodEndsAt,
-      );
-      instant(intent.periodStartsAt);
-      instant(intent.periodEndsAt);
       return { subscriptionId: intent.subscriptionId, livemode: intent.livemode };
     },
     catch: unknownOutcome,
@@ -149,13 +144,10 @@ function verifyInvoiceObligation(options: {
   readonly productId: string;
   readonly subscriptionId: string;
   readonly livemode: boolean;
-  readonly item: {
-    readonly id: string;
-    readonly current_period_start: number;
-    readonly current_period_end: number;
-  };
+  readonly subscriptionItemId: string;
+  readonly expectedPeriod?: { readonly startsAt: number; readonly endsAt: number } | undefined;
 }) {
-  const { invoice, line, terms, item, subscriptionId, livemode } = options;
+  const { invoice, line, terms, subscriptionId, livemode, expectedPeriod } = options;
   const lineParent = line.parent?.subscription_item_details;
   requireEvidence(
     line.invoice === invoice.id &&
@@ -166,14 +158,19 @@ function verifyInvoiceObligation(options: {
         line.quantity_decimal.toString().replace(/\.0+$/, "") === "1") &&
       line.parent?.type === "subscription_item_details" &&
       lineParent?.subscription === subscriptionId &&
-      lineParent.subscription_item === item.id &&
+      lineParent.subscription_item === options.subscriptionItemId &&
       lineParent.proration === false &&
-      line.period.start === item.current_period_start &&
-      line.period.end === item.current_period_end &&
+      (expectedPeriod === undefined ||
+        (line.period.start === expectedPeriod.startsAt &&
+          line.period.end === expectedPeriod.endsAt)) &&
       line.pricing?.type === "price_details" &&
       resourceId(line.pricing.price_details?.price) === options.priceId &&
       line.pricing.price_details?.product === options.productId,
   );
+  const periodStartsAt = instant(line.period.start);
+  const periodEndsAt = instant(line.period.end);
+  requireEvidence(line.period.start < line.period.end);
+  return { periodStartsAt, periodEndsAt };
 }
 
 const readSubscriptionCoverage = Effect.fnUntraced(function* (
@@ -228,44 +225,44 @@ const readSubscriptionCoverage = Effect.fnUntraced(function* (
   });
   // Existing-assignment coverage is established by the original invoice line,
   // not the mutable current item, latest invoice, or Subscription metadata.
-  let item: {
-    readonly id: string;
-    readonly current_period_start: number;
-    readonly current_period_end: number;
-  };
+  let subscriptionItemId: string;
+  let expectedPeriod: { readonly startsAt: number; readonly endsAt: number } | undefined;
   if (intent.kind !== "coverage") {
     const currentItem = yield* appliedItem(stripe, subscription, options.priceId, terms);
     if (!currentItem) return undefined;
-    item = currentItem;
+    subscriptionItemId = currentItem.id;
+    expectedPeriod = {
+      startsAt: currentItem.current_period_start,
+      endsAt: currentItem.current_period_end,
+    };
   } else {
     const price = yield* Effect.tryPromise({
       try: () => stripe.prices.retrieve(options.priceId, {}, requestOptions),
       catch: unknownOutcome,
     });
     yield* verifyPrice(stripe, price, options.priceId, terms);
-    item = yield* Effect.try({
+    subscriptionItemId = yield* Effect.try({
       try: () => {
         requireEvidence(price.livemode === livemode);
-        return {
-          id: intent.subscriptionItemId,
-          current_period_start: intent.periodStartsAt,
-          current_period_end: intent.periodEndsAt,
-        };
+        return intent.subscriptionItemId;
       },
       catch: unknownOutcome,
     });
+    expectedPeriod = intent.expectedPeriod;
   }
   return yield* Effect.try({
     try: () => {
-      const periodStartsAt = instant(item.current_period_start);
-      const periodEndsAt = instant(item.current_period_end);
-      requireEvidence(item.current_period_start < item.current_period_end);
       const now = options.now.getTime();
-      if (
-        intent.kind === "checkout" &&
-        (now < item.current_period_start * 1000 || now >= item.current_period_end * 1000)
-      )
-        return undefined;
+      if (expectedPeriod !== undefined) {
+        instant(expectedPeriod.startsAt);
+        instant(expectedPeriod.endsAt);
+        requireEvidence(expectedPeriod.startsAt < expectedPeriod.endsAt);
+        if (
+          intent.kind === "checkout" &&
+          (now < expectedPeriod.startsAt * 1000 || now >= expectedPeriod.endsAt * 1000)
+        )
+          return undefined;
+      }
       const invoiceId =
         intent.kind !== "checkout" ? intent.invoiceId : resourceId(subscription.latest_invoice);
       if (!invoiceId) return undefined;
@@ -273,9 +270,8 @@ const readSubscriptionCoverage = Effect.fnUntraced(function* (
         subscription,
         subscriptionId,
         livemode,
-        item,
-        periodStartsAt,
-        periodEndsAt,
+        subscriptionItemId,
+        expectedPeriod,
         invoiceId,
       };
     },
@@ -293,7 +289,7 @@ const verifySubscriptionInvoice = Effect.fnUntraced(function* (
   invoiceRevision: InvoiceRevision,
 ): Effect.fn.Return<VerifiedSubscriptionEvidence | undefined, SynzaError> {
   const { stripe, terms, operationId, planVersionId, stripeCustomerId, intent } = options;
-  const { subscription, subscriptionId, livemode, item, periodStartsAt, periodEndsAt, invoiceId } =
+  const { subscription, subscriptionId, livemode, subscriptionItemId, expectedPeriod, invoiceId } =
     coverage;
   const requestOptions = stripeRequestOptions;
   const invoice = yield* Effect.tryPromise({
@@ -334,23 +330,27 @@ const verifySubscriptionInvoice = Effect.fnUntraced(function* (
   const lines = yield* completeListEffect(() =>
     stripe.invoices.listLineItems(invoiceId, { limit: 100 }, requestOptions),
   ).pipe(Effect.mapError(unknownOutcome));
-  yield* Effect.try({
+  const { periodStartsAt, periodEndsAt } = yield* Effect.try({
     try: () => {
       const targetLines = lines.filter(
         (line) =>
           line.parent?.type === "subscription_item_details" &&
-          line.parent.subscription_item_details?.subscription_item === item.id &&
+          line.parent.subscription_item_details?.subscription_item === subscriptionItemId &&
           line.pricing?.type === "price_details" &&
           resourceId(line.pricing.price_details?.price) === options.priceId &&
-          line.period.start === item.current_period_start &&
-          line.period.end === item.current_period_end,
+          (intent.kind === "coverage" && expectedPeriod === undefined
+            ? line.parent.subscription_item_details.subscription === subscriptionId &&
+              line.parent.subscription_item_details.proration === false
+            : line.period.start === expectedPeriod?.startsAt &&
+              line.period.end === expectedPeriod?.endsAt),
       );
       requireEvidence(targetLines.length === 1);
-      verifyInvoiceObligation({
+      return verifyInvoiceObligation({
         invoice,
         line: targetLines[0]!,
         terms,
-        item,
+        subscriptionItemId,
+        expectedPeriod,
         subscriptionId,
         livemode,
         priceId: options.priceId,
@@ -367,13 +367,11 @@ const verifySubscriptionInvoice = Effect.fnUntraced(function* (
       return {
         verifiedAt,
         invoiceRevision,
-        subscriptionItemId: item.id,
+        subscriptionItemId,
         periodStartsAt,
         periodEndsAt,
         appliedTerms:
-          intent.kind !== "coverage"
-            ? { subscriptionItemId: item.id, priceId: options.priceId }
-            : null,
+          intent.kind !== "coverage" ? { subscriptionItemId, priceId: options.priceId } : null,
         cancelAtPeriodEnd: subscription.cancel_at_period_end,
         subscriptionScheduleId,
         status: subscription.status,

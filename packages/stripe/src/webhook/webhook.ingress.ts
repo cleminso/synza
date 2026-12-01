@@ -153,6 +153,10 @@ const renewalInvoiceKind = Schema.Struct({
     subscription_details: Schema.Struct({ metadata: Schema.Record(Schema.String, Schema.Unknown) }),
   }),
 });
+const servicePeriod = Schema.Struct({
+  start: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  end: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+}).check(Schema.makeFilter((period) => period.end > period.start));
 const upgradeInvoiceSnapshot = Schema.Struct({
   id: Schema.NonEmptyString,
   object: Schema.Literal("invoice"),
@@ -186,7 +190,7 @@ const correlationMetadata = (metadata: Readonly<Record<string, string>> | null) 
 // Internal only. Setup owns lifecycle admission and the trusted destination.
 // No provider requests run here. Acknowledgment confirms receipt, not settlement.
 // Lifecycle work verifies current state for the original operation; it is not
-// historical replay. Invoice lines retain history that current reads cannot recover.
+// historical replay. Renewal periods come from the identified original paid invoice.
 export function makeStripeWebhookIngress(options: {
   readonly db: JazzDb;
   readonly tables: WebhookTables;
@@ -402,23 +406,17 @@ export function makeStripeWebhookIngress(options: {
       const parent = invoice.parent.subscription_details;
       const subscriptionId = resourceId(parent.subscription);
       const lineIds = new Set<string>();
-      const lines: Array<{
-        subscriptionItemId: string;
-        periodStartsAt: number;
-        periodEndsAt: number;
-      }> = [];
+      let hasSubscriptionLine = false;
       for (const line of invoice.lines.data) {
         if (lineIds.has(line.id)) return yield* Effect.fail("invalid");
         lineIds.add(line.id);
         if (line.parent.type === "invoice_item_details") continue;
         const details = line.parent.subscription_item_details;
-        if (details.subscription !== subscriptionId) return yield* Effect.fail("invalid");
-        lines.push({
-          subscriptionItemId: details.subscription_item,
-          periodStartsAt: line.period.start,
-          periodEndsAt: line.period.end,
-        });
+        if (details.subscription !== subscriptionId || !Schema.is(servicePeriod)(line.period))
+          return yield* Effect.fail("invalid");
+        hasSubscriptionLine = true;
       }
+      if (!hasSubscriptionLine) return yield* Effect.fail("invalid");
       return yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema)({
         ...identity,
         kind: "invoicePaid",
@@ -427,7 +425,6 @@ export function makeStripeWebhookIngress(options: {
         operationId: parent.metadata[operationMetadataKey],
         planVersionId: parent.metadata[versionMetadataKey],
         invoiceId: invoice.id,
-        invoiceLines: lines,
       });
     }).pipe(Effect.result);
     if (decoded._tag === "Failure") return new Response(null, { status: 400 });

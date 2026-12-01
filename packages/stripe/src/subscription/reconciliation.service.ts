@@ -51,9 +51,6 @@ type ReconciliationInput =
       /** Original invoice operation, not the newest operation on the remote Subscription. */
       readonly operationId: string;
       readonly invoiceId: string;
-      readonly subscriptionItemId: string;
-      readonly periodStartsAt: number;
-      readonly periodEndsAt: number;
     }
   | { readonly kind: "lifecycle"; readonly operationId: string };
 
@@ -238,8 +235,6 @@ export const resolveSourceObservationOwner = Effect.fnUntraced(function* (
         return yield* Effect.fail(unknownEvidence());
     }
   }
-  if (requested.kind === "coverage" && requested.periodStartsAt < context.boundary)
-    return yield* Effect.fail(unknownEvidence());
   const operations = yield* tx.all(
     tables.synza_stripe_subscription.where({ customerId: observed.customerId }),
   );
@@ -259,8 +254,6 @@ export const resolveSourceObservationOwner = Effect.fnUntraced(function* (
     try: () => readAppliedTerms(owner, true),
     catch: unknownEvidence,
   });
-  if (requested.kind === "coverage" && applied.subscriptionItemId !== requested.subscriptionItemId)
-    return yield* Effect.fail(unknownEvidence());
   if (upgrade) {
     const parameters = yield* Schema.decodeUnknownEffect(UpgradeParametersSchema, {
       onExcessProperty: "error",
@@ -268,7 +261,7 @@ export const resolveSourceObservationOwner = Effect.fnUntraced(function* (
     if (parameters.items[0].id !== applied.subscriptionItemId)
       return yield* Effect.fail(unknownEvidence());
   }
-  return { observed, requests, owner, sourceVersion };
+  return { observed, requests, owner, sourceVersion, boundary: context.boundary };
 });
 
 // @lat: [[stripe#Operation identity and correlation]]
@@ -670,11 +663,6 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
       captured.scope !== `${expected.accountId}:${expected.livemode}`)
   )
     return yield* Effect.fail(unknownEvidence());
-  if (
-    input.kind === "coverage" &&
-    input.subscriptionItemId !== captured.sourceTerms.subscriptionItemId
-  )
-    return yield* Effect.fail(unknownEvidence());
   return Effect.gen(function* () {
     const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
     const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
@@ -702,6 +690,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
         owner.observed.sourceAssignmentId !== original.observed.sourceAssignmentId ||
         owner.observed.sourceSubscriptionId !== original.observed.sourceSubscriptionId ||
         owner.observed.planVersionId !== original.observed.planVersionId ||
+        owner.boundary !== original.boundary ||
         !sameRequests(owner.requests, original.requests)
       )
         return yield* Effect.fail(conflict());
@@ -724,10 +713,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
           kind: "coverage",
           subscriptionId: captured.subscriptionId,
           invoiceId: input.invoiceId,
-          subscriptionItemId: input.subscriptionItemId,
-          assignmentId: captured.assignment.id,
-          periodStartsAt: input.periodStartsAt,
-          periodEndsAt: input.periodEndsAt,
+          subscriptionItemId: captured.sourceTerms.subscriptionItemId,
           ...(initial.coverageOwner
             ? {
                 invoiceCorrelation: {
@@ -740,6 +726,14 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
         },
       });
       if (!evidence) return yield* Effect.fail(unknownEvidence());
+      // @lat: [[stripe#Payment coverage evidence]]
+      // Renewal may carry upgrade metadata. Its verified period must not start
+      // before the independently retained source boundary.
+      if (
+        initial.coverageOwner &&
+        Date.parse(evidence.periodStartsAt) < initial.coverageOwner.boundary * 1000
+      )
+        return yield* Effect.fail(unknownEvidence());
       return (tx: JazzTransaction) =>
         Effect.gen(function* () {
           yield* revalidateSourceOwner(tx);
@@ -885,10 +879,11 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
           subscriptionId: captured.subscriptionId,
           subscriptionItemId: item.id,
           invoiceId,
-          assignmentId: captured.assignment.id,
           livemode: destination.livemode,
-          periodStartsAt: item.current_period_start,
-          periodEndsAt: item.current_period_end,
+          expectedPeriod: {
+            startsAt: item.current_period_start,
+            endsAt: item.current_period_end,
+          },
         },
       });
       if (

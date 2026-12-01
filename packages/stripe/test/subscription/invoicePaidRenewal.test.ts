@@ -28,20 +28,116 @@ import { boundary, sourceStartsAt } from "../fixtures/scheduledFree.fixture.ts";
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 // Native Jazz acceptance and provider HTTP doubles; no live settlement or signatures.
 describe("invoice.paid renewal acceptance", () => {
+  it.effect("derives coverage from the original invoice rather than signed periods", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedInvoicePaid(db);
+      yield* TestClock.setTime(boundary);
+      const transport = makeInvoicePaidTransport(seed);
+      const verifiedEnd = renewalEndsAt / 1000 + 60;
+      transport.line.period.end = verifiedEnd;
+      const receipt = yield* receiveWebhookEvent({ db, tables: app }, seed.input);
+      const claim = (yield* claimWebhookEvent({ db, tables: app }, receipt))!;
+      yield* consumeInvoicePaid(
+        {
+          db,
+          tables: app,
+          apiKey: "unused-local-key",
+          stripeConfig: { httpClient: transport.httpClient },
+        },
+        claim,
+      );
+      const after = yield* billingState(db);
+      assert.deepStrictEqual(
+        after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!.coverageEndsAt,
+        new Date(verifiedEnd * 1000),
+      );
+      assert.strictEqual(after.webhookEvents[0]!.status, "processed");
+      assert(transport.requests.every((request) => request.method === "GET"));
+    }),
+  );
+
+  it.effect("ignores prorations and other Subscriptions when selecting renewal evidence", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedInvoicePaid(db);
+      yield* TestClock.setTime(boundary);
+      const transport = makeInvoicePaidTransport(seed);
+      const proration = structuredClone(transport.line);
+      proration.id = "il_proration";
+      proration.parent.subscription_item_details.proration = true;
+      const unrelated = structuredClone(transport.line);
+      unrelated.id = "il_unrelated";
+      unrelated.parent.subscription_item_details.subscription = "sub_other";
+      transport.lines.unshift(proration, unrelated);
+      transport.linePageSize = 1;
+      const receipt = yield* receiveWebhookEvent({ db, tables: app }, seed.input);
+      const claim = (yield* claimWebhookEvent({ db, tables: app }, receipt))!;
+      const before = yield* billingState(db);
+      yield* consumeInvoicePaid(
+        {
+          db,
+          tables: app,
+          apiKey: "unused-local-key",
+          stripeConfig: { httpClient: transport.httpClient },
+        },
+        claim,
+      );
+      const after = yield* billingState(db);
+      assert.deepStrictEqual(
+        after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!.coverageEndsAt,
+        new Date(renewalEndsAt),
+      );
+      assert.strictEqual(after.webhookEvents[0]!.status, "processed");
+      assertRenewedAllowances(before, after, seed);
+    }),
+  );
+
+  it.effect.each(["period", "quantity", "product"] as const)(
+    "rejects ambiguous renewal candidates before checking their %s",
+    (field) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedInvoicePaid(db);
+        yield* TestClock.setTime(boundary);
+        const transport = makeInvoicePaidTransport(seed);
+        const duplicate = structuredClone(transport.line);
+        duplicate.id = "il_ambiguous";
+        if (field === "period") duplicate.period.end++;
+        if (field === "quantity") duplicate.quantity = 2;
+        if (field === "product") duplicate.pricing.price_details.product = "prod_other";
+        transport.lines.push(duplicate);
+        transport.linePageSize = 1;
+        const receipt = yield* receiveWebhookEvent({ db, tables: app }, seed.input);
+        const claim = (yield* claimWebhookEvent({ db, tables: app }, receipt))!;
+        const before = yield* billingState(db);
+        const error = yield* Effect.flip(
+          consumeInvoicePaid(
+            {
+              db,
+              tables: app,
+              apiKey: "unused-local-key",
+              stripeConfig: { httpClient: transport.httpClient },
+            },
+            claim,
+          ),
+        );
+        assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
+        assert.deepStrictEqual(yield* billingState(db), before);
+        assert(transport.requests.every((request) => request.method === "GET"));
+      }),
+  );
+
   it.effect("rejects noncontiguous settlement without retaining its invoice observation", () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
       const seed = yield* seedInvoicePaid(db);
       yield* TestClock.setTime(boundary + 1000);
       const startsAt = boundary / 1000 + 1;
-      const input = {
-        ...seed.input,
-        invoiceLines: [{ ...seed.input.invoiceLines[0], periodStartsAt: startsAt }],
-      };
       const transport = makeInvoicePaidTransport(seed);
       transport.line.period.start = startsAt;
       transport.invoice.period_start = startsAt;
-      const receipt = yield* receiveWebhookEvent({ db, tables: app }, input);
+      const receipt = yield* receiveWebhookEvent({ db, tables: app }, seed.input);
       const claim = (yield* claimWebhookEvent({ db, tables: app }, receipt))!;
       const before = yield* billingState(db);
       const error = yield* Effect.flip(
@@ -106,18 +202,15 @@ describe("invoice.paid renewal acceptance", () => {
   );
 
   // @lat: [[stripe#Operation identity and correlation]]
-  it.effect("rejects a mismatched renewal item during binding before provider reads", () =>
+  it.effect("rejects an original invoice with no matching retained renewal item", () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
       const seed = yield* seedInvoicePaid(db);
       yield* TestClock.setTime(boundary);
-      const input = {
-        ...seed.input,
-        invoiceLines: [{ ...seed.input.invoiceLines[0], subscriptionItemId: "si_unrelated" }],
-      };
-      const receipt = yield* receiveWebhookEvent({ db, tables: app }, input);
+      const receipt = yield* receiveWebhookEvent({ db, tables: app }, seed.input);
       const claim = (yield* claimWebhookEvent({ db, tables: app }, receipt))!;
       const transport = makeInvoicePaidTransport(seed);
+      transport.line.parent.subscription_item_details.subscription_item = "si_unrelated";
       const before = yield* billingState(db);
       const error = yield* Effect.flip(
         consumeInvoicePaid(
@@ -132,7 +225,8 @@ describe("invoice.paid renewal acceptance", () => {
       );
       assert(error instanceof SynzaError);
       assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
-      assert.lengthOf(transport.requests, 0);
+      assert.isNotEmpty(transport.requests);
+      assert(transport.requests.every((request) => request.method === "GET"));
       assert.deepStrictEqual(yield* billingState(db), before);
     }),
   );
@@ -328,13 +422,6 @@ describe("invoice.paid renewal acceptance", () => {
           ...seed.input,
           invoiceId: "in_older",
           eventId: "evt_older",
-          invoiceLines: [
-            {
-              subscriptionItemId: seed.subscriptionItemId,
-              periodStartsAt: sourceStartsAt / 1000,
-              periodEndsAt: boundary / 1000,
-            },
-          ] as const,
         };
         const oldTransport = makeInvoicePaidTransport(seed);
         oldTransport.invoice.id = older.invoiceId;

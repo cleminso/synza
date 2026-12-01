@@ -671,7 +671,6 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
               ...request,
               outcome: "verifiedResult" as const,
               observedResourceId: invoiceId,
-              outcomeObservedAt: at.toISOString(),
             }
           : request,
       );

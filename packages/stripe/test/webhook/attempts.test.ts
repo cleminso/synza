@@ -122,7 +122,8 @@ describe("Webhook attempt acceptance", () => {
         assert.isNotNull(claim);
         const active = (yield* billingState(db)).webhookEvents[0]!;
         assert.strictEqual(active.attemptCount, attempt);
-        assert.isNull(active.error);
+        assert.isFalse(Object.hasOwn(active, "error"));
+        assert.isFalse(Object.hasOwn(active, "recordedAt"));
         const result = yield* recordWebhookFailure(options, {
           ...claim!,
           failure: "transient_read_failure",
@@ -134,19 +135,20 @@ describe("Webhook attempt acceptance", () => {
         assert.strictEqual(row.eventId, original.webhookEvents[0]!.eventId);
         assert.deepInclude(row, processingInput);
         assert.deepStrictEqual(row.receivedAt, new Date(1_000));
-        assert.deepStrictEqual(row.recordedAt, new Date(1_000));
         assert.deepStrictEqual(row.updatedAt, new Date(now));
         assert.isNull(row.claimId);
         assert.isNull(row.claimedAt);
         assert.isNull(row.processedAt);
         assert.strictEqual(row.attemptCount, attempt);
-        assert.isNotEmpty(row.error);
+        assert.isFalse(Object.hasOwn(row, "error"));
+        assert.isFalse(Object.hasOwn(row, "recordedAt"));
         if (attempt < webhookAttemptLimit) {
           assert.strictEqual(result.status, "pending");
           assert.strictEqual(row.status, "pending");
           assert.isNull(row.blockedReason);
           assert.deepStrictEqual(row.nextAttemptAt, new Date(now + webhookRetryDelayMilliseconds));
           assert.isNull(yield* claimWebhookEvent(options, receipt));
+          assert.deepStrictEqual(yield* billingState(db), state);
           now += webhookRetryDelayMilliseconds;
           yield* TestClock.setTime(now);
         } else {
@@ -180,7 +182,7 @@ describe("Webhook attempt acceptance", () => {
         const after = yield* billingState(db);
         const row = after.webhookEvents[0]!;
         assert.strictEqual(row.blockedReason, failure);
-        assert.isNotEmpty(row.error);
+        assert.isFalse(Object.hasOwn(row, "error"));
         assert.deepStrictEqual(after, {
           ...before,
           webhookEvents: [
@@ -188,7 +190,6 @@ describe("Webhook attempt acceptance", () => {
               ...before.webhookEvents[0]!,
               status: "blocked",
               blockedReason: failure,
-              error: row.error,
               claimId: null,
               claimedAt: null,
             },
@@ -223,7 +224,7 @@ describe("Webhook attempt acceptance", () => {
       assert.isNull(yield* claimWebhookEvent(options, receipt));
       const after = yield* billingState(db);
       const row = after.webhookEvents[0]!;
-      assert.isNotEmpty(row.error);
+      assert.isFalse(Object.hasOwn(row, "error"));
       assert.deepStrictEqual(after, {
         ...before,
         webhookEvents: [
@@ -233,7 +234,6 @@ describe("Webhook attempt acceptance", () => {
             claimId: null,
             claimedAt: null,
             blockedReason: "retry_exhausted",
-            error: row.error,
             updatedAt: new Date(now),
           },
         ],
@@ -259,7 +259,6 @@ describe("Webhook attempt acceptance", () => {
           status: "pending",
           nextAttemptAt: new Date(1_000),
           receivedAt: new Date(1_000),
-          recordedAt: new Date(1_000),
           updatedAt: new Date(1_000),
         }),
       );
@@ -296,7 +295,6 @@ describe("Webhook attempt acceptance", () => {
             status: "pending",
             nextAttemptAt: new Date(1_000),
             receivedAt: new Date(1_000),
-            recordedAt: new Date(1_000),
             updatedAt: new Date(1_000),
           });
         }),

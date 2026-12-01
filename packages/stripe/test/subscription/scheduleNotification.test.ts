@@ -364,7 +364,6 @@ describe("Schedule notification acceptance", () => {
         assert.strictEqual(receipt.eventId, beforeReceipt.eventId);
         assertCompactedWebhookWork(receipt);
         assert.deepStrictEqual(receipt.receivedAt, beforeReceipt.receivedAt);
-        assert.deepStrictEqual(receipt.recordedAt, beforeReceipt.recordedAt);
         assert.strictEqual(receipt.attemptCount, 1);
         assert.deepStrictEqual(
           { ...after, webhookEvents: retained.before.webhookEvents },
