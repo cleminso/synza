@@ -83,15 +83,18 @@ Do not assume zero amounts, provider statuses, or cancellation settings before v
 Customer associations, subscription operations, and version mappings each use one nullable typed JSON `retainedRequests` array for recovery-needed requests, not permanent history.
 
 - A stable `requestId` identifies one request step, not the owning billing operation or Stripe's diagnostic Request ID.
-- Each entry groups available destination, method, route, original key, API version, target, parameters, attempt origin, and known result. No separate parameter map is selected.
+- Each entry groups the destination, method, route, API version, target, original parameters, attempt origin, and known result needed by its request kind and recovery state.
 - Encode attempt and observation instants as canonical UTC ISO strings. Outcomes are `unresolved`, `verifiedResult`, or `confirmedFailure`.
+- Preserve observation instants and verified result facts where recovery needs them. `senderFinishedAt` records independent sender-stop proof; observing an outcome does not prove the sender stopped.
 - Preserve original Stripe wire parameter types and values. Exclude credentials and client secrets. Keep monetary verification evidence in dedicated exact [[schema#Quantity fields|quantity fields]], not arbitrary retained request parameters.
 
-Grouping removes the need to keep a separate parameter map aligned with request entries. Write paths must validate entry shape, timestamps, and parameter values before acceptance. Missing facts remain absent; they do not establish failure or permit retry.
+Write paths validate entry shape, timestamps, and parameter values before acceptance. Missing facts remain absent; they do not establish failure or permit retry.
 
 Upgrade requests retain `upgradeContext` separately from Stripe wire parameters. It freezes the selected source operation and invoice, original billing period, and numeric billing anchor. Existing operation and assignment links supply source identities. `targetResourceId` is the Subscription; `observedResourceId` is the original upgrade invoice. Later `latest_invoice` observations do not replace that binding.
 
-[[stripeExecution#Completion and recovery|Completion and recovery]] owns matching, retention, and accepted updates. [[stripe#Remote execution and local acceptance|Stripe retries]] owns retry eligibility. [[stripeExecution#Completion and recovery#Catalog recovery limits|Catalog recovery limits]] remain unchanged.
+Checkout creation stores the verified Session identity in the operation's `checkoutSessionId`. Customer-removal cleanup retains request identity, destination, target, and outcome. Unresolved Catalog requests retain original parameters; verified Catalog results retain resource identity and observation facts.
+
+[[stripeExecution#Completion and recovery|Completion and recovery]] owns matching, retention, and accepted updates. [[stripe#Remote execution and local acceptance|Stripe retries]] owns retry eligibility. [[stripeExecution#Completion and recovery#Catalog recovery limits|Catalog recovery limits]] apply to publication.
 
 The declarations select a representation. They do not establish implemented capture, retry, reconciliation, or persistence across restart.
 
@@ -155,16 +158,14 @@ Discovery excludes unrelated expired Checkout Sessions, terminal schedules, and 
 | `defaultPaymentMethodId` | String or null | `Subscription.default_payment_method` | Inspect the Subscription-level default. |
 | `paymentDefaultRevision` | UUID or null | Local accepted default observation | Fence target Subscription-default reads and operation fanout. |
 | `sourceSubscriptionId` | String or null | Source `Subscription.id` | Identify the original provider Subscription independently of the target. |
-| `sourceCancelAtPeriodEnd` | Boolean or null | Source `Subscription.cancel_at_period_end` | Retain the verified source cancellation setting; absence is not false. |
-| `sourceCancelAt` | Timestamp or null | Source `Subscription.cancel_at` | Inspect the observed source cancellation boundary. |
-| `sourceCancellationObservedAt` | Timestamp or null | Synza source-observation acceptance | Identify when source-cancellation evidence was accepted. |
-| `sourceCancellationRequestId` | UUID or null | Synza retained request identity | Correlate the source cancellation with its retained request when available. |
 
 Use the native row UUID as the internal operation identity. The supplied or Synza-generated `requestKey` resolves that row through Customer-scoped lookup; it is distinct from a retained request-step UUID or Stripe retry key. Several local assignments may share one Stripe Subscription ID; it is not unique here.
 
 Accept the purchase key binding, captured intent, source assignment when present, and exact target together before provider work. Concurrent creation must not accept two operations for the same Customer and key. Reentry reads this binding before resolving relative return paths or selecting any new source or target. [[purchases|Purchases]] owns intent matching and terminal replay retention; [[billingApi#Return destinations|Return destinations]] owns base capture, destination matching, and current-policy authorization.
 
 Commercial and inclusion terms remain on the referenced exact Plan versions.
+
+Source-cancellation recovery uses the original retained request and verified result facts. Missing evidence does not establish cancellation.
 
 [[storage#Purchase admission|Purchase admission]] also checks Customer and logical Plan across keys, versions, and Groups. Resolve assignment versions to logical Plan identity and include scheduled assignments and unresolved operations. Representation and lookup must support this check; an ordinary index does not enforce it.
 
@@ -387,8 +388,8 @@ Use [[stripeSchema#Stripe tables#Retained request context|retained request conte
 
 | Fact | Content to retain when available |
 | --- | --- |
-| Request identity | Original key, operation kind or route, and target Product ID for updates. |
-| Frozen request | Original Stripe parameters and API version. Retain mutable values that cannot be reconstructed from the exact core version. |
+| Request identity | Original `requestId`, operation kind or route, and target Product ID for updates. |
+| Frozen request | Original Stripe parameters while unresolved, and API version. Retain mutable values that cannot be reconstructed from the exact core version when recovery needs them. |
 | Destination | The integration scope used by the request, not API credentials. |
 | Retry-window origin | Earliest possible original attempt; restart does not reset it. |
 | Known outcome | Verified result, confirmed failure, or unresolved execution, with supporting facts. |
@@ -423,7 +424,7 @@ Stripe defines provider field semantics. Synza contracts require exact assignmen
 
 Verify lifecycle consumers of typed verification, line-level correlation, operation intent, and outcomes.
 
-Align declared source-cancellation fields with existing retained-request evidence. Typed retained requests are implemented; capture and recovery require operation-specific verification.
+See [Stripe execution work](../../todo.md/stripeExecution.md#remote-mutation-recovery) for pending retained-request recovery verification.
 
 Select API-version-specific payment variants and implement lookup and uniqueness constraints.
 

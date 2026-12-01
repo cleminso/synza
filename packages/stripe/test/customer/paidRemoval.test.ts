@@ -115,7 +115,6 @@ describe("interrupted paid removal", () => {
           livemode: false,
           method: "POST",
           apiVersion: stripeRequestOptions.apiVersion,
-          idempotencyKey: requestId,
           firstAttemptAt: new Date(scheduledAt).toISOString(),
           ...(mode === "unfinished"
             ? {}
@@ -186,7 +185,6 @@ describe("interrupted paid removal", () => {
           retainedRequests.push({
             ...storedRequest,
             requestId: duplicateId,
-            idempotencyKey: duplicateId,
             parameters: {
               ...request.parameters,
               metadata: { ...metadata(step), synza_request_id: duplicateId },
@@ -199,7 +197,6 @@ describe("interrupted paid removal", () => {
           retainedRequests.unshift({
             ...creation,
             requestId: createId,
-            idempotencyKey: createId,
             route: "/v1/subscription_schedules",
             outcome: "verifiedResult",
             observedResourceId: scheduleId,

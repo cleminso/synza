@@ -48,7 +48,6 @@ export const sameCheckoutRequest = Schema.toEquivalence(
       "method",
       "route",
       "apiVersion",
-      "idempotencyKey",
       "firstAttemptAt",
       "parameters",
       "ownedEmptyMetadataKeys",
@@ -195,7 +194,6 @@ export const decodeCheckoutRequest = Effect.fnUntraced(function* (
     request.method !== "POST" ||
     request.route !== checkoutRoute ||
     request.apiVersion !== stripeApiVersion ||
-    request.idempotencyKey !== request.requestId ||
     !request.accountId ||
     typeof request.livemode !== "boolean" ||
     !request.firstAttemptAt ||
@@ -231,7 +229,6 @@ export const changeCheckoutRequest = Effect.fnUntraced(function* (
       // A delayed sender cannot turn a verified result back into uncertainty.
       if (current.outcome === "verifiedResult") {
         next.outcome = current.outcome;
-        next.observedResourceId = current.observedResourceId;
         next.outcomeObservedAt = current.outcomeObservedAt;
       }
       yield* tx.update(options.tables.synza_stripe_subscription, operationId, {

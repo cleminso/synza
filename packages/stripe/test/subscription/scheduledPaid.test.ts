@@ -95,7 +95,6 @@ const seedScheduledPaid = Effect.fnUntraced(function* (db: JazzDb) {
             livemode: false,
             method: "POST",
             route: `/v1/subscription_schedules/${scheduleId}`,
-            idempotencyKey: original.requestId,
             apiVersion: stripeApiVersion,
             parameters: {
               end_behavior: "release",

@@ -209,7 +209,6 @@ export const seedScheduledFree = Effect.fnUntraced(function* (db: JazzDb) {
             livemode: false,
             method: "POST",
             route: `/v1/subscriptions/${subscriptionId}`,
-            idempotencyKey: requestId,
             apiVersion: stripeApiVersion,
             parameters: { cancel_at_period_end: true, metadata },
             firstAttemptAt: scheduled.toISOString(),

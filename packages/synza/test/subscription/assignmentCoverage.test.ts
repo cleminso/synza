@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import { createJazz, memory } from "jazz-tools/backend";
 import { Jazz } from "jazz-tools/effect";
 
-import { eligibleAt } from "../../src/entitlement/accounting.model.ts";
+import { allowanceAt, eligibleAt } from "../../src/entitlement/accounting.model.ts";
 import { SynzaError } from "../../src/error/synzaError.ts";
 import {
   activatePaidAssignment,
@@ -14,7 +14,7 @@ import permissions from "../fixtures/generatedHost/jazz.permissions.json" with {
 
 const at = (day: number) => new Date(Date.UTC(2024, 0, day));
 
-// Native storage, without provider calls or Feature allocations. Integration
+// Native storage without provider calls. Integration
 // suites own payment verification and atomic allocation acceptance.
 const seed = Effect.fnUntraced(function* () {
   const backend = yield* Effect.acquireRelease(
@@ -91,6 +91,55 @@ describe("native continuous assignment coverage", () => {
         yield* extend(at(2), at(4));
         assert.deepStrictEqual(yield* state(), after);
       }),
+  );
+
+  it.effect("preserves consumed allowance when overlapping evidence extends coverage", () =>
+    Effect.gen(function* () {
+      const { db, assignmentId, extend, state } = yield* seed();
+      const assigned = (yield* state()).assignments[0]!;
+      const feature = yield* db.insert(app.synza_features, {
+        featureId: "requests",
+        kind: "metered",
+        recordedAt: at(1),
+        updatedAt: at(1),
+      });
+      const inclusion = yield* db.insert(app.synza_product_features, {
+        planVersionId: assigned.planVersionId,
+        featureId: feature.id,
+        limit: 10n,
+        resetInterval: "month",
+        replacementPolicy: "fresh",
+        recordedAt: at(1),
+        updatedAt: at(1),
+      });
+      const entitlement = yield* db.insert(app.synza_entitlements, {
+        customerId: assigned.customerId,
+        subscriptionId: assignmentId,
+        productFeatureId: inclusion.id,
+        featureId: feature.id,
+        limit: 10n,
+        baseConsumed: 6n,
+        anchorAt: at(1),
+        periodId: crypto.randomUUID(),
+        periodOrdinal: 0n,
+        periodGranted: true,
+        recordedAt: at(1),
+        updatedAt: at(1),
+      });
+      yield* extend(at(1), at(4));
+      const after = yield* state();
+      assert.deepStrictEqual(after.assignments[0]!.coverageEndsAt, at(4));
+      assert.deepStrictEqual(after.assignments[0]!.effectiveAt, at(1));
+      assert.deepStrictEqual(after.entitlements, [entitlement]);
+      const allowance = allowanceAt(
+        after.entitlements[0]!,
+        after.assignments[0]!,
+        inclusion,
+        at(3),
+      );
+      assert(allowance?.kind === "metered");
+      assert.strictEqual(allowance.remaining, 4n);
+    }),
   );
 
   it.effect.each([

@@ -206,7 +206,6 @@ export const resolveSourceObservationOwner = Effect.fnUntraced(function* (
       request.method !== "POST" ||
       request.route !== `/v1/subscriptions/${observed.sourceSubscriptionId}` ||
       request.targetResourceId !== observed.sourceSubscriptionId ||
-      request.idempotencyKey !== request.requestId ||
       request.apiVersion !== stripeRequestOptions.apiVersion ||
       !Predicate.isObject(metadata) ||
       Object.keys(metadata).length !== 4 ||

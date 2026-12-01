@@ -298,7 +298,9 @@ Follow [[storage#Jazz transaction acceptance|Jazz acceptance]], [[setupCustomer#
 
 Use Stripe SDK network retries with `maxNetworkRetries: 3` under the original-request rules below.
 
-Retries across SDK calls or process restarts require the original key, parameters, and retry-window origin. If these are unavailable or the original request age is uncertain, reconcile the outcome instead of retrying.
+POST sends the retained `requestId` as the Stripe idempotency key. The purchase `requestKey` identifies the owning operation. GET and DELETE send no idempotency key.
+
+Retries across SDK calls or process restarts require the original request identity, destination, API version, parameters, and retry-window origin. If these are unavailable or the original request age is uncertain, reconcile the outcome instead of retrying.
 
 Limit unresolved API v1 POST retries to the first 24 hours with the original key and parameters, subject to the Catalog exception below. Restart does not reset that original window. After that, reconcile the outcome before repeating the operation. A key is not lasting evidence that the business operation completed.
 

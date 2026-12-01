@@ -40,7 +40,7 @@ export const UpgradeParametersSchema = Schema.Struct({
 export const RequestStepSchema = Schema.Struct({
   /** Local source evidence; never sent as Stripe wire parameters. */
   upgradeContext: Schema.optionalKey(UpgradeContextSchema),
-  /** Stable local request identity, distinct from the owning operation. */
+  /** Stable request identity and POST idempotency key, distinct from the owning operation. */
   requestId: Schema.String.check(Schema.isUUID()),
   /** Known result; an HTTP 500 or 409 alone does not confirm failure. */
   outcome: Schema.Literals(["unresolved", "verifiedResult", "confirmedFailure"]),
@@ -52,8 +52,6 @@ export const RequestStepSchema = Schema.Struct({
   method: Schema.optionalKey(Schema.String),
   /** Original API route, including the update target. */
   route: Schema.optionalKey(Schema.String),
-  /** Original retry key, not lasting operation-completion evidence. */
-  idempotencyKey: Schema.optionalKey(Schema.String),
   /** API version used by the original request. */
   apiVersion: Schema.optionalKey(Schema.String),
   /** Exact original Stripe wire parameters, not current profile or Plan values. */
@@ -70,10 +68,6 @@ export const RequestStepSchema = Schema.Struct({
   observedResourceId: Schema.optionalKey(Schema.String),
   /** Time the retained outcome was established. */
   outcomeObservedAt: Schema.optionalKey(requestTimestamp),
-  /** Provider error code; not sufficient to classify failure by itself. */
-  errorCode: Schema.optionalKey(Schema.String),
-  /** Sanitized diagnostic, never credentials or a raw signed body. */
-  error: Schema.optionalKey(Schema.String),
 });
 export type RequestStep = typeof RequestStepSchema.Type;
 export const RetainedRequestsSchema = Schema.Array(RequestStepSchema);

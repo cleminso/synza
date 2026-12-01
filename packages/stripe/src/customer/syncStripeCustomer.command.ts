@@ -50,7 +50,7 @@ export const synchronizeCustomer = Effect.fnUntraced(function* (
         Effect.tryPromise({
           try: () => {
             const params = request.parameters;
-            const settings = { ...stripeRequestOptions, idempotencyKey: request.idempotencyKey };
+            const settings = { ...stripeRequestOptions, idempotencyKey: request.requestId };
             return request.targetResourceId
               ? stripe.customers.update(request.targetResourceId, params, settings)
               : stripe.customers.create(params, settings);
@@ -146,7 +146,6 @@ const admitSync = Effect.fnUntraced(function* (
         method: "POST",
         route: target ? `${createRoute}/${target}` : createRoute,
         ...(target ? { targetResourceId: target } : {}),
-        idempotencyKey: requestId,
         apiVersion: stripeRequestOptions.apiVersion,
         firstAttemptAt: now.toISOString(),
         ownedEmptyMetadataKeys: Object.keys(metadata).filter((key) => metadata[key] === ""),
@@ -326,7 +325,6 @@ export const reconcileSync = Effect.fnUntraced(function* (
     !sameDestination(request, connection) ||
     (request.outcome !== "unresolved" && request.outcome !== "verifiedResult") ||
     request.method !== "POST" ||
-    request.idempotencyKey !== request.requestId ||
     request.apiVersion !== stripeRequestOptions.apiVersion ||
     request.route !==
       (request.targetResourceId ? `${createRoute}/${request.targetResourceId}` : createRoute)

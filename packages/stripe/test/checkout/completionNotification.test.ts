@@ -145,7 +145,6 @@ function assertActivated(
   assert.deepStrictEqual(request, {
     ...seed.request,
     outcome: "verifiedResult",
-    observedResourceId: seed.checkoutSessionId,
     outcomeObservedAt: new Date(boundary).toISOString(),
   });
   assert.lengthOf(after.stripeInvoices, 1);
@@ -535,7 +534,7 @@ describe("checkout.session.completed acceptance", () => {
       }),
   );
 
-  it.effect.each(["removal", "request", "host"] as const)(
+  it.effect.each(["removal", "request", "session", "host"] as const)(
     "rechecks %s after activation evidence captured the original purchase",
     (changed) =>
       Effect.gen(function* () {
@@ -583,6 +582,12 @@ describe("checkout.session.completed acceptance", () => {
                 ...request,
                 firstAttemptAt: new Date(boundary - 1000).toISOString(),
               })),
+            }),
+          );
+        } else if (changed === "session") {
+          yield* db.serializableTransaction((tx) =>
+            tx.update(app.synza_stripe_subscription, seed.operationId, {
+              checkoutSessionId: "cs_conflicting_result",
             }),
           );
         } else {
@@ -1118,7 +1123,6 @@ describe("checkout.session.completed acceptance", () => {
                 {
                   ...seed.request,
                   outcome: "verifiedResult",
-                  observedResourceId: seed.checkoutSessionId,
                   outcomeObservedAt: new Date(boundary).toISOString(),
                 },
               ],
@@ -1207,7 +1211,6 @@ describe("checkout.session.completed acceptance", () => {
                   ...request,
                   outcome: "verifiedResult",
                   observedResourceId: seed.stripeCustomerId,
-                  outcomeObservedAt: new Date(boundary).toISOString(),
                 }
               : request,
           ),

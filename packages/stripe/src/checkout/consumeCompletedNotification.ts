@@ -81,9 +81,7 @@ const readBinding = Effect.fnUntraced(function* (
       parameters.customer !== identity.stripeCustomerId ||
       state.request.outcome === "confirmedFailure" ||
       state.request.accountId !== identity.accountId ||
-      state.request.livemode !== identity.livemode ||
-      (state.request.observedResourceId !== undefined &&
-        state.request.observedResourceId !== input.checkoutSessionId)
+      state.request.livemode !== identity.livemode
     )
       return yield* Effect.fail(unknownEvidence());
   } else if (state.operation.outcome !== "accepted") {

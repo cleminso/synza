@@ -28,7 +28,7 @@ Accept a non-expiring ownership claim on the version mapping before sending Prod
 
 Match each completion to its original request. Distinguish confirmed failure from missing evidence and unknown execution.
 
-- A pending request identifies its destination, operation kind or route, key, API version, and original parameters. Product updates also identify the target Product.
+- A pending request identifies its original `requestId`, destination, method, operation kind or route, API version, and parameters. Product updates also identify the target Product.
 - Retries reuse the same `requestId` entry. Keep distinct unresolved steps as separate entries.
 - Match completion by `requestId`, not array position. An old completion must not replace or clear another request's pending work.
 - Accept retained-request changes atomically with related local state under [[storage#Jazz transaction acceptance|Jazz acceptance]].
@@ -117,7 +117,7 @@ Each processing claim uses a fresh ownership token and claim time. Expiry derive
 
 Each accepted claim or reclaim moves eligible work to `processing`, increments `attemptCount` once, and clears the previous error. A successful attempt accepts local effects and `processed` together. A confirmed failed attempt returns to `pending` only when retry is safe and within budget; otherwise it becomes `blocked`. Leaving `processing` clears ownership. [[stripeSchema#Stripe tables#Webhook event|Webhook schema]] owns required and absent fields for each state.
 
-Processing retries, Stripe SDK retries, and Stripe redelivery are separate. Retry confirmed transient failures only where doing so preserves the original operation. Stripe mutations retain the original request identity, key, and parameters under [[stripe#Remote execution and local acceptance|the retry-window rules]]. Lease expiry, interruption, and retry exhaustion prove neither remote failure nor permission to replace an operation. Reconcile uncertain remote outcomes and uncertain local acceptance rather than blindly repeating effects.
+Processing retries, Stripe SDK retries, and Stripe redelivery are separate. Retry confirmed transient failures only where doing so preserves the original operation. Stripe mutations retain the original request identity and parameters under [[stripe#Remote execution and local acceptance|the retry-window rules]]. Lease expiry, interruption, and retry exhaustion prove neither remote failure nor permission to replace an operation. Reconcile uncertain remote outcomes and uncertain local acceptance rather than blindly repeating effects.
 
 Claim duration, processing-attempt budgets, concurrency, and cleanup bounds stay internal. Select finite bounds and verify their interaction against supported operation paths, indexed due-work discovery, and crash tests. Processing-attempt exhaustion stops automatic attempts and preserves blocked work and recovery evidence; it does not authorize deletion.
 

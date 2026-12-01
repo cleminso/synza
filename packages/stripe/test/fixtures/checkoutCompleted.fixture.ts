@@ -73,7 +73,6 @@ export const seedCheckoutCompleted = Effect.fnUntraced(function* (db: JazzDb) {
         method: "POST",
         route: checkoutRoute,
         apiVersion: stripeApiVersion,
-        idempotencyKey: requestId,
         firstAttemptAt: now.toISOString(),
         senderFinishedAt: now.toISOString(),
         parameters: {

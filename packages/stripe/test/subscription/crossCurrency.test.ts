@@ -362,7 +362,7 @@ describe("cross-currency Checkout", () => {
         assert.strictEqual(after.webhookEvents[0]!.status, "processed");
         const mutations = transport.requests.filter((request) => request.method !== "GET");
         assert.lengthOf(mutations, 2);
-        assert.strictEqual(mutations[0]!.key, checkout.idempotencyKey);
+        assert.strictEqual(mutations[0]!.key, checkout.requestId);
         assert.strictEqual(mutations[1]!.path, `/v1/subscriptions/${seed.subscriptionId}`);
       }),
   );
@@ -464,7 +464,7 @@ describe("cross-currency Checkout", () => {
         assert.strictEqual(after.webhookEvents[0]!.status, "processed");
         const mutations = transport.requests.filter((request) => request.method !== "GET");
         assert.lengthOf(mutations, 2);
-        assert.strictEqual(mutations[0]!.key, checkout.idempotencyKey);
+        assert.strictEqual(mutations[0]!.key, checkout.requestId);
         const count = transport.requests.length;
         assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "accepted");
         assert.deepStrictEqual(yield* consumeCheckoutCompleted(options, claim), { changed: false });
@@ -504,7 +504,7 @@ describe("cross-currency Checkout", () => {
         );
         const cancellations = mutations.filter((request) => request.path !== checkoutRoute);
         assert.isAtLeast(cancellations.length, 2);
-        assert(cancellations.every((request) => request.key === cancel.idempotencyKey));
+        assert(cancellations.every((request) => request.key === cancel.requestId));
         assert(cancellations.every((request) => request.body === cancellations[0]!.body));
       }),
   );
@@ -564,7 +564,7 @@ describe("cross-currency Checkout", () => {
         assert.strictEqual(cancellation.route, `/v1/subscriptions/${seed.subscriptionId}`);
         assert.strictEqual(cancellation.targetResourceId, seed.subscriptionId);
         assert.strictEqual(cancellation.observedResourceId, seed.subscriptionId);
-        assert.strictEqual(cancellation.idempotencyKey, cancellation.requestId);
+        assert.strictEqual(cancellation.method, "POST");
         assert.deepStrictEqual(cancellation.parameters, {
           cancel_at_period_end: true,
           metadata: {
@@ -577,7 +577,7 @@ describe("cross-currency Checkout", () => {
         const sentCancellation = transport.requests.find(
           (request) => request.method === "POST" && request.path === cancellation.route,
         )!;
-        assert.strictEqual(sentCancellation.key, cancellation.idempotencyKey);
+        assert.strictEqual(sentCancellation.key, cancellation.requestId);
         const sentParameters = new URLSearchParams(sentCancellation.body);
         assert.strictEqual(sentParameters.get("cancel_at_period_end"), "true");
         assert.strictEqual(

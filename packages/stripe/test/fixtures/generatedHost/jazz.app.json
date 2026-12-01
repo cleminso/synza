@@ -2,7 +2,7 @@
   "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "14fa8c918b7567c418ef9173915c9ec82cbfa1f0e4eb0f94cbb97055244c88bc"
+    "sha256": "c7de640805f371c3b774ae50469f4018d78ffa768b24ab20453b1e6d0b66fff7"
   },
   "tables": {
     "synza_customers": {
@@ -139,14 +139,11 @@
               "properties": {
                 "accountId": { "type": "string" },
                 "apiVersion": { "type": "string" },
-                "error": { "type": "string" },
-                "errorCode": { "type": "string" },
                 "firstAttemptAt": {
                   "format": "date-time",
                   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
                   "type": "string"
                 },
-                "idempotencyKey": { "type": "string" },
                 "livemode": { "type": "boolean" },
                 "method": { "type": "string" },
                 "observedResourceId": { "type": "string" },
@@ -369,14 +366,11 @@
               "properties": {
                 "accountId": { "type": "string" },
                 "apiVersion": { "type": "string" },
-                "error": { "type": "string" },
-                "errorCode": { "type": "string" },
                 "firstAttemptAt": {
                   "format": "date-time",
                   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
                   "type": "string"
                 },
-                "idempotencyKey": { "type": "string" },
                 "livemode": { "type": "boolean" },
                 "method": { "type": "string" },
                 "observedResourceId": { "type": "string" },
@@ -530,10 +524,6 @@
         "defaultPaymentMethodId": "string?",
         "paymentDefaultRevision": "uuid?",
         "sourceSubscriptionId": "string?",
-        "sourceCancelAtPeriodEnd": "boolean?",
-        "sourceCancelAt": "timestamp?",
-        "sourceCancellationObservedAt": "timestamp?",
-        "sourceCancellationRequestId": "uuid?",
         "retainedRequests": {
           "json": {
             "$schema": "http://json-schema.org/draft-07/schema#",
@@ -542,14 +532,11 @@
               "properties": {
                 "accountId": { "type": "string" },
                 "apiVersion": { "type": "string" },
-                "error": { "type": "string" },
-                "errorCode": { "type": "string" },
                 "firstAttemptAt": {
                   "format": "date-time",
                   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
                   "type": "string"
                 },
-                "idempotencyKey": { "type": "string" },
                 "livemode": { "type": "boolean" },
                 "method": { "type": "string" },
                 "observedResourceId": { "type": "string" },

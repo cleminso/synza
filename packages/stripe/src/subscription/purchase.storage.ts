@@ -218,7 +218,6 @@ export function makePurchaseStore(tables: PurchaseTables): PurchaseStore<SynzaEr
           request.targetResourceId === operation.subscriptionId &&
           (request.observedResourceId === undefined ||
             request.observedResourceId === operation.subscriptionId) &&
-          request.idempotencyKey === request.requestId &&
           request.apiVersion === stripeRequestOptions.apiVersion &&
           mappings.length === 1 &&
           mappings[0]?.publicationScope === `${request.accountId}:${request.livemode}` &&

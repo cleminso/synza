@@ -165,7 +165,6 @@ const writeStripeCatalog = Effect.fnUntraced(function* <
     method: "POST",
     route: operation.route,
     apiVersion: stripeApiVersion,
-    idempotencyKey: requestId,
     parameters: requestParameters,
     firstAttemptAt: (yield* DateTime.nowAsDate).toISOString(),
     ...(operation.targetResourceId === undefined
@@ -208,11 +207,12 @@ const writeStripeCatalog = Effect.fnUntraced(function* <
       message: "Stripe returned unexpected catalog terms.",
     });
   }
+  const { parameters: _parameters, ...verifiedStep } = step;
   yield* checkpoint(
     publication,
     { ...operation.record(resource), syncedAt: yield* DateTime.nowAsDate },
     {
-      ...step,
+      ...verifiedStep,
       outcome: "verifiedResult",
       observedResourceId: resource.id,
       outcomeObservedAt: (yield* DateTime.nowAsDate).toISOString(),

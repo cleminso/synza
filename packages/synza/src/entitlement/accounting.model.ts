@@ -89,7 +89,6 @@ export function eligibleAt(assignment: Assignment, at: Date): boolean {
     assignment.phase === "scheduled"
   )
     return false;
-  validDate(assignment.effectiveAt);
   validateActivationCoverage(assignment);
   validDate(assignment.activationAcceptedAt);
   nonnegativeCounter(assignment.activationSequence);
@@ -201,7 +200,6 @@ export function reconcileEntitlementAccounting(
   nonnegativeCounter(assignment.activationSequence);
   let row = original;
   if (row.anchorAt === null && row.periodId === null) {
-    validateActivationCoverage(assignment);
     if (
       row.limit !== null ||
       row.baseConsumed !== null ||

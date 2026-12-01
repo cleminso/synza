@@ -57,7 +57,6 @@ type CleanupStep = {
   readonly method: "POST" | "DELETE" | "GET";
   readonly route: string;
   readonly target: string;
-  readonly parameters?: RequestStep["parameters"];
   readonly verify: () => Promise<Evidence | undefined>;
   readonly send?: (stripe: Stripe, options: Stripe.RequestOptions) => Promise<Evidence | undefined>;
 };
@@ -114,7 +113,6 @@ const readOperations = Effect.fnUntraced(function* (
       row.requestedTransition === "selectPlan" &&
       row.checkoutSessionId !== null &&
       checkout?.outcome === "verifiedResult" &&
-      checkout.observedResourceId === row.checkoutSessionId &&
       checkout.senderFinishedAt !== undefined;
     let recoveredCheckout = stoppedCheckout && requests.length === 1;
     // @lat: [[stripeExecution#Customer removal coordination]]
@@ -610,7 +608,6 @@ function stoppedRequest(request: RequestStep, scope: CleanupScope) {
     request.livemode === scope.livemode &&
     request.apiVersion === settings.apiVersion &&
     request.method === "POST" &&
-    request.idempotencyKey === request.requestId &&
     request.firstAttemptAt !== undefined &&
     request.senderFinishedAt !== undefined &&
     request.firstAttemptAt <= request.senderFinishedAt
@@ -943,7 +940,6 @@ export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
       method: "POST",
       route: routes.checkout(id),
       target: id,
-      parameters: {},
       verify: async () => terminal(await stripe.checkout.sessions.retrieve(id, {}, settings)),
       send: async (client, request) =>
         terminal(await client.checkout.sessions.expire(id, {}, request)),
@@ -966,7 +962,6 @@ export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
       method: "POST",
       route: routes.schedule(id),
       target: id,
-      parameters,
       verify: async () => terminal(await stripe.subscriptionSchedules.retrieve(id, {}, settings)),
       send: async (client, request) =>
         terminal(await client.subscriptionSchedules.cancel(id, parameters, request)),
@@ -1075,7 +1070,7 @@ const recoverPaidRemoval = Effect.fnUntraced(function* (
   const created = yield* recoverScheduleCreation(
     connection.stripe,
     connection.livemode,
-    create.idempotencyKey,
+    create.requestId,
   ).pipe(Effect.mapError(() => unknownOutcome("The original schedule creation is unconfirmed.")));
   if (
     !created ||
@@ -1310,13 +1305,10 @@ const cleanupStep = Effect.fnUntraced(function* (
             targetResourceId: step.target,
             ...destinationFields(connection),
             apiVersion: settings.apiVersion,
-            ...(step.method === "POST" ? { idempotencyKey: requestId } : {}),
-            ...(step.parameters === undefined ? {} : { parameters: step.parameters }),
             ...(observed
               ? {
                   outcome: "verifiedResult",
                   observedResourceId: step.target,
-                  outcomeObservedAt: now.toISOString(),
                 }
               : { outcome: "unresolved", firstAttemptAt: now.toISOString() }),
           };
@@ -1337,7 +1329,10 @@ const cleanupStep = Effect.fnUntraced(function* (
             ? yield* makeStripeClient(options.apiKey, options.stripeConfig, request)
             : connection.stripe;
         verified = yield* Effect.tryPromise(() =>
-          send(client, { ...settings, idempotencyKey: request.idempotencyKey }),
+          send(client, {
+            ...settings,
+            ...(step.method === "POST" ? { idempotencyKey: request.requestId } : {}),
+          }),
         ).pipe(Effect.orElseSucceed(() => undefined));
         if (!verified) verified = yield* verify(true);
       }
@@ -1359,7 +1354,6 @@ const cleanupStep = Effect.fnUntraced(function* (
                     ...entry,
                     outcome: "verifiedResult",
                     observedResourceId: step.target,
-                    outcomeObservedAt: now.toISOString(),
                   }
                 : entry,
             ),

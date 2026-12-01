@@ -12,6 +12,18 @@ Complete durable webhook processing and recovery for selected Stripe operations.
 
 Recover retained paid mutations without activating disabled Customers.
 
+- [ ] [ready] Verify retained-request recovery.
+  - Contracts: [retained request context](../lat.md/architecture/stripeSchema.md#retained-request-context) and [completion and recovery](../lat.md/architecture/stripeExecution.md#completion-and-recovery).
+  - Complete when: affected runtime checks verify request identity, recovery, and safe blocking under these contracts.
+  - Evidence: [request schemas](../packages/stripe/src/jazz/stripe.payloads.ts), [Customer synchronization](../packages/stripe/src/customer/syncStripeCustomer.command.ts), [removal recovery](../packages/stripe/src/customer/removeStripeCustomer.command.ts), and [paid removal checks](../packages/stripe/test/customer/paidRemoval.test.ts).
+  - Outcome: storage and callers use the [retained request model](../lat.md/architecture/stripeSchema.md#retained-request-context).
+  - Evidence: [Checkout creation](../packages/stripe/test/checkout/creation.test.ts), [cleanup progress](../packages/stripe/test/customer/cleanupProgress.test.ts), and [Catalog publication](../packages/stripe/test/catalog/publication.test.ts) cover request identity and recovery facts.
+  - Limits: affected recovery validation is incomplete. Live-provider behavior is unverified. The [fresh-store baseline policy](../lat.md/architecture/schema.md#embedded-json-encoding) applies.
+
+- [ ] [deferred] Review the [billing evidence redesign](../todo.md/billingEvidence/design.md).
+  - Trigger: joint review of the linked proposal.
+  - Complete when: each candidate has an evidence-based decision. Implementation requires separate approval.
+
 - [x] [done] Recover interrupted resume, paid scheduling, and paid-to-Free during Customer removal.
   - Outcome: [removal coordination](../packages/stripe/src/customer/removeStripeCustomer.command.ts) validates stopped requests, retains cleanup inventory, and recovers original schedule creation read-only. Existing Checkout and upgrade cleanup remain supported. Missing proof keeps removal blocked.
   - Reuse: ordinary continuation and removal share original source-period selection and schedule-creation lookup. Retained invoice evidence fixes the original billing boundary; current item observations do not.

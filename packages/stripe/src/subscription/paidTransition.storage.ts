@@ -23,7 +23,6 @@ export const sameOriginalPaidRequest = Schema.toEquivalence(
       "livemode",
       "method",
       "route",
-      "idempotencyKey",
       "apiVersion",
       "parameters",
       "firstAttemptAt",
@@ -89,7 +88,6 @@ export const decodeUpgradeRequest = Effect.fnUntraced(function* (
     request.method !== "POST" ||
     request.route !== `/v1/subscriptions/${operation.sourceSubscriptionId}` ||
     request.targetResourceId !== operation.sourceSubscriptionId ||
-    request.idempotencyKey !== request.requestId ||
     request.apiVersion !== stripeRequestOptions.apiVersion ||
     parameters.metadata.synza_operation_id !== operation.id ||
     parameters.metadata.synza_plan_version_id !== operation.planVersionId ||
@@ -228,7 +226,6 @@ export function makePaidTransitionStore(options: {
             route,
             accountId: options.accountId,
             livemode: options.livemode,
-            idempotencyKey: requestId,
             apiVersion: stripeRequestOptions.apiVersion,
             firstAttemptAt: now.toISOString(),
             parameters: frozen,
@@ -281,7 +278,6 @@ export function makePaidTransitionStore(options: {
             request.livemode !== options.livemode ||
             request.method !== "POST" ||
             request.apiVersion !== stripeRequestOptions.apiVersion ||
-            request.idempotencyKey !== request.requestId ||
             !request.firstAttemptAt ||
             !request.parameters ||
             !paidTransitionStep(request)

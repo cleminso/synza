@@ -311,7 +311,7 @@ describe("pending upgrade invoice correlation", () => {
         const bound = operation.retainedRequests!.find((value) => value.upgradeContext)!;
         assert.strictEqual(bound.observedResourceId, transport.invoice.id);
         assert.strictEqual(bound.requestId, request.requestId);
-        assert.strictEqual(bound.idempotencyKey, request.idempotencyKey);
+        assert.strictEqual(transport.upgrades[0]!.idempotencyKey, request.requestId);
         assert.deepStrictEqual(bound.parameters, request.parameters);
         assert.deepStrictEqual(bound.upgradeContext, request.upgradeContext);
         assert.strictEqual(bound.senderFinishedAt, request.senderFinishedAt);
@@ -408,7 +408,7 @@ describe("pending upgrade invoice correlation", () => {
         const bound = operation.retainedRequests!.find((value) => value.upgradeContext)!;
         assert.strictEqual(bound.observedResourceId, transport.invoice.id);
         assert.strictEqual(bound.requestId, request.requestId);
-        assert.strictEqual(bound.idempotencyKey, request.idempotencyKey);
+        assert.strictEqual(transport.upgrades[0]!.idempotencyKey, request.requestId);
         assert.deepStrictEqual(bound.parameters, request.parameters);
         assert.deepStrictEqual(bound.upgradeContext, request.upgradeContext);
         assert.strictEqual(bound.senderFinishedAt, request.senderFinishedAt);
@@ -476,7 +476,7 @@ describe("pending upgrade invoice correlation", () => {
                     yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
                       retainedRequests: operation.retainedRequests!.map((request) =>
                         request.upgradeContext
-                          ? { ...request, idempotencyKey: "changed-retained-request" }
+                          ? { ...request, requestId: crypto.randomUUID() }
                           : request,
                       ),
                     });

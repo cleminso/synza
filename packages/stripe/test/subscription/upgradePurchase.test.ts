@@ -64,7 +64,7 @@ describe("same-currency paid upgrade", () => {
     "method",
     "route",
     "targetResourceId",
-    "idempotencyKey",
+    "requestId",
     "apiVersion",
     "accountId",
     "livemode",
@@ -104,8 +104,8 @@ describe("same-currency paid upgrade", () => {
               case "targetResourceId":
                 corrupted.targetResourceId = "sub_unrelated";
                 break;
-              case "idempotencyKey":
-                corrupted.idempotencyKey = "unrelated-key";
+              case "requestId":
+                corrupted.requestId = crypto.randomUUID();
                 break;
               case "apiVersion":
                 corrupted.apiVersion = "unsupported-version";
@@ -1091,7 +1091,7 @@ describe("same-currency paid upgrade", () => {
         (value) => value.requestId === request.requestId,
       )!;
       assert.strictEqual(recovered.observedResourceId, "in_upgrade");
-      assert.strictEqual(recovered.idempotencyKey, request.idempotencyKey);
+      assert.strictEqual(transport.upgrades[0]!.idempotencyKey, request.requestId);
       assert.deepStrictEqual(recovered.parameters, request.parameters);
       assert.lengthOf(transport.upgrades, 1);
     }),

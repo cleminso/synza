@@ -3,7 +3,8 @@ import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import type Stripe from "stripe";
 
-import { upsertCustomer } from "synza/effect";
+import { plan } from "synza";
+import { acceptReadyVersions, retainCatalogVersions, upsertCustomer } from "synza/effect";
 
 import {
   checkoutRoute,
@@ -16,7 +17,6 @@ import { stripeApiVersion } from "#internal/stripeRequest.ts";
 
 import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
-import { seedInvoicePaid } from "../fixtures/invoicePaid.fixture.ts";
 import { boundary } from "../fixtures/scheduledFree.fixture.ts";
 
 // @lat: [[storage#Purchase admission]]
@@ -28,13 +28,43 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
-      const history = yield* seedInvoicePaid(db);
       yield* TestClock.setTime(boundary);
+      const [version] = yield* retainCatalogVersions(db, app, {
+        taxTreatment: "exclusive",
+        plans: [plan({ id: "paid", price: { amount: 20, interval: "month" }, includes: [] })],
+      });
+      const history = {
+        paidVersionId: version!.id,
+        stripeProductId: "prod_creation",
+        stripePriceId: "price_creation",
+      };
       const customerId = "checkout-creation-customer";
       const stripeCustomerId = "cus_creation";
       const checkoutSessionId = "cs_creation";
       const paymentUrl = "https://checkout.stripe.com/c/pay/cs_creation";
       const now = new Date(boundary);
+      // Seeded publication evidence keeps this Checkout test independent of allowance renewal.
+      yield* db.serializableTransaction((tx) =>
+        tx.insert(app.synza_stripe_product, {
+          planId: "paid",
+          planVersionId: history.paidVersionId,
+          stripeProductId: history.stripeProductId,
+          stripePriceId: history.stripePriceId,
+          publicationScope: "acct_local:false",
+          mappingVerifiedAt: now,
+          recordedAt: now,
+          updatedAt: now,
+        }),
+      );
+      yield* acceptReadyVersions(db, app, [version!], (tx) =>
+        Effect.gen(function* () {
+          const mappings = yield* tx.all(
+            app.synza_stripe_product.where({ planVersionId: history.paidVersionId }),
+          );
+          assert.lengthOf(mappings, 1);
+          assert.strictEqual(mappings[0]!.stripePriceId, history.stripePriceId);
+        }),
+      );
       yield* upsertCustomer(
         db,
         app,
@@ -105,7 +135,7 @@ it.effect(
               parameters.get(`metadata[${requestMetadataKey}]`),
               request.requestId,
             );
-            assert.strictEqual(headers["Idempotency-Key"], request.idempotencyKey);
+            assert.strictEqual(headers["Idempotency-Key"], request.requestId);
             const metadata = Object.fromEntries(
               [
                 operationMetadataKey,
@@ -197,6 +227,7 @@ it.effect(
       assert.isNull(operation.resultAssignmentId);
       assert.lengthOf(operation.retainedRequests!, 1);
       const request = operation.retainedRequests![0]!;
+      assert.notProperty(request, "observedResourceId");
       assert.include(request, {
         accountId: "acct_local",
         livemode: false,
@@ -204,9 +235,7 @@ it.effect(
         route: checkoutRoute,
         apiVersion: stripeApiVersion,
         outcome: "verifiedResult",
-        observedResourceId: checkoutSessionId,
       });
-      assert.strictEqual(request.idempotencyKey, request.requestId);
       assert.notStrictEqual(request.requestId, input.requestKey);
       assert.deepStrictEqual(request.parameters, {
         mode: "subscription",
@@ -267,5 +296,14 @@ it.effect(
               `${checkoutRoute}/${checkoutSessionId}`,
           ),
       );
+      session!.id = "cs_conflicting_result";
+      const conflict = yield* Effect.flip(billing.effects.subscribe(input));
+      assert.strictEqual(conflict.code, "OUTCOME_UNKNOWN");
+      assert.deepStrictEqual(yield* billingState(db), after);
+      assert.lengthOf(
+        requests.filter((value) => value.method === "POST"),
+        1,
+      );
+      assert.isEmpty(forbiddenMutations);
     }),
 );

@@ -116,17 +116,11 @@ it.effect("propagates lifecycle periods and cancellation across exact resume ali
     );
     assert.deepStrictEqual(yield* read(), result);
     yield* billingTransaction(db, (tx) =>
-      Effect.gen(function* () {
-        yield* clearFutureAssignment(tx, app, {
-          customerRowId: seed.customerRowId,
-          sourceAssignmentId: seed.sourceAssignmentId,
-          futureAssignmentId: seed.targetAssignmentId,
-          now: new Date(sourceStartsAt),
-        });
-        yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
-          sourceCancelAtPeriodEnd: true,
-          sourceCancellationObservedAt: new Date(sourceStartsAt),
-        });
+      clearFutureAssignment(tx, app, {
+        customerRowId: seed.customerRowId,
+        sourceAssignmentId: seed.sourceAssignmentId,
+        futureAssignmentId: seed.targetAssignmentId,
+        now: new Date(sourceStartsAt),
       }),
     );
     transport.subscription.cancel_at_period_end = false;

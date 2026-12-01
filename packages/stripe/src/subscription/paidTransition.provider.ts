@@ -300,7 +300,6 @@ const validateRequest = Effect.fnUntraced(function* (
     request.apiVersion !== stripeRequestOptions.apiVersion ||
     request.accountId !== context.accountId ||
     request.livemode !== context.livemode ||
-    request.idempotencyKey !== request.requestId ||
     paidTransitionStep(request) !== step ||
     !request.firstAttemptAt ||
     !request.parameters
@@ -386,7 +385,7 @@ const releaseSchedule = Effect.fnUntraced(function* (
   const send = (client: Stripe) =>
     client.subscriptionSchedules.release(scheduleId, request.parameters, {
       ...stripeRequestOptions,
-      idempotencyKey: request.idempotencyKey,
+      idempotencyKey: request.requestId,
     });
   if (reconcileOnly && prepared.send) {
     return yield* Effect.fail(
@@ -592,7 +591,7 @@ const cancellationStep = Effect.fnUntraced(function* (
   const send = (client: Stripe) =>
     client.subscriptions.update(context.sourceSubscriptionId, request.parameters, {
       ...stripeRequestOptions,
-      idempotencyKey: request.idempotencyKey,
+      idempotencyKey: request.requestId,
     });
   let subscription = prepared.send
     ? yield* sendOriginal(options, context, step, request, send)
@@ -704,7 +703,7 @@ const scheduleChange = Effect.fnUntraced(function* (
     const send = (client: Stripe) =>
       client.subscriptionSchedules.create(request.parameters, {
         ...stripeRequestOptions,
-        idempotencyKey: request.idempotencyKey,
+        idempotencyKey: request.requestId,
       });
     let created: Stripe.SubscriptionSchedule | undefined;
     if (prepared.send)
@@ -713,7 +712,7 @@ const scheduleChange = Effect.fnUntraced(function* (
       const event = yield* recoverScheduleCreation(
         options.stripe,
         context.livemode,
-        request.idempotencyKey,
+        request.requestId,
       );
       if (event) created = event;
       else {
@@ -775,7 +774,7 @@ const scheduleChange = Effect.fnUntraced(function* (
     client.subscriptionSchedules.update(
       scheduleId,
       parameters as Stripe.SubscriptionScheduleUpdateParams,
-      { ...stripeRequestOptions, idempotencyKey: request.idempotencyKey },
+      { ...stripeRequestOptions, idempotencyKey: request.requestId },
     );
   let confirmed = prepared.send
     ? yield* sendOriginal(options, context, "updateSchedule", request, send)

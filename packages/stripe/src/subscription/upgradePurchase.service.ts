@@ -341,7 +341,7 @@ const sendStep = (
       try: () =>
         stripe.subscriptions.update(subscriptionId, request.parameters, {
           ...stripeRequestOptions,
-          idempotencyKey: request.idempotencyKey,
+          idempotencyKey: request.requestId,
         }),
       catch: unknown,
     }),
@@ -554,7 +554,7 @@ const findOriginalInvoice = Effect.fnUntraced(function* (
           const metadata = invoice.parent?.subscription_details?.metadata;
           const signedOriginal =
             observation?.invoiceId === invoice.id &&
-            observation.requestKey === original.request.idempotencyKey;
+            observation.requestKey === original.request.requestId;
           if (
             invoice.billing_reason === "subscription_update" &&
             (signedOriginal ||

@@ -133,7 +133,7 @@ const readBinding = Effect.fnUntraced(function* (
       requests.some(
         (request) =>
           paidTransitionStep(request) === "createSchedule" &&
-          ((input.requestKey !== null && request.idempotencyKey === input.requestKey) ||
+          ((input.requestKey !== null && request.requestId === input.requestKey) ||
             request.observedResourceId === input.schedule.scheduleId),
       ),
   );
@@ -226,7 +226,6 @@ const readBinding = Effect.fnUntraced(function* (
       request.accountId !== identity.accountId ||
       request.livemode !== identity.livemode ||
       request.apiVersion !== stripeRequestOptions.apiVersion ||
-      request.idempotencyKey !== request.requestId ||
       !request.firstAttemptAt ||
       !request.parameters
     )
@@ -246,7 +245,7 @@ const readBinding = Effect.fnUntraced(function* (
           create.observedResourceId !== input.schedule.scheduleId))) ||
     (input.schedule.metadata.operationId === null &&
       create?.observedResourceId !== input.schedule.scheduleId &&
-      (input.requestKey === null || create?.idempotencyKey !== input.requestKey)) ||
+      (input.requestKey === null || create?.requestId !== input.requestKey)) ||
     (update &&
       (update.targetResourceId !== input.schedule.scheduleId ||
         update.route !== `/v1/subscription_schedules/${input.schedule.scheduleId}` ||
@@ -380,7 +379,7 @@ const matchesCreationSnapshot = (
   return (
     create !== undefined &&
     event.webhookIdentities.type === "subscription_schedule.created" &&
-    event.requestKey === create.idempotencyKey &&
+    event.requestKey === create.requestId &&
     event.schedule.phases.length === 1 &&
     phase?.startsAt === startsAt &&
     phase.endsAt === endsAt &&

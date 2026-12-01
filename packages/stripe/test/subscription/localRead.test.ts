@@ -182,7 +182,7 @@ it.effect.each(["item", "price"] as const)(
 );
 
 it.effect(
-  "keeps assignment observations independent of source recovery values and timestamps",
+  "keeps assignment observations independent of source-only operations and timestamps",
   () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
@@ -190,8 +190,6 @@ it.effect(
       yield* billingTransaction(db, (tx) =>
         Effect.gen(function* () {
           yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
-            sourceCancelAtPeriodEnd: true,
-            sourceCancellationObservedAt: new Date(sourceStartsAt),
             updatedAt: new Date(boundary + 1),
             // A source observation cannot establish these target facts.
             status: "canceled",
@@ -204,8 +202,6 @@ it.effect(
             outcome: "unresolved",
             sourceAssignmentId: seed.sourceAssignmentId,
             sourceSubscriptionId: seed.subscriptionId,
-            sourceCancelAtPeriodEnd: false,
-            sourceCancellationObservedAt: new Date(boundary),
             recordedAt: new Date(sourceStartsAt),
             updatedAt: new Date(boundary),
           });

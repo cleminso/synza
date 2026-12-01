@@ -13,6 +13,7 @@ import { SynzaError } from "synza/error";
 import { previewCatalog } from "#catalog/preview.query.ts";
 import { CatalogPublicationError, claimPublication } from "#catalog/publication.storage.ts";
 import { publishCatalog } from "#catalog/publish.command.ts";
+import { reconcileCatalogRequest } from "#catalog/reconcileRequest.command.ts";
 import { stripe as stripePlugin } from "#setup/stripe.plugin.ts";
 
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
@@ -48,7 +49,13 @@ function response(data: unknown): Stripe.HttpClientResponse {
 
 function makeTransport() {
   const requests: Array<{ path: string; method: string }> = [];
-  const product = { id: "prod_paid", active: true, name: "Paid", livemode: false };
+  const product = {
+    id: "prod_paid",
+    active: true,
+    name: "Paid",
+    livemode: false,
+    metadata: {} as Record<string, string>,
+  };
   const price = {
     id: "price_paid",
     active: true,
@@ -63,9 +70,11 @@ function makeTransport() {
     unit_amount_decimal: "2000",
     recurring: { interval: "month", interval_count: 1, usage_type: "licensed" },
     tax_behavior: "exclusive",
+    metadata: {} as Record<string, string>,
   };
   const transport = {
     requests,
+    product,
     price,
     pages: undefined as unknown[][] | undefined,
     httpClient: {
@@ -86,7 +95,14 @@ function makeTransport() {
           return response({ defaults: { tax_behavior: "inferred_by_currency" } });
         }
         if (url.pathname.startsWith("/v1/products")) {
-          if (method === "POST") assert.strictEqual(new URLSearchParams(body).get("name"), "Paid");
+          if (method === "POST") {
+            const params = new URLSearchParams(body);
+            assert.strictEqual(params.get("name"), "Paid");
+            product.metadata = {
+              synza_catalog_request: params.get("metadata[synza_catalog_request]")!,
+              synza_plan: params.get("metadata[synza_plan]")!,
+            };
+          }
           return response({ ...product });
         }
         if (url.pathname === "/v1/prices" && method === "GET") {
@@ -99,7 +115,16 @@ function makeTransport() {
             url: "/v1/prices",
           });
         }
-        if (url.pathname.startsWith("/v1/prices")) return response({ ...price });
+        if (url.pathname.startsWith("/v1/prices")) {
+          if (method === "POST") {
+            const params = new URLSearchParams(body);
+            price.metadata = {
+              synza_catalog_request: params.get("metadata[synza_catalog_request]")!,
+              synza_plan: params.get("metadata[synza_plan]")!,
+            };
+          }
+          return response({ ...price });
+        }
         throw new Error(`Unexpected request: ${method} ${path}`);
       },
     } satisfies Stripe.HttpClient,
@@ -127,6 +152,16 @@ it.effect("reuses a matching Price from a later native SDK page", () =>
     const mappings = yield* db.all(app.synza_stripe_product.where({ planVersionId: version!.id }));
     assert.lengthOf(mappings, 1);
     assert.strictEqual(mappings[0]!.stripePriceId, "price_paid");
+    const [stored] = yield* Effect.promise(() => jazz.db.all(app.synza_stripe_product));
+    assert.lengthOf(stored!.retainedRequests!, 1);
+    assert.notProperty(stored!.retainedRequests![0], "parameters");
+    assert.include(stored!.retainedRequests![0], {
+      outcome: "verifiedResult",
+      observedResourceId: "prod_paid",
+      accountId: "acct_local",
+      livemode: false,
+      route: "/v1/products",
+    });
     assert.deepStrictEqual(
       transport.requests
         .filter((entry) => entry.method === "GET" && entry.path.startsWith("/v1/prices"))
@@ -144,6 +179,107 @@ it.effect("reuses a matching Price from a later native SDK page", () =>
     );
   }),
 );
+
+// @lat: [[stripeExecution#Completion and recovery#Catalog recovery limits]]
+it.effect("omits verified Price parameters from native catalog storage", () =>
+  Effect.gen(function* () {
+    const { jazz } = yield* openStore();
+    const transport = makeTransport();
+    const stripe = new Stripe("unused-local-key", { httpClient: transport.httpClient });
+    yield* publishCatalog({
+      jazz,
+      app,
+      stripe,
+      plans: [declaration],
+      taxTreatment: "exclusive",
+    });
+    const [stored] = yield* Effect.promise(() => jazz.db.all(app.synza_stripe_product));
+    assert.isNull(stored!.publicationClaim);
+    assert.strictEqual(stored!.stripeProductId, "prod_paid");
+    assert.strictEqual(stored!.stripePriceId, "price_paid");
+    assert.lengthOf(stored!.retainedRequests!, 1);
+    const [step] = stored!.retainedRequests!;
+    assert.notProperty(step, "parameters");
+    assert.include(step, {
+      outcome: "verifiedResult",
+      observedResourceId: "price_paid",
+      accountId: "acct_local",
+      livemode: false,
+      route: "/v1/prices",
+      method: "POST",
+    });
+    assert.isString(step!.requestId);
+    assert.isString(step!.apiVersion);
+    assert.isString(step!.firstAttemptAt);
+    assert.isString(step!.outcomeObservedAt);
+  }),
+);
+
+for (const kind of ["product", "price"] as const) {
+  // @lat: [[stripeExecution#Completion and recovery#Catalog recovery limits]]
+  it.effect(`retains unresolved ${kind} parameters until operator verification`, () =>
+    Effect.gen(function* () {
+      const { jazz } = yield* openStore();
+      const transport = makeTransport();
+      const resource = transport[kind];
+      resource.active = false;
+      const stripe = new Stripe("unused-local-key", {
+        httpClient: transport.httpClient,
+        maxNetworkRetries: 0,
+      });
+      const error = yield* Effect.flip(
+        publishCatalog({ jazz, app, stripe, plans: [declaration], taxTreatment: "exclusive" }),
+      );
+      assert(error instanceof CatalogPublicationError);
+      assert.strictEqual(error.code, "INVALID_EVIDENCE");
+      const [before] = yield* Effect.promise(() => jazz.db.all(app.synza_stripe_product));
+      const [step] = before!.retainedRequests!;
+      assert.strictEqual(step!.outcome, "unresolved");
+      assert.strictEqual(step!.observedResourceId, resource.id);
+      assert.deepStrictEqual(step!.parameters, {
+        ...(kind === "product"
+          ? { name: "Paid" }
+          : {
+              product: "prod_paid",
+              currency: "usd",
+              unit_amount: 2000,
+              recurring: { interval: "month" },
+              tax_behavior: "exclusive",
+            }),
+        metadata: { synza_catalog_request: step!.requestId, synza_plan: "paid" },
+      });
+      assert.isString(before!.publicationClaim);
+      const requestCount = transport.requests.length;
+      resource.active = true;
+      yield* reconcileCatalogRequest({
+        jazz,
+        app,
+        stripe,
+        planVersionId: before!.planVersionId!,
+        requestId: step!.requestId,
+        resourceId: resource.id,
+      });
+      const [after] = yield* Effect.promise(() => jazz.db.all(app.synza_stripe_product));
+      assert.isNull(after!.publicationClaim);
+      const { parameters: _parameters, ...context } = step!;
+      assert.deepStrictEqual(after!.retainedRequests, [
+        {
+          ...context,
+          outcome: "verifiedResult",
+          outcomeObservedAt: after!.retainedRequests![0]!.outcomeObservedAt,
+        },
+      ]);
+      assert.isString(after!.retainedRequests![0]!.outcomeObservedAt);
+      assert.strictEqual(
+        kind === "product" ? after!.stripeProductId : after!.stripePriceId,
+        resource.id,
+      );
+      const [version] = yield* Effect.promise(() => jazz.db.all(app.synza_products));
+      assert.isNull(version!.publishedAt);
+      assert.isTrue(transport.requests.slice(requestCount).every(({ method }) => method === "GET"));
+    }),
+  );
+}
 
 // @lat: [[stripe#Catalog publication]]
 it.effect("duplicate Price evidence fails publication without creating a Price", () =>

@@ -199,7 +199,6 @@ describe("trusted configured Customer portal", () => {
           ok(typeof key === "string");
           assert.deepInclude(retained[0], {
             requestId: key,
-            idempotencyKey: key,
             outcome: "unresolved",
             method: "POST",
             route: "/v1/customers",
@@ -310,7 +309,6 @@ describe("trusted configured Customer portal", () => {
       ok(typeof key === "string");
       assert.deepInclude(requests[0], {
         requestId: key,
-        idempotencyKey: key,
         outcome: "verifiedResult",
         observedResourceId: "cus_portal",
       });

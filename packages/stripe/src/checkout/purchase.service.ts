@@ -218,8 +218,7 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
     (state.operation.checkoutSessionId !== null &&
       state.operation.checkoutSessionId !== session.id) ||
     (state.operation.subscriptionId !== null &&
-      state.operation.subscriptionId !== resourceId(session.subscription)) ||
-    (request.observedResourceId !== undefined && request.observedResourceId !== session.id)
+      state.operation.subscriptionId !== resourceId(session.subscription))
   )
     return yield* uncertainCheckout("Checkout does not match its captured operation.");
   if (state.customer.removalId !== null)
@@ -311,9 +310,7 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
       current.target.amountMinor !== state.target.amountMinor ||
       current.target.currency !== state.target.currency ||
       current.target.billingInterval !== state.target.billingInterval ||
-      current.target.taxTreatment !== state.target.taxTreatment ||
-      (current.request.observedResourceId !== undefined &&
-        current.request.observedResourceId !== session.id)
+      current.target.taxTreatment !== state.target.taxTreatment
     )
       return yield* Effect.fail(
         new SynzaError({ code: "CONFLICT", message: "Purchase eligibility changed." }),
@@ -393,7 +390,6 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
           ? {
               ...step,
               outcome: "verifiedResult",
-              observedResourceId: session.id,
               outcomeObservedAt: activationAt.toISOString(),
             }
           : step,
@@ -553,7 +549,6 @@ const prepareCheckout = Effect.fnUntraced(function* (
         method: "POST",
         route: checkoutRoute,
         apiVersion: stripeRequestOptions.apiVersion,
-        idempotencyKey: requestId,
         firstAttemptAt: now.toISOString(),
         parameters: {
           mode: "subscription",
@@ -629,7 +624,7 @@ const sendCheckout = Effect.fnUntraced(function* (
           try: () =>
             stripe.checkout.sessions.create(request.parameters, {
               ...stripeRequestOptions,
-              idempotencyKey: request.idempotencyKey,
+              idempotencyKey: request.requestId,
             }),
           catch: () => checkoutError("Checkout creation is unconfirmed."),
         }),
@@ -701,9 +696,6 @@ const checkpointSession = Effect.fnUntraced(function* (
       ) {
         return yield* uncertainCheckout("The purchase has multiple Checkout results.");
       }
-      if (current.observedResourceId !== undefined && current.observedResourceId !== session.id) {
-        return yield* uncertainCheckout("The original Checkout result is inconsistent.");
-      }
       const subscriptionId = resourceId(session.subscription) ?? null;
       if (
         state.operation.subscriptionId !== null &&
@@ -720,7 +712,6 @@ const checkpointSession = Effect.fnUntraced(function* (
             ? {
                 ...step,
                 outcome: "verifiedResult",
-                observedResourceId: session.id,
                 outcomeObservedAt: now.toISOString(),
               }
             : step,
@@ -739,7 +730,7 @@ const recoverCheckout = Effect.fnUntraced(function* (
 ) {
   const state = yield* loadPurchase(options, operationId);
   const parameters = yield* decodeCheckoutRequest(state, request);
-  const sessionId = state.operation.checkoutSessionId ?? request.observedResourceId;
+  const sessionId = state.operation.checkoutSessionId;
   let session: Stripe.Checkout.Session | undefined;
   if (sessionId) {
     session = yield* stripeRead(() =>

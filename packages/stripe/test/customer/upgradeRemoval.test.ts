@@ -46,7 +46,6 @@ describe("upgrade removal", () => {
           method: "POST",
           route: `/v1/subscriptions/${seed.subscriptionId}`,
           targetResourceId: seed.subscriptionId,
-          idempotencyKey: requestId,
           apiVersion: stripeRequestOptions.apiVersion,
           firstAttemptAt: new Date(scheduledAt).toISOString(),
           ...(mode === "unfinished"

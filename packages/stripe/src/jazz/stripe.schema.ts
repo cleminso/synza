@@ -145,14 +145,6 @@ export const stripeTables = {
         paymentDefaultRevision: s.uuid().optional(),
         /** Source provider Subscription, distinct from the target Subscription above. */
         sourceSubscriptionId: s.string().optional(),
-        /** Verified source cancellation setting, not target cancellation state. */
-        sourceCancelAtPeriodEnd: s.boolean().optional(),
-        /** Observed source cancellation boundary. */
-        sourceCancelAt: s.timestamp().optional(),
-        /** Time source-cancellation evidence was accepted. */
-        sourceCancellationObservedAt: s.timestamp().optional(),
-        /** Retained request establishing the source cancellation, when available. */
-        sourceCancellationRequestId: s.uuid().optional(),
         /** Recovery-needed Checkout, update, cancellation, and reconciliation requests. */
         retainedRequests: retainedRequests(),
         /** First accepted local creation. */
