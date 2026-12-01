@@ -655,7 +655,7 @@ describe("same-currency paid upgrade", () => {
       );
       assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
       assert.strictEqual(
-        after.webhookEvents.find((row) => row.eventId === input.webhookIdentities.eventId)!.status,
+        after.webhookEvents.find((row) => row.eventId === input.eventId)!.status,
         "processed",
       );
       const requests = transport.requests.length;
@@ -772,7 +772,7 @@ describe("same-currency paid upgrade", () => {
       transport.pay();
       transport.apply();
       const input = upgradeInput(seed, transport);
-      input.lines[0]!.subscriptionItemId = "si_unrelated";
+      input.upgradeLines[0]!.subscriptionItemId = "si_unrelated";
       const receipt = yield* receiveWebhookEvent(options, input);
       const claim = (yield* claimWebhookEvent(options, receipt))!;
       const before = yield* billingState(db);
@@ -859,10 +859,7 @@ describe("same-currency paid upgrade", () => {
         const input = upgradeInput(seed, transport);
         const expired = {
           ...input,
-          webhookIdentities: {
-            ...input.webhookIdentities,
-            type: "customer.subscription.pending_update_expired" as const,
-          },
+          type: "customer.subscription.pending_update_expired" as const,
         };
         const receipt = yield* receiveWebhookEvent(options, expired);
         const claim = (yield* claimWebhookEvent(options, receipt))!;
@@ -1243,7 +1240,7 @@ describe("same-currency paid upgrade", () => {
         const originalObservation = {
           ...observation,
           requestKey: request.requestId,
-          webhookIdentities: { ...observation.webhookIdentities, eventId: crypto.randomUUID() },
+          eventId: crypto.randomUUID(),
         };
         const receipt = yield* receiveWebhookEvent(options, originalObservation);
         const claim = (yield* claimWebhookEvent(options, receipt))!;

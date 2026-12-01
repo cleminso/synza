@@ -4,14 +4,66 @@ import type { JazzTransaction } from "jazz-tools/effect";
 
 import { billingStorageErrorCode, SynzaError } from "synza/error";
 
-import { WebhookProcessingInputSchema } from "./processing.schema.ts";
+import {
+  WebhookProcessingInputSchema,
+  webhookWorkSchemas,
+  WebhookIdentityFields,
+  type WebhookProcessingInput,
+} from "./processing.schema.ts";
 
-export type WebhookEvent = {
+export const webhookWorkColumns = [
+  "stripeCustomerId",
+  "subscriptionId",
+  "operationId",
+  "planVersionId",
+  "checkoutSessionId",
+  "invoiceId",
+  "paymentMethodId",
+  "requestKey",
+  "metadataRequestId",
+  "observePaymentDefault",
+  "scheduleId",
+  "releasedSubscriptionId",
+  "scheduleStatus",
+  "scheduleEndBehavior",
+  "scheduleCanceledAt",
+  "scheduleReleasedAt",
+  "scheduleCompletedAt",
+  "invoiceLines",
+  "upgradeLines",
+  "schedulePhases",
+] as const;
+type NativeWork = {
+  readonly stripeCustomerId: string | null;
+  readonly subscriptionId: string | null;
+  readonly operationId: string | null;
+  readonly planVersionId: string | null;
+  readonly checkoutSessionId: string | null;
+  readonly invoiceId: string | null;
+  readonly paymentMethodId: string | null;
+  readonly requestKey: string | null;
+  readonly metadataRequestId: string | null;
+  readonly observePaymentDefault: boolean | null;
+  readonly scheduleId: string | null;
+  readonly releasedSubscriptionId: string | null;
+  readonly scheduleStatus: string | null;
+  readonly scheduleEndBehavior: string | null;
+  readonly scheduleCanceledAt: number | null;
+  readonly scheduleReleasedAt: number | null;
+  readonly scheduleCompletedAt: number | null;
+  readonly invoiceLines: unknown;
+  readonly upgradeLines: unknown;
+  readonly schedulePhases: unknown;
+};
+
+export type WebhookEvent = NativeWork & {
   readonly id: string;
   readonly eventId: string;
   readonly type: string;
-  readonly paymentMethodId?: string | null | undefined;
-  readonly processingInput: unknown;
+  readonly accountId: string;
+  readonly livemode: boolean;
+  readonly apiVersion: string;
+  readonly kind: WebhookProcessingInput["kind"];
   readonly status: "pending" | "processing" | "processed" | "blocked";
   readonly claimId: string | null;
   readonly claimedAt: Date | null;
@@ -27,11 +79,13 @@ export type WebhookEvent = {
 
 // Match native optional-column and defaulted initializers. Receipt still writes
 // validated input; this type does not authorize creating input-free new work.
-type WebhookEventInsert = {
+type WebhookEventInsert = Partial<NativeWork> & {
   readonly eventId: string;
   readonly type: string;
-  readonly paymentMethodId?: string | null | undefined;
-  readonly processingInput?: unknown;
+  readonly accountId: string;
+  readonly livemode: boolean;
+  readonly apiVersion: string;
+  readonly kind: WebhookProcessingInput["kind"];
   readonly status: WebhookEvent["status"];
   readonly claimId?: string | null;
   readonly claimedAt?: Date | null;
@@ -48,18 +102,26 @@ type WebhookEventInsert = {
 export type WebhookTables = {
   readonly synza_stripe_webhook_event: TableProxy<WebhookEvent, WebhookEventInsert> & {
     where(
-      filter: { id: string } | { eventId: string } | { paymentMethodId: string; type: string },
+      filter:
+        | { id: string }
+        | { eventId: string }
+        | { paymentMethodId: string; type: string }
+        | { invoiceId: string; type: string },
     ): QueryBuilder<WebhookEvent>;
   };
 };
 
 const validInstant = (value: Date | null) =>
   value instanceof Date && Number.isFinite(value.getTime());
+const validType = (schema: Schema.Top, type: string) => Schema.is(schema)(type);
 
 // @lat: [[stripeSchema#Stripe tables#Webhook event]]
 // Column nullability cannot establish a valid processing state.
 export function hasValidWebhookState(row: WebhookEvent) {
   if (
+    !Schema.is(Schema.Struct(WebhookIdentityFields))(row) ||
+    !Object.hasOwn(webhookWorkSchemas, row.kind) ||
+    !validType(webhookWorkSchemas[row.kind].fields.type, row.type) ||
     !Number.isSafeInteger(row.attemptCount) ||
     row.attemptCount < 0 ||
     ![row.receivedAt, row.recordedAt, row.updatedAt].every(validInstant)
@@ -68,6 +130,14 @@ export function hasValidWebhookState(row: WebhookEvent) {
   const noClaim = row.claimId === null && row.claimedAt === null;
   if (row.status === "processed")
     return (
+      (row.type !== "invoice.deleted" ||
+        (row.kind === "invoice" &&
+          typeof row.invoiceId === "string" &&
+          row.invoiceId.length > 0)) &&
+      (row.type !== "payment_method.detached" ||
+        (row.kind === "paymentMethod" &&
+          typeof row.paymentMethodId === "string" &&
+          row.paymentMethodId.length > 0)) &&
       row.attemptCount > 0 &&
       noClaim &&
       row.nextAttemptAt === null &&
@@ -98,9 +168,19 @@ export function hasValidWebhookState(row: WebhookEvent) {
 }
 
 export const decodeWebhookEventInput = Effect.fnUntraced(function* (row: WebhookEvent) {
+  const fields = webhookWorkSchemas[row.kind]?.fields;
+  if (!fields || webhookWorkColumns.some((key) => !(key in fields) && row[key] != null))
+    return yield* Effect.fail(
+      new SynzaError({ code: "OUTCOME_UNKNOWN", message: "Stored webhook work is invalid." }),
+    );
+  // Select native kind fields so strict decoding also rejects nested JSON excess.
+  // Scheduling and unrelated null columns are not processing input.
+  const facts = Object.fromEntries(
+    Object.keys(fields).map((key) => [key, row[key as keyof WebhookEvent]]),
+  );
   const processingInput = yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema, {
     onExcessProperty: "error",
-  })(row.processingInput).pipe(
+  })(facts).pipe(
     Effect.mapError(
       () =>
         new SynzaError({
@@ -109,15 +189,6 @@ export const decodeWebhookEventInput = Effect.fnUntraced(function* (row: Webhook
         }),
     ),
   );
-  if (
-    row.eventId !== processingInput.webhookIdentities.eventId ||
-    row.type !== processingInput.webhookIdentities.type ||
-    (row.paymentMethodId ?? null) !==
-      (processingInput.kind === "paymentMethod" ? processingInput.paymentMethodId : null)
-  )
-    return yield* Effect.fail(
-      new SynzaError({ code: "CONFLICT", message: "Stored webhook identities differ." }),
-    );
   return processingInput;
 });
 
@@ -144,11 +215,12 @@ export const readWebhookEvent = Effect.fnUntraced(function* (
     !hasValidWebhookState(row)
   )
     return yield* Effect.fail(unavailableClaim());
-  const processingInput = yield* decodeWebhookEventInput(row);
   const matching = yield* tx.all(tables.synza_stripe_webhook_event.where({ eventId: row.eventId }));
   if (matching.length !== 1 || matching[0]?.id !== row.id)
     return yield* Effect.fail(unavailableClaim());
-  return { row, processingInput };
+  if (row.status === "processed") return { row, status: "processed" as const };
+  const processingInput = yield* decodeWebhookEventInput(row);
+  return { row, status: "unfinished" as const, processingInput };
 });
 
 // @lat: [[stripeExecution#Processing and recovery decisions]]
@@ -159,11 +231,12 @@ export const readWebhookClaim = Effect.fnUntraced(function* (
   input: { readonly eventRowId: string; readonly claimId: string },
 ) {
   if (!input.claimId) return yield* Effect.fail(unavailableClaim());
-  const { row, processingInput } = yield* readWebhookEvent(tx, tables, input.eventRowId);
-  if (row.status === "processed") return { status: "processed" as const, processingInput };
+  const current = yield* readWebhookEvent(tx, tables, input.eventRowId);
+  const { row } = current;
+  if (current.status === "processed") return { status: "processed" as const };
   if (row.status !== "processing" || row.claimId !== input.claimId)
     return yield* Effect.fail(unavailableClaim());
-  return { status: "processing" as const, processingInput };
+  return { status: "processing" as const, processingInput: current.processingInput };
 });
 
 // @lat: [[stripeExecution#Processing and recovery decisions]]
@@ -174,8 +247,15 @@ export const markWebhookProcessed = Effect.fnUntraced(function* (
   tables: WebhookTables,
   eventRowId: string,
 ) {
+  const rows = yield* tx.all(tables.synza_stripe_webhook_event.where({ id: eventRowId }));
+  const row = rows[0];
+  if (rows.length !== 1 || !row) return yield* Effect.fail(unavailableClaim());
+  const clearedWork = Object.fromEntries(webhookWorkColumns.map((key) => [key, null]));
   const now = yield* DateTime.nowAsDate;
   yield* tx.update(tables.synza_stripe_webhook_event, eventRowId, {
+    ...clearedWork,
+    paymentMethodId: row.type === "payment_method.detached" ? row.paymentMethodId : null,
+    invoiceId: row.type === "invoice.deleted" ? row.invoiceId : null,
     status: "processed",
     processedAt: now,
     claimId: null,

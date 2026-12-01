@@ -23,7 +23,7 @@ describe("Indexed webhook discovery", () => {
           receipts.push(
             yield* receiveWebhookEvent(options, {
               ...processingInput,
-              webhookIdentities: { ...processingInput.webhookIdentities, eventId: `evt_${index}` },
+              eventId: `evt_${index}`,
             }),
           );
         }
@@ -65,10 +65,7 @@ describe("Indexed webhook discovery", () => {
       for (let index = 0; index < 35; index++) {
         yield* receiveWebhookEvent(options, {
           ...processingInput,
-          webhookIdentities: {
-            ...processingInput.webhookIdentities,
-            eventId: `evt_batch_${index}`,
-          },
+          eventId: `evt_batch_${index}`,
         });
       }
       const first = yield* discoverWebhookWork(options);

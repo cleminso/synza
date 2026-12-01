@@ -106,7 +106,7 @@ const interruptedUpgrade = Effect.fnUntraced(function* () {
   const original: UpgradeInput = {
     ...input,
     requestKey: request.requestId,
-    webhookIdentities: { ...input.webhookIdentities, type: "invoice.created" },
+    type: "invoice.created",
   };
   const receipt = yield* receiveWebhookEvent(options, original);
   const claim = (yield* claimWebhookEvent(options, receipt))!;
@@ -500,7 +500,7 @@ describe("pending upgrade invoice correlation", () => {
       Effect.gen(function* () {
         const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
         for (const changed of ["claim", "input", "request"] as const) {
-          const { db, seed, transport, options, original, claim } = yield* interruptedUpgrade();
+          const { db, seed, transport, options, claim } = yield* interruptedUpgrade();
           let changedState: Effect.Success<ReturnType<typeof billingState>> | undefined;
           transport.beforeInvoiceRead = async () => {
             transport.beforeInvoiceRead = undefined;
@@ -513,11 +513,7 @@ describe("pending upgrade invoice correlation", () => {
                     });
                   } else if (changed === "input") {
                     yield* tx.update(app.synza_stripe_webhook_event, claim.eventRowId, {
-                      processingInput: {
-                        ...original,
-                        requestKey: "changed-original-request",
-                        lines: original.lines.map((line) => ({ ...line })),
-                      },
+                      requestKey: "changed-original-request",
                     });
                   } else {
                     const operation = yield* readOperation(tx, seed.operationId);

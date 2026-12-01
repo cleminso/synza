@@ -97,21 +97,18 @@ export const seedCheckoutCompleted = Effect.fnUntraced(function* (db: JazzDb) {
     }),
   );
   const input = {
-    version: 1,
     kind: "checkoutCompleted",
-    webhookIdentities: {
-      eventId: "evt_checkout_completed",
-      type: "checkout.session.completed",
-      apiVersion: stripeApiVersion,
-      accountId: "acct_local",
-      livemode: false,
-      stripeCustomerId,
-      operationId: operation.id,
-      planVersionId: history.paidVersionId,
-      subscriptionId,
-    },
+    eventId: "evt_checkout_completed",
+    type: "checkout.session.completed",
+    apiVersion: stripeApiVersion,
+    accountId: "acct_local",
+    livemode: false,
+    stripeCustomerId,
+    operationId: operation.id,
+    planVersionId: history.paidVersionId,
+    subscriptionId,
     checkoutSessionId,
-    requestId,
+    metadataRequestId: requestId,
   } as const;
   return {
     history,

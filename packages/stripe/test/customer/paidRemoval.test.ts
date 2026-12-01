@@ -284,13 +284,16 @@ describe("interrupted paid removal", () => {
             stripeConfig: { httpClient: transport.httpClient, maxNetworkRetries: 0 },
           };
           const termination = yield* receiveWebhookEvent(lifecycleOptions, {
-            version: 1,
             kind: "lifecycle",
-            webhookIdentities: {
-              ...seed.input.webhookIdentities,
-              eventId: "evt_removal_source_ended_after_renewal",
-              type: "customer.subscription.deleted",
-            },
+            eventId: "evt_removal_source_ended_after_renewal",
+            type: "customer.subscription.deleted",
+            apiVersion: seed.input.apiVersion,
+            accountId: seed.input.accountId,
+            livemode: seed.input.livemode,
+            stripeCustomerId: seed.input.stripeCustomerId,
+            subscriptionId: seed.input.subscriptionId,
+            operationId: seed.input.operationId,
+            planVersionId: seed.input.planVersionId,
           });
           const terminationClaim = (yield* claimWebhookEvent(lifecycleOptions, termination))!;
           yield* consumeSubscriptionUpdate(lifecycleOptions, terminationClaim);

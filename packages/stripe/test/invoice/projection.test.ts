@@ -4,6 +4,7 @@ import { Effect } from "effect";
 import { billingTransaction, SynzaError } from "synza/effect";
 
 import {
+  deleteDraftInvoiceProjection,
   InvoiceObservationChanged,
   readInvoiceRevision,
   writeInvoiceProjection,
@@ -14,6 +15,8 @@ import { recordVerifiedInvoice } from "#subscription/invoiceEvidence.storage.ts"
 import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { makeInvoicePaidTransport, seedInvoicePaid } from "../fixtures/invoicePaid.fixture.ts";
+
+const scope = { accountId: "acct_local", livemode: false };
 
 // @lat: [[stripeSchema#Stripe tables#Invoice summary]]
 it.effect(
@@ -41,10 +44,11 @@ it.effect(
       };
       const before = yield* billingState(db);
       const original = yield* billingTransaction(db, (tx) =>
-        readInvoiceRevision(tx, app, invoice.id),
+        readInvoiceRevision(tx, app, invoice.id, scope),
       );
       yield* billingTransaction(db, (tx) =>
         writeInvoiceProjection(tx, app, {
+          scope,
           customerRowId: seed.customerRowId,
           expectedRevision: original,
           invoice: projection,
@@ -62,6 +66,7 @@ it.effect(
       const stale = yield* Effect.flip(
         billingTransaction(db, (tx) =>
           writeInvoiceProjection(tx, app, {
+            scope,
             customerRowId: seed.customerRowId,
             expectedRevision: original,
             invoice: { ...projection, status: "draft" },
@@ -106,6 +111,7 @@ it.effect("scopes invoice writes and retains a terminal draft tombstone", () =>
     };
     yield* billingTransaction(db, (tx) =>
       writeInvoiceProjection(tx, app, {
+        scope,
         customerRowId: customer.id,
         invoice,
         expectedRevision: null,
@@ -113,12 +119,13 @@ it.effect("scopes invoice writes and retains a terminal draft tombstone", () =>
       }),
     );
     const revision = yield* billingTransaction(db, (tx) =>
-      readInvoiceRevision(tx, app, invoice.invoiceId),
+      readInvoiceRevision(tx, app, invoice.invoiceId, scope),
     );
     const before = yield* db.all(app.synza_stripe_invoice);
     const foreign = yield* Effect.flip(
       billingTransaction(db, (tx) =>
         recordVerifiedInvoice(tx, app, {
+          scope,
           customerRowId: "another-customer",
           invoice: { ...invoice, status: "paid" },
           expectedRevision: revision,
@@ -130,12 +137,11 @@ it.effect("scopes invoice writes and retains a terminal draft tombstone", () =>
     assert.strictEqual(foreign.code, "OUTCOME_UNKNOWN");
     assert.deepStrictEqual(yield* db.all(app.synza_stripe_invoice), before);
     yield* billingTransaction(db, (tx) =>
-      writeInvoiceProjection(tx, app, {
+      deleteDraftInvoiceProjection(tx, app, {
         customerRowId: customer.id,
-        invoice,
+        invoiceId: invoice.invoiceId,
         expectedRevision: revision,
         now,
-        deleteDraft: true,
       }),
     );
     assert.isEmpty(yield* db.all(app.synza_stripe_invoice));
@@ -145,12 +151,13 @@ it.effect("scopes invoice writes and retains a terminal draft tombstone", () =>
     assert.lengthOf(tombstone, 1);
     assert.instanceOf(tombstone[0]!.$deletedAt, Date);
     const deletedRevision = yield* billingTransaction(db, (tx) =>
-      readInvoiceRevision(tx, app, invoice.invoiceId),
+      readInvoiceRevision(tx, app, invoice.invoiceId, scope),
     );
     assert.notDeepEqual(deletedRevision, revision);
     const stale = yield* Effect.flip(
       billingTransaction(db, (tx) =>
         writeInvoiceProjection(tx, app, {
+          scope,
           customerRowId: customer.id,
           invoice,
           expectedRevision: revision,
@@ -162,6 +169,7 @@ it.effect("scopes invoice writes and retains a terminal draft tombstone", () =>
     const resurrection = yield* Effect.flip(
       billingTransaction(db, (tx) =>
         recordVerifiedInvoice(tx, app, {
+          scope,
           customerRowId: customer.id,
           invoice: { ...invoice, status: "paid" },
           expectedRevision: deletedRevision,
@@ -203,10 +211,11 @@ it.effect(
         syncedAt: now,
       };
       const staleRevision = yield* billingTransaction(db, (tx) =>
-        readInvoiceRevision(tx, app, remote.id),
+        readInvoiceRevision(tx, app, remote.id, scope),
       );
       yield* billingTransaction(db, (tx) =>
         writeInvoiceProjection(tx, app, {
+          scope,
           customerRowId: seed.customerRowId,
           invoice: projection,
           expectedRevision: staleRevision,
@@ -219,6 +228,7 @@ it.effect(
           Effect.gen(function* () {
             yield* tx.update(app.synza_subscriptions, seed.sourceAssignmentId, { phase: "ended" });
             yield* recordVerifiedInvoice(tx, app, {
+              scope,
               customerRowId: seed.customerRowId,
               now,
               expectedRevision: staleRevision,
@@ -230,10 +240,11 @@ it.effect(
       assert(stale instanceof InvoiceObservationChanged);
       assert.deepStrictEqual(yield* billingState(db), before);
       const freshRevision = yield* billingTransaction(db, (tx) =>
-        readInvoiceRevision(tx, app, remote.id),
+        readInvoiceRevision(tx, app, remote.id, scope),
       );
       yield* billingTransaction(db, (tx) =>
         recordVerifiedInvoice(tx, app, {
+          scope,
           customerRowId: seed.customerRowId,
           now,
           expectedRevision: freshRevision,
@@ -243,10 +254,11 @@ it.effect(
       const verified = (yield* db.all(app.synza_stripe_invoice))[0]!;
       assert.notStrictEqual(verified.observationRevision, freshRevision?.revision);
       const refreshRevision = yield* billingTransaction(db, (tx) =>
-        readInvoiceRevision(tx, app, remote.id),
+        readInvoiceRevision(tx, app, remote.id, scope),
       );
       yield* billingTransaction(db, (tx) =>
         writeInvoiceProjection(tx, app, {
+          scope,
           customerRowId: seed.customerRowId,
           invoice: { ...projection, number: "REFRESHED" },
           expectedRevision: refreshRevision,
@@ -256,16 +268,15 @@ it.effect(
       const refreshed = (yield* db.all(app.synza_stripe_invoice))[0]!;
       assert.notStrictEqual(refreshed.observationRevision, verified.observationRevision);
       const deleteRevision = yield* billingTransaction(db, (tx) =>
-        readInvoiceRevision(tx, app, remote.id),
+        readInvoiceRevision(tx, app, remote.id, scope),
       );
       const deletion = yield* Effect.flip(
         billingTransaction(db, (tx) =>
-          writeInvoiceProjection(tx, app, {
+          deleteDraftInvoiceProjection(tx, app, {
             customerRowId: seed.customerRowId,
-            invoice: { ...projection, status: "draft" },
+            invoiceId: projection.invoiceId,
             expectedRevision: deleteRevision,
             now,
-            deleteDraft: true,
           }),
         ),
       );

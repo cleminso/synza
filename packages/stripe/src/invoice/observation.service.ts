@@ -9,8 +9,6 @@ import type { StripeCustomerTables } from "#customer/customer.storage.ts";
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
-import { instant } from "#internal/stripeResource.ts";
-import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
 
 import { readInvoiceObservation } from "./observation.provider.ts";
 import {
@@ -20,13 +18,12 @@ import {
   readInvoiceProjection,
   sameInvoiceRevision,
   writeInvoiceProjection,
+  deleteDraftInvoiceProjection,
+  hasCompletedInvoiceDeletion,
   type InvoiceProjection,
   type InvoiceProjectionTables,
 } from "./projection.storage.ts";
 
-type DeletedInvoice = NonNullable<
-  Extract<WebhookProcessingInput, { kind: "invoice" }>["deletedInvoice"]
->;
 export type InvoiceObservationOptions = {
   readonly db: JazzDb;
   readonly apiKey: string;
@@ -57,28 +54,34 @@ export const prepareInvoiceObservation = Effect.fnUntraced(function* (
   options: InvoiceObservationOptions,
   input: {
     readonly invoiceId: string;
-    readonly webhookIdentities: {
-      readonly stripeCustomerId: string;
-      readonly accountId: string;
-      readonly livemode: boolean;
-    };
-    readonly deletedInvoice?: DeletedInvoice | null | undefined;
+    readonly stripeCustomerId: string;
+    readonly accountId: string;
+    readonly livemode: boolean;
+    readonly type: string;
   },
 ) {
-  const stripeCustomerId = input.webhookIdentities.stripeCustomerId;
-  const originalInvoice = yield* billingTransaction(options.db, (tx) =>
-    readInvoiceProjection(tx, options.tables, input.invoiceId),
+  const stripeCustomerId = input.stripeCustomerId;
+  const deletion = input.type === "invoice.deleted";
+  const original = yield* billingTransaction(options.db, (tx) =>
+    Effect.gen(function* () {
+      const terminal = yield* hasCompletedInvoiceDeletion(
+        tx,
+        options.tables,
+        input.invoiceId,
+        input,
+      );
+      const invoice = yield* readInvoiceProjection(tx, options.tables, input.invoiceId);
+      return { terminal, invoice };
+    }),
   ).pipe(Effect.mapError(billingOperationError));
+  const originalInvoice = original.invoice;
   const stripe = yield* Effect.gen(function* () {
-    if (originalInvoice?.$deletedAt || input.deletedInvoice) return undefined;
+    if (original.terminal || originalInvoice?.$deletedAt || deletion) return undefined;
     const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
     const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
       Effect.mapError(unknown),
     );
-    if (
-      destination.accountId !== input.webhookIdentities.accountId ||
-      destination.livemode !== input.webhookIdentities.livemode
-    )
+    if (destination.accountId !== input.accountId || destination.livemode !== input.livemode)
       return yield* Effect.fail(unknown());
     return stripe;
   });
@@ -108,31 +111,13 @@ export const prepareInvoiceObservation = Effect.fnUntraced(function* (
     InvoiceProjection | undefined,
     SynzaError
   > {
-    if (initial.invoice?.$deletedAt) return undefined;
-    if (input.deletedInvoice) {
-      const deleted = input.deletedInvoice;
-      return yield* Effect.try({
-        try: () => ({
-          ...deleted,
-          invoiceId: input.invoiceId,
-          createdAt: new Date(instant(deleted.createdAt)),
-          periodStartAt: new Date(instant(deleted.periodStartAt)),
-          periodEndAt: new Date(instant(deleted.periodEndAt)),
-          status: "draft" as const,
-          total: BigInt(deleted.total),
-          amountPaid: BigInt(deleted.amountPaid),
-          amountRemaining: BigInt(deleted.amountRemaining),
-          syncedAt: now,
-        }),
-        catch: unknown,
-      });
-    }
+    if (original.terminal || initial.invoice?.$deletedAt || deletion) return undefined;
     if (!stripe) return yield* Effect.fail(unknown());
     return yield* readInvoiceObservation({
       stripe,
       invoiceId: input.invoiceId,
       stripeCustomerId,
-      livemode: input.webhookIdentities.livemode,
+      livemode: input.livemode,
       now,
     });
   });
@@ -151,6 +136,15 @@ export const prepareInvoiceObservation = Effect.fnUntraced(function* (
     if (customers.length !== 1 || customers[0]?.removalId !== null)
       return yield* Effect.fail(unknown());
     yield* assertInvoiceRevision(tx, options.tables, input.invoiceId, expectedRevision);
+    const terminal = yield* hasCompletedInvoiceDeletion(tx, options.tables, input.invoiceId, input);
+    if (terminal !== original.terminal) return yield* Effect.fail(new InvoiceObservationChanged());
+    if (deletion)
+      yield* deleteDraftInvoiceProjection(tx, options.tables, {
+        invoiceId: input.invoiceId,
+        customerRowId: initial.customer.id,
+        expectedRevision,
+        now,
+      });
     const result = yield* business;
     // Removal may delete Customer-owned invoice history. Never recreate it.
     if (
@@ -165,7 +159,7 @@ export const prepareInvoiceObservation = Effect.fnUntraced(function* (
         expectedRevision,
         invoice: projection,
         now,
-        ...(input.deletedInvoice ? { deleteDraft: true as const } : {}),
+        scope: input,
       });
     }
     return result;

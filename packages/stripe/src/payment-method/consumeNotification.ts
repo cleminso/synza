@@ -58,6 +58,7 @@ const consumePaymentObservation = Effect.fnUntraced(function* (
   return yield* billingTransaction(options.db, (tx) =>
     Effect.gen(function* () {
       const current = yield* readWebhookClaim(tx, options.tables, claim);
+      if (current.status === "processed") return { changed: false };
       if (!sameWebhookProcessingInput(input, current.processingInput))
         return yield* Effect.fail(
           new SynzaError({
@@ -65,7 +66,6 @@ const consumePaymentObservation = Effect.fnUntraced(function* (
             message: "Stored webhook input changed.",
           }),
         );
-      if (current.status === "processed") return { changed: false };
       yield* accept(tx);
       yield* markWebhookProcessed(tx, options.tables, claim.eventRowId);
       return { changed: false };

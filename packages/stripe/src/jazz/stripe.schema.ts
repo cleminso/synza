@@ -1,17 +1,17 @@
 import { Schema } from "effect";
 import { schema as s } from "jazz-tools";
 
-import { WebhookProcessingInputSchema } from "#webhook/processing.schema.ts";
+import {
+  InvoiceLinesSchema,
+  UpgradeLinesSchema,
+  SchedulePhasesSchema,
+} from "#webhook/processing.schema.ts";
 
 import {
   CapturedIntentSchema,
-  CardSummarySchema,
   RemovalCleanupSchema,
   RetainedRequestsSchema,
 } from "./stripe.payloads.ts";
-
-// Consumers validate the full native card projection with this schema before writes.
-export { CardSummarySchema };
 
 const retainedRequests = () =>
   s.json(Schema.toStandardJSONSchemaV1(RetainedRequestsSchema)).optional();
@@ -274,14 +274,45 @@ export const stripeTables = {
         eventId: s.string(),
         /** Provider notification type. */
         type: s.string(),
+        /** Verified destination and Stripe snapshot API version. */
+        accountId: s.string(),
+        livemode: s.boolean(),
+        apiVersion: s.string(),
+        kind: s.enum(
+          "lifecycle",
+          "invoicePaid",
+          "schedule",
+          "checkoutCompleted",
+          "upgrade",
+          "invoice",
+          "paymentMethod",
+          "paymentDefault",
+        ),
+        stripeCustomerId: s.string().optional(),
+        subscriptionId: s.string().optional(),
+        operationId: s.string().optional(),
+        planVersionId: s.string().optional(),
+        checkoutSessionId: s.string().optional(),
+        invoiceId: s.string().optional(),
+        /** Signed Event request key, not metadata correlation. */
+        requestKey: s.string().optional(),
+        metadataRequestId: s.string().optional(),
+        observePaymentDefault: s.boolean().optional(),
+        scheduleId: s.string().optional(),
+        releasedSubscriptionId: s.string().optional(),
+        scheduleStatus: s
+          .enum("not_started", "active", "completed", "released", "canceled")
+          .optional(),
+        scheduleEndBehavior: s.enum("release", "cancel").optional(),
+        /** Stripe seconds; validated as integers without an int32 restriction. */
+        scheduleCanceledAt: s.float().optional(),
+        scheduleReleasedAt: s.float().optional(),
+        scheduleCompletedAt: s.float().optional(),
+        invoiceLines: s.json(Schema.toStandardJSONSchemaV1(InvoiceLinesSchema)).optional(),
+        upgradeLines: s.json(Schema.toStandardJSONSchemaV1(UpgradeLinesSchema)).optional(),
+        schedulePhases: s.json(Schema.toStandardJSONSchemaV1(SchedulePhasesSchema)).optional(),
         /** Indexed signed method identity; terminal facts survive Customer removal. */
         paymentMethodId: s.string().optional(),
-        /** Versioned recovery input, separate from redacted diagnostics. */
-        processingInput: s
-          .json(Schema.toStandardJSONSchemaV1(WebhookProcessingInputSchema))
-          .optional(),
-        /** Redacted normalized event data for diagnostics, never secrets or a raw signed body. */
-        payload: s.json(Schema.toStandardJSONSchemaV1(Schema.JsonObject)).optional(),
         /** Local scheduling state; neither receipt nor an active claim proves completion. */
         status: s.enum("pending", "processing", "processed", "blocked"),
         /** Next eligible pending attempt; null outside pending work. */
@@ -309,6 +340,7 @@ export const stripeTables = {
     )
     .indexOnly(["eventId"])
     .compositeIndex(["paymentMethodId", "type"])
+    .compositeIndex(["invoiceId", "type"])
     .compositeIndex(["status", "nextAttemptAt"])
     .compositeIndex(["status", "claimedAt"]),
 

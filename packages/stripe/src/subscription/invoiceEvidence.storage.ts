@@ -8,6 +8,7 @@ import {
   type InvoiceProjection,
   type InvoiceProjectionTables,
   type InvoiceRevision,
+  type InvoiceScope,
 } from "#invoice/projection.storage.ts";
 
 export type VerifiedInvoice = InvoiceProjection & {
@@ -32,6 +33,7 @@ export const recordVerifiedInvoice = Effect.fnUntraced(function* (
     readonly now: Date;
     readonly invoice: VerifiedInvoice;
     readonly expectedRevision: InvoiceRevision;
+    readonly scope: InvoiceScope;
   },
 ) {
   const syncedAt = yield* Schema.decodeEffect(Schema.Date)(options.invoice.syncedAt).pipe(
@@ -42,5 +44,6 @@ export const recordVerifiedInvoice = Effect.fnUntraced(function* (
     invoice: { ...options.invoice, syncedAt },
     expectedRevision: options.expectedRevision,
     now: options.now,
+    scope: options.scope,
   });
 });

@@ -225,19 +225,17 @@ export const seedScheduledFree = Effect.fnUntraced(function* (db: JazzDb) {
     }),
   );
   const input = {
-    version: 1,
     kind: "lifecycle",
-    webhookIdentities: {
-      eventId: "evt_scheduled_free",
-      type: "customer.subscription.updated",
-      apiVersion: stripeApiVersion,
-      accountId: "acct_local",
-      livemode: false,
-      subscriptionId,
-      stripeCustomerId,
-      operationId: target.operationId,
-      planVersionId: freeVersionId,
-    },
+    observePaymentDefault: null,
+    eventId: "evt_scheduled_free",
+    type: "customer.subscription.updated",
+    apiVersion: stripeApiVersion,
+    accountId: "acct_local",
+    livemode: false,
+    subscriptionId,
+    stripeCustomerId,
+    operationId: target.operationId,
+    planVersionId: freeVersionId,
   } as const satisfies WebhookProcessingInput;
   return {
     customerId,

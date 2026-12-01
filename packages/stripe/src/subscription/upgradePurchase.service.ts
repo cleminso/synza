@@ -43,7 +43,6 @@ type Options = PurchaseExecutionConfig & { readonly tables: PaidPurchaseTables }
 export type UpgradeObservation = {
   readonly invoiceId: string | null;
   readonly requestKey: string | null;
-  readonly metadata: Readonly<Record<string, string>>;
 };
 const acceptedResult = {
   status: "accepted",
@@ -414,9 +413,11 @@ export const continueUpgradePurchase = Effect.fnUntraced(function* (
 });
 
 const findOriginalInvoice = Effect.fnUntraced(function* (
+  options: Options,
   stripe: Stripe,
   state: State,
   original: Effect.Success<ReturnType<typeof decodeUpgrade>>,
+  scope: { readonly accountId: string; readonly livemode: boolean },
   observation?: UpgradeObservation,
 ) {
   const retained = original.request.observedResourceId;
@@ -443,6 +444,7 @@ const findOriginalInvoice = Effect.fnUntraced(function* (
   ];
   const matches: string[] = [];
   for (const id of candidates) {
+    yield* transaction(options, (tx) => readInvoiceRevision(tx, options.tables, id, scope));
     const invoice = yield* Effect.tryPromise({
       try: () => stripe.invoices.retrieve(id, {}, stripeRequestOptions),
       catch: unknown,
@@ -481,9 +483,16 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
     );
     if (`${original.request.accountId}:${original.request.livemode}` !== destination.scope)
       return yield* Effect.fail(unknown());
-    const invoiceId = yield* findOriginalInvoice(stripe, state, original, observation);
+    const invoiceId = yield* findOriginalInvoice(
+      options,
+      stripe,
+      state,
+      original,
+      destination,
+      observation,
+    );
     const expectedInvoiceRevision = yield* transaction(options, (tx) =>
-      readInvoiceRevision(tx, options.tables, invoiceId),
+      readInvoiceRevision(tx, options.tables, invoiceId, destination),
     );
     const invoice = yield* Effect.tryPromise({
       try: () =>
@@ -716,6 +725,7 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
         now: at,
         invoice: verified!,
         expectedRevision: expectedInvoiceRevision,
+        scope: destination,
       });
       yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
         outcome: "accepted",

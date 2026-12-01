@@ -13,7 +13,11 @@ import { stripeApiVersion } from "#internal/stripeRequest.ts";
 import { subscribe } from "#subscription/subscribe.command.ts";
 import { makeStripeWebhookIngress } from "#webhook/webhook.ingress.ts";
 
-import { billingState, startStripeBilling } from "../fixtures/billing.fixture.ts";
+import {
+  assertCompactedWebhookWork,
+  billingState,
+  startStripeBilling,
+} from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
 import { scheduledAt, sourceStartsAt } from "../fixtures/scheduledFree.fixture.ts";
@@ -105,17 +109,14 @@ describe("Assembled upgrade recovery", () => {
             destination: { accountId: "acct_local", livemode: false },
             stripeConfig: { httpClient: transport.httpClient },
           });
-          assert.strictEqual(
-            (yield* ingress(webhookRequest(invoice, input.webhookIdentities.eventId))).status,
-            200,
-          );
+          assert.strictEqual((yield* ingress(webhookRequest(invoice, input.eventId))).status, 200);
           assert.strictEqual(transport.requests.length, requests);
           const before = yield* billingState(db);
           assert.lengthOf(before.webhookEvents, 1);
           assert.strictEqual(before.webhookEvents[0]!.status, "pending");
           // Invoice parent metadata retains the original request. Exact retained
           // invoice binding is sufficient without a continuation request key.
-          assert.deepStrictEqual(before.webhookEvents[0]!.processingInput, {
+          assert.deepInclude(before.webhookEvents[0]!, {
             ...input,
             requestKey: null,
           });
@@ -164,7 +165,7 @@ describe("Assembled upgrade recovery", () => {
         db
           .stream(
             app.synza_stripe_webhook_event.where({
-              eventId: retained.input.webhookIdentities.eventId,
+              eventId: retained.input.eventId,
             }),
           )
           .pipe(
@@ -233,17 +234,13 @@ describe("Assembled upgrade recovery", () => {
       assert.lengthOf(accepted.webhookEvents, 1);
       const receipt = accepted.webhookEvents[0]!;
       assert.strictEqual(receipt.id, retained.before.webhookEvents[0]!.id);
-      assert.deepStrictEqual(
-        receipt.processingInput,
-        retained.before.webhookEvents[0]!.processingInput,
-      );
+      assertCompactedWebhookWork(receipt);
       assert.deepStrictEqual(receipt.receivedAt, retained.before.webhookEvents[0]!.receivedAt);
       assert.strictEqual(receipt.attemptCount, 1);
       const reads = transport.requests.length;
       assert.strictEqual(
-        (yield* runtime.effects.handler(
-          webhookRequest(retained.invoice, retained.input.webhookIdentities.eventId),
-        )).status,
+        (yield* runtime.effects.handler(webhookRequest(retained.invoice, retained.input.eventId)))
+          .status,
         200,
       );
       assert.deepStrictEqual(yield* billingState(db), accepted);

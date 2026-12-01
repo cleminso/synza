@@ -52,13 +52,9 @@ export const consumeSubscriptionUpdate = Effect.fnUntraced(function* (
   if (initial.status === "processed") return { changed: false };
   const { processingInput } = initial;
   if (processingInput.kind !== "lifecycle") return yield* Effect.fail(unavailableClaim());
-  const { webhookIdentities } = processingInput;
+  const webhookIdentities = processingInput;
   const defaults = processingInput.observePaymentDefault
-    ? yield* preparePaymentDefaultObservation(options, {
-        resource: "subscription",
-        subscriptionId: webhookIdentities.subscriptionId,
-        webhookIdentities,
-      })
+    ? yield* preparePaymentDefaultObservation(options, processingInput)
     : undefined;
   const accept = yield* prepareSubscriptionReconciliation(
     options,
@@ -72,13 +68,13 @@ export const consumeSubscriptionUpdate = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       // Lease expiry alone does not revoke ownership. A replacement token does.
       const current = yield* readWebhookClaim(tx, options.tables, input);
+      if (current.status === "processed") return { changed: false, customerId: null };
       // The same claim cannot substitute new input while provider facts are
-      // being verified. Compare before either completion replay or billing effects.
+      // being verified. Completed receipts need no retained work comparison.
       if (!sameWebhookProcessingInput(initial.processingInput, current.processingInput))
         return yield* Effect.fail(
           new SynzaError({ code: "CONFLICT", message: "Stored webhook input changed." }),
         );
-      if (current.status === "processed") return { changed: false, customerId: null };
       const result = defaults ? yield* defaults.accept(tx, accept(tx)) : yield* accept(tx);
       const operations = yield* tx.all(
         options.tables.synza_stripe_subscription.where({ id: webhookIdentities.operationId }),

@@ -76,15 +76,16 @@ describe("source renewal after an unpaid upgrade", () => {
       assert.strictEqual(transport.subscription.items.data[0]!.price.unit_amount, 2000);
       yield* TestClock.setTime(endedAt + 1000);
       const input = {
-        version: 1,
         kind: "lifecycle",
-        webhookIdentities: {
-          ...seed.input.webhookIdentities,
-          eventId: "evt_source_deleted_after_unpaid_upgrade",
-          type: "customer.subscription.deleted",
-          operationId: seed.operationId,
-          planVersionId: seed.targetVersionId,
-        },
+        apiVersion: seed.input.apiVersion,
+        accountId: seed.input.accountId,
+        livemode: seed.input.livemode,
+        stripeCustomerId: seed.input.stripeCustomerId,
+        subscriptionId: seed.input.subscriptionId,
+        eventId: "evt_source_deleted_after_unpaid_upgrade",
+        type: "customer.subscription.deleted",
+        operationId: seed.operationId,
+        planVersionId: seed.targetVersionId,
       } satisfies WebhookProcessingInput;
       const receipt = yield* receiveWebhookEvent(options, input);
       const claim = (yield* claimWebhookEvent(options, receipt))!;
@@ -236,12 +237,9 @@ describe("source renewal after an unpaid upgrade", () => {
       );
       const input = {
         ...seed.input,
-        webhookIdentities: {
-          ...seed.input.webhookIdentities,
-          eventId: `evt_source_renewal_${scenario}`,
-          operationId: seed.operationId,
-          planVersionId: seed.targetVersionId,
-        },
+        eventId: `evt_source_renewal_${scenario}`,
+        operationId: seed.operationId,
+        planVersionId: seed.targetVersionId,
       } satisfies WebhookProcessingInput;
       const renewalSeed = { ...seed, input };
       const renewal = makeInvoicePaidTransport(renewalSeed);
@@ -387,12 +385,9 @@ describe("source renewal after an unpaid upgrade", () => {
         // Stripe retains the failed upgrade metadata while billing the unchanged source price.
         const input = {
           ...seed.input,
-          webhookIdentities: {
-            ...seed.input.webhookIdentities,
-            eventId: "evt_source_renewal_after_unpaid_upgrade",
-            operationId: seed.operationId,
-            planVersionId: seed.targetVersionId,
-          },
+          eventId: "evt_source_renewal_after_unpaid_upgrade",
+          operationId: seed.operationId,
+          planVersionId: seed.targetVersionId,
         } satisfies WebhookProcessingInput;
         const renewalSeed = { ...seed, input };
         const renewal = makeInvoicePaidTransport(renewalSeed);

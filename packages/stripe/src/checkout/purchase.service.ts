@@ -251,7 +251,9 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
     terms: { productId, amountMinor, currency, interval: billingInterval, taxTreatment },
     now,
     beforeInvoiceRead: (invoiceId) =>
-      checkoutTransaction(options, (tx) => readInvoiceRevision(tx, options.tables, invoiceId)),
+      checkoutTransaction(options, (tx) =>
+        readInvoiceRevision(tx, options.tables, invoiceId, connection),
+      ),
   });
   if (!evidence)
     return {
@@ -376,6 +378,7 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
       now: activationAt,
       invoice: evidence.invoice,
       expectedRevision: evidence.invoiceRevision,
+      scope: connection,
     });
     yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
       checkoutSessionId: session.id,

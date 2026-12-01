@@ -57,13 +57,15 @@ Retrieve related resources for current-state verification, not as substitutes fo
 
 Resolve a detached PaymentMethod's existing local associations by scoped PaymentMethod ID; do not require the former Customer in that snapshot. Retain verified detachment even if attachment has not been processed. Delayed attachment or update deliveries must not restore the association. [[stripeSchema#Stripe tables#Saved payment method|Saved-method representation]] owns the terminal detachment field.
 
-Retain terminal detachment in the signed recovery envelope. Index its PaymentMethod ID on the shared receipt. Every saved-method acceptance checks this evidence, including pending and blocked receipts. An ownerless detachment creates no Customer or saved-method row. Customer removal does not remove this shared evidence.
+Retain terminal detachment through native method identity, event type, and destination on the shared receipt. Every saved-method acceptance checks this evidence, including pending and blocked receipts. Detachment without an owner creates no Customer or saved-method row. Customer removal does not remove this shared evidence.
 
 Refresh Customer invoice defaults separately from Subscription defaults. For a verified Subscription, update every correctly Customer-bound operation whose target `subscriptionId` matches. A `sourceSubscriptionId` match alone does not select a target projection. Preserve captured intent, terminal outcomes, assignments, and outbound profile checkpoints.
 
 Capture the saved-method or default owner's local revision before provider reads. Acceptance checks the revision, ownership, and complete target-operation membership. Advance revisions with accepted observations. Changed preparation requires fresh provider reads outside database-only retries. Receipt claim ownership and event timestamps do not establish cross-event freshness.
 
-Retain a terminal marker for a signed deleted draft. Preserve its required summary facts before acknowledgment; stale deliveries must not restore it. Capture an invoice-local revision before provider financial reads. All projection writers must check and advance it. A stale preparation requires fresh provider reads outside database-only retries.
+Retain signed draft-deletion identity before acknowledgment, without the draft summary. Deletion becomes terminal when receipt completion is accepted. Pending or blocked receipts do not establish terminal deletion. Preserve live Customer, ownership, revision, and known non-draft conflict checks.
+
+Complete deletion and any existing draft's soft deletion atomically. If no invoice row exists, create none. Every invoice writer checks scoped completed-deletion receipts during acceptance. Keep revision fencing for competing observations; stale work must not restore a deleted invoice.
 
 Checkout expiration, abandonment, and timeouts do not prove terminal unpaid closure under [[provider#Verification and uncertain outcomes|verification rules]].
 
@@ -86,6 +88,8 @@ Use duplicate and reordered deliveries to test the processing boundary.
 - Run reconciliation while Stripe retries the same event. Both paths must use the selected delivery-processing identity.
 - **Crash after durable receipt:** stop the backend before processor wake-up. After restart, discover unfinished work without requiring Stripe redelivery. Receipt alone must not count as completed billing effects.
 - **Retry budget exhausted:** stop automatic attempts. Preserve blocked work, its identity, reason, and recovery evidence. Exhaustion must not establish remote failure or permit blind repetition of Stripe mutations.
+- **Completed duplicate:** verify signed ingress, then recognize scoped event completion without decoding or comparing cleared work.
+- **Deletion before observation:** accept draft deletion without creating an invoice summary. Later observations and prepared writes cannot restore it. Pending or blocked deletion alone does not establish this terminal state.
 
 ## Development delivery retry
 

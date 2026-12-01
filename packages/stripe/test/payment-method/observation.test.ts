@@ -12,7 +12,11 @@ import {
 import { claimWebhookEvent, recordWebhookFailure } from "#webhook/attempts.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import {
+  assertCompactedWebhookWork,
+  billingState,
+  openWebhookStore,
+} from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import {
   paymentObservationFixture,
@@ -51,6 +55,7 @@ it.effect("accepts complete card and non-card summaries without changing billing
         after.webhookEvents.find((row) => row.id === claim.eventRowId)!.status,
         "processed",
       );
+      assertCompactedWebhookWork(after.webhookEvents.find((row) => row.id === claim.eventRowId)!);
       const reads = f.transport.requests.length;
       yield* consumePaymentMethodObservation(f.options, claim);
       assert.deepStrictEqual(yield* billingState(db), after);
@@ -84,7 +89,7 @@ it.effect("retains ownerless detachment of a known method and rejects later rest
         f.options,
         yield* receivePaymentClaim(db, {
           ...input,
-          webhookIdentities: { ...input.webhookIdentities, type },
+          type,
         }),
       );
       const rows = (yield* billingState(db)).paymentMethods;
@@ -106,6 +111,8 @@ it.effect("keeps detachment before any local attachment without inventing an own
     const detached = yield* billingState(db);
     assert.lengthOf(detached.paymentMethods, 0);
     assert.strictEqual(detached.webhookEvents[0]!.status, "processed");
+    assert.strictEqual(detached.webhookEvents[0]!.paymentMethodId, "pm_saved");
+    assertCompactedWebhookWork(detached.webhookEvents[0]!);
     f.transport.paymentMethod.customer = f.seed.stripeCustomerId;
     yield* consumePaymentMethodObservation(
       f.options,
@@ -286,7 +293,7 @@ it.effect("rejects changed retained input during provider reads without acceptin
       yield* Deferred.await(entered);
       yield* billingTransaction(db, (tx) =>
         tx.update(app.synza_stripe_webhook_event, claim.eventRowId, {
-          processingInput: { ...input, paymentMethodId: "pm_substituted" },
+          paymentMethodId: "pm_substituted",
         }),
       );
       const before = yield* billingState(db);
@@ -334,8 +341,49 @@ it.effect("rolls back a summary on completion failure and reenters with the same
     yield* consumePaymentMethodObservation(f.options, claim);
     const after = yield* billingState(db);
     assert.lengthOf(after.paymentMethods, 1);
-    assert.strictEqual(after.webhookEvents[0]!.status, "processed");
-    assert.deepStrictEqual(after.subscriptions, before.subscriptions);
-    assert.deepStrictEqual(after.entitlements, before.entitlements);
+    const method = after.paymentMethods[0]!;
+    assert.deepInclude(method, {
+      paymentMethodId: "pm_saved",
+      customerId: f.seed.customerRowId,
+      type: "card",
+      cardBrand: "visa",
+      cardLast4: "4242",
+      cardExpMonth: 12,
+      cardExpYear: 2035,
+      detachedAt: null,
+    });
+    assert.isString(method.observationRevision);
+    assert.instanceOf(method.syncedAt, Date);
+    assert.lengthOf(after.webhookEvents, 1);
+    const originalReceipt = before.webhookEvents[0]!;
+    const receipt = after.webhookEvents[0]!;
+    assert.deepInclude(receipt, {
+      id: claim.eventRowId,
+      eventId: "evt_rollback",
+      type: originalReceipt.type,
+      kind: originalReceipt.kind,
+      accountId: originalReceipt.accountId,
+      livemode: originalReceipt.livemode,
+      apiVersion: originalReceipt.apiVersion,
+      receivedAt: originalReceipt.receivedAt,
+      recordedAt: originalReceipt.recordedAt,
+      attemptCount: originalReceipt.attemptCount,
+      status: "processed",
+      claimId: null,
+      claimedAt: null,
+      nextAttemptAt: null,
+      blockedReason: null,
+      error: null,
+    });
+    assert.instanceOf(receipt.processedAt, Date);
+    assertCompactedWebhookWork(receipt);
+    assert.deepStrictEqual(
+      { ...after, paymentMethods: before.paymentMethods, webhookEvents: before.webhookEvents },
+      before,
+    );
+    const reads = f.transport.requests.length;
+    yield* consumePaymentMethodObservation(f.options, claim);
+    assert.deepStrictEqual(yield* billingState(db), after);
+    assert.strictEqual(f.transport.requests.length, reads);
   }),
 );

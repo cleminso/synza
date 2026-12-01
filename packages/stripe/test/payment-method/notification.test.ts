@@ -11,15 +11,22 @@ import Stripe from "stripe";
 import { billingTransaction } from "synza/effect";
 
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
+import { consumePaymentMethodObservation } from "#payment-method/consumeNotification.ts";
 import { consumeSubscriptionUpdate } from "#subscription/consumeLifecycleNotification.ts";
 import { claimWebhookEvent } from "#webhook/attempts.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 import { makeStripeWebhookIngress } from "#webhook/webhook.ingress.ts";
 import { markWebhookProcessed } from "#webhook/webhook.storage.ts";
 
-import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
+import {
+  assertCompactedWebhookWork,
+  billingState,
+  openWebhookStore,
+  startStripeBilling,
+} from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
+import { paymentObservationFixture } from "../fixtures/paymentMethodObservation.fixture.ts";
 import {
   seedScheduledFree,
   makeScheduledFreeTransport,
@@ -28,7 +35,7 @@ import {
 const signingSecret = "whsec_payment_observations";
 const destination = { accountId: "acct_local", livemode: false };
 
-function signedRequest(type: string, object: unknown, eventId: string) {
+function signedRequest(type: string, object: unknown, eventId: string, secret = signingSecret) {
   const payload = JSON.stringify({
     id: eventId,
     object: "event",
@@ -42,7 +49,7 @@ function signedRequest(type: string, object: unknown, eventId: string) {
     headers: {
       "stripe-signature": Stripe.webhooks.generateTestHeaderString({
         payload,
-        secret: signingSecret,
+        secret,
       }),
     },
     body: payload,
@@ -90,10 +97,10 @@ it.effect("retains ownerless signed detachment without provider calls", () =>
     );
     assert.lengthOf(receipts, 1);
     assert.strictEqual(receipts[0]!.status, "pending");
-    assert.deepInclude(receipts[0]!.processingInput, {
+    assert.deepInclude(receipts[0]!, {
       kind: "paymentMethod",
       paymentMethodId: "pm_detached",
-      detached: true,
+      type: "payment_method.detached",
     });
     assert.isEmpty(yield* db.all(app.synza_stripe_payment_method));
   }),
@@ -131,10 +138,10 @@ it.effect.each([
     const rows = yield* db.all(app.synza_stripe_webhook_event);
     assert.lengthOf(rows, 1);
     assert.strictEqual(rows[0]!.paymentMethodId, "pm_current");
-    assert.deepInclude(rows[0]!.processingInput, {
+    assert.deepInclude(rows[0]!, {
       kind: "paymentMethod",
       paymentMethodId: "pm_current",
-      detached: false,
+      type,
     });
   }),
 );
@@ -176,7 +183,7 @@ it.effect("separates default observation from missing subscription business corr
     }
     const rows = yield* db.all(app.synza_stripe_webhook_event);
     assert.lengthOf(rows, 2);
-    for (const row of rows) assert.deepInclude(row.processingInput, { kind: "paymentDefault" });
+    for (const row of rows) assert.deepInclude(row, { kind: "paymentDefault" });
     assert.isEmpty(yield* db.all(app.synza_customers));
   }),
 );
@@ -213,6 +220,55 @@ it.effect(
     }),
 );
 
+// @lat: [[stripeNotifications#Notifications and reconciliation#Acceptance examples]]
+it.effect("authenticates duplicates after processing and compacting their original work", () =>
+  Effect.gen(function* () {
+    const db = yield* openWebhookStore();
+    const fixture = yield* paymentObservationFixture(db);
+    const ingress = makeStripeWebhookIngress({
+      ...fixture.options,
+      signingSecret,
+      destination,
+    });
+    const eventId = "evt_completed_authentication";
+    const type = "payment_method.updated";
+    const snapshot = structuredClone(fixture.transport.paymentMethod);
+    assert.strictEqual((yield* ingress(signedRequest(type, snapshot, eventId))).status, 200);
+    const pending = yield* db.all(app.synza_stripe_webhook_event.where({ eventId }));
+    assert.lengthOf(pending, 1);
+    const claim = yield* claimWebhookEvent(fixture.options, { eventRowId: pending[0]!.id });
+    assert.isNotNull(claim);
+    yield* consumePaymentMethodObservation(fixture.options, claim!);
+    const completed = yield* billingState(db);
+    assert.lengthOf(completed.webhookEvents, 1);
+    const receipt = completed.webhookEvents[0]!;
+    assert.strictEqual(receipt.id, pending[0]!.id);
+    assert.strictEqual(receipt.eventId, eventId);
+    assert.strictEqual(receipt.status, "processed");
+    assert.instanceOf(receipt.processedAt, Date);
+    assertCompactedWebhookWork(receipt);
+    assert.lengthOf(completed.paymentMethods, 1);
+    assert.deepInclude(completed.paymentMethods[0]!, {
+      paymentMethodId: "pm_saved",
+      customerId: fixture.seed.customerRowId,
+      type: "card",
+      cardBrand: "visa",
+      cardLast4: "4242",
+      cardExpMonth: 12,
+      cardExpYear: 2035,
+      detachedAt: null,
+    });
+    const reads = fixture.transport.requests.length;
+    const invalid = signedRequest(type, snapshot, eventId, "whsec_wrong");
+    assert.strictEqual((yield* ingress(invalid)).status, 400);
+    assert.deepStrictEqual(yield* billingState(db), completed);
+    assert.strictEqual(fixture.transport.requests.length, reads);
+    assert.strictEqual((yield* ingress(signedRequest(type, snapshot, eventId))).status, 200);
+    assert.deepStrictEqual(yield* billingState(db), completed);
+    assert.strictEqual(fixture.transport.requests.length, reads);
+  }),
+);
+
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 it.effect.each(["processing", "processed"] as const)(
   "preserves an older lifecycle receipt on signed redelivery: %s",
@@ -243,13 +299,7 @@ it.effect.each(["processing", "processed"] as const)(
       const before = yield* billingState(db);
       const snapshot = { ...transport.subscription, default_payment_method: "pm_current" };
       assert.strictEqual(
-        (yield* ingress(
-          signedRequest(
-            seed.input.webhookIdentities.type,
-            snapshot,
-            seed.input.webhookIdentities.eventId,
-          ),
-        )).status,
+        (yield* ingress(signedRequest(seed.input.type, snapshot, seed.input.eventId))).status,
         200,
       );
       assert.deepStrictEqual(yield* billingState(db), before);
@@ -259,14 +309,8 @@ it.effect.each(["processing", "processed"] as const)(
         metadata: { ...snapshot.metadata, synza_plan_version_id: "another-version" },
       };
       assert.strictEqual(
-        (yield* ingress(
-          signedRequest(
-            seed.input.webhookIdentities.type,
-            conflicting,
-            seed.input.webhookIdentities.eventId,
-          ),
-        )).status,
-        500,
+        (yield* ingress(signedRequest(seed.input.type, conflicting, seed.input.eventId))).status,
+        status === "processed" ? 200 : 500,
       );
       assert.deepStrictEqual(yield* billingState(db), before);
     }),
@@ -302,7 +346,7 @@ it.effect.each([true, false])(
         200,
       );
       const rows = yield* db.all(app.synza_stripe_webhook_event);
-      assert.deepInclude(rows[0]!.processingInput, {
+      assert.deepInclude(rows[0]!, {
         kind: "lifecycle",
         observePaymentDefault: true,
       });

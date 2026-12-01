@@ -11,7 +11,11 @@ import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { resourceId } from "#internal/stripeResource.ts";
 import { CardSummarySchema } from "#jazz/stripe.payloads.ts";
-import { WebhookProcessingInputSchema } from "#webhook/processing.schema.ts";
+import {
+  decodeWebhookEventInput,
+  hasValidWebhookState,
+  type WebhookTables,
+} from "#webhook/webhook.storage.ts";
 
 import {
   paymentObservationUnknown,
@@ -40,20 +44,11 @@ type PaymentMethodInsert = {
   updatedAt: Date;
   syncedAt?: Date | null | undefined;
 };
-type Receipt = {
-  id: string;
-  eventId: string;
-  type: string;
-  paymentMethodId?: string | null | undefined;
-  processingInput: unknown;
-};
 export type PaymentMethodObservationTables = PaymentObservationCustomerTables & {
   synza_stripe_payment_method: TableProxy<PaymentMethodRow, PaymentMethodInsert> & {
     where(filter: { paymentMethodId: string }): QueryBuilder<PaymentMethodRow>;
   };
-  synza_stripe_webhook_event: TableProxy<Receipt, unknown> & {
-    where(filter: { paymentMethodId: string; type: string }): QueryBuilder<Receipt>;
-  };
+  synza_stripe_webhook_event: WebhookTables["synza_stripe_webhook_event"];
 };
 
 type Identities = {
@@ -101,22 +96,18 @@ const hasDetachReceipt = Effect.fnUntraced(function* (
     }),
   );
   for (const receipt of receipts) {
-    const input = yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema, {
-      onExcessProperty: "error",
-    })(receipt.processingInput).pipe(Effect.mapError(paymentObservationUnknown));
     if (
-      input.kind !== "paymentMethod" ||
-      !input.detached ||
+      receipt.kind !== "paymentMethod" ||
       receipt.paymentMethodId !== paymentMethodId ||
-      input.paymentMethodId !== paymentMethodId ||
-      receipt.eventId !== input.webhookIdentities.eventId ||
-      receipt.type !== input.webhookIdentities.type ||
-      input.webhookIdentities.accountId !== identities.accountId ||
-      input.webhookIdentities.livemode !== identities.livemode
+      receipt.type !== "payment_method.detached" ||
+      !hasValidWebhookState(receipt)
     )
       return yield* Effect.fail(paymentObservationUnknown());
+    if (receipt.status !== "processed") yield* decodeWebhookEventInput(receipt);
+    if (receipt.accountId === identities.accountId && receipt.livemode === identities.livemode)
+      return true;
   }
-  return receipts.length > 0;
+  return false;
 });
 
 const sameRevision = (left: PaymentMethodRow | undefined, right: PaymentMethodRow | undefined) =>
@@ -133,27 +124,18 @@ export const preparePaymentMethodObservation = Effect.fnUntraced(function* (
   },
   input: {
     readonly paymentMethodId: string;
-    readonly detached: boolean;
-    readonly webhookIdentities: Identities;
-  },
+    readonly type: string;
+  } & Identities,
 ) {
   const initial = yield* billingTransaction(options.db, (tx) =>
     Effect.gen(function* () {
       const row = yield* readPaymentMethod(tx, options.tables, input.paymentMethodId);
-      const receipt = yield* hasDetachReceipt(
-        tx,
-        options.tables,
-        input.paymentMethodId,
-        input.webhookIdentities,
-      );
-      const terminal = input.detached || receipt || row?.detachedAt != null;
+      const receipt = yield* hasDetachReceipt(tx, options.tables, input.paymentMethodId, input);
+      const terminal =
+        input.type === "payment_method.detached" || receipt || row?.detachedAt != null;
       const owner =
-        !terminal && input.webhookIdentities.stripeCustomerId !== null
-          ? yield* readPaymentObservationCustomer(
-              tx,
-              options.tables,
-              input.webhookIdentities.stripeCustomerId,
-            )
+        !terminal && input.stripeCustomerId !== null
+          ? yield* readPaymentObservationCustomer(tx, options.tables, input.stripeCustomerId)
           : undefined;
       return { row, terminal, owner };
     }),
@@ -164,10 +146,7 @@ export const preparePaymentMethodObservation = Effect.fnUntraced(function* (
     const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
       Effect.mapError(paymentObservationUnknown),
     );
-    if (
-      destination.accountId !== input.webhookIdentities.accountId ||
-      destination.livemode !== input.webhookIdentities.livemode
-    )
+    if (destination.accountId !== input.accountId || destination.livemode !== input.livemode)
       return yield* Effect.fail(paymentObservationUnknown());
     const method = yield* Effect.tryPromise({
       try: () => stripe.paymentMethods.retrieve(input.paymentMethodId, {}, stripeRequestOptions),
@@ -179,8 +158,7 @@ export const preparePaymentMethodObservation = Effect.fnUntraced(function* (
       method.livemode !== destination.livemode ||
       typeof currentCustomerId !== "string" ||
       currentCustomerId.length === 0 ||
-      (input.webhookIdentities.stripeCustomerId !== null &&
-        input.webhookIdentities.stripeCustomerId !== currentCustomerId) ||
+      (input.stripeCustomerId !== null && input.stripeCustomerId !== currentCustomerId) ||
       typeof method.type !== "string" ||
       method.type.length === 0 ||
       (method.type === "card" && !method.card)
@@ -207,12 +185,7 @@ export const preparePaymentMethodObservation = Effect.fnUntraced(function* (
   const now = yield* DateTime.nowAsDate;
   const accept = Effect.fnUntraced(function* (tx: JazzTransaction) {
     const current = yield* readPaymentMethod(tx, options.tables, input.paymentMethodId);
-    const terminal = yield* hasDetachReceipt(
-      tx,
-      options.tables,
-      input.paymentMethodId,
-      input.webhookIdentities,
-    );
+    const terminal = yield* hasDetachReceipt(tx, options.tables, input.paymentMethodId, input);
     if (prepared.terminal || terminal || current?.detachedAt != null) {
       // Signed detachment needs no live Customer and never creates an association.
       if (current && current.detachedAt == null)

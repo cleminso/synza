@@ -11,7 +11,7 @@ import { consumeSubscriptionUpdate } from "#subscription/consumeLifecycleNotific
 import { claimWebhookEvent, webhookClaimLeaseMilliseconds } from "#webhook/attempts.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import { billingState, emptyWebhookWork, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import {
   boundary,
@@ -112,11 +112,8 @@ describe("Scheduled Free notification acceptance", () => {
       assert.deepStrictEqual(yield* consumeSubscriptionUpdate(options, first), { changed: true });
       const claim = yield* admit(db, {
         ...seed.input,
-        webhookIdentities: {
-          ...seed.input.webhookIdentities,
-          eventId: "evt_wrong_replay",
-          accountId: "acct_wrong",
-        },
+        eventId: "evt_wrong_replay",
+        accountId: "acct_wrong",
       });
       const before = yield* billingState(db);
       const reads = transport.requests.length;
@@ -158,7 +155,7 @@ describe("Scheduled Free notification acceptance", () => {
         yield* TestClock.setTime(now);
         const input = {
           ...seed.input,
-          webhookIdentities: { ...seed.input.webhookIdentities, type: eventType },
+          type: eventType,
         };
         const claim = yield* admit(db, input);
         const before = yield* billingState(db);
@@ -201,7 +198,7 @@ describe("Scheduled Free notification acceptance", () => {
         assert.deepStrictEqual(yield* billingState(db), accepted);
         const another = yield* admit(db, {
           ...input,
-          webhookIdentities: { ...input.webhookIdentities, eventId: "evt_free_replay" },
+          eventId: "evt_free_replay",
         });
         assert.deepStrictEqual(yield* consumeSubscriptionUpdate(options, another), {
           changed: false,
@@ -287,7 +284,7 @@ describe("Scheduled Free notification acceptance", () => {
       const transport = makeScheduledFreeTransport(seed);
       const claim = yield* admit(db, {
         ...seed.input,
-        webhookIdentities: { ...seed.input.webhookIdentities, ...changed },
+        ...changed,
       });
       const before = yield* billingState(db);
       const error = yield* Effect.flip(
@@ -384,13 +381,7 @@ describe("Scheduled Free notification acceptance", () => {
         } else if (changed === "input") {
           yield* db.serializableTransaction((tx) =>
             tx.update(app.synza_stripe_webhook_event, claim.eventRowId, {
-              processingInput: {
-                ...seed.input,
-                webhookIdentities: {
-                  ...seed.input.webhookIdentities,
-                  subscriptionId: "sub_changed",
-                },
-              },
+              subscriptionId: "sub_changed",
             }),
           );
         } else if (changed === "request") {
@@ -451,7 +442,7 @@ describe("Scheduled Free notification acceptance", () => {
         );
         const replay = yield* admit(db, {
           ...seed.input,
-          webhookIdentities: { ...seed.input.webhookIdentities, eventId: "evt_pruned_replay" },
+          eventId: "evt_pruned_replay",
         });
         const before = yield* billingState(db);
         const reads = transport.requests.length;
@@ -493,7 +484,7 @@ describe("Scheduled Free notification acceptance", () => {
         const first = yield* admit(db, seed.input);
         const second = yield* admit(db, {
           ...seed.input,
-          webhookIdentities: { ...seed.input.webhookIdentities, eventId: "evt_pruning_replay" },
+          eventId: "evt_pruning_replay",
         });
         const entered = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
@@ -553,13 +544,9 @@ describe("Scheduled Free notification acceptance", () => {
       const seed = yield* seedScheduledFree(db);
       const transport = makeScheduledFreeTransport(seed);
       const claim = yield* admit(db, {
-        version: 1,
-        kind: "lifecycle",
-        webhookIdentities: {
-          ...seed.input.webhookIdentities,
-          operationId: seed.sourceOperationId,
-          planVersionId: seed.paidVersionId,
-        },
+        ...seed.input,
+        operationId: seed.sourceOperationId,
+        planVersionId: seed.paidVersionId,
       });
       const before = yield* billingState(db);
       const error = yield* Effect.flip(
@@ -596,14 +583,10 @@ describe("Scheduled Free notification acceptance", () => {
           }),
         );
         const claim = yield* admit(db, {
-          version: 1,
-          kind: "lifecycle",
-          webhookIdentities: {
-            ...seed.input.webhookIdentities,
-            type,
-            operationId: seed.sourceOperationId,
-            planVersionId: seed.paidVersionId,
-          },
+          ...seed.input,
+          type,
+          operationId: seed.sourceOperationId,
+          planVersionId: seed.paidVersionId,
         });
         const before = yield* billingState(db);
         const error = yield* Effect.flip(
@@ -635,13 +618,9 @@ describe("Scheduled Free notification acceptance", () => {
         freeVersionId: seed.paidVersionId,
       });
       const claim = yield* admit(db, {
-        version: 1,
-        kind: "lifecycle",
-        webhookIdentities: {
-          ...seed.input.webhookIdentities,
-          operationId: seed.sourceOperationId,
-          planVersionId: seed.paidVersionId,
-        },
+        ...seed.input,
+        operationId: seed.sourceOperationId,
+        planVersionId: seed.paidVersionId,
       });
       const before = yield* billingState(db);
       let callbacks = 0;
@@ -672,6 +651,7 @@ describe("Scheduled Free notification acceptance", () => {
         ),
         webhookEvents: before.webhookEvents.map((event) => ({
           ...event,
+          ...emptyWebhookWork,
           status: "processed" as const,
           processedAt: new Date(scheduledAt),
           claimId: null,
@@ -853,7 +833,7 @@ describe("Scheduled Free notification acceptance", () => {
       const first = yield* admit(db, seed.input);
       const second = yield* admit(db, {
         ...seed.input,
-        webhookIdentities: { ...seed.input.webhookIdentities, eventId: "evt_free_competing" },
+        eventId: "evt_free_competing",
       });
       const before = yield* billingState(db);
       let callbacks = 0;
@@ -911,10 +891,7 @@ describe("Scheduled Free notification acceptance", () => {
       yield* TestClock.setTime(now);
       const claim = yield* admit(db, {
         ...seed.input,
-        webhookIdentities: {
-          ...seed.input.webhookIdentities,
-          type: "customer.subscription.deleted",
-        },
+        type: "customer.subscription.deleted",
       });
       assert.deepStrictEqual(
         yield* consumeSubscriptionUpdate(

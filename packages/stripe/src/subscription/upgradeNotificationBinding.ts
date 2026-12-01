@@ -25,17 +25,17 @@ export const readUpgradeNotificationBinding = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   options: { readonly tables: UpgradeBindingTables },
   input: {
-    readonly webhookIdentities: {
-      readonly stripeCustomerId: string;
-      readonly subscriptionId: string;
-      readonly accountId: string;
-      readonly livemode: boolean;
-      readonly type: string;
-    };
+    readonly stripeCustomerId: string;
+    readonly subscriptionId: string;
+    readonly accountId: string;
+    readonly livemode: boolean;
+    readonly type: string;
     readonly invoiceId: string | null;
     readonly requestKey: string | null;
-    readonly metadata: Readonly<Record<string, string>>;
-    readonly lines?:
+    readonly operationId: string | null;
+    readonly planVersionId: string | null;
+    readonly metadataRequestId: string | null;
+    readonly upgradeLines?:
       | readonly {
           readonly subscriptionItemId: string;
           readonly proration: boolean;
@@ -45,7 +45,7 @@ export const readUpgradeNotificationBinding = Effect.fnUntraced(function* (
       | undefined;
   },
 ) {
-  const identity = input.webhookIdentities;
+  const identity = input;
   const associations = yield* tx.all(
     options.tables.synza_stripe_customer.where({ stripeCustomerId: identity.stripeCustomerId }),
   );
@@ -74,9 +74,9 @@ export const readUpgradeNotificationBinding = Effect.fnUntraced(function* (
     const exactInvoice = input.invoiceId !== null && request.observedResourceId === input.invoiceId;
     const exactRequest =
       request.requestId === input.requestKey ||
-      (input.metadata.synza_operation_id === operation.id &&
-        input.metadata.synza_request_id === request.requestId &&
-        input.metadata.synza_plan_version_id === operation.planVersionId);
+      (input.operationId === operation.id &&
+        input.metadataRequestId === request.requestId &&
+        input.planVersionId === operation.planVersionId);
     if (!exactInvoice && !exactRequest) continue;
     if (
       request.observedResourceId &&
@@ -91,13 +91,13 @@ export const readUpgradeNotificationBinding = Effect.fnUntraced(function* (
       Effect.mapError(unknown),
     );
     if (
-      !input.lines ||
+      !input.upgradeLines ||
       request.accountId !== identity.accountId ||
       request.livemode !== identity.livemode
     )
       return yield* Effect.fail(unknown());
     if (
-      input.lines.some(
+      input.upgradeLines.some(
         (line) =>
           line.subscriptionItemId !== parameters.items[0].id ||
           !line.proration ||
@@ -114,7 +114,7 @@ export const readUpgradeNotificationBinding = Effect.fnUntraced(function* (
     candidates.length === 0 &&
     !unboundUpgrade &&
     input.invoiceId !== null &&
-    input.webhookIdentities.type.startsWith("invoice.")
+    input.type.startsWith("invoice.")
   )
     return undefined;
   if (candidates.length !== 1 || !candidates[0]) return yield* Effect.fail(unknown());

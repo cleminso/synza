@@ -152,33 +152,31 @@ describe("external invoice after an accepted upgrade", () => {
         ...originalInput,
         invoiceId: externalInvoice.id,
         requestKey: originalRequestKey ? request.requestId : null,
-        metadata: { ...externalInvoice.parent.subscription_details.metadata },
-        webhookIdentities: {
-          ...originalInput.webhookIdentities,
-          type: "invoice.updated" as const,
-        },
+        operationId:
+          externalInvoice.parent.subscription_details.metadata.synza_operation_id ?? null,
+        planVersionId:
+          externalInvoice.parent.subscription_details.metadata.synza_plan_version_id ?? null,
+        metadataRequestId:
+          externalInvoice.parent.subscription_details.metadata.synza_request_id ?? null,
+        type: "invoice.updated" as const,
       };
       const input: WebhookProcessingInput =
         envelope === "upgrade"
           ? legacyInput
           : {
-              version: 1,
               kind: "invoice",
-              webhookIdentities: {
-                eventId: legacyInput.webhookIdentities.eventId,
-                type: legacyInput.webhookIdentities.type,
-                apiVersion: legacyInput.webhookIdentities.apiVersion,
-                accountId: legacyInput.webhookIdentities.accountId,
-                livemode: legacyInput.webhookIdentities.livemode,
-                stripeCustomerId: legacyInput.webhookIdentities.stripeCustomerId,
-              },
+              eventId: legacyInput.eventId,
+              type: legacyInput.type,
+              apiVersion: legacyInput.apiVersion,
+              accountId: legacyInput.accountId,
+              livemode: legacyInput.livemode,
+              stripeCustomerId: legacyInput.stripeCustomerId,
               invoiceId: legacyInput.invoiceId,
-              possibleUpgrade: {
-                subscriptionId: legacyInput.webhookIdentities.subscriptionId,
-                requestKey: legacyInput.requestKey,
-                metadata: legacyInput.metadata,
-              },
-              deletedInvoice: null,
+              subscriptionId: legacyInput.subscriptionId,
+              requestKey: legacyInput.requestKey,
+              operationId: legacyInput.operationId,
+              planVersionId: legacyInput.planVersionId,
+              metadataRequestId: legacyInput.metadataRequestId,
             };
       const consume =
         envelope === "upgrade" ? consumeUpgradeNotification : consumeInvoiceObservation;

@@ -19,7 +19,7 @@ import {
   PaymentMethodEventTypeSchema,
   WebhookProcessingInputSchema,
 } from "./processing.schema.ts";
-import { receiveWebhookEvent } from "./receiveEvent.ts";
+import { hasProcessedWebhookReceipt, receiveWebhookEvent } from "./receiveEvent.ts";
 import type { WebhookTables } from "./webhook.storage.ts";
 
 const resourceIdentity = Schema.Union([
@@ -164,18 +164,11 @@ const observedInvoiceSnapshot = Schema.Struct({
   livemode: Schema.Boolean,
 });
 const deletedInvoiceSnapshot = Schema.Struct({
-  ...observedInvoiceSnapshot.fields,
+  id: Schema.NonEmptyString,
+  object: Schema.Literal("invoice"),
+  customer: resourceIdentity,
+  livemode: Schema.optionalKey(Schema.Boolean),
   status: Schema.Literal("draft"),
-  number: Schema.NullOr(Schema.String),
-  description: Schema.NullOr(Schema.String),
-  hosted_invoice_url: Schema.NullOr(Schema.String),
-  created: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  period_start: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  period_end: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  currency: Schema.NonEmptyString,
-  total: Schema.Int,
-  amount_paid: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  amount_remaining: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
 });
 const renewalInvoiceKind = Schema.Struct({
   parent: Schema.Struct({
@@ -225,17 +218,11 @@ const pendingUpdateSnapshot = Schema.Struct({
   metadata: Schema.Record(Schema.String, Schema.String),
   latest_invoice: Schema.NullOr(resourceIdentity),
 });
-const upgradeMetadata = (metadata: Readonly<Record<string, string>>) =>
-  Object.fromEntries(
-    Object.entries(metadata).filter(([key]) =>
-      [
-        "synza_operation_id",
-        "synza_plan_version_id",
-        "synza_request_id",
-        "synza_transition_step",
-      ].includes(key),
-    ),
-  );
+const correlationMetadata = (metadata: Readonly<Record<string, string>> | null) => ({
+  operationId: metadata?.[operationMetadataKey] ?? null,
+  planVersionId: metadata?.[versionMetadataKey] ?? null,
+  metadataRequestId: metadata?.[requestMetadataKey] ?? null,
+});
 
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 // Internal only. Setup owns lifecycle admission and the trusted destination.
@@ -307,22 +294,24 @@ export function makeStripeWebhookIngress(options: {
       !invoiceEvent
     )
       return new Response(null, { status: 422 });
+    const identity = {
+      eventId: event.id,
+      type: event.type,
+      apiVersion: event.api_version,
+      ...destination,
+    };
+    const completed = yield* hasProcessedWebhookReceipt(options, identity).pipe(Effect.result);
+    if (completed._tag === "Failure") return new Response(null, { status: 500 });
+    if (completed.success) return new Response(null, { status: 200 });
     const decoded = yield* Effect.gen(function* () {
       if (paymentMethodEvent) {
         const method = yield* Schema.decodeUnknownEffect(paymentMethodSnapshot)(event.data.object);
         if (method.livemode !== destination.livemode) return yield* Effect.fail("invalid");
-        return yield* Schema.decodeEffect(WebhookProcessingInputSchema)({
-          version: 1,
+        return yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema)({
+          ...identity,
           kind: "paymentMethod",
           paymentMethodId: method.id,
-          detached: event.type === "payment_method.detached",
-          webhookIdentities: {
-            eventId: event.id,
-            type: event.type,
-            apiVersion: event.api_version,
-            ...destination,
-            stripeCustomerId: resourceId(method.customer) ?? null,
-          },
+          stripeCustomerId: resourceId(method.customer) ?? null,
         });
       }
       if (customerDefaultEvent) {
@@ -330,18 +319,11 @@ export function makeStripeWebhookIngress(options: {
           event.data.object,
         );
         if (customer.livemode !== destination.livemode) return yield* Effect.fail("invalid");
-        return yield* Schema.decodeEffect(WebhookProcessingInputSchema)({
-          version: 1,
+        return yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema)({
+          ...identity,
           kind: "paymentDefault",
-          resource: "customer",
           subscriptionId: null,
-          webhookIdentities: {
-            eventId: event.id,
-            type: event.type,
-            apiVersion: event.api_version,
-            ...destination,
-            stripeCustomerId: customer.id,
-          },
+          stripeCustomerId: customer.id,
         });
       }
       if (upgradeInvoice && Schema.is(upgradeInvoiceSnapshot)(event.data.object)) {
@@ -357,20 +339,14 @@ export function makeStripeWebhookIngress(options: {
         )
           return yield* Effect.fail("invalid");
         return yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema)({
-          version: 1,
+          ...identity,
           kind: "upgrade",
-          webhookIdentities: {
-            eventId: event.id,
-            type: event.type,
-            apiVersion: event.api_version,
-            ...destination,
-            stripeCustomerId: resourceId(invoice.customer),
-            subscriptionId: resourceId(parent.subscription),
-          },
+          stripeCustomerId: resourceId(invoice.customer),
+          subscriptionId: resourceId(parent.subscription),
           requestKey: event.request?.idempotency_key ?? null,
           invoiceId: invoice.id,
-          metadata: upgradeMetadata(parent.metadata ?? {}),
-          lines: invoice.lines.data.map((line) => ({
+          ...correlationMetadata(parent.metadata),
+          upgradeLines: invoice.lines.data.map((line) => ({
             subscriptionItemId: line.parent.subscription_item_details.subscription_item,
             proration: line.parent.subscription_item_details.proration,
             periodStartsAt: line.period.start,
@@ -384,20 +360,14 @@ export function makeStripeWebhookIngress(options: {
         );
         if (subscription.livemode !== destination.livemode) return yield* Effect.fail("invalid");
         return yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema)({
-          version: 1,
+          ...identity,
           kind: "upgrade",
-          webhookIdentities: {
-            eventId: event.id,
-            type: event.type,
-            apiVersion: event.api_version,
-            ...destination,
-            stripeCustomerId: resourceId(subscription.customer),
-            subscriptionId: subscription.id,
-          },
+          stripeCustomerId: resourceId(subscription.customer),
+          subscriptionId: subscription.id,
           requestKey: event.request?.idempotency_key ?? null,
           invoiceId: resourceId(subscription.latest_invoice) ?? null,
-          metadata: upgradeMetadata(subscription.metadata),
-          lines: [],
+          ...correlationMetadata(subscription.metadata),
+          upgradeLines: [],
         });
       }
       if (checkoutEvent) {
@@ -408,56 +378,42 @@ export function makeStripeWebhookIngress(options: {
         )
           return yield* Effect.fail("invalid");
         return yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema)({
-          version: 1,
+          ...identity,
           kind: "checkoutCompleted",
           checkoutSessionId: session.id,
-          requestId: session.metadata[requestMetadataKey],
-          webhookIdentities: {
-            eventId: event.id,
-            type: event.type,
-            apiVersion: event.api_version,
-            ...destination,
-            stripeCustomerId: resourceId(session.customer),
-            subscriptionId: resourceId(session.subscription),
-            operationId: session.metadata[operationMetadataKey],
-            planVersionId: session.metadata[versionMetadataKey],
-          },
+          metadataRequestId: session.metadata[requestMetadataKey],
+          stripeCustomerId: resourceId(session.customer),
+          subscriptionId: resourceId(session.subscription),
+          operationId: session.metadata[operationMetadataKey],
+          planVersionId: session.metadata[versionMetadataKey],
         });
       }
       if (scheduleEvent) {
         const schedule = yield* Schema.decodeUnknownEffect(scheduleSnapshot)(event.data.object);
         if (schedule.livemode !== destination.livemode) return yield* Effect.fail("invalid");
         return yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema)({
-          version: 1,
+          ...identity,
           kind: "schedule",
-          webhookIdentities: {
-            eventId: event.id,
-            type: event.type,
-            apiVersion: event.api_version,
-            ...destination,
-            stripeCustomerId: resourceId(schedule.customer),
-          },
+          stripeCustomerId: resourceId(schedule.customer),
           requestKey: event.request?.idempotency_key ?? null,
-          schedule: {
-            scheduleId: schedule.id,
-            subscriptionId: resourceId(schedule.subscription) ?? null,
-            releasedSubscriptionId: resourceId(schedule.released_subscription) ?? null,
-            status: schedule.status,
-            endBehavior: schedule.end_behavior,
-            canceledAt: schedule.canceled_at,
-            releasedAt: schedule.released_at,
-            completedAt: schedule.completed_at,
-            metadata: scheduleMetadata(schedule.metadata),
-            phases: schedule.phases.map((phase) => ({
-              startsAt: phase.start_date,
-              endsAt: phase.end_date,
-              items: phase.items.map((item) => ({
-                priceId: resourceId(item.price),
-                quantity: item.quantity,
-              })),
-              metadata: scheduleMetadata(phase.metadata),
+          scheduleId: schedule.id,
+          subscriptionId: resourceId(schedule.subscription) ?? null,
+          releasedSubscriptionId: resourceId(schedule.released_subscription) ?? null,
+          scheduleStatus: schedule.status,
+          scheduleEndBehavior: schedule.end_behavior,
+          scheduleCanceledAt: schedule.canceled_at,
+          scheduleReleasedAt: schedule.released_at,
+          scheduleCompletedAt: schedule.completed_at,
+          ...correlationMetadata(schedule.metadata),
+          schedulePhases: schedule.phases.map((phase) => ({
+            startsAt: phase.start_date,
+            endsAt: phase.end_date,
+            items: phase.items.map((item) => ({
+              priceId: resourceId(item.price),
+              quantity: item.quantity,
             })),
-          },
+            metadata: scheduleMetadata(phase.metadata),
+          })),
         });
       }
       if (subscriptionEvent) {
@@ -470,17 +426,10 @@ export function makeStripeWebhookIngress(options: {
           );
           if (subscription.livemode !== destination.livemode) return yield* Effect.fail("invalid");
           return yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema)({
-            version: 1,
+            ...identity,
             kind: "paymentDefault",
-            resource: "subscription",
             subscriptionId: subscription.id,
-            webhookIdentities: {
-              eventId: event.id,
-              type: event.type,
-              apiVersion: event.api_version,
-              ...destination,
-              stripeCustomerId: resourceId(subscription.customer),
-            },
+            stripeCustomerId: resourceId(subscription.customer),
           });
         }
         const subscription = yield* Schema.decodeUnknownEffect(subscriptionSnapshot)(
@@ -491,73 +440,37 @@ export function makeStripeWebhookIngress(options: {
         // Phase metadata identifies the captured target. Never substitute the
         // newest operation sharing this Subscription ID during ingress.
         return yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema)({
-          version: 1,
+          ...identity,
           kind: "lifecycle",
           ...(hasDefault ? { observePaymentDefault: true } : {}),
-          webhookIdentities: {
-            eventId: event.id,
-            type: event.type,
-            apiVersion: event.api_version,
-            ...destination,
-            subscriptionId: subscription.id,
-            stripeCustomerId: resourceId(subscription.customer),
-            operationId: subscription.metadata[operationMetadataKey],
-            planVersionId: subscription.metadata[versionMetadataKey],
-          },
+          subscriptionId: subscription.id,
+          stripeCustomerId: resourceId(subscription.customer),
+          operationId: subscription.metadata[operationMetadataKey],
+          planVersionId: subscription.metadata[versionMetadataKey],
         });
       }
       if (invoiceEvent && !renewalInvoice) {
-        const invoice = yield* Schema.decodeUnknownEffect(observedInvoiceSnapshot)(
-          event.data.object,
-        );
-        if (invoice.livemode !== destination.livemode) return yield* Effect.fail("invalid");
+        const invoice =
+          event.type === "invoice.deleted"
+            ? yield* Schema.decodeUnknownEffect(deletedInvoiceSnapshot)(event.data.object)
+            : yield* Schema.decodeUnknownEffect(observedInvoiceSnapshot)(event.data.object);
+        if (invoice.livemode !== undefined && invoice.livemode !== destination.livemode)
+          return yield* Effect.fail("invalid");
         // An upgrade-shaped fallback must retain its correlation. Malformed
         // parent identity is not permission to discard possible business work.
         const partialUpgrade = upgradeInvoice
           ? yield* Schema.decodeUnknownEffect(upgradeInvoiceIdentity)(event.data.object)
           : undefined;
-        const deleted =
-          event.type === "invoice.deleted"
-            ? yield* Schema.decodeUnknownEffect(deletedInvoiceSnapshot)(event.data.object)
-            : undefined;
         return yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema)({
-          version: 1,
+          ...identity,
           kind: "invoice",
-          webhookIdentities: {
-            eventId: event.id,
-            type: event.type,
-            apiVersion: event.api_version,
-            ...destination,
-            stripeCustomerId: resourceId(invoice.customer),
-          },
+          stripeCustomerId: resourceId(invoice.customer),
           invoiceId: invoice.id,
-          ...(partialUpgrade
-            ? {
-                possibleUpgrade: {
-                  subscriptionId: resourceId(
-                    partialUpgrade.parent.subscription_details.subscription,
-                  ),
-                  requestKey: event.request?.idempotency_key ?? null,
-                  metadata: upgradeMetadata(
-                    partialUpgrade.parent.subscription_details.metadata ?? {},
-                  ),
-                },
-              }
-            : {}),
-          deletedInvoice: deleted
-            ? {
-                number: deleted.number,
-                description: deleted.description,
-                hostedUrl: deleted.hosted_invoice_url,
-                createdAt: deleted.created,
-                periodStartAt: deleted.period_start,
-                periodEndAt: deleted.period_end,
-                currency: deleted.currency,
-                total: deleted.total,
-                amountPaid: deleted.amount_paid,
-                amountRemaining: deleted.amount_remaining,
-              }
+          subscriptionId: partialUpgrade
+            ? resourceId(partialUpgrade.parent.subscription_details.subscription)
             : null,
+          requestKey: partialUpgrade ? (event.request?.idempotency_key ?? null) : null,
+          ...correlationMetadata(partialUpgrade?.parent.subscription_details.metadata ?? null),
         });
       }
       const invoice = yield* Schema.decodeUnknownEffect(invoiceSnapshot)(event.data.object);
@@ -583,20 +496,14 @@ export function makeStripeWebhookIngress(options: {
         });
       }
       return yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema)({
-        version: 1,
+        ...identity,
         kind: "invoicePaid",
-        webhookIdentities: {
-          eventId: event.id,
-          type: event.type,
-          apiVersion: event.api_version,
-          ...destination,
-          subscriptionId,
-          stripeCustomerId: resourceId(invoice.customer),
-          operationId: parent.metadata[operationMetadataKey],
-          planVersionId: parent.metadata[versionMetadataKey],
-        },
+        subscriptionId,
+        stripeCustomerId: resourceId(invoice.customer),
+        operationId: parent.metadata[operationMetadataKey],
+        planVersionId: parent.metadata[versionMetadataKey],
         invoiceId: invoice.id,
-        lines,
+        invoiceLines: lines,
       });
     }).pipe(Effect.result);
     if (decoded._tag === "Failure") return new Response(null, { status: 400 });

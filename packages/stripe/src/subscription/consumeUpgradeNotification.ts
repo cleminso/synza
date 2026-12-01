@@ -93,11 +93,11 @@ export const consumeUpgradeNotification = Effect.fnUntraced(function* (
   const accepted = yield* billingTransaction(options.db, (tx) =>
     Effect.gen(function* () {
       const currentClaim = yield* readWebhookClaim(tx, options.tables, claim);
+      if (currentClaim.status === "processed") return { changed: false };
       if (!sameWebhookProcessingInput(input, currentClaim.processingInput))
         return yield* Effect.fail(
           new SynzaError({ code: "CONFLICT", message: "Stored webhook input changed." }),
         );
-      if (currentClaim.status === "processed") return { changed: false };
       const current = yield* readBinding(tx, options, input);
       if (
         !current ||

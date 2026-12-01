@@ -37,17 +37,17 @@ export const consumeInvoicePaid = Effect.fnUntraced(function* (
   const transaction = <A, E>(body: (tx: JazzTransaction) => Effect.Effect<A, E>) =>
     billingTransaction(options.db, body).pipe(Effect.mapError(webhookStorageError));
   const initial = yield* transaction((tx) => readWebhookClaim(tx, options.tables, input));
+  if (initial.status === "processed") return { changed: false };
   const { processingInput } = initial;
-  if (processingInput.kind !== "invoicePaid" || processingInput.lines.length !== 1)
+  if (processingInput.kind !== "invoicePaid" || processingInput.invoiceLines.length !== 1)
     return yield* Effect.fail(
       new SynzaError({
         code: "OUTCOME_UNKNOWN",
         message: "Stored webhook does not establish a supported renewal.",
       }),
     );
-  if (initial.status === "processed") return { changed: false };
-  const { webhookIdentities } = processingInput;
-  const line = processingInput.lines[0]!;
+  const webhookIdentities = processingInput;
+  const line = processingInput.invoiceLines[0]!;
   const prepare = yield* bindSubscriptionReconciliation(
     options,
     {
@@ -68,6 +68,7 @@ export const consumeInvoicePaid = Effect.fnUntraced(function* (
   return yield* billingTransaction(options.db, (tx) =>
     Effect.gen(function* () {
       const current = yield* readWebhookClaim(tx, options.tables, input);
+      if (current.status === "processed") return { changed: false };
       if (!sameWebhookProcessingInput(processingInput, current.processingInput))
         return yield* Effect.fail(
           new SynzaError({
@@ -75,7 +76,6 @@ export const consumeInvoicePaid = Effect.fnUntraced(function* (
             message: "Stored webhook input changed.",
           }),
         );
-      if (current.status === "processed") return { changed: false };
       const result = yield* observation.accept(tx, accept(tx));
       yield* markWebhookProcessed(tx, options.tables, eventRowId);
       return { changed: result.changed };

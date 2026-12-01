@@ -2,36 +2,37 @@ import { Schema } from "effect";
 
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
 
-// @lat: [[stripeNotifications#Notifications and reconciliation]]
-// These identities come from a verified snapshot and trusted destination.
+// @lat: [[stripeSchema#Stripe tables#Webhook event]]
+// Native facts come from a verified snapshot and trusted destination.
 // Shape validation does not verify a signature or reconstruct historical facts.
-export const WebhookIdentitiesSchema = Schema.Struct({
+export const WebhookIdentityFields = {
   eventId: Schema.NonEmptyString,
-  type: Schema.Literals([
-    "customer.subscription.created",
-    "customer.subscription.updated",
-    "customer.subscription.deleted",
-  ]),
+  type: Schema.NonEmptyString,
   apiVersion: Schema.Literal(stripeApiVersion),
   accountId: Schema.NonEmptyString,
   livemode: Schema.Boolean,
-  subscriptionId: Schema.NonEmptyString,
+};
+const lifecycleTypes = Schema.Literals([
+  "customer.subscription.created",
+  "customer.subscription.updated",
+  "customer.subscription.deleted",
+]);
+const subscriptionFields = {
   stripeCustomerId: Schema.NonEmptyString,
+  subscriptionId: Schema.NonEmptyString,
   operationId: Schema.NonEmptyString,
   planVersionId: Schema.NonEmptyString,
+};
+export const WebhookIdentitiesSchema = Schema.Struct({
+  ...WebhookIdentityFields,
+  ...subscriptionFields,
+  type: lifecycleTypes,
 });
-
-// @lat: [[stripeSchema#Stripe tables#Webhook event]]
-// Encoding version and Stripe API version are separate compatibility boundaries.
-// Kind selects processing; variants use the same encoding version.
 const lifecycleInput = Schema.Struct({
-  version: Schema.Literal(1),
+  ...WebhookIdentitiesSchema.fields,
   kind: Schema.Literal("lifecycle"),
-  webhookIdentities: WebhookIdentitiesSchema,
-  // Older retained inputs did not request the separate default projection.
-  observePaymentDefault: Schema.optionalKey(Schema.Literal(true)),
+  observePaymentDefault: Schema.optionalKey(Schema.NullOr(Schema.Literal(true))),
 });
-
 export const PaymentMethodEventTypeSchema = Schema.Literals([
   "payment_method.attached",
   "payment_method.updated",
@@ -39,60 +40,38 @@ export const PaymentMethodEventTypeSchema = Schema.Literals([
   "payment_method.detached",
 ]);
 const paymentMethodInput = Schema.Struct({
-  version: Schema.Literal(1),
+  ...WebhookIdentityFields,
+  type: PaymentMethodEventTypeSchema,
   kind: Schema.Literal("paymentMethod"),
   paymentMethodId: Schema.NonEmptyString,
-  detached: Schema.Boolean,
-  webhookIdentities: Schema.Struct({
-    eventId: Schema.NonEmptyString,
-    type: PaymentMethodEventTypeSchema,
-    apiVersion: Schema.Literal(stripeApiVersion),
-    accountId: Schema.NonEmptyString,
-    livemode: Schema.Boolean,
-    stripeCustomerId: Schema.NullOr(Schema.NonEmptyString),
-  }),
-}).check(
-  Schema.makeFilter(
-    (input) => input.detached === (input.webhookIdentities.type === "payment_method.detached"),
-  ),
-);
+  stripeCustomerId: Schema.NullOr(Schema.NonEmptyString),
+});
 const paymentDefaultInput = Schema.Struct({
-  version: Schema.Literal(1),
+  ...WebhookIdentityFields,
+  type: Schema.Literals([
+    "customer.updated",
+    "customer.subscription.created",
+    "customer.subscription.updated",
+    "customer.subscription.deleted",
+  ]),
   kind: Schema.Literal("paymentDefault"),
-  resource: Schema.Literals(["customer", "subscription"]),
   subscriptionId: Schema.NullOr(Schema.NonEmptyString),
-  webhookIdentities: Schema.Struct({
-    eventId: Schema.NonEmptyString,
-    type: Schema.Literals([
-      "customer.updated",
-      "customer.subscription.created",
-      "customer.subscription.updated",
-      "customer.subscription.deleted",
-    ]),
-    apiVersion: Schema.Literal(stripeApiVersion),
-    accountId: Schema.NonEmptyString,
-    livemode: Schema.Boolean,
-    stripeCustomerId: Schema.NonEmptyString,
-  }),
+  stripeCustomerId: Schema.NonEmptyString,
 }).check(
   Schema.makeFilter((input) =>
-    input.resource === "customer"
-      ? input.subscriptionId === null && input.webhookIdentities.type === "customer.updated"
-      : input.subscriptionId !== null && input.webhookIdentities.type !== "customer.updated",
+    input.type === "customer.updated"
+      ? input.subscriptionId === null
+      : input.subscriptionId !== null,
   ),
 );
-
 const checkoutCompletedInput = Schema.Struct({
-  version: Schema.Literal(1),
+  ...WebhookIdentityFields,
+  ...subscriptionFields,
+  type: Schema.Literal("checkout.session.completed"),
   kind: Schema.Literal("checkoutCompleted"),
-  webhookIdentities: Schema.Struct({
-    ...WebhookIdentitiesSchema.fields,
-    type: Schema.Literal("checkout.session.completed"),
-  }),
   checkoutSessionId: Schema.NonEmptyString,
-  requestId: Schema.NonEmptyString,
+  metadataRequestId: Schema.NonEmptyString,
 });
-
 export const UpgradeEventTypeSchema = Schema.Literals([
   "customer.subscription.pending_update_applied",
   "customer.subscription.pending_update_expired",
@@ -104,33 +83,32 @@ export const UpgradeEventTypeSchema = Schema.Literals([
   "invoice.voided",
   "invoice.marked_uncollectible",
 ]);
-const upgradeInput = Schema.Struct({
-  version: Schema.Literal(1),
-  kind: Schema.Literal("upgrade"),
-  webhookIdentities: Schema.Struct({
-    eventId: Schema.NonEmptyString,
-    type: UpgradeEventTypeSchema,
-    apiVersion: Schema.Literal(stripeApiVersion),
-    accountId: Schema.NonEmptyString,
-    livemode: Schema.Boolean,
-    stripeCustomerId: Schema.NonEmptyString,
-    subscriptionId: Schema.NonEmptyString,
+const metadataFields = {
+  // Empty provider metadata values are distinct from absent keys.
+  operationId: Schema.NullOr(Schema.String),
+  planVersionId: Schema.NullOr(Schema.String),
+  metadataRequestId: Schema.NullOr(Schema.String),
+};
+export const UpgradeLinesSchema = Schema.Array(
+  Schema.Struct({
+    subscriptionItemId: Schema.NonEmptyString,
+    proration: Schema.Boolean,
+    periodStartsAt: Schema.Int,
+    periodEndsAt: Schema.Int,
   }),
+);
+const upgradeInput = Schema.Struct({
+  ...WebhookIdentityFields,
+  ...metadataFields,
+  type: UpgradeEventTypeSchema,
+  kind: Schema.Literal("upgrade"),
+  stripeCustomerId: Schema.NonEmptyString,
+  subscriptionId: Schema.NonEmptyString,
   requestKey: Schema.NullOr(Schema.NonEmptyString),
   invoiceId: Schema.NullOr(Schema.NonEmptyString),
-  metadata: Schema.Record(Schema.String, Schema.String),
-  lines: Schema.Array(
-    Schema.Struct({
-      subscriptionItemId: Schema.NonEmptyString,
-      proration: Schema.Boolean,
-      periodStartsAt: Schema.Int,
-      periodEndsAt: Schema.Int,
-    }),
-  ),
+  upgradeLines: UpgradeLinesSchema,
 });
-
 const stripeSeconds = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
-
 export const InvoiceEventTypeSchema = Schema.Literals([
   "invoice.created",
   "invoice.updated",
@@ -142,62 +120,40 @@ export const InvoiceEventTypeSchema = Schema.Literals([
   "invoice.marked_uncollectible",
 ]);
 const invoiceInput = Schema.Struct({
-  version: Schema.Literal(1),
+  ...WebhookIdentityFields,
+  ...metadataFields,
+  type: InvoiceEventTypeSchema,
   kind: Schema.Literal("invoice"),
-  webhookIdentities: Schema.Struct({
-    eventId: Schema.NonEmptyString,
-    type: InvoiceEventTypeSchema,
-    apiVersion: Schema.Literal(stripeApiVersion),
-    accountId: Schema.NonEmptyString,
-    livemode: Schema.Boolean,
-    stripeCustomerId: Schema.NonEmptyString,
-  }),
+  stripeCustomerId: Schema.NonEmptyString,
   invoiceId: Schema.NonEmptyString,
-  // Incomplete upgrade-shaped snapshots admit observation work, but cannot
-  // authorize business reconciliation when a retained Synza upgrade applies.
-  possibleUpgrade: Schema.optionalKey(
-    Schema.Struct({
-      subscriptionId: Schema.NonEmptyString,
-      requestKey: Schema.NullOr(Schema.NonEmptyString),
-      metadata: Schema.Record(Schema.String, Schema.String),
-    }),
+  subscriptionId: Schema.NullOr(Schema.NonEmptyString),
+  requestKey: Schema.NullOr(Schema.NonEmptyString),
+}).check(
+  Schema.makeFilter((input) =>
+    input.subscriptionId === null
+      ? input.requestKey === null &&
+        input.operationId === null &&
+        input.planVersionId === null &&
+        input.metadataRequestId === null
+      : input.type !== "invoice.deleted",
   ),
-  // Deleted resources cannot be reconstructed with a later provider read.
-  deletedInvoice: Schema.NullOr(
-    Schema.Struct({
-      number: Schema.NullOr(Schema.String),
-      description: Schema.NullOr(Schema.String),
-      hostedUrl: Schema.NullOr(Schema.String),
-      createdAt: stripeSeconds,
-      periodStartAt: stripeSeconds,
-      periodEndAt: stripeSeconds,
-      currency: Schema.NonEmptyString,
-      total: Schema.Int,
-      amountPaid: Schema.Int,
-      amountRemaining: Schema.Int,
-    }),
-  ),
-});
-
-// @lat: [[stripeNotifications#Notifications and reconciliation]]
-// Preserve original subscription-line periods, not the invoice's aggregation window.
+);
+// Preserve original subscription-line periods, not the invoice aggregation window.
+export const InvoiceLinesSchema = Schema.Array(
+  Schema.Struct({
+    subscriptionItemId: Schema.NonEmptyString,
+    periodStartsAt: stripeSeconds,
+    periodEndsAt: stripeSeconds,
+  }).check(Schema.makeFilter((line) => line.periodEndsAt > line.periodStartsAt)),
+).check(Schema.isMinLength(1));
 const invoicePaidInput = Schema.Struct({
-  version: Schema.Literal(1),
+  ...WebhookIdentityFields,
+  ...subscriptionFields,
+  type: Schema.Literal("invoice.paid"),
   kind: Schema.Literal("invoicePaid"),
-  webhookIdentities: Schema.Struct({
-    ...WebhookIdentitiesSchema.fields,
-    type: Schema.Literal("invoice.paid"),
-  }),
   invoiceId: Schema.NonEmptyString,
-  lines: Schema.Array(
-    Schema.Struct({
-      subscriptionItemId: Schema.NonEmptyString,
-      periodStartsAt: stripeSeconds,
-      periodEndsAt: stripeSeconds,
-    }).check(Schema.makeFilter((line) => line.periodEndsAt > line.periodStartsAt)),
-  ).check(Schema.isMinLength(1)),
+  invoiceLines: InvoiceLinesSchema,
 });
-
 export const ScheduleEventTypeSchema = Schema.Literals([
   "subscription_schedule.created",
   "subscription_schedule.updated",
@@ -211,44 +167,38 @@ const scheduleMetadata = Schema.Struct({
   planVersionId: Schema.NullOr(Schema.NonEmptyString),
   requestId: Schema.NullOr(Schema.NonEmptyString),
 });
-const scheduleInput = Schema.Struct({
-  version: Schema.Literal(1),
-  kind: Schema.Literal("schedule"),
-  webhookIdentities: Schema.Struct({
-    eventId: Schema.NonEmptyString,
-    type: ScheduleEventTypeSchema,
-    apiVersion: Schema.Literal(stripeApiVersion),
-    accountId: Schema.NonEmptyString,
-    livemode: Schema.Boolean,
-    stripeCustomerId: Schema.NonEmptyString,
-  }),
-  requestKey: Schema.NullOr(Schema.NonEmptyString),
-  schedule: Schema.Struct({
-    scheduleId: Schema.NonEmptyString,
-    subscriptionId: Schema.NullOr(Schema.NonEmptyString),
-    releasedSubscriptionId: Schema.NullOr(Schema.NonEmptyString),
-    status: Schema.Literals(["not_started", "active", "completed", "released", "canceled"]),
-    endBehavior: Schema.Literals(["release", "cancel"]),
-    canceledAt: Schema.NullOr(stripeSeconds),
-    releasedAt: Schema.NullOr(stripeSeconds),
-    completedAt: Schema.NullOr(stripeSeconds),
-    metadata: scheduleMetadata,
-    phases: Schema.Array(
+export const SchedulePhasesSchema = Schema.Array(
+  Schema.Struct({
+    startsAt: stripeSeconds,
+    endsAt: stripeSeconds,
+    items: Schema.Array(
       Schema.Struct({
-        startsAt: stripeSeconds,
-        endsAt: stripeSeconds,
-        items: Schema.Array(
-          Schema.Struct({
-            priceId: Schema.NonEmptyString,
-            quantity: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-          }),
-        ),
-        metadata: scheduleMetadata,
-      }).check(Schema.makeFilter((phase) => phase.endsAt > phase.startsAt)),
+        priceId: Schema.NonEmptyString,
+        quantity: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+      }),
     ),
-  }),
+    metadata: scheduleMetadata,
+  }).check(Schema.makeFilter((phase) => phase.endsAt > phase.startsAt)),
+);
+const scheduleInput = Schema.Struct({
+  ...WebhookIdentityFields,
+  operationId: scheduleMetadata.fields.operationId,
+  planVersionId: scheduleMetadata.fields.planVersionId,
+  metadataRequestId: scheduleMetadata.fields.requestId,
+  type: ScheduleEventTypeSchema,
+  kind: Schema.Literal("schedule"),
+  stripeCustomerId: Schema.NonEmptyString,
+  requestKey: Schema.NullOr(Schema.NonEmptyString),
+  scheduleId: Schema.NonEmptyString,
+  subscriptionId: Schema.NullOr(Schema.NonEmptyString),
+  releasedSubscriptionId: Schema.NullOr(Schema.NonEmptyString),
+  scheduleStatus: Schema.Literals(["not_started", "active", "completed", "released", "canceled"]),
+  scheduleEndBehavior: Schema.Literals(["release", "cancel"]),
+  scheduleCanceledAt: Schema.NullOr(stripeSeconds),
+  scheduleReleasedAt: Schema.NullOr(stripeSeconds),
+  scheduleCompletedAt: Schema.NullOr(stripeSeconds),
+  schedulePhases: SchedulePhasesSchema,
 });
-
 export const WebhookProcessingInputSchema = Schema.Union([
   lifecycleInput,
   invoicePaidInput,
@@ -260,5 +210,14 @@ export const WebhookProcessingInputSchema = Schema.Union([
   paymentDefaultInput,
 ]);
 export type WebhookProcessingInput = typeof WebhookProcessingInputSchema.Type;
-
 export const sameWebhookProcessingInput = Schema.toEquivalence(WebhookProcessingInputSchema);
+export const webhookWorkSchemas = {
+  lifecycle: lifecycleInput,
+  invoicePaid: invoicePaidInput,
+  schedule: scheduleInput,
+  checkoutCompleted: checkoutCompletedInput,
+  upgrade: upgradeInput,
+  invoice: invoiceInput,
+  paymentMethod: paymentMethodInput,
+  paymentDefault: paymentDefaultInput,
+};

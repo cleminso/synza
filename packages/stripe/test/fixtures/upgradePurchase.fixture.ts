@@ -538,21 +538,20 @@ export function upgradeInput(
 ) {
   const metadata = { ...transport.invoice.parent.subscription_details.metadata };
   return {
-    version: 1 as const,
     kind: "upgrade" as const,
-    webhookIdentities: {
-      eventId: crypto.randomUUID(),
-      type: "invoice.paid" as const,
-      apiVersion: stripeApiVersion,
-      accountId: "acct_local",
-      livemode: false,
-      stripeCustomerId: seed.stripeCustomerId,
-      subscriptionId: seed.subscriptionId,
-    },
+    eventId: crypto.randomUUID(),
+    type: "invoice.paid" as const,
+    apiVersion: stripeApiVersion,
+    accountId: "acct_local",
+    livemode: false,
+    stripeCustomerId: seed.stripeCustomerId,
+    subscriptionId: seed.subscriptionId,
     requestKey: metadata.synza_request_id ?? null,
     invoiceId: transport.invoice.id,
-    metadata,
-    lines: transport.lines.map((line) => ({
+    operationId: metadata.synza_operation_id ?? null,
+    planVersionId: metadata.synza_plan_version_id ?? null,
+    metadataRequestId: metadata.synza_request_id ?? null,
+    upgradeLines: transport.lines.map((line) => ({
       subscriptionItemId: seed.subscriptionItemId,
       proration: true,
       periodStartsAt: line.period.start,

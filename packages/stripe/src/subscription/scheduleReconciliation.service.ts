@@ -81,8 +81,25 @@ const observedMetadata = (value: Record<string, string> | null | undefined) => (
   requestId: value?.[transitionRequestMetadataKey] ?? null,
 });
 type ScheduleTerms =
-  | Pick<ScheduleInput["schedule"], "endBehavior" | "metadata" | "phases">
+  | {
+      readonly endBehavior: ScheduleInput["scheduleEndBehavior"];
+      readonly metadata: {
+        readonly operationId: string | null;
+        readonly planVersionId: string | null;
+        readonly requestId: string | null;
+      };
+      readonly phases: ScheduleInput["schedulePhases"];
+    }
   | ReturnType<typeof observedTerms>;
+const notificationTerms = (input: ScheduleInput): ScheduleTerms => ({
+  endBehavior: input.scheduleEndBehavior,
+  metadata: {
+    operationId: input.operationId,
+    planVersionId: input.planVersionId,
+    requestId: input.metadataRequestId,
+  },
+  phases: input.schedulePhases,
+});
 const sameMetadata = (left: ScheduleTerms["metadata"], right: ScheduleTerms["metadata"]) =>
   left.operationId === right.operationId &&
   left.planVersionId === right.planVersionId &&
@@ -96,7 +113,7 @@ const readBinding = Effect.fnUntraced(function* (
   tables: Tables,
   input: ScheduleInput,
 ) {
-  const identity = input.webhookIdentities;
+  const identity = input;
   const associated = yield* tx.all(
     tables.synza_stripe_customer.where({
       stripeCustomerId: identity.stripeCustomerId,
@@ -113,9 +130,9 @@ const readBinding = Effect.fnUntraced(function* (
     tables.synza_stripe_subscription.where({ customerId: customer.id }),
   );
   const candidatesByIdentity =
-    input.schedule.metadata.operationId === null
+    input.operationId === null
       ? operations
-      : operations.filter((operation) => operation.id === input.schedule.metadata.operationId);
+      : operations.filter((operation) => operation.id === input.operationId);
   const decoded = yield* Effect.forEach(candidatesByIdentity, (operation) =>
     Effect.gen(function* () {
       const requests =
@@ -129,12 +146,12 @@ const readBinding = Effect.fnUntraced(function* (
   );
   const candidates = decoded.filter(
     ({ requests }) =>
-      input.schedule.metadata.operationId !== null ||
+      input.operationId !== null ||
       requests.some(
         (request) =>
           paidTransitionStep(request) === "createSchedule" &&
           ((input.requestKey !== null && request.requestId === input.requestKey) ||
-            request.observedResourceId === input.schedule.scheduleId),
+            request.observedResourceId === input.scheduleId),
       ),
   );
   const binding = candidates[0];
@@ -191,14 +208,12 @@ const readBinding = Effect.fnUntraced(function* (
     targetMappings.length !== 1 ||
     !targetMappings[0]?.stripePriceId ||
     targetMappings[0].publicationScope !== `${identity.accountId}:${identity.livemode}` ||
-    (input.schedule.metadata.planVersionId !== null &&
-      input.schedule.metadata.planVersionId !== operation.planVersionId) ||
+    (input.planVersionId !== null && input.planVersionId !== operation.planVersionId) ||
     (operation.subscriptionScheduleId !== null &&
-      operation.subscriptionScheduleId !== input.schedule.scheduleId) ||
-    (input.schedule.subscriptionId !== null &&
-      input.schedule.subscriptionId !== operation.sourceSubscriptionId) ||
-    (input.schedule.releasedSubscriptionId !== null &&
-      input.schedule.releasedSubscriptionId !== operation.sourceSubscriptionId)
+      operation.subscriptionScheduleId !== input.scheduleId) ||
+    (input.subscriptionId !== null && input.subscriptionId !== operation.sourceSubscriptionId) ||
+    (input.releasedSubscriptionId !== null &&
+      input.releasedSubscriptionId !== operation.sourceSubscriptionId)
   )
     return yield* Effect.fail(unknownEvidence());
   const sourcePriceId = mappings[0].stripePriceId;
@@ -240,15 +255,15 @@ const readBinding = Effect.fnUntraced(function* (
       (create.parameters?.from_subscription !== operation.sourceSubscriptionId ||
         Object.keys(create.parameters).length !== 1 ||
         (create.observedResourceId !== undefined &&
-          create.observedResourceId !== input.schedule.scheduleId))) ||
-    (input.schedule.metadata.operationId === null &&
-      create?.observedResourceId !== input.schedule.scheduleId &&
+          create.observedResourceId !== input.scheduleId))) ||
+    (input.operationId === null &&
+      create?.observedResourceId !== input.scheduleId &&
       (input.requestKey === null || create?.requestId !== input.requestKey)) ||
     (update &&
-      (update.targetResourceId !== input.schedule.scheduleId ||
-        update.route !== `/v1/subscription_schedules/${input.schedule.scheduleId}` ||
+      (update.targetResourceId !== input.scheduleId ||
+        update.route !== `/v1/subscription_schedules/${input.scheduleId}` ||
         (update.observedResourceId !== undefined &&
-          update.observedResourceId !== input.schedule.scheduleId)))
+          update.observedResourceId !== input.scheduleId)))
   )
     return yield* Effect.fail(unknownEvidence());
   const capture = Effect.gen(function* () {
@@ -373,12 +388,12 @@ const matchesCreationSnapshot = (
   startsAt: number,
   endsAt: number,
 ) => {
-  const phase = event.schedule.phases[0];
+  const phase = event.schedulePhases[0];
   return (
     create !== undefined &&
-    event.webhookIdentities.type === "subscription_schedule.created" &&
+    event.type === "subscription_schedule.created" &&
     event.requestKey === create.requestId &&
-    event.schedule.phases.length === 1 &&
+    event.schedulePhases.length === 1 &&
     phase?.startsAt === startsAt &&
     phase.endsAt === endsAt &&
     phase.items.length === 1 &&
@@ -463,8 +478,8 @@ const readSourceSubscription = (
     const item = subscription.items.data[0];
     requireEvidence(
       subscription.id === binding.operation.sourceSubscriptionId &&
-        resourceId(subscription.customer) === event.webhookIdentities.stripeCustomerId &&
-        subscription.livemode === event.webhookIdentities.livemode &&
+        resourceId(subscription.customer) === event.stripeCustomerId &&
+        subscription.livemode === event.livemode &&
         subscription.status === status &&
         subscription.collection_method === "charge_automatically" &&
         subscription.schedule === null &&
@@ -498,14 +513,11 @@ const readProviderFacts = Effect.fnUntraced(function* (
   const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
     Effect.mapError(unknownEvidence),
   );
-  if (
-    destination.accountId !== event.webhookIdentities.accountId ||
-    destination.livemode !== event.webhookIdentities.livemode
-  )
+  if (destination.accountId !== event.accountId || destination.livemode !== event.livemode)
     return yield* Effect.fail(unknownEvidence());
   const { schedule, terms } = yield* readStripe(async () => {
     const schedule = await stripe.subscriptionSchedules.retrieve(
-      event.schedule.scheduleId,
+      event.scheduleId,
       {},
       stripeRequestOptions,
     );
@@ -515,19 +527,19 @@ const readProviderFacts = Effect.fnUntraced(function* (
   const verifiedAt = yield* DateTime.nowAsDate;
   const terminalAt = schedule.status === "completed" ? schedule.completed_at : closureAt(schedule);
   if (
-    schedule.id !== event.schedule.scheduleId ||
+    schedule.id !== event.scheduleId ||
     schedule.livemode !== destination.livemode ||
-    resourceId(schedule.customer) !== event.webhookIdentities.stripeCustomerId ||
+    resourceId(schedule.customer) !== event.stripeCustomerId ||
     (schedule.subscription !== null &&
       resourceId(schedule.subscription) !== binding.operation.sourceSubscriptionId) ||
     (schedule.released_subscription !== null &&
       resourceId(schedule.released_subscription) !== binding.operation.sourceSubscriptionId) ||
-    (["released", "canceled", "completed"].includes(event.schedule.status) &&
-      (event.schedule.status !== schedule.status ||
-        event.schedule.releasedAt !== schedule.released_at ||
-        event.schedule.canceledAt !== schedule.canceled_at ||
-        event.schedule.completedAt !== schedule.completed_at)) ||
-    event.schedule.endBehavior !== "release" ||
+    (["released", "canceled", "completed"].includes(event.scheduleStatus) &&
+      (event.scheduleStatus !== schedule.status ||
+        event.scheduleReleasedAt !== schedule.released_at ||
+        event.scheduleCanceledAt !== schedule.canceled_at ||
+        event.scheduleCompletedAt !== schedule.completed_at)) ||
+    event.scheduleEndBehavior !== "release" ||
     (terminalAt !== null &&
       (!Number.isSafeInteger(terminalAt) ||
         terminalAt < 0 ||
@@ -550,18 +562,17 @@ const readProviderFacts = Effect.fnUntraced(function* (
       binding.target?.phase !== "ended" ||
       captured.kind !== "configured" ||
       binding.requests.some((request) => request.outcome !== "verifiedResult") ||
-      !matchesConfigured(event.schedule, captured)
+      !matchesConfigured(notificationTerms(event), captured)
     )
       return yield* Effect.fail(unknownEvidence());
     const supersedingInput: ScheduleInput = {
       ...event,
       requestKey: null,
-      schedule: {
-        ...event.schedule,
-        metadata: terms.metadata,
-        subscriptionId: resourceId(schedule.subscription) ?? null,
-        releasedSubscriptionId: resourceId(schedule.released_subscription) ?? null,
-      },
+      operationId: terms.metadata.operationId,
+      planVersionId: terms.metadata.planVersionId,
+      metadataRequestId: terms.metadata.requestId,
+      subscriptionId: resourceId(schedule.subscription) ?? null,
+      releasedSubscriptionId: resourceId(schedule.released_subscription) ?? null,
     };
     providerBinding = yield* readSuccessor(supersedingInput);
     superseding = { input: supersedingInput, snapshot: providerBinding.snapshot };
@@ -583,7 +594,7 @@ const readProviderFacts = Effect.fnUntraced(function* (
     if (
       !superseded &&
       captured.kind === "configured" &&
-      !(event.webhookIdentities.type === "subscription_schedule.created"
+      !(event.type === "subscription_schedule.created"
         ? matchesCreationSnapshot(
             event,
             captured.create,
@@ -591,7 +602,7 @@ const readProviderFacts = Effect.fnUntraced(function* (
             captured.sourceStartsAt,
             captured.boundary,
           )
-        : matchesConfigured(event.schedule, captured))
+        : matchesConfigured(notificationTerms(event), captured))
     )
       return yield* Effect.fail(unknownEvidence());
   } else {
@@ -645,7 +656,7 @@ const readProviderFacts = Effect.fnUntraced(function* (
         );
         for await (const _invoice of stripe.invoices.list(
           {
-            customer: event.webhookIdentities.stripeCustomerId,
+            customer: event.stripeCustomerId,
             subscription: binding.operation.sourceSubscriptionId!,
             created: { gte: Math.floor(firstAttempt) },
             limit: 100,

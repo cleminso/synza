@@ -155,13 +155,14 @@ const processClaim = Effect.fnUntraced(function* (options: ProcessorOptions, cla
     .all(options.tables.synza_stripe_webhook_event.where({ id: claim.eventRowId }))
     .pipe(Effect.mapError(webhookStorageError));
   const row = rows[0];
-  if (rows.length !== 1 || !row)
+  if (rows.length !== 1 || !row || !hasValidWebhookState(row))
     return yield* Effect.fail(
       new SynzaError({
         code: "OUTCOME_UNKNOWN",
         message: "Claimed webhook input is unavailable.",
       }),
     );
+  if (row.status === "processed") return;
   const input = yield* decodeWebhookEventInput(row);
   const consume = consumeClaim(options, claim, input.kind);
   yield* consume.pipe(

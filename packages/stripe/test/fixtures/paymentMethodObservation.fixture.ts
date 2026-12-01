@@ -94,30 +94,22 @@ export const paymentObservationFixture = Effect.fnUntraced(function* (db: JazzDb
       stripeConfig: { httpClient, maxNetworkRetries: 0 },
     },
     paymentInput: (eventId: string, detached = false) => ({
-      version: 1 as const,
+      ...webhookIdentities,
       kind: "paymentMethod" as const,
       paymentMethodId: "pm_saved",
-      detached,
-      webhookIdentities: {
-        ...webhookIdentities,
-        eventId,
-        type: detached ? ("payment_method.detached" as const) : ("payment_method.updated" as const),
-        stripeCustomerId: detached ? null : seed.stripeCustomerId,
-      },
+      eventId,
+      type: detached ? ("payment_method.detached" as const) : ("payment_method.updated" as const),
+      stripeCustomerId: detached ? null : seed.stripeCustomerId,
     }),
     defaultInput: (eventId: string, resource: "customer" | "subscription") => ({
-      version: 1 as const,
+      ...webhookIdentities,
       kind: "paymentDefault" as const,
-      resource,
       subscriptionId: resource === "subscription" ? seed.subscriptionId : null,
-      webhookIdentities: {
-        ...webhookIdentities,
-        eventId,
-        type:
-          resource === "customer"
-            ? ("customer.updated" as const)
-            : ("customer.subscription.updated" as const),
-      },
+      eventId,
+      type:
+        resource === "customer"
+          ? ("customer.updated" as const)
+          : ("customer.subscription.updated" as const),
     }),
   };
 });

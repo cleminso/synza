@@ -22,7 +22,12 @@ import type { SubscriptionCallbacks } from "#effect.ts";
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
 import { makeStripeWebhookIngress } from "#webhook/webhook.ingress.ts";
 
-import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
+import {
+  assertCompactedWebhookWork,
+  billingState,
+  openWebhookStore,
+  startStripeBilling,
+} from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
 import {
@@ -592,7 +597,7 @@ describe("Assembled Stripe billing", () => {
             webhookRequest(
               transport.subscription,
               "customer.subscription.updated",
-              seed.input.webhookIdentities.eventId,
+              seed.input.eventId,
             ),
           )).status,
           200,
@@ -612,7 +617,7 @@ describe("Assembled Stripe billing", () => {
               webhookRequest(
                 transport.subscription,
                 "customer.subscription.updated",
-                seed.input.webhookIdentities.eventId,
+                seed.input.eventId,
               ),
             )).status,
             503,
@@ -664,7 +669,7 @@ describe("Assembled Stripe billing", () => {
                 webhookRequest(
                   transport.subscription,
                   "customer.subscription.updated",
-                  seed.input.webhookIdentities.eventId,
+                  seed.input.eventId,
                 ),
               )).status,
               200,
@@ -710,7 +715,7 @@ describe("Assembled Stripe billing", () => {
           db
             .stream(
               app.synza_stripe_webhook_event.where({
-                eventId: retained.seed.input.webhookIdentities.eventId,
+                eventId: retained.seed.input.eventId,
               }),
             )
             .pipe(Stream.filter((rows) => rows[0]?.status === "processed")),
@@ -739,16 +744,13 @@ describe("Assembled Stripe billing", () => {
         );
         assert.deepStrictEqual(accepted.reportReceipts, retained.before.reportReceipts);
         assert.strictEqual(accepted.webhookEvents[0]!.id, retained.before.webhookEvents[0]!.id);
-        assert.deepStrictEqual(
-          accepted.webhookEvents[0]!.processingInput,
-          retained.before.webhookEvents[0]!.processingInput,
-        );
+        assertCompactedWebhookWork(accepted.webhookEvents[0]!);
         assert.strictEqual(
           (yield* runtime.handler(
             webhookRequest(
               transport.subscription,
               "customer.subscription.updated",
-              retained.seed.input.webhookIdentities.eventId,
+              retained.seed.input.eventId,
             ),
           )).status,
           200,
@@ -788,7 +790,7 @@ describe("Assembled Stripe billing", () => {
           db
             .stream(
               app.synza_stripe_webhook_event.where({
-                eventId: seed.input.webhookIdentities.eventId,
+                eventId: seed.input.eventId,
               }),
             )
             .pipe(Stream.filter((rows) => rows[0]?.status === "processed")),
@@ -903,10 +905,7 @@ describe("Assembled Stripe billing", () => {
         assert.isNull(unresolved.processedAt);
         assert.isNull(unresolved.error);
         assert.isNull(unresolved.blockedReason);
-        assert.deepStrictEqual(unresolved.processingInput, {
-          ...seed.input,
-          lines: [...seed.input.lines],
-        });
+        assert.deepInclude(unresolved, seed.input);
         assert.deepStrictEqual(retained, original);
         assert.deepStrictEqual({ ...retained, webhookEvents: [] }, before);
         // Duplicate ingress checks admission before expiry, without replacing work.
@@ -924,7 +923,7 @@ describe("Assembled Stripe billing", () => {
           db
             .stream(
               app.synza_stripe_webhook_event.where({
-                eventId: seed.input.webhookIdentities.eventId,
+                eventId: seed.input.eventId,
               }),
             )
             .pipe(Stream.filter((rows) => rows[0]?.status === "processed")),
@@ -934,7 +933,7 @@ describe("Assembled Stripe billing", () => {
         const completed = after.webhookEvents[0]!;
         assert.strictEqual(completed.id, unresolved.id);
         assert.strictEqual(completed.eventId, unresolved.eventId);
-        assert.deepStrictEqual(completed.processingInput, unresolved.processingInput);
+        assertCompactedWebhookWork(completed);
         assert.deepStrictEqual(completed.receivedAt, unresolved.receivedAt);
         assert.deepStrictEqual(completed.recordedAt, unresolved.recordedAt);
         assert.strictEqual(completed.attemptCount, 2);
@@ -1052,7 +1051,7 @@ describe("Assembled Stripe billing", () => {
         db
           .stream(
             app.synza_stripe_webhook_event.where({
-              eventId: retained.seed.input.webhookIdentities.eventId,
+              eventId: retained.seed.input.eventId,
             }),
           )
           .pipe(Stream.filter((rows) => rows[0]?.status === "processed")),
@@ -1187,9 +1186,7 @@ describe("Assembled Stripe billing", () => {
       }).pipe(Effect.ensuring(Effect.sync(releaseVerification)));
       assert.isTrue(Exit.isSuccess(yield* Fiber.join(closing)));
       const after = yield* billingState(db);
-      const completed = after.webhookEvents.find(
-        (row) => row.eventId === seed.input.webhookIdentities.eventId,
-      )!;
+      const completed = after.webhookEvents.find((row) => row.eventId === seed.input.eventId)!;
       assert.strictEqual(completed.status, "processed");
       assert.strictEqual(completed.attemptCount, 1);
       assert.isNotNull(completed.processedAt);

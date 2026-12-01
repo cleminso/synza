@@ -31,7 +31,7 @@ type Options = Omit<InvoiceObservationOptions, "tables"> & {
 };
 
 // Callers first exclude applicable business reconciliation. An upgrade
-// envelope can describe an external invoice without owning a Synza upgrade.
+// snapshot can describe an external invoice without owning a Synza upgrade.
 export const completeInvoiceObservation = Effect.fnUntraced(function* (
   options: Options,
   claim: { readonly eventRowId: string; readonly claimId: string },
@@ -44,11 +44,11 @@ export const completeInvoiceObservation = Effect.fnUntraced(function* (
   return yield* billingTransaction(options.db, (tx) =>
     Effect.gen(function* () {
       const current = yield* readWebhookClaim(tx, options.tables, claim);
+      if (current.status === "processed") return { changed: false };
       if (!sameWebhookProcessingInput(input, current.processingInput))
         return yield* Effect.fail(
           new SynzaError({ code: "CONFLICT", message: "Stored webhook input changed." }),
         );
-      if (current.status === "processed") return { changed: false };
       if (assertObservationOnly) yield* assertObservationOnly(tx);
       yield* prepared.accept(tx, Effect.void);
       yield* markWebhookProcessed(tx, options.tables, claim.eventRowId);
@@ -69,10 +69,7 @@ export const consumeInvoiceObservation = Effect.fnUntraced(function* (
   ).pipe(Effect.mapError(webhookStorageError));
   if (initial.status === "processed") return { changed: false };
   const input = initial.processingInput;
-  if (
-    input.kind !== "invoice" ||
-    (input.webhookIdentities.type === "invoice.deleted") !== (input.deletedInvoice !== null)
-  )
+  if (input.kind !== "invoice")
     return yield* Effect.fail(
       new SynzaError({
         code: "OUTCOME_UNKNOWN",
@@ -82,10 +79,8 @@ export const consumeInvoiceObservation = Effect.fnUntraced(function* (
   let assertObservationOnly:
     | ((tx: JazzTransaction) => Effect.Effect<void, SynzaError | JazzError>)
     | undefined;
-  if (input.possibleUpgrade) {
-    const hint = input.possibleUpgrade;
-    const stripeCustomerId = input.webhookIdentities.stripeCustomerId;
-    if (!stripeCustomerId || input.webhookIdentities.type === "invoice.deleted")
+  if (input.subscriptionId !== null) {
+    if (input.type === "invoice.deleted")
       return yield* Effect.fail(
         new SynzaError({
           code: "OUTCOME_UNKNOWN",
@@ -94,14 +89,8 @@ export const consumeInvoiceObservation = Effect.fnUntraced(function* (
       );
     assertObservationOnly = (tx) =>
       readUpgradeNotificationBinding(tx, options, {
-        webhookIdentities: {
-          ...input.webhookIdentities,
-          stripeCustomerId,
-          subscriptionId: hint.subscriptionId,
-        },
-        invoiceId: input.invoiceId,
-        requestKey: hint.requestKey,
-        metadata: hint.metadata,
+        ...input,
+        subscriptionId: input.subscriptionId!,
       }).pipe(Effect.asVoid);
     yield* billingTransaction(options.db, assertObservationOnly).pipe(
       Effect.mapError(webhookStorageError),

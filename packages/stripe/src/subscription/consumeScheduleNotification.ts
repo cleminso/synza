@@ -44,11 +44,11 @@ export const consumeScheduleNotification = Effect.fnUntraced(function* (
   const accepted = yield* billingTransaction(options.db, (tx) =>
     Effect.gen(function* () {
       const currentClaim = yield* readWebhookClaim(tx, options.tables, input);
+      if (currentClaim.status === "processed") return { changed: false };
       if (!sameWebhookProcessingInput(event, currentClaim.processingInput))
         return yield* Effect.fail(
           new SynzaError({ code: "CONFLICT", message: "Stored webhook input changed." }),
         );
-      if (currentClaim.status === "processed") return { changed: false };
       const accepted = yield* prepared.accept(tx);
       yield* markWebhookProcessed(tx, options.tables, input.eventRowId);
       return accepted;

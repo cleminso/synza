@@ -85,7 +85,7 @@ describe("Stripe processor lifecycle", () => {
         assert.strictEqual(rows[0]!.attemptCount, 1);
         assert.strictEqual(rows[0]!.blockedReason, "evidence_unavailable");
         assert.isNull(rows[0]!.processedAt);
-        assert.deepStrictEqual(rows[0]!.processingInput, processingInput);
+        assert.deepInclude(rows[0]!, processingInput);
         assert.isEmpty(providerRequests);
       }),
   );
@@ -147,7 +147,7 @@ describe("Stripe processor lifecycle", () => {
         assert.strictEqual(row.status, "pending");
         assert.strictEqual(row.attemptCount, 0);
         assert.isNull(row.claimId);
-        assert.deepStrictEqual(row.processingInput, processingInput);
+        assert.deepInclude(row, processingInput);
         assert.isEmpty(providerRequests);
       }),
   );
@@ -207,7 +207,7 @@ describe("Stripe processor lifecycle", () => {
       ))[0]!;
       assert.strictEqual(row.attemptCount, 1);
       assert.strictEqual(row.blockedReason, "evidence_unavailable");
-      assert.deepStrictEqual(row.processingInput, processingInput);
+      assert.deepInclude(row, processingInput);
       assert.isEmpty(providerRequests);
     }),
   );
@@ -280,10 +280,7 @@ describe("Stripe processor lifecycle", () => {
         for (let outage = 0; outage < 2; outage++) {
           const input = {
             ...processingInput,
-            webhookIdentities: {
-              ...processingInput.webhookIdentities,
-              eventId: `evt_outage_${outage}`,
-            },
+            eventId: `evt_outage_${outage}`,
           };
           const receipt = yield* receiveWebhookEvent({ db, tables: app }, input);
           const transactionsBefore = transactions;
@@ -329,7 +326,7 @@ describe("Stripe processor lifecycle", () => {
               ))[0]!;
               assert.strictEqual(row.status, "pending");
               assert.strictEqual(row.attemptCount, 0);
-              assert.deepStrictEqual(row.processingInput, input);
+              assert.deepInclude(row, input);
             }
           }
           yield* Deferred.await(idle);
@@ -489,7 +486,7 @@ describe("Stripe processor lifecycle", () => {
         if (boundary === "failurePersistence") assert.isString(row.claimId);
         else assert.isNull(row.claimId);
         assert.isNull(row.processedAt);
-        assert.deepStrictEqual(row.processingInput, processingInput);
+        assert.deepInclude(row, processingInput);
         assert.isEmpty(providerRequests);
       }),
   );
@@ -534,7 +531,7 @@ describe("Stripe processor lifecycle", () => {
         { db, tables: app },
         {
           ...processingInput,
-          webhookIdentities: { ...processingInput.webhookIdentities, eventId: "evt_after_reclaim" },
+          eventId: "evt_after_reclaim",
         },
       );
       yield* TestClock.adjust("1 second");

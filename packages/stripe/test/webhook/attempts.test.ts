@@ -14,7 +14,13 @@ import {
 } from "#webhook/attempts.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 
-import { billingState, openWebhookStore, processingInput } from "../fixtures/billing.fixture.ts";
+import {
+  assertCompactedWebhookWork,
+  billingState,
+  emptyWebhookWork,
+  openWebhookStore,
+  processingInput,
+} from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 
 // @lat: [[stripeExecution#Processing and recovery decisions]]
@@ -126,7 +132,7 @@ describe("Webhook attempt acceptance", () => {
         assert.deepStrictEqual(state, { ...original, webhookEvents: [row] });
         assert.strictEqual(row.id, receipt.eventRowId);
         assert.strictEqual(row.eventId, original.webhookEvents[0]!.eventId);
-        assert.deepStrictEqual(row.processingInput, processingInput);
+        assert.deepInclude(row, processingInput);
         assert.deepStrictEqual(row.receivedAt, new Date(1_000));
         assert.deepStrictEqual(row.recordedAt, new Date(1_000));
         assert.deepStrictEqual(row.updatedAt, new Date(now));
@@ -236,17 +242,20 @@ describe("Webhook attempt acceptance", () => {
   );
 
   // @lat: [[stripeSchema#Stripe tables#Webhook event]]
-  it.effect("preserves a legacy receipt with missing input instead of claiming it", () =>
+  it.effect("preserves unfinished native work with missing facts instead of claiming it", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(1_000);
       const db = yield* openWebhookStore();
       const options = { db, tables: app };
-      // Omitted optional JSON represents legacy input. Native schema rejects
-      // malformed version-1 objects, so do not force invalid writes past it.
+      // Nullable work columns cannot establish complete recovery facts.
       const legacy = yield* db.serializableTransaction((tx) =>
         tx.insert(app.synza_stripe_webhook_event, {
-          eventId: processingInput.webhookIdentities.eventId,
-          type: processingInput.webhookIdentities.type,
+          eventId: processingInput.eventId,
+          type: processingInput.type,
+          apiVersion: processingInput.apiVersion,
+          accountId: processingInput.accountId,
+          livemode: processingInput.livemode,
+          kind: processingInput.kind,
           status: "pending",
           nextAttemptAt: new Date(1_000),
           receivedAt: new Date(1_000),
@@ -255,7 +264,7 @@ describe("Webhook attempt acceptance", () => {
         }),
       );
       const before = yield* billingState(db);
-      assert.isNull(before.webhookEvents[0]!.processingInput);
+      assert.isNull(before.webhookEvents[0]!.subscriptionId);
       const error = yield* Effect.flip(claimWebhookEvent(options, { eventRowId: legacy.id }));
       assert(error instanceof SynzaError);
       assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
@@ -283,9 +292,7 @@ describe("Webhook attempt acceptance", () => {
         Effect.gen(function* () {
           yield* tx.update(app.synza_stripe_webhook_event, receipt.eventRowId, { claimId: null });
           yield* tx.insert(app.synza_stripe_webhook_event, {
-            eventId: processingInput.webhookIdentities.eventId,
-            type: processingInput.webhookIdentities.type,
-            processingInput,
+            ...processingInput,
             status: "pending",
             nextAttemptAt: new Date(1_000),
             receivedAt: new Date(1_000),
@@ -336,12 +343,14 @@ describe("Webhook attempt acceptance", () => {
       yield* db.serializableTransaction((tx) =>
         tx.update(app.synza_stripe_webhook_event, receipt.eventRowId, {
           status: "processed",
+          ...emptyWebhookWork,
           claimId: null,
           claimedAt: null,
           processedAt: new Date(2_000),
         }),
       );
       const completed = yield* billingState(db);
+      assertCompactedWebhookWork(completed.webhookEvents[0]!);
       yield* TestClock.setTime(2_000 + webhookClaimLeaseMilliseconds);
       assert.isNull(yield* claimWebhookEvent(options, receipt));
       const error = yield* Effect.flip(
@@ -444,7 +453,7 @@ describe("Webhook attempt acceptance", () => {
         const row = accepted.webhookEvents[0]!;
         assert.strictEqual(row.attemptCount, 1);
         assert.strictEqual(row.status, operation === "claim" ? "processing" : "blocked");
-        assert.deepStrictEqual(row.processingInput, processingInput);
+        assert.deepInclude(row, processingInput);
         assert.isNull(yield* claimWebhookEvent(options, receipt));
         assert.deepStrictEqual(yield* billingState(db), accepted);
       }),

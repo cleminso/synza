@@ -61,27 +61,24 @@ export const seedInvoicePaid = Effect.fnUntraced(function* (db: JazzDb) {
   return {
     ...seed,
     input: {
-      version: 1 as const,
       kind: "invoicePaid" as const,
-      webhookIdentities: {
-        eventId: "evt_invoice_paid",
-        type: "invoice.paid" as const,
-        apiVersion: stripeApiVersion,
-        accountId: "acct_local",
-        livemode: false,
-        subscriptionId: seed.subscriptionId,
-        stripeCustomerId: seed.stripeCustomerId,
-        operationId: seed.sourceOperationId,
-        planVersionId: seed.paidVersionId,
-      },
+      eventId: "evt_invoice_paid",
+      type: "invoice.paid" as const,
+      apiVersion: stripeApiVersion,
+      accountId: "acct_local",
+      livemode: false,
+      subscriptionId: seed.subscriptionId,
+      stripeCustomerId: seed.stripeCustomerId,
+      operationId: seed.sourceOperationId,
+      planVersionId: seed.paidVersionId,
       invoiceId: "in_renewal",
-      lines: [
+      invoiceLines: [
         {
           subscriptionItemId: seed.subscriptionItemId,
           periodStartsAt: boundary / 1000,
           periodEndsAt: renewalEndsAt / 1000,
         },
-      ] as const,
+      ],
     } satisfies WebhookProcessingInput,
   };
 });

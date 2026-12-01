@@ -19,7 +19,12 @@ import { claimWebhookEvent } from "#webhook/attempts.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 import { makeStripeWebhookIngress } from "#webhook/webhook.ingress.ts";
 
-import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
+import {
+  assertCompactedWebhookWork,
+  billingState,
+  openWebhookStore,
+  startStripeBilling,
+} from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
 import {
@@ -136,15 +141,17 @@ const seedScheduledPaid = Effect.fnUntraced(function* (db: JazzDb) {
     targetProductId: stripeProductId,
     scheduleId,
     input: {
-      version: 1 as const,
       kind: "lifecycle" as const,
-      webhookIdentities: {
-        ...original.input.webhookIdentities,
-        eventId: "evt_scheduled_paid",
-        type: "customer.subscription.updated" as const,
-        operationId: original.operationId,
-        planVersionId: version.id,
-      },
+      apiVersion: original.input.apiVersion,
+      accountId: original.input.accountId,
+      livemode: original.input.livemode,
+      stripeCustomerId: original.input.stripeCustomerId,
+      subscriptionId: original.input.subscriptionId,
+      observePaymentDefault: null,
+      eventId: "evt_scheduled_paid",
+      type: "customer.subscription.updated" as const,
+      operationId: original.operationId,
+      planVersionId: version.id,
     },
   };
 });
@@ -161,14 +168,18 @@ function makeScheduledPaidTransport(seed: Effect.Success<ReturnType<typeof seedS
   const settlement = makeInvoicePaidTransport({
     ...target,
     input: {
-      version: 1,
       kind: "invoicePaid",
-      webhookIdentities: {
-        ...seed.input.webhookIdentities,
-        type: "invoice.paid",
-      },
+      eventId: seed.input.eventId,
+      type: "invoice.paid",
+      apiVersion: seed.input.apiVersion,
+      accountId: seed.input.accountId,
+      livemode: seed.input.livemode,
+      stripeCustomerId: seed.input.stripeCustomerId,
+      subscriptionId: seed.input.subscriptionId,
+      operationId: seed.input.operationId,
+      planVersionId: seed.input.planVersionId,
       invoiceId: "in_renewal",
-      lines: [
+      invoiceLines: [
         {
           subscriptionItemId: seed.subscriptionItemId,
           periodStartsAt: boundary / 1000,
@@ -215,7 +226,7 @@ const admit = Effect.fnUntraced(function* (
 
 const signingSecret = "whsec_scheduled_paid_fixture";
 function signedUpdate(seed: Effect.Success<ReturnType<typeof seedScheduledPaid>>) {
-  const identities = seed.input.webhookIdentities;
+  const identities = seed.input;
   const payload = JSON.stringify({
     id: identities.eventId,
     object: "event",
@@ -275,7 +286,7 @@ describe("Signed scheduled paid updates", () => {
           db
             .stream(
               app.synza_stripe_webhook_event.where({
-                eventId: seed.input.webhookIdentities.eventId,
+                eventId: seed.input.eventId,
               }),
             )
             .pipe(Stream.filter((rows) => rows[0]?.status === "processed")),
@@ -297,7 +308,7 @@ describe("Signed scheduled paid updates", () => {
           accepted.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
           "accepted",
         );
-        assert.deepStrictEqual(accepted.webhookEvents[0]!.processingInput, seed.input);
+        assertCompactedWebhookWork(accepted.webhookEvents[0]!);
         assert.deepStrictEqual(accepted.reportReceipts, before.reportReceipts);
         const reads = transport.requests.length;
         assert.strictEqual((yield* runtime.effects.handler(signedUpdate(seed))).status, 200);
@@ -360,7 +371,7 @@ describe("Signed scheduled paid updates", () => {
         db
           .stream(
             app.synza_stripe_webhook_event.where({
-              eventId: retained.seed.input.webhookIdentities.eventId,
+              eventId: retained.seed.input.eventId,
             }),
           )
           .pipe(Stream.filter((rows) => rows[0]?.status === "processed")),
@@ -368,7 +379,7 @@ describe("Signed scheduled paid updates", () => {
       const after = yield* billingState(db);
       const event = after.webhookEvents[0]!;
       assert.strictEqual(event.id, retained.before.webhookEvents[0]!.id);
-      assert.deepStrictEqual(event.processingInput, retained.seed.input);
+      assertCompactedWebhookWork(event);
       assert.deepStrictEqual(event.receivedAt, retained.before.webhookEvents[0]!.receivedAt);
       assert.strictEqual(event.attemptCount, 1);
       assert.strictEqual(
@@ -414,14 +425,14 @@ describe("Signed scheduled paid updates", () => {
           db
             .stream(
               app.synza_stripe_webhook_event.where({
-                eventId: seed.input.webhookIdentities.eventId,
+                eventId: seed.input.eventId,
               }),
             )
             .pipe(Stream.filter((rows) => rows[0]?.status === "blocked")),
         );
         const blocked = yield* billingState(db);
         assert.deepStrictEqual({ ...blocked, webhookEvents: [] }, before);
-        assert.deepStrictEqual(blocked.webhookEvents[0]!.processingInput, seed.input);
+        assert.deepInclude(blocked.webhookEvents[0]!, seed.input);
         assert.strictEqual(blocked.webhookEvents[0]!.blockedReason, "evidence_unavailable");
         assert.isNull(blocked.webhookEvents[0]!.processedAt);
         assert.strictEqual((yield* runtime.effects.handler(signedUpdate(seed))).status, 200);
@@ -589,14 +600,14 @@ describe("Scheduled paid lifecycle activation", () => {
         yield* TestClock.setTime(boundary);
         const transport = makeScheduledPaidTransport(seed);
         const identities = {
-          ...seed.input.webhookIdentities,
+          ...seed.input,
           ...(changed === "operation" ? { operationId: seed.sourceOperationId } : {}),
           ...(changed === "version" ? { planVersionId: seed.paidVersionId } : {}),
           ...(changed === "customer" ? { stripeCustomerId: "cus_wrong" } : {}),
           ...(changed === "subscription" ? { subscriptionId: "sub_wrong" } : {}),
           ...(changed === "destination" ? { accountId: "acct_wrong" } : {}),
         };
-        const claim = yield* admit(db, { ...seed.input, webhookIdentities: identities });
+        const claim = yield* admit(db, identities);
         const before = yield* billingState(db);
         const error = yield* Effect.flip(
           consumeSubscriptionUpdate(

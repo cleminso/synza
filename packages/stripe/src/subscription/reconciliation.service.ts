@@ -709,7 +709,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
 
     if (input.kind === "coverage") {
       const expectedInvoiceRevision = yield* transaction((tx) =>
-        readInvoiceRevision(tx, options.tables, input.invoiceId),
+        readInvoiceRevision(tx, options.tables, input.invoiceId, destination),
       );
       const evidence = yield* verifySubscriptionEvidence({
         stripe,
@@ -762,6 +762,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
             now,
             invoice: evidence.invoice,
             expectedRevision: expectedInvoiceRevision,
+            scope: destination,
           });
           // Historical settlement must not overwrite current cancellation or item
           // observations: it deliberately contains no proof of current applied terms.
@@ -868,7 +869,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
       )
         return yield* Effect.fail(unknownEvidence());
       const expectedInvoiceRevision = yield* transaction((tx) =>
-        readInvoiceRevision(tx, options.tables, invoiceId),
+        readInvoiceRevision(tx, options.tables, invoiceId, destination),
       );
       const evidence = yield* verifySubscriptionEvidence({
         stripe,
@@ -935,6 +936,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
             now,
             invoice: evidence.invoice,
             expectedRevision: expectedInvoiceRevision,
+            scope: destination,
           });
           yield* tx.update(options.tables.synza_stripe_subscription, input.operationId, {
             outcome: "accepted",

@@ -87,16 +87,15 @@ export const preparePaymentDefaultObservation = Effect.fnUntraced(function* (
     readonly stripeConfig?: Stripe.StripeConfig | undefined;
   },
   input: {
-    readonly resource: "customer" | "subscription";
+    readonly type: string;
     readonly subscriptionId: string | null;
-    readonly webhookIdentities: {
-      readonly stripeCustomerId: string;
-      readonly accountId: string;
-      readonly livemode: boolean;
-    };
+    readonly stripeCustomerId: string;
+    readonly accountId: string;
+    readonly livemode: boolean;
   },
 ) {
-  if ((input.resource === "subscription") !== (input.subscriptionId !== null))
+  const customerDefault = input.type === "customer.updated";
+  if (customerDefault !== (input.subscriptionId === null))
     return yield* Effect.fail(paymentObservationUnknown());
   // Capture revisions and complete target membership before any provider read.
   const initial = yield* billingTransaction(options.db, (tx) =>
@@ -104,7 +103,7 @@ export const preparePaymentDefaultObservation = Effect.fnUntraced(function* (
       const owner = yield* readPaymentObservationCustomer(
         tx,
         options.tables,
-        input.webhookIdentities.stripeCustomerId,
+        input.stripeCustomerId,
       );
       const targets = yield* readTargets(
         tx,
@@ -119,25 +118,17 @@ export const preparePaymentDefaultObservation = Effect.fnUntraced(function* (
   const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
     Effect.mapError(paymentObservationUnknown),
   );
-  if (
-    destination.accountId !== input.webhookIdentities.accountId ||
-    destination.livemode !== input.webhookIdentities.livemode
-  )
+  if (destination.accountId !== input.accountId || destination.livemode !== input.livemode)
     return yield* Effect.fail(paymentObservationUnknown());
   const value = yield* Effect.gen(function* () {
-    if (input.resource === "customer") {
+    if (customerDefault) {
       const customer = yield* Effect.tryPromise({
-        try: () =>
-          stripe.customers.retrieve(
-            input.webhookIdentities.stripeCustomerId,
-            {},
-            stripeRequestOptions,
-          ),
+        try: () => stripe.customers.retrieve(input.stripeCustomerId, {}, stripeRequestOptions),
         catch: paymentObservationUnknown,
       });
       if (
         customer.deleted ||
-        customer.id !== input.webhookIdentities.stripeCustomerId ||
+        customer.id !== input.stripeCustomerId ||
         customer.livemode !== destination.livemode
       )
         return yield* Effect.fail(paymentObservationUnknown());
@@ -150,7 +141,7 @@ export const preparePaymentDefaultObservation = Effect.fnUntraced(function* (
     if (
       subscription.id !== input.subscriptionId ||
       subscription.livemode !== destination.livemode ||
-      resourceId(subscription.customer) !== input.webhookIdentities.stripeCustomerId
+      resourceId(subscription.customer) !== input.stripeCustomerId
     )
       return yield* Effect.fail(paymentObservationUnknown());
     return subscription.default_payment_method;
@@ -163,14 +154,10 @@ export const preparePaymentDefaultObservation = Effect.fnUntraced(function* (
     tx: JazzTransaction,
     business: Effect.Effect<A, E>,
   ) {
-    const owner = yield* readPaymentObservationCustomer(
-      tx,
-      options.tables,
-      input.webhookIdentities.stripeCustomerId,
-    );
+    const owner = yield* readPaymentObservationCustomer(tx, options.tables, input.stripeCustomerId);
     if (!samePaymentObservationCustomer(initial.owner, owner))
       return yield* Effect.fail(paymentObservationUnknown());
-    if (input.resource === "customer") {
+    if (customerDefault) {
       if ((initial.owner.paymentDefaultRevision ?? null) !== (owner.paymentDefaultRevision ?? null))
         return yield* Effect.fail(new PaymentDefaultObservationChanged());
     } else {
@@ -192,7 +179,7 @@ export const preparePaymentDefaultObservation = Effect.fnUntraced(function* (
     const afterOwner = yield* readPaymentObservationCustomer(
       tx,
       options.tables,
-      input.webhookIdentities.stripeCustomerId,
+      input.stripeCustomerId,
     );
     if (!samePaymentObservationCustomer(owner, afterOwner))
       return yield* Effect.fail(paymentObservationUnknown());
@@ -202,7 +189,7 @@ export const preparePaymentDefaultObservation = Effect.fnUntraced(function* (
       updatedAt: now,
       syncedAt: now,
     };
-    if (input.resource === "customer") {
+    if (customerDefault) {
       yield* tx.update(options.tables.synza_stripe_customer, afterOwner.id, values);
       return result;
     }

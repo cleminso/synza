@@ -41,6 +41,12 @@ Recover retained paid mutations without activating disabled Customers.
 
 Configured startup connects the scoped runtime. Setup owns remaining host-integration verification.
 
+- [x] [done] Use native webhook facts and compact completed receipts.
+  - Scope: [receipt acceptance and retention](../lat.md/architecture/stripeExecution.md#processing-and-recovery-decisions), [native representation](../lat.md/architecture/stripeSchema.md#webhook-event), and [terminal resource protection](../lat.md/interfaces/stripeNotifications.md#notifications-and-reconciliation).
+  - Outcome: unfinished work uses native facts and required collections. Reentry for completed receipts requires no historical input. Compaction retains terminal method and completed invoice-deletion keys. First-seen draft deletion creates no financial projection.
+  - Evidence: [receipt and validation checks](../packages/stripe/test/webhook/receipt.test.ts), [signed ingress and reopen](../packages/stripe/test/invoice/notification.test.ts), and [competing acceptance and rollback](../packages/stripe/test/invoice/refresh.test.ts). Consumers, invoice writers, and generated baselines use the same native representation.
+  - Limits: native Jazz memory and SQLite stores with provider HTTP doubles. Existing-store migration, live Stripe, crash-loss durability, physical erasure, and receipt expiry are unverified or outside scope.
+
 - [x] [done] Keep exact-assignment observations consistent across accepted operation aliases.
   - Outcome: [observation storage](../packages/stripe/src/subscription/observation.storage.ts) maintains exact-assignment observations under [Subscription linkage](../lat.md/architecture/stripeSchema.md#subscription-linkage).
   - Evidence: [observation checks](../packages/stripe/test/subscription/observation.test.ts) and [local-read checks](../packages/stripe/test/subscription/localRead.test.ts).

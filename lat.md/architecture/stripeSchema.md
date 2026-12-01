@@ -33,6 +33,8 @@ Keep fixed billing facts in native columns on their existing owners. Use JSON fo
 | Applied target identity | Native item and Price columns retain the verified pair. |
 | Observed item period | Native timestamps retain the exact applied item's period, not unrelated item observations. |
 | Prepared source binding | Native identity and timestamp columns freeze the first verified source period before provider mutations. |
+| Webhook recovery | Native identity, scope, and work columns; JSON only for invoice lines, upgrade lines, and schedule phases. |
+| Terminal resource facts | Native shared receipt keys preserve detachment and completed draft deletion without full historical input. |
 
 This shape adds no tables or observation flags. Serializable acceptance groups related columns. Validate complete or absent groups, ordered periods, and exact conversion to Stripe seconds. Native columns do not enforce these cross-field rules by themselves.
 
@@ -202,7 +204,7 @@ Accepted activation, end, and access coverage belong to the core assignment. Sea
 
 `synza_stripe_invoice` stores Customer invoice history for local reads.
 
-Signed draft deletion uses native Jazz soft deletion. Invoice projection guards include deleted rows and retain their summaries; later observations cannot restore them.
+Signed draft deletion soft-deletes an existing draft without rebuilding its summary. First-seen deletion creates no invoice row. Scoped completed-deletion receipts preserve terminal protection; all invoice writers check them during acceptance.
 
 | Field | Type | Source | Purpose |
 | --- | --- | --- | --- |
@@ -261,9 +263,14 @@ Shared receipts retain ownerless terminal evidence under [[stripeNotifications#N
 | --- | --- | --- | --- |
 | `eventId` | String | `Event.id` | Unique delivery-processing identity. |
 | `type` | String | `Event.type` | Identify the notification during inspection and failure diagnosis. |
+| `kind` | Processing-kind enum | Synza ingress selection | Select unfinished processing without a JSON envelope. |
+| `apiVersion` | String | `Event.api_version` | Preserve the pinned provider snapshot version. |
+| `accountId`, `livemode` | String, Boolean | Verified destination | Bind work and terminal evidence to the provider scope. |
+| `stripeCustomerId` | String or null | Signed resource identity | Correlate unfinished work; detachment may be ownerless. |
 | `paymentMethodId` | String or null | Signed payment-method recovery input | Index terminal detachment independently of processing status or Customer ownership. |
-| `processingInput` | Versioned JSON or null | Verified snapshot identities, trusted destination, and required recovery facts | Recovery envelope for every supported event. Separate from diagnostics. |
-| `payload` | Typed normalized event payload or null | Synza normalization of `Event.data.object` and derived actions | Inspect the facts and actions handled for the event, subject to diagnostic redaction and retention. |
+| `invoiceId` | String or null | Signed invoice identity | Select invoice work; retain the key for completed draft deletion. |
+| Resource and correlation fields | Nullable native fields | Selected signed facts | Bind Subscription, Checkout, schedule, operation, version, and request identities. |
+| `invoiceLines`, `upgradeLines`, `schedulePhases` | Typed JSON collections or null | Required historical snapshot collections | Preserve repeated line and phase facts while work is unfinished. |
 | `status` | `pending`, `processing`, `processed`, or `blocked` | Stripe integration processing state | Separate durable pending work, active claims, accepted completion, and stopped automatic attempts. |
 | `nextAttemptAt` | Timestamp or null | Stripe integration scheduling | Earliest eligible pending attempt; null outside `pending`. |
 | `claimId` | String or null | Stripe integration processing ownership | Prevent a superseded worker from committing; absent before claiming. |
@@ -276,27 +283,27 @@ Shared receipts retain ownerless terminal evidence under [[stripeNotifications#N
 
 Processing input belongs to the Stripe integration, not Synza core.
 
-Processing envelopes retain sufficient verified snapshot facts for each [[stripeNotifications#Notifications and reconciliation|selected event]], separate from diagnostic `payload`. Exclude credentials and raw signed bodies.
+Native fields retain sufficient verified snapshot facts for each [[stripeNotifications#Notifications and reconciliation|selected event]]. Exclude credentials and raw signed bodies. The selected representation has no diagnostic `payload` or enclosing `processingInput`.
 
-Version `1` stores `{ version: 1, kind, webhookIdentities }` with kind-specific recovery facts. Each kind defines its resource and operation correlation.
+The generated app schema owns the stored shape. The Stripe API version remains a separate provider boundary. The fresh-store policy adds no legacy envelope decoder or existing-store migration.
 
-All kinds use `processingInput` and share receipt identity, claims, retries, and atomic completion. Missing or invalid input cannot authorize processing.
+All kinds share receipt identity, claims, retries, and atomic completion. Unfinished work requires complete kind-specific facts. Inapplicable fields are null. Native column types do not replace cross-field validation.
 
 Kind `lifecycle` supports Subscription created, updated, and deleted notifications. The original operation and target select scheduled paid or Free verification, or accepted lifecycle verification. Snapshot identities support current-state verification, not historical reconstruction.
 
-New lifecycle inputs use `observePaymentDefault` when the signed Subscription includes default facts. Accept the default projection with applicable business effects and receipt completion. Older inputs remain valid without this flag. Duplicate receipt comparison permits this additive flag without replacing stored work or claims; worker input fencing remains exact.
+Lifecycle work uses `observePaymentDefault` when the signed Subscription includes default facts. Accept the default projection with applicable business effects and receipt completion. Unfinished duplicate comparison ignores this flag without replacing stored work or claims; worker input fencing remains exact.
 
-Kind `paymentMethod` retains PaymentMethod ID, detachment, nullable Customer identity, and signed destination. Its indexed receipt identity must match the envelope. Kind `paymentDefault` selects Customer or Subscription default observation using provider identities without inventing business correlation. Missing Subscription metadata permits observation only; existing correlated business work keeps its own acceptance gate.
+Kind `paymentMethod` retains PaymentMethod ID, nullable Customer identity, and signed destination. Derive detachment from event type. Kind `paymentDefault` derives Customer or Subscription selection from event type. Missing Subscription metadata permits observation only; correlated business work keeps its own acceptance gate.
 
-Kind `checkoutCompleted` retains original operation, exact Plan version, request, Checkout Session, Customer, Subscription, API version, and destination identities. Missing correlation blocks processing. See [[stripeExecution#Processing and recovery decisions]].
+Kind `checkoutCompleted` retains original operation, exact Plan version, metadata request, Checkout Session, Customer, and Subscription identities. Missing correlation blocks processing. Keep signed event `requestKey` distinct from `metadataRequestId`.
 
-Kind `schedule` retains Schedule, Customer, and Subscription identities, request correlation, phase terms, and terminal dates for the selected schedule events. Schedule observations do not activate targets. [[subscriptions#External schedule closure|Verified closure]] owns target retirement.
+Kind `schedule` retains native schedule identity, `scheduleStatus`, `scheduleEndBehavior`, Subscription identities, request correlation, and terminal dates. `schedulePhases` retains phase terms and items. Receipt `status` is not schedule status. Schedule observations do not activate targets.
 
-Kind `invoicePaid` adds `invoiceId` and item lines with `subscriptionItemId`, `periodStartsAt`, and `periodEndsAt` in Stripe seconds. The current renewal consumer requires one item line. Invoice parent metadata supplies the original operation and exact version. These facts select historical coverage verification; they do not establish settlement. Renewal coverage requires a complete line snapshot; paginated historical coverage remains unsupported.
+Kind `invoicePaid` uses `invoiceLines` with `subscriptionItemId`, `periodStartsAt`, and `periodEndsAt` in Stripe seconds. The renewal consumer requires one item line; ingress can retain several before processing blocks. Parent metadata supplies the original operation and exact version. Paginated historical coverage remains unsupported.
 
-Kind `invoice` retains the invoice ID and signed destination. Signed draft deletion also retains required invoice summary fields because a later provider read cannot recover them. This envelope supplies basic observations, not assignment or payment-acceptance evidence.
+Kind `invoice` retains invoice identity and destination, not deleted-draft amounts, memo, URL, or display dates. Completed `invoice.deleted` receipts retain terminal deletion evidence. Pending and blocked receipts do not establish accepted deletion. Deletion creates no financial projection.
 
-Incomplete upgrade-shaped snapshots retain `possibleUpgrade` correlation. An applicable or uncertain Synza upgrade remains blocked without historical line evidence. Recheck observation-only applicability during acceptance.
+Incomplete upgrade-shaped snapshots retain nullable Subscription, event request, and metadata correlation fields. An applicable or uncertain Synza upgrade remains blocked without historical line evidence. Recheck observation-only applicability during acceptance.
 
 An unpaid upgrade can leave its target metadata on later source renewal invoices. For `subscription_cycle` only, resolve the exact retained source owner before verifying source coverage. Use the operation's prepared source binding; source-owner lookup excludes resume aliases. Preserve signed historical periods independently of current observations. Renewal neither activates nor closes the upgrade.
 
@@ -304,7 +311,9 @@ Require exactly one creating source owner, then match its ID to the prepared bin
 
 Lifecycle observations with unpaid-upgrade metadata use the same source-owner binding. Verify current source terms before accepting cancellation or termination. Preserve the upgrade outcome and complete the receipt atomically with the source effects. Scheduled-operation dispatch keeps its existing path.
 
-Kind `upgrade` retains Customer and Subscription identities, the observed invoice, signed request key, selected Synza metadata, and signed item and proration-period facts. It covers pending-update applied/expired events and upgrade-specific invoice created, updated, finalized, paid, payment-failed, voided, and marked-uncollectible events. Receipt facts select the retained original request; provider reads still establish settlement and applied terms.
+Kind `upgrade` retains Customer, Subscription, invoice, event request, and selected metadata identities. `upgradeLines` preserves signed item and proration-period facts. Empty lines remain valid for pending-update events. Provider reads still establish payment outcome and applied terms.
+
+Missing selected metadata maps to null. Upgrade and incomplete-invoice metadata preserve observed empty strings; schedule and phase metadata require nonempty values or null. Do not merge metadata request identity with an event request key. Unused notification metadata is not retained.
 
 A verified original-invoice binding can be accepted with receipt completion while settlement or target application remains pending. Keep the purchase unresolved, preserve access and sender-completion evidence, and emit no lifecycle callback. [[stripeExecution#Processing and recovery decisions|Processing acceptance]] owns the atomic boundary.
 
@@ -312,17 +321,17 @@ For scheduled Free targets, revalidate the original cancellation request and ass
 
 Attempt helpers write fixed sanitized diagnostics. Blocked reasons are `evidence_unavailable`, `outcome_unknown`, `processing_failed`, and `retry_exhausted`. A safe pending retry records the fixed `transient_read_failure` diagnostic without a blocked reason. No raw error or stack is retained.
 
-Matching duplicate receipts preserve the record. Reject conflicting content, multiple matching rows, missing input, unknown versions, and extra fields without replacing stored evidence.
+Matching unfinished duplicates preserve the record. Reject conflicting required work, multiple matching rows, and invalid unfinished facts without replacing evidence. Completed duplicates use scoped event identity and completion; they do not compare cleared historical input. Signed ingress validation remains required.
 
-Validate input for `processed` rows too; rejection does not revoke completion or select an HTTP response. Never rebuild input from diagnostic `payload`. Schema generation belongs to the [[setup#Integration configuration and lifecycle#Host-managed generation|owning complete app]].
+Validate receipt identity and processing state before completed reentry. Do not decode unfinished work for completed rows. Schema generation belongs to the [[setup#Integration configuration and lifecycle#Host-managed generation|owning complete app]].
 
-After provider verification, require stored input to remain unchanged before effects or completion replay. Verify current claim ownership before writing effects and completion.
+After provider verification, check completion before comparing unfinished facts. If work is still unfinished, require unchanged facts and current claim ownership before accepting effects.
 
 Write boundaries must enforce the following state rules; column nullability alone does not enforce them:
 
 - `pending` requires `nextAttemptAt` and no claim fields. It represents both initial work and eligible retries.
 - `processing` requires `claimId` and `claimedAt`, with no `nextAttemptAt`. `attemptCount` is nonnegative; a newly accepted claim has no previous error.
-- `processed` requires atomic acceptance of local effects and `processedAt`. No other state has `processedAt`.
+- `processed` requires atomic acceptance of local effects, `processedAt`, and cleared work-only fields and collections. Retain the method key for detachment and invoice key for draft deletion. No other state has `processedAt`.
 - `blocked` requires `blockedReason`. Other states have no blocked reason.
 - Claim fields are absent outside `processing`. `processed` and `blocked` also have no `nextAttemptAt`.
 
@@ -374,7 +383,8 @@ Lookup paths follow the selected reads and correlation requirements. An ordinary
 - Subscription linkage: resolve by operation UUID, Checkout Session, and provider Subscription or schedule ID. Provider Subscription lookups can return several operation or assignment links.
 - Invoice history: identify by unique Stripe Invoice ID; list by Customer and Stripe creation time.
 - Saved methods: identify the saved association by Stripe PaymentMethod ID; list current associations by Customer, excluding verified detachments.
-- Terminal method evidence: query shared receipts by `(paymentMethodId, type)` and validate their signed recovery facts. Processing status does not remove terminal evidence.
+- Terminal method evidence: query shared receipts by `(paymentMethodId, type)` and validate native destination facts. Processing status does not remove terminal evidence.
+- Terminal invoice evidence: query scoped completed `invoice.deleted` receipts by invoice identity during every projection acceptance. Pending and blocked deletion receipts are not terminal.
 - Webhook delivery: enforce unique Stripe Event identity and claim ownership through accepted transaction reads and writes. Event type, processing state, and timestamps support diagnostic inspection.
 - Webhook discovery: query `pending` work with `nextAttemptAt` at or before the cutoff through `(status, nextAttemptAt)`. Query `processing` claims with `claimedAt <= now - leaseDuration` separately through `(status, claimedAt)`. Order pending batches by `nextAttemptAt` and reclaim batches by `claimedAt`, then native row ID. Discovery does not grant ownership; recheck eligibility in the claiming transaction.
 

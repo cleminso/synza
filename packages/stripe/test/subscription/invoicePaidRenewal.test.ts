@@ -10,7 +10,12 @@ import { claimWebhookEvent, webhookClaimLeaseMilliseconds } from "#webhook/attem
 import { consumeInvoicePaid } from "#webhook/consumeInvoicePaid.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import {
+  assertCompactedWebhookWork,
+  billingState,
+  emptyWebhookWork,
+  openWebhookStore,
+} from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import {
   assertRenewedAllowances,
@@ -31,7 +36,7 @@ describe("invoice.paid renewal acceptance", () => {
       const startsAt = boundary / 1000 + 1;
       const input = {
         ...seed.input,
-        lines: [{ ...seed.input.lines[0], periodStartsAt: startsAt }],
+        invoiceLines: [{ ...seed.input.invoiceLines[0], periodStartsAt: startsAt }],
       };
       const transport = makeInvoicePaidTransport(seed);
       transport.line.period.start = startsAt;
@@ -91,6 +96,7 @@ describe("invoice.paid renewal acceptance", () => {
         assert.strictEqual(after.stripeInvoices[0]!.status, "paid");
         assert.strictEqual(after.webhookEvents[0]!.status, "processed");
         assert.isNull(after.webhookEvents[0]!.claimId);
+        assertCompactedWebhookWork(after.webhookEvents[0]!);
         const reads = transport.requests.length;
         assert.deepStrictEqual(yield* consumeInvoicePaid(options, claim!), { changed: false });
         assert.deepStrictEqual(yield* billingState(db), after);
@@ -107,7 +113,7 @@ describe("invoice.paid renewal acceptance", () => {
       yield* TestClock.setTime(boundary);
       const input = {
         ...seed.input,
-        lines: [{ ...seed.input.lines[0], subscriptionItemId: "si_unrelated" }],
+        invoiceLines: [{ ...seed.input.invoiceLines[0], subscriptionItemId: "si_unrelated" }],
       };
       const receipt = yield* receiveWebhookEvent({ db, tables: app }, input);
       const claim = (yield* claimWebhookEvent({ db, tables: app }, receipt))!;
@@ -162,8 +168,8 @@ describe("invoice.paid renewal acceptance", () => {
     }),
   );
 
-  it.effect.each(["claim", "input", "processedInput", "operation"] as const)(
-    "rejects changed %s during provider verification without accepting billing effects",
+  it.effect.each(["claim", "input", "completed", "operation"] as const)(
+    "fences changed %s during provider verification without accepting billing effects",
     (changed) =>
       Effect.gen(function* () {
         const db = yield* openWebhookStore();
@@ -180,7 +186,7 @@ describe("invoice.paid renewal acceptance", () => {
             Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
           );
         const worker = yield* Effect.forkChild(
-          Effect.flip(
+          Effect.result(
             consumeInvoicePaid(
               {
                 db,
@@ -207,28 +213,32 @@ describe("invoice.paid renewal acceptance", () => {
           );
         } else {
           yield* db.serializableTransaction((tx) =>
-            tx.update(app.synza_stripe_webhook_event, claim.eventRowId, {
-              processingInput: {
-                ...seed.input,
-                invoiceId: "in_substituted",
-                lines: [...seed.input.lines],
-              },
-              ...(changed === "processedInput"
+            tx.update(
+              app.synza_stripe_webhook_event,
+              claim.eventRowId,
+              changed === "completed"
                 ? {
+                    ...emptyWebhookWork,
                     status: "processed" as const,
                     claimId: null,
                     claimedAt: null,
                     processedAt: new Date(boundary),
                   }
-                : {}),
-            }),
+                : { invoiceId: "in_substituted" },
+            ),
           );
         }
         const before = yield* billingState(db);
         yield* Deferred.succeed(release, undefined);
-        const error = yield* Fiber.join(worker);
-        assert(error instanceof SynzaError);
-        assert.strictEqual(error.code, "CONFLICT");
+        const result = yield* Fiber.join(worker);
+        if (changed === "completed") {
+          assert.strictEqual(result._tag, "Success");
+          assertCompactedWebhookWork(before.webhookEvents[0]!);
+        } else {
+          assert(result._tag === "Failure");
+          assert(result.failure instanceof SynzaError);
+          assert.strictEqual(result.failure.code, "CONFLICT");
+        }
         assert.deepStrictEqual(yield* billingState(db), before);
       }),
   );
@@ -317,8 +327,8 @@ describe("invoice.paid renewal acceptance", () => {
         const older = {
           ...seed.input,
           invoiceId: "in_older",
-          webhookIdentities: { ...seed.input.webhookIdentities, eventId: "evt_older" },
-          lines: [
+          eventId: "evt_older",
+          invoiceLines: [
             {
               subscriptionItemId: seed.subscriptionItemId,
               periodStartsAt: sourceStartsAt / 1000,

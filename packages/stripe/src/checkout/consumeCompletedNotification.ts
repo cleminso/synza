@@ -54,7 +54,7 @@ const readBinding = Effect.fnUntraced(function* (
   options: Options,
   input: Input,
 ) {
-  const identity = input.webhookIdentities;
+  const identity = input;
   const state = yield* readCheckoutPurchase(tx, options.tables, identity.operationId);
   const association = yield* readAssociation(tx, options.tables, state.customer.id).pipe(
     Effect.mapError((error) => (error instanceof CustomerError ? new SynzaError(error) : error)),
@@ -77,7 +77,7 @@ const readBinding = Effect.fnUntraced(function* (
   if (state.request) {
     const parameters = yield* decodeCheckoutRequest(state, state.request);
     if (
-      state.request.requestId !== input.requestId ||
+      state.request.requestId !== input.metadataRequestId ||
       parameters.customer !== identity.stripeCustomerId ||
       state.request.outcome === "confirmedFailure" ||
       state.request.accountId !== identity.accountId ||
@@ -131,10 +131,7 @@ export const consumeCheckoutCompleted = Effect.fnUntraced(function* (
     const connection = yield* connectStripeCustomer(options).pipe(
       Effect.mapError(billingOperationError),
     );
-    if (
-      connection.accountId !== input.webhookIdentities.accountId ||
-      connection.livemode !== input.webhookIdentities.livemode
-    )
+    if (connection.accountId !== input.accountId || connection.livemode !== input.livemode)
       return yield* Effect.fail(unknownEvidence());
     if (removalId !== null) {
       // The event-linked request cannot be classified as never sent. Accepted
@@ -157,7 +154,7 @@ export const consumeCheckoutCompleted = Effect.fnUntraced(function* (
           );
           if (
             session.id !== input.checkoutSessionId ||
-            resourceId(session.subscription) !== input.webhookIdentities.subscriptionId
+            resourceId(session.subscription) !== input.subscriptionId
           )
             throw unknownEvidence();
           return session;
@@ -178,11 +175,11 @@ export const consumeCheckoutCompleted = Effect.fnUntraced(function* (
   const accepted = yield* billingTransaction(options.db, (tx) =>
     Effect.gen(function* () {
       const currentClaim = yield* readWebhookClaim(tx, options.tables, claim);
+      if (currentClaim.status === "processed") return { changed: false };
       if (!sameWebhookProcessingInput(input, currentClaim.processingInput))
         return yield* Effect.fail(
           new SynzaError({ code: "CONFLICT", message: "Stored webhook input changed." }),
         );
-      if (currentClaim.status === "processed") return { changed: false };
       const current = yield* readBinding(tx, options, input);
       if (
         current.customer.id !== binding.customer.id ||

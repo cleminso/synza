@@ -1,3 +1,4 @@
+import { assert } from "@effect/vitest";
 import { Effect } from "effect";
 import { createJazz, memory } from "jazz-tools/backend";
 import { Jazz, type JazzDb } from "jazz-tools/effect";
@@ -27,21 +28,58 @@ export const startStripeBilling = (
     approvedReturnOrigins: options.approvedReturnOrigins,
   });
 
+export const emptyWebhookWork = {
+  stripeCustomerId: null,
+  subscriptionId: null,
+  operationId: null,
+  planVersionId: null,
+  checkoutSessionId: null,
+  invoiceId: null,
+  paymentMethodId: null,
+  requestKey: null,
+  metadataRequestId: null,
+  scheduleId: null,
+  releasedSubscriptionId: null,
+  observePaymentDefault: null,
+  scheduleStatus: null,
+  scheduleEndBehavior: null,
+  scheduleCanceledAt: null,
+  scheduleReleasedAt: null,
+  scheduleCompletedAt: null,
+  invoiceLines: null,
+  upgradeLines: null,
+  schedulePhases: null,
+} as const;
+
+export function assertCompactedWebhookWork(row: {
+  readonly type: string;
+  readonly invoiceId: string | null;
+  readonly paymentMethodId: string | null;
+}) {
+  for (const field of Object.keys(emptyWebhookWork)) {
+    if (field === "invoiceId" && row.type === "invoice.deleted") {
+      assert.isNotEmpty(row.invoiceId);
+    } else if (field === "paymentMethodId" && row.type === "payment_method.detached") {
+      assert.isNotEmpty(row.paymentMethodId);
+    } else {
+      assert.isNull(Reflect.get(row, field), `Processed work must clear ${field}.`);
+    }
+  }
+}
+
 // Trusted recovery input only; these tests do not verify HTTP signatures.
 export const processingInput = {
-  version: 1,
   kind: "lifecycle",
-  webhookIdentities: {
-    eventId: "evt_subscription_updated",
-    type: "customer.subscription.updated",
-    apiVersion: stripeApiVersion,
-    accountId: "acct_local",
-    livemode: false,
-    subscriptionId: "sub_local",
-    stripeCustomerId: "cus_local",
-    operationId: "00000000-0000-4000-8000-000000000001",
-    planVersionId: "00000000-0000-4000-8000-000000000002",
-  },
+  observePaymentDefault: null,
+  eventId: "evt_subscription_updated",
+  type: "customer.subscription.updated",
+  apiVersion: stripeApiVersion,
+  accountId: "acct_local",
+  livemode: false,
+  subscriptionId: "sub_local",
+  stripeCustomerId: "cus_local",
+  operationId: "00000000-0000-4000-8000-000000000001",
+  planVersionId: "00000000-0000-4000-8000-000000000002",
 } as const satisfies WebhookProcessingInput;
 
 export const openWebhookStore = Effect.fnUntraced(function* () {

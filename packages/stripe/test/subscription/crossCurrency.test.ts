@@ -231,22 +231,34 @@ const completion = (
   requestId: string,
 ) =>
   ({
-    version: 1 as const,
     kind: "checkoutCompleted" as const,
-    webhookIdentities: {
-      eventId: "evt_cross_paid",
-      type: "checkout.session.completed" as const,
-      apiVersion: stripeApiVersion,
-      accountId: "acct_local",
-      livemode: false,
-      stripeCustomerId: seed.stripeCustomerId,
-      operationId: seed.operationId,
-      planVersionId: seed.targetVersionId,
-      subscriptionId: "sub_checkout",
-    },
+    eventId: "evt_cross_paid",
+    type: "checkout.session.completed" as const,
+    apiVersion: stripeApiVersion,
+    accountId: "acct_local",
+    livemode: false,
+    stripeCustomerId: seed.stripeCustomerId,
+    operationId: seed.operationId,
+    planVersionId: seed.targetVersionId,
+    subscriptionId: "sub_checkout",
     checkoutSessionId: "cs_checkout",
-    requestId,
+    metadataRequestId: requestId,
   }) as const;
+const lifecycleInput = (
+  seed: Effect.Success<ReturnType<typeof seedCrossCurrency>>,
+  eventId: string,
+) => ({
+  kind: "lifecycle" as const,
+  eventId,
+  type: "customer.subscription.updated" as const,
+  apiVersion: stripeApiVersion as typeof stripeApiVersion,
+  accountId: "acct_local",
+  livemode: false,
+  stripeCustomerId: seed.stripeCustomerId,
+  operationId: seed.operationId,
+  planVersionId: seed.targetVersionId,
+  subscriptionId: seed.subscriptionId,
+});
 const admit = Effect.fnUntraced(function* (
   db: JazzDb,
   input: Parameters<typeof receiveWebhookEvent>[1],
@@ -592,16 +604,7 @@ describe("cross-currency Checkout", () => {
             transport.target.item.current_period_end = endsAt / 1000;
           }
         }
-        const lifecycle = yield* admit(db, {
-          version: 1,
-          kind: "lifecycle",
-          webhookIdentities: {
-            ...completion(seed, checkout.requestId).webhookIdentities,
-            eventId: "evt_source_cancel",
-            type: "customer.subscription.updated",
-            subscriptionId: seed.subscriptionId,
-          },
-        });
+        const lifecycle = yield* admit(db, lifecycleInput(seed, "evt_source_cancel"));
         yield* consumeSubscriptionUpdate(options, lifecycle);
         const observedSource = yield* readStripeOperation(db, seed.sourceOperationId);
         assert.strictEqual(observedSource.cancelAtPeriodEnd, true);
@@ -641,16 +644,7 @@ describe("cross-currency Checkout", () => {
         );
         assert.deepStrictEqual(yield* consumeCheckoutCompleted(options, claim), { changed: false });
         assert.deepStrictEqual(yield* billingState(db), accepted);
-        const stale = yield* admit(db, {
-          version: 1,
-          kind: "lifecycle",
-          webhookIdentities: {
-            ...completion(seed, checkout.requestId).webhookIdentities,
-            eventId: "evt_source_stale",
-            type: "customer.subscription.updated",
-            subscriptionId: seed.subscriptionId,
-          },
-        });
+        const stale = yield* admit(db, lifecycleInput(seed, "evt_source_stale"));
         yield* consumeSubscriptionUpdate(options, stale);
         const replay = yield* billingState(db);
         assert.deepStrictEqual(replay.subscriptions, accepted.subscriptions);
@@ -686,7 +680,7 @@ describe("cross-currency Checkout", () => {
                   });
                 } else if (changed === "input") {
                   yield* tx.update(app.synza_stripe_webhook_event, claim.eventRowId, {
-                    processingInput: { ...input, checkoutSessionId: "cs_substituted" },
+                    checkoutSessionId: "cs_substituted",
                   });
                 } else {
                   const rows = yield* tx.all(
@@ -822,16 +816,7 @@ describe("cross-currency Checkout", () => {
         if (entry === "command") {
           assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "pending");
         } else {
-          const claim = yield* admit(db, {
-            version: 1,
-            kind: "lifecycle",
-            webhookIdentities: {
-              ...completion(seed, "unused").webhookIdentities,
-              eventId: "evt_wrong_cancellation",
-              type: "customer.subscription.updated",
-              subscriptionId: seed.subscriptionId,
-            },
-          });
+          const claim = yield* admit(db, lifecycleInput(seed, "evt_wrong_cancellation"));
           assert.strictEqual(
             (yield* Effect.flip(consumeSubscriptionUpdate(options, claim))).code,
             "OUTCOME_UNKNOWN",
@@ -1003,16 +988,7 @@ describe("cross-currency Checkout", () => {
         )!;
         assert.strictEqual(cancellation.outcome, "unresolved");
         assert.isDefined(cancellation.senderFinishedAt);
-        const lifecycle = yield* admit(db, {
-          version: 1,
-          kind: "lifecycle",
-          webhookIdentities: {
-            ...completion(seed, checkout.requestId).webhookIdentities,
-            eventId: "evt_source_before_confirmation",
-            type: "customer.subscription.updated",
-            subscriptionId: seed.subscriptionId,
-          },
-        });
+        const lifecycle = yield* admit(db, lifecycleInput(seed, "evt_source_before_confirmation"));
         yield* consumeSubscriptionUpdate(options, lifecycle);
         const observed = yield* billingState(db);
         assert.strictEqual(

@@ -4,6 +4,8 @@ import type { JazzTransaction } from "jazz-tools/effect";
 
 import { SynzaError } from "synza/error";
 
+import { hasValidWebhookState, type WebhookTables } from "#webhook/webhook.storage.ts";
+
 export type InvoiceProjection = {
   readonly invoiceId: string;
   readonly number: string | null;
@@ -27,6 +29,7 @@ type StoredInvoiceRow = {
   observationRevision?: string | null | undefined;
 };
 type InvoiceRow = StoredInvoiceRow & { readonly $deletedAt: Date | null };
+export type InvoiceScope = { readonly accountId: string; readonly livemode: boolean };
 // Native table inserts permit omitted observations. The prepared projection
 // above remains complete; table optionality must not weaken its proof boundary.
 type InvoiceInsert = Pick<
@@ -51,6 +54,7 @@ type InvoiceInsert = Pick<
   observationRevision?: string | null | undefined;
 };
 export type InvoiceProjectionTables = {
+  synza_stripe_webhook_event: WebhookTables["synza_stripe_webhook_event"];
   synza_stripe_invoice: TableProxy<StoredInvoiceRow, InvoiceInsert> & {
     where(filter: { invoiceId: string }): QueryBuilder<StoredInvoiceRow> & {
       includeDeleted(): {
@@ -59,6 +63,51 @@ export type InvoiceProjectionTables = {
     };
   };
 };
+// @lat: [[stripeNotifications#Notifications and reconciliation]]
+// Only accepted deletion is terminal. Pending and blocked receipts are still work.
+export const hasCompletedInvoiceDeletion = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: InvoiceProjectionTables,
+  invoiceId: string,
+  scope: InvoiceScope,
+) {
+  if (!scope.accountId || typeof scope.livemode !== "boolean")
+    return yield* Effect.fail(
+      new SynzaError({ code: "OUTCOME_UNKNOWN", message: "Invoice destination is unavailable." }),
+    );
+  const receipts = yield* tx.all(
+    tables.synza_stripe_webhook_event.where({ invoiceId, type: "invoice.deleted" }),
+  );
+  for (const receipt of receipts) {
+    if (receipt.accountId !== scope.accountId || receipt.livemode !== scope.livemode) continue;
+    if (receipt.status !== "processed") continue;
+    if (
+      receipt.kind !== "invoice" ||
+      receipt.type !== "invoice.deleted" ||
+      receipt.invoiceId !== invoiceId ||
+      !hasValidWebhookState(receipt)
+    )
+      return yield* Effect.fail(
+        new SynzaError({
+          code: "OUTCOME_UNKNOWN",
+          message: "Invoice deletion evidence is invalid.",
+        }),
+      );
+    return true;
+  }
+  return false;
+});
+export const assertInvoiceNotDeleted = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: InvoiceProjectionTables,
+  invoiceId: string,
+  scope: InvoiceScope,
+) {
+  if (yield* hasCompletedInvoiceDeletion(tx, tables, invoiceId, scope))
+    return yield* Effect.fail(
+      new SynzaError({ code: "OUTCOME_UNKNOWN", message: "A deleted invoice cannot be restored." }),
+    );
+});
 export type InvoiceRevision = {
   readonly rowId: string;
   readonly revision: string | null;
@@ -98,7 +147,9 @@ export const readInvoiceRevision = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: InvoiceProjectionTables,
   invoiceId: string,
+  scope: InvoiceScope,
 ) {
+  yield* assertInvoiceNotDeleted(tx, tables, invoiceId, scope);
   return invoiceRevision(yield* readInvoiceProjection(tx, tables, invoiceId));
 });
 
@@ -126,10 +177,11 @@ export const writeInvoiceProjection = Effect.fnUntraced(function* (
     readonly invoice: InvoiceProjection;
     readonly expectedRevision: InvoiceRevision;
     readonly now: Date;
-    readonly deleteDraft?: true | undefined;
+    readonly scope: InvoiceScope;
   },
 ) {
   const { invoice } = options;
+  yield* assertInvoiceNotDeleted(tx, tables, invoice.invoiceId, options.scope);
   const existing = yield* assertInvoiceRevision(
     tx,
     tables,
@@ -143,15 +195,7 @@ export const writeInvoiceProjection = Effect.fnUntraced(function* (
         message: "Invoice belongs to another Customer.",
       }),
     );
-  if (options.deleteDraft && existing?.status != null && existing.status !== "draft")
-    return yield* Effect.fail(
-      new SynzaError({
-        code: "OUTCOME_UNKNOWN",
-        message: "Draft deletion conflicts with an observed non-draft invoice.",
-      }),
-    );
   if (existing?.$deletedAt) {
-    if (options.deleteDraft) return;
     return yield* Effect.fail(
       new SynzaError({
         code: "OUTCOME_UNKNOWN",
@@ -165,13 +209,45 @@ export const writeInvoiceProjection = Effect.fnUntraced(function* (
     updatedAt: options.now,
     observationRevision: crypto.randomUUID(),
   };
-  let rowId: string;
   if (existing) {
     yield* tx.update(tables.synza_stripe_invoice, existing.id, values);
-    rowId = existing.id;
   } else {
-    rowId = (yield* tx.insert(tables.synza_stripe_invoice, { ...values, recordedAt: options.now }))
-      .id;
+    yield* tx.insert(tables.synza_stripe_invoice, { ...values, recordedAt: options.now });
   }
-  if (options.deleteDraft) yield* tx.delete(tables.synza_stripe_invoice, rowId);
+});
+
+// A signed draft deletion needs no historical financial projection.
+export const deleteDraftInvoiceProjection = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: InvoiceProjectionTables,
+  options: {
+    readonly invoiceId: string;
+    readonly customerRowId: string;
+    readonly expectedRevision: InvoiceRevision;
+    readonly now: Date;
+  },
+) {
+  const existing = yield* assertInvoiceRevision(
+    tx,
+    tables,
+    options.invoiceId,
+    options.expectedRevision,
+  );
+  if (!existing) return;
+  if (
+    existing.customerId !== options.customerRowId ||
+    (existing.status !== null && existing.status !== "draft")
+  )
+    return yield* Effect.fail(
+      new SynzaError({
+        code: "OUTCOME_UNKNOWN",
+        message: "Draft deletion conflicts with invoice ownership or non-draft state.",
+      }),
+    );
+  if (existing.$deletedAt) return;
+  yield* tx.update(tables.synza_stripe_invoice, existing.id, {
+    observationRevision: crypto.randomUUID(),
+    updatedAt: options.now,
+  });
+  yield* tx.delete(tables.synza_stripe_invoice, existing.id);
 });

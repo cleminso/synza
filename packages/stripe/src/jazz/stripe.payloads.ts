@@ -117,4 +117,3 @@ export const CardSummarySchema = Schema.Struct({
     { message: "Card fields must be present together for a card or null together" },
   ),
 );
-export type CardSummary = typeof CardSummarySchema.Type;

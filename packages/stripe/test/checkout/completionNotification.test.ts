@@ -24,7 +24,12 @@ import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 import { makeStripeWebhookIngress } from "#webhook/webhook.ingress.ts";
 
-import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
+import {
+  assertCompactedWebhookWork,
+  billingState,
+  openWebhookStore,
+  startStripeBilling,
+} from "../fixtures/billing.fixture.ts";
 import {
   makeCheckoutCompletedTransport,
   seedCheckoutCompleted,
@@ -366,7 +371,7 @@ describe("checkout.session.completed acceptance", () => {
           evidence === "wrongScope"
             ? {
                 ...seed.input,
-                webhookIdentities: { ...seed.input.webhookIdentities, accountId: "acct_other" },
+                accountId: "acct_other",
               }
             : seed.input,
         );
@@ -496,7 +501,7 @@ describe("checkout.session.completed acceptance", () => {
         } else if (changed === "input") {
           yield* db.serializableTransaction((tx) =>
             tx.update(app.synza_stripe_webhook_event, claim.eventRowId, {
-              processingInput: { ...seed.input, checkoutSessionId: "cs_substituted" },
+              checkoutSessionId: "cs_substituted",
             }),
           );
         } else {
@@ -1258,7 +1263,7 @@ describe("checkout.session.completed acceptance", () => {
               stripeConfig: { httpClient: transport.httpClient },
               destination: { accountId: "acct_local", livemode: false },
             });
-            const identities = seed.input.webhookIdentities;
+            const identities = seed.input;
             const payload = JSON.stringify({
               id: identities.eventId,
               object: "event",
@@ -1281,7 +1286,7 @@ describe("checkout.session.completed acceptance", () => {
             assert.isEmpty(transport.requests);
             const before = yield* billingState(db);
             assert.strictEqual(before.webhookEvents[0]!.status, "pending");
-            assert.deepStrictEqual(before.webhookEvents[0]!.processingInput, seed.input);
+            assert.deepInclude(before.webhookEvents[0]!, seed.input);
             return { seed, before };
           }),
         );
@@ -1301,7 +1306,7 @@ describe("checkout.session.completed acceptance", () => {
           db
             .stream(
               app.synza_stripe_webhook_event.where({
-                eventId: retained.seed.input.webhookIdentities.eventId,
+                eventId: retained.seed.input.eventId,
               }),
             )
             .pipe(Stream.filter((rows) => rows[0]?.status === "processed")),
@@ -1313,7 +1318,7 @@ describe("checkout.session.completed acceptance", () => {
           after.webhookEvents[0]!.receivedAt,
           retained.before.webhookEvents[0]!.receivedAt,
         );
-        assert.deepStrictEqual(after.webhookEvents[0]!.processingInput, retained.seed.input);
+        assertCompactedWebhookWork(after.webhookEvents[0]!);
         assert.strictEqual(after.webhookEvents[0]!.attemptCount, 1);
         assert(transport.requests.every((request) => request.method === "GET"));
       }),
