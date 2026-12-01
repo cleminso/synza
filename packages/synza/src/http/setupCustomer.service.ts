@@ -83,6 +83,6 @@ export const setupHttpCustomer = Effect.fnUntraced(function* (
         Effect.mapError(billingOperationError),
       ),
   ).pipe(Effect.mapError(billingOperationError));
-  // Preserve caller paths. Authoritative admission must compare them with its captured base.
+  // Preserve caller paths for this invocation's authoritative admission.
   return { action: "subscribe" as const, input: prepared.request };
 });

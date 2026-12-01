@@ -9,12 +9,7 @@ import { billingTransaction } from "synza/jazz";
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
-import {
-  RetainedRequestsReadSchema,
-  RemovalCleanupSchema,
-  type RequestStep,
-  type RemovalCleanup,
-} from "#jazz/stripe.payloads.ts";
+import { RetainedRequestsReadSchema, type RequestStep } from "#jazz/stripe.payloads.ts";
 import type { PurchaseTables } from "#subscription/purchase.storage.ts";
 
 type Row = { id: string };
@@ -29,7 +24,6 @@ type Association = Row & {
   syncedMetadata: unknown;
   profileSyncedAt: Date | null;
   retainedRequests: unknown;
-  removalCleanup: unknown;
 };
 type StoredAssociationInsert = {
   customerId: string;
@@ -41,15 +35,13 @@ type StoredAssociationInsert = {
   syncedMetadata?: unknown;
   profileSyncedAt?: Date | null;
   retainedRequests?: unknown;
-  removalCleanup?: unknown;
 };
 export type AssociationInsert = Omit<
   StoredAssociationInsert,
-  "syncedMetadata" | "retainedRequests" | "removalCleanup"
+  "syncedMetadata" | "retainedRequests"
 > & {
   syncedMetadata?: Readonly<Record<string, string>> | null;
   retainedRequests?: readonly RequestStep[] | null;
-  removalCleanup?: RemovalCleanup | null;
 };
 export type StripeCustomerTables = CustomerTables &
   Pick<PurchaseTables, "synza_subscriptions" | "synza_stripe_product"> & {
@@ -100,12 +92,6 @@ export const readAssociation = Effect.fnUntraced(function* (
   return {
     ...row,
     retainedRequests: yield* decodeRequests(row.retainedRequests),
-    removalCleanup:
-      row.removalCleanup === null
-        ? undefined
-        : yield* Schema.decodeUnknownEffect(RemovalCleanupSchema)(row.removalCleanup).pipe(
-            Effect.mapError(() => unknownOutcome("Stripe cleanup inventory is invalid.")),
-          ),
   };
 });
 

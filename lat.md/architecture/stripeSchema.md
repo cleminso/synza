@@ -33,6 +33,7 @@ Keep fixed billing facts in native columns on their existing owners. Use JSON fo
 | Applied target identity | Native item and Price columns retain the verified pair. |
 | Observed item period | Native timestamps retain the exact applied item's period, not unrelated item observations. |
 | Prepared source binding | Native identity and timestamp columns freeze the first verified source period before provider mutations. |
+| Verified operation correlation | Native scope, original invoice, schedule, and source-cancellation bindings under [[stripeSchema#Stripe tables#Subscription linkage]]. Variable request parameters remain in JSON while needed. |
 | Webhook recovery | Native identity, scope, and correlation columns; no retained renewal line collection. |
 | Terminal resource facts | Native shared receipt keys preserve detachment and completed draft deletion without full historical input. |
 
@@ -85,16 +86,19 @@ Do not assume zero amounts, provider statuses, or cancellation settings before v
 Customer associations, subscription operations, and version mappings each use one nullable typed JSON `retainedRequests` array for recovery-needed requests, not permanent history.
 
 - A stable `requestId` identifies one request step, not the owning billing operation or Stripe's diagnostic Request ID.
-- Each entry groups the destination, method, route, API version, target, original parameters, attempt origin, and known result needed by its request kind and recovery state.
+- Paid requests retain an explicit `step`. Local routing does not infer it from Stripe wire metadata. Provider metadata must agree with it before execution.
+- Each entry groups the destination, method, route, API version, target, original parameters, attempt origin, and known result needed by its request kind and recovery state. Keep parameters while the step is unfinished.
 - Encode retained attempt and sender-completion instants as canonical UTC ISO strings. Outcomes are `unresolved`, `verifiedResult`, or `confirmedFailure`.
-- Do not retain `outcomeObservedAt`. Preserve verified result facts, destination, request context, and resource identity needed for recovery. `senderFinishedAt` records independent sender-stop proof; observing an outcome does not prove the sender stopped.
+- Do not retain `outcomeObservedAt`. Preserve verified result facts, destination, request context, and resource identity needed for recovery. `senderFinishedAt` records independent sender-stop proof; a `verifiedResult` label alone does not prove the sender stopped.
 - Preserve original Stripe wire parameter types and values. Exclude credentials and client secrets. Keep monetary verification evidence in dedicated exact [[schema#Quantity fields|quantity fields]], not arbitrary retained request parameters.
 
 Write paths validate entry shape, timestamps, and parameter values before acceptance. Missing facts remain absent; they do not establish failure or permit retry.
 
 Subscription operations retain the [[stripeExecution#Subscription change coordination|prepared source binding]] separately from transport requests. It contains source identities, the first verified period, and execution facts required by the action.
 
-Retained requests preserve original wire parameters and results independently. The upgrade's exact resulting invoice remains bound once verified; later `latest_invoice` observations cannot replace it.
+Verified fixed correlation uses native operation columns, not permanent compact transport JSON. Retained Checkout parameters contain request-owned frozen URLs.
+
+[[stripeExecution#Completion and recovery|Completion and recovery]] owns retention and deletion conditions. This representation adds no table, single-slot request record, history, engine, generic pruner, expiry, or public API.
 
 Checkout creation stores the verified Session identity in the operation's `checkoutSessionId`. Customer-removal cleanup retains request identity, destination, target, and outcome. Unresolved Catalog requests retain original parameters; verified Catalog results retain resource identity and observation facts.
 
@@ -114,7 +118,6 @@ The declarations select a representation. They do not establish implemented capt
 | `syncedName` | String or null | Synza outbound checkpoint targeting `Customer.name` | Last name value confirmed by successful outbound profile synchronization. |
 | `syncedMetadata` | String map or null | Synza outbound checkpoint targeting `Customer.metadata` | Last owned metadata values confirmed by successful outbound profile synchronization. |
 | `profileSyncedAt` | Timestamp or null | Synza synchronization acceptance | Identify an established outbound profile checkpoint and skip unchanged synchronization work. |
-| `removalCleanup` | JSON or null | Stripe discovery and retained operation links | Store Checkout Session, schedule, and Subscription IDs and whether discovery completed. |
 | `defaultPaymentMethodId` | String or null | `Customer.invoice_settings.default_payment_method` | Inspect the Customer-level invoice default. |
 | `paymentDefaultRevision` | UUID or null | Local accepted default observation | Fence Customer-default provider reads; null supports rows without an accepted default observation. |
 | `testClockId` | String or null | `Customer.test_clock` | Associated Stripe TestClock ID when testing uses a clock. |
@@ -126,9 +129,9 @@ Optional provider synchronization sends accepted core profile values to Stripe. 
 
 Advance checkpoints only after confirmed provider success. For uncertain requests, preserve the previous checkpoint, original request identity, and frozen parameters until reconciliation.
 
-Keep confirmed cleanup results in `retainedRequests`, not `removalCleanup`. Accept newly discovered Subscription IDs with the evidence that found them. Retain this inventory through remote Customer deletion so recovery need not rediscover deleted resources.
+Retained cleanup request steps own resource targets and verified outcomes. Existing operation links identify owned resources. Do not store a separate cleanup inventory, discovery-completed flag, or Subscription-ID discovery pipeline.
 
-Discovery excludes unrelated expired Checkout Sessions, terminal schedules, and terminal Subscriptions from new cleanup work. Keep completed Checkout Sessions for purchase reconciliation. Preserve all operation-linked and previously retained IDs, including terminal resources.
+Checkout and schedule cleanup targets use retained request steps. The accepted Customer DELETE request represents the prerequisite barrier under [[stripeExecution#Customer removal coordination|Customer removal coordination]].
 
 [[stripe#Customer lifecycle|Customer synchronization]] defines owned metadata updates and clearing. Checkpoints do not detect later provider-side edits. TestClock fields apply only to testing.
 
@@ -142,12 +145,18 @@ Discovery excludes unrelated expired Checkout Sessions, terminal schedules, and 
 | `planVersionId` | Plan-version reference | Synza relation | Capture the exact target, not the current catalog version. |
 | `requestedTransition` | `selectPlan` or `resume` | Synza-derived action | Capture selection or same-Plan resume for unchanged-intent reentry; this is not a public resume flag. |
 | `requestKey` | String or null | Caller input or Synza generation | Resolve one purchase operation for the same Customer across all Groups; generate once per invocation when omitted by the caller. |
-| `capturedIntent` | Captured intent or null | Synza capture of caller purchase input | Retain the exact supplied `planId`, the approved frontend base when supplied, and absolute `successUrl` and `cancelUrl` destinations for reentry. |
+| `requestedPlanId` | String or null | Caller logical Plan selection | Retain the exact requested `planId` for same-key matching without a new Catalog read during terminal replay. |
+| `accountId`, `livemode` | Nullable native string and Boolean | Verified Stripe destination | Bind every request step and accepted correlation fact to one immutable operation scope. Both are present or absent. |
+| `upgradeRequestId`, `upgradeInvoiceId` | Nullable native strings | Verified original upgrade request and invoice | Bind the original invoice to its request. Both are present or absent; `latest_invoice` is not a substitute. |
+| `originalScheduleId` | String or null | Verified original schedule binding | Preserve immutable schedule identity independently of the current observed association. |
+| `scheduleCreateRequestId` | String or null | Verified schedule-creation checkpoint | Correlate original creation when applicable. Reusing an existing schedule leaves this absent. Requires `originalScheduleId`. |
+| `scheduleUpdateRequestId` | String or null | Verified schedule-update checkpoint | Retain the original verified update request. Requires `originalScheduleId`. |
+| `sourceCancellationRequestId` | String or null | Verified source-cancellation checkpoint | Bind confirmed cancellation to the existing prepared source and frozen boundary. Do not write on submission alone. |
 | `outcome` | `unresolved`, `scheduled`, `accepted`, `confirmedFailure`, or `terminalUnpaid` | Synza operation decision | Distinguish pending work, accepted scheduling, replacement, and terminal results. Scheduling does not grant target access. |
 | `outcomeRecordedAt` | Timestamp or null | Synza outcome acceptance | Identify the most recent accepted outcome decision. |
 | `outcomeReason` | String or null | Synza sanitized explanation | Inspect pending, blocked, or terminal work. |
 | `subscriptionId` | String or null | `Subscription.id` | Identify the remote target subscription when known. |
-| `subscriptionScheduleId` | String or null | `Subscription.schedule`, or `SubscriptionSchedule.id` from the selected operation | Manage a schedule when the selected operation uses one. |
+| `subscriptionScheduleId` | String or null | `Subscription.schedule`, or `SubscriptionSchedule.id` from the selected operation | Observe the current schedule association. This mutable observation does not replace `originalScheduleId`. |
 | `status` | Stripe Subscription status or null | `Subscription.status` | Record verified provider state, not local access. |
 | `cancelAtPeriodEnd` | Boolean or null | `Subscription.cancel_at_period_end` | Record the verified provider cancellation setting; null means not established. |
 | `sourceAssignmentId` | Assignment reference or null | Synza relation | Preserve the original assignment for replacement operations. |
@@ -167,17 +176,27 @@ Discovery excludes unrelated expired Checkout Sessions, terminal schedules, and 
 
 Use the native row UUID as the internal operation identity. The supplied or Synza-generated `requestKey` resolves that row through Customer-scoped lookup; it is distinct from a retained request-step UUID or Stripe retry key. Several local assignments may share one Stripe Subscription ID; it is not unique here.
 
-Accept the purchase key binding, captured intent, source assignment when present, and exact target together before provider work. Concurrent creation must not accept two operations for the same Customer and key. Reentry reads this binding before resolving relative return paths or selecting any new source or target. [[purchases|Purchases]] owns intent matching and terminal replay retention; [[billingApi#Return destinations|Return destinations]] owns base capture, destination matching, and current-policy authorization.
+Accept the purchase key, requested logical Plan ID, source assignment when present, and exact target together before provider work. Concurrent creation must not accept two operations for the same Customer and key. Terminal replay matches retained identity without a new Catalog read.
+
+[[purchases|Purchases]] owns identity and replay retention. [[billingApi#Return destinations|Return destinations]] owns invocation approval and frozen Checkout URLs. Store no separate purchase-input JSON, saved frontend base, or operation-level return URLs.
 
 Accept [[stripeExecution#Subscription change coordination|source preparation]] before provider mutations. Pruning resolved transport requests must preserve preparation required by continuation or removal.
 
 Commercial and inclusion terms remain on the referenced exact Plan versions.
 
-Source-cancellation recovery uses the original retained request and verified result facts. Missing evidence does not establish cancellation.
+Accept native verified correlation and its related local checkpoint together. Reject partial scope or upgrade pairs, changed established bindings, and request scopes that disagree with the operation. Every request step uses the same established `accountId` and `livemode`.
+
+`originalScheduleId` is immutable once bound. Creation and update checkpoints refer to that schedule; an absent creation request can mean verified reuse, not missing creation evidence. The update request identifies a verified result, not merely an attempted write.
+
+Reentry with an original schedule binding must not create a replacement when the mutable association clears. Delayed creation correlation gives the exact original creation key priority over later schedule-reuse metadata.
+
+Source-cancellation recovery uses `sourceCancellationRequestId` only after verified checkpoint acceptance. Reuse the existing prepared source and boundary; add no duplicate source-period snapshot. While unresolved, retain the original request and necessary result evidence. Missing JSON does not establish cancellation.
+
+Before the verified cancellation checkpoint exists, fence continuation and acceptance against the exact frozen request ID. Another request's matching cancellation state cannot establish the original result.
 
 [[storage#Purchase admission|Purchase admission]] also checks Customer and logical Plan across keys, versions, and Groups. Resolve assignment versions to logical Plan identity and include scheduled assignments and unresolved operations. Representation and lookup must support this check; an ordinary index does not enforce it.
 
-Retain the recorded terminal business outcome and enough result data to replay it for the key's lifetime. Pruning a completed provider request step must not remove this evidence. This does not require permanent raw provider-request history. The native schema declares captured intent and operation outcomes; declaration alone does not verify replay.
+Retain the recorded terminal business outcome and enough result data to replay it for the key's lifetime. Compacting completed provider requests must preserve this evidence. No permanent raw request history is required. These declarations do not verify replay or the compact representation.
 
 Select the exact applied item before storing its observed period. Do not aggregate unrelated items or take the first item by position. A missing observation does not clear known facts. Reject ambiguous matching items. Observed provider dates do not establish paid coverage.
 

@@ -14,8 +14,13 @@ import {
   versionMetadataKey,
 } from "#checkout/purchase.storage.ts";
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
+import { subscribe } from "#subscription/subscribe.command.ts";
 
 import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
+import {
+  makeCheckoutCompletedTransport,
+  seedCheckoutCompleted,
+} from "../fixtures/checkoutCompleted.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { boundary } from "../fixtures/scheduledFree.fixture.ts";
 
@@ -215,12 +220,7 @@ it.effect(
       assert.strictEqual(operation.planVersionId, history.paidVersionId);
       assert.strictEqual(operation.requestKey, input.requestKey);
       assert.strictEqual(operation.requestedTransition, "selectPlan");
-      assert.deepStrictEqual(operation.capturedIntent, {
-        planId: "paid",
-        returnUrlBase: "https://example.test/",
-        successUrl: "https://example.test/success",
-        cancelUrl: "https://example.test/cancel",
-      });
+      assert.strictEqual(operation.requestedPlanId, "paid");
       assert.strictEqual(operation.outcome, "unresolved");
       assert.strictEqual(operation.checkoutSessionId, checkoutSessionId);
       assert.isNull(operation.subscriptionId);
@@ -228,6 +228,8 @@ it.effect(
       assert.lengthOf(operation.retainedRequests!, 1);
       const request = operation.retainedRequests![0]!;
       assert.notProperty(request, "observedResourceId");
+      assert.strictEqual(operation.accountId, "acct_local");
+      assert.strictEqual(operation.livemode, false);
       assert.include(request, {
         accountId: "acct_local",
         livemode: false,
@@ -279,7 +281,14 @@ it.effect(
         before,
       );
       const replayStartsAt = requests.length;
-      assert.deepStrictEqual(yield* billing.effects.subscribe(input), result);
+      assert.deepStrictEqual(
+        yield* billing.effects.subscribe({
+          ...input,
+          successUrl: "/changed-success",
+          cancelUrl: "/changed-cancel",
+        }),
+        result,
+      );
       assert.deepStrictEqual(yield* billingState(db), after);
       assert.isEmpty(forbiddenMutations);
       assert.lengthOf(
@@ -296,6 +305,31 @@ it.effect(
               `${checkoutRoute}/${checkoutSessionId}`,
           ),
       );
+      const restrictedBilling = yield* startStripeBilling({
+        db,
+        tables: app,
+        apiKey: "unused-local-key",
+        signingSecret: "whsec_creation",
+        stripeConfig: { httpClient, maxNetworkRetries: 0 },
+        returnUrlBase: "https://new.example.test",
+        approvedReturnOrigins: ["https://new.example.test"],
+      });
+      const mutationsBeforeRestrictedReplay = requests.filter(
+        (value) => value.method !== "GET",
+      ).length;
+      const forbidden = yield* Effect.flip(
+        restrictedBilling.effects.subscribe({
+          ...input,
+          successUrl: "https://new.example.test/success",
+          cancelUrl: "https://new.example.test/cancel",
+        }),
+      );
+      assert.strictEqual(forbidden.code, "FORBIDDEN");
+      assert.strictEqual(
+        requests.filter((value) => value.method !== "GET").length,
+        mutationsBeforeRestrictedReplay,
+      );
+      assert.deepStrictEqual(yield* billingState(db), after);
       session!.id = "cs_conflicting_result";
       const conflict = yield* Effect.flip(billing.effects.subscribe(input));
       assert.strictEqual(conflict.code, "OUTCOME_UNKNOWN");
@@ -306,4 +340,69 @@ it.effect(
       );
       assert.isEmpty(forbiddenMutations);
     }),
+);
+
+// @lat: [[billingApi#Return destinations]]
+it.effect("accepts completed Checkout after its frozen return origins lose approval", () =>
+  Effect.gen(function* () {
+    const db = yield* openWebhookStore();
+    const seed = yield* seedCheckoutCompleted(db);
+    yield* TestClock.setTime(boundary);
+    yield* db.serializableTransaction((tx) =>
+      tx.update(app.synza_stripe_subscription, seed.operationId, {
+        checkoutSessionId: seed.checkoutSessionId,
+      }),
+    );
+    const before = yield* billingState(db);
+    const operation = before.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
+    const transport = makeCheckoutCompletedTransport(seed);
+    const result = yield* subscribe(
+      {
+        db,
+        tables: app,
+        apiKey: "unused-local-key",
+        stripeConfig: { httpClient: transport.httpClient, maxNetworkRetries: 0 },
+        approvedReturnOrigins: ["https://new.example.test"],
+      },
+      {
+        customerId: seed.customerId,
+        planId: "paid",
+        requestKey: operation.requestKey!,
+        successUrl: "https://new.example.test/success",
+        cancelUrl: "https://new.example.test/cancel",
+      },
+    );
+    assert.deepStrictEqual(result, {
+      status: "accepted",
+      paymentUrl: null,
+      requiredAction: null,
+    });
+    const after = yield* billingState(db);
+    const operations = after.stripeSubscriptions.filter(
+      (row) => row.customerId === seed.customerRowId,
+    );
+    assert.lengthOf(operations, 1);
+    assert.include(operations[0], {
+      id: seed.operationId,
+      outcome: "accepted",
+      checkoutSessionId: seed.checkoutSessionId,
+      subscriptionId: seed.subscriptionId,
+    });
+    const assignment = after.subscriptions.find(
+      (row) => row.id === operations[0]!.resultAssignmentId,
+    )!;
+    assert.include(assignment, { phase: "assigned", planVersionId: seed.planVersionId });
+    assert.deepStrictEqual(
+      after.subscriptions.filter((row) => row.customerId !== seed.customerRowId),
+      before.subscriptions,
+    );
+    assert.isTrue(
+      transport.requests.some(
+        (request) =>
+          new URL(request.path, "https://stripe.invalid").pathname ===
+          `${checkoutRoute}/${seed.checkoutSessionId}`,
+      ),
+    );
+    assert.isTrue(transport.requests.every((request) => request.method === "GET"));
+  }),
 );

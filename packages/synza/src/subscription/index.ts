@@ -1,4 +1,4 @@
-export { PurchaseError, captureDestinations, resolveDestinations } from "./purchase.model.ts";
+export { PurchaseError, resolveDestinations } from "./purchase.model.ts";
 export type { PurchaseInput, SubscribeResult } from "./purchase.model.ts";
 export {
   activateFreeAssignment,

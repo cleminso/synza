@@ -6,11 +6,14 @@ import { billingTransaction } from "synza/jazz";
 
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
 import {
-  CapturedIntentSchema,
   RetainedRequestsReadSchema,
   RequestStepSchema,
   type RequestStep,
 } from "#jazz/stripe.payloads.ts";
+import {
+  checkOperationCorrelation,
+  compactAcceptedRequests,
+} from "#subscription/acceptedRequestEvidence.ts";
 import type { PurchaseOperation, PurchaseTables } from "#subscription/purchase.storage.ts";
 import type {
   PurchaseExecutionConfig,
@@ -78,7 +81,10 @@ export function checkoutTransaction<A, E>(
   return billingTransaction(options.db, body).pipe(Effect.mapError(billingOperationError));
 }
 
-export const readCheckoutPurchase = Effect.fnUntraced(function* (
+// @lat: [[stripeExecution#Customer removal coordination]]
+// Ownership survives invalid commercial terms. Removal must not re-admit a
+// purchase merely to identify and close its original provider resources.
+export const readCheckoutOwnership = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: CheckoutReadTables,
   operationId: string,
@@ -90,14 +96,31 @@ export const readCheckoutPurchase = Effect.fnUntraced(function* (
   }
   const customers = yield* tx.all(tables.synza_customers.where({ id: operation.customerId }));
   const customer = customers[0];
+  if (customers.length !== 1 || !customer || operation.requestedTransition !== "selectPlan")
+    return yield* uncertainCheckout("The original purchase linkage is invalid.");
+  const requests =
+    operation.retainedRequests === null
+      ? []
+      : yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
+          operation.retainedRequests,
+        ).pipe(Effect.mapError(() => checkoutError("Checkout request evidence is invalid.")));
+  const checkoutRequests = requests.filter((request) => request.route === checkoutRoute);
+  yield* checkOperationCorrelation(operation, requests);
+  if (checkoutRequests.length > 1)
+    return yield* uncertainCheckout("The purchase has conflicting Checkout requests.");
+  return { operation, customer, requests, request: checkoutRequests[0] };
+});
+
+export const readCheckoutPurchase = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: CheckoutReadTables,
+  operationId: string,
+) {
+  const ownership = yield* readCheckoutOwnership(tx, tables, operationId);
+  const { operation } = ownership;
   const versions = yield* tx.all(tables.synza_products);
   const target = versions.find((row) => row.id === operation.planVersionId);
-  if (
-    customers.length !== 1 ||
-    !customer ||
-    !target ||
-    operation.requestedTransition !== "selectPlan"
-  ) {
+  if (!target) {
     return yield* uncertainCheckout("The original purchase linkage is invalid.");
   }
   if (
@@ -126,49 +149,36 @@ export const readCheckoutPurchase = Effect.fnUntraced(function* (
   ) {
     return yield* uncertainCheckout("This purchase requires an unsupported paid replacement.");
   }
-  const capturedIntent = yield* Schema.decodeUnknownEffect(CapturedIntentSchema)(
-    operation.capturedIntent,
-  ).pipe(Effect.mapError(() => checkoutError("Captured purchase intent is invalid.")));
-  if (capturedIntent.planId !== target.planId) {
+  if (operation.requestedPlanId !== target.planId) {
     return yield* uncertainCheckout("Captured purchase intent does not match its Plan version.");
   }
-  const requests =
-    operation.retainedRequests === null
-      ? []
-      : yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-          operation.retainedRequests,
-        ).pipe(Effect.mapError(() => checkoutError("Checkout request evidence is invalid.")));
-  const checkoutRequests = requests.filter((request) => request.route === checkoutRoute);
-  if (checkoutRequests.length > 1) {
-    return yield* uncertainCheckout("The purchase has conflicting Checkout requests.");
-  }
   return {
-    operation,
-    customer,
+    ...ownership,
     target,
     source,
     sourceVersion,
-    capturedIntent,
-    requests,
-    request: checkoutRequests[0],
   };
 });
 
-const CheckoutParametersSchema = Schema.Struct({
+const CheckoutOwnershipParametersSchema = Schema.Struct({
   mode: Schema.Literal("subscription"),
   customer: Schema.NonEmptyString,
+  client_reference_id: Schema.String,
+  metadata: Schema.Record(Schema.String, Schema.String),
+  subscription_data: Schema.Struct({ metadata: Schema.Record(Schema.String, Schema.String) }),
+});
+
+const CheckoutParametersSchema = Schema.Struct({
+  ...CheckoutOwnershipParametersSchema.fields,
   currency: Schema.Literals(["usd", "eur"]),
   allowed_payment_method_types: Schema.Array(Schema.Literal("card")),
   adaptive_pricing: Schema.Struct({ enabled: Schema.Literal(false) }),
   allow_promotion_codes: Schema.Literal(false),
-  client_reference_id: Schema.String,
   line_items: Schema.Array(
     Schema.Struct({ price: Schema.NonEmptyString, quantity: Schema.Literal(1) }),
   ),
   success_url: Schema.String,
   cancel_url: Schema.String,
-  metadata: Schema.Record(Schema.String, Schema.String),
-  subscription_data: Schema.Struct({ metadata: Schema.Record(Schema.String, Schema.String) }),
   discounts: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
@@ -179,15 +189,13 @@ const CheckoutParametersSchema = Schema.Struct({
   ),
 });
 
-export const decodeCheckoutRequest = Effect.fnUntraced(function* (
-  state: Effect.Success<ReturnType<typeof readCheckoutPurchase>>,
+export const decodeCheckoutOwnershipRequest = Effect.fnUntraced(function* (
+  state: Effect.Success<ReturnType<typeof readCheckoutOwnership>>,
   request: RequestStep,
 ) {
-  const parameters = yield* Schema.decodeUnknownEffect(CheckoutParametersSchema, {
-    onExcessProperty: "error",
-  })(request.parameters).pipe(
-    Effect.mapError(() => checkoutError("Frozen Checkout parameters are invalid.")),
-  );
+  const parameters = yield* Schema.decodeUnknownEffect(CheckoutOwnershipParametersSchema)(
+    request.parameters,
+  ).pipe(Effect.mapError(() => checkoutError("Frozen Checkout parameters are invalid.")));
   const metadata = parameters.metadata;
   const subscriptionMetadata = parameters.subscription_data.metadata;
   if (
@@ -197,20 +205,39 @@ export const decodeCheckoutRequest = Effect.fnUntraced(function* (
     !request.accountId ||
     typeof request.livemode !== "boolean" ||
     !request.firstAttemptAt ||
-    parameters.line_items.length !== 1 ||
-    parameters.allowed_payment_method_types.length !== 1 ||
-    parameters.currency !== state.target.currency ||
     parameters.client_reference_id !== state.operation.id ||
-    parameters.success_url !== state.capturedIntent.successUrl ||
-    parameters.cancel_url !== state.capturedIntent.cancelUrl ||
     metadata[operationMetadataKey] !== state.operation.id ||
     metadata[versionMetadataKey] !== state.operation.planVersionId ||
     metadata[requestMetadataKey] !== request.requestId ||
-    !metadata[productMetadataKey] ||
-    Object.keys(metadata).some((key) => metadata[key] !== subscriptionMetadata[key])
+    subscriptionMetadata[operationMetadataKey] !== state.operation.id ||
+    subscriptionMetadata[versionMetadataKey] !== state.operation.planVersionId ||
+    subscriptionMetadata[requestMetadataKey] !== request.requestId
   ) {
     return yield* uncertainCheckout("Frozen Checkout identity is inconsistent.");
   }
+  return parameters;
+});
+
+export const decodeCheckoutRequest = Effect.fnUntraced(function* (
+  state: Effect.Success<ReturnType<typeof readCheckoutPurchase>>,
+  request: RequestStep,
+) {
+  yield* decodeCheckoutOwnershipRequest(state, request);
+  const parameters = yield* Schema.decodeUnknownEffect(CheckoutParametersSchema, {
+    onExcessProperty: "error",
+  })(request.parameters).pipe(
+    Effect.mapError(() => checkoutError("Frozen Checkout parameters are invalid.")),
+  );
+  if (
+    parameters.line_items.length !== 1 ||
+    parameters.allowed_payment_method_types.length !== 1 ||
+    parameters.currency !== state.target.currency ||
+    !parameters.metadata[productMetadataKey] ||
+    Object.keys(parameters.metadata).some(
+      (key) => parameters.metadata[key] !== parameters.subscription_data.metadata[key],
+    )
+  )
+    return yield* uncertainCheckout("Frozen Checkout identity is inconsistent.");
   return parameters;
 });
 
@@ -222,9 +249,32 @@ export const changeCheckoutRequest = Effect.fnUntraced(function* (
 ) {
   yield* checkoutTransaction(options, (tx) =>
     Effect.gen(function* () {
-      const state = yield* readCheckoutPurchase(tx, options.tables, operationId);
+      const state = yield* readCheckoutOwnership(tx, options.tables, operationId);
       const current = state.requests.find((request) => request.requestId === requestId);
       if (!current) return yield* uncertainCheckout("The original Checkout request is missing.");
+      if (state.operation.outcome !== "unresolved") {
+        if (!changes.senderFinishedAt)
+          return yield* uncertainCheckout("Completed Checkout work cannot change its request.");
+        yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
+          retainedRequests: compactAcceptedRequests(
+            state.operation,
+            state.requests.map((request) =>
+              request.requestId === requestId
+                ? {
+                    ...request,
+                    senderFinishedAt: changes.senderFinishedAt,
+                    ...(state.operation.checkoutSessionId
+                      ? {
+                          observedResourceId: state.operation.checkoutSessionId,
+                        }
+                      : {}),
+                  }
+                : request,
+            ),
+          ),
+        });
+        return;
+      }
       const next = { ...current, ...changes };
       // A delayed sender cannot turn a verified result back into uncertainty.
       if (current.outcome === "verifiedResult") {

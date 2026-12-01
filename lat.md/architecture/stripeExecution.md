@@ -32,12 +32,22 @@ Match each completion to its original request. Distinguish confirmed failure fro
 - Retries reuse the same `requestId` entry. Keep distinct unresolved steps as separate entries.
 - Match completion by `requestId`, not array position. An old completion must not replace or clear another request's pending work.
 - Accept retained-request changes atomically with related local state under [[storage#Jazz transaction acceptance|Jazz acceptance]].
-- Retain facts supporting confirmed failure and facts still needed to recover an outcome. Remove entries only when no longer needed for classification or recovery; no permanent request history is required.
-- Provider request-step retention is separate from [[purchases#Retention and closure|purchase-key replay retention]]. Pruning resolved request steps must preserve captured operation intent and terminal replay evidence.
+- Retain exact original parameters while a request is unfinished or an SDK sender remains active, including after business acceptance. Keep negative-closure facts while dependent work needs them.
+- Promote verified fixed subscription correlation to [[stripeSchema#Stripe tables#Subscription linkage|native operation groups]] atomically with the related checkpoint. Accepted readers use those groups, not permanent compact transport JSON.
+- Delete subscription request JSON only after required native facts are durable, the sender has stopped, dependent work has closed, and no reader needs the body or closure evidence. Missing JSON is not independent sender-stop proof.
+- Provider request-step retention is separate from [[purchases#Retention and closure|purchase-key replay retention]]. Compaction must preserve stable purchase identity, exact target and source correlation, and terminal replay evidence.
 - A timeout or expired retry window does not resolve an outcome or permit removal of needed evidence. No fixed entry cap or expiry is selected.
 - Missing local mapping or lost request context does not establish noncreation. Publication may remain blocked pending manual reconciliation.
 
 [[stripeSchema#Stripe tables#Retained request context|Stripe schema]] owns request encoding. [[storage#Jazz transaction acceptance|Jazz acceptance]] owns local conflict handling. [[stripe#Remote execution and local acceptance|Stripe]] owns provider retry semantics and uncertainty examples. [[allowances#Report identity and replay|Usage replay]] remains separate from delivery deduplication.
+
+Current-state-only verification requires proof that the original sender cannot still change the observed state. Check this proof before provider reads and recheck it at local acceptance. A causally verified original execution can waive a redundant SDK-stop gate; a `verifiedResult` label alone cannot.
+
+Causal verification can permit business acceptance before the SDK sender stops. It does not permit deleting that sender's retained request. Absence can imply completed transport only where enforced write and deletion invariants establish that fact.
+
+Accepted upgrade and cross-currency readers use native correlation rather than frozen wire bodies. Keep paid schedule phases until activation or retirement. Enforce JSON deletion conditions at the owning acceptance boundary, not through a generic pruner, history table, expiry policy, or new public API.
+
+Bind all subscription request steps to one immutable account and mode pair. Preserve the verified original upgrade invoice, original schedule, and source-cancellation checkpoint separately from mutable observations. A later `latest_invoice` or observed schedule association cannot replace these bindings.
 
 ### Catalog recovery limits
 
@@ -95,7 +105,13 @@ Confirm local disablement before provider cleanup. Reject new billing effects wh
 
 Only after verified cleanup can final local removal delete the full Customer billing and replay state, without an application-level removed-ID reservation. [[storage#Customer removal acceptance|Storage]] owns local deletion acceptance and technical storage limits; Jazz soft-deletion history does not reserve that public ID or promise physical erasure.
 
-Do not start cleanup while Customer creation is unknown or the original synchronization sender can still issue requests. An elapsed retry window is not proof that a sender stopped. Keep the Customer disabled if proof is missing.
+Block cleanup while a resource creator remains unknown or a sender can still create or change required cleanup resources. An elapsed retry window is not sender-stop proof. Use the causal-execution and current-state rules under [[stripeExecution#Completion and recovery|Completion and recovery]], not a result label alone.
+
+Before admitting Customer DELETE, complete the current attempt's discovery and all pages. Close known open Checkout Sessions and active or not-started schedules. Retained cleanup steps own targets and outcomes; operation links retain ownership. Do not add a separate inventory, discovery flag, or Subscription-ID pipeline.
+
+Admit the original Customer DELETE request only after its prerequisites are verified. That durable request is the restart barrier. Later attempts verify or resend the same idempotent DELETE without rediscovery or reconstruction of commercial history. A sufficient scoped deletion result needs no universal post-DELETE Subscription GET.
+
+Removal verifies resource identity, ownership, closure, and sender safety, not purchase commercial terms. Purchase acceptance still requires full terms and payment verification. Final local deletion requires verified scoped Customer deletion and unchanged native Customer identity and `removalId`.
 
 Customer removal does not delete shared webhook records. Their [[stripeExecution#Processing and recovery decisions|retention contract]] preserves duplicate-processing evidence independently of Customer-owned replay history.
 

@@ -12,24 +12,21 @@ import {
 import type { PurchaseStore, PurchaseAssignmentFacts } from "synza/subscription";
 
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
-import {
-  CapturedIntentSchema,
-  RetainedRequestsReadSchema,
-  type CapturedIntent,
-} from "#jazz/stripe.payloads.ts";
+import { RetainedRequestsReadSchema } from "#jazz/stripe.payloads.ts";
 
-import { paidTransitionStep } from "./paidTransition.storage.ts";
+import { checkOperationCorrelation, type OperationCorrelation } from "./acceptedRequestEvidence.ts";
 import type { AppliedColumns, PeriodColumns, PreparedSourceColumns } from "./subscriptionFacts.ts";
 
 export type PurchaseOperation = AppliedColumns &
   PeriodColumns &
-  PreparedSourceColumns & {
+  PreparedSourceColumns &
+  OperationCorrelation & {
     id: string;
     customerId: string;
     planVersionId: string;
     requestKey: string | null;
     requestedTransition: "selectPlan" | "resume";
-    capturedIntent: unknown;
+    requestedPlanId: string | null;
     outcome: "unresolved" | "scheduled" | "accepted" | "confirmedFailure" | "terminalUnpaid";
     outcomeReason: string | null;
     sourceAssignmentId: string | null;
@@ -45,12 +42,14 @@ export type PurchaseOperation = AppliedColumns &
     recordedAt: Date;
   };
 
-type OperationInsert = Partial<AppliedColumns & PeriodColumns & PreparedSourceColumns> & {
+type OperationInsert = Partial<
+  AppliedColumns & PeriodColumns & PreparedSourceColumns & OperationCorrelation
+> & {
   customerId: string;
   planVersionId: string;
   requestKey?: string | null;
   requestedTransition: PurchaseOperation["requestedTransition"];
-  capturedIntent?: unknown;
+  requestedPlanId?: string | null;
   status?: Stripe.Subscription.Status | null;
   cancelAtPeriodEnd?: boolean | null;
   subscriptionScheduleId?: string | null;
@@ -106,6 +105,7 @@ function operationIdentityFacts(operation: PurchaseOperation) {
     planVersionId: operation.planVersionId,
     requestKey: operation.requestKey,
     requestedTransition: operation.requestedTransition,
+    requestedPlanId: operation.requestedPlanId,
     outcome: operation.outcome,
     sourceAssignmentId: operation.sourceAssignmentId,
     resultAssignmentId: operation.resultAssignmentId,
@@ -123,10 +123,8 @@ function operationIdentityFacts(operation: PurchaseOperation) {
 }
 
 export const purchaseOperationFacts = Effect.fnUntraced(function* (operation: PurchaseOperation) {
-  const capturedIntent = yield* Schema.decodeUnknownEffect(CapturedIntentSchema)(
-    operation.capturedIntent,
-  ).pipe(Effect.mapError(incompletePurchaseEvidenceError));
-  return { ...operationIdentityFacts(operation), capturedIntent };
+  yield* checkOperationCorrelation(operation);
+  return operationIdentityFacts(operation);
 });
 
 const openOperationFacts = Effect.fnUntraced(function* (operation: PurchaseOperation) {
@@ -136,6 +134,7 @@ const openOperationFacts = Effect.fnUntraced(function* (operation: PurchaseOpera
       : yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
           operation.retainedRequests,
         ).pipe(Effect.mapError(incompletePurchaseEvidenceError));
+  yield* checkOperationCorrelation(operation, requests);
   return {
     ...operationIdentityFacts(operation),
     hasUnresolvedRequests: requests.some((step) => step.outcome === "unresolved"),
@@ -156,6 +155,12 @@ export const readSourceOperation = Effect.fnUntraced(function* (
   );
   if (new Set(operations.map((row) => row.subscriptionId)).size > 1)
     return yield* Effect.fail(incompletePurchaseEvidenceError());
+  for (const operation of operations) {
+    const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
+      operation.retainedRequests ?? [],
+    ).pipe(Effect.mapError(incompletePurchaseEvidenceError));
+    yield* checkOperationCorrelation(operation, requests);
+  }
   return operations.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0];
 });
 
@@ -191,9 +196,8 @@ export function makePurchaseStore(tables: PurchaseTables): PurchaseStore<SynzaEr
         const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
           original?.retainedRequests ?? [],
         ).pipe(Effect.mapError(incompletePurchaseEvidenceError));
-        const cancellations = requests.filter(
-          (request) => paidTransitionStep(request) === "cancelAtPeriodEnd",
-        );
+        if (original) yield* checkOperationCorrelation(original, requests);
+        const cancellations = requests.filter((request) => request.step === "cancelAtPeriodEnd");
         const request = cancellations[0];
         const parameters = request?.parameters;
         const metadata = parameters?.metadata;
@@ -253,13 +257,12 @@ export const resolveCapturedSelection = Effect.fnUntraced(function* (
   tables: PurchaseTables & SubscriptionTables,
   customer: CustomerRow,
   operation: PurchaseOperation,
-  capturedIntent: CapturedIntent,
 ) {
   return yield* resolveCoreCapturedSelection(
     tx,
     tables,
     customer,
-    { ...operationIdentityFacts(operation), capturedIntent },
+    operationIdentityFacts(operation),
     makePurchaseStore(tables),
   );
 });

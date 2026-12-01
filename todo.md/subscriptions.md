@@ -12,6 +12,14 @@ Complete Plan selection, accepted assignments, and reconciliation for existing C
 
 Agreed transition executors preserve captured intent through continuation and removal.
 
+- [x] [done] Replace saved purchase input with retained native identity and request-owned Checkout destinations.
+  - Contracts: [Purchases](../lat.md/domain/purchases.md) and [Return destinations](../lat.md/interfaces/billingApi.md#return-destinations).
+  - Outcome: same-key replay matches native `requestedPlanId` without a new Catalog read; exact target, source, and outcome remain stable. No saved purchase-input JSON, base, or operation-level URLs remain.
+  - Outcome: changed invocation URLs preserve an existing Session. Frozen URLs require current approval for resend or Checkout continuation; terminal replay and payment processing have no navigation gate.
+  - Evidence: [core admission](../packages/synza/test/subscription/purchaseAdmission.test.ts) uses transaction and capability doubles. [Checkout creation and replay](../packages/stripe/test/checkout/creation.test.ts) uses native Jazz and Stripe transport doubles; [accepted request evidence](../packages/stripe/test/subscription/acceptedRequestEvidence.test.ts) uses native Jazz.
+  - Limits: local evidence only; live-provider, crash-loss, remote-authority, and existing-store migration guarantees remain unverified or outside scope. First creation for an unprepared Checkout needs authorized caller context. No autonomous first-creation feature or public API is added.
+  - Related work: [Stripe recovery](stripeExecution.md#remote-mutation-recovery) owns native verified correlation and sender-safe JSON deletion without changing `requestedPlanId`. [Billing API](billingApi.md) owns HTTP boundary parity.
+
 - [x] [done] Enable cross-currency admission, Checkout continuation, source cancellation, and verified terminal closure.
   - Outcome: signed notification processing completes the captured purchase without another host call. Commands and notifications preserve original request identities, source lifecycle correlation, and atomic replacement under the [Stripe contract](../lat.md/interfaces/stripe.md#subscription-operations). Terminal unpaid evidence permits closure without replacement.
   - Evidence: [cross-currency checks](../packages/stripe/test/subscription/crossCurrency.test.ts) cover automatic processing, retained-request recovery, exact allowance replacement, rollback, replay, and stale deliveries.
@@ -40,7 +48,7 @@ Exclusions: HTTP, browser, and configured-instance wiring. [Stripe execution](st
 
 Implemented: [subscribe](../packages/stripe/src/subscription/subscribe.command.ts) supports Free selection, initial/Free-to-paid Checkout, same-Plan no-op/resume, paid-to-Free scheduling, same-currency paid scheduling, immediate same-interval paid upgrades, and different-Plan cross-currency Checkout.
 
-[Core admission](../packages/synza/src/subscription/purchaseAdmission.service.ts) captures identity, exact versions, and return destinations. The [Stripe binding](../packages/stripe/src/subscription/purchase.binding.ts) supplies transaction-local facts and provider continuation after acceptance.
+[Core admission](../packages/synza/src/subscription/purchaseAdmission.service.ts) previously captured identity, exact versions, and return destinations. The completed retained native identity and request-owned Checkout destination work above supersedes operation-level destination capture; prior evidence does not verify the replacement. The [Stripe binding](../packages/stripe/src/subscription/purchase.binding.ts) supplies transaction-local facts and provider continuation after acceptance.
 
 - [x] [done] Bind configured subscribe to core with purchase capabilities, not a replacement operation. Preserve direct Stripe exports and shared [error encoding](../packages/synza/src/error/billingOperationError.ts).
   - Evidence: [callback checks](../packages/stripe/test/subscription/callbacks.test.ts) and [runtime admission](../packages/stripe/test/setup/admission.test.ts).

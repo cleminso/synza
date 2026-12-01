@@ -71,11 +71,7 @@ export const seedUpgradePurchase = Effect.fnUntraced(function* (db: JazzDb) {
         planVersionId: target.id,
         requestedTransition: "selectPlan",
         requestKey,
-        capturedIntent: {
-          planId: "higher",
-          successUrl: "https://example.test/success",
-          cancelUrl: "https://example.test/cancel",
-        },
+        requestedPlanId: "higher",
         outcome: "unresolved",
         sourceAssignmentId: seed.sourceAssignmentId,
         sourceSubscriptionId: seed.subscriptionId,

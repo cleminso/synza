@@ -1,9 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
+import { Effect } from "effect";
+import type { JazzTransaction } from "jazz-tools/effect";
 
 import { PurchaseError } from "#subscription/purchase.model.ts";
 import {
   hasLiveScheduledAssignment,
   selectAdmission,
+  preparePurchase,
+  resolvePurchaseIntent,
 } from "#subscription/purchaseAdmission.service.ts";
 import type {
   PurchaseVersion,
@@ -43,13 +47,14 @@ const assignment = (id: string, planVersionId: string): PurchaseAssignmentFacts 
 });
 const operation = (
   planVersionId: string,
-): Omit<PurchaseOperationFacts, "capturedIntent"> & {
+): PurchaseOperationFacts & {
   readonly hasUnresolvedRequests: boolean;
 } => ({
   id: "operation",
   customerId: "customer",
   planVersionId,
   requestKey: "key",
+  requestedPlanId: "plan",
   requestedTransition: "selectPlan",
   sourceAssignmentId: null,
   resultAssignmentId: null,
@@ -71,6 +76,42 @@ const assertConflict = (evaluate: () => unknown) => {
 };
 
 describe("purchase admission facts", () => {
+  it.effect("uses invocation destinations until Checkout preparation, not admitted URLs", () =>
+    Effect.gen(function* () {
+      const prepared = yield* preparePurchase(
+        {
+          returnUrlBase: "https://new.example",
+          approvedReturnOrigins: ["https://new.example"],
+        },
+        {
+          customerId: "customer",
+          planId: "plan",
+          requestKey: "key",
+          successUrl: "/new",
+          cancelUrl: "/cancel",
+        },
+      );
+      const retained = {
+        ...operation("version"),
+        requestedPlanId: "plan",
+      };
+      const resolved = yield* resolvePurchaseIntent(
+        {} as JazzTransaction,
+        prepared,
+        {
+          find: () => Effect.succeed([retained]),
+          list: () => Effect.succeed([]),
+          readSource: () => Effect.succeed({ hasBinding: false, futureIntent: "none" }),
+        },
+        { id: "customer" } as never,
+      );
+      assert.deepStrictEqual(resolved.invocation, {
+        successUrl: "https://new.example/new",
+        cancelUrl: "https://new.example/cancel",
+        approvedReturnOrigins: ["https://new.example"],
+      });
+    }),
+  );
   // @lat: [[subscriptions#Purchase occupancy]]
   it("keeps the occupied logical Plan version before selecting its new Group", () => {
     const old = version("old", "plan", "original");

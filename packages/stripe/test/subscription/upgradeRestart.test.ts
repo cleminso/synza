@@ -184,6 +184,11 @@ describe("Assembled upgrade recovery", () => {
         (row) => row.id === retained.seed.operationId,
       )!;
       assert.strictEqual(completed.outcome, "accepted");
+      assert.deepStrictEqual(completed.retainedRequests, []);
+      assert.strictEqual(completed.upgradeRequestId, request.requestId);
+      assert.strictEqual(completed.upgradeInvoiceId, retained.invoice.id);
+      assert.strictEqual(completed.accountId, request.accountId);
+      assert.strictEqual(completed.livemode, request.livemode);
       assert.isNotNull(completed.resultAssignmentId);
       const targets = accepted.subscriptions.filter(
         (row) =>

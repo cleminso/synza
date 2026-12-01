@@ -7,9 +7,7 @@ import type { CustomerTables, CustomerRow } from "#customer/customer.ts";
 import type { SubscriptionTables } from "./assignment.storage.ts";
 import type { PurchaseInput, SubscribeResult } from "./purchase.model.ts";
 
-export type PurchaseIntent = Pick<PurchaseInput, "planId" | "successUrl" | "cancelUrl"> & {
-  readonly returnUrlBase?: string | undefined;
-};
+export type PurchaseIntent = Pick<PurchaseInput, "planId">;
 
 export type PurchaseOperationFacts = {
   readonly id: string;
@@ -17,7 +15,7 @@ export type PurchaseOperationFacts = {
   readonly planVersionId: string;
   readonly requestKey: string | null;
   readonly requestedTransition: "selectPlan" | "resume";
-  readonly capturedIntent: PurchaseIntent;
+  readonly requestedPlanId: string | null;
   readonly outcome: "unresolved" | "scheduled" | "accepted" | "confirmedFailure" | "terminalUnpaid";
   readonly sourceAssignmentId: string | null;
   readonly resultAssignmentId: string | null;
@@ -49,7 +47,7 @@ export type PurchaseSelection = {
   readonly kind: "selection";
   readonly customer: CustomerRow;
   readonly requestKey: string;
-  readonly capturedIntent: PurchaseIntent;
+  readonly requestedPlanId: string;
   readonly source: PurchaseAssignmentFacts | undefined;
   readonly target: PurchaseVersion;
   readonly sourceVersion: PurchaseVersion | undefined;
@@ -77,7 +75,7 @@ export type PurchaseIntegration<E> = {
     customerId: string,
     excludedOperationId: string | undefined,
   ) => Effect.Effect<
-    readonly (Omit<PurchaseOperationFacts, "capturedIntent"> & {
+    readonly (PurchaseOperationFacts & {
       readonly hasUnresolvedRequests: boolean;
     })[],
     E
@@ -105,6 +103,11 @@ export type PurchaseIntegration<E> = {
   ) => Effect.Effect<void, E>;
   readonly continuePurchase: (
     operationId: string,
+    invocation: {
+      readonly successUrl: string;
+      readonly cancelUrl: string;
+      readonly approvedReturnOrigins: readonly string[];
+    },
   ) => Effect.Effect<{ readonly changed: boolean; readonly result: SubscribeResult }, E>;
 };
 

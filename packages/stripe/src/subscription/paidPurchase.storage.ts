@@ -13,8 +13,13 @@ import {
 import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { completeListEffect, resourceId } from "#internal/stripeResource.ts";
-import { CapturedIntentSchema, RetainedRequestsReadSchema } from "#jazz/stripe.payloads.ts";
+import { RetainedRequestsReadSchema } from "#jazz/stripe.payloads.ts";
 
+import {
+  checkOperationCorrelation,
+  compactAcceptedRequests,
+  prepareOperationScope,
+} from "./acceptedRequestEvidence.ts";
 import {
   acceptAssignmentObservation,
   checkAssignmentObservation,
@@ -23,7 +28,6 @@ import {
 import {
   makePaidTransitionStore,
   paidTransitionError,
-  paidTransitionStep,
   type PaidTransitionClearance,
 } from "./paidTransition.storage.ts";
 import { resolveCapturedSelection } from "./purchase.storage.ts";
@@ -50,6 +54,7 @@ export const readPaidPurchaseSource = Effect.fnUntraced(function* (
   if (operations.length !== 1 || !operation || operation.outcome !== "unresolved") {
     return yield* Effect.fail(paidTransitionError("The original paid purchase is not open."));
   }
+  yield* checkOperationCorrelation(operation);
   const customers = yield* tx.all(tables.synza_customers.where({ id: operation.customerId }));
   const customer = customers[0];
   if (customers.length !== 1 || !customer || customer.removalId !== null) {
@@ -57,15 +62,11 @@ export const readPaidPurchaseSource = Effect.fnUntraced(function* (
       new SynzaError({ code: "CONFLICT", message: "Customer lifecycle state changed." }),
     );
   }
-  const intent = yield* Schema.decodeUnknownEffect(CapturedIntentSchema)(
-    operation.capturedIntent,
-  ).pipe(Effect.mapError(() => paidTransitionError("The captured purchase intent is invalid.")));
   const { source, target, sourceVersion } = yield* resolveCapturedSelection(
     tx,
     tables,
     customer,
     operation,
-    intent,
   );
   const now = yield* DateTime.nowAsDate;
   const kind = sourceVersion
@@ -151,6 +152,11 @@ export const readPaidPurchaseSource = Effect.fnUntraced(function* (
   ) {
     return yield* Effect.fail(paidTransitionError("Source provider linkage is incomplete."));
   }
+  if (
+    operation.accountId !== null &&
+    sourceMapping.publicationScope !== `${operation.accountId}:${operation.livemode}`
+  )
+    return yield* Effect.fail(paidTransitionError("The original operation scope differs."));
   const targetMappings =
     kind === "schedule" || kind === "upgrade"
       ? yield* tx.all(tables.synza_stripe_product.where({ planVersionId: target.id }))
@@ -277,11 +283,18 @@ export const preparePaidPurchase = Effect.fnUntraced(function* (
     const ownerRequests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
       captured.owner.retainedRequests ?? [],
     ).pipe(Effect.mapError(() => paidTransitionError("The source owner requests are invalid.")));
-    const ownerUpgrade = ownerRequests.find((request) => paidTransitionStep(request) === "upgrade");
+    yield* checkOperationCorrelation(captured.owner, ownerRequests);
+    const ownerInvoiceId = captured.owner.upgradeInvoiceId;
+    if (
+      ownerInvoiceId &&
+      (captured.owner.accountId !== destination.accountId ||
+        captured.owner.livemode !== destination.livemode)
+    )
+      return yield* Effect.fail(paidTransitionError("The source upgrade correlation is invalid."));
     const candidates = [
       ...new Set(
-        [resourceId(subscription.latest_invoice), ownerUpgrade?.observedResourceId].filter(
-          (id): id is string => Boolean(id),
+        [ownerInvoiceId, resourceId(subscription.latest_invoice)].filter((id): id is string =>
+          Boolean(id),
         ),
       ),
     ];
@@ -319,14 +332,19 @@ export const preparePaidPurchase = Effect.fnUntraced(function* (
               line.period.start >= fact.periodStartsAt &&
               line.period.start < fact.boundary &&
               (line.parent.subscription_item_details?.proration
-                ? ownerUpgrade?.observedResourceId === id
+                ? ownerInvoiceId === id
                 : line.period.start === fact.periodStartsAt),
           ),
         catch: () => paidTransitionError("Source invoice attribution is invalid."),
       });
       if (matching.length > 1)
         return yield* Effect.fail(paidTransitionError("Source invoice attribution is ambiguous."));
-      if (matching.length === 1) matches.push(id);
+      if (matching.length === 1) {
+        matches.push(id);
+        // The accepted original upgrade invoice is sufficient for this exact
+        // period. A mutable latest-invoice pointer cannot replace or block it.
+        if (id === ownerInvoiceId) break;
+      }
     }
     if (matches.length !== 1)
       return yield* Effect.fail(paidTransitionError("The current source invoice is ambiguous."));
@@ -356,7 +374,12 @@ export const preparePaidPurchase = Effect.fnUntraced(function* (
           paidTransitionError("Source ownership changed during preparation."),
         );
       const now = yield* DateTime.nowAsDate;
+      const scope = yield* Effect.try({
+        try: () => prepareOperationScope(current.operation, destination),
+        catch: () => paidTransitionError("The original operation scope differs."),
+      });
       yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
+        ...scope,
         preparedSourceOperationId: prepared.operationId,
         preparedSourceItemId: prepared.itemId,
         preparedSourcePriceId: prepared.priceId,
@@ -409,9 +432,8 @@ export const clearLocalFuture = Effect.fnUntraced(function* (
   const current = yield* readPaidPurchase(tx, tables, operation.id);
   const candidates = (yield* readFuturePurchases(tx, tables, operation)).filter((row) =>
     clearance.kind === "scheduleReleased"
-      ? row.subscriptionScheduleId === clearance.scheduleId
-      : row.sourceSubscriptionId === clearance.subscriptionId &&
-        row.subscriptionScheduleId === null,
+      ? row.originalScheduleId === clearance.scheduleId
+      : row.sourceSubscriptionId === clearance.subscriptionId && row.originalScheduleId === null,
   );
   const now = yield* DateTime.nowAsDate;
   for (const future of candidates) {
@@ -424,6 +446,12 @@ export const clearLocalFuture = Effect.fnUntraced(function* (
       sourceAssignmentId: current.source.id,
       futureAssignmentId: future.resultAssignmentId,
       now,
+    });
+    const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
+      future.retainedRequests ?? [],
+    ).pipe(Effect.mapError(() => paidTransitionError("Future request evidence is invalid.")));
+    yield* tx.update(tables.synza_stripe_subscription, future.id, {
+      retainedRequests: compactAcceptedRequests(future, requests),
     });
   }
   yield* acceptAssignmentObservation(

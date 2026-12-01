@@ -37,7 +37,7 @@ The host configures one snapshot webhook registration, one signing secret, and o
 
 The host owns credentials and registration configuration. Build the public webhook URL from the explicit deployed API origin, configured root path, and `/webhook`. The default path is `/synza/webhook` under [[billingApi#Client commands|HTTP routing]]. Do not discover the public URL from request headers or register it automatically.
 
-Credential rotation within the same scope is allowed. Synza does not promise persistent destination binding or automatic mismatch detection. The Stripe plugin accepts `apiKey`, `signingSecret`, and optional `stripeConfig` under [[setup#Integration configuration and lifecycle#Plugin configuration|Plugin configuration]].
+Credential rotation within the same scope is allowed. Subscription operations retain an immutable native account and mode pair under [[stripeSchema#Stripe tables#Subscription linkage|operation scope]]. This does not promise automatic detection of every configuration mismatch. The Stripe plugin accepts `apiKey`, `signingSecret`, and optional `stripeConfig` under [[setup#Integration configuration and lifecycle#Plugin configuration|Plugin configuration]].
 
 Initial subscription operations use `charge_automatically` and the Stripe `card` payment-method type. Configure cards explicitly; do not inherit Dashboard-enabled payment methods. `send_invoice`, non-card methods, and delayed-payment methods are outside this scope. This restriction does not remove local financial-summary reads or observation of provider records.
 
@@ -153,12 +153,20 @@ Use profile changes and concurrent setup to test the association contract.
 
 [[customers#Removal|Customer removal]] owns local disablement and deletion. This mapping defines the Stripe cleanup required before local removal can complete.
 
-- Expire open Checkout Sessions. Reconcile sessions that complete before expiration and any resulting purchases without reactivating local access.
-- Cancel active or not-started Subscription Schedules without a final invoice or proration.
-- Delete the Stripe Customer to cancel its paid subscriptions immediately. Verify the required cleanup results; a submitted deletion request alone is insufficient.
+- After accepted local disablement, expire known open Checkout Sessions. Reconcile sessions that complete before expiration without reactivating local access.
+- Cancel active or not-started Subscription Schedules with final invoicing and proration explicitly disabled.
+- Complete current-attempt discovery and every page before admitting Customer DELETE. Retained cleanup steps and operation links identify targets and owners; no separate inventory or Subscription-ID discovery pipeline is required.
+- Block admission for unknown resource creators or missing necessary sender proof under [[stripeExecution#Completion and recovery|the sender-safety rules]].
+- Delete the Stripe Customer to cancel its paid subscriptions immediately. Verify scoped Customer deletion; a submitted request alone is insufficient. Sufficient deletion evidence requires no universal post-DELETE Subscription GET.
 - Do not issue automatic refunds or additional invoice-create, invoice-pay, or invoice-void actions.
 
+The durable original DELETE request is the prerequisite barrier. After its admission, verify or resend that idempotent DELETE without rediscovery or commercial-history reconstruction. Final local acceptance rechecks native Customer identity and `removalId`.
+
+Cleanup requires resource identity, ownership, closure, and sender safety, not commercial-term verification. This exception applies only to removal; purchase verification keeps its terms and payment requirements.
+
 Retain correlation and recovery evidence until all required cleanup is verified. [[stripeExecution#Customer removal coordination|Removal coordination]] owns partial completion and retries. Stripe Customer deletion does not establish physical erasure of Stripe or Jazz storage.
+
+Stripe's [Customer deletion contract](https://docs.stripe.com/api/customers/delete) cancels active subscriptions. It does not establish complete financial-record erasure or replace Synza's scoped deletion and local acceptance checks.
 
 ## Subscription operations
 
@@ -222,6 +230,8 @@ Stripe supports [pending updates](https://docs.stripe.com/billing/subscriptions/
 [Stripe prorations](https://docs.stripe.com/billing/subscriptions/prorations) can credit unused service that was not paid. Follow the domain's unpaid-invoice gate rather than assuming all credited time was settled.
 
 [Subscription schedules](https://docs.stripe.com/billing/subscriptions/subscription-schedules) apply future phases. When a schedule is attached, Stripe recommends modifying it through the schedule API rather than making competing direct subscription updates.
+
+Schedule updates need the applicable current and future phase parameters. A native schedule identity or verified request checkpoint cannot reconstruct those parameters. Keep the retained phases until activation or retirement under [[stripeSchema#Stripe tables#Retained request context|request retention]].
 
 For [[provider#Cross-currency verification|source cancellation verification]], establish the resulting `cancel_at_period_end: true` state. Stripe's [cancellation contract](https://docs.stripe.com/billing/subscriptions/cancel) distinguishes stopping a pending cancellation from reactivating an already canceled subscription.
 
@@ -312,7 +322,7 @@ Use Stripe SDK network retries with `maxNetworkRetries: 3` under the original-re
 
 POST sends the retained `requestId` as the Stripe idempotency key. The purchase `requestKey` identifies the owning operation. GET and DELETE send no idempotency key.
 
-Retries across SDK calls or process restarts require the original request identity, destination, API version, parameters, and retry-window origin. If these are unavailable or the original request age is uncertain, reconcile the outcome instead of retrying.
+Unfinished retries across SDK calls or process restarts require the original request identity, destination, API version, parameters, and applicable retry-window origin. If required facts are unavailable, reconcile instead of retrying. Accepted readers use verified native correlation after safe request deletion; they do not reconstruct wire bodies.
 
 Limit unresolved API v1 POST retries to the first 24 hours with the original key and parameters, subject to the Catalog exception below. Restart does not reset that original window. After that, reconcile the outcome before repeating the operation. A key is not lasting evidence that the business operation completed.
 
@@ -327,6 +337,8 @@ For Customer operations, check the original cutoff at the transport boundary bef
 ### Stripe behavior
 
 Stripe's [API error and idempotency contract](https://docs.stripe.com/error-low-level#idempotency) requires the same key and parameters when retrying an unresolved API v1 POST.
+
+The pinned API version preserves request semantics. Retaining it is a Synza execution requirement, not a claim that Stripe compares API versions as part of idempotency-key parameter matching.
 
 Stripe retains API v1 keys for at least 24 hours and can remove them afterward.
 

@@ -129,11 +129,9 @@ export const seedScheduledFree = Effect.fnUntraced(function* (db: JazzDb) {
         customerId: customerRowId,
         planVersionId: paidVersionId,
         requestedTransition: "selectPlan",
-        capturedIntent: {
-          planId: "paid",
-          successUrl: "https://example.test/success",
-          cancelUrl: "https://example.test/cancel",
-        },
+        requestedPlanId: "paid",
+        accountId: "acct_local",
+        livemode: false,
         outcome: "accepted",
         outcomeRecordedAt: start,
         subscriptionId,
@@ -177,11 +175,10 @@ export const seedScheduledFree = Effect.fnUntraced(function* (db: JazzDb) {
         customerId: customerRowId,
         planVersionId: freeVersionId,
         requestedTransition: "selectPlan",
-        capturedIntent: {
-          planId: "free",
-          successUrl: "https://example.test/success",
-          cancelUrl: "https://example.test/cancel",
-        },
+        requestedPlanId: "free",
+        accountId: "acct_local",
+        livemode: false,
+        sourceCancellationRequestId: requestId,
         outcome: "scheduled",
         outcomeRecordedAt: scheduled,
         sourceAssignmentId: source.sourceAssignmentId,
@@ -206,6 +203,7 @@ export const seedScheduledFree = Effect.fnUntraced(function* (db: JazzDb) {
         retainedRequests: [
           {
             requestId,
+            step: "cancelAtPeriodEnd",
             outcome: "verifiedResult",
             accountId: "acct_local",
             livemode: false,

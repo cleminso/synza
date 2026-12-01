@@ -185,6 +185,8 @@ Accept purchase identity, captured terms, and admission together before creating
 
 Resolve an existing request key first. For new work, read Customer removal state, current and scheduled assignments, and unresolved operations inside the serializable transaction. Enforce [[subscriptions#Purchase occupancy|logical-Plan occupancy]] across versions, Group membership, and different keys, alongside Group conflicts.
 
+Accept the stable key, native `requestedPlanId`, source, and exact target together. Terminal replay reads retained identity and outcome without a new Catalog lookup. Destinations are invocation authorization, not stored purchase intent; [[billingApi#Return destinations|Return destinations]] owns frozen Checkout parameters.
+
 Concurrent requests must not both pass an empty-slot check. Wait for Jazz authority acceptance before Checkout or provider subscription creation. On confirmed conflict, reread and reevaluate; uncertain acceptance requires reconciliation under the same operation, not another key.
 
 Completion preserves the admitted identity and rechecks current eligibility and conflicts. Only accepted assignment end and verified operation closure can release occupancy; missing access or provider timeout is insufficient. No transaction spans local admission and provider execution.
@@ -211,7 +213,9 @@ Order accepted removal intent against concurrent Customer actions. Final deletio
 - Durably accept removal intent before cleanup. Admission checks for setup, new reports, purchases, and access must observe it. Previously accepted decisions remain valid; replay follows [[customers#Removal|the retained-record exception]].
 - Read removal and operation state inside invariant-preserving transactions. A conflicting transaction must reread it before retrying. Provider completion and notification processing must not reactivate a Customer whose removal was accepted.
 - Retain identity, provider associations, operation progress, and required recovery evidence until cleanup is confirmed. Failed or unknown cleanup does not permit final deletion.
-- Accept final deletion of the Customer and its owned billing records together. Preserve shared catalog records and unrelated Customer data. Delete the Customer-scoped recovery records only when no required cleanup depends on them.
+- Admit Customer DELETE only after complete current-attempt discovery, pagination, and required cleanup. Accept its original request against unchanged native Customer identity and `removalId`. The durable DELETE request records that prerequisites passed; no separate inventory or discovery flag is required.
+- After DELETE admission, resume its verification or idempotent resend without rediscovery or commercial-history reconstruction. A submitted request alone does not prove deletion.
+- Accept final deletion only with verified scoped provider Customer deletion and unchanged native Customer identity and `removalId`. Delete the Customer and its owned billing records together. Preserve shared catalog records and unrelated Customer data. Delete recovery evidence only when no required cleanup depends on it.
 
 Use [[storage#Jazz transaction acceptance|authority acceptance]] for both local boundaries. [[customers#Removal|Customers]] owns deletion scope and reuse; [[stripeExecution#Completion and recovery|Stripe execution]] owns remote recovery. Jazz logical deletion does not establish physical purge from replicas, logs, or backups.
 

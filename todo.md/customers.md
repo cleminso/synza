@@ -2,6 +2,16 @@
 
 Complete Customer identity, setup, provider synchronization, and removal. The host owns identity mapping and action authorization.
 
+- [x] [done] Simplify disabled-Customer cleanup around durable Customer DELETE admission.
+  - Release recovery: a stopped release retains its frozen schedule target after the observed attachment is cleared. Scoped resource lookup verifies ownership before Customer DELETE.
+  - Contracts: [Removal coordination](../lat.md/architecture/stripeExecution.md#customer-removal-coordination), [Stripe removal](../lat.md/interfaces/stripe.md#customer-removal), and [local acceptance](../lat.md/architecture/storage.md#customer-removal-acceptance).
+  - Outcome: disablement precedes cleanup; known open Checkouts and active/not-started schedules close with no final invoice or proration. Unknown creators and unsafe senders block admission.
+  - Outcome: retained cleanup targets and owner links replace cleanup JSON, discovery flags, and Subscription-ID discovery. Complete current-attempt discovery and pagination precede durable DELETE admission. Cleanup ownership readers exclude commercial-term checks on every path; purchase verification retains them.
+  - Recovery: after admission, verify or resend the original idempotent DELETE without rediscovery or commercial-history reconstruction. Final local deletion requires verified scoped Customer deletion and unchanged native Customer identity and `removalId`.
+  - Evidence: [DELETE admission](../packages/stripe/test/customer/removalAdmission.test.ts), [paid removal](../packages/stripe/test/customer/paidRemoval.test.ts), and [sender ownership](../packages/stripe/test/subscription/senderOwnership.test.ts) cover local state, cleanup progress, and forbidden effects with Stripe transport doubles. No universal post-DELETE Subscription GET remains.
+  - Limits: local evidence only; prior inventory evidence below describes the replaced model. Live Stripe, crash-loss, remote authority, separate-process sender recovery, and existing-store migration remain unverified or outside scope.
+  - Related work: [Stripe execution](stripeExecution.md#remote-mutation-recovery) owns native verified correlation and sender-safe JSON deletion. Cleanup does not infer sender stop from absent JSON without enforced retention invariants.
+
 - [ ] [ready] Implement the agreed Customer lifecycle.
   - Next action: verify the Customer adapter in an approved Stripe sandbox and verify overlapping clients against a shared authority.
   - Steps:
@@ -16,6 +26,7 @@ Complete Customer identity, setup, provider synchronization, and removal. The ho
       - Limits: checks use native Jazz and Stripe transport doubles, with injected acceptance faults. Live Stripe, transport loss, separate-process acceptance, and crash delivery remain unverified.
     - [x] [done] Synchronize after local acceptance. Reuse associations, retain unknown creation evidence, preserve unrelated Stripe metadata, and checkpoint only confirmed results.
     - [x] [done] Accept durable removal intent, retain the Stripe cleanup inventory and step evidence, and require verified cleanup before atomic local deletion.
+      - Superseding work: the cleanup item above replaces the inventory and discovery model and owns its local evidence. This historical completion describes the former model.
     - [x] [done] Connect retained purchase recovery and late Checkout/upgrade notifications to removal through [Stripe execution](stripeExecution.md#remote-mutation-recovery) and [Subscriptions](subscriptions.md). Unresolved work blocks removal until it can be reconciled.
     - [x] [done] Connect upsert/removal and authorized automatic HTTP setup through [Billing API](billingApi.md); use its get/list summaries without duplicating read policy.
       - Outcome: configured instances in both storage modes bind Customer commands and summaries. Authorized HTTP commands use the shared automatic setup operation.

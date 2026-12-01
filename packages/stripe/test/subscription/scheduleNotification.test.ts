@@ -82,6 +82,7 @@ const seedSchedule = Effect.fnUntraced(function* (db: JazzDb) {
   const request = (requestId: string, route: string, parameters: Record<string, unknown>) => ({
     requestId,
     outcome: "verifiedResult" as const,
+    step: requestId === createRequestId ? ("createSchedule" as const) : ("updateSchedule" as const),
     accountId: "acct_local",
     livemode: false,
     method: "POST" as const,
@@ -111,11 +112,11 @@ const seedSchedule = Effect.fnUntraced(function* (db: JazzDb) {
       yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
         planVersionId: version.id,
         subscriptionScheduleId: "sched_local",
-        capturedIntent: {
-          planId: "lower",
-          successUrl: "https://example.test/success",
-          cancelUrl: "https://example.test/cancel",
-        },
+        originalScheduleId: "sched_local",
+        scheduleCreateRequestId: createRequestId,
+        scheduleUpdateRequestId: seed.requestId,
+        sourceCancellationRequestId: null,
+        requestedPlanId: "lower",
         retainedRequests: [
           request(createRequestId, "/v1/subscription_schedules", {
             from_subscription: seed.subscriptionId,
@@ -250,11 +251,7 @@ const seedResume = (
       customerId: fixture.seed.customerRowId,
       planVersionId: fixture.seed.paidVersionId,
       requestedTransition: "resume",
-      capturedIntent: {
-        planId: "paid",
-        successUrl: "https://example.test/success",
-        cancelUrl: "https://example.test/cancel",
-      },
+      requestedPlanId: "paid",
       outcome: "accepted",
       outcomeRecordedAt: new Date(scheduledAt),
       sourceAssignmentId: fixture.seed.sourceAssignmentId,
@@ -538,6 +535,9 @@ describe("Schedule notification acceptance", () => {
               },
             ],
             subscriptionScheduleId: null,
+            originalScheduleId: null,
+            scheduleCreateRequestId: null,
+            scheduleUpdateRequestId: null,
             resultAssignmentId: null,
             outcome: "unresolved",
           }),
@@ -1054,12 +1054,14 @@ describe("Schedule notification acceptance", () => {
         yield* db.serializableTransaction((tx) =>
           Effect.gen(function* () {
             if (evidence === "reorderedJson") {
+              const rows = yield* tx.all(
+                app.synza_stripe_subscription.where({ id: fixture.seed.operationId }),
+              );
               yield* tx.update(app.synza_stripe_subscription, fixture.seed.operationId, {
-                capturedIntent: {
-                  cancelUrl: "https://example.test/cancel",
-                  successUrl: "https://example.test/success",
-                  planId: "lower",
-                },
+                retainedRequests: rows[0]!.retainedRequests!.map((request) => ({
+                  ...request,
+                  parameters: Object.fromEntries(Object.entries(request.parameters!).reverse()),
+                })),
               });
               return;
             }
@@ -1360,7 +1362,7 @@ describe("Schedule notification acceptance", () => {
     }),
   );
 
-  it.effect.each(["unchanged", "changedSuccessor"] as const)(
+  it.effect.each(["unchanged", "changedOriginalCorrelation"] as const)(
     "preserves newer future intent for a superseded receipt with %s evidence",
     (evidence) =>
       Effect.gen(function* () {
@@ -1385,11 +1387,11 @@ describe("Schedule notification acceptance", () => {
               customerId: fixture.seed.customerRowId,
               planVersionId: fixture.input.planVersionId,
               requestedTransition: "selectPlan",
-              capturedIntent: {
-                planId: "lower",
-                successUrl: "https://example.test/success",
-                cancelUrl: "https://example.test/cancel",
-              },
+              requestedPlanId: "lower",
+              accountId: "acct_local",
+              livemode: false,
+              originalScheduleId: "sched_local",
+              scheduleUpdateRequestId: "10000000-0000-4000-8000-000000000002",
               outcome: "scheduled",
               outcomeRecordedAt: new Date(scheduledAt),
               sourceAssignmentId: fixture.seed.sourceAssignmentId,
@@ -1410,6 +1412,7 @@ describe("Schedule notification acceptance", () => {
                 {
                   requestId: metadata.synza_request_id,
                   outcome: "verifiedResult",
+                  step: "updateSchedule",
                   accountId: "acct_local",
                   livemode: false,
                   method: "POST",
@@ -1459,42 +1462,31 @@ describe("Schedule notification acceptance", () => {
           assert.isNotNull(claim);
           let changed: Effect.Success<ReturnType<typeof billingState>> | undefined;
           let notifications = 0;
-          const successorRows = yield* db.all(
-            app.synza_stripe_subscription.where({ id: newer.operationId }),
-          );
-          const successorRequests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-            successorRows[0]!.retainedRequests,
-          );
           const concurrent: JazzDb = {
             ...db,
             serializableTransaction: (body) =>
               db.serializableTransaction(body).pipe(
                 Effect.tap((result) =>
                   Effect.gen(function* () {
-                    // Change valid retained evidence after the successor snapshot has
-                    // left its read transaction, before acceptance can recheck it.
+                    // Retired replay uses local original correlation, not provider
+                    // discovery of the successor. Fence that original snapshot.
                     if (
                       changed ||
                       typeof result !== "object" ||
                       result === null ||
-                      !("operation" in result) ||
-                      typeof result.operation !== "object" ||
-                      result.operation === null ||
-                      !("id" in result.operation) ||
-                      result.operation.id !== newer.operationId
+                      !("binding" in result) ||
+                      typeof result.binding !== "object" ||
+                      result.binding === null ||
+                      !("operation" in result.binding) ||
+                      typeof result.binding.operation !== "object" ||
+                      result.binding.operation === null ||
+                      !("id" in result.binding.operation) ||
+                      result.binding.operation.id !== fixture.seed.operationId
                     )
                       return;
                     yield* db.serializableTransaction((tx) =>
-                      tx.update(app.synza_stripe_subscription, newer.operationId, {
-                        retainedRequests: successorRequests.map(
-                          ({ ownedEmptyMetadataKeys, ...request }) => ({
-                            ...request,
-                            senderFinishedAt: new Date(scheduledAt + 1).toISOString(),
-                            ...(ownedEmptyMetadataKeys
-                              ? { ownedEmptyMetadataKeys: [...ownedEmptyMetadataKeys] }
-                              : {}),
-                          }),
-                        ),
+                      tx.update(app.synza_stripe_subscription, fixture.seed.operationId, {
+                        scheduleUpdateRequestId: crypto.randomUUID(),
                       }),
                     );
                     changed = yield* billingState(db);

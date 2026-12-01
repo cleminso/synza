@@ -12,13 +12,23 @@ Complete durable webhook processing and recovery for selected Stripe operations.
 
 Recover retained paid mutations without activating disabled Customers.
 
+- [x] [done] Promote verified operation correlation to native columns and remove unneeded transport JSON.
+  - Contracts: [Completion and recovery](../lat.md/architecture/stripeExecution.md#completion-and-recovery) and [request context](../lat.md/architecture/stripeSchema.md#retained-request-context).
+  - Outcome: accepted readers use the [native operation groups](../lat.md/architecture/stripeSchema.md#subscription-linkage). Verified correlation and checkpoints are atomic; all steps share immutable account/mode scope. Writers, readers, and fresh-store baselines use the same representation. `requestedPlanId` is unchanged.
+  - Outcome: original invoice and schedule bindings do not follow mutable observations. Bound schedule reentry creates no replacement; delayed creation uses its exact original key. Unresolved cancellation fences the frozen request ID before accepting native verified correlation.
+  - Retention: exact unfinished parameters, active SDK sender entries after business acceptance, negative-closure evidence, and schedule phases remain until no longer needed. JSON deletion requires durable native facts, sender stop, closed dependent work, and no remaining body reader.
+  - Evidence: [native correlation](../packages/stripe/test/subscription/nativeCorrelation.test.ts), [accepted request evidence](../packages/stripe/test/subscription/acceptedRequestEvidence.test.ts), and [sender ownership](../packages/stripe/test/subscription/senderOwnership.test.ts) cover native Jazz state with Stripe transport doubles.
+  - Sender safety: check proof before current-state-only reads and again at acceptance. Causal execution can waive a redundant verification gate, not active-sender retention. Missing JSON or a `verifiedResult` label alone proves no stop.
+  - Limits: local evidence only. Live-provider, crash-loss, remote-authority, and existing-store migration guarantees remain unverified or outside scope. No permanent compact accepted transport JSON, new table, single-slot record, engine, generic pruner, history, expiry, or new API.
+  - Related work: [Customers](customers.md) owns DELETE admission and removal; [Subscriptions](subscriptions.md) owns retained purchase identity and Checkout URL behavior.
+
 - [ ] [ready] Verify retained-request recovery.
   - Contracts: [retained request context](../lat.md/architecture/stripeSchema.md#retained-request-context) and [completion and recovery](../lat.md/architecture/stripeExecution.md#completion-and-recovery).
   - Complete when: affected runtime checks verify request identity, recovery, and safe blocking under these contracts.
   - Evidence: [request schemas](../packages/stripe/src/jazz/stripe.payloads.ts), [Customer synchronization](../packages/stripe/src/customer/syncStripeCustomer.command.ts), [removal recovery](../packages/stripe/src/customer/removeStripeCustomer.command.ts), and [paid removal checks](../packages/stripe/test/customer/paidRemoval.test.ts).
   - Outcome: storage and callers use the [retained request model](../lat.md/architecture/stripeSchema.md#retained-request-context).
   - Evidence: [Checkout creation](../packages/stripe/test/checkout/creation.test.ts), [cleanup progress](../packages/stripe/test/customer/cleanupProgress.test.ts), and [Catalog publication](../packages/stripe/test/catalog/publication.test.ts) cover request identity and recovery facts.
-  - Limits: affected recovery validation is incomplete. Live-provider behavior is unverified. The [fresh-store baseline policy](../lat.md/architecture/schema.md#embedded-json-encoding) applies.
+  - Limits: the native-correlation slice above has local evidence; broader recovery validation remains incomplete. Live-provider behavior is unverified. The [fresh-store baseline policy](../lat.md/architecture/schema.md#embedded-json-encoding) applies.
 
 - [x] [superseded] Review the former billing evidence candidates.
   - Replacement: the [approved redesign](billingEvidence/design.md) selects provider-authoritative paid outcomes, basic invoices, and prepared source binding.
@@ -36,6 +46,7 @@ Recover retained paid mutations without activating disabled Customers.
   - Reuse: ordinary continuation and removal share schedule-creation lookup and [prepared source binding](../lat.md/architecture/stripeExecution.md#subscription-change-coordination). The redesign item above owns remaining acceptance.
   - Evidence: [paid removal checks](../packages/stripe/test/customer/paidRemoval.test.ts) cover grouped and ungrouped resume, interrupted scheduling, creation-checkpoint recovery, late resources, terminal cleanup, and removal after source renewal and termination.
   - Limits: native Jazz and Stripe HTTP doubles. Unfinished senders and unknown creation remain blocked. Live Stripe and separate-process recovery remain unverified.
+  - Superseding work: [Customers](customers.md) replaces cleanup inventory and discovery flags with retained cleanup steps and the durable DELETE barrier. The prior evidence does not validate that replacement.
 
 ## Runtime integration
 

@@ -25,6 +25,8 @@ describe("upgrade removal", () => {
     "resumedPreparation",
     "resumedUnsent",
     "resumedWrongOwner",
+    "multiStep",
+    "acceptedNative",
   ] as const) {
     it.effect(`handles ${mode} work without activation or another upgrade`, () =>
       Effect.gen(function* () {
@@ -40,6 +42,7 @@ describe("upgrade removal", () => {
         };
         let request: RequestStep = {
           requestId,
+          step: "upgrade",
           outcome: "unresolved",
           accountId: "acct_local",
           livemode: false,
@@ -64,6 +67,7 @@ describe("upgrade removal", () => {
         if (mode === "preparation" || mode === "resumedPreparation") {
           request = {
             ...request,
+            step: "clearCancellation",
             parameters: {
               cancel_at_period_end: false,
               metadata: { ...metadata, synza_transition_step: "clearCancellation" },
@@ -74,8 +78,37 @@ describe("upgrade removal", () => {
         if (mode === "unknown") request = { ...request, route: "/v1/subscriptions" };
         const removalId = crypto.randomUUID();
         const { ownedEmptyMetadataKeys, ...storedRequest } = request;
+        const retained = [storedRequest];
+        if (mode === "multiStep") {
+          retained.unshift(
+            {
+              ...storedRequest,
+              requestId: crypto.randomUUID(),
+              step: "clearCancellation",
+              observedResourceId: seed.subscriptionId,
+              parameters: { cancel_at_period_end: false },
+            },
+            {
+              ...storedRequest,
+              requestId: crypto.randomUUID(),
+              step: "configureCardCollection",
+              observedResourceId: seed.subscriptionId,
+              parameters: { payment_settings: { payment_method_types: ["card"] } },
+            },
+          );
+        }
         yield* db.serializableTransaction((tx) =>
           Effect.gen(function* () {
+            if (mode === "acceptedNative") {
+              yield* tx.update(app.synza_stripe_subscription, seed.sourceOperationId, {
+                accountId: "acct_local",
+                livemode: false,
+                sourceSubscriptionId: seed.subscriptionId,
+                upgradeRequestId: crypto.randomUUID(),
+                upgradeInvoiceId: "in_accepted",
+                retainedRequests: [],
+              });
+            }
             if (mode.startsWith("resumed")) {
               const original = (yield* tx.all(
                 app.synza_stripe_subscription.where({ id: seed.sourceOperationId }),
@@ -92,6 +125,8 @@ describe("upgrade removal", () => {
             }
             yield* tx.update(app.synza_customers, seed.customerRowId, { removalId });
             yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
+              accountId: "acct_local",
+              livemode: false,
               preparedSourceOperationId:
                 mode === "resumedWrongOwner" ? crypto.randomUUID() : seed.sourceOperationId,
               preparedSourceItemId: seed.subscriptionItemId,
@@ -103,14 +138,12 @@ describe("upgrade removal", () => {
               retainedRequests:
                 mode === "unsent" || mode === "resumedUnsent"
                   ? []
-                  : [
-                      {
-                        ...storedRequest,
-                        ...(ownedEmptyMetadataKeys
-                          ? { ownedEmptyMetadataKeys: [...ownedEmptyMetadataKeys] }
-                          : {}),
-                      },
-                    ],
+                  : retained.map((entry) => ({
+                      ...entry,
+                      ...(ownedEmptyMetadataKeys
+                        ? { ownedEmptyMetadataKeys: [...ownedEmptyMetadataKeys] }
+                        : {}),
+                    })),
             });
           }),
         );
@@ -166,19 +199,10 @@ describe("upgrade removal", () => {
             removalId,
           ),
         );
-        if (mode === "unfinished" || mode === "unknown" || mode === "resumedWrongOwner") {
+        if (mode === "unfinished" || mode === "unknown") {
           assert.strictEqual(result._tag, "Failure");
           assert.isEmpty(mutations);
           assert.deepStrictEqual(yield* billingState(db), before);
-          return;
-        }
-        if (mode === "nonterminal") {
-          assert.strictEqual(result._tag, "Failure");
-          assert.deepStrictEqual(
-            (yield* billingState(db)).stripeSubscriptions,
-            before.stripeSubscriptions,
-          );
-          assert.deepStrictEqual(mutations, [`DELETE /v1/customers/${seed.stripeCustomerId}`]);
           return;
         }
         assert.strictEqual(result._tag, "Success");

@@ -625,11 +625,20 @@ describe("cross-currency Checkout", () => {
           accepted.subscriptions.filter((row) => row.planVersionId === seed.targetVersionId),
           1,
         );
-        assert.deepStrictEqual(
-          accepted.stripeSubscriptions
-            .find((row) => row.id === seed.operationId)!
-            .retainedRequests!.find((request) => request.requestId === cancellation.requestId),
-          cancellation,
+        const acceptedOperation = accepted.stripeSubscriptions.find(
+          (row) => row.id === seed.operationId,
+        )!;
+        assert.include(acceptedOperation, {
+          sourceCancellationRequestId: cancellation.requestId,
+          accountId: cancellation.accountId,
+          livemode: cancellation.livemode,
+          outcome: "accepted",
+          sourceSubscriptionId: seed.subscriptionId,
+        });
+        assert.isFalse(
+          acceptedOperation.retainedRequests!.some(
+            (request) => request.requestId === cancellation.requestId,
+          ),
         );
         if (phase === "renewed") {
           assert.deepStrictEqual(
@@ -1001,14 +1010,17 @@ describe("cross-currency Checkout", () => {
         assert.deepStrictEqual(yield* consumeCheckoutCompleted(options, claim), { changed: true });
         const accepted = yield* readStripeOperation(db, seed.operationId);
         assert.strictEqual(accepted.outcome, "accepted");
-        const confirmed = accepted.retainedRequests!.find(
-          (request) => request.requestId === cancellation.requestId,
-        )!;
-        assert.deepStrictEqual(confirmed, {
-          ...cancellation,
-          outcome: "verifiedResult",
-          observedResourceId: seed.subscriptionId,
+        assert.include(accepted, {
+          sourceCancellationRequestId: cancellation.requestId,
+          accountId: cancellation.accountId,
+          livemode: cancellation.livemode,
+          sourceSubscriptionId: seed.subscriptionId,
         });
+        assert.isFalse(
+          accepted.retainedRequests!.some(
+            (request) => request.requestId === cancellation.requestId,
+          ),
+        );
         assert.lengthOf(
           transport.requests.filter((request) => request.method !== "GET"),
           2,

@@ -87,9 +87,6 @@ const admitSync = Effect.fnUntraced(function* (
       const customer = yield* requireCustomer(tx, tables, customerId, null);
       const association = yield* readAssociation(tx, tables, customerId);
       const current = association?.retainedRequests ?? [];
-      if (association?.removalCleanup) {
-        return yield* unknownOutcome("Stripe Customer cleanup has started.");
-      }
       if (current.length > 1) {
         return yield* unknownOutcome(
           "Customer has multiple retained Stripe synchronization requests.",
@@ -314,6 +311,8 @@ export const reconcileSync = Effect.fnUntraced(function* (
   request: RequestStep,
 ) {
   if (
+    // Recovery clears the retained request. Keep independent stop proof until then:
+    // a paused SDK retry must not outlive the association's removal barrier.
     !request.senderFinishedAt ||
     !sameDestination(request, connection) ||
     (request.outcome !== "unresolved" && request.outcome !== "verifiedResult") ||

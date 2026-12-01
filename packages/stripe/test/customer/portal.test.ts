@@ -258,86 +258,119 @@ describe("trusted configured Customer portal", () => {
   );
 
   // @lat: [[provider#Customer synchronization]]
-  it.effect("recovers the stored verified Customer without outcomeObservedAt", () =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const customer = yield* seedCustomer(db);
-      let rejectedCheckpoint = false;
-      const failing: JazzDb = {
-        ...db,
-        serializableTransaction: (body) =>
-          db.serializableTransaction((tx) =>
-            body({
-              ...tx,
-              update: Effect.fnUntraced(function* (table, id, data, updateOptions) {
-                yield* tx.update(table, id, data, updateOptions);
-                if (!Object.is(table, app.synza_stripe_customer) || rejectedCheckpoint) return;
-                const rows = yield* tx.all(
-                  app.synza_stripe_customer.where({ customerId: customer.id }),
-                );
-                if (rows[0]?.stripeCustomerId === "cus_portal") {
-                  rejectedCheckpoint = true;
-                  return yield* new JazzError({
-                    operation: "update",
-                    cause: new Error("Injected association checkpoint failure."),
-                  });
-                }
+  it.effect.each(["stopped", "verifiedWithoutStop", "metadataWithoutStop"] as const)(
+    "requires stopped synchronization before retiring %s evidence",
+    (scenario) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const customer = yield* seedCustomer(db);
+        let rejectedCheckpoint = false;
+        const failing: JazzDb = {
+          ...db,
+          serializableTransaction: (body) =>
+            db.serializableTransaction((tx) =>
+              body({
+                ...tx,
+                update: Effect.fnUntraced(function* (table, id, data, updateOptions) {
+                  yield* tx.update(table, id, data, updateOptions);
+                  if (!Object.is(table, app.synza_stripe_customer) || rejectedCheckpoint) return;
+                  const rows = yield* tx.all(
+                    app.synza_stripe_customer.where({ customerId: customer.id }),
+                  );
+                  if (rows[0]?.stripeCustomerId === "cus_portal") {
+                    rejectedCheckpoint = true;
+                    return yield* new JazzError({
+                      operation: "update",
+                      cause: new Error("Injected association checkpoint failure."),
+                    });
+                  }
+                }),
               }),
-            }),
-          ),
-      };
-      const { transport, httpClient } = makePortalTransport();
-      const billing = yield* startStripeBilling({
-        ...portalOptions,
-        db: failing,
-        stripeConfig: { httpClient },
-      });
-      const before = yield* billingState(db);
-      const error = yield* Effect.flip(billing.effects.customerPortal({ customerId, returnUrl }));
-      assert.strictEqual(error.code, "SERVICE_UNAVAILABLE");
-      assert.isTrue(rejectedCheckpoint);
-      const interrupted = yield* billingState(db);
-      assert.lengthOf(interrupted.stripeCustomers, 1);
-      assert.isNull(interrupted.stripeCustomers[0]!.stripeCustomerId);
-      const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-        interrupted.stripeCustomers[0]!.retainedRequests,
-      );
-      assert.lengthOf(requests, 1);
-      const key = transport.requests.find((request) => request.path === "/v1/customers")!.headers[
-        "Idempotency-Key"
-      ];
-      ok(typeof key === "string");
-      assert.deepInclude(requests[0], {
-        requestId: key,
-        outcome: "verifiedResult",
-        observedResourceId: "cus_portal",
-      });
-      assert.isString(requests[0]!.senderFinishedAt);
-      assert.isEmpty(transport.requests.filter((request) => request.path === portalRoute));
-      assert.deepStrictEqual({ ...interrupted, stripeCustomers: before.stripeCustomers }, before);
+            ),
+        };
+        const { transport, httpClient } = makePortalTransport();
+        const billing = yield* startStripeBilling({
+          ...portalOptions,
+          db: failing,
+          stripeConfig: { httpClient },
+        });
+        const before = yield* billingState(db);
+        const error = yield* Effect.flip(billing.effects.customerPortal({ customerId, returnUrl }));
+        assert.strictEqual(error.code, "SERVICE_UNAVAILABLE");
+        assert.isTrue(rejectedCheckpoint);
+        const interrupted = yield* billingState(db);
+        assert.lengthOf(interrupted.stripeCustomers, 1);
+        assert.isNull(interrupted.stripeCustomers[0]!.stripeCustomerId);
+        const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
+          interrupted.stripeCustomers[0]!.retainedRequests,
+        );
+        assert.lengthOf(requests, 1);
+        const key = transport.requests.find((request) => request.path === "/v1/customers")!.headers[
+          "Idempotency-Key"
+        ];
+        ok(typeof key === "string");
+        assert.deepInclude(requests[0], {
+          requestId: key,
+          outcome: "verifiedResult",
+          observedResourceId: "cus_portal",
+        });
+        assert.isString(requests[0]!.senderFinishedAt);
+        assert.isEmpty(transport.requests.filter((request) => request.path === portalRoute));
+        assert.deepStrictEqual({ ...interrupted, stripeCustomers: before.stripeCustomers }, before);
 
-      // @lat: [[stripeSchema#Stripe tables#Retained request context]]
-      const retainedRequests = interrupted.stripeCustomers[0]!.retainedRequests;
-      assert(Array.isArray(retainedRequests));
-      assert.isFalse(Object.hasOwn(retainedRequests[0], "outcomeObservedAt"));
-      assert.deepStrictEqual(yield* billing.effects.customerPortal({ customerId, returnUrl }), {
-        url: portalUrl,
-      });
-      const after = yield* billingState(db);
-      assert.include(after.stripeCustomers[0], {
-        customerId: customer.id,
-        stripeCustomerId: "cus_portal",
-      });
-      assert.deepStrictEqual(after.stripeCustomers[0]!.retainedRequests, []);
-      assert.lengthOf(
-        transport.requests.filter((request) => request.path === "/v1/customers"),
-        1,
-      );
-      const sessions = transport.requests.filter((request) => request.path === portalRoute);
-      assert.lengthOf(sessions, 1);
-      assert.strictEqual(new URLSearchParams(sessions[0]!.body).get("customer"), "cus_portal");
-      assert.deepStrictEqual({ ...after, stripeCustomers: before.stripeCustomers }, before);
-    }),
+        // @lat: [[stripeSchema#Stripe tables#Retained request context]]
+        const retainedRequests = interrupted.stripeCustomers[0]!.retainedRequests;
+        assert(Array.isArray(retainedRequests));
+        assert.isFalse(Object.hasOwn(retainedRequests[0], "outcomeObservedAt"));
+        if (scenario !== "stopped") {
+          const retained = { ...requests[0]! };
+          delete retained.senderFinishedAt;
+          if (scenario === "metadataWithoutStop") {
+            retained.outcome = "unresolved";
+            delete retained.observedResourceId;
+          }
+          yield* db.serializableTransaction((tx) =>
+            tx.update(app.synza_stripe_customer, interrupted.stripeCustomers[0]!.id, {
+              retainedRequests: [
+                {
+                  ...retained,
+                  ownedEmptyMetadataKeys:
+                    retained.ownedEmptyMetadataKeys === undefined
+                      ? undefined
+                      : [...retained.ownedEmptyMetadataKeys],
+                },
+              ],
+            }),
+          );
+          const beforeRecovery = yield* billingState(db);
+          const failure = yield* Effect.flip(
+            billing.effects.customerPortal({ customerId, returnUrl }),
+          );
+          assert.strictEqual(failure.code, "OUTCOME_UNKNOWN");
+          assert.deepStrictEqual(yield* billingState(db), beforeRecovery);
+          assert.isEmpty(transport.requests.filter((request) => request.path === portalRoute));
+          return;
+        }
+        assert.deepStrictEqual(yield* billing.effects.customerPortal({ customerId, returnUrl }), {
+          url: portalUrl,
+        });
+        const after = yield* billingState(db);
+        assert.include(after.stripeCustomers[0], {
+          customerId: customer.id,
+          stripeCustomerId: "cus_portal",
+        });
+        assert.deepStrictEqual(after.stripeCustomers[0]!.retainedRequests, []);
+        assert.lengthOf(
+          transport.requests.filter(
+            (request) => request.path === "/v1/customers" && request.method === "POST",
+          ),
+          1,
+        );
+        const sessions = transport.requests.filter((request) => request.path === portalRoute);
+        assert.lengthOf(sessions, 1);
+        assert.strictEqual(new URLSearchParams(sessions[0]!.body).get("customer"), "cus_portal");
+        assert.deepStrictEqual({ ...after, stripeCustomers: before.stripeCustomers }, before);
+      }),
   );
 
   it.effect("rejects invalid input and absent Customers before writes or provider requests", () =>

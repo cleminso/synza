@@ -86,16 +86,16 @@ const seedScheduledPaid = Effect.fnUntraced(function* (db: JazzDb) {
       });
       yield* tx.update(app.synza_stripe_subscription, original.operationId, {
         planVersionId: version.id,
-        capturedIntent: {
-          planId: version.planId,
-          successUrl: "https://example.test/success",
-          cancelUrl: "https://example.test/cancel",
-        },
+        requestedPlanId: version.planId,
         subscriptionScheduleId: scheduleId,
+        originalScheduleId: scheduleId,
+        scheduleUpdateRequestId: original.requestId,
+        sourceCancellationRequestId: null,
         retainedRequests: [
           {
             requestId: original.requestId,
             outcome: "verifiedResult",
+            step: "updateSchedule",
             accountId: "acct_local",
             livemode: false,
             method: "POST",
@@ -642,7 +642,7 @@ describe("Scheduled paid lifecycle activation", () => {
       else
         yield* db.serializableTransaction((tx) =>
           tx.update(app.synza_stripe_subscription, seed.operationId, {
-            subscriptionScheduleId: "sub_sched_wrong",
+            originalScheduleId: "sub_sched_wrong",
           }),
         );
       const claim = yield* admit(db, seed.input);

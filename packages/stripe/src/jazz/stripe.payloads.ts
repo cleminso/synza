@@ -23,6 +23,17 @@ export const UpgradeParametersSchema = Schema.Struct({
   metadata: Schema.Record(Schema.String, Schema.String),
 });
 
+export const PaidTransitionStepSchema = Schema.Literals([
+  "releaseSchedule",
+  "clearCancellation",
+  "configureCardCollection",
+  "upgrade",
+  "createSchedule",
+  "updateSchedule",
+  "cancelAtPeriodEnd",
+]);
+export type PaidTransitionStep = typeof PaidTransitionStepSchema.Type;
+
 // @lat: [[stripeSchema#Stripe tables#Retained request context]]
 /** Recovery-needed requests, not history. Reuse and match entries by requestId, not position. */
 export const RequestStepSchema = Schema.Struct({
@@ -30,6 +41,8 @@ export const RequestStepSchema = Schema.Struct({
   requestId: Schema.String.check(Schema.isUUID()),
   /** Known result; an HTTP 500 or 409 alone does not confirm failure. */
   outcome: Schema.Literals(["unresolved", "verifiedResult", "confirmedFailure"]),
+  /** Paid-transition classification while original execution context remains needed. */
+  step: Schema.optionalKey(PaidTransitionStepSchema),
   /** Original destination account; never API credentials. */
   accountId: Schema.optionalKey(Schema.String),
   /** Original destination mode; absence does not mean test mode. */
@@ -73,26 +86,6 @@ export const RetainedRequestsReadSchema = Schema.Array(
     senderFinishedAt: Schema.optionalKey(retainedRequestTimestamp),
   }),
 );
-
-// @lat: [[stripeExecution#Customer removal coordination]]
-// Inventory survives deletion of the remote Customer. Results stay in retainedRequests.
-export const RemovalCleanupSchema = Schema.Struct({
-  discoveryComplete: Schema.Boolean,
-  checkoutSessionIds: Schema.Array(Schema.String),
-  scheduleIds: Schema.Array(Schema.String),
-  subscriptionIds: Schema.Array(Schema.String),
-});
-export type RemovalCleanup = typeof RemovalCleanupSchema.Type;
-
-// @lat: [[billingApi#Purchase request identity and reentry]]
-/** Lasting caller intent, separate from prunable provider request steps. */
-export const CapturedIntentSchema = Schema.Struct({
-  planId: Schema.String,
-  returnUrlBase: Schema.optionalKey(Schema.String),
-  successUrl: Schema.String,
-  cancelUrl: Schema.String,
-});
-export type CapturedIntent = typeof CapturedIntentSchema.Type;
 
 // @lat: [[stripeSchema#Stripe tables#Saved payment method]]
 /** Validate the native card columns together before accepting a projection. */

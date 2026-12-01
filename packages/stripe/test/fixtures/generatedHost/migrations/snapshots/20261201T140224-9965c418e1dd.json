@@ -631,6 +631,18 @@
                   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
                   "type": "string"
                 },
+                "step": {
+                  "enum": [
+                    "releaseSchedule",
+                    "clearCancellation",
+                    "configureCardCollection",
+                    "upgrade",
+                    "createSchedule",
+                    "updateSchedule",
+                    "cancelAtPeriodEnd"
+                  ],
+                  "type": "string"
+                },
                 "targetResourceId": {
                   "type": "string"
                 }
@@ -643,47 +655,6 @@
           "type": "Json"
         },
         "name": "retainedRequests",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "schema": {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "additionalProperties": true,
-            "properties": {
-              "checkoutSessionIds": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "discoveryComplete": {
-                "type": "boolean"
-              },
-              "scheduleIds": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "subscriptionIds": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              }
-            },
-            "required": [
-              "discoveryComplete",
-              "checkoutSessionIds",
-              "scheduleIds",
-              "subscriptionIds"
-            ],
-            "type": "object"
-          },
-          "type": "Json"
-        },
-        "name": "removalCleanup",
         "nullable": true
       },
       {
@@ -1054,6 +1025,18 @@
                   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
                   "type": "string"
                 },
+                "step": {
+                  "enum": [
+                    "releaseSchedule",
+                    "clearCancellation",
+                    "configureCardCollection",
+                    "upgrade",
+                    "createSchedule",
+                    "updateSchedule",
+                    "cancelAtPeriodEnd"
+                  ],
+                  "type": "string"
+                },
                 "targetResourceId": {
                   "type": "string"
                 }
@@ -1134,29 +1117,65 @@
       },
       {
         "column_type": {
-          "schema": {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "additionalProperties": true,
-            "properties": {
-              "cancelUrl": {
-                "type": "string"
-              },
-              "planId": {
-                "type": "string"
-              },
-              "returnUrlBase": {
-                "type": "string"
-              },
-              "successUrl": {
-                "type": "string"
-              }
-            },
-            "required": ["planId", "successUrl", "cancelUrl"],
-            "type": "object"
-          },
-          "type": "Json"
+          "type": "Text"
         },
-        "name": "capturedIntent",
+        "name": "requestedPlanId",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "accountId",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Boolean"
+        },
+        "name": "livemode",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "upgradeRequestId",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "upgradeInvoiceId",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "originalScheduleId",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "scheduleCreateRequestId",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "scheduleUpdateRequestId",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "sourceCancellationRequestId",
         "nullable": true
       },
       {
@@ -1419,6 +1438,18 @@
                 "senderFinishedAt": {
                   "format": "date-time",
                   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+                  "type": "string"
+                },
+                "step": {
+                  "enum": [
+                    "releaseSchedule",
+                    "clearCancellation",
+                    "configureCardCollection",
+                    "upgrade",
+                    "createSchedule",
+                    "updateSchedule",
+                    "cancelAtPeriodEnd"
+                  ],
                   "type": "string"
                 },
                 "targetResourceId": {

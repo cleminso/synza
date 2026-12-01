@@ -136,11 +136,7 @@ const seedSource = Effect.fnUntraced(function* (db: JazzDb) {
         customerId: customer.id,
         planVersionId: source.id,
         requestedTransition: "selectPlan",
-        capturedIntent: {
-          planId: "paid",
-          successUrl: "https://example.test",
-          cancelUrl: "https://example.test",
-        },
+        requestedPlanId: "paid",
         outcome: "accepted",
         resultAssignmentId: assignment.id,
         subscriptionId: "sub_source",
@@ -156,11 +152,7 @@ const seedSource = Effect.fnUntraced(function* (db: JazzDb) {
         planVersionId: target.id,
         requestedTransition: "selectPlan",
         requestKey: crypto.randomUUID(),
-        capturedIntent: {
-          planId: "higher",
-          successUrl: "https://example.test",
-          cancelUrl: "https://example.test",
-        },
+        requestedPlanId: "higher",
         outcome: "unresolved",
         sourceAssignmentId: assignment.id,
         sourceSubscriptionId: "sub_source",
@@ -378,11 +370,7 @@ describe("paid source preparation", () => {
             ? tx.update(app.synza_stripe_subscription, seed.operationId, {
                 requestedTransition: "resume",
                 planVersionId: seed.sourceVersionId,
-                capturedIntent: {
-                  planId: "paid",
-                  successUrl: "https://example.test",
-                  cancelUrl: "https://example.test",
-                },
+                requestedPlanId: "paid",
               })
             : tx.update(app.synza_products, seed.targetVersionId, { amountMinor: 1000n }),
         );
@@ -505,14 +493,12 @@ describe("paid source preparation", () => {
       transport.line.period.start = scheduledAt / 1000;
       yield* db.serializableTransaction((tx) =>
         tx.update(app.synza_stripe_subscription, seed.ownerId, {
-          retainedRequests: [
-            {
-              requestId: crypto.randomUUID(),
-              outcome: "verifiedResult",
-              observedResourceId: "in_source",
-              parameters: { metadata: { synza_transition_step: "upgrade" } },
-            },
-          ],
+          accountId: "acct_local",
+          livemode: false,
+          sourceSubscriptionId: transport.subscription.id,
+          upgradeRequestId: crypto.randomUUID(),
+          upgradeInvoiceId: "in_source",
+          retainedRequests: [],
         }),
       );
       const stripe = yield* makeStripeClient("local", { httpClient: transport.httpClient });
@@ -557,6 +543,11 @@ describe("paid source preparation", () => {
             stripeConfig: { httpClient: transport.httpClient, maxNetworkRetries: 0 },
           },
           seed.operationId,
+          {
+            successUrl: "https://example.test/success",
+            cancelUrl: "https://example.test/cancel",
+            approvedReturnOrigins: ["https://example.test"],
+          },
         ),
       );
       assert.isTrue(injected);

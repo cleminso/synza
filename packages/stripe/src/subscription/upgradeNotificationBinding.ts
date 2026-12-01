@@ -5,8 +5,9 @@ import { SynzaError } from "synza/error";
 
 import { RetainedRequestsReadSchema } from "#jazz/stripe.payloads.ts";
 
+import { checkOperationCorrelation } from "./acceptedRequestEvidence.ts";
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
-import { decodeUpgradeRequest, paidTransitionStep } from "./paidTransition.storage.ts";
+import { decodeUpgradeRequest } from "./paidTransition.storage.ts";
 
 export type UpgradeBindingTables = Pick<
   PaidPurchaseTables,
@@ -58,29 +59,42 @@ export const readUpgradeNotificationBinding = Effect.fnUntraced(function* (
     const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
       operation.retainedRequests ?? [],
     ).pipe(Effect.mapError(unknown));
-    const upgrades = requests.filter((request) => paidTransitionStep(request) === "upgrade");
+    yield* checkOperationCorrelation(operation, requests).pipe(Effect.mapError(unknown));
+    const upgrades = requests.filter((request) => request.step === "upgrade");
     if (upgrades.length > 1) return yield* Effect.fail(unknown());
     const request = upgrades[0];
-    if (!request) continue;
-    if (operation.outcome === "unresolved" && !request.observedResourceId) unboundUpgrade = true;
-    const exactInvoice = input.invoiceId !== null && request.observedResourceId === input.invoiceId;
+    const requestId = operation.upgradeRequestId ?? request?.requestId;
+    const invoiceId = operation.upgradeInvoiceId ?? request?.observedResourceId;
+    if (!requestId) {
+      if (
+        operation.preparedSourceInvoiceId !== null &&
+        input.operationId === operation.id &&
+        input.planVersionId === operation.planVersionId
+      )
+        return yield* Effect.fail(unknown());
+      continue;
+    }
+    if (operation.outcome === "unresolved" && !invoiceId) unboundUpgrade = true;
+    const exactInvoice = input.invoiceId !== null && invoiceId === input.invoiceId;
     const exactRequest =
-      request.requestId === input.requestKey ||
+      requestId === input.requestKey ||
       (input.operationId === operation.id &&
-        input.metadataRequestId === request.requestId &&
+        input.metadataRequestId === requestId &&
         input.planVersionId === operation.planVersionId);
     if (!exactInvoice && !exactRequest) continue;
-    if (
-      request.observedResourceId &&
-      input.invoiceId &&
-      request.observedResourceId !== input.invoiceId
-    ) {
-      if (request.requestId === input.requestKey) return yield* Effect.fail(unknown());
+    if (invoiceId && input.invoiceId && invoiceId !== input.invoiceId) {
+      if (requestId === input.requestKey) return yield* Effect.fail(unknown());
       // Copied target metadata cannot replace the frozen original invoice.
       continue;
     }
-    yield* decodeUpgradeRequest(request, operation).pipe(Effect.mapError(unknown));
-    if (request.accountId !== identity.accountId || request.livemode !== identity.livemode)
+    if (operation.outcome === "accepted" || operation.outcome === "terminalUnpaid") {
+      if (!operation.upgradeRequestId || !operation.upgradeInvoiceId)
+        return yield* Effect.fail(unknown());
+    } else {
+      if (!request) return yield* Effect.fail(unknown());
+      yield* decodeUpgradeRequest(request, operation).pipe(Effect.mapError(unknown));
+    }
+    if (operation.accountId !== identity.accountId || operation.livemode !== identity.livemode)
       return yield* Effect.fail(unknown());
     candidates.push({ operation, request, customer });
   }

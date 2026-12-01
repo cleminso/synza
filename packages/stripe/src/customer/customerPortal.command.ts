@@ -10,7 +10,6 @@ import {
   customerTransaction,
   readAssociation,
   requireCustomer,
-  unknownOutcome,
   type StripeCustomerOptions,
 } from "./customer.storage.ts";
 import { synchronizeCustomer } from "./syncStripeCustomer.command.ts";
@@ -44,9 +43,6 @@ const readPortalAssociation = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       yield* requireCustomer(tx, options.tables, customerRowId, null);
       const association = yield* readAssociation(tx, options.tables, customerRowId);
-      if (association?.removalCleanup) {
-        return yield* unknownOutcome("Stripe Customer cleanup has started.");
-      }
       return association?.stripeCustomerId;
     }),
   ).pipe(Effect.mapError((error) => new SynzaError(error)));

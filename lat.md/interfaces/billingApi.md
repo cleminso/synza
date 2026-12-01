@@ -155,11 +155,13 @@ Require both `successUrl` and `cancelUrl` for subscription requests, and `return
 
 Require HTTPS; allow HTTP only for loopback development. Reject credentials, control characters, other schemes, and origin-changing relative forms such as `//other.example` or backslash variants. Resolve and validate each destination, then authorize its destination origin before Customer writes or provider work.
 
-Capture the approved frontend base, when supplied, and resolved absolute destinations with the operation. On same-key reentry, load the operation before resolving relative paths. Use its captured base, not current frontend configuration; without a captured base, require absolute retry URLs.
+Resolve each invocation's destinations against its current approved frontend base. Authorize them before Customer writes or provider effects. Do not save the base or destinations as purchase intent, and do not compare URLs across the purchase key's lifetime.
 
-Compare the resulting absolute destinations with the captured destinations. An explicitly supplied matching absolute URL is equivalent to a relative path resolved against the captured base. A different destination conflicts before new billing effects. Reuse captured URLs and provider parameters.
+The first durably accepted Checkout request freezes its absolute `success_url` and `cancel_url` in the original provider parameters. An existing request wins over later invocation URLs. Changed URLs do not replace a Session or change its parameters.
 
-Revalidate and reauthorize the captured destinations under current policy on every retry. If a captured destination is no longer approved, reject without new billing effects; do not substitute the current frontend base. Exact configuration names and request shapes remain interface completion.
+Before resending a frozen Checkout request or returning its Checkout continuation, revalidate and reauthorize its frozen URLs under current policy. Reject that action if approval is lost; do not substitute new URLs.
+
+Terminal replay and payment processing do not use a navigation-policy gate. Input validation and action authorization still apply to calls. First Checkout creation for an unprepared operation requires authorized caller context; internal processing gains no autonomous first-creation capability.
 
 [[authorization#Host boundary#HTTP controls|HTTP controls]] owns CORS and cookie-request protection, separately from destination approval, action authorization, and Jazz permissions.
 
@@ -243,9 +245,9 @@ An unknown outcome retains available original-operation correlation. It does not
 `requestKey` is optional on Promise, Effect, and client `subscribe` calls. Synza owns billing coordination and recovery, including different-Plan cross-currency replacements.
 
 - When omitted, Synza generates one key per invocation and reuses it for internal retries. Separate calls receive separate keys; generated keys do not provide reentry across calls or page reloads.
-- Callers can supply a stable string key for retries across separate calls, reloads, or server jobs. Preserve that key and unchanged inputs, including after a lost response. Example keys do not prescribe a format.
+- Callers can supply a stable string key for retries across separate calls, reloads, or server jobs. Preserve that key and requested logical Plan ID, including after a lost response. Example keys do not prescribe a format.
 
-[[purchases#Identity and captured intent|Purchases]] owns key scope and captured intent. Its [[purchases#Reentry and replay|reentry rules]] and [[purchases#Retention and closure|retention rules]] govern matching input, historical outcomes, and closure. [[billingApi#Return destinations|Return destinations]] owns URL validation and comparison.
+[[purchases#Identity and captured intent|Purchases]] owns key scope and retained selection. Its [[purchases#Reentry and replay|reentry rules]] and [[purchases#Retention and closure|retention rules]] govern matching identity, historical outcomes, and closure. [[billingApi#Return destinations|Return destinations]] owns invocation approval and frozen Checkout URLs.
 
 This section retains the public request-key contract for source references. It adds no public recovery method or new purchase entity.
 
@@ -294,7 +296,7 @@ The host authenticates, resolves the Customer, and authorizes the action in this
 
 Configured instances implement routing, validation, identification, and HTTP error encoding. `identify` is optional for trusted-server and webhook-only use; Customer HTTP commands reject access when it is absent.
 
-Automatic setup checks retained purchase intent and destinations in its acceptance transaction, before Customer writes. Terminal purchase replay skips setup, including during removal while retained records exist. Unresolved work does not gain that exception.
+Automatic setup checks retained purchase identity in its acceptance transaction, before Customer writes. Invocation destinations require approval before writes. Terminal purchase replay skips setup and navigation-policy checks, including during removal while retained records exist. Unresolved work does not gain the setup exception.
 
 Return null for failed identification (`UNAUTHENTICATED`, HTTP 401). Signal action denial with `SynzaError` code `FORBIDDEN` (HTTP 403). Unexpected callback exceptions become `INTERNAL_ERROR` with a safe HTTP 500 message. No separate authorization callback or callback-only error type is required.
 

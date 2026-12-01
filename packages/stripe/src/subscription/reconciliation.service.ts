@@ -25,12 +25,12 @@ import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { completeListEffect, resourceId } from "#internal/stripeResource.ts";
 import { readInvoiceRevision } from "#invoice/projection.storage.ts";
 import {
-  CapturedIntentSchema,
   RetainedRequestsReadSchema,
   RequestStepSchema,
   UpgradeParametersSchema,
 } from "#jazz/stripe.payloads.ts";
 
+import { checkOperationCorrelation, compactAcceptedRequests } from "./acceptedRequestEvidence.ts";
 import { verifySubscriptionEvidence } from "./evidence.provider.ts";
 import { recordVerifiedInvoice } from "./invoiceEvidence.storage.ts";
 import {
@@ -39,7 +39,6 @@ import {
   readAssignmentObservation,
 } from "./observation.storage.ts";
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
-import { paidTransitionStep } from "./paidTransition.storage.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import { readAppliedTerms, readPreparedSource } from "./subscriptionFacts.ts";
 import { verifyAppliedSubscriptionTerms, verifyPrice } from "./terms.provider.ts";
@@ -98,6 +97,7 @@ const readOperation = Effect.fnUntraced(function* (
 ) {
   const rows = yield* tx.all(tables.synza_stripe_subscription.where({ id: operationId }));
   if (rows.length !== 1 || !rows[0]) return yield* Effect.fail(unknownEvidence());
+  yield* checkOperationCorrelation(rows[0]).pipe(Effect.mapError(unknownEvidence));
   return rows[0];
 });
 
@@ -173,7 +173,8 @@ export const resolveSourceObservationOwner = Effect.fnUntraced(function* (
   const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
     observed.retainedRequests ?? [],
   ).pipe(Effect.mapError(unknownEvidence));
-  const upgrades = requests.filter((request) => paidTransitionStep(request) === "upgrade");
+  yield* checkOperationCorrelation(observed, requests).pipe(Effect.mapError(unknownEvidence));
+  const upgrades = requests.filter((request) => request.step === "upgrade");
   if (upgrades.length > 1) return yield* Effect.fail(unknownEvidence());
   const upgrade = upgrades[0];
   const context = yield* Effect.try({
@@ -185,13 +186,25 @@ export const resolveSourceObservationOwner = Effect.fnUntraced(function* (
     (crossCurrency
       ? ["cancelAtPeriodEnd"]
       : ["upgrade", "clearCancellation", "configureCardCollection"]
-    ).includes(paidTransitionStep(request) ?? ""),
+    ).includes(request.step ?? ""),
   );
-  if (mutations.length === 0) return yield* Effect.fail(unknownEvidence());
-  if (crossCurrency && mutations.length !== 1) return yield* Effect.fail(unknownEvidence());
-  for (const request of mutations) {
+  const completed = observed.outcome === "accepted" || observed.outcome === "terminalUnpaid";
+  if (completed) {
+    if (
+      (crossCurrency ? !observed.sourceCancellationRequestId : !observed.upgradeRequestId) ||
+      !observed.accountId ||
+      (expected &&
+        (observed.accountId !== expected.accountId || observed.livemode !== expected.livemode))
+    )
+      return yield* Effect.fail(unknownEvidence());
+  } else if (mutations.length === 0 || (crossCurrency && mutations.length !== 1))
+    return yield* Effect.fail(unknownEvidence());
+  for (const request of completed ? [] : mutations) {
     const metadata = request.parameters?.metadata;
-    const step = paidTransitionStep(request);
+    const step = request.step;
+    // A verified label on unresolved business work does not replace original
+    // execution evidence or authorize a current-state-only observation.
+    if (!request.parameters) return yield* Effect.fail(unknownEvidence());
     if (
       step === "cancelAtPeriodEnd" &&
       (Object.keys(request.parameters!).length !== 2 ||
@@ -254,7 +267,7 @@ export const resolveSourceObservationOwner = Effect.fnUntraced(function* (
     try: () => readAppliedTerms(owner, true),
     catch: unknownEvidence,
   });
-  if (upgrade) {
+  if (upgrade && !completed) {
     const parameters = yield* Schema.decodeUnknownEffect(UpgradeParametersSchema, {
       onExcessProperty: "error",
     })(upgrade.parameters).pipe(Effect.mapError(unknownEvidence));
@@ -274,6 +287,15 @@ const readScheduledCorrelation = Effect.fnUntraced(function* (
   expected: ReconciliationIdentity,
   targetKind: "free" | "paid",
 ) {
+  yield* checkOperationCorrelation(operation).pipe(Effect.mapError(unknownEvidence));
+  if (
+    operation.accountId !== expected.accountId ||
+    operation.livemode !== expected.livemode ||
+    (targetKind === "free"
+      ? !operation.sourceCancellationRequestId
+      : !operation.originalScheduleId || !operation.scheduleUpdateRequestId)
+  )
+    return yield* Effect.fail(unknownEvidence());
   const subscriptions: SubscriptionTables["synza_subscriptions"] = tables.synza_subscriptions;
   const assignments = yield* tx.all(subscriptions.where({ customerId: operation.customerId }));
   const assignment = assignments.find((row) => row.id === operation.resultAssignmentId);
@@ -289,16 +311,13 @@ const readScheduledCorrelation = Effect.fnUntraced(function* (
   const mappings = source
     ? yield* tx.all(tables.synza_stripe_product.where({ planVersionId: source.planVersionId }))
     : [];
-  const intent = yield* Schema.decodeUnknownEffect(CapturedIntentSchema)(
-    operation.capturedIntent,
-  ).pipe(Effect.mapError(unknownEvidence));
   if (
     operation.requestedTransition !== "selectPlan" ||
     (operation.outcome !== "scheduled" && operation.outcome !== "accepted") ||
     !target ||
     (targetKind === "free" ? target.amountMinor !== null : target.amountMinor === null) ||
     target.id !== expected.planVersionId ||
-    target.planId !== intent.planId ||
+    target.planId !== operation.requestedPlanId ||
     !source ||
     !assignment ||
     assignment.planVersionId !== target.id ||
@@ -367,10 +386,7 @@ const readReconciliation = Effect.fnUntraced(function* (
     (input.kind !== "scheduled" && assignment.activationAcceptedAt === null)
   )
     return yield* Effect.fail(conflict());
-  const intent = yield* Schema.decodeUnknownEffect(CapturedIntentSchema)(
-    operation.capturedIntent,
-  ).pipe(Effect.mapError(unknownEvidence));
-  if (intent.planId !== target.planId) return yield* Effect.fail(unknownEvidence());
+  if (operation.requestedPlanId !== target.planId) return yield* Effect.fail(unknownEvidence());
   const associations = yield* tx.all(
     tables.synza_stripe_customer.where({ customerId: customer.id }),
   );
@@ -382,7 +398,6 @@ const readReconciliation = Effect.fnUntraced(function* (
   if (
     associations.length !== 1 ||
     !association?.stripeCustomerId ||
-    association.removalCleanup ||
     mappings.length !== 1 ||
     !sourceMapping?.mappingVerifiedAt ||
     !sourceMapping.publicationScope ||
@@ -499,6 +514,7 @@ const readReconciliation = Effect.fnUntraced(function* (
       : yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
           operation.retainedRequests,
         ).pipe(Effect.mapError(unknownEvidence));
+  yield* checkOperationCorrelation(operation, requests).pipe(Effect.mapError(unknownEvidence));
   const targetMappings =
     input.kind === "scheduled" && target.amountMinor !== null
       ? yield* tx.all(tables.synza_stripe_product.where({ planVersionId: target.id }))
@@ -671,10 +687,8 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
     if (destination.scope !== captured.scope) return yield* Effect.fail(unknownEvidence());
     if (
       initial.coverageOwner &&
-      initial.coverageOwner.requests.some(
-        (request) =>
-          request.accountId !== destination.accountId || request.livemode !== destination.livemode,
-      )
+      (initial.coverageOwner.observed.accountId !== destination.accountId ||
+        initial.coverageOwner.observed.livemode !== destination.livemode)
     )
       return yield* Effect.fail(unknownEvidence());
     const verifiedAt = yield* DateTime.nowAsDate;
@@ -821,13 +835,11 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
         !mapping.stripeProductId
       )
         return yield* Effect.fail(unknownEvidence());
-      const request = captured.requests.filter(
-        (step) => paidTransitionStep(step) === "updateSchedule",
-      );
+      const request = captured.requests.filter((request) => request.step === "updateSchedule");
       if (
         request.length !== 1 ||
         request[0]?.outcome !== "verifiedResult" ||
-        request[0].observedResourceId !== captured.operation.subscriptionScheduleId ||
+        request[0].observedResourceId !== captured.operation.originalScheduleId ||
         request[0].accountId !== destination.accountId ||
         request[0].livemode !== destination.livemode ||
         !captured.assignment.scheduledFor ||
@@ -905,7 +917,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
                   operation.retainedRequests,
                 ).pipe(Effect.mapError(unknownEvidence));
           const currentSchedule = currentRequests.filter(
-            (step) => paidTransitionStep(step) === "updateSchedule",
+            (request) => request.step === "updateSchedule",
           );
           if (
             currentSchedule.length !== 1 ||
@@ -935,6 +947,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
           });
           yield* tx.update(options.tables.synza_stripe_subscription, input.operationId, {
             outcome: "accepted",
+            retainedRequests: compactAcceptedRequests(operation, currentRequests),
             outcomeRecordedAt: now,
             updatedAt: now,
             subscriptionId: current.subscriptionId,
@@ -970,9 +983,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
       catch: unknownEvidence,
     });
     if (input.kind === "scheduled") {
-      const request = captured.requests.filter(
-        (step) => paidTransitionStep(step) === "cancelAtPeriodEnd",
-      );
+      const request = captured.requests.filter((request) => request.step === "cancelAtPeriodEnd");
       const boundary = captured.assignment.scheduledFor?.getTime();
       if (
         request.length !== 1 ||
@@ -1014,7 +1025,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
               operation.retainedRequests,
             ).pipe(Effect.mapError(unknownEvidence));
             const currentCancellation = currentRequests.filter(
-              (step) => paidTransitionStep(step) === "cancelAtPeriodEnd",
+              (request) => request.step === "cancelAtPeriodEnd",
             );
             if (
               currentCancellation.length !== 1 ||
@@ -1034,6 +1045,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
           });
           yield* tx.update(options.tables.synza_stripe_subscription, input.operationId, {
             outcome: "accepted",
+            retainedRequests: compactAcceptedRequests(current.operation, current.requests),
             outcomeRecordedAt: now,
             updatedAt: now,
             syncedAt: verifiedAt,
@@ -1057,12 +1069,15 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
     }
 
     const endedAt = subscription.status === "canceled" ? subscription.ended_at : null;
-    const ownCancellation = initial.coverageOwner?.requests.find(
-      (request) => paidTransitionStep(request) === "cancelAtPeriodEnd",
-    );
+    const ownCancellation =
+      initial.coverageOwner?.observed.sourceCancellationRequestId ??
+      (initial.coverageOwner?.observed.outcome === "unresolved"
+        ? initial.coverageOwner.requests.find((request) => request.step === "cancelAtPeriodEnd")
+            ?.requestId
+        : undefined);
     if (
       (ownCancellation &&
-        (subscription.metadata[requestMetadataKey] !== ownCancellation.requestId ||
+        (subscription.metadata[requestMetadataKey] !== ownCancellation ||
           subscription.metadata.synza_transition_step !== "cancelAtPeriodEnd" ||
           subscription.schedule !== null)) ||
       subscription.metadata[operationMetadataKey] !==

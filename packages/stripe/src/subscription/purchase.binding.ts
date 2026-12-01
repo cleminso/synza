@@ -45,7 +45,7 @@ export function makePurchaseIntegration(options: {
         requestKey: selection.requestKey,
         planVersionId: selection.target.id,
         requestedTransition: selection.samePlan && !selection.noOp ? "resume" : "selectPlan",
-        capturedIntent: selection.capturedIntent,
+        requestedPlanId: selection.requestedPlanId,
         sourceAssignmentId: selection.source?.id ?? null,
         sourceSubscriptionId: sourceOperation?.subscriptionId ?? null,
         resultAssignmentId: decision.resultAssignmentId,
@@ -84,7 +84,7 @@ export function makePurchaseIntegration(options: {
         yield* readPaidPurchaseSource(tx, tables, purchase.id);
       }
     }, Effect.mapError(billingOperationError)),
-    continuePurchase: Effect.fnUntraced(function* (operationId) {
+    continuePurchase: Effect.fnUntraced(function* (operationId, invocation) {
       const operation = yield* billingTransaction(options.db, (tx) =>
         Effect.gen(function* () {
           const rows = yield* tx.all(tables.synza_stripe_subscription.where({ id: operationId }));
@@ -94,8 +94,12 @@ export function makePurchaseIntegration(options: {
         }),
       ).pipe(Effect.mapError(billingOperationError));
       return yield* operation.sourceSubscriptionId !== null
-        ? continuePaidPurchase({ ...options, apiKey: options.apiKey! }, operationId)
-        : continueCheckoutPurchase({ ...options, apiKey: options.apiKey! }, operationId);
+        ? continuePaidPurchase({ ...options, apiKey: options.apiKey! }, operationId, invocation)
+        : continueCheckoutPurchase(
+            { ...options, apiKey: options.apiKey! },
+            operationId,
+            invocation,
+          );
     }, Effect.mapError(billingOperationError)),
   };
 }

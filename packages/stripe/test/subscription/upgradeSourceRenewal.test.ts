@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { JazzError, type JazzDb } from "jazz-tools/effect";
 
@@ -190,17 +190,10 @@ describe("source renewal after an unpaid upgrade", () => {
       const owner = pending.stripeSubscriptions.find((row) => row.id === seed.sourceOperationId)!;
       const retained = observed.retainedRequests!;
       assert.isNotNull(observed.preparedSourceOperationId);
-      const isPreparation = Schema.is(
-        Schema.Struct({
-          metadata: Schema.Struct({
-            synza_transition_step: Schema.Literals([
-              "clearCancellation",
-              "configureCardCollection",
-            ]),
-          }),
-        }),
+      const preparation = retained.filter(
+        (request) =>
+          request.step === "clearCancellation" || request.step === "configureCardCollection",
       );
-      const preparation = retained.filter((request) => isPreparation(request.parameters));
       assert.isAbove(preparation.length, 0);
       yield* billingTransaction(db, (tx) =>
         Effect.gen(function* () {
@@ -210,6 +203,8 @@ describe("source renewal after an unpaid upgrade", () => {
                 ? seed.futureOperationId
                 : observed.preparedSourceOperationId,
             retainedRequests: scenario === "wrongFrozenOwner" ? retained : preparation,
+            upgradeRequestId: scenario === "wrongFrozenOwner" ? observed.upgradeRequestId : null,
+            upgradeInvoiceId: scenario === "wrongFrozenOwner" ? observed.upgradeInvoiceId : null,
           });
           if (scenario === "preparationWithResume" || scenario === "preparationWithTwoOwners") {
             // Resume retains an assignment; it does not become its creating owner.
@@ -217,7 +212,9 @@ describe("source renewal after an unpaid upgrade", () => {
               customerId: owner.customerId,
               planVersionId: owner.planVersionId,
               requestedTransition: scenario === "preparationWithResume" ? "resume" : "selectPlan",
-              capturedIntent: owner.capturedIntent,
+              requestedPlanId: owner.requestedPlanId,
+              accountId: owner.accountId,
+              livemode: owner.livemode,
               outcome: "accepted",
               outcomeRecordedAt: new Date(scheduledAt),
               subscriptionId: owner.subscriptionId,
@@ -272,7 +269,9 @@ describe("source renewal after an unpaid upgrade", () => {
                   customerId: owner.customerId,
                   planVersionId: owner.planVersionId,
                   requestedTransition: "selectPlan",
-                  capturedIntent: owner.capturedIntent,
+                  requestedPlanId: owner.requestedPlanId,
+                  accountId: owner.accountId,
+                  livemode: owner.livemode,
                   outcome: "accepted",
                   outcomeRecordedAt: new Date(scheduledAt),
                   subscriptionId: owner.subscriptionId,

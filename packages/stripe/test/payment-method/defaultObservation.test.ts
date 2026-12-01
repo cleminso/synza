@@ -58,7 +58,6 @@ it.effect(
           "syncedMetadata",
           "profileSyncedAt",
           "retainedRequests",
-          "removalCleanup",
         ] as const) {
           assert.deepStrictEqual(stored[key], before.stripeCustomers[0]![key]);
         }

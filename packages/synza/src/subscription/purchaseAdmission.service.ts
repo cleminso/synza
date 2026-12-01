@@ -6,12 +6,7 @@ import { findCustomer, validateCustomerId, type CustomerRow } from "#customer/cu
 import { SynzaError } from "#error/synzaError.ts";
 
 import { assignmentStateAt } from "./assignment.model.ts";
-import {
-  captureDestinations,
-  resolveDestinations,
-  PurchaseError,
-  type PurchaseInput,
-} from "./purchase.model.ts";
+import { resolveDestinations, PurchaseError, type PurchaseInput } from "./purchase.model.ts";
 import { selectPaidPurchaseTransition } from "./purchase.policy.ts";
 import type {
   PurchaseAssignmentFacts as PurchaseAssignment,
@@ -39,7 +34,7 @@ const admissionEvidenceError = (error: unknown) =>
       ? new PurchaseError({ code: "INTERNAL_ERROR", message: error.message })
       : invalidEvidence();
 
-type OpenOperation = Omit<PurchaseOperation, "capturedIntent"> & {
+type OpenOperation = PurchaseOperation & {
   readonly hasUnresolvedRequests: boolean;
 };
 
@@ -126,14 +121,15 @@ export const resolvePurchase = Effect.fnUntraced(function* <E>(
     kind: "selection" as const,
     customer,
     requestKey: request.requestKey,
-    capturedIntent: intent.capturedIntent,
+    requestedPlanId: request.planId,
+    invocation: intent.invocation,
     ...(yield* resolveSelection(tx, tables, integration, customer, request.planId)),
   };
 });
 
 // @lat: [[billingApi#Return destinations]]
-// HTTP setup and authoritative acceptance validate retained identity under the
-// same transaction-local rule, before either can write Customer or purchase state.
+// Resolve billing identity before navigation. Nonterminal calls authorize their
+// invocation destinations before Customer or purchase state can change.
 export const resolvePurchaseIntent = Effect.fnUntraced(function* <E>(
   tx: JazzTransaction,
   prepared: Effect.Success<ReturnType<typeof preparePurchase>>,
@@ -147,34 +143,26 @@ export const resolvePurchaseIntent = Effect.fnUntraced(function* <E>(
   if (bindings.length > 1) return yield* invalidEvidence();
   const existing = bindings[0];
   if (existing) {
-    const capture = existing.capturedIntent;
-    if (request.planId !== capture.planId) {
+    if (request.planId !== existing.requestedPlanId) {
       return yield* conflict("Purchase intent differs from the retained request.");
     }
-    const destinations = yield* Effect.try({
-      try: () => resolveDestinations(request, capture.returnUrlBase, approvedOrigins),
-      catch: (error) => (error instanceof PurchaseError ? error : invalidEvidence()),
-    });
-    if (
-      destinations.successUrl !== capture.successUrl ||
-      destinations.cancelUrl !== capture.cancelUrl
-    ) {
-      return yield* conflict("Purchase intent differs from the retained request.");
+    if (existing.outcome !== "unresolved") {
+      return { kind: "retained" as const, operation: existing, invocation: undefined };
     }
-    // Also validate the stored absolute forms, not only the caller's equivalent input.
-    yield* Effect.try({
-      try: () => resolveDestinations(capture, undefined, approvedOrigins),
-      catch: (error) => (error instanceof PurchaseError ? error : invalidEvidence()),
-    });
-    return { kind: "retained" as const, operation: existing, capturedIntent: capture };
   }
   const destinations = yield* Effect.try({
-    try: () => captureDestinations(request, returnUrlBase, approvedOrigins),
+    try: () => resolveDestinations(request, returnUrlBase, approvedOrigins),
     catch: (error) => (error instanceof PurchaseError ? error : invalidEvidence()),
   });
+  const invocation = {
+    successUrl: destinations.successUrl,
+    cancelUrl: destinations.cancelUrl,
+    approvedReturnOrigins: approvedOrigins,
+  };
+  if (existing) return { kind: "retained" as const, operation: existing, invocation };
   return {
     kind: "new" as const,
-    capturedIntent: { planId: request.planId, ...destinations },
+    invocation,
   };
 });
 
@@ -185,7 +173,8 @@ export const resolveCapturedSelection = Effect.fnUntraced(function* <E>(
   operation: PurchaseOperation,
   integration: PurchaseStore<E>,
 ) {
-  const { capturedIntent } = operation;
+  const { requestedPlanId } = operation;
+  if (requestedPlanId === null) return yield* invalidEvidence();
   if (
     customer.removalId !== null ||
     operation.requestKey === null ||
@@ -197,15 +186,8 @@ export const resolveCapturedSelection = Effect.fnUntraced(function* <E>(
     kind: "selection" as const,
     customer,
     requestKey: operation.requestKey,
-    capturedIntent,
-    ...(yield* resolveSelection(
-      tx,
-      tables,
-      integration,
-      customer,
-      capturedIntent.planId,
-      operation,
-    )),
+    requestedPlanId,
+    ...(yield* resolveSelection(tx, tables, integration, customer, requestedPlanId, operation)),
   };
 });
 

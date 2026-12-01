@@ -11,6 +11,7 @@ Track the structural refactor across existing responsibilities. Lat owns contrac
 - [First complexity audit](#first-complexity-audit)
 - [Second architecture audit](#second-architecture-audit)
 - [Purchase dependency proposal](#purchase-dependency-proposal)
+- [Approved retained-state simplification](#approved-retained-state-simplification)
 - [Execution and acceptance](#execution-and-acceptance)
 - [Existing work owners](#existing-work-owners)
 
@@ -154,7 +155,7 @@ Keep startup, instance resources, workers, commands, transaction attempts, and c
 
 Qualifications:
 
-- Replay skips current billing eligibility, not authorization, intent matching, required correlation, or destination-policy checks.
+- Replay skips current billing eligibility, not action authorization, identity matching, or required correlation. [Approved retained-state simplification](#approved-retained-state-simplification) supersedes the former blanket destination-policy requirement.
 - Core owns provider-independent callback trigger rules. Stripe may report accepted changes. No event bus is required.
 - Financial observations and callbacks are responsibilities, not mandatory new modules or services.
 - Free-to-paid Checkout illustrates admission, frozen request, provider work, verification, atomic acceptance, and callback dispatch. Other scenarios retain their own order and acceptance boundaries.
@@ -195,6 +196,21 @@ Outcome: [purchase facts](../packages/stripe/src/subscription/purchase.storage.t
 Preserve function bodies except the error-factory name and selection table annotation. Keep read/validation order, clocks, transaction boundaries, post-write/provider rereads, request identities, and sanitized errors unchanged. This slice removes dependencies; it claims no line-count reduction.
 
 Verify compiler-resolved runtime cycle removal, compiler/type checks, native Node imports, and local scenarios for admission/replay, Checkout completion, upgrades, scheduling, renewal, removal, and restart. Preserve atomic billing/receipt acceptance and forbidden provider effects. Review implementation and any changed test assertions separately.
+
+## Approved retained-state simplification
+
+The implemented retained-state slice replaces obsolete assumptions under the linked Lat contracts. Linked responsibility ledgers own its local evidence and validation limits.
+
+- [Subscriptions](subscriptions.md) owns native requested Plan identity, self-contained terminal replay, and Checkout request-owned URLs.
+- [Customers](customers.md) owns cleanup steps, complete current-attempt discovery, the durable DELETE prerequisite barrier, and final native identity fencing.
+- [Stripe execution](stripeExecution.md#remote-mutation-recovery) owns acceptance-time compaction, essential correlation, and causal execution versus current-state sender proof.
+- [Billing API](billingApi.md) owns invocation destination approval and public-surface parity.
+
+The [native operation groups](../lat.md/architecture/stripeSchema.md#subscription-linkage) replace the earlier pending compact encoding: immutable account/mode, original upgrade invoice/request, original schedule/create/update correlation, and verified source-cancellation request. `requestedPlanId` is unchanged.
+
+Use replacement fresh-store baselines under the existing [schema policy](../lat.md/architecture/schema.md#embedded-json-encoding). No legacy decoder, existing-store migration, or local-data deletion is authorized. This approved baseline change supersedes this record's earlier keep-generated-data constraint only for the affected representation.
+
+Preserve prior evidence as history. Inventory retention, blanket navigation gating, and wire-body-dependent accepted readers do not govern the replacement. [Native correlation](../packages/stripe/test/subscription/nativeCorrelation.test.ts), [sender ownership](../packages/stripe/test/subscription/senderOwnership.test.ts), and [DELETE admission](../packages/stripe/test/customer/removalAdmission.test.ts) provide local evidence. Live-provider, crash-loss, remote-authority, separate-process, and existing-store migration limits remain.
 
 ## Execution and acceptance
 

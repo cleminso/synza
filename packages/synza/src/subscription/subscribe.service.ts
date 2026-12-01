@@ -74,13 +74,21 @@ export const selectSubscription = Effect.fnUntraced(function* <E>(
         }
         if (operation.hasBoundSource) {
           yield* integration.assertExecutable(tx, operation);
-          return { kind: "integration" as const, operationId: operation.id };
+          return {
+            kind: "integration" as const,
+            operationId: operation.id,
+            invocation: resolved.invocation!,
+          };
         }
         const versions = yield* tx.all(tables.synza_products);
         const target = versions.find((version) => version.id === operation.planVersionId);
         if (target?.amountMinor != null) {
           yield* integration.assertExecutable(tx, operation);
-          return { kind: "integration" as const, operationId: operation.id };
+          return {
+            kind: "integration" as const,
+            operationId: operation.id,
+            invocation: resolved.invocation!,
+          };
         }
         if (!operation.localOnly) {
           return yield* Effect.fail(
@@ -117,7 +125,11 @@ export const selectSubscription = Effect.fnUntraced(function* <E>(
         });
         // Revalidate exact captured evidence through the bound integration.
         yield* integration.assertExecutable(tx, operation);
-        return { kind: "integration" as const, operationId: operation.id };
+        return {
+          kind: "integration" as const,
+          operationId: operation.id,
+          invocation: resolved.invocation!,
+        };
       }
 
       const now = yield* DateTime.nowAsDate;
@@ -146,7 +158,7 @@ export const selectSubscription = Effect.fnUntraced(function* <E>(
     }),
   );
   if (accepted.kind === "integration") {
-    const outcome = yield* integration.continuePurchase(accepted.operationId);
+    const outcome = yield* integration.continuePurchase(accepted.operationId, accepted.invocation);
     return { ...outcome, customerId: prepared.request.customerId };
   }
   return {

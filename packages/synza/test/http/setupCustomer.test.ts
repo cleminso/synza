@@ -13,6 +13,7 @@ import type {
   PurchaseOperationFacts,
   PurchaseStore,
 } from "#subscription/purchaseIntegration.model.ts";
+import { selectSubscription } from "#subscription/subscribe.service.ts";
 
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
@@ -74,12 +75,7 @@ const openStore = Effect.fnUntraced(function* () {
       requestKey: "key",
       requestedTransition: "selectPlan",
       outcome,
-      capturedIntent: {
-        planId: "paid",
-        returnUrlBase: "https://old.example/",
-        successUrl: "https://old.example/success",
-        cancelUrl: "https://old.example/cancel",
-      },
+      requestedPlanId: "paid",
       sourceAssignmentId: null,
       resultAssignmentId: "assignment",
       recordedAt: new Date(),
@@ -92,6 +88,58 @@ const openStore = Effect.fnUntraced(function* () {
 });
 
 describe("automatic HTTP Customer setup", () => {
+  it.live.each(["accepted", "scheduled", "confirmedFailure", "terminalUnpaid"] as const)(
+    "replays core $outcome without navigation or provider execution",
+    (outcome) =>
+      Effect.gen(function* () {
+        const { db, options, retain } = yield* openStore();
+        yield* upsertCustomer(db, app, { id: "customer" }, provider);
+        retain((yield* db.all(app.synza_customers))[0]!.id, outcome);
+        const before = yield* db.all(app.synza_subscriptions);
+        const unexpected = () => Effect.die("Terminal replay must not execute a purchase.");
+        const result = yield* selectSubscription(
+          {
+            ...options,
+            returnUrlBase: "invalid base",
+            approvedReturnOrigins: [],
+            integration: {
+              ...options.purchaseIntegration,
+              insert: unexpected,
+              recordOutcome: unexpected,
+              assertExecutable: unexpected,
+              continuePurchase: unexpected,
+            },
+          },
+          {
+            customerId: "customer",
+            ...subscribe.input,
+            successUrl: "changed invalid URL",
+            cancelUrl: "//changed.example",
+          },
+        ).pipe(Effect.result);
+        if (outcome === "accepted" || outcome === "scheduled") {
+          assert.strictEqual(result._tag, "Success");
+          if (result._tag === "Success") {
+            assert.isFalse(result.success.changed);
+            assert.deepStrictEqual(result.success.result, {
+              status: outcome,
+              paymentUrl: null,
+              requiredAction: null,
+            });
+          }
+        } else {
+          assert.strictEqual(result._tag, "Failure");
+          if (result._tag === "Failure") {
+            if (result.failure instanceof SynzaError) {
+              assert.strictEqual(result.failure.code, "CONFLICT");
+            } else {
+              assert.fail("Expected a terminal purchase conflict.");
+            }
+          }
+        }
+        assert.deepStrictEqual(yield* db.all(app.synza_subscriptions), before);
+      }),
+  );
   // @lat: [[billingApi#Return destinations]]
   it.live.each(["subscribe", "customerPortal"] as const)(
     "rejects unauthorized %s destinations before Customer or default writes",
@@ -270,26 +318,35 @@ describe("automatic HTTP Customer setup", () => {
     }),
   );
 
-  it.live("rechecks retained absolute destinations under current policy", () =>
-    Effect.gen(function* () {
-      const { db, options, retain } = yield* openStore();
-      yield* upsertCustomer(db, app, { id: "customer", name: "Original" }, provider);
-      retain((yield* db.all(app.synza_customers))[0]!.id, "accepted");
-      const before = yield* db.all(app.synza_customers);
-      const result = yield* Effect.result(
-        setupHttpCustomer(
-          {
-            ...options,
-            approvedReturnOrigins: ["https://new.example"],
-          },
-          { customerId: "customer", name: "Must not patch" },
-          subscribe,
-        ),
-      );
-      assert.strictEqual(result._tag, "Failure");
-      if (result._tag === "Failure") assert.strictEqual(result.failure.code, "FORBIDDEN");
-      assert.deepStrictEqual(yield* db.all(app.synza_customers), before);
-    }),
+  it.live(
+    "replays terminal identity without inspecting changed destinations or configuration",
+    () =>
+      Effect.gen(function* () {
+        const { db, options, retain } = yield* openStore();
+        yield* upsertCustomer(db, app, { id: "customer", name: "Original" }, provider);
+        retain((yield* db.all(app.synza_customers))[0]!.id, "accepted");
+        const before = yield* db.all(app.synza_customers);
+        const result = yield* Effect.result(
+          setupHttpCustomer(
+            {
+              ...options,
+              returnUrlBase: "not a URL",
+              approvedReturnOrigins: [],
+            },
+            { customerId: "customer", name: "Must not patch" },
+            {
+              ...subscribe,
+              input: {
+                ...subscribe.input,
+                successUrl: "not a URL",
+                cancelUrl: "//changed.example",
+              },
+            },
+          ),
+        );
+        assert.strictEqual(result._tag, "Success");
+        assert.deepStrictEqual(yield* db.all(app.synza_customers), before);
+      }),
   );
 
   // @lat: [[storage#Customer setup acceptance]]
@@ -345,7 +402,7 @@ describe("automatic HTTP Customer setup", () => {
                       {
                         ...operation,
                         requestKey,
-                        capturedIntent: { ...operation.capturedIntent, planId: "different" },
+                        requestedPlanId: "different",
                       },
                     ];
               }).pipe(Effect.mapError((error) => new SynzaError(mapStorageError(error)))),

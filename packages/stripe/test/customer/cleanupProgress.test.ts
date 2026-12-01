@@ -119,7 +119,7 @@ describe("Customer cleanup progress", () => {
               canceled = true;
               data = schedule();
             } else if (method === "GET" && url.pathname === `/v1/subscriptions/${subscriptionId}`) {
-              data = subscription();
+              throw new Error("Subscription GET is unavailable after confirmed Customer DELETE.");
             } else {
               throw new Error(`Unexpected Stripe request: ${method} ${path}`);
             }
@@ -185,12 +185,6 @@ describe("Customer cleanup progress", () => {
         yield* db.serializableTransaction(accept);
         const after = yield* billingState(db);
         const association = after.stripeCustomers[0]!;
-        assert.deepStrictEqual(association.removalCleanup, {
-          discoveryComplete: true,
-          checkoutSessionIds: [checkoutId],
-          scheduleIds: [scheduleId],
-          subscriptionIds: [subscriptionId],
-        });
         const retained = association.retainedRequests!;
         assert.strictEqual(
           retained.find((entry) => entry.targetResourceId === scheduleId)!.requestId,
@@ -200,12 +194,12 @@ describe("Customer cleanup progress", () => {
           ["POST", `/v1/checkout/sessions/${checkoutId}/expire`, checkoutId],
           ["POST", `/v1/subscription_schedules/${scheduleId}/cancel`, scheduleId],
           ["DELETE", `/v1/customers/${stripeCustomerId}`, stripeCustomerId],
-          ["GET", `/v1/subscriptions/${subscriptionId}`, subscriptionId],
         ];
         assert.deepStrictEqual(
           retained.map((entry) => [entry.method, entry.route, entry.targetResourceId]),
           expectedSteps,
         );
+        assert.isFalse(requests.some((request) => request.route.startsWith("/v1/subscriptions")));
         for (const entry of retained) {
           assert.isString(entry.requestId);
           assert.strictEqual(entry.accountId, "acct_local");

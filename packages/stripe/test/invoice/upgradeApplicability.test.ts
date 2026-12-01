@@ -60,19 +60,24 @@ describe("external invoice after an accepted upgrade", () => {
         cancelUrl: "https://example.test/cancel",
       };
       assert.strictEqual((yield* subscribe(options, purchase)).status, "interaction_required");
+      const pendingOperation = (yield* db.all(
+        app.synza_stripe_subscription.where({ id: seed.operationId }),
+      ))[0]!;
+      const originalUpgradeRequest = pendingOperation.retainedRequests!.find(
+        (entry) => entry.step === "upgrade",
+      )!;
       transport.pay();
       transport.apply();
       assert.strictEqual((yield* subscribe(options, purchase)).status, "accepted");
       const operation = (yield* db.all(
         app.synza_stripe_subscription.where({ id: seed.operationId }),
       ))[0]!;
-      const request = operation.retainedRequests!.find(
-        (entry) => entry.parameters?.payment_behavior === "pending_if_incomplete",
-      );
-      assert(request, "The accepted operation must retain its original upgrade request.");
+      const request = originalUpgradeRequest;
+      assert.strictEqual(operation.upgradeRequestId, request.requestId);
+      assert.deepStrictEqual(operation.retainedRequests, []);
       assert.strictEqual(operation.outcome, "accepted");
       assert.isNotNull(operation.resultAssignmentId);
-      assert.strictEqual(request.observedResourceId, transport.invoice.id);
+      assert.strictEqual(operation.upgradeInvoiceId, transport.invoice.id);
       assert.strictEqual(
         transport.invoice.parent.subscription_details.metadata.synza_request_id,
         request.requestId,
@@ -98,18 +103,22 @@ describe("external invoice after an accepted upgrade", () => {
             // @lat: [[stripeNotifications#Notifications and reconciliation]]
             // Applicability can change after provider reads but before acceptance.
             await runPromise(
-              billingTransaction(db, (tx) =>
-                tx.update(app.synza_stripe_subscription, operation.id, {
+              billingTransaction(db, (tx) => {
+                const { observedResourceId: _originalInvoice, ...unboundRequest } =
+                  originalUpgradeRequest;
+                return tx.update(app.synza_stripe_subscription, operation.id, {
                   outcome: "unresolved",
                   resultAssignmentId: null,
-                  retainedRequests: operation.retainedRequests!.map((retained) => {
-                    if (retained.requestId !== request.requestId) return retained;
-                    const unbound = { ...retained };
-                    delete unbound.observedResourceId;
-                    return unbound;
-                  }),
-                }),
-              ),
+                  upgradeRequestId: null,
+                  upgradeInvoiceId: null,
+                  retainedRequests: [
+                    {
+                      ...unboundRequest,
+                      outcome: "unresolved",
+                    },
+                  ],
+                });
+              }),
             );
             changedState = await runPromise(billingState(db));
           }
@@ -160,8 +169,11 @@ describe("external invoice after an accepted upgrade", () => {
           const retained = changedOperation.retainedRequests!.find(
             (entry) => entry.requestId === request.requestId,
           )!;
-          const { observedResourceId: _boundInvoiceId, ...originalRequest } = request;
-          assert.deepStrictEqual(retained, originalRequest);
+          const { observedResourceId: _boundInvoiceId, ...originalRequest } =
+            originalUpgradeRequest;
+          assert.deepStrictEqual(retained, { ...originalRequest, outcome: "unresolved" });
+          assert.isNull(changedOperation.upgradeRequestId);
+          assert.isNull(changedOperation.upgradeInvoiceId);
           assert.isFalse(after.stripeInvoices.some((row) => row.invoiceId === externalInvoice.id));
         } else {
           assert.deepStrictEqual(after, before);

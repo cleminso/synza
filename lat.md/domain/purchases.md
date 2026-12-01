@@ -19,7 +19,7 @@ These actions belong to subscription selection, not a separate public recovery s
 | Action | Business result | Owning contract |
 | --- | --- | --- |
 | Admit an attempt | Bind request identity and captured intent before provider work. | [[purchases#Identity and captured intent]], [[storage#Purchase admission]] |
-| Continue an attempt | Reuse the original source, target, destinations, and provider parameters. | [[purchases#Reentry and replay]] |
+| Continue an attempt | Reuse the original source, target, and any frozen provider request. | [[purchases#Reentry and replay]] |
 | Replay an outcome | Return retained results without repeating accepted effects. | [[purchases#Reentry and replay]] |
 | Close an unpaid attempt | Release unresolved work only after verified terminal closure. | [[purchases#Retention and closure]], [[subscriptions#Cross-currency replacement]] |
 | Retain replay evidence | Preserve identity and outcome while the same Customer exists. | [[purchases#Retention and closure]] |
@@ -30,8 +30,8 @@ Scope a purchase identity to one Customer within one logical billing store, acro
 
 - A purchase identity is neither authorization nor a provider request key.
 - Before provider work, bind the identity and captured intent under [[storage#Purchase admission|Jazz purchase admission]]. Identical requests resolve one operation, not independent Checkouts.
-- Match the requested logical Plan ID exactly. Compare return destinations under [[billingApi#Return destinations|the captured absolute-destination rules]]. Changed intent conflicts before new billing effects.
-- At admission, capture the source assignment, exact target version and terms, currency, approved frontend base when supplied, and resolved destinations.
+- Match the requested logical Plan ID exactly. A different logical Plan conflicts before new billing effects. Return destinations follow [[billingApi#Return destinations|invocation authorization and frozen-request rules]], not lifetime intent comparison.
+- At admission, retain the requested logical Plan ID, source assignment, and exact target version. The exact version owns terms and currency. Do not retain a separate purchase-input JSON object, frontend base, or return URLs.
 - Before provider mutations, accept [[stripeExecution#Subscription change coordination|source preparation]]. Admission does not fix a billing period.
 
 [[billingApi#Purchase request identity and reentry|Billing API]] defines the optional `requestKey`, caller obligations, and generated-key behavior. [[subscriptions#Purchase occupancy|Subscriptions]] owns occupancy and conflicts independently of request identity.
@@ -40,8 +40,11 @@ Scope a purchase identity to one Customer within one logical billing store, acro
 
 Resolve the retained operation before choosing a source or target from current state. Reentry continues the original attempt, not today's interpretation of its intent.
 
-- Load the retained operation before resolving relative return paths. Reuse its captured frontend base, source, target version and terms, currency, URLs, and saved source preparation.
-- Validate the request and authorize every call. Revalidate captured destinations under current host policy; changed authorization does not permit substituting different intent.
+- Resolve the retained key and requested logical Plan ID before choosing a source or target. Terminal replay uses retained identity and outcome without a new Catalog read.
+- Validate the request and authorize every call. Resolve and authorize invocation destinations before effects under [[billingApi#Return destinations|Return destinations]].
+- Reuse the source, exact target, saved source preparation, and any existing frozen provider request. Changed invocation URLs neither conflict with purchase identity nor replace an existing Checkout Session.
+- The first durable Checkout request owns its absolute return URLs. Reauthorize those URLs before resending that request or returning its Checkout continuation.
+- Terminal replay and payment processing require no navigation-policy gate. An unprepared Checkout needs authorized caller context before its first request is created; no autonomous first-creation path is added.
 - Return the operation's verified outcome or usable payment continuation. Unknown execution requires reconciliation; it is not permission to create another Checkout.
 - Replay a terminal outcome without repeating provider work or allocations.
 - A new identity names a separate attempt, still subject to occupancy and conflict rules. It cannot bypass unresolved work.
@@ -50,7 +53,7 @@ Resolve the retained operation before choosing a source or target from current s
 
 ## Retention and closure
 
-Retain the identity, captured intent, and terminal outcome without automatic expiry while the same Customer exists.
+Retain the stable key, requested logical Plan ID, exact target, source correlation, and terminal outcome without automatic expiry while the same Customer exists.
 
 After [[subscriptions#Cross-currency replacement|verified closure]] releases an attempt, another eligible attempt uses a new identity. Abandonment, timeouts, or a lost response do not establish closure.
 
@@ -60,4 +63,4 @@ After [[subscriptions#Cross-currency replacement|verified closure]] releases an 
 
 Keep public shape, persistence, provider execution, and business identity distinct.
 
-[[billingApi#Purchase request identity and reentry|Billing API]] owns request fields. [[stripeSchema#Stripe tables#Subscription linkage|Stripe schema]] owns lookup and captured-intent representation. [[stripeExecution#Processing and recovery decisions|Stripe execution]] resumes work when invoked; no host-facing recovery method is added.
+[[billingApi#Purchase request identity and reentry|Billing API]] owns request fields. [[stripeSchema#Stripe tables#Subscription linkage|Stripe schema]] owns lookup and retained identity. [[stripeExecution#Processing and recovery decisions|Stripe execution]] resumes work when invoked; no host-facing recovery method is added.

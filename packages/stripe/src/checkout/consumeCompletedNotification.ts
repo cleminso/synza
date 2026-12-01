@@ -34,6 +34,8 @@ import { prepareCheckoutActivation } from "./purchase.service.ts";
 import {
   checkoutTransaction,
   decodeCheckoutRequest,
+  decodeCheckoutOwnershipRequest,
+  readCheckoutOwnership,
   readCheckoutPurchase,
   sameCheckoutRequest,
 } from "./purchase.storage.ts";
@@ -55,7 +57,7 @@ const readBinding = Effect.fnUntraced(function* (
   input: Input,
 ) {
   const identity = input;
-  const state = yield* readCheckoutPurchase(tx, options.tables, identity.operationId);
+  const state = yield* readCheckoutOwnership(tx, options.tables, identity.operationId);
   const association = yield* readAssociation(tx, options.tables, state.customer.id).pipe(
     Effect.mapError((error) => (error instanceof CustomerError ? new SynzaError(error) : error)),
   );
@@ -75,26 +77,32 @@ const readBinding = Effect.fnUntraced(function* (
   )
     return yield* Effect.fail(unknownEvidence());
   if (state.request) {
-    const parameters = yield* decodeCheckoutRequest(state, state.request);
     if (
       state.request.requestId !== input.metadataRequestId ||
-      parameters.customer !== identity.stripeCustomerId ||
       state.request.outcome === "confirmedFailure" ||
       state.request.accountId !== identity.accountId ||
       state.request.livemode !== identity.livemode
     )
       return yield* Effect.fail(unknownEvidence());
+    if (state.operation.outcome !== "accepted") {
+      const parameters =
+        state.customer.removalId !== null
+          ? yield* decodeCheckoutOwnershipRequest(state, state.request)
+          : yield* decodeCheckoutRequest(
+              yield* readCheckoutPurchase(tx, options.tables, identity.operationId),
+              state.request,
+            );
+      if (parameters.customer !== identity.stripeCustomerId)
+        return yield* Effect.fail(unknownEvidence());
+    }
   } else if (state.operation.outcome !== "accepted") {
     return yield* Effect.fail(unknownEvidence());
   } else {
     // Accepted replay can outlive pruned request steps. Its exact resources
     // and retained publication scope still bind the original destination.
-    const mappings = yield* tx.all(
-      options.tables.synza_stripe_product.where({ planVersionId: identity.planVersionId }),
-    );
     if (
-      mappings.length !== 1 ||
-      mappings[0]?.publicationScope !== `${identity.accountId}:${identity.livemode}`
+      state.operation.accountId !== identity.accountId ||
+      state.operation.livemode !== identity.livemode
     )
       return yield* Effect.fail(unknownEvidence());
   }
@@ -134,10 +142,8 @@ export const consumeCheckoutCompleted = Effect.fnUntraced(function* (
     if (connection.accountId !== input.accountId || connection.livemode !== input.livemode)
       return yield* Effect.fail(unknownEvidence());
     if (removalId !== null) {
-      // The event-linked request cannot be classified as never sent. Accepted
-      // history can outlive pruned steps; retained senders must be stopped.
-      if (binding.request && !binding.request.senderFinishedAt)
-        return yield* Effect.fail(unknownEvidence());
+      // Removal independently verifies the original Session and its closure.
+      // A retained result label alone does not waive its sender-safety checks.
       const prepared = yield* prepareStripeCustomerRemoval(
         options,
         binding.customer.id,

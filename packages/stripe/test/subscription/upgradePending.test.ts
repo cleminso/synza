@@ -71,11 +71,7 @@ const interruptedUpgrade = Effect.fnUntraced(function* (
             yield* tx.update(table, id, data, writeOptions);
             if (id !== seed.operationId || injected) return;
             const operation = yield* readOperation(tx, id);
-            if (
-              operation.retainedRequests?.some(
-                (request) => request.observedResourceId === transport.invoice.id,
-              )
-            ) {
+            if (operation.upgradeInvoiceId === transport.invoice.id) {
               injected = true;
               return yield* new JazzError({
                 operation: "update",
@@ -151,12 +147,11 @@ describe("pending upgrade invoice correlation", () => {
         });
         const operation = yield* readOperation(db, seed.operationId);
         assert.strictEqual(operation.outcome, "accepted");
-        const retained = operation.retainedRequests!.find(
-          (value) => value.requestId === request.requestId,
-        )!;
-        assert.strictEqual(retained.observedResourceId, transport.invoice.id);
-        assert.deepStrictEqual(retained.parameters, request.parameters);
-        assert.strictEqual(retained.senderFinishedAt, request.senderFinishedAt);
+        assert.deepStrictEqual(operation.retainedRequests, []);
+        assert.strictEqual(operation.upgradeInvoiceId, transport.invoice.id);
+        assert.strictEqual(operation.upgradeRequestId, request.requestId);
+        assert.strictEqual(operation.accountId, request.accountId);
+        assert.strictEqual(operation.livemode, request.livemode);
         assert.strictEqual(transport.mutations.length, mutations);
         assert.lengthOf(transport.upgrades, 1);
       }),

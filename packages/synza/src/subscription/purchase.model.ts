@@ -1,9 +1,6 @@
 import { Data } from "effect";
 
-import {
-  approveReturnDestination,
-  resolveReturnDestination,
-} from "#billing/returnDestination.model.ts";
+import { resolveReturnDestination } from "#billing/returnDestination.model.ts";
 import { SynzaError } from "#error/synzaError.ts";
 
 export class PurchaseError extends Data.TaggedError("PurchaseError")<{
@@ -60,30 +57,14 @@ function purchaseDestinations<A>(resolve: () => A): A {
   }
 }
 
-/** Policy is immutable request data, not a host callback repeated by transaction retries. */
-export function captureDestinations(
-  input: Pick<PurchaseInput, "successUrl" | "cancelUrl">,
-  returnUrlBase: string | undefined,
-  approvedReturnOrigins: readonly string[],
-) {
-  return purchaseDestinations(() => {
-    const base =
-      returnUrlBase === undefined
-        ? undefined
-        : approveReturnDestination(returnUrlBase, approvedReturnOrigins);
-    return resolveDestinations(input, base, approvedReturnOrigins);
-  });
-}
-
 // @lat: [[billingApi#Return destinations]]
-// Replay authorizes resolved destinations. An unused captured base is not a destination.
+// Authorize actual invocation destinations, not an unused frontend base.
 export function resolveDestinations(
   input: Pick<PurchaseInput, "successUrl" | "cancelUrl">,
   returnUrlBase: string | undefined,
   approvedReturnOrigins: readonly string[],
 ) {
   return purchaseDestinations(() => ({
-    ...(returnUrlBase === undefined ? {} : { returnUrlBase }),
     successUrl: resolveReturnDestination(input.successUrl, returnUrlBase, approvedReturnOrigins),
     cancelUrl: resolveReturnDestination(input.cancelUrl, returnUrlBase, approvedReturnOrigins),
   }));

@@ -13,8 +13,12 @@ import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { completeListEffect, resourceId } from "#internal/stripeResource.ts";
 import { readInvoiceRevision } from "#invoice/projection.storage.ts";
 import { RetainedRequestsReadSchema, type RequestStep } from "#jazz/stripe.payloads.ts";
-import { CapturedIntentSchema } from "#jazz/stripe.payloads.ts";
 
+import {
+  checkOperationCorrelation,
+  compactAcceptedRequests,
+  verifiedPaidRequestCorrelation,
+} from "./acceptedRequestEvidence.ts";
 import { recordVerifiedInvoice } from "./invoiceEvidence.storage.ts";
 import { readAssignmentObservation } from "./observation.storage.ts";
 import {
@@ -28,11 +32,7 @@ import {
   paidTransitionMetadata,
   sendPaidTransitionRequest,
 } from "./paidTransition.provider.ts";
-import {
-  decodeUpgradeRequest,
-  paidTransitionStep,
-  type PaidTransitionStore,
-} from "./paidTransition.storage.ts";
+import { decodeUpgradeRequest, type PaidTransitionStore } from "./paidTransition.storage.ts";
 import { resolveCapturedSelection } from "./purchase.storage.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import { readPreparedSource, type PreparedSource } from "./subscriptionFacts.ts";
@@ -132,7 +132,8 @@ const readUpgrade = Effect.fnUntraced(function* (
   const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
     operation.retainedRequests ?? [],
   ).pipe(Effect.mapError(unknown));
-  const upgrades = requests.filter((request) => paidTransitionStep(request) === "upgrade");
+  yield* checkOperationCorrelation(operation, requests).pipe(Effect.mapError(unknown));
+  const upgrades = requests.filter((request) => request.step === "upgrade");
   if (upgrades.length > 1) return yield* Effect.fail(unknown());
   return {
     operation,
@@ -251,7 +252,7 @@ const configureCardCollection = Effect.fnUntraced(function* (
   subscription: Stripe.Subscription,
 ) {
   const retained = (yield* store.read()).requests.find(
-    (request) => paidTransitionStep(request) === "configureCardCollection",
+    (request) => request.step === "configureCardCollection",
   );
   const methods = subscription.payment_settings?.payment_method_types;
   if (!retained && methods?.length === 1 && methods[0] === "card") return subscription;
@@ -392,8 +393,8 @@ export const continueUpgradePurchase = Effect.fnUntraced(function* (
         const current = yield* transaction(options, (tx) => readUpgrade(tx, options, operationId));
         if (
           current.operation.outcome === "accepted" &&
-          current.request?.requestId === prepared.request.requestId &&
-          current.request.observedResourceId === invoiceId
+          current.operation.upgradeRequestId === prepared.request.requestId &&
+          current.operation.upgradeInvoiceId === invoiceId
         )
           return { changed: false, result: acceptedResult };
         return yield* Effect.fail(checkpoint.failure);
@@ -420,7 +421,7 @@ const findOriginalInvoice = Effect.fnUntraced(function* (
   scope: { readonly accountId: string; readonly livemode: boolean },
   observation?: UpgradeObservation,
 ) {
-  const retained = original.request.observedResourceId;
+  const retained = state.operation.upgradeInvoiceId;
   if (retained) {
     if (observation?.invoiceId && observation.invoiceId !== retained)
       return yield* Effect.fail(unknown());
@@ -665,6 +666,11 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
       )
         return yield* Effect.fail(conflict());
       const at = yield* DateTime.nowAsDate;
+      const correlation = yield* Effect.try({
+        try: () => verifiedPaidRequestCorrelation(current.operation, current.request, invoiceId),
+        catch: unknown,
+      });
+      const completedOperation = { ...current.operation, ...correlation };
       const retainedRequests = current.requests.map((request) =>
         request.requestId === original.request.requestId
           ? {
@@ -682,6 +688,7 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
           current.request.outcome !== "verifiedResult"
         )
           yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
+            ...correlation,
             retainedRequests,
             updatedAt: at,
           });
@@ -689,23 +696,20 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
       }
       if (terminalUnpaid) {
         yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
+          ...correlation,
           outcome: "terminalUnpaid",
           outcomeReason: "UPGRADE_EXPIRED_UNPAID",
           outcomeRecordedAt: at,
           updatedAt: at,
-          retainedRequests,
+          retainedRequests: compactAcceptedRequests(completedOperation, retainedRequests),
         });
         return { changed: false, result: undefined };
       }
-      const intent = yield* Schema.decodeUnknownEffect(CapturedIntentSchema)(
-        current.operation.capturedIntent,
-      ).pipe(Effect.mapError(unknown));
       const selection = yield* resolveCapturedSelection(
         tx,
         options.tables,
         current.customer,
         current.operation,
-        intent,
       );
       if (selection.source?.id !== state.source.id) return yield* Effect.fail(conflict());
       const assignmentId = yield* activatePaidAssignment(tx, options.tables, {
@@ -727,6 +731,7 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
         scope: destination,
       });
       yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
+        ...correlation,
         outcome: "accepted",
         resultAssignmentId: assignmentId,
         subscriptionId: current.operation.sourceSubscriptionId,
@@ -740,7 +745,7 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
         subscriptionScheduleId: applied!.subscriptionScheduleId,
         currentPeriodStartAt: new Date(applied!.periodStartsAt),
         currentPeriodEndAt: new Date(applied!.periodEndsAt),
-        retainedRequests,
+        retainedRequests: compactAcceptedRequests(completedOperation, retainedRequests),
       });
       return { changed: true, result: acceptedResult };
     });

@@ -6,11 +6,7 @@ export { acceptReadyVersions, currentReadyVersions } from "./catalog/catalog.ser
 export { CatalogReadinessError, selectReadyVersions } from "./catalog/catalog.model.ts";
 export { findCustomer, validateCustomerId } from "./customer/customer.ts";
 export { billingStorageErrorCode } from "./error/billingStorageError.ts";
-export {
-  PurchaseError,
-  captureDestinations,
-  resolveDestinations,
-} from "./subscription/purchase.model.ts";
+export { PurchaseError, resolveDestinations } from "./subscription/purchase.model.ts";
 export type { PurchaseInput, SubscribeResult } from "./subscription/purchase.model.ts";
 export {
   activateFreeAssignment,

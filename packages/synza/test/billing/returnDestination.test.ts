@@ -3,11 +3,7 @@ import { throws } from "node:assert/strict";
 import { assert, describe, it } from "@effect/vitest";
 
 import { resolveReturnDestination } from "#billing/returnDestination.model.ts";
-import {
-  captureDestinations,
-  PurchaseError,
-  resolveDestinations,
-} from "#subscription/purchase.model.ts";
+import { PurchaseError, resolveDestinations } from "#subscription/purchase.model.ts";
 
 // @lat: [[billingApi#Return destinations]]
 describe("shared return destinations", () => {
@@ -35,16 +31,13 @@ describe("shared return destinations", () => {
     );
   });
 
-  it("preserves purchase capture, replay destinations, and failure types", () => {
+  it("authorizes invocation destinations and preserves purchase failure types", () => {
     const input = { successUrl: "/success", cancelUrl: "/cancel" };
-    const captured = captureDestinations(input, "https://app.example/base", origins);
-    assert.deepStrictEqual(captured, {
-      returnUrlBase: "https://app.example/base",
+    assert.deepStrictEqual(resolveDestinations(input, "https://app.example/base", origins), {
       successUrl: "https://app.example/success",
       cancelUrl: "https://app.example/cancel",
     });
-    assert.deepStrictEqual(resolveDestinations(input, captured.returnUrlBase, origins), captured);
-    // Replay does not approve an unused captured base when both URLs are absolute.
+    // An unused frontend base does not authorize or constrain absolute destinations.
     assert.deepStrictEqual(
       resolveDestinations(
         { successUrl: "https://other.example/yes", cancelUrl: "https://other.example/no" },
@@ -52,12 +45,11 @@ describe("shared return destinations", () => {
         ["https://other.example"],
       ),
       {
-        returnUrlBase: "https://app.example/base",
         successUrl: "https://other.example/yes",
         cancelUrl: "https://other.example/no",
       },
     );
-    assert.throws(() => captureDestinations(input, "https://app.example", []), PurchaseError);
+    assert.throws(() => resolveDestinations(input, "https://app.example", []), PurchaseError);
     throws(() => resolveDestinations(input, undefined, origins), {
       code: "INVALID_INPUT",
     });

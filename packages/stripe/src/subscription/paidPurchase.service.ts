@@ -1,4 +1,4 @@
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import { billingOperationError, SynzaError } from "synza/error";
@@ -8,13 +8,16 @@ import {
   clearFutureAssignment,
   scheduleAssignment,
   type SubscribeResult,
+  type PurchaseIntegration,
 } from "synza/subscription";
 
 import { continueCheckoutPurchase } from "#checkout/purchase.service.ts";
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
+import { RetainedRequestsReadSchema } from "#jazz/stripe.payloads.ts";
 
+import { compactAcceptedRequests } from "./acceptedRequestEvidence.ts";
 import { acceptAssignmentObservation, readAssignmentObservation } from "./observation.storage.ts";
 import {
   makeObservedPaidTransitionStore,
@@ -31,6 +34,7 @@ import { continueUpgradePurchase } from "./upgradePurchase.service.ts";
 export const continuePaidPurchase = Effect.fnUntraced(function* (
   options: PurchaseExecutionConfig & { readonly tables: PaidPurchaseTables },
   operationId: string,
+  invocation: Parameters<PurchaseIntegration<SynzaError>["continuePurchase"]>[1],
 ): Effect.fn.Return<{ readonly changed: boolean; readonly result: SubscribeResult }, SynzaError> {
   const transaction = <A, E>(body: (tx: JazzTransaction) => Effect.Effect<A, E>) =>
     billingTransaction(options.db, body).pipe(Effect.mapError(billingOperationError));
@@ -38,7 +42,7 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
   const captured = yield* preparePaidPurchase(options, stripe, operationId);
   if (captured.kind === "upgrade") return yield* continueUpgradePurchase(options, operationId);
   if (captured.kind === "crossCurrency") {
-    return yield* continueCheckoutPurchase(options, operationId);
+    return yield* continueCheckoutPurchase(options, operationId, invocation);
   }
   const observation = yield* transaction((tx) =>
     readAssignmentObservation(tx, options.tables, {
@@ -147,6 +151,12 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
             futureAssignmentId: row.resultAssignmentId,
             now,
           });
+          const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
+            row.retainedRequests ?? [],
+          ).pipe(Effect.mapError(() => paidTransitionError("Future request evidence is invalid.")));
+          yield* tx.update(options.tables.synza_stripe_subscription, row.id, {
+            retainedRequests: compactAcceptedRequests(row, requests),
+          });
         }
         resultAssignmentId = yield* scheduleAssignment(tx, options.tables, {
           customerRowId: current.operation.customerId,
@@ -159,6 +169,18 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
       } else return yield* Effect.fail(paidTransitionError("Financial acceptance is unavailable."));
       yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
         outcome: status,
+        ...(status === "accepted"
+          ? {
+              retainedRequests: compactAcceptedRequests(
+                current.operation,
+                yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
+                  current.operation.retainedRequests ?? [],
+                ).pipe(
+                  Effect.mapError(() => paidTransitionError("Paid request evidence is invalid.")),
+                ),
+              ),
+            }
+          : {}),
         resultAssignmentId,
         outcomeRecordedAt: now,
         updatedAt: now,

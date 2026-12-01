@@ -29,6 +29,12 @@ import {
 } from "../fixtures/scheduledFree.fixture.ts";
 import { makeUpgradeTransport, seedUpgradePurchase } from "../fixtures/upgradePurchase.fixture.ts";
 
+const purchaseDestinations = {
+  successUrl: "https://example.test/success",
+  cancelUrl: "https://example.test/cancel",
+  approvedReturnOrigins: ["https://example.test"],
+};
+
 it.effect.each(["unrelated", "missing", "ambiguous"] as const)(
   "accepts only one exact applied-item period: %s",
   (scenario) =>
@@ -203,11 +209,7 @@ it.effect("inherits omitted resume status and propagates one coherent period pai
         yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
           planVersionId: seed.paidVersionId,
           requestedTransition: "resume",
-          capturedIntent: {
-            planId: "paid",
-            successUrl: "https://example.test/success",
-            cancelUrl: "https://example.test/cancel",
-          },
+          requestedPlanId: "paid",
         });
       }),
     );
@@ -224,6 +226,7 @@ it.effect("inherits omitted resume status and propagates one coherent period pai
         stripeConfig: { httpClient: transport.httpClient },
       },
       seed.operationId,
+      purchaseDestinations,
     );
     const aliases = (yield* billingState(db)).stripeSubscriptions.filter(
       (row) => row.resultAssignmentId === seed.sourceAssignmentId && row.outcome === "accepted",
@@ -402,11 +405,7 @@ for (const transition of ["resume", "upgrade"] as const) {
               yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
                 planVersionId: seed.paidVersionId,
                 requestedTransition: "resume",
-                capturedIntent: {
-                  planId: "paid",
-                  successUrl: "https://example.test/success",
-                  cancelUrl: "https://example.test/cancel",
-                },
+                requestedPlanId: "paid",
               });
           }),
         );
@@ -463,7 +462,7 @@ for (const transition of ["resume", "upgrade"] as const) {
           stripeConfig: { httpClient: transport.httpClient },
         };
         const firstAttempt = yield* Effect.result(
-          continuePaidPurchase({ ...options, db: faulty }, seed.operationId),
+          continuePaidPurchase({ ...options, db: faulty }, seed.operationId, purchaseDestinations),
         );
         assert.isTrue(injected);
         if (verdict === "serializationConflict") {
@@ -483,10 +482,15 @@ for (const transition of ["resume", "upgrade"] as const) {
           const operation = state.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
           assert.strictEqual(operation.requestKey, seed.requestKey);
           const clearance = operation.retainedRequests!.find(
-            (request) => request.route === `/v1/subscriptions/${seed.subscriptionId}`,
-          )!;
-          assert.strictEqual(clearance.outcome, "verifiedResult");
-          assert.strictEqual(clearance.observedResourceId, seed.subscriptionId);
+            (request) => request.step === "clearCancellation",
+          );
+          if (transition === "resume") {
+            assert.strictEqual(operation.outcome, "accepted");
+            assert.isUndefined(clearance);
+          } else {
+            assert.strictEqual(clearance!.outcome, "verifiedResult");
+            assert.strictEqual(clearance!.observedResourceId, seed.subscriptionId);
+          }
           assert.strictEqual(
             state.subscriptions.find((row) => row.id === seed.targetAssignmentId)!.phase,
             "ended",
@@ -501,7 +505,8 @@ for (const transition of ["resume", "upgrade"] as const) {
               request.method !== "GET" && request.body.get("cancel_at_period_end") === "false",
           );
           assert.lengthOf(writes, 1, "A database conflict must not repeat provider clearance.");
-          assert.strictEqual(writes[0]!.idempotencyKey, clearance.requestId);
+          if (transition === "upgrade")
+            assert.strictEqual(writes[0]!.idempotencyKey, clearance!.requestId);
           if (transition === "resume") {
             const aliases = state.stripeSubscriptions.filter(
               (row) =>
@@ -561,7 +566,11 @@ for (const transition of ["resume", "upgrade"] as const) {
         const writes = () => transport.requests.filter((request) => request.method !== "GET");
         assert.lengthOf(writes(), 1, "No dependent mutation may follow an unconfirmed clearance.");
         assert.strictEqual(writes()[0]!.body.get("cancel_at_period_end"), "false");
-        const completed = yield* continuePaidPurchase({ ...options, db }, seed.operationId);
+        const completed = yield* continuePaidPurchase(
+          { ...options, db },
+          seed.operationId,
+          purchaseDestinations,
+        );
         assert.strictEqual(
           completed.result.status,
           transition === "resume" ? "accepted" : "interaction_required",
@@ -571,16 +580,16 @@ for (const transition of ["resume", "upgrade"] as const) {
         const accepted = yield* billingState(db);
         const replayed = accepted.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
         assert.strictEqual(replayed.requestKey, seed.requestKey);
-        assert.strictEqual(
-          replayed.retainedRequests!.find((request) => request.requestId === retained.requestId)!
-            .outcome,
-          "verifiedResult",
+        const clearance = replayed.retainedRequests!.find(
+          (request) => request.requestId === retained.requestId,
         );
-        assert.strictEqual(
-          replayed.retainedRequests!.find((request) => request.requestId === retained.requestId)!
-            .observedResourceId,
-          seed.subscriptionId,
-        );
+        if (transition === "resume") {
+          assert.strictEqual(replayed.outcome, "accepted");
+          assert.isUndefined(clearance);
+        } else {
+          assert.strictEqual(clearance!.outcome, "verifiedResult");
+          assert.strictEqual(clearance!.observedResourceId, seed.subscriptionId);
+        }
         assert.lengthOf(
           writes().filter((request) => request.body.get("cancel_at_period_end") === "false"),
           1,

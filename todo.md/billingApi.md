@@ -2,6 +2,12 @@
 
 Complete the agreed server, HTTP, browser-command, and local-read interfaces. Domain ledgers own billing decisions; this scope owns their public integration.
 
+- [x] [done] Apply invocation destination approval and terminal replay rules across public subscription surfaces.
+  - Contract: [Return destinations](../lat.md/interfaces/billingApi.md#return-destinations).
+  - Outcome: invocation destinations are resolved and authorized before effects; terminal replay skips setup and navigation-policy gates. First Checkout creation has authorized caller context. Shared HTTP, Promise, and Effect operations preserve public inputs.
+  - Evidence: [HTTP setup](../packages/synza/test/http/setupCustomer.test.ts), [destination approval](../packages/synza/test/billing/returnDestination.test.ts), and [Checkout creation](../packages/stripe/test/checkout/creation.test.ts) cover local boundaries. [Subscriptions](subscriptions.md) owns purchase identity; [Stripe execution](stripeExecution.md#remote-mutation-recovery) owns frozen request recovery.
+  - Limits: local evidence only. Prior captured-destination evidence below describes the former model. Live-provider, deployed cookie/CORS, remote-authority, crash-loss, and existing-store migration guarantees remain unverified or outside scope.
+
 - [ ] [ready] Implement the agreed Billing API.
   - Next action: verify the implemented boundaries in approved deployment and provider environments.
   - Steps:
@@ -9,7 +15,7 @@ Complete the agreed server, HTTP, browser-command, and local-read interfaces. Do
     - [x] [done] Implement command routing, JSON validation, host identification and action authorization, trusted-ID checks, return-destination validation, and HTTP error encoding.
     - [x] [done] Implement browser commands and response decoding, credentials, and transport errors without automatic mutation retries.
       - Evidence: [HTTP boundary](../packages/synza/test/http/handler.test.ts), [transaction-local setup](../packages/synza/test/http/setupCustomer.test.ts), [browser client](../packages/synza/test/client/client.test.ts), and [assembled commands](../packages/stripe/test/setup/http.test.ts).
-      - Outcome: one request admission covers identification, setup, and execution. Terminal replay skips setup. Original request keys and captured destinations remain authoritative. Webhook verification receives the original unread Request.
+      - Prior outcome: one request admission covers identification, setup, and execution. Terminal replay skips setup. Original request keys and captured destinations remained authoritative. The destination item above supersedes purchase destination capture. Webhook verification receives the original unread Request.
       - Limits: local execution uses native Jazz memory and provider capabilities or transport doubles. Live-provider behavior, deployed cookie/CORS policy, and remote authority remain unverified.
     - [x] [done] Expose Customer summaries and local financial reads on both configured server surfaces.
       - Outcome: get/list return local Customer, Subscription, and eligible Entitlement summaries. Invoice and saved-method lists return accepted observations without provider calls.

@@ -2,7 +2,7 @@
   "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "d715faf4709269b055da0b65ef086c7e7280313a9c022195a8cbbd566877fddf"
+    "sha256": "7ac87c57989e0956392699e40942597cc99f073f05598341b43bbecfa59e2762"
   },
   "tables": {
     "synza_customers": {
@@ -164,32 +164,24 @@
                   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
                   "type": "string"
                 },
+                "step": {
+                  "enum": [
+                    "releaseSchedule",
+                    "clearCancellation",
+                    "configureCardCollection",
+                    "upgrade",
+                    "createSchedule",
+                    "updateSchedule",
+                    "cancelAtPeriodEnd"
+                  ],
+                  "type": "string"
+                },
                 "targetResourceId": { "type": "string" }
               },
               "required": ["requestId", "outcome"],
               "type": "object"
             },
             "type": "array"
-          },
-          "optional": true
-        },
-        "removalCleanup": {
-          "json": {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "additionalProperties": true,
-            "properties": {
-              "checkoutSessionIds": { "items": { "type": "string" }, "type": "array" },
-              "discoveryComplete": { "type": "boolean" },
-              "scheduleIds": { "items": { "type": "string" }, "type": "array" },
-              "subscriptionIds": { "items": { "type": "string" }, "type": "array" }
-            },
-            "required": [
-              "discoveryComplete",
-              "checkoutSessionIds",
-              "scheduleIds",
-              "subscriptionIds"
-            ],
-            "type": "object"
           },
           "optional": true
         },
@@ -283,6 +275,18 @@
                   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
                   "type": "string"
                 },
+                "step": {
+                  "enum": [
+                    "releaseSchedule",
+                    "clearCancellation",
+                    "configureCardCollection",
+                    "upgrade",
+                    "createSchedule",
+                    "updateSchedule",
+                    "cancelAtPeriodEnd"
+                  ],
+                  "type": "string"
+                },
                 "targetResourceId": { "type": "string" }
               },
               "required": ["requestId", "outcome"],
@@ -305,21 +309,15 @@
         "planVersionId": "uuid",
         "requestedTransition": { "enum": ["selectPlan", "resume"] },
         "requestKey": "string?",
-        "capturedIntent": {
-          "json": {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "additionalProperties": true,
-            "properties": {
-              "cancelUrl": { "type": "string" },
-              "planId": { "type": "string" },
-              "returnUrlBase": { "type": "string" },
-              "successUrl": { "type": "string" }
-            },
-            "required": ["planId", "successUrl", "cancelUrl"],
-            "type": "object"
-          },
-          "optional": true
-        },
+        "requestedPlanId": "string?",
+        "accountId": "string?",
+        "livemode": "boolean?",
+        "upgradeRequestId": "uuid?",
+        "upgradeInvoiceId": "string?",
+        "originalScheduleId": "string?",
+        "scheduleCreateRequestId": "uuid?",
+        "scheduleUpdateRequestId": "uuid?",
+        "sourceCancellationRequestId": "uuid?",
         "outcome": {
           "enum": ["unresolved", "scheduled", "accepted", "confirmedFailure", "terminalUnpaid"]
         },
@@ -393,6 +391,18 @@
                 "senderFinishedAt": {
                   "format": "date-time",
                   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+                  "type": "string"
+                },
+                "step": {
+                  "enum": [
+                    "releaseSchedule",
+                    "clearCancellation",
+                    "configureCardCollection",
+                    "upgrade",
+                    "createSchedule",
+                    "updateSchedule",
+                    "cancelAtPeriodEnd"
+                  ],
                   "type": "string"
                 },
                 "targetResourceId": { "type": "string" }

@@ -44,6 +44,8 @@ Use [[catalog#Purchase version selection|Catalog]] for new-purchase targets and 
 
 Resolve retained request identity, then [[subscriptions#Purchase occupancy|logical-Plan occupancy]]. Same-Plan selection preserves the assignment, version, and currency; it resumes pending cancellation or scheduled Plan replacement, otherwise no-ops. It does not purchase another copy.
 
+Follow [[purchases#Reentry and replay|purchase reentry]] before choosing a new source or target. Apply [[billingApi#Return destinations|destination approval]] before effects, Checkout resend, or Checkout continuation.
+
 For a different grouped target, Synza resolves the source from the Customer and target Group; the host supplies no source assignment. Different ungrouped Plans can coexist, but occupied Plans cannot be purchased again.
 
 ```text
@@ -84,7 +86,7 @@ Follow the [[subscriptions#Cross-currency replacement|currency policy]] and [[pr
 
 Authorize and capture intent → reject conflicts → obtain Jazz acceptance of admission → accept first verified source preparation → continue/create Checkout for a new Stripe Subscription → verify target payment and terms → schedule and confirm source period-end cancellation → recheck operation, source authority, and target eligibility → accept replacement in Jazz → return outcome.
 
-Select a different logical Plan through `subscribe`; Synza detects the currency change. Same-Plan currency migration is unsupported. Follow [[purchases#Reentry and replay|the shared retry contract]]: resolve the retained binding before choosing a source or target, reject changed input, and continue or replay the existing operation without creating another Checkout. A new key does not bypass unresolved conflicts.
+Select a different logical Plan through `subscribe`; Synza detects the currency change. Same-Plan currency migration is unsupported. Follow [[purchases#Reentry and replay|the shared retry contract]]: resolve the retained binding before choosing a source or target, reject a changed requested Plan, and continue or replay the existing operation without creating another Checkout. A new key does not bypass unresolved conflicts.
 
 Confirm source period-end cancellation before local replacement; do not wait for termination. [[subscriptions#Cross-currency replacement|The currency policy]] owns overlap and compensation.
 

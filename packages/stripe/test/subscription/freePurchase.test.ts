@@ -13,6 +13,7 @@ import {
 } from "synza/effect";
 import { selectSubscription } from "synza/subscription";
 
+import { stripeApiVersion } from "#internal/stripeRequest.ts";
 import { makePurchaseIntegration } from "#subscription/purchase.binding.ts";
 import { subscribe } from "#subscription/subscribe.command.ts";
 
@@ -158,7 +159,22 @@ describe("provider-free purchase acceptance", () => {
       // Inject retained uncertain work; acceptance alone does not prove its completion.
       yield* billingTransaction(options.db, (tx) =>
         tx.update(app.synza_stripe_subscription, operation.id, {
-          retainedRequests: [{ requestId: crypto.randomUUID(), outcome: "unresolved" }],
+          accountId: "acct_local",
+          livemode: false,
+          retainedRequests: [
+            {
+              requestId: crypto.randomUUID(),
+              outcome: "unresolved",
+              step: "clearCancellation",
+              accountId: "acct_local",
+              livemode: false,
+              method: "POST",
+              route: "/v1/subscriptions/sub_unresolved",
+              apiVersion: stripeApiVersion,
+              parameters: { cancel_at_period_end: false },
+              firstAttemptAt: operation.recordedAt.toISOString(),
+            },
+          ],
         }),
       );
       const before = yield* billingState(options.db);

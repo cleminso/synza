@@ -1,11 +1,7 @@
 import { Schema } from "effect";
 import { schema as s } from "jazz-tools";
 
-import {
-  CapturedIntentSchema,
-  RemovalCleanupSchema,
-  RetainedRequestsSchema,
-} from "./stripe.payloads.ts";
+import { RetainedRequestsSchema } from "./stripe.payloads.ts";
 
 const retainedRequests = () =>
   s.json(Schema.toStandardJSONSchemaV1(RetainedRequestsSchema)).optional();
@@ -47,8 +43,6 @@ export const stripeTables = {
         frozenTime: s.timestamp().optional(),
         /** Recovery-needed creation and synchronization requests with frozen parameters. */
         retainedRequests: retainedRequests(),
-        /** Complete inventory must be accepted before remote Customer deletion. */
-        removalCleanup: s.json(Schema.toStandardJSONSchemaV1(RemovalCleanupSchema)).optional(),
         /** First accepted local creation. */
         recordedAt: s.timestamp(),
         /** Most recent accepted local write. */
@@ -78,8 +72,20 @@ export const stripeTables = {
         requestedTransition: s.enum("selectPlan", "resume"),
         /** Lasting Customer-scoped purchase identity, not a Stripe retry key. */
         requestKey: s.string().optional(),
-        /** Exact Plan input, approved frontend base, and resolved absolute return URLs. */
-        capturedIntent: s.json(Schema.toStandardJSONSchemaV1(CapturedIntentSchema)).optional(),
+        /** Logical Plan input for self-contained billing-identity replay. */
+        requestedPlanId: s.string().optional(),
+        /** Immutable original destination, present or absent together. */
+        accountId: s.string().optional(),
+        livemode: s.boolean().optional(),
+        /** Verified original upgrade request and invoice, accepted together. */
+        upgradeRequestId: s.uuid().optional(),
+        upgradeInvoiceId: s.string().optional(),
+        /** Original schedule identity; observed linkage below can later clear. */
+        originalScheduleId: s.string().optional(),
+        scheduleCreateRequestId: s.uuid().optional(),
+        scheduleUpdateRequestId: s.uuid().optional(),
+        /** Verified original source period-end cancellation. */
+        sourceCancellationRequestId: s.uuid().optional(),
         /** Local outcome; accepted scheduling does not establish target activation. */
         outcome: s.enum(
           "unresolved",

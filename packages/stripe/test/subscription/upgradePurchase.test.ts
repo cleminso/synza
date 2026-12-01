@@ -106,7 +106,7 @@ describe("same-currency paid upgrade", () => {
               }
             : {}),
           retainedRequests: operation.retainedRequests!.map((request) => {
-            if (request.parameters?.payment_behavior !== "pending_if_incomplete") return request;
+            if (request.step !== "upgrade") return request;
             const corrupted = { ...request };
             switch (corruption) {
               case "method":
@@ -413,9 +413,8 @@ describe("same-currency paid upgrade", () => {
         app.synza_stripe_subscription.where({ id: seed.operationId }),
       ))[0]!;
       assert.strictEqual(
-        operation.retainedRequests!.find(
-          (request) => request.parameters?.payment_behavior === "pending_if_incomplete",
-        )!.observedResourceId,
+        operation.retainedRequests!.find((request) => request.step === "upgrade")!
+          .observedResourceId,
         transport.invoice.id,
       );
       transport.pay();
@@ -537,7 +536,7 @@ describe("same-currency paid upgrade", () => {
         app.synza_stripe_subscription.where({ id: seed.operationId }),
       ))[0]!;
       const request = operation.retainedRequests!.find(
-        (request) => request.parameters?.cancel_at_period_end === false,
+        (request) => request.step === "clearCancellation",
       );
       assert.isDefined(request?.senderFinishedAt);
       assert.strictEqual(request?.outcome, "unresolved");
@@ -570,7 +569,7 @@ describe("same-currency paid upgrade", () => {
           app.synza_stripe_subscription.where({ id: seed.operationId }),
         ))[0]!;
         const unfinished = inFlight.retainedRequests!.find(
-          (request) => request.parameters?.cancel_at_period_end === false,
+          (request) => request.step === "clearCancellation",
         );
         assert.isDefined(unfinished);
         assert.isUndefined(unfinished!.senderFinishedAt);
@@ -588,7 +587,7 @@ describe("same-currency paid upgrade", () => {
         app.synza_stripe_subscription.where({ id: seed.operationId }),
       ))[0]!;
       const request = operation.retainedRequests!.find(
-        (request) => request.parameters?.cancel_at_period_end === false,
+        (request) => request.step === "clearCancellation",
       );
       assert.isDefined(request?.senderFinishedAt);
       assert.strictEqual(request?.outcome, "unresolved");
@@ -663,6 +662,15 @@ describe("same-currency paid upgrade", () => {
       );
       const requests = transport.requests.length;
       assert.deepStrictEqual(yield* consumeUpgradeNotification(options, claim), { changed: false });
+      assert.strictEqual(transport.requests.length, requests);
+      assert.strictEqual(
+        (yield* subscribe(options, {
+          ...inputFor(seed),
+          successUrl: "https://example.test/another-success",
+          cancelUrl: "https://example.test/another-cancel",
+        })).status,
+        "accepted",
+      );
       assert.strictEqual(transport.requests.length, requests);
       assert.deepStrictEqual(yield* billingState(db), after);
       assert.lengthOf(transport.upgrades, 1);
@@ -1151,11 +1159,7 @@ describe("same-currency paid upgrade", () => {
                   const operation = (yield* tx.all(
                     app.synza_stripe_subscription.where({ id }),
                   ))[0]!;
-                  if (
-                    operation.retainedRequests?.some(
-                      (request) => request.observedResourceId === "in_upgrade",
-                    )
-                  ) {
+                  if (operation.upgradeInvoiceId === "in_upgrade") {
                     injected = true;
                     return yield* new JazzError({
                       operation: "update",
@@ -1173,9 +1177,7 @@ describe("same-currency paid upgrade", () => {
       const interrupted = (yield* db.all(
         app.synza_stripe_subscription.where({ id: seed.operationId }),
       ))[0]!;
-      const request = interrupted.retainedRequests!.find(
-        (value) => value.parameters?.payment_behavior === "pending_if_incomplete",
-      )!;
+      const request = interrupted.retainedRequests!.find((value) => value.step === "upgrade")!;
       assert.isDefined(request.senderFinishedAt);
       assert.isUndefined(request.observedResourceId);
       transport.pay();
@@ -1187,12 +1189,12 @@ describe("same-currency paid upgrade", () => {
       const accepted = (yield* db.all(
         app.synza_stripe_subscription.where({ id: seed.operationId }),
       ))[0]!;
-      const recovered = accepted.retainedRequests!.find(
-        (value) => value.requestId === request.requestId,
-      )!;
-      assert.strictEqual(recovered.observedResourceId, "in_upgrade");
+      assert.deepStrictEqual(accepted.retainedRequests, []);
+      assert.strictEqual(accepted.upgradeInvoiceId, "in_upgrade");
+      assert.strictEqual(accepted.upgradeRequestId, request.requestId);
       assert.strictEqual(transport.upgrades[0]!.idempotencyKey, request.requestId);
-      assert.deepStrictEqual(recovered.parameters, request.parameters);
+      assert.strictEqual(accepted.accountId, request.accountId);
+      assert.strictEqual(accepted.livemode, request.livemode);
       assert.lengthOf(transport.upgrades, 1);
     }),
   );
@@ -1261,11 +1263,7 @@ describe("same-currency paid upgrade", () => {
                     const operation = (yield* tx.all(
                       app.synza_stripe_subscription.where({ id }),
                     ))[0]!;
-                    if (
-                      operation.retainedRequests?.some(
-                        (request) => request.observedResourceId === "in_upgrade",
-                      )
-                    ) {
+                    if (operation.upgradeInvoiceId === "in_upgrade") {
                       injected = true;
                       return yield* new JazzError({
                         operation: "update",
@@ -1282,9 +1280,7 @@ describe("same-currency paid upgrade", () => {
         const interrupted = (yield* db.all(
           app.synza_stripe_subscription.where({ id: seed.operationId }),
         ))[0]!;
-        const request = interrupted.retainedRequests!.find(
-          (value) => value.parameters?.payment_behavior === "pending_if_incomplete",
-        )!;
+        const request = interrupted.retainedRequests!.find((value) => value.step === "upgrade")!;
         assert.isUndefined(request.observedResourceId);
         assert.isDefined(request.senderFinishedAt);
         // Stripe may freeze the source metadata on the invoice before updating
@@ -1366,9 +1362,7 @@ describe("same-currency paid upgrade", () => {
         yield* Effect.flip(subscribe(optionsFor(db, transport), inputFor(seed)));
         const after = yield* billingState(db);
         const operation = after.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
-        const request = operation.retainedRequests!.find(
-          (value) => value.parameters?.payment_behavior === "pending_if_incomplete",
-        )!;
+        const request = operation.retainedRequests!.find((value) => value.step === "upgrade")!;
         assert.isDefined(request.senderFinishedAt);
         assert.strictEqual(operation.outcome, "unresolved");
         assert.isNull(operation.resultAssignmentId);
