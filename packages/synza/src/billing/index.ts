@@ -1,7 +1,6 @@
 export type {
   Page,
   InvoiceSummary,
-  InvoicePaymentSummary,
   PaymentMethodSummary,
   SubscriptionObservation,
   BillingReads,

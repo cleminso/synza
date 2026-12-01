@@ -59,7 +59,7 @@ export type StripeCustomerTables = CustomerTables &
       ): QueryBuilder<Association>;
     };
     synza_stripe_subscription: PurchaseTables["synza_stripe_subscription"];
-    synza_stripe_invoice: CustomerScoped<Row & { invoiceId: string; lineEvidence: unknown }>;
+    synza_stripe_invoice: CustomerScoped<Row & { invoiceId: string }>;
     synza_stripe_payment_method: CustomerScoped<Row>;
   };
 export type StripeCustomerOptions = {

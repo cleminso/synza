@@ -71,6 +71,12 @@ Retain available facts until no longer needed to classify or recover the outcome
 
 [[storage#Purchase admission|Purchase admission]] confirms local identity and occupancy before provider creation. Different keys cannot bypass logical-Plan occupancy or unresolved Group conflicts.
 
+Admission fixes the source assignment and exact target. First verified preparation fixes the source period and execution facts required by the action.
+
+Accept preparation before any provider mutation, including cleanup, card configuration, cancellation, schedule work, or Checkout creation. First preparation after renewal may use the new period. Reentry and removal recovery cannot change the saved binding.
+
+Missing or conflicting preparation blocks dependent mutations. Do not reconstruct the admission-period history from invoices or completed receipts. [[stripeSchema#Stripe tables#Webhook event|Webhook records]] retain signed historical periods for delayed coverage recovery.
+
 For ordinary same-currency, same-interval upgrades, retain confirmed schedule-release and cancellation-clearing progress separately from payment. Accept local future-intent changes only after provider cleanup is confirmed. Interrupted work must not restore cleared intent or blindly repeat cleanup.
 
 No transaction spans provider cleanup, payment, and local acceptance. A failed prerequisite blocks the dependent upgrade; an unknown prerequisite requires reconciliation. Match delayed completions to their original step, including when cleanup succeeded but payment or local acceptance did not.

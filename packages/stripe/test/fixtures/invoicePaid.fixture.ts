@@ -173,23 +173,6 @@ export function makeInvoicePaidTransport(seed: Effect.Success<ReturnType<typeof 
     amount_requested: 2000,
     payment: { type: "charge", charge: "ch_renewal" },
   };
-  const charge = {
-    id: "ch_renewal",
-    object: "charge",
-    payment_intent: null,
-    customer: seed.stripeCustomerId,
-    currency: "usd",
-    livemode: false,
-    status: "succeeded",
-    paid: true,
-    captured: true,
-    refunded: false,
-    disputed: false,
-    amount: 2000,
-    amount_captured: 2000,
-    amount_refunded: 0,
-    payment_method_details: { type: "card" },
-  };
   const requests: Array<{ method: string; path: string }> = [];
   const list = (data: readonly unknown[], path: string) => ({
     object: "list",
@@ -213,15 +196,6 @@ export function makeInvoicePaidTransport(seed: Effect.Success<ReturnType<typeof 
         data = invoice;
       } else if (url.pathname === `/v1/invoices/${invoice.id}/lines`)
         data = list([line], url.pathname);
-      else if (
-        url.pathname === `/v1/customers/${seed.stripeCustomerId}/balance_transactions` ||
-        url.pathname === "/v1/credit_notes"
-      )
-        data = list([], url.pathname);
-      else if (url.pathname === "/v1/invoice_payments") {
-        assert.strictEqual(url.searchParams.get("invoice"), invoice.id);
-        data = list([payment], url.pathname);
-      } else if (url.pathname === "/v1/charges/ch_renewal") data = charge;
       else throw new Error(`Unexpected Stripe read: ${path}`);
       const snapshot = structuredClone(data);
       return {

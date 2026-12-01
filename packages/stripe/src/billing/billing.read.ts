@@ -5,15 +5,13 @@ import type { JazzTransaction } from "jazz-tools/effect";
 import type { InvoiceSummary, PaymentMethodSummary, BillingReads } from "synza/billing";
 import { SynzaError, billingOperationError } from "synza/error";
 
-import { CardSummarySchema, PaymentSummarySchema } from "#jazz/stripe.payloads.ts";
+import { CardSummarySchema } from "#jazz/stripe.payloads.ts";
 import {
   makeSubscriptionRead,
   type SubscriptionReadTables,
 } from "#subscription/subscription.query.ts";
 
-type InvoiceRow = Omit<InvoiceSummary, "paymentSummaries"> & {
-  readonly paymentSummaries: unknown;
-};
+type InvoiceRow = InvoiceSummary;
 type MethodRow = PaymentMethodSummary & { readonly detachedAt: Date | null };
 
 export type BillingReadTables = SubscriptionReadTables & {
@@ -28,29 +26,7 @@ export type BillingReadTables = SubscriptionReadTables & {
 const invalidObservation = () =>
   new SynzaError({ code: "INTERNAL_ERROR", message: "Stored billing observations are invalid." });
 
-const PaymentSummariesReadSchema = Schema.Array(
-  Schema.Struct({
-    ...PaymentSummarySchema.fields,
-    invoicePaymentId: Schema.NonEmptyString,
-    paymentType: Schema.Literals(["payment_intent", "charge", "payment_record"]),
-    paymentId: Schema.NonEmptyString,
-    amountPaid: Schema.NullOr(Schema.String.check(Schema.isPattern(/^-?[0-9]+$/))),
-  }),
-).check(
-  Schema.makeFilter(
-    (payments) =>
-      new Set(payments.map((payment) => payment.invoicePaymentId)).size === payments.length,
-    { message: "Expected unique invoice payment allocation identities" },
-  ),
-);
-
-const invoiceSummary = Effect.fnUntraced(function* (row: InvoiceRow) {
-  const payments =
-    row.paymentSummaries === null
-      ? null
-      : yield* Schema.decodeUnknownEffect(PaymentSummariesReadSchema)(row.paymentSummaries).pipe(
-          Effect.mapError(invalidObservation),
-        );
+const invoiceSummary = (row: InvoiceRow): InvoiceSummary => {
   return {
     invoiceId: row.invoiceId,
     number: row.number,
@@ -64,16 +40,8 @@ const invoiceSummary = Effect.fnUntraced(function* (row: InvoiceRow) {
     total: row.total,
     amountPaid: row.amountPaid,
     amountRemaining: row.amountRemaining,
-    paymentSummaries:
-      payments?.map((payment) => ({
-        invoicePaymentId: payment.invoicePaymentId,
-        paymentType: payment.paymentType,
-        paymentId: payment.paymentId,
-        status: payment.status,
-        amountPaid: payment.amountPaid === null ? null : BigInt(payment.amountPaid),
-      })) ?? null,
   } satisfies InvoiceSummary;
-});
+};
 
 // @lat: [[billingReads#Financial reads]]
 // Handles only: the caller owns the transaction and any public pagination.
@@ -88,7 +56,7 @@ export function makeBillingReads(tables: BillingReadTables): BillingReads {
           b.createdAt.getTime() - a.createdAt.getTime() ||
           (a.invoiceId < b.invoiceId ? -1 : a.invoiceId > b.invoiceId ? 1 : 0),
       );
-      return yield* Effect.forEach(rows, invoiceSummary);
+      return rows.map(invoiceSummary);
     }, Effect.mapError(billingOperationError)),
     paymentMethods: Effect.fnUntraced(function* (tx: JazzTransaction, customerRowId: string) {
       const rows = yield* tx.all(

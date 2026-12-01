@@ -39,7 +39,7 @@ Resolve the existing Customer, assignment, exact version, and relevant operation
 Synza separates received evidence, business acceptance, and optional host notification.
 
 1. Resolve the original assignment, operation, and covered period. Recognize effects that were already accepted.
-2. Verify the required terms, qualifying settlement where required, and supported lifecycle facts. Obtain related resources when evidence is insufficient.
+2. Verify the required terms, accepted provider payment outcome where required, and supported lifecycle facts. Obtain related resources when evidence is insufficient.
 3. Evaluate coverage and external-change rules for that assignment. Do not import an unsupported Plan replacement or external future phase.
 4. Apply due [[allowances#Renewal boundaries|allowance accounting]] only for established eligible periods, preserving accepted reports and consumption effects.
 5. Obtain [[storage#Jazz transaction acceptance|Jazz acceptance]] of related local changes. For queued Stripe work, accept effects and processing completion together under [[stripeExecution#Processing and recovery decisions|the processing contract]].

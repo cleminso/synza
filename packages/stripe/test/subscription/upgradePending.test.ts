@@ -26,6 +26,25 @@ const readOperation = Effect.fnUntraced(function* (db: Pick<JazzDb, "all">, oper
   return (yield* db.all(app.synza_stripe_subscription.where({ id: operationId })))[0]!;
 });
 
+// @lat: [[stripeSchema#Stripe tables#Subscription linkage]]
+function assertPreparedSourceUnchanged(
+  before: Effect.Success<ReturnType<typeof readOperation>>,
+  after: Effect.Success<ReturnType<typeof readOperation>>,
+) {
+  for (const field of [
+    "preparedSourceOperationId",
+    "preparedSourceItemId",
+    "preparedSourcePriceId",
+    "preparedSourceInvoiceId",
+    "preparedSourcePeriodStartsAt",
+    "preparedSourcePeriodEndsAt",
+    "preparedSourceBillingCycleAnchorAt",
+  ] as const) {
+    assert.isNotNull(before[field], field);
+    assert.deepStrictEqual(after[field], before[field], field);
+  }
+}
+
 // Reuse the existing lost-response-checkpoint injection with real Jazz rollback.
 const interruptedUpgrade = Effect.fnUntraced(function* () {
   const db = yield* openWebhookStore();
@@ -78,7 +97,9 @@ const interruptedUpgrade = Effect.fnUntraced(function* () {
   );
   assert.isTrue(injected);
   const operation = yield* readOperation(db, seed.operationId);
-  const request = operation.retainedRequests!.find((value) => value.upgradeContext)!;
+  const request = operation.retainedRequests!.find(
+    (value) => value.parameters?.payment_behavior === "pending_if_incomplete",
+  )!;
   assert.isUndefined(request.observedResourceId);
   assert.isDefined(request.senderFinishedAt);
   const input = upgradeInput(seed, transport);
@@ -100,7 +121,7 @@ function assertAccessUnchanged(
   assert.deepStrictEqual(after.subscriptions, before.subscriptions);
   assert.deepStrictEqual(after.entitlements, before.entitlements);
   assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
-  // @lat: [[stripeSchema#Stripe tables#Invoice payment summaries]]
+  // @lat: [[stripeSchema#Stripe tables#Invoice summary]]
   // Pending invoices can be observed without granting access. Existing source
   // evidence and its accepted attribution remain unchanged.
   for (const invoice of before.stripeInvoices) assert.deepInclude(after.stripeInvoices, invoice);
@@ -116,7 +137,7 @@ describe("pending upgrade invoice correlation", () => {
     "accountId",
     "livemode",
     "request metadata",
-    "missing upgradeContext",
+    "missing preparedSource",
     "invalid parameters",
     "excess parameters",
     "legacy anchor",
@@ -127,8 +148,19 @@ describe("pending upgrade invoice correlation", () => {
       const operation = yield* readOperation(db, seed.operationId);
       yield* billingTransaction(db, (tx) =>
         tx.update(app.synza_stripe_subscription, seed.operationId, {
+          ...(corruption === "missing preparedSource"
+            ? {
+                preparedSourceOperationId: null,
+                preparedSourceItemId: null,
+                preparedSourcePriceId: null,
+                preparedSourceInvoiceId: null,
+                preparedSourcePeriodStartsAt: null,
+                preparedSourcePeriodEndsAt: null,
+                preparedSourceBillingCycleAnchorAt: null,
+              }
+            : {}),
           retainedRequests: operation.retainedRequests!.map((request) => {
-            if (!request.upgradeContext) return request;
+            if (request.parameters?.payment_behavior !== "pending_if_incomplete") return request;
             const corrupted = { ...request };
             switch (corruption) {
               case "route":
@@ -140,8 +172,7 @@ describe("pending upgrade invoice correlation", () => {
               case "livemode":
                 corrupted.livemode = !request.livemode;
                 break;
-              case "missing upgradeContext":
-                delete corrupted.upgradeContext;
+              case "missing preparedSource":
                 break;
               case "invalid parameters":
                 corrupted.parameters = {
@@ -279,6 +310,7 @@ describe("pending upgrade invoice correlation", () => {
       Effect.gen(function* () {
         const { db, seed, transport, options, request, claim } = yield* interruptedUpgrade();
         const before = yield* billingState(db);
+        const prepared = before.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
         const mutations = transport.mutations.length;
         let notifications = 0;
         const observedOptions = {
@@ -303,17 +335,17 @@ describe("pending upgrade invoice correlation", () => {
           (invoice) => invoice.invoiceId === transport.invoice.id,
         )!;
         assert.strictEqual(observed.status, "open");
-        assert.isNull(observed.lineEvidence);
-        assert.strictEqual(observed.paymentSummaries![0]!.amountPaid, null);
         const operation = yield* readOperation(db, seed.operationId);
         assert.strictEqual(operation.outcome, "unresolved");
         assert.isNull(operation.resultAssignmentId);
-        const bound = operation.retainedRequests!.find((value) => value.upgradeContext)!;
+        const bound = operation.retainedRequests!.find(
+          (value) => value.parameters?.payment_behavior === "pending_if_incomplete",
+        )!;
         assert.strictEqual(bound.observedResourceId, transport.invoice.id);
         assert.strictEqual(bound.requestId, request.requestId);
         assert.strictEqual(transport.upgrades[0]!.idempotencyKey, request.requestId);
         assert.deepStrictEqual(bound.parameters, request.parameters);
-        assert.deepStrictEqual(bound.upgradeContext, request.upgradeContext);
+        assertPreparedSourceUnchanged(prepared, operation);
         assert.strictEqual(bound.senderFinishedAt, request.senderFinishedAt);
         const receipt = pending.webhookEvents.find((row) => row.id === claim.eventRowId)!;
         assert.strictEqual(receipt.status, "processed");
@@ -340,7 +372,9 @@ describe("pending upgrade invoice correlation", () => {
         });
         assert.strictEqual(notifications, 1);
         const accepted = yield* billingState(db);
-        assert.strictEqual((yield* readOperation(db, seed.operationId)).outcome, "accepted");
+        const acceptedOperation = yield* readOperation(db, seed.operationId);
+        assert.strictEqual(acceptedOperation.outcome, "accepted");
+        assertPreparedSourceUnchanged(prepared, acceptedOperation);
         assert.strictEqual(
           accepted.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!.phase,
           "ended",
@@ -367,6 +401,7 @@ describe("pending upgrade invoice correlation", () => {
       Effect.gen(function* () {
         const { db, seed, transport, options, request, claim } = yield* interruptedUpgrade();
         const before = yield* billingState(db);
+        const prepared = before.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
         let injected = false;
         const failing: JazzDb = {
           ...db,
@@ -380,9 +415,11 @@ describe("pending upgrade invoice correlation", () => {
                   const rows = yield* tx.all(app.synza_stripe_webhook_event.where({ id }));
                   if (rows[0]!.status === "processed") {
                     const operation = yield* readOperation(tx, seed.operationId);
+                    assertPreparedSourceUnchanged(prepared, operation);
                     assert.strictEqual(
-                      operation.retainedRequests!.find((value) => value.upgradeContext)!
-                        .observedResourceId,
+                      operation.retainedRequests!.find(
+                        (value) => value.parameters?.payment_behavior === "pending_if_incomplete",
+                      )!.observedResourceId,
                       transport.invoice.id,
                     );
                     injected = true;
@@ -405,12 +442,14 @@ describe("pending upgrade invoice correlation", () => {
         assertAccessUnchanged(before, after);
         const operation = yield* readOperation(db, seed.operationId);
         assert.strictEqual(operation.outcome, "unresolved");
-        const bound = operation.retainedRequests!.find((value) => value.upgradeContext)!;
+        const bound = operation.retainedRequests!.find(
+          (value) => value.parameters?.payment_behavior === "pending_if_incomplete",
+        )!;
         assert.strictEqual(bound.observedResourceId, transport.invoice.id);
         assert.strictEqual(bound.requestId, request.requestId);
         assert.strictEqual(transport.upgrades[0]!.idempotencyKey, request.requestId);
         assert.deepStrictEqual(bound.parameters, request.parameters);
-        assert.deepStrictEqual(bound.upgradeContext, request.upgradeContext);
+        assertPreparedSourceUnchanged(prepared, operation);
         assert.strictEqual(bound.senderFinishedAt, request.senderFinishedAt);
         const previous = before.webhookEvents.find((row) => row.id === claim.eventRowId)!;
         const completed = after.webhookEvents.find((row) => row.id === claim.eventRowId)!;
@@ -428,7 +467,8 @@ describe("pending upgrade invoice correlation", () => {
       const operation = yield* readOperation(db, seed.operationId);
       const retainedRequests = operation.retainedRequests!.map((request) => {
         const retained = { ...request };
-        if (retained.upgradeContext) delete retained.senderFinishedAt;
+        if (retained.parameters?.payment_behavior === "pending_if_incomplete")
+          delete retained.senderFinishedAt;
         return retained;
       });
       yield* billingTransaction(db, (tx) =>
@@ -438,7 +478,9 @@ describe("pending upgrade invoice correlation", () => {
       assert.deepStrictEqual(yield* consumeUpgradeNotification(options, claim), { changed: false });
       const bound = yield* readOperation(db, seed.operationId);
       assert.strictEqual(bound.outcome, "unresolved");
-      const request = bound.retainedRequests!.find((value) => value.upgradeContext)!;
+      const request = bound.retainedRequests!.find(
+        (value) => value.parameters?.payment_behavior === "pending_if_incomplete",
+      )!;
       assert.strictEqual(request.observedResourceId, transport.invoice.id);
       assert.isUndefined(request.senderFinishedAt);
       assertAccessUnchanged(before, yield* billingState(db));
@@ -475,7 +517,7 @@ describe("pending upgrade invoice correlation", () => {
                     const operation = yield* readOperation(tx, seed.operationId);
                     yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
                       retainedRequests: operation.retainedRequests!.map((request) =>
-                        request.upgradeContext
+                        request.parameters?.payment_behavior === "pending_if_incomplete"
                           ? { ...request, requestId: crypto.randomUUID() }
                           : request,
                       ),
@@ -492,7 +534,9 @@ describe("pending upgrade invoice correlation", () => {
           const operation = yield* readOperation(db, seed.operationId);
           assert.strictEqual(operation.outcome, "unresolved");
           assert.isUndefined(
-            operation.retainedRequests!.find((value) => value.upgradeContext)!.observedResourceId,
+            operation.retainedRequests!.find(
+              (value) => value.parameters?.payment_behavior === "pending_if_incomplete",
+            )!.observedResourceId,
           );
           assert.lengthOf(transport.upgrades, 1);
         }
@@ -506,7 +550,7 @@ describe("pending upgrade invoice correlation", () => {
       yield* billingTransaction(db, (tx) =>
         tx.update(app.synza_stripe_subscription, seed.operationId, {
           retainedRequests: operation.retainedRequests!.map((request) =>
-            request.upgradeContext
+            request.parameters?.payment_behavior === "pending_if_incomplete"
               ? { ...request, observedResourceId: "in_conflicting_upgrade" }
               : request,
           ),

@@ -1,22 +1,27 @@
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import type { QueryBuilder } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import type { BillingReads, SubscriptionObservation } from "synza/billing";
 import { billingOperationError, SynzaError } from "synza/error";
 
-import { AppliedTermsSchema, ItemPeriodSchema, type AppliedTerms } from "#jazz/stripe.payloads.ts";
+import {
+  readAppliedTerms,
+  readObservedPeriod,
+  type AppliedTerms,
+  type AppliedColumns,
+  type PeriodColumns,
+} from "./subscriptionFacts.ts";
 
-type SubscriptionRow = {
-  readonly planVersionId: string;
-  readonly resultAssignmentId: string | null;
-  readonly subscriptionId: string | null;
-  readonly outcome: string;
-  readonly status: string | null;
-  readonly cancelAtPeriodEnd: boolean | null;
-  readonly appliedTerms: unknown;
-  readonly itemPeriods: unknown;
-};
+type SubscriptionRow = AppliedColumns &
+  PeriodColumns & {
+    readonly planVersionId: string;
+    readonly resultAssignmentId: string | null;
+    readonly subscriptionId: string | null;
+    readonly outcome: string;
+    readonly status: string | null;
+    readonly cancelAtPeriodEnd: boolean | null;
+  };
 
 export type SubscriptionReadTables = {
   readonly synza_stripe_subscription: {
@@ -30,32 +35,11 @@ const invalidObservation = () =>
     message: "Stored subscription observations are ambiguous or invalid.",
   });
 
-const ItemPeriodsReadSchema = Schema.Array(
-  Schema.Struct({
-    ...ItemPeriodSchema.fields,
-    subscriptionItemId: Schema.NonEmptyString,
-    periodStartAt: Schema.DateFromString,
-    periodEndAt: Schema.DateFromString,
-  }),
-).check(
-  Schema.makeFilter(
-    (items) =>
-      new Set(items.map((item) => item.subscriptionItemId)).size === items.length &&
-      items.every((item) => item.periodStartAt.getTime() < item.periodEndAt.getTime()),
-    { message: "Expected unique item identities and ordered valid periods" },
-  ),
-);
-
 const observation = Effect.fnUntraced(function* (row: SubscriptionRow) {
-  const applied =
-    row.appliedTerms === null
-      ? null
-      : yield* Schema.decodeUnknownEffect(AppliedTermsSchema)(row.appliedTerms);
-  const items =
-    row.itemPeriods === null
-      ? []
-      : yield* Schema.decodeUnknownEffect(ItemPeriodsReadSchema)(row.itemPeriods);
-  const item = items.find((period) => period.subscriptionItemId === applied?.subscriptionItemId);
+  const { applied, item } = yield* Effect.try({
+    try: () => ({ applied: readAppliedTerms(row), item: readObservedPeriod(row) }),
+    catch: invalidObservation,
+  });
   return {
     applied,
     billingStatus: row.status,
@@ -95,8 +79,15 @@ export function makeSubscriptionRead(
       const observations = yield* Effect.forEach(linked, observation);
       const identities = observations
         .filter((value) => value.applied !== null)
-        .map((value) => JSON.stringify(value.applied));
-      if (new Set(identities).size > 1) return yield* Effect.fail(invalidObservation());
+        .map((value) => value.applied!);
+      if (
+        identities.some(
+          (value) =>
+            value.subscriptionItemId !== identities[0]!.subscriptionItemId ||
+            value.priceId !== identities[0]!.priceId,
+        )
+      )
+        return yield* Effect.fail(invalidObservation());
       // Resume aliases may omit status or periods. Missing facts do not clear
       // observations. Conflicts cannot be ordered by request-processing updatedAt.
       const statuses = new Set(
@@ -109,12 +100,11 @@ export function makeSubscriptionRead(
       if (
         statuses.size > 1 ||
         cancellations.size > 1 ||
-        new Set(
-          periods.map(
-            (value) =>
-              `${value.currentPeriodStart!.toISOString()}/${value.currentPeriodEnd!.toISOString()}`,
-          ),
-        ).size > 1
+        periods.some(
+          (value) =>
+            value.currentPeriodStart!.getTime() !== periods[0]!.currentPeriodStart!.getTime() ||
+            value.currentPeriodEnd!.getTime() !== periods[0]!.currentPeriodEnd!.getTime(),
+        )
       )
         return yield* Effect.fail(invalidObservation());
       result.set(assignment.id, {

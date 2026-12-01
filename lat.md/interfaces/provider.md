@@ -18,6 +18,8 @@ An integration supplies evidence for the intended change. It does not select loc
 
 Verify the target terms and any required payment for the intended Customer and change. Returning a Subscription object, creating checkout, or reporting an active status alone does not establish both facts. Free requires no payment when none is required.
 
+Use the [[subscriptions#Qualifying settlement|accepted provider payment outcome]] for the exact intended invoice. Correlate scope, Customer, operation, Subscription, item, target Price, quantity, currency, service period, and applied target terms. Do not independently audit funding, tax, or proration arithmetic.
+
 Distinguish verified provider facts, confirmed provider-operation failure, and an unknown outcome. A timeout or missing notification does not prove nonpayment. Evaluate provider event times and billing-period dates under the linked activation rules.
 
 Subscriptions owns [[subscriptions#Accepted access|business acceptance]], [[subscriptions#Scheduled activation|scheduled activation]], and [[subscriptions#Scheduled activation without grace|access when confirmation is missing]]. A provider request is not required before every denial caused by a known verified-period end. Later reconciliation can establish additional facts.

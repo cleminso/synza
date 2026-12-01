@@ -1,0 +1,490 @@
+import { assert, describe, it } from "@effect/vitest";
+import { Deferred, Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
+import { JazzError, type JazzDb } from "jazz-tools/effect";
+import type Stripe from "stripe";
+
+import { makeStripeClient } from "#internal/stripeClient.ts";
+import { continuePaidPurchase } from "#subscription/paidPurchase.service.ts";
+import { preparePaidPurchase } from "#subscription/paidPurchase.storage.ts";
+import {
+  readPreparedSource,
+  stripeDate,
+  stripeSeconds,
+  type PreparedSourceColumns,
+} from "#subscription/subscriptionFacts.ts";
+
+import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import { app } from "../fixtures/generatedHost/jazz.generated.ts";
+import { renewalEndsAt } from "../fixtures/invoicePaid.fixture.ts";
+import { boundary, scheduledAt, sourceStartsAt } from "../fixtures/scheduledFree.fixture.ts";
+
+it("validates native source groups and exact Stripe seconds without an int32 limit", () => {
+  const absent: PreparedSourceColumns = {
+    preparedSourceOperationId: null,
+    preparedSourceItemId: null,
+    preparedSourcePriceId: null,
+    preparedSourceInvoiceId: null,
+    preparedSourcePeriodStartsAt: null,
+    preparedSourcePeriodEndsAt: null,
+    preparedSourceBillingCycleAnchorAt: null,
+  };
+  assert.isUndefined(readPreparedSource(absent));
+  const complete: PreparedSourceColumns = {
+    preparedSourceOperationId: crypto.randomUUID(),
+    preparedSourceItemId: "si_source",
+    preparedSourcePriceId: "price_source",
+    preparedSourceInvoiceId: null,
+    preparedSourcePeriodStartsAt: stripeDate(3_000_000_000),
+    preparedSourcePeriodEndsAt: stripeDate(3_000_000_100),
+    preparedSourceBillingCycleAnchorAt: stripeDate(3_000_000_000),
+  };
+  assert.strictEqual(readPreparedSource(complete)!.boundary, 3_000_000_100);
+  assert.strictEqual(stripeSeconds(stripeDate(3_000_000_000)), 3_000_000_000);
+  for (const key of Object.keys(complete) as (keyof PreparedSourceColumns)[]) {
+    if (key !== "preparedSourceInvoiceId")
+      assert.throws(() => readPreparedSource({ ...complete, [key]: null }));
+  }
+  for (const invalidDate of [new Date(NaN), new Date(-1000), new Date(1001)]) {
+    assert.throws(() =>
+      readPreparedSource({ ...complete, preparedSourcePeriodStartsAt: invalidDate }),
+    );
+  }
+  assert.throws(() => readPreparedSource({ ...complete, preparedSourceInvoiceId: "" }));
+  assert.throws(() =>
+    readPreparedSource({
+      ...complete,
+      preparedSourcePeriodEndsAt: complete.preparedSourcePeriodStartsAt,
+    }),
+  );
+  assert.throws(() => readPreparedSource({ ...absent, preparedSourceInvoiceId: "in_orphan" }));
+  for (const seconds of [-1, 0.1, NaN, Infinity, Number.MAX_SAFE_INTEGER])
+    assert.throws(() => stripeDate(seconds));
+});
+
+// @lat: [[purchases#Reentry and replay]]
+// These tests seed the accepted assignment directly. They exercise preparation,
+// not Allowance acceptance, payment verification, or a live provider.
+const seedSource = Effect.fnUntraced(function* (db: JazzDb) {
+  yield* TestClock.setTime(scheduledAt);
+  const now = new Date(sourceStartsAt);
+  return yield* db.serializableTransaction((tx) =>
+    Effect.gen(function* () {
+      const customer = yield* tx.insert(app.synza_customers, {
+        customerId: "preparation",
+        recordedAt: now,
+        updatedAt: now,
+      });
+      const source = yield* tx.insert(app.synza_products, {
+        planId: "paid",
+        version: 1n,
+        groupId: "main",
+        amountMinor: 2000n,
+        currency: "usd",
+        billingInterval: "month",
+        taxTreatment: "exclusive",
+        publishedAt: now,
+        recordedAt: now,
+        updatedAt: now,
+      });
+      const target = yield* tx.insert(app.synza_products, {
+        planId: "higher",
+        version: 1n,
+        groupId: "main",
+        amountMinor: 4000n,
+        currency: "usd",
+        billingInterval: "month",
+        taxTreatment: "exclusive",
+        publishedAt: now,
+        recordedAt: now,
+        updatedAt: now,
+      });
+      const assignment = yield* tx.insert(app.synza_subscriptions, {
+        customerId: customer.id,
+        planVersionId: source.id,
+        phase: "assigned",
+        activationAcceptedAt: now,
+        effectiveAt: now,
+        activationSequence: 1n,
+        coverageEndsAt: new Date(boundary),
+        recordedAt: now,
+        updatedAt: now,
+      });
+      yield* tx.insert(app.synza_stripe_customer, {
+        customerId: customer.id,
+        stripeCustomerId: "cus_source",
+        recordedAt: now,
+        updatedAt: now,
+      });
+      for (const [version, price] of [
+        [source, "price_source"],
+        [target, "price_target"],
+      ] as const)
+        yield* tx.insert(app.synza_stripe_product, {
+          planId: version.planId,
+          planVersionId: version.id,
+          stripeProductId: `prod_${version.planId}`,
+          stripePriceId: price,
+          mappingVerifiedAt: now,
+          publicationScope: "acct_local:false",
+          recordedAt: now,
+          updatedAt: now,
+        });
+      const owner = yield* tx.insert(app.synza_stripe_subscription, {
+        customerId: customer.id,
+        planVersionId: source.id,
+        requestedTransition: "selectPlan",
+        capturedIntent: {
+          planId: "paid",
+          successUrl: "https://example.test",
+          cancelUrl: "https://example.test",
+        },
+        outcome: "accepted",
+        resultAssignmentId: assignment.id,
+        subscriptionId: "sub_source",
+        appliedSubscriptionItemId: "si_source",
+        appliedPriceId: "price_source",
+        status: "active",
+        cancelAtPeriodEnd: false,
+        recordedAt: now,
+        updatedAt: now,
+      });
+      const operation = yield* tx.insert(app.synza_stripe_subscription, {
+        customerId: customer.id,
+        planVersionId: target.id,
+        requestedTransition: "selectPlan",
+        requestKey: crypto.randomUUID(),
+        capturedIntent: {
+          planId: "higher",
+          successUrl: "https://example.test",
+          cancelUrl: "https://example.test",
+        },
+        outcome: "unresolved",
+        sourceAssignmentId: assignment.id,
+        sourceSubscriptionId: "sub_source",
+        recordedAt: new Date(scheduledAt),
+        updatedAt: new Date(scheduledAt),
+      });
+      return {
+        operationId: operation.id,
+        ownerId: owner.id,
+        assignmentId: assignment.id,
+        sourceVersionId: source.id,
+        targetVersionId: target.id,
+      };
+    }),
+  );
+});
+
+function sourceTransport(invoiceId = "in_source") {
+  const item = {
+    id: "si_source",
+    quantity: 1,
+    price: { id: "price_source" },
+    current_period_start: sourceStartsAt / 1000,
+    current_period_end: boundary / 1000,
+  };
+  const subscription = {
+    id: "sub_source",
+    customer: "cus_source",
+    livemode: false,
+    status: "active",
+    collection_method: "charge_automatically",
+    pending_update: null,
+    trial_end: null,
+    pause_collection: null,
+    items: { data: [item], has_more: false },
+    latest_invoice: invoiceId,
+    billing_cycle_anchor: sourceStartsAt / 1000,
+  };
+  const line = {
+    id: "il_source",
+    invoice: invoiceId,
+    livemode: false,
+    quantity: 1,
+    parent: {
+      type: "subscription_item_details",
+      subscription_item_details: {
+        subscription: "sub_source",
+        subscription_item: "si_source",
+        proration: false,
+      },
+    },
+    pricing: { price_details: { price: "price_source" } },
+    period: { start: sourceStartsAt / 1000, end: boundary / 1000 },
+  };
+  const requests: string[] = [];
+  const mutations: string[] = [];
+  const lines = [line];
+  const httpClient: Stripe.HttpClient = {
+    getClientName: () => "prepared-source",
+    makeRequest: async (...args) => {
+      const path = new URL(args[2], "https://stripe.invalid").pathname;
+      requests.push(path);
+      if (args[3] !== "GET") {
+        mutations.push(path);
+        throw new Error("Preparation must not mutate Stripe.");
+      }
+      const data =
+        path === "/v1/account"
+          ? { id: "acct_local" }
+          : path === "/v1/balance"
+            ? { livemode: false }
+            : path === "/v1/subscriptions/sub_source"
+              ? subscription
+              : path === `/v1/invoices/${invoiceId}`
+                ? {
+                    id: invoiceId,
+                    customer: "cus_source",
+                    livemode: false,
+                    status: "paid",
+                    parent: { subscription_details: { subscription: "sub_source" } },
+                  }
+                : path === `/v1/invoices/${invoiceId}/lines`
+                  ? { object: "list", data: lines, has_more: false }
+                  : path === "/v1/invoices/in_other"
+                    ? {
+                        id: "in_other",
+                        customer: "cus_source",
+                        livemode: false,
+                        parent: { subscription_details: { subscription: "sub_source" } },
+                      }
+                    : path === "/v1/invoices/in_other/lines"
+                      ? { object: "list", data: [], has_more: false }
+                      : undefined;
+      if (!data) throw new Error(`Unexpected provider read: ${path}`);
+      const snapshot = structuredClone(data);
+      return {
+        getStatusCode: () => 200,
+        getHeaders: () => ({}),
+        getRawResponse: () => snapshot,
+        toJSON: async () => snapshot,
+        toStream: () => {
+          throw new Error("Unexpected stream.");
+        },
+      };
+    },
+  };
+  return { httpClient, item, line, lines, subscription, requests, mutations };
+}
+
+describe("paid source preparation", () => {
+  it.effect.each(["missing", "ambiguous"] as const)(
+    "blocks %s source invoice attribution before freezing or cleanup",
+    (scenario) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedSource(db);
+        const transport = sourceTransport();
+        if (scenario === "missing") transport.lines.length = 0;
+        else transport.lines.push({ ...transport.line, id: "il_duplicate" });
+        const stripe = yield* makeStripeClient("local", { httpClient: transport.httpClient });
+        const before = yield* billingState(db);
+        const error = yield* Effect.flip(
+          preparePaidPurchase({ db, tables: app }, stripe, seed.operationId),
+        );
+        assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
+        assert.deepStrictEqual(yield* billingState(db), before);
+        assert.lengthOf(transport.mutations, 0);
+      }),
+  );
+
+  it.effect.each(["resume", "schedule"] as const)(
+    "does not require a source invoice for %s preparation",
+    (kind) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedSource(db);
+        const transport = sourceTransport();
+        yield* db.serializableTransaction((tx) =>
+          kind === "resume"
+            ? tx.update(app.synza_stripe_subscription, seed.operationId, {
+                requestedTransition: "resume",
+                planVersionId: seed.sourceVersionId,
+                capturedIntent: {
+                  planId: "paid",
+                  successUrl: "https://example.test",
+                  cancelUrl: "https://example.test",
+                },
+              })
+            : tx.update(app.synza_products, seed.targetVersionId, { amountMinor: 1000n }),
+        );
+        const stripe = yield* makeStripeClient("local", { httpClient: transport.httpClient });
+        const result = yield* preparePaidPurchase({ db, tables: app }, stripe, seed.operationId);
+        assert.strictEqual(result.kind, kind);
+        assert.isUndefined(result.fact.invoiceId);
+        assert.isFalse(transport.requests.some((path) => path.startsWith("/v1/invoices")));
+        assert.lengthOf(transport.mutations, 0);
+      }),
+  );
+
+  it.effect("freezes before cleanup and does not retarget after renewal", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedSource(db);
+      const transport = sourceTransport();
+      const stripe = yield* makeStripeClient("local", { httpClient: transport.httpClient });
+      const first = yield* preparePaidPurchase({ db, tables: app }, stripe, seed.operationId);
+      assert.strictEqual(first.fact.boundary, boundary / 1000);
+      transport.item.current_period_end = renewalEndsAt / 1000;
+      const reads = transport.requests.length;
+      const again = yield* preparePaidPurchase({ db, tables: app }, stripe, seed.operationId);
+      assert.deepStrictEqual(again.fact, first.fact);
+      assert.strictEqual(transport.requests.length, reads);
+      assert.lengthOf(transport.mutations, 0);
+    }),
+  );
+
+  it.effect("can bind a renewed period when initial preparation was delayed", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedSource(db);
+      const transport = sourceTransport();
+      transport.item.current_period_start = boundary / 1000;
+      transport.item.current_period_end = renewalEndsAt / 1000;
+      transport.line.period = { start: boundary / 1000, end: renewalEndsAt / 1000 };
+      yield* TestClock.setTime(boundary);
+      const stripe = yield* makeStripeClient("local", { httpClient: transport.httpClient });
+      const result = yield* preparePaidPurchase({ db, tables: app }, stripe, seed.operationId);
+      assert.strictEqual(result.fact.periodStartsAt, boundary / 1000);
+      assert.strictEqual(result.fact.boundary, renewalEndsAt / 1000);
+      assert.lengthOf(transport.mutations, 0);
+    }),
+  );
+
+  it.effect("converges competing preparers on one immutable source", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedSource(db);
+      const transport = sourceTransport();
+      const stripe = yield* makeStripeClient("local", { httpClient: transport.httpClient });
+      const renewed = sourceTransport("in_renewal");
+      renewed.item.current_period_start = boundary / 1000;
+      renewed.item.current_period_end = renewalEndsAt / 1000;
+      renewed.line.period = { start: boundary / 1000, end: renewalEndsAt / 1000 };
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const run = Effect.runPromiseWith(yield* Effect.context());
+      const heldClient: Stripe.HttpClient = {
+        ...renewed.httpClient,
+        makeRequest: async (...args) => {
+          const response = await renewed.httpClient.makeRequest(...args);
+          if (
+            new URL(args[2], "https://stripe.invalid").pathname === "/v1/subscriptions/sub_source"
+          ) {
+            await run(Deferred.succeed(entered, undefined));
+            await run(Deferred.await(release));
+          }
+          return response;
+        },
+      };
+      const renewedStripe = yield* makeStripeClient("local", { httpClient: heldClient });
+      yield* Effect.gen(function* () {
+        const competing = yield* preparePaidPurchase(
+          { db, tables: app },
+          renewedStripe,
+          seed.operationId,
+        ).pipe(Effect.forkChild);
+        yield* Deferred.await(entered);
+        const first = yield* preparePaidPurchase({ db, tables: app }, stripe, seed.operationId);
+        assert.strictEqual(first.fact.invoiceId, "in_source");
+        assert.strictEqual(first.fact.boundary, boundary / 1000);
+        yield* Deferred.succeed(release, undefined);
+        const second = yield* Fiber.join(competing);
+        assert.deepStrictEqual(second.fact, first.fact);
+        const retained = (yield* db.all(
+          app.synza_stripe_subscription.where({ id: seed.operationId }),
+        ))[0]!;
+        assert.strictEqual(retained.preparedSourceOperationId, first.fact.operationId);
+        assert.strictEqual(retained.preparedSourceItemId, first.fact.itemId);
+        assert.strictEqual(retained.preparedSourcePriceId, first.fact.priceId);
+        assert.strictEqual(retained.preparedSourceInvoiceId, first.fact.invoiceId);
+        assert.deepStrictEqual(
+          retained.preparedSourcePeriodStartsAt,
+          new Date(first.fact.periodStartsAt * 1000),
+        );
+        assert.deepStrictEqual(
+          retained.preparedSourcePeriodEndsAt,
+          new Date(first.fact.boundary * 1000),
+        );
+        assert.deepStrictEqual(
+          retained.preparedSourceBillingCycleAnchorAt,
+          new Date(first.fact.billingCycleAnchor * 1000),
+        );
+        assert.isFalse("preparedSource" in retained);
+        assert.lengthOf(transport.mutations, 0);
+        assert.lengthOf(renewed.mutations, 0);
+      }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+    }),
+  );
+
+  it.effect("binds the prior upgrade invoice when latest_invoice is unrelated", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedSource(db);
+      const transport = sourceTransport();
+      transport.subscription.latest_invoice = "in_other";
+      transport.line.parent.subscription_item_details.proration = true;
+      transport.line.period.start = scheduledAt / 1000;
+      yield* db.serializableTransaction((tx) =>
+        tx.update(app.synza_stripe_subscription, seed.ownerId, {
+          retainedRequests: [
+            {
+              requestId: crypto.randomUUID(),
+              outcome: "verifiedResult",
+              observedResourceId: "in_source",
+              parameters: { metadata: { synza_transition_step: "upgrade" } },
+            },
+          ],
+        }),
+      );
+      const stripe = yield* makeStripeClient("local", { httpClient: transport.httpClient });
+      const result = yield* preparePaidPurchase({ db, tables: app }, stripe, seed.operationId);
+      assert.strictEqual(result.fact.invoiceId, "in_source");
+      assert.strictEqual(result.fact.periodStartsAt, sourceStartsAt / 1000);
+      assert.strictEqual(result.fact.operationId, seed.ownerId);
+      assert.isFalse(transport.requests.includes("/v1/invoices"));
+      assert.lengthOf(transport.mutations, 0);
+    }),
+  );
+
+  it.effect("does not permit cleanup when the source freeze fails", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedSource(db);
+      const transport = sourceTransport();
+      let injected = false;
+      const failing: JazzDb = {
+        ...db,
+        serializableTransaction: (body) =>
+          db.serializableTransaction((tx) =>
+            body({
+              ...tx,
+              update: Effect.fnUntraced(function* (table, id, data, options) {
+                if (id === seed.operationId && "preparedSourceOperationId" in data) {
+                  injected = true;
+                  return yield* new JazzError({ operation: "update", cause: "Freeze rejected." });
+                }
+                yield* tx.update(table, id, data, options);
+              }),
+            }),
+          ),
+      };
+      const before = yield* billingState(db);
+      yield* Effect.flip(
+        continuePaidPurchase(
+          {
+            db: failing,
+            tables: app,
+            apiKey: "local",
+            stripeConfig: { httpClient: transport.httpClient, maxNetworkRetries: 0 },
+          },
+          seed.operationId,
+        ),
+      );
+      assert.isTrue(injected);
+      assert.deepStrictEqual(yield* billingState(db), before);
+      assert.lengthOf(transport.mutations, 0);
+    }),
+  );
+});

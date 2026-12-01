@@ -154,7 +154,6 @@ describe("Signed invoice observation ingress", () => {
         assert.lengthOf(after.stripeInvoices, 1);
         assert.strictEqual(after.stripeInvoices[0]!.invoiceId, invoice.id);
         assert.strictEqual(after.stripeInvoices[0]!.customerId, seed.customerRowId);
-        assert.isNull(after.stripeInvoices[0]!.lineEvidence);
         assertNoAccessChange(before, after);
         assert.isTrue(transport.requests.every((request) => request.method === "GET"));
         assert.isFalse(transport.requests.some((request) => request.path.includes("/v1/charges/")));
@@ -267,9 +266,6 @@ describe("Signed invoice observation ingress", () => {
             assert.strictEqual(row.total, BigInt(retained.invoice.total));
             assert.strictEqual(row.amountPaid, 0n);
             assert.strictEqual(row.amountRemaining, BigInt(retained.invoice.amount_remaining));
-            // Unknown allocations are not an observed empty allocation list.
-            assert.isNull(row.paymentSummaries);
-            assert.isNull(row.lineEvidence);
             assertNoAccessChange(retained.before, deleted);
             return deleted;
           }),
@@ -348,30 +344,13 @@ describe("Signed invoice observation ingress", () => {
   );
 
   // @lat: [[stripeNotifications#Notifications and reconciliation]]
-  it.effect("preserves an observed empty allocation collection when a draft is deleted", () =>
+  it.effect("retains the invoice identity when an observed draft is deleted", () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
       const seed = yield* seedInvoicePaid(db);
       const transport = makeInvoicePaidTransport(seed);
       Object.assign(transport.invoice, { status: "draft", amount_paid: 0, amount_remaining: 2000 });
-      const httpClient: Stripe.HttpClient = {
-        getClientName: () => "draft-observation",
-        makeRequest: async (...args) => {
-          const response = await transport.httpClient.makeRequest(...args);
-          if (new URL(args[2], "https://stripe.invalid").pathname !== "/v1/invoice_payments")
-            return response;
-          return {
-            ...response,
-            toJSON: async () => ({
-              object: "list",
-              data: [],
-              has_more: false,
-              url: "/v1/invoice_payments",
-            }),
-          };
-        },
-      };
-      const options = optionsFor(db, httpClient);
+      const options = optionsFor(db, transport.httpClient);
       const ingress = makeStripeWebhookIngress(options);
       const before = yield* billingState(db);
       assert.strictEqual(
@@ -381,7 +360,6 @@ describe("Signed invoice observation ingress", () => {
       );
       yield* consume(options, "evt_before_delete");
       const observed = (yield* billingState(db)).stripeInvoices[0]!;
-      assert.deepStrictEqual(observed.paymentSummaries, []);
       const requests = transport.requests.length;
       const invoice = draftInvoice(transport.invoice);
       assert.strictEqual(
@@ -393,115 +371,9 @@ describe("Signed invoice observation ingress", () => {
       const deleted = after.stripeInvoices[0]!;
       assert.strictEqual(deleted.id, observed.id);
       assert.instanceOf(deleted.$deletedAt, Date);
-      assert.deepStrictEqual(deleted.paymentSummaries, observed.paymentSummaries);
-      assert.deepStrictEqual(deleted.lineEvidence, observed.lineEvidence);
       assert.strictEqual(transport.requests.length, requests);
       assertNoAccessChange(before, after);
     }),
-  );
-
-  // @lat: [[stripeNotifications#Notifications and reconciliation]]
-  it.effect(
-    "resolves an invoice-only paid allocation snapshot and reads every allocation page without charges",
-    () =>
-      Effect.gen(function* () {
-        const db = yield* openWebhookStore();
-        const seed = yield* seedInvoicePaid(db);
-        const transport = makeInvoicePaidTransport(seed);
-        const allocationPages: string[] = [];
-        const httpClient: Stripe.HttpClient = {
-          getClientName: () => "invoice-observation-paginated",
-          makeRequest: async (...args) => {
-            const response = await transport.httpClient.makeRequest(...args);
-            const url = new URL(args[2], "https://stripe.invalid");
-            if (url.pathname !== "/v1/invoice_payments") return response;
-            const cursor = url.searchParams.get("starting_after");
-            allocationPages.push(cursor ?? "first");
-            const page = {
-              object: "list",
-              url: url.pathname,
-              has_more: cursor === null,
-              data: [
-                {
-                  ...transport.payment,
-                  id: cursor === null ? "inpay_first" : "inpay_second",
-                  amount_paid: cursor === null ? 1300 : 700,
-                  payment: {
-                    type: "payment_record",
-                    payment_record: cursor === null ? "pyr_first" : "pyr_second",
-                  },
-                },
-              ],
-            };
-            return {
-              ...response,
-              getRawResponse: () => page,
-              toJSON: async () => page,
-            };
-          },
-        };
-        const options = optionsFor(db, httpClient);
-        const ingress = makeStripeWebhookIngress(options);
-        const before = yield* billingState(db);
-        const snapshot = {
-          id: "inpay_first",
-          object: "invoice_payment",
-          invoice: seed.input.invoiceId,
-          livemode: false,
-          status: "paid",
-        };
-        assert.strictEqual(
-          (yield* ingress(signedRequest("invoice_payment.paid", snapshot, "evt_allocation_paid")))
-            .status,
-          200,
-        );
-        assert.isEmpty(transport.requests);
-        const received = yield* billingState(db);
-        assert.deepStrictEqual(received.webhookEvents[0]!.processingInput, {
-          version: 1,
-          kind: "invoice",
-          webhookIdentities: {
-            eventId: "evt_allocation_paid",
-            type: "invoice_payment.paid",
-            apiVersion: stripeApiVersion,
-            ...destination,
-            stripeCustomerId: null,
-          },
-          invoiceId: seed.input.invoiceId,
-          deletedInvoice: null,
-        });
-        yield* consume(options, "evt_allocation_paid");
-        const after = yield* billingState(db);
-        assert.lengthOf(after.stripeInvoices, 1);
-        const invoice = after.stripeInvoices[0]!;
-        assert.strictEqual(invoice.customerId, seed.customerRowId);
-        assert.strictEqual(invoice.invoiceId, seed.input.invoiceId);
-        assert.strictEqual(invoice.amountPaid, 2000n);
-        assert.deepStrictEqual(invoice.paymentSummaries, [
-          {
-            invoicePaymentId: "inpay_first",
-            paymentType: "payment_record",
-            paymentId: "pyr_first",
-            status: "paid",
-            amountPaid: "1300",
-          },
-          {
-            invoicePaymentId: "inpay_second",
-            paymentType: "payment_record",
-            paymentId: "pyr_second",
-            status: "paid",
-            amountPaid: "700",
-          },
-        ]);
-        assert.deepStrictEqual(allocationPages, ["first", "inpay_first"]);
-        assert.isTrue(transport.requests.every(({ method }) => method === "GET"));
-        assert.isFalse(
-          transport.requests.some(({ path }) =>
-            new URL(path, "https://stripe.invalid").pathname.startsWith("/v1/charges"),
-          ),
-        );
-        assertNoAccessChange(before, after);
-      }),
   );
 
   // @lat: [[stripeExecution#Processing and recovery decisions]]

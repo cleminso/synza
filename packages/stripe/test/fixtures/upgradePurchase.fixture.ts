@@ -46,33 +46,6 @@ export const seedUpgradePurchase = Effect.fnUntraced(function* (db: JazzDb) {
   const requestKey = crypto.randomUUID();
   const operationId = yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
-      yield* tx.insert(app.synza_stripe_invoice, {
-        customerId: seed.customerRowId,
-        invoiceId: "in_source",
-        currency: "usd",
-        createdAt: new Date(sourceStartsAt),
-        periodStartAt: new Date(sourceStartsAt),
-        periodEndAt: new Date(boundary),
-        status: "paid",
-        total: 2000n,
-        amountPaid: 2000n,
-        amountRemaining: 0n,
-        recordedAt: now,
-        updatedAt: now,
-        lineEvidence: [
-          {
-            lineId: "il_source",
-            operationId: seed.sourceOperationId,
-            assignmentId: seed.sourceAssignmentId,
-            subscriptionId: seed.subscriptionId,
-            subscriptionItemId: seed.subscriptionItemId,
-            priceId: seed.stripePriceId,
-            periodStartsAt: new Date(sourceStartsAt).toISOString(),
-            periodEndsAt: new Date(boundary).toISOString(),
-            proration: false,
-          },
-        ],
-      });
       yield* tx.insert(app.synza_stripe_product, {
         planId: target.planId,
         planVersionId: target.id,
@@ -322,23 +295,6 @@ export function makeUpgradeTransport(seed: UpgradeSeed) {
     completed_at: null,
     metadata: {},
   };
-  const charge = {
-    id: "ch_upgrade",
-    object: "charge",
-    payment_intent: null,
-    customer: seed.stripeCustomerId,
-    currency: "usd",
-    livemode: false,
-    status: "succeeded",
-    paid: true,
-    captured: true,
-    refunded: false,
-    disputed: false,
-    amount: 1355,
-    amount_captured: 1355,
-    amount_refunded: 0,
-    payment_method_details: { type: "card" },
-  };
   const requests: Array<{
     method: string;
     path: string;
@@ -351,11 +307,9 @@ export function makeUpgradeTransport(seed: UpgradeSeed) {
       invoice: typeof invoice;
       lines: typeof lines;
       payment: typeof payment;
-      charge: typeof charge;
     }
   >();
   const higherPrice = structuredClone(targetPrice);
-  let invoiceCreated = false;
   const list = (data: readonly unknown[]) => ({ object: "list", data, has_more: false });
   const reply = (data: unknown): Stripe.HttpClientResponse => {
     const snapshot = structuredClone(data);
@@ -458,7 +412,6 @@ export function makeUpgradeTransport(seed: UpgradeSeed) {
           invoice.parent.subscription_details.metadata =
             transport.invoiceMetadataMode === "target" ? { ...metadata } : sourceMetadata;
           subscription.latest_invoice = invoice.id;
-          invoiceCreated = true;
           subscription.pending_update = pendingUpdate();
           if (transport.acceptImmediately) {
             transport.pay();
@@ -475,15 +428,6 @@ export function makeUpgradeTransport(seed: UpgradeSeed) {
       if (url.pathname === "/v1/prices/price_higher") return reply(higherPrice);
       if (url.pathname === "/v1/prices/price_highest") return reply(targetPrice);
       if (url.pathname === `/v1/prices/${seed.stripePriceId}`) return reply(originalPrice);
-      if (url.pathname === "/v1/invoices")
-        return reply(
-          list([
-            source.invoice,
-            ...[...prior.values()].map((value) => value.invoice),
-            ...(invoiceCreated ? [invoice] : []),
-            ...transport.additionalInvoices,
-          ]),
-        );
       const additional = transport.additionalInvoices.find(
         (value) => url.pathname === `/v1/invoices/${value.id}`,
       );
@@ -496,17 +440,13 @@ export function makeUpgradeTransport(seed: UpgradeSeed) {
       if (url.pathname === "/v1/invoice_payments") {
         const previous = prior.get(url.searchParams.get("invoice") ?? "");
         if (previous) return reply(list([previous.payment]));
-        return reply(
-          list(url.searchParams.get("invoice") === invoice.id ? [payment] : [source.payment]),
-        );
+        return reply(list(url.searchParams.get("invoice") === invoice.id ? [payment] : []));
       }
       for (const value of prior.values()) {
         if (url.pathname === `/v1/invoices/${value.invoice.id}`) return reply(value.invoice);
         if (url.pathname === `/v1/invoices/${value.invoice.id}/lines`)
           return reply(list(value.lines));
-        if (url.pathname === `/v1/charges/${value.charge.id}`) return reply(value.charge);
       }
-      if (url.pathname === `/v1/charges/${charge.id}`) return reply(charge);
       if (url.pathname === "/v1/invoices/in_source") return reply(source.invoice);
       if (url.pathname === "/v1/invoices/in_source/lines") return reply(list([source.line]));
       return source.httpClient.makeRequest(...args);
@@ -542,9 +482,8 @@ export function makeUpgradeTransport(seed: UpgradeSeed) {
       subscription.pending_update = null;
     },
     prepareNext() {
-      prior.set(invoice.id, structuredClone({ invoice, lines, payment, charge }));
+      prior.set(invoice.id, structuredClone({ invoice, lines, payment }));
       const sourceInvoiceId = invoice.id;
-      invoiceCreated = false;
       Object.assign(targetPrice, {
         id: "price_highest",
         product: "prod_highest",
@@ -580,7 +519,6 @@ export function makeUpgradeTransport(seed: UpgradeSeed) {
       payment.status = "open";
       payment.amount_paid = null;
       payment.payment.charge = "ch_upgrade_2";
-      charge.id = "ch_upgrade_2";
     },
     get mutations() {
       return requests.filter((request) => request.method !== "GET");

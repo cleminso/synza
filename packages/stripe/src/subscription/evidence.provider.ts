@@ -6,12 +6,17 @@ import { SynzaError } from "synza/error";
 import type { PriceTerms } from "#catalog/stripePriceTerms.provider.ts";
 import { operationMetadataKey, versionMetadataKey } from "#checkout/purchase.storage.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
-import { resourceId, amount, instant, completeListEffect } from "#internal/stripeResource.ts";
+import {
+  resourceId,
+  amount,
+  signedAmount,
+  instant,
+  completeListEffect,
+} from "#internal/stripeResource.ts";
 import type { InvoiceRevision } from "#invoice/projection.storage.ts";
-import { verifyInvoiceSettlement } from "#invoice/settlement.provider.ts";
-import type { AppliedTerms } from "#jazz/stripe.payloads.ts";
 
 import type { VerifiedInvoice } from "./invoiceEvidence.storage.ts";
+import type { AppliedTerms } from "./subscriptionFacts.ts";
 import { appliedItem, verifyPrice } from "./terms.provider.ts";
 
 export type VerifiedSubscriptionEvidence = {
@@ -77,7 +82,6 @@ type SubscriptionEvidenceOptions = {
   readonly priceId: string;
   readonly terms: PriceTerms;
   readonly now: Date;
-  readonly authorizedDiscountIds: readonly string[];
   readonly beforeInvoiceRead?:
     | ((invoiceId: string) => Effect.Effect<InvoiceRevision, SynzaError>)
     | undefined;
@@ -135,7 +139,7 @@ const readSubscriptionIdentity = Effect.fnUntraced(function* (
   });
 });
 
-// Supplied invoice facts establish the intended obligation before settlement.
+// The service line binds Stripe's paid outcome to the intended terms and period.
 // No mutable current Subscription data can substitute its original service line.
 function verifyInvoiceObligation(options: {
   readonly invoice: Stripe.Invoice;
@@ -143,7 +147,6 @@ function verifyInvoiceObligation(options: {
   readonly terms: PriceTerms;
   readonly priceId: string;
   readonly productId: string;
-  readonly stripeCustomerId: string;
   readonly subscriptionId: string;
   readonly livemode: boolean;
   readonly item: {
@@ -151,9 +154,8 @@ function verifyInvoiceObligation(options: {
     readonly current_period_start: number;
     readonly current_period_end: number;
   };
-  readonly authorizedDiscountIds: readonly string[];
 }) {
-  const { invoice, line, terms, item, subscriptionId, stripeCustomerId, livemode } = options;
+  const { invoice, line, terms, item, subscriptionId, livemode } = options;
   const lineParent = line.parent?.subscription_item_details;
   requireEvidence(
     line.invoice === invoice.id &&
@@ -170,71 +172,8 @@ function verifyInvoiceObligation(options: {
       line.period.end === item.current_period_end &&
       line.pricing?.type === "price_details" &&
       resourceId(line.pricing.price_details?.price) === options.priceId &&
-      line.pricing.price_details?.product === options.productId &&
-      line.pricing.unit_amount_decimal != null &&
-      line.pricing.unit_amount_decimal.toString().replace(/\.0+$/, "") ===
-        terms.amountMinor.toString() &&
-      amount(line.amount) === terms.amountMinor,
+      line.pricing.price_details?.product === options.productId,
   );
-  // Grant credits have a different ledger. Do not infer their application from totals.
-  requireEvidence(
-    (line.pretax_credit_amounts ?? []).every((credit) => credit.type === "discount") &&
-      (invoice.total_pretax_credit_amounts ?? []).every((credit) => credit.type === "discount"),
-  );
-  const discountObjects = new Map<string, Stripe.Discount>();
-  for (const discount of [...invoice.discounts, ...line.discounts]) {
-    requireEvidence(typeof discount !== "string" && !discount.deleted);
-    discountObjects.set(discount.id, discount);
-  }
-  const discountTotals = new Map<string, bigint>();
-  // Invoice totals aggregate line and invoice discounts; never add both views.
-  for (const applied of invoice.total_discount_amounts ?? []) {
-    const id = resourceId(applied.discount);
-    requireEvidence(id && !discountTotals.has(id));
-    const discount =
-      typeof applied.discount === "string" ? discountObjects.get(id) : applied.discount;
-    requireEvidence(
-      discount &&
-        !discount.deleted &&
-        discount.source.type === "coupon" &&
-        resourceId(discount.customer) === stripeCustomerId &&
-        (discount.invoice === null || discount.invoice === invoice.id) &&
-        (discount.subscription === null || discount.subscription === subscriptionId) &&
-        (discount.subscription_item === null || discount.subscription_item === item.id),
-    );
-    const couponId = resourceId(discount.source.coupon);
-    const promotionId = resourceId(discount.promotion_code);
-    requireEvidence(
-      (couponId && options.authorizedDiscountIds.includes(couponId)) ||
-        (promotionId && options.authorizedDiscountIds.includes(promotionId)),
-    );
-    discountTotals.set(id, amount(applied.amount));
-  }
-  for (const applied of line.discount_amounts ?? []) {
-    requireEvidence(
-      amount(applied.amount) === discountTotals.get(resourceId(applied.discount) ?? ""),
-    );
-  }
-  let discountAmount = 0n;
-  for (const value of discountTotals.values()) discountAmount += value;
-  requireEvidence(discountAmount <= terms.amountMinor);
-  let exclusiveTax = 0n;
-  let lineTax = 0n;
-  for (const tax of line.taxes ?? []) {
-    requireEvidence(tax.tax_behavior === terms.taxTreatment);
-    lineTax += amount(tax.amount);
-    if (tax.tax_behavior === "exclusive") exclusiveTax += amount(tax.amount);
-  }
-  let invoiceTax = 0n;
-  for (const tax of invoice.total_taxes ?? []) {
-    requireEvidence(tax.tax_behavior === terms.taxTreatment);
-    invoiceTax += amount(tax.amount);
-  }
-  const total = amount(invoice.total);
-  requireEvidence(
-    lineTax === invoiceTax && total === terms.amountMinor - discountAmount + exclusiveTax,
-  );
-  return { total, discountAmount };
 }
 
 const readSubscriptionCoverage = Effect.fnUntraced(function* (
@@ -358,15 +297,10 @@ const verifySubscriptionInvoice = Effect.fnUntraced(function* (
     coverage;
   const requestOptions = stripeRequestOptions;
   const invoice = yield* Effect.tryPromise({
-    try: () =>
-      stripe.invoices.retrieve(
-        invoiceId,
-        { expand: ["amount_paid_off_stripe", "discounts"] },
-        requestOptions,
-      ),
+    try: () => stripe.invoices.retrieve(invoiceId, {}, requestOptions),
     catch: unknownOutcome,
   });
-  const settled = yield* Effect.try({
+  const paid = yield* Effect.try({
     try: () => {
       const parent = invoice.parent?.subscription_details;
       requireEvidence(
@@ -391,71 +325,39 @@ const verifySubscriptionInvoice = Effect.fnUntraced(function* (
             invoice.billing_reason === "subscription_cycle"),
       );
       if (invoice.status === "draft" || invoice.status === "open") return false;
-      requireEvidence(
-        invoice.status === "paid" &&
-          invoice.status_transitions.finalized_at !== null &&
-          amount(invoice.amount_remaining) === 0n &&
-          amount(invoice.amount_paid_off_stripe) === 0n &&
-          amount(invoice.amount_overpaid) === 0n &&
-          amount(invoice.amount_shipping) === 0n &&
-          invoice.shipping_cost === null &&
-          invoice.from_invoice === null &&
-          invoice.latest_revision === null &&
-          (!invoice.automatic_tax.enabled || invoice.automatic_tax.status === "complete"),
-      );
+      requireEvidence(invoice.status === "paid");
       return true;
     },
     catch: unknownOutcome,
   });
-  if (!settled) return undefined;
+  if (!paid) return undefined;
   const lines = yield* completeListEffect(() =>
-    stripe.invoices.listLineItems(
-      invoiceId,
-      { limit: 100, expand: ["data.discounts"] },
-      requestOptions,
-    ),
-  );
-  const { total, discountAmount, lineEvidence } = yield* Effect.try({
+    stripe.invoices.listLineItems(invoiceId, { limit: 100 }, requestOptions),
+  ).pipe(Effect.mapError(unknownOutcome));
+  yield* Effect.try({
     try: () => {
-      requireEvidence(lines.length === 1);
-      const line = lines[0]!;
-      const { total, discountAmount } = verifyInvoiceObligation({
+      const targetLines = lines.filter(
+        (line) =>
+          line.parent?.type === "subscription_item_details" &&
+          line.parent.subscription_item_details?.subscription_item === item.id &&
+          line.pricing?.type === "price_details" &&
+          resourceId(line.pricing.price_details?.price) === options.priceId &&
+          line.period.start === item.current_period_start &&
+          line.period.end === item.current_period_end,
+      );
+      requireEvidence(targetLines.length === 1);
+      verifyInvoiceObligation({
         invoice,
-        line,
+        line: targetLines[0]!,
         terms,
         item,
         subscriptionId,
-        stripeCustomerId,
         livemode,
         priceId: options.priceId,
         productId: options.productId,
-        authorizedDiscountIds: options.authorizedDiscountIds,
       });
-      const lineEvidence: VerifiedInvoice["lineEvidence"] = [
-        {
-          lineId: line.id,
-          operationId,
-          assignmentId: intent.kind === "coverage" ? intent.assignmentId : null,
-          subscriptionId,
-          subscriptionItemId: item.id,
-          priceId: options.priceId,
-          periodStartsAt,
-          periodEndsAt,
-          proration: false,
-        },
-      ];
-      return { total, discountAmount, lineEvidence };
     },
     catch: unknownOutcome,
-  });
-  const paymentSummaries = yield* verifyInvoiceSettlement({
-    stripe,
-    invoice,
-    stripeCustomerId,
-    currency: terms.currency,
-    livemode,
-    total,
-    discountAmount,
   });
   return yield* Effect.try({
     try: () => {
@@ -485,11 +387,9 @@ const verifySubscriptionInvoice = Effect.fnUntraced(function* (
           periodEndAt: new Date(instant(invoice.period_end)),
           status: "paid" as const,
           currency: invoice.currency,
-          total,
+          total: signedAmount(invoice.total),
           amountPaid: amount(invoice.amount_paid),
           amountRemaining: amount(invoice.amount_remaining),
-          paymentSummaries,
-          lineEvidence,
           syncedAt: new Date(verifiedAt),
         },
       };
@@ -501,11 +401,11 @@ const verifySubscriptionInvoice = Effect.fnUntraced(function* (
 // @lat: [[stripe#Payment coverage evidence]]
 // @lat: [[subscriptions#Qualifying settlement]]
 // The caller binds the original operation and assignment before provider reads.
-// Historical settlement does not prove current applied terms or accept local access.
+// A historical paid outcome does not prove current applied terms or accept local access.
 export const verifySubscriptionEvidence = Effect.fnUntraced(function* (
   options: SubscriptionEvidenceOptions,
 ): Effect.fn.Return<VerifiedSubscriptionEvidence | undefined, SynzaError> {
-  // Malformed provider objects and arithmetic failures remain typed evidence
+  // Malformed provider objects and invalid amounts remain typed evidence
   // failures at each step; never expose SDK bodies.
   const coverage = yield* readSubscriptionCoverage(options);
   if (!coverage) return undefined;

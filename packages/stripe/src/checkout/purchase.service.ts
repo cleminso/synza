@@ -22,7 +22,7 @@ import {
   checkAssignmentObservation,
   readAssignmentObservation,
 } from "#subscription/observation.storage.ts";
-import { readPaidPurchase } from "#subscription/paidPurchase.storage.ts";
+import { preparePaidPurchase, readPaidPurchase } from "#subscription/paidPurchase.storage.ts";
 import {
   continuePaidTransition,
   type PaidTransitionContext,
@@ -89,7 +89,8 @@ export const continueCheckoutPurchase = Effect.fnUntraced(function* (
     );
   }
   if (initial.sourceVersion?.amountMinor != null) {
-    yield* checkoutTransaction(options, (tx) => readPaidPurchase(tx, options.tables, operationId));
+    const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
+    yield* preparePaidPurchase(options, stripe, operationId);
   }
   if (initial.customer.removalId !== null && !initial.request) {
     yield* checkoutTransaction(options, (tx) =>
@@ -251,10 +252,6 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
     now,
     beforeInvoiceRead: (invoiceId) =>
       checkoutTransaction(options, (tx) => readInvoiceRevision(tx, options.tables, invoiceId)),
-    authorizedDiscountIds:
-      parameters.discounts?.flatMap((discount) =>
-        [discount.coupon, discount.promotion_code].filter((id): id is string => id !== undefined),
-      ) ?? [],
   });
   if (!evidence)
     return {
@@ -376,8 +373,6 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
     });
     yield* recordVerifiedInvoice(tx, options.tables, {
       customerRowId: current.customer.id,
-      operationId,
-      assignmentId,
       now: activationAt,
       invoice: evidence.invoice,
       expectedRevision: evidence.invoiceRevision,
@@ -398,15 +393,11 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
       resultAssignmentId: assignmentId,
       outcomeRecordedAt: activationAt,
       updatedAt: activationAt,
-      itemPeriods: [
-        {
-          subscriptionItemId: evidence.subscriptionItemId,
-          periodStartAt: evidence.periodStartsAt,
-          periodEndAt: evidence.periodEndsAt,
-        },
-      ],
+      currentPeriodStartAt: new Date(evidence.periodStartsAt),
+      currentPeriodEndAt: new Date(evidence.periodEndsAt),
       syncedAt: new Date(evidence.verifiedAt),
-      appliedTerms: evidence.appliedTerms,
+      appliedSubscriptionItemId: evidence.appliedTerms.subscriptionItemId,
+      appliedPriceId: evidence.appliedTerms.priceId,
       status: evidence.status,
       cancelAtPeriodEnd: evidence.cancelAtPeriodEnd,
       subscriptionScheduleId: evidence.subscriptionScheduleId,

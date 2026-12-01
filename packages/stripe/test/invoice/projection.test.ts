@@ -15,7 +15,7 @@ import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { makeInvoicePaidTransport, seedInvoicePaid } from "../fixtures/invoicePaid.fixture.ts";
 
-// @lat: [[stripeSchema#Stripe tables#Invoice payment summaries]]
+// @lat: [[stripeSchema#Stripe tables#Invoice summary]]
 it.effect(
   "records financial observations without accepting access and fences first insertion",
   () =>
@@ -37,15 +37,6 @@ it.effect(
         total: 2000n,
         amountPaid: 100n,
         amountRemaining: 1900n,
-        paymentSummaries: [
-          {
-            invoicePaymentId: "inpay_partial",
-            paymentType: "payment_record",
-            paymentId: "pyr_external",
-            status: "paid",
-            amountPaid: "100",
-          },
-        ],
         syncedAt: now,
       };
       const before = yield* billingState(db);
@@ -67,8 +58,6 @@ it.effect(
       assert.deepStrictEqual(after.stripeSubscriptions, before.stripeSubscriptions);
       const stored = (yield* db.all(app.synza_stripe_invoice.where({ invoiceId: invoice.id })))[0]!;
       assert.strictEqual(stored.amountRemaining, 1900n);
-      assert.deepStrictEqual(stored.paymentSummaries, projection.paymentSummaries);
-      assert.isNull(stored.lineEvidence);
       assert.isString(stored.observationRevision);
       const stale = yield* Effect.flip(
         billingTransaction(db, (tx) =>
@@ -88,9 +77,110 @@ it.effect(
     }),
 );
 
+// @lat: [[stripeNotifications#Notifications and reconciliation]]
+it.effect("scopes invoice writes and retains a terminal draft tombstone", () =>
+  Effect.gen(function* () {
+    const db = yield* openWebhookStore();
+    const now = new Date("2026-01-01T00:00:00.000Z");
+    const customer = yield* billingTransaction(db, (tx) =>
+      tx.insert(app.synza_customers, {
+        customerId: "draft-owner",
+        recordedAt: now,
+        updatedAt: now,
+      }),
+    );
+    const invoice: InvoiceProjection = {
+      invoiceId: "in_deleted_draft",
+      number: null,
+      description: null,
+      hostedUrl: null,
+      createdAt: now,
+      periodStartAt: now,
+      periodEndAt: now,
+      status: "draft",
+      currency: "usd",
+      total: 100n,
+      amountPaid: 0n,
+      amountRemaining: 100n,
+      syncedAt: now,
+    };
+    yield* billingTransaction(db, (tx) =>
+      writeInvoiceProjection(tx, app, {
+        customerRowId: customer.id,
+        invoice,
+        expectedRevision: null,
+        now,
+      }),
+    );
+    const revision = yield* billingTransaction(db, (tx) =>
+      readInvoiceRevision(tx, app, invoice.invoiceId),
+    );
+    const before = yield* db.all(app.synza_stripe_invoice);
+    const foreign = yield* Effect.flip(
+      billingTransaction(db, (tx) =>
+        recordVerifiedInvoice(tx, app, {
+          customerRowId: "another-customer",
+          invoice: { ...invoice, status: "paid" },
+          expectedRevision: revision,
+          now,
+        }),
+      ),
+    );
+    assert(foreign instanceof SynzaError);
+    assert.strictEqual(foreign.code, "OUTCOME_UNKNOWN");
+    assert.deepStrictEqual(yield* db.all(app.synza_stripe_invoice), before);
+    yield* billingTransaction(db, (tx) =>
+      writeInvoiceProjection(tx, app, {
+        customerRowId: customer.id,
+        invoice,
+        expectedRevision: revision,
+        now,
+        deleteDraft: true,
+      }),
+    );
+    assert.isEmpty(yield* db.all(app.synza_stripe_invoice));
+    const tombstone = yield* db.all(
+      app.synza_stripe_invoice.includeDeleted().select("*", "$deletedAt"),
+    );
+    assert.lengthOf(tombstone, 1);
+    assert.instanceOf(tombstone[0]!.$deletedAt, Date);
+    const deletedRevision = yield* billingTransaction(db, (tx) =>
+      readInvoiceRevision(tx, app, invoice.invoiceId),
+    );
+    assert.notDeepEqual(deletedRevision, revision);
+    const stale = yield* Effect.flip(
+      billingTransaction(db, (tx) =>
+        writeInvoiceProjection(tx, app, {
+          customerRowId: customer.id,
+          invoice,
+          expectedRevision: revision,
+          now,
+        }),
+      ),
+    );
+    assert(stale instanceof InvoiceObservationChanged);
+    const resurrection = yield* Effect.flip(
+      billingTransaction(db, (tx) =>
+        recordVerifiedInvoice(tx, app, {
+          customerRowId: customer.id,
+          invoice: { ...invoice, status: "paid" },
+          expectedRevision: deletedRevision,
+          now,
+        }),
+      ),
+    );
+    assert(resurrection instanceof SynzaError);
+    assert.strictEqual(resurrection.code, "OUTCOME_UNKNOWN");
+    assert.deepStrictEqual(
+      yield* db.all(app.synza_stripe_invoice.includeDeleted().select("*", "$deletedAt")),
+      tombstone,
+    );
+  }),
+);
+
 // @lat: [[stripeSchema#Stripe tables#Invoice summary]]
 it.effect(
-  "fences verified writers and preserves their accepted line attribution during refresh",
+  "fences stale verified invoice writers, advances refresh revisions, and rejects deleting a paid invoice as a draft",
   () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
@@ -110,22 +200,8 @@ it.effect(
         total: 2000n,
         amountPaid: 2000n,
         amountRemaining: 0n,
-        paymentSummaries: [],
         syncedAt: now,
       };
-      const lines = [
-        {
-          lineId: "il_renewal",
-          operationId: seed.sourceOperationId,
-          assignmentId: seed.sourceAssignmentId,
-          subscriptionId: seed.subscriptionId,
-          subscriptionItemId: seed.subscriptionItemId,
-          priceId: seed.stripePriceId,
-          periodStartsAt: now.toISOString(),
-          periodEndsAt: new Date(remote.period_end * 1000).toISOString(),
-          proration: false,
-        },
-      ];
       const staleRevision = yield* billingTransaction(db, (tx) =>
         readInvoiceRevision(tx, app, remote.id),
       );
@@ -144,11 +220,9 @@ it.effect(
             yield* tx.update(app.synza_subscriptions, seed.sourceAssignmentId, { phase: "ended" });
             yield* recordVerifiedInvoice(tx, app, {
               customerRowId: seed.customerRowId,
-              operationId: seed.sourceOperationId,
-              assignmentId: seed.sourceAssignmentId,
               now,
               expectedRevision: staleRevision,
-              invoice: { ...projection, status: "paid", paymentSummaries: [], lineEvidence: lines },
+              invoice: { ...projection, status: "paid" },
             });
           }),
         ),
@@ -161,15 +235,13 @@ it.effect(
       yield* billingTransaction(db, (tx) =>
         recordVerifiedInvoice(tx, app, {
           customerRowId: seed.customerRowId,
-          operationId: seed.sourceOperationId,
-          assignmentId: seed.sourceAssignmentId,
           now,
           expectedRevision: freshRevision,
-          invoice: { ...projection, status: "paid", paymentSummaries: [], lineEvidence: lines },
+          invoice: { ...projection, status: "paid" },
         }),
       );
-      const attributed = (yield* db.all(app.synza_stripe_invoice))[0]!;
-      assert.deepStrictEqual(attributed.lineEvidence, lines);
+      const verified = (yield* db.all(app.synza_stripe_invoice))[0]!;
+      assert.notStrictEqual(verified.observationRevision, freshRevision?.revision);
       const refreshRevision = yield* billingTransaction(db, (tx) =>
         readInvoiceRevision(tx, app, remote.id),
       );
@@ -182,8 +254,7 @@ it.effect(
         }),
       );
       const refreshed = (yield* db.all(app.synza_stripe_invoice))[0]!;
-      assert.deepStrictEqual(refreshed.lineEvidence, lines);
-      assert.notStrictEqual(refreshed.observationRevision, attributed.observationRevision);
+      assert.notStrictEqual(refreshed.observationRevision, verified.observationRevision);
       const deleteRevision = yield* billingTransaction(db, (tx) =>
         readInvoiceRevision(tx, app, remote.id),
       );

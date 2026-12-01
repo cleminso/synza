@@ -133,7 +133,7 @@ describe("Assembled upgrade recovery", () => {
         (row) => row.id === retained.seed.operationId,
       )!;
       const request = operation.retainedRequests!.find(
-        (value) => value.upgradeContext !== undefined,
+        (value) => value.parameters?.payment_behavior === "pending_if_incomplete",
       )!;
       const metadata = yield* Schema.decodeUnknownEffect(
         Schema.Record(Schema.String, Schema.String),

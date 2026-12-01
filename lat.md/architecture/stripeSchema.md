@@ -15,7 +15,6 @@ Read the governing contracts before selecting fields or indexes.
   - [Customer association](#customer-association)
   - [Subscription linkage](#subscription-linkage)
   - [Invoice summary](#invoice-summary)
-  - [Invoice payment summaries](#invoice-payment-summaries)
   - [Saved payment method](#saved-payment-method)
   - [Webhook event](#webhook-event)
   - [Plan version mapping](#plan-version-mapping)
@@ -26,15 +25,16 @@ Read the governing contracts before selecting fields or indexes.
 
 ## Representation status
 
-Keep owner-local values in the existing tables. Native columns describe fixed card details; validated JSON groups related provider snapshots under the [[schema#Representation status|shared representation direction]].
+Keep fixed billing facts in native columns on their existing owners. Use JSON for retained request parameters and other explicitly selected structured values.
 
 | Stored facts | Status and direction |
 | --- | --- |
 | Saved card details | Selected nullable native columns under [[stripeSchema#Stripe tables#Saved payment method]]. |
-| Subscription item periods | Nullable JSON on the Stripe operation groups the observed item periods. |
-| Invoice-owned payment summaries | Nullable JSON on the invoice keeps each accepted payment projection with its owner. |
+| Applied target identity | Native item and Price columns retain the verified pair. |
+| Observed item period | Native timestamps retain the exact applied item's period, not unrelated item observations. |
+| Prepared source binding | Native identity and timestamp columns freeze the first verified source period before provider mutations. |
 
-This shape adds no tables or observation flags. Keeping related values together simplifies ownership and atomic writes; collection growth remains subject to [[schema#Representation status#Accounting query validation|query validation]].
+This shape adds no tables or observation flags. Serializable acceptance groups related columns. Validate complete or absent groups, ordered periods, and exact conversion to Stripe seconds. Native columns do not enforce these cross-field rules by themselves.
 
 ## Stripe tables
 
@@ -44,7 +44,7 @@ Core records own access and accounting. Stripe operation and recovery encoding r
 | --- | --- |
 | `synza_stripe_customer` | Stripe Customer association and profile synchronization. |
 | `synza_stripe_subscription` | Subscription and Checkout linkage to operations and local assignments, with supporting evidence. |
-| `synza_stripe_invoice` | Invoice records and invoice-owned payment summaries. |
+| `synza_stripe_invoice` | Basic invoice observations and terminal draft-deletion evidence. |
 | `synza_stripe_payment_method` | Payment-method associations and details. |
 | `synza_stripe_webhook_event` | Event processing and delivery deduplication. |
 | `synza_stripe_product` | Exact-version Product and Price mappings, with publication recovery facts. |
@@ -90,7 +90,9 @@ Customer associations, subscription operations, and version mappings each use on
 
 Write paths validate entry shape, timestamps, and parameter values before acceptance. Missing facts remain absent; they do not establish failure or permit retry.
 
-Upgrade requests retain `upgradeContext` separately from Stripe wire parameters. It freezes the selected source operation and invoice, original billing period, and numeric billing anchor. Existing operation and assignment links supply source identities. `targetResourceId` is the Subscription; `observedResourceId` is the original upgrade invoice. Later `latest_invoice` observations do not replace that binding.
+Subscription operations retain the [[stripeExecution#Subscription change coordination|prepared source binding]] separately from transport requests. It contains source identities, the first verified period, and execution facts required by the action.
+
+Retained requests preserve original wire parameters and results independently. The upgrade's exact resulting invoice remains bound once verified; later `latest_invoice` observations cannot replace it.
 
 Checkout creation stores the verified Session identity in the operation's `checkoutSessionId`. Customer-removal cleanup retains request identity, destination, target, and outcome. Unresolved Catalog requests retain original parameters; verified Catalog results retain resource identity and observation facts.
 
@@ -153,8 +155,10 @@ Discovery excludes unrelated expired Checkout Sessions, terminal schedules, and 
 | `cancelAt` | Timestamp or null | `Subscription.cancel_at` | Inspect a scheduled provider cancellation instant. |
 | `canceledAt` | Timestamp or null | `Subscription.canceled_at` | Inspect cancellation history, not local assignment end. |
 | `endedAt` | Timestamp or null | `Subscription.ended_at` | Inspect provider termination separately from accepted local end. |
-| `itemPeriods` | Typed item-period collection or null | Synza projection of `Subscription.items.data` | Inspect provider billing-cycle dates. |
-| `appliedTerms` | Typed matching facts or null | Verified Subscription item and Price | Retain the item ID and Price ID for the operation's exact target. Not settlement or access coverage. |
+| `appliedSubscriptionItemId`, `appliedPriceId` | Nullable native strings | Verified Subscription item and Price | Retain the verified pair for the exact target. Both are present or absent. |
+| `currentPeriodStartAt`, `currentPeriodEndAt` | Nullable native timestamps | Exact applied item in `Subscription.items.data` | Inspect that item's billing-cycle dates. Both endpoints are present or absent. |
+| `preparedSourceOperationId`, `preparedSourceItemId`, `preparedSourcePriceId`, `preparedSourceInvoiceId` | Nullable native identities | First verified source preparation | Retain the source owner and provider identities. Only the invoice is optional after preparation. |
+| `preparedSourcePeriodStartsAt`, `preparedSourcePeriodEndsAt`, `preparedSourceBillingCycleAnchorAt` | Nullable native timestamps | First verified source preparation | Preserve the frozen period and anchor together. |
 | `defaultPaymentMethodId` | String or null | `Subscription.default_payment_method` | Inspect the Subscription-level default. |
 | `paymentDefaultRevision` | UUID or null | Local accepted default observation | Fence target Subscription-default reads and operation fanout. |
 | `sourceSubscriptionId` | String or null | Source `Subscription.id` | Identify the original provider Subscription independently of the target. |
@@ -162,6 +166,8 @@ Discovery excludes unrelated expired Checkout Sessions, terminal schedules, and 
 Use the native row UUID as the internal operation identity. The supplied or Synza-generated `requestKey` resolves that row through Customer-scoped lookup; it is distinct from a retained request-step UUID or Stripe retry key. Several local assignments may share one Stripe Subscription ID; it is not unique here.
 
 Accept the purchase key binding, captured intent, source assignment when present, and exact target together before provider work. Concurrent creation must not accept two operations for the same Customer and key. Reentry reads this binding before resolving relative return paths or selecting any new source or target. [[purchases|Purchases]] owns intent matching and terminal replay retention; [[billingApi#Return destinations|Return destinations]] owns base capture, destination matching, and current-policy authorization.
+
+Accept [[stripeExecution#Subscription change coordination|source preparation]] before provider mutations. Pruning resolved transport requests must preserve preparation required by continuation or removal.
 
 Commercial and inclusion terms remain on the referenced exact Plan versions.
 
@@ -171,15 +177,9 @@ Source-cancellation recovery uses the original retained request and verified res
 
 Retain the recorded terminal business outcome and enough result data to replay it for the key's lifetime. Pruning a completed provider request step must not remove this evidence. This does not require permanent raw provider-request history. The native schema declares captured intent and operation outcomes; declaration alone does not verify replay.
 
-Each `itemPeriods` entry maps fields from one corresponding Stripe item:
+Select the exact applied item before storing its observed period. Do not aggregate unrelated items or take the first item by position. A missing observation does not clear known facts. Reject ambiguous matching items. Observed provider dates do not establish paid coverage.
 
-| Field | Type | Source | Purpose |
-| --- | --- | --- | --- |
-| `subscriptionItemId` | String | `SubscriptionItem.id` | Identify the observed billing item. |
-| `periodStartAt` | Canonical UTC string | `SubscriptionItem.current_period_start` | Inspect that item's billing-period start. |
-| `periodEndAt` | Canonical UTC string | `SubscriptionItem.current_period_end` | Inspect that item's billing-period end. |
-
-Keep item periods distinct; they are not one paid-coverage period.
+An absent prepared-source group means unprepared. Otherwise all required identities and timestamps are present; only its invoice is optional where the action needs no payment gate. Reject partial groups, invalid ordering, and fractional Stripe seconds. Preserve first-preparation immutability.
 
 Accepted operations that share the exact Customer, result assignment, Plan version, and provider Subscription share mutable assignment observations. Accept observed status, cancellation, and item periods atomically across those records. Preserve unobserved fields and keep period endpoints together. Do not propagate facts to scheduled targets or other assignments that share the provider Subscription.
 
@@ -187,14 +187,14 @@ Before provider verification, capture the affected observation facts and accepte
 
 Provider dates are inspection data. In particular, `canceled_at` can identify a cancellation update request rather than the eventual termination instant. They do not replace applied-terms, payment, or source-cancellation verification.
 
-Applied terms and qualifying settlement remain distinct acceptance requirements:
+Applied terms and the accepted provider payment outcome remain distinct acceptance requirements:
 
 | Required fact | Purpose |
 | --- | --- |
-| Applied target terms | `appliedTerms` reuses the owning Customer, Subscription, and immutable version references. It does not copy commercial terms. |
-| Required payment and coverage | Correlate qualifying settlement with invoice lines, operation, assignment, and service period. |
+| Applied target terms | Native item and Price identities reuse the owning Customer, Subscription, and immutable version references. They do not copy commercial terms. |
+| Required payment and coverage | Correlate the exact paid invoice with scope, Customer, operation, assignment, Subscription, item, target Price, quantity, currency, and service period. |
 
-[[stripe#Payment coverage evidence|Verification]] and [[stripeExecution#Completion and recovery|recovery]] define these facts. Detailed settlement storage awaits a recovery consumer. Outstanding requests use [[stripeSchema#Stripe tables#Retained request context|retained request context]].
+[[stripe#Payment coverage evidence|Verification]] and [[stripeExecution#Completion and recovery|recovery]] define these facts. Keep bounded operation-owned correlation needed for recovery, not a permanent invoice-line attribution model. Outstanding requests use [[stripeSchema#Stripe tables#Retained request context|retained request context]].
 
 Accepted activation, end, and access coverage belong to the core assignment. Seat quantity, trial policy, a duplicate scheduled-Plan pointer, and an overlapping `canceled` flag are not selected.
 
@@ -219,47 +219,15 @@ Signed draft deletion uses native Jazz soft deletion. Invoice projection guards 
 | `total` | Minor-unit integer | `Invoice.total` | Display the invoice total. |
 | `amountPaid` | Minor-unit integer | `Invoice.amount_paid` | Display the amount credited as paid. |
 | `amountRemaining` | Minor-unit integer | `Invoice.amount_remaining` | Display the outstanding amount. |
-| `paymentSummaries` | Invoice-owned collection of typed entries | Synza projection of `Invoice.payments.data` and the paginated InvoicePayment list | Local inspection of invoice payment allocations; entry fields are defined below. |
-| `lineEvidence` | Typed line collection or null | Verified Invoice lines and Synza attribution | Link each line to its operation, assignment, Subscription, item, Price, exact service period, and proration classification. |
 | `observationRevision` | UUID or null | Local accepted projection write | Fence provider reads prepared before another invoice write. Null means no revision has been recorded. |
 
-`amountPaid` can include payments outside Stripe and is not sufficient proof of qualifying payment. Do not infer the outstanding amount from `total - amountPaid`.
+`amountPaid` can include payments outside Stripe. Do not infer the outstanding amount from `total - amountPaid`. Financial fields alone do not establish exact operation correlation or applied target terms.
 
-An invoice can cover several assignments. Do not add a single assignment reference that implies otherwise. Retain line-level operation, assignment, and service-period correlation. Invoice-level `period_start` and `period_end` are not exact service coverage.
+An invoice can cover several assignments. Do not add a single assignment reference that implies otherwise. Invoice-level `period_start` and `period_end` are not exact service coverage. [[stripe#Operation identity and correlation|Operation correlation]] and [[stripeSchema#Stripe tables#Webhook event|signed webhook periods]] remain separate from invoice observations.
 
-Accept line attribution and payment summaries with activation. `syncedAt` records provider verification, not transaction acceptance. Line correlation is not retained settlement proof.
+Local reads expose basic invoice facts, not allocations or permanent line attribution. All invoice projection writers check and advance `observationRevision`. `syncedAt` records provider verification, not transaction acceptance.
 
-### Invoice payment summaries
-
-The invoice owns payment summaries for local inspection.
-
-No separate `synza_stripe_payment` table is selected. Store the complete accepted summary in typed JSON on the invoice, preserving null versus observed empty.
-
-Each entry describes one Stripe InvoicePayment allocation:
-
-| Field | Type | Source | Purpose |
-| --- | --- | --- | --- |
-| `invoicePaymentId` | String | `InvoicePayment.id` | Identify and deduplicate the allocation. |
-| `paymentType` | Stripe payment-kind enum | `InvoicePayment.payment.type` | Interpret the underlying payment reference. |
-| `paymentId` | String | `InvoicePayment.payment.payment_intent`, `InvoicePayment.payment.charge`, or `InvoicePayment.payment.payment_record`, selected by `InvoicePayment.payment.type` | Identify the underlying payment for inspection and verification. |
-| `status` | `open`, `paid`, or `canceled` | `InvoicePayment.status` | Track allocation settlement. |
-| `amountPaid` | Decimal integer string or null | `InvoicePayment.amount_paid` | Exact minor units allocated to this invoice, null until paid. Decode to `bigint` for verification and server results. |
-
-Persist only `open`, `paid`, or `canceled` for `status`. The Effect Schema validates the JSON entry's scalar status; no separate summary table is selected.
-
-Use the invoice currency. An invoice can have several allocations, and a payment can fund several invoices. `paymentId` is not unique; the payment's total received amount cannot replace its allocated amount.
-
-An unrefreshed collection does not mean no payments.
-
-[[stripeNotifications#Notifications and reconciliation|Notification rules]] own refresh, pagination, reconciliation, and protection against stale observations.
-
-Local reads show the last accepted projection. Payment verification, original-operation correlation, and accepted assignment coverage remain separate; refresh and verification may call Stripe.
-
-Observation refreshes preserve accepted `lineEvidence`. Verified writers also check ownership and `observationRevision`.
-
-The summary covers invoice allocations, not payment-wide refunds, disputes, or independent payment management.
-
-Verify supported payment-source variants against the selected Stripe API version.
+[[stripe#Subscription operations|Unpaid upgrade closure]] can require payment-allocation reads. These reads do not create a public allocation projection.
 
 ### Saved payment method
 
@@ -326,11 +294,11 @@ Kind `schedule` retains Schedule, Customer, and Subscription identities, request
 
 Kind `invoicePaid` adds `invoiceId` and item lines with `subscriptionItemId`, `periodStartsAt`, and `periodEndsAt` in Stripe seconds. The current renewal consumer requires one item line. Invoice parent metadata supplies the original operation and exact version. These facts select historical coverage verification; they do not establish settlement. Renewal coverage requires a complete line snapshot; paginated historical coverage remains unsupported.
 
-Kind `invoice` retains the invoice ID and signed destination. InvoicePayment snapshots may omit the Customer; resolve it through a guarded invoice read. Signed draft deletion also retains required invoice summary fields because a later provider read cannot recover them. This envelope supplies observations, not assignment or settlement evidence.
+Kind `invoice` retains the invoice ID and signed destination. Signed draft deletion also retains required invoice summary fields because a later provider read cannot recover them. This envelope supplies basic observations, not assignment or payment-acceptance evidence.
 
 Incomplete upgrade-shaped snapshots retain `possibleUpgrade` correlation. An applicable or uncertain Synza upgrade remains blocked without historical line evidence. Recheck observation-only applicability during acceptance.
 
-An unpaid upgrade can leave its target metadata on later source renewal invoices. For `subscription_cycle` only, resolve the exact retained source owner before verifying source coverage. Use frozen upgrade context when present; preparation-only recovery requires one accepted assignment-creating owner, excluding resume aliases. Preserve observed metadata separately from line attribution. Renewal neither activates nor closes the upgrade.
+An unpaid upgrade can leave its target metadata on later source renewal invoices. For `subscription_cycle` only, resolve the exact retained source owner before verifying source coverage. Use the operation's prepared source binding; source-owner lookup excludes resume aliases. Preserve signed historical periods independently of current observations. Renewal neither activates nor closes the upgrade.
 
 Lifecycle observations with unpaid-upgrade metadata use the same source-owner binding. Verify current source terms before accepting cancellation or termination. Preserve the upgrade outcome and complete the receipt atomically with the source effects. Scheduled-operation dispatch keeps its existing path.
 
@@ -403,7 +371,6 @@ Lookup paths follow the selected reads and correlation requirements. An ordinary
 - Product mapping: resolve one mapping per exact Plan version; look up shared Product work by logical Plan. Product and Price IDs are not unique across version mappings.
 - Subscription linkage: resolve by operation UUID, Checkout Session, and provider Subscription or schedule ID. Provider Subscription lookups can return several operation or assignment links.
 - Invoice history: identify by unique Stripe Invoice ID; list by Customer and Stripe creation time.
-- Invoice payment summaries: resolve through the owning invoice and identify entries by Stripe InvoicePayment ID. Underlying payment IDs are not unique. No independent payment lookup or synchronization resource is selected.
 - Saved methods: identify the saved association by Stripe PaymentMethod ID; list current associations by Customer, excluding verified detachments.
 - Terminal method evidence: query shared receipts by `(paymentMethodId, type)` and validate their signed recovery facts. Processing status does not remove terminal evidence.
 - Webhook delivery: enforce unique Stripe Event identity and claim ownership through accepted transaction reads and writes. Event type, processing state, and timestamps support diagnostic inspection.
@@ -422,12 +389,6 @@ Stripe defines provider field semantics. Synza contracts require exact assignmen
 
 ## Remaining representation work
 
-Verify lifecycle consumers of typed verification, line-level correlation, operation intent, and outcomes.
-
-See [Stripe execution work](../../todo.md/stripeExecution.md#remote-mutation-recovery) for pending retained-request recovery verification.
-
-Select API-version-specific payment variants and implement lookup and uniqueness constraints.
-
-[Stripe execution work](../../todo.md/stripeExecution.md) tracks remaining observation implementation and verification.
+[Stripe execution work](../../todo.md/stripeExecution.md) tracks remaining representation, provider-read, and recovery verification.
 
 Use [[setupCustomer|Customer setup]], [[reportUsage|Usage reporting]], and [[selectPlan|Plan selection]] to identify reads and writes. [[storage|Storage]] owns atomic acceptance; [[stripeExecution|Stripe execution]] owns provider coordination and recovery.

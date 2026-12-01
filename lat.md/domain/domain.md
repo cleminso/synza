@@ -27,7 +27,7 @@ Use this map to find concepts and actions. The action lookups include agreed tar
 
 These responsibilities do not require separate services or one folder per concept. Purchase work belongs within Subscriptions; it does not introduce another billing entity.
 
-[[billingReads#Financial responsibilities|Financial responsibilities]] covers invoices, payment allocations, and saved methods.
+[[billingReads#Financial responsibilities|Financial responsibilities]] covers basic invoices, payment verification, and saved methods.
 
 ## Rules
 

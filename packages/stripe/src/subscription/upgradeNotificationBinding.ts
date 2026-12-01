@@ -102,7 +102,7 @@ export const readUpgradeNotificationBinding = Effect.fnUntraced(function* (
           line.subscriptionItemId !== parameters.items[0].id ||
           !line.proration ||
           line.periodStartsAt !== parameters.proration_date ||
-          line.periodEndsAt !== context.periodEndsAt,
+          line.periodEndsAt !== context.boundary,
       )
     )
       return yield* Effect.fail(unknown());

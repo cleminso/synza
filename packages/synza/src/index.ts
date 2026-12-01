@@ -32,10 +32,5 @@ export type {
   ListCustomersInput,
 } from "./customer/customer.query.ts";
 export type { ListFinancialInput } from "./billing/financial.query.ts";
-export type {
-  Page,
-  InvoiceSummary,
-  InvoicePaymentSummary,
-  PaymentMethodSummary,
-} from "./billing/billingRead.model.ts";
+export type { Page, InvoiceSummary, PaymentMethodSummary } from "./billing/billingRead.model.ts";
 export type { PublicationTarget } from "./setup/synza.storage.ts";

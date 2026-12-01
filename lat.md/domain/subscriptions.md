@@ -26,7 +26,7 @@ Read assignment identity and selection rules, then follow scheduled activation a
 
 ## Actions
 
-These are agreed actions, not a claim of complete execution support. The [Subscription ledger](../../todo.md/subscriptions.md) tracks implementation, including disabled cross-currency execution.
+These are agreed actions, not a claim of complete execution support. The [Subscription ledger](../../todo.md/subscriptions.md) tracks implementation.
 
 | Action | Business result | Owning contract |
 | --- | --- | --- |
@@ -136,7 +136,7 @@ Accept retirement and occupancy changes atomically. Preserve purchase replay and
 
 An immediate upgrade between paid Plans in the same currency and billing interval charges the prorated difference and retains the billing anchor.
 
-Invoice the difference immediately. Resolve an unpaid invoice for the source's current period before applying the upgrade; do not credit unpaid service time. Local replacement still requires verified settlement and applied target terms.
+Invoice the difference immediately. Resolve an unpaid invoice for the prepared source period before applying the upgrade; do not credit unpaid service time. Local replacement still requires the accepted provider payment outcome and applied target terms.
 
 [[subscriptions#Plan selection|Scheduled changes]] and [[subscriptions#Cross-currency replacement|cross-currency replacement]] keep their existing rules. Financial proration does not select allowance replacement.
 
@@ -311,7 +311,7 @@ Access changes require explicit acceptance rules, not an assumption that a retur
 
 Subscriptions owns acceptance and its access consequences. [[provider|Provider interfaces]] owns provider-specific verification and failure facts. [[selectPlan|Select a plan]] owns the execution sequence, including later confirmation.
 
-Do not grant target access before the integration verifies the target terms and [[subscriptions#Qualifying settlement|required settlement]]. Record an explicit effective activation instant for accepted replacements. [[subscriptions#Scheduled activation|Scheduled activation]] defines that instant for a scheduled target; a provider event or billing-period date does not choose it.
+Do not grant target access before the integration verifies the target terms and [[subscriptions#Qualifying settlement|required provider payment outcome]]. Record an explicit effective activation instant for accepted replacements. [[subscriptions#Scheduled activation|Scheduled activation]] defines that instant for a scheduled target; a provider event or billing-period date does not choose it.
 
 Reject retrospective activation that would change an accepted usage report's success or refusal. An earlier effective instant does not authorize reassigning accepted consumption. [[allowances#Renewal boundaries|Allowances]] owns the resulting balances and the distinction between maintenance order and accepted business order.
 
@@ -321,15 +321,15 @@ An accepted assignment has continuous coverage from its effective activation ins
 
 ## Qualifying settlement
 
-The intended obligation must be fully covered by verified payments, applied invoice credits, or applied authorized discounts. Verify applied target terms separately.
+The accepted provider payment outcome is the provider's authoritative paid result for the exact intended invoice. Verify its correlation and applied target terms separately.
 
-- A zero amount due qualifies when applied authorized discounts or credits explain that no further collection is required.
-- An available credit or cash balance alone does not qualify. Verify its application to the intended obligation.
-- A paid marker alone does not qualify. Externally marked-paid obligations do not qualify automatically.
-- Debt carried forward to another invoice does not qualify as settlement. This can block automatic activation for amounts below the provider's minimum charge.
+- Accept Stripe's paid outcome, including applied credits, discounts, manual marked-paid outcomes, and minimum-charge debt carry-forward.
+- Do not reconstruct funding provenance, audit tax or proration arithmetic, or require collected cash equal to the invoice total.
+- An unrelated paid invoice, available funds, Checkout completion, or Subscription status alone does not establish the intended result.
 - Trial status does not qualify automatically; no trial access policy is selected.
+- Refunds and disputes are host-managed. They do not automatically reverse accepted access, allowances, or replay outcomes.
 
-Financial credits are distinct from Feature allocations. [[provider#Verification and uncertain outcomes|Provider verification]] owns the evidence linking settlement to the intended Customer, operation, terms, and period.
+[[provider#Verification and uncertain outcomes|Provider verification]] owns correlation with the scoped Customer, operation, Subscription, item, target Price, quantity, currency, exact invoice, and service period. An immediate paid upgrade that produces no invoice remains unresolved; this rule selects no invoice-free acceptance path.
 
 ## Scheduled activation
 

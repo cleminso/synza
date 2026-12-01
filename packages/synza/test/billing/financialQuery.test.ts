@@ -41,7 +41,6 @@ const invoice = (id: string): InvoiceSummary => ({
   total: 9007199254740993n,
   amountPaid: 0n,
   amountRemaining: 9007199254740993n,
-  paymentSummaries: null,
 });
 
 describe("local financial query boundary", () => {

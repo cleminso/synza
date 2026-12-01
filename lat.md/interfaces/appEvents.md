@@ -119,7 +119,7 @@ Billing remains accepted even when notification is lost or fails. Never repeat p
 A Customer pays for Pro. The incoming webhook and the outgoing app notification have different recovery guarantees.
 
 1. Synza verifies the webhook and durably accepts recoverable pending work before returning `2xx`.
-2. The internal processor verifies Pro terms and qualifying settlement. Checkout completion alone grants no access.
+2. The internal processor verifies Pro terms and the accepted provider payment outcome for the intended invoice. Checkout completion alone grants no access.
 3. Jazz accepts Pro activation, related Entitlement changes, and processing completion atomically.
 4. Synza reads the Customer's current and scheduled subscription summaries from accepted local state.
 5. Synza attempts the named callback, then the catch-all handler. Both receive the same payload with the Customer ID and `subscriptions`.

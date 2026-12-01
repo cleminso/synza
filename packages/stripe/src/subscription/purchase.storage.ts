@@ -19,40 +19,41 @@ import {
 } from "#jazz/stripe.payloads.ts";
 
 import { paidTransitionStep } from "./paidTransition.storage.ts";
+import type { AppliedColumns, PeriodColumns, PreparedSourceColumns } from "./subscriptionFacts.ts";
 
-export type PurchaseOperation = {
-  id: string;
-  customerId: string;
-  planVersionId: string;
-  requestKey: string | null;
-  requestedTransition: "selectPlan" | "resume";
-  capturedIntent: unknown;
-  outcome: "unresolved" | "scheduled" | "accepted" | "confirmedFailure" | "terminalUnpaid";
-  outcomeReason: string | null;
-  sourceAssignmentId: string | null;
-  resultAssignmentId: string | null;
-  subscriptionId: string | null;
-  sourceSubscriptionId: string | null;
-  checkoutSessionId: string | null;
-  subscriptionScheduleId: string | null;
-  cancelAtPeriodEnd: boolean | null;
-  retainedRequests: unknown;
-  appliedTerms: unknown;
-  updatedAt: Date;
-  recordedAt: Date;
-};
+export type PurchaseOperation = AppliedColumns &
+  PeriodColumns &
+  PreparedSourceColumns & {
+    id: string;
+    customerId: string;
+    planVersionId: string;
+    requestKey: string | null;
+    requestedTransition: "selectPlan" | "resume";
+    capturedIntent: unknown;
+    outcome: "unresolved" | "scheduled" | "accepted" | "confirmedFailure" | "terminalUnpaid";
+    outcomeReason: string | null;
+    sourceAssignmentId: string | null;
+    resultAssignmentId: string | null;
+    subscriptionId: string | null;
+    sourceSubscriptionId: string | null;
+    checkoutSessionId: string | null;
+    subscriptionScheduleId: string | null;
+    cancelAtPeriodEnd: boolean | null;
+    retainedRequests: unknown;
+    status: Stripe.Subscription.Status | null;
+    updatedAt: Date;
+    recordedAt: Date;
+  };
 
-type OperationInsert = {
+type OperationInsert = Partial<AppliedColumns & PeriodColumns & PreparedSourceColumns> & {
   customerId: string;
   planVersionId: string;
   requestKey?: string | null;
   requestedTransition: PurchaseOperation["requestedTransition"];
   capturedIntent?: unknown;
-  appliedTerms?: unknown;
   status?: Stripe.Subscription.Status | null;
   cancelAtPeriodEnd?: boolean | null;
   subscriptionScheduleId?: string | null;
-  itemPeriods?: unknown;
   syncedAt?: Date | null;
   outcome: PurchaseOperation["outcome"];
   sourceAssignmentId?: string | null;

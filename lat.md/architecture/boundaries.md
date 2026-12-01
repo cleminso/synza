@@ -74,7 +74,7 @@ Responsibility, code role, operation type, and technical mechanism answer differ
 | Policy | A business rule. Use decision functions for pure rules. An event-triggered policy processor is a separate execution responsibility. |
 | API | Caller-facing input, result, and error contracts over shared operations. [[billingApi]] owns these contracts. |
 | Observation | Obtain and record selected provider facts without requesting a provider mutation. Identity and ownership checks do not make an observation proof of settlement or access. See [[billingReads#Financial responsibilities]]. |
-| Evidence | Facts used to establish a specific claim, such as applied terms or qualifying settlement. [[provider#Verification and uncertain outcomes]] owns integration obligations. |
+| Evidence | Facts used to establish a specific claim, such as applied terms or an accepted provider payment outcome. [[provider#Verification and uncertain outcomes]] owns integration obligations. |
 | Verification | Check whether evidence establishes the required claim. Observations also require verification of identity, ownership, and completeness. |
 | Reconciliation | Revisit retained intent and state using available evidence, then determine permitted local changes. See [[reconcileSubscription]] and [[stripeExecution]]. |
 | Acceptance | Confirm related local changes at the Jazz authority after checking the relevant conditions. Provider calls stay outside database-only retries. See [[storage#Jazz transaction acceptance]]. |

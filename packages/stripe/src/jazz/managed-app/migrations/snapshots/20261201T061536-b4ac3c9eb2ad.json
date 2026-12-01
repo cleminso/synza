@@ -638,40 +638,6 @@
                 },
                 "targetResourceId": {
                   "type": "string"
-                },
-                "upgradeContext": {
-                  "additionalProperties": true,
-                  "properties": {
-                    "billingCycleAnchor": {
-                      "maximum": 9007199254740991,
-                      "minimum": -9007199254740991,
-                      "type": "integer"
-                    },
-                    "periodEndsAt": {
-                      "maximum": 9007199254740991,
-                      "minimum": -9007199254740991,
-                      "type": "integer"
-                    },
-                    "periodStartsAt": {
-                      "maximum": 9007199254740991,
-                      "minimum": -9007199254740991,
-                      "type": "integer"
-                    },
-                    "sourceInvoiceId": {
-                      "type": "string"
-                    },
-                    "sourceOperationId": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "sourceOperationId",
-                    "sourceInvoiceId",
-                    "periodStartsAt",
-                    "periodEndsAt",
-                    "billingCycleAnchor"
-                  ],
-                  "type": "object"
                 }
               },
               "required": ["requestId", "outcome"],
@@ -850,121 +816,6 @@
         },
         "name": "amountRemaining",
         "nullable": false
-      },
-      {
-        "column_type": {
-          "schema": {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "items": {
-              "additionalProperties": true,
-              "properties": {
-                "amountPaid": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "invoicePaymentId": {
-                  "type": "string"
-                },
-                "paymentId": {
-                  "type": "string"
-                },
-                "paymentType": {
-                  "type": "string"
-                },
-                "status": {
-                  "enum": ["open", "paid", "canceled"],
-                  "type": "string"
-                }
-              },
-              "required": ["invoicePaymentId", "paymentType", "paymentId", "status", "amountPaid"],
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "type": "Json"
-        },
-        "name": "paymentSummaries",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "schema": {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "items": {
-              "additionalProperties": true,
-              "properties": {
-                "assignmentId": {
-                  "anyOf": [
-                    {
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "lineId": {
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "operationId": {
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-                  "type": "string"
-                },
-                "periodEndsAt": {
-                  "format": "date-time",
-                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
-                  "type": "string"
-                },
-                "periodStartsAt": {
-                  "format": "date-time",
-                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
-                  "type": "string"
-                },
-                "priceId": {
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "proration": {
-                  "type": "boolean"
-                },
-                "subscriptionId": {
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "subscriptionItemId": {
-                  "minLength": 1,
-                  "type": "string"
-                }
-              },
-              "required": [
-                "lineId",
-                "operationId",
-                "assignmentId",
-                "subscriptionId",
-                "subscriptionItemId",
-                "priceId",
-                "periodStartsAt",
-                "periodEndsAt",
-                "proration"
-              ],
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "type": "Json"
-        },
-        "name": "lineEvidence",
-        "nullable": true
       },
       {
         "column_type": {
@@ -1215,40 +1066,6 @@
                 },
                 "targetResourceId": {
                   "type": "string"
-                },
-                "upgradeContext": {
-                  "additionalProperties": true,
-                  "properties": {
-                    "billingCycleAnchor": {
-                      "maximum": 9007199254740991,
-                      "minimum": -9007199254740991,
-                      "type": "integer"
-                    },
-                    "periodEndsAt": {
-                      "maximum": 9007199254740991,
-                      "minimum": -9007199254740991,
-                      "type": "integer"
-                    },
-                    "periodStartsAt": {
-                      "maximum": 9007199254740991,
-                      "minimum": -9007199254740991,
-                      "type": "integer"
-                    },
-                    "sourceInvoiceId": {
-                      "type": "string"
-                    },
-                    "sourceOperationId": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "sourceOperationId",
-                    "sourceInvoiceId",
-                    "periodStartsAt",
-                    "periodEndsAt",
-                    "billingCycleAnchor"
-                  ],
-                  "type": "object"
                 }
               },
               "required": ["requestId", "outcome"],
@@ -1465,52 +1282,30 @@
       },
       {
         "column_type": {
-          "schema": {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "items": {
-              "additionalProperties": true,
-              "properties": {
-                "periodEndAt": {
-                  "type": "string"
-                },
-                "periodStartAt": {
-                  "type": "string"
-                },
-                "subscriptionItemId": {
-                  "type": "string"
-                }
-              },
-              "required": ["subscriptionItemId", "periodStartAt", "periodEndAt"],
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "type": "Json"
+          "type": "Timestamp"
         },
-        "name": "itemPeriods",
+        "name": "currentPeriodStartAt",
         "nullable": true
       },
       {
         "column_type": {
-          "schema": {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "additionalProperties": true,
-            "properties": {
-              "priceId": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "subscriptionItemId": {
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": ["subscriptionItemId", "priceId"],
-            "type": "object"
-          },
-          "type": "Json"
+          "type": "Timestamp"
         },
-        "name": "appliedTerms",
+        "name": "currentPeriodEndAt",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "appliedSubscriptionItemId",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "appliedPriceId",
         "nullable": true
       },
       {
@@ -1532,6 +1327,55 @@
           "type": "Text"
         },
         "name": "sourceSubscriptionId",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "preparedSourceOperationId",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "preparedSourceItemId",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "preparedSourcePriceId",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "preparedSourceInvoiceId",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Timestamp"
+        },
+        "name": "preparedSourcePeriodStartsAt",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Timestamp"
+        },
+        "name": "preparedSourcePeriodEndsAt",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Timestamp"
+        },
+        "name": "preparedSourceBillingCycleAnchorAt",
         "nullable": true
       },
       {
@@ -1594,40 +1438,6 @@
                 },
                 "targetResourceId": {
                   "type": "string"
-                },
-                "upgradeContext": {
-                  "additionalProperties": true,
-                  "properties": {
-                    "billingCycleAnchor": {
-                      "maximum": 9007199254740991,
-                      "minimum": -9007199254740991,
-                      "type": "integer"
-                    },
-                    "periodEndsAt": {
-                      "maximum": 9007199254740991,
-                      "minimum": -9007199254740991,
-                      "type": "integer"
-                    },
-                    "periodStartsAt": {
-                      "maximum": 9007199254740991,
-                      "minimum": -9007199254740991,
-                      "type": "integer"
-                    },
-                    "sourceInvoiceId": {
-                      "type": "string"
-                    },
-                    "sourceOperationId": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "sourceOperationId",
-                    "sourceInvoiceId",
-                    "periodStartsAt",
-                    "periodEndsAt",
-                    "billingCycleAnchor"
-                  ],
-                  "type": "object"
                 }
               },
               "required": ["requestId", "outcome"],
@@ -2543,15 +2353,8 @@
                         "type": "boolean"
                       },
                       "stripeCustomerId": {
-                        "anyOf": [
-                          {
-                            "minLength": 1,
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
+                        "minLength": 1,
+                        "type": "string"
                       },
                       "type": {
                         "enum": [
@@ -2562,8 +2365,7 @@
                           "invoice.paid",
                           "invoice.payment_failed",
                           "invoice.voided",
-                          "invoice.marked_uncollectible",
-                          "invoice_payment.paid"
+                          "invoice.marked_uncollectible"
                         ],
                         "type": "string"
                       }

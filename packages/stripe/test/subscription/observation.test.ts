@@ -29,6 +29,66 @@ import {
 } from "../fixtures/scheduledFree.fixture.ts";
 import { makeUpgradeTransport, seedUpgradePurchase } from "../fixtures/upgradePurchase.fixture.ts";
 
+it.effect.each(["unrelated", "missing", "ambiguous"] as const)(
+  "accepts only one exact applied-item period: %s",
+  (scenario) =>
+    Effect.gen(function* () {
+      const { db, seed, alias } = yield* seedAliases();
+      const before = yield* billingState(db);
+      const matching = {
+        subscriptionItemId: seed.subscriptionItemId,
+        periodStartAt: new Date(sourceStartsAt + 1000).toISOString(),
+        periodEndAt: new Date(boundary).toISOString(),
+      };
+      const unrelated = { ...matching, subscriptionItemId: "si_unrelated" };
+      const itemPeriods =
+        scenario === "missing"
+          ? [unrelated]
+          : scenario === "ambiguous"
+            ? [matching, matching]
+            : [unrelated, matching];
+      const result = yield* Effect.result(
+        billingTransaction(db, (tx) =>
+          acceptAssignmentObservation(
+            tx,
+            app,
+            {
+              customerId: seed.customerRowId,
+              assignmentId: seed.sourceAssignmentId,
+              planVersionId: seed.paidVersionId,
+              subscriptionId: seed.subscriptionId,
+            },
+            {
+              status: "past_due",
+              cancelAtPeriodEnd: true,
+              itemPeriods,
+              updatedAt: new Date(boundary),
+            },
+          ),
+        ),
+      );
+      if (scenario === "unrelated") {
+        assert.strictEqual(result._tag, "Success");
+        const rows = (yield* billingState(db)).stripeSubscriptions.filter(
+          (row) => row.resultAssignmentId === seed.sourceAssignmentId,
+        );
+        assert.sameMembers(
+          rows.map((row) => row.id),
+          [seed.sourceOperationId, alias.id],
+        );
+        for (const row of rows) {
+          assert.deepStrictEqual(row.currentPeriodStartAt, new Date(sourceStartsAt + 1000));
+          assert.deepStrictEqual(row.currentPeriodEndAt, new Date(boundary));
+          assert.strictEqual(row.status, "past_due");
+          assert.strictEqual(row.cancelAtPeriodEnd, true);
+        }
+      } else {
+        assert.strictEqual(result._tag, "Failure");
+        assert.deepStrictEqual(yield* billingState(db), before);
+      }
+    }),
+);
+
 const seedAliases = Effect.fnUntraced(function* () {
   const db = yield* openWebhookStore();
   const seed = yield* seedScheduledFree(db);
@@ -41,15 +101,11 @@ const seedAliases = Effect.fnUntraced(function* () {
       sourceAssignmentId: seed.sourceAssignmentId,
       resultAssignmentId: seed.sourceAssignmentId,
       subscriptionId: seed.subscriptionId,
-      appliedTerms: { subscriptionItemId: seed.subscriptionItemId, priceId: seed.stripePriceId },
+      appliedSubscriptionItemId: seed.subscriptionItemId,
+      appliedPriceId: seed.stripePriceId,
       cancelAtPeriodEnd: false,
-      itemPeriods: [
-        {
-          subscriptionItemId: seed.subscriptionItemId,
-          periodStartAt: new Date(sourceStartsAt).toISOString(),
-          periodEndAt: new Date(boundary).toISOString(),
-        },
-      ],
+      currentPeriodStartAt: new Date(sourceStartsAt),
+      currentPeriodEndAt: new Date(boundary),
       recordedAt: new Date(sourceStartsAt),
       updatedAt: new Date(sourceStartsAt),
     }),
@@ -176,13 +232,8 @@ it.effect("inherits omitted resume status and propagates one coherent period pai
     for (const alias of aliases) {
       assert.strictEqual(alias.status, "active");
       assert.strictEqual(alias.cancelAtPeriodEnd, false);
-      assert.deepStrictEqual(alias.itemPeriods, [
-        {
-          subscriptionItemId: seed.subscriptionItemId,
-          periodStartAt: new Date(sourceStartsAt + 86400000).toISOString(),
-          periodEndAt: new Date(boundary).toISOString(),
-        },
-      ]);
+      assert.deepStrictEqual(alias.currentPeriodStartAt, new Date(sourceStartsAt + 86400000));
+      assert.deepStrictEqual(alias.currentPeriodEndAt, new Date(boundary));
     }
     assert.isTrue(transport.requests.every((request) => request.method === "GET"));
   }),
@@ -240,7 +291,8 @@ it.effect("rejects conflicting item and price identity without partial lifecycle
     const { db, alias, prepare } = yield* seedAliases();
     yield* billingTransaction(db, (tx) =>
       tx.update(app.synza_stripe_subscription, alias.id, {
-        appliedTerms: { subscriptionItemId: "si_other", priceId: "price_other" },
+        appliedSubscriptionItemId: "si_other",
+        appliedPriceId: "price_other",
       }),
     );
     const accept = yield* prepare();
@@ -294,7 +346,8 @@ it.effect("historical settlement preserves all current alias observations", () =
         outcome: "accepted",
         resultAssignmentId: seed.sourceAssignmentId,
         subscriptionId: seed.subscriptionId,
-        appliedTerms: { subscriptionItemId: seed.subscriptionItemId, priceId: seed.stripePriceId },
+        appliedSubscriptionItemId: seed.subscriptionItemId,
+        appliedPriceId: seed.stripePriceId,
         cancelAtPeriodEnd: false,
         recordedAt: new Date(sourceStartsAt),
         updatedAt: new Date(sourceStartsAt),
@@ -324,21 +377,9 @@ it.effect("historical settlement preserves all current alias observations", () =
       new Date(renewalEndsAt),
     );
     assertRenewedAllowances(before, after, seed);
-    assert.deepStrictEqual(
-      after.stripeInvoices.find((row) => row.invoiceId === seed.input.invoiceId)!.lineEvidence,
-      [
-        {
-          lineId: "il_renewal",
-          operationId: seed.sourceOperationId,
-          assignmentId: seed.sourceAssignmentId,
-          subscriptionId: seed.subscriptionId,
-          subscriptionItemId: seed.subscriptionItemId,
-          priceId: seed.stripePriceId,
-          periodStartsAt: new Date(boundary).toISOString(),
-          periodEndsAt: new Date(renewalEndsAt).toISOString(),
-          proration: false,
-        },
-      ],
+    assert.strictEqual(
+      after.stripeInvoices.find((row) => row.invoiceId === seed.input.invoiceId)!.status,
+      "paid",
     );
     assert.isTrue(transport.requests.every((request) => request.method === "GET"));
   }),

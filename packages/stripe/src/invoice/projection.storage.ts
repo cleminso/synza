@@ -4,8 +4,6 @@ import type { JazzTransaction } from "jazz-tools/effect";
 
 import { SynzaError } from "synza/error";
 
-import type { InvoiceLineEvidence, PaymentSummary } from "#jazz/stripe.payloads.ts";
-
 export type InvoiceProjection = {
   readonly invoiceId: string;
   readonly number: string | null;
@@ -19,15 +17,13 @@ export type InvoiceProjection = {
   readonly total: bigint;
   readonly amountPaid: bigint;
   readonly amountRemaining: bigint;
-  readonly paymentSummaries: readonly PaymentSummary[] | null;
   readonly syncedAt: Date;
 };
 
 type StoredInvoiceRow = {
   id: string;
   customerId: string;
-  lineEvidence: unknown;
-  paymentSummaries?: unknown;
+  status: InvoiceProjection["status"];
   observationRevision?: string | null | undefined;
 };
 type InvoiceRow = StoredInvoiceRow & { readonly $deletedAt: Date | null };
@@ -52,8 +48,6 @@ type InvoiceInsert = Pick<
   hostedUrl?: string | null | undefined;
   status?: InvoiceProjection["status"] | undefined;
   syncedAt?: Date | null | undefined;
-  paymentSummaries?: unknown;
-  lineEvidence?: unknown;
   observationRevision?: string | null | undefined;
 };
 export type InvoiceProjectionTables = {
@@ -133,8 +127,6 @@ export const writeInvoiceProjection = Effect.fnUntraced(function* (
     readonly expectedRevision: InvoiceRevision;
     readonly now: Date;
     readonly deleteDraft?: true | undefined;
-    /** Only the verified-evidence boundary supplies accepted line attribution. */
-    readonly lineEvidence?: InvoiceLineEvidence | undefined;
   },
 ) {
   const { invoice } = options;
@@ -151,11 +143,11 @@ export const writeInvoiceProjection = Effect.fnUntraced(function* (
         message: "Invoice belongs to another Customer.",
       }),
     );
-  if (options.deleteDraft && existing?.lineEvidence != null)
+  if (options.deleteDraft && existing?.status != null && existing.status !== "draft")
     return yield* Effect.fail(
       new SynzaError({
         code: "OUTCOME_UNKNOWN",
-        message: "Draft deletion conflicts with accepted invoice attribution.",
+        message: "Draft deletion conflicts with an observed non-draft invoice.",
       }),
     );
   if (existing?.$deletedAt) {
@@ -170,8 +162,6 @@ export const writeInvoiceProjection = Effect.fnUntraced(function* (
   const values = {
     ...invoice,
     customerId: options.customerRowId,
-    lineEvidence: options.lineEvidence ?? existing?.lineEvidence ?? null,
-    paymentSummaries: invoice.paymentSummaries ?? existing?.paymentSummaries ?? null,
     updatedAt: options.now,
     observationRevision: crypto.randomUUID(),
   };

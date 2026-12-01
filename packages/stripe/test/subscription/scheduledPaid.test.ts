@@ -527,17 +527,10 @@ describe("Scheduled paid lifecycle activation", () => {
       assert.strictEqual(operation.subscriptionId, seed.subscriptionId);
       assert.strictEqual(operation.subscriptionScheduleId, seed.scheduleId);
       assert.deepStrictEqual(operation.outcomeRecordedAt, new Date(now));
-      assert.deepStrictEqual(operation.appliedTerms, {
-        subscriptionItemId: seed.subscriptionItemId,
-        priceId: seed.targetPriceId,
-      });
-      assert.deepStrictEqual(operation.itemPeriods, [
-        {
-          subscriptionItemId: seed.subscriptionItemId,
-          periodStartAt: new Date(boundary).toISOString(),
-          periodEndAt: new Date(renewalEndsAt).toISOString(),
-        },
-      ]);
+      assert.strictEqual(operation.appliedSubscriptionItemId, seed.subscriptionItemId);
+      assert.strictEqual(operation.appliedPriceId, seed.targetPriceId);
+      assert.deepStrictEqual(operation.currentPeriodStartAt, new Date(boundary));
+      assert.deepStrictEqual(operation.currentPeriodEndAt, new Date(renewalEndsAt));
       assert.deepStrictEqual(
         accepted.stripeSubscriptions.find((row) => row.id === seed.sourceOperationId),
         before.stripeSubscriptions.find((row) => row.id === seed.sourceOperationId),
@@ -569,28 +562,7 @@ describe("Scheduled paid lifecycle activation", () => {
       assert.strictEqual(invoice.total, 2000n);
       assert.strictEqual(invoice.amountPaid, 2000n);
       assert.strictEqual(invoice.amountRemaining, 0n);
-      assert.deepStrictEqual(invoice.lineEvidence, [
-        {
-          lineId: "il_renewal",
-          operationId: seed.operationId,
-          assignmentId: target.id,
-          subscriptionId: seed.subscriptionId,
-          subscriptionItemId: seed.subscriptionItemId,
-          priceId: seed.targetPriceId,
-          periodStartsAt: new Date(boundary).toISOString(),
-          periodEndsAt: new Date(renewalEndsAt).toISOString(),
-          proration: false,
-        },
-      ]);
-      assert.deepStrictEqual(invoice.paymentSummaries, [
-        {
-          invoicePaymentId: "inpay_renewal",
-          paymentType: "charge",
-          paymentId: "ch_renewal",
-          status: "paid",
-          amountPaid: "2000",
-        },
-      ]);
+      assert.strictEqual(invoice.status, "paid");
       const event = accepted.webhookEvents.find((row) => row.id === claim.eventRowId)!;
       assert.strictEqual(event.status, "processed");
       assert.deepStrictEqual(event.processedAt, new Date(now));
@@ -647,7 +619,7 @@ describe("Scheduled paid lifecycle activation", () => {
     "price",
     "applied operation",
     "invoice operation",
-    "settlement",
+    "unpaid invoice",
     "schedule",
   ] as const)("rejects conflicting %s evidence without activation or completion", (changed) =>
     Effect.gen(function* () {
@@ -661,7 +633,7 @@ describe("Scheduled paid lifecycle activation", () => {
       else if (changed === "invoice operation")
         transport.settlement.invoice.parent.subscription_details.metadata.synza_operation_id =
           seed.sourceOperationId;
-      else if (changed === "settlement") transport.settlement.payment.amount_paid = 1999;
+      else if (changed === "unpaid invoice") transport.settlement.invoice.status = "uncollectible";
       else
         yield* db.serializableTransaction((tx) =>
           tx.update(app.synza_stripe_subscription, seed.operationId, {

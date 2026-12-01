@@ -75,7 +75,7 @@ The operation sequence is a reading model, not a universal workflow. Provider wo
 Choose file boundaries from Synza responsibilities and invariants.
 
 - Existing Entitlement accounting now lives under `packages/synza/src/entitlement/`. This is not a new domain; the [Allowances ledger](allowances.md) retains its work.
-- Payment summaries belong to invoices. Add no standalone Payment domain for this refactor.
+- Add no standalone Payment domain for this refactor.
 - Use descriptive `.<kind>` filenames. Useful roles include `.model.ts`, `.service.ts`, `.storage.ts`, `.schema.ts`, and `.api.ts`; existing kinds can remain where they explain the code.
 - Do not require the same file set in every folder. A service file groups operations; it does not require an Effect service.
 - Keep small private rules and helpers near their callers. Extract repeated behavior only when it has the same meaning.

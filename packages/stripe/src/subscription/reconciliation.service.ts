@@ -25,7 +25,6 @@ import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { completeListEffect, resourceId } from "#internal/stripeResource.ts";
 import { readInvoiceRevision } from "#invoice/projection.storage.ts";
 import {
-  AppliedTermsSchema,
   CapturedIntentSchema,
   RetainedRequestsReadSchema,
   RequestStepSchema,
@@ -42,6 +41,7 @@ import {
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import { paidTransitionStep } from "./paidTransition.storage.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
+import { readAppliedTerms, readPreparedSource } from "./subscriptionFacts.ts";
 import { verifyAppliedSubscriptionTerms, verifyPrice } from "./terms.provider.ts";
 
 type ReconciliationInput =
@@ -179,8 +179,11 @@ export const resolveSourceObservationOwner = Effect.fnUntraced(function* (
   const upgrades = requests.filter((request) => paidTransitionStep(request) === "upgrade");
   if (upgrades.length > 1) return yield* Effect.fail(unknownEvidence());
   const upgrade = upgrades[0];
-  const context = upgrade?.upgradeContext;
-  if (upgrade && !context) return yield* Effect.fail(unknownEvidence());
+  const context = yield* Effect.try({
+    try: () => readPreparedSource(observed),
+    catch: unknownEvidence,
+  });
+  if (!context) return yield* Effect.fail(unknownEvidence());
   const mutations = requests.filter((request) =>
     (crossCurrency
       ? ["cancelAtPeriodEnd"]
@@ -235,7 +238,7 @@ export const resolveSourceObservationOwner = Effect.fnUntraced(function* (
         return yield* Effect.fail(unknownEvidence());
     }
   }
-  if (context && requested.kind === "coverage" && requested.periodStartsAt < context.periodEndsAt)
+  if (requested.kind === "coverage" && requested.periodStartsAt < context.boundary)
     return yield* Effect.fail(unknownEvidence());
   const operations = yield* tx.all(
     tables.synza_stripe_subscription.where({ customerId: observed.customerId }),
@@ -246,15 +249,14 @@ export const resolveSourceObservationOwner = Effect.fnUntraced(function* (
       row.resultAssignmentId === source.id &&
       row.planVersionId === sourceVersion.id &&
       row.subscriptionId === observed.sourceSubscriptionId &&
-      (context
-        ? row.id === context.sourceOperationId
-        : row.sourceAssignmentId !== row.resultAssignmentId),
+      row.id === context.operationId,
   );
   if (owners.length !== 1 || !owners[0]) return yield* Effect.fail(unknownEvidence());
   const owner = owners[0];
-  const applied = yield* Schema.decodeUnknownEffect(AppliedTermsSchema)(owner.appliedTerms).pipe(
-    Effect.mapError(unknownEvidence),
-  );
+  const applied = yield* Effect.try({
+    try: () => readAppliedTerms(owner, true),
+    catch: unknownEvidence,
+  });
   if (requested.kind === "coverage" && applied.subscriptionItemId !== requested.subscriptionItemId)
     return yield* Effect.fail(unknownEvidence());
   if (upgrade) {
@@ -476,15 +478,13 @@ const readReconciliation = Effect.fnUntraced(function* (
             row.resultAssignmentId === source.id &&
             row.planVersionId === source.planVersionId &&
             row.subscriptionId === subscriptionId &&
-            row.appliedTerms !== null,
+            row.appliedSubscriptionItemId !== null,
         )
       : [operation];
   const applied = [];
   for (const row of linked) {
     applied.push(
-      yield* Schema.decodeUnknownEffect(AppliedTermsSchema)(row.appliedTerms).pipe(
-        Effect.mapError(unknownEvidence),
-      ),
+      yield* Effect.try({ try: () => readAppliedTerms(row, true), catch: unknownEvidence }),
     );
   }
   const sourceTerms = applied[0];
@@ -718,7 +718,6 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
         priceId: captured.sourceTerms.priceId,
         terms: captured.sourcePriceTerms,
         now: verifiedAt,
-        authorizedDiscountIds: [],
         intent: {
           kind: "coverage",
           subscriptionId: captured.subscriptionId,
@@ -758,8 +757,6 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
           });
           yield* recordVerifiedInvoice(tx, options.tables, {
             customerRowId: current.operation.customerId,
-            operationId: input.operationId,
-            assignmentId: current.assignment.id,
             now,
             invoice: evidence.invoice,
             expectedRevision: expectedInvoiceRevision,
@@ -880,7 +877,6 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
         priceId: mapping.stripePriceId,
         terms,
         now: verifiedAt,
-        authorizedDiscountIds: [],
         intent: {
           kind: "coverage",
           subscriptionId: captured.subscriptionId,
@@ -922,7 +918,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
           yield* unchanged(captured, current);
           yield* checkAssignmentObservation(tx, options.tables, initial.observation!);
           const now = yield* DateTime.nowAsDate;
-          const assignmentId = yield* activateScheduledAssignment(tx, options.tables, {
+          yield* activateScheduledAssignment(tx, options.tables, {
             customerRowId: current.operation.customerId,
             assignmentId: current.assignment.id,
             now,
@@ -934,8 +930,6 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
           });
           yield* recordVerifiedInvoice(tx, options.tables, {
             customerRowId: current.operation.customerId,
-            operationId: input.operationId,
-            assignmentId,
             now,
             invoice: evidence.invoice,
             expectedRevision: expectedInvoiceRevision,
@@ -945,18 +939,14 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
             outcomeRecordedAt: now,
             updatedAt: now,
             subscriptionId: current.subscriptionId,
-            appliedTerms: applied.appliedTerms,
+            appliedSubscriptionItemId: applied.appliedTerms.subscriptionItemId,
+            appliedPriceId: applied.appliedTerms.priceId,
             status: applied.status,
             cancelAtPeriodEnd: applied.cancelAtPeriodEnd,
             subscriptionScheduleId: applied.subscriptionScheduleId,
             syncedAt: verifiedAt,
-            itemPeriods: [
-              {
-                subscriptionItemId: item.id,
-                periodStartAt: applied.periodStartsAt,
-                periodEndAt: applied.periodEndsAt,
-              },
-            ],
+            currentPeriodStartAt: new Date(applied.periodStartsAt),
+            currentPeriodEndAt: new Date(applied.periodEndsAt),
           });
           return { changed: true, result: acceptedResult };
         });

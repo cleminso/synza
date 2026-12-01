@@ -95,14 +95,14 @@ These actions distinguish provider observations, settlement evidence, and host n
 
 | Responsibility | Concepts and actions | Owning contract | Implementation tracking |
 | --- | --- | --- | --- |
-| Invoice observations | Record invoice summaries, complete payment-allocation summaries, and terminal draft deletion. | [[stripeNotifications#Notifications and reconciliation]], [[stripeSchema#Stripe tables#Invoice summary]] | [Stripe execution](../../todo.md/stripeExecution.md) |
-| Settlement verification | Establish qualifying settlement for the intended operation, terms, and period. | [[subscriptions#Qualifying settlement]], [[stripe#Payment coverage evidence]] | [Subscriptions](../../todo.md/subscriptions.md), [Stripe execution](../../todo.md/stripeExecution.md) |
+| Invoice observations | Record basic invoice summaries and terminal draft deletion. | [[stripeNotifications#Notifications and reconciliation]], [[stripeSchema#Stripe tables#Invoice summary]] | [Stripe execution](../../todo.md/stripeExecution.md) |
+| Payment verification | Correlate the accepted provider payment outcome with the intended operation, terms, and period. | [[subscriptions#Qualifying settlement]], [[stripe#Payment coverage evidence]] | [Subscriptions](../../todo.md/subscriptions.md), [Stripe execution](../../todo.md/stripeExecution.md) |
 | Saved-method observations | Record selected instrument details and terminal detachment. | [[stripeNotifications#Notifications and reconciliation]], [[stripeSchema#Stripe tables#Saved payment method]] | [Stripe execution](../../todo.md/stripeExecution.md) |
 | Payment-default observations | Record Customer invoice defaults and Subscription defaults separately. | [[stripeNotifications#Notifications and reconciliation]] | [Stripe execution](../../todo.md/stripeExecution.md) |
 | Financial queries | List local invoice and saved-method summaries without refreshing the provider. | [[billingReads#Financial reads]] | [Billing API](../../todo.md/billingApi.md) |
 | Portal navigation | Ensure the provider association and return a portal URL without accepting billing activation. | [[openCustomerPortal]], [[stripe#Financial records and host interaction]] | [Billing API](../../todo.md/billingApi.md) |
 
-Payment summaries belong to invoices. They do not establish an independent Payment resource or payment-management API. [[billingApi#Client commands|Billing commands]] and [[setup|Setup]] own public execution and initialization targets.
+Invoice allocations and independent payment inspection are outside the public surface. [[billingApi#Client commands|Billing commands]] and [[setup|Setup]] own public execution and initialization targets.
 
 ## Financial reads
 
@@ -110,7 +110,7 @@ These agreed server methods return the last accepted local Synza/Jazz observatio
 
 | Method | Result |
 | --- | --- |
-| `billing.listInvoices({ customerId, limit, offset })` | A page of invoice summaries, each with its invoice-owned payment summaries. |
+| `billing.listInvoices({ customerId, limit, offset })` | A page of basic invoice summaries. |
 | `billing.listPaymentMethods({ customerId, limit, offset })` | A page of saved-payment-method summaries, excluding verified detached associations. |
 
 `customerId` is required and scopes every lookup. Require an existing Customer; a missing Customer fails rather than returning an empty page or creating one. Trusted server calls rely on host authorization. The host controls any exposure to untrusted clients under [[authorization#Native data access|data-access rules]].
@@ -119,7 +119,7 @@ Both methods return `{ data, total, hasMore, limit, offset }`. Optional `limit` 
 
 Order invoices by `createdAt` descending, then `invoiceId` ascending. Omit verified deleted drafts from the visible list without discarding needed deletion evidence. Order payment methods by `paymentMethodId` ascending. Pagination reads accepted local state; it does not freeze that state across calls.
 
-Return the [[stripeSchema#Stripe tables|selected summaries]], not raw provider records. An invoice's unobserved payment summaries are `null`; an observed empty collection is `[]`. The invoice and complete payment-summary projection are accepted together. These are observations, not proof of current Stripe state or qualifying settlement.
+Return the [[stripeSchema#Stripe tables|selected summaries]], not raw provider records or payment allocations. These are observations, not proof of current Stripe state or accepted access.
 
 Return money as native `bigint` in the currency's minor units, with the invoice currency. Preserve nullable facts; do not invent zero amounts. [[stripeSchema#Stripe tables#Invoice summary|Invoice fields]] distinguish total, paid, and remaining amounts. Hosts own JSON encoding in their routes; these methods add no HTTP read endpoint or generic codec.
 

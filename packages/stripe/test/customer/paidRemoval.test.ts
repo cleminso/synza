@@ -59,8 +59,8 @@ describe("interrupted paid removal", () => {
     "unownedSchedule",
     "scheduleCreated",
     "scheduleRenewedEnded",
-    "scheduleMissingPeriod",
-    "scheduleConflictingPeriod",
+    "scheduleMissingPreparation",
+    "scheduleConflictingPreparation",
   ] as const) {
     it.effect(`handles ${mode} without allocation or new billing requests`, () =>
       Effect.gen(function* () {
@@ -103,8 +103,8 @@ describe("interrupted paid removal", () => {
           "unownedSchedule",
           "scheduleCreated",
           "scheduleRenewedEnded",
-          "scheduleMissingPeriod",
-          "scheduleConflictingPeriod",
+          "scheduleMissingPreparation",
+          "scheduleConflictingPreparation",
         ].includes(mode);
         const release = mode === "resumeRelease";
         const step = free ? "cancelAtPeriodEnd" : "clearCancellation";
@@ -214,26 +214,6 @@ describe("interrupted paid removal", () => {
             }
             if (!resume && !free)
               yield* tx.update(app.synza_products, targetVersionId, { amountMinor: 1000n });
-            if (mode === "scheduleMissingPeriod" || mode === "scheduleConflictingPeriod") {
-              const invoices = yield* tx.all(
-                app.synza_stripe_invoice.where({ customerId: seed.customerRowId }),
-              );
-              const sourceInvoice = invoices.find((invoice) => invoice.invoiceId === "in_source")!;
-              const originalLine = sourceInvoice.lineEvidence![0]!;
-              yield* tx.update(app.synza_stripe_invoice, sourceInvoice.id, {
-                lineEvidence:
-                  mode === "scheduleMissingPeriod"
-                    ? []
-                    : [
-                        originalLine,
-                        {
-                          ...originalLine,
-                          lineId: "il_conflicting_period",
-                          periodEndsAt: new Date(boundary + 1000).toISOString(),
-                        },
-                      ],
-              });
-            }
             if (mode !== "scheduleRenewedEnded")
               yield* tx.update(app.synza_customers, seed.customerRowId, { removalId });
             // The source fixture has an accepted scheduled Free target. It also proves
@@ -251,6 +231,20 @@ describe("interrupted paid removal", () => {
                 cancelUrl: "https://example.test/cancel",
               },
               retainedRequests,
+              preparedSourceOperationId:
+                mode === "scheduleMissingPreparation" ? null : seed.sourceOperationId,
+              preparedSourceItemId:
+                mode === "scheduleMissingPreparation" ? null : seed.subscriptionItemId,
+              preparedSourcePriceId:
+                mode === "scheduleMissingPreparation" ? null : seed.stripePriceId,
+              preparedSourcePeriodStartsAt:
+                mode === "scheduleMissingPreparation" ? null : new Date(sourceStartsAt),
+              preparedSourcePeriodEndsAt:
+                mode === "scheduleMissingPreparation"
+                  ? null
+                  : new Date(boundary + (mode === "scheduleConflictingPreparation" ? 1000 : 0)),
+              preparedSourceBillingCycleAnchorAt:
+                mode === "scheduleMissingPreparation" ? null : new Date(sourceStartsAt),
             });
           }),
         );
@@ -271,11 +265,7 @@ describe("interrupted paid removal", () => {
           const renewed = yield* billingState(db);
           assert.isTrue(
             renewed.stripeInvoices.some(
-              (invoice) =>
-                invoice.invoiceId === "in_renewal" &&
-                invoice.lineEvidence?.some(
-                  (line) => line.periodEndsAt === new Date(renewalEndsAt).toISOString(),
-                ),
+              (invoice) => invoice.invoiceId === "in_renewal" && invoice.status === "paid",
             ),
           );
           transport.subscription.items.data[0]!.current_period_start = boundary / 1000;
@@ -313,16 +303,11 @@ describe("interrupted paid removal", () => {
             ended.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
             "unresolved",
           );
-          assert.deepStrictEqual(
-            ended.stripeSubscriptions.find((row) => row.id === seed.sourceOperationId)!.itemPeriods,
-            [
-              {
-                subscriptionItemId: seed.subscriptionItemId,
-                periodStartAt: new Date(boundary).toISOString(),
-                periodEndAt: new Date(renewalEndsAt).toISOString(),
-              },
-            ],
-          );
+          const observedSource = ended.stripeSubscriptions.find(
+            (row) => row.id === seed.sourceOperationId,
+          )!;
+          assert.deepStrictEqual(observedSource.currentPeriodStartAt, new Date(boundary));
+          assert.deepStrictEqual(observedSource.currentPeriodEndAt, new Date(renewalEndsAt));
           yield* db.serializableTransaction((tx) =>
             tx.update(app.synza_customers, seed.customerRowId, { removalId }),
           );
@@ -532,8 +517,8 @@ describe("interrupted paid removal", () => {
             "unownedSchedule",
             "freeUngrouped",
             "scheduleUngrouped",
-            "scheduleMissingPeriod",
-            "scheduleConflictingPeriod",
+            "scheduleMissingPreparation",
+            "scheduleConflictingPreparation",
           ].includes(mode)
         ) {
           assert.strictEqual(result._tag, "Failure");

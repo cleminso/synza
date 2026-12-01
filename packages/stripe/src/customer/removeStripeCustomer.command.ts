@@ -19,19 +19,13 @@ import { stripeRequestOptions as settings } from "#internal/stripeRequest.ts";
 import { resourceId } from "#internal/stripeResource.ts";
 import type { RemovalCleanup, RequestStep } from "#jazz/stripe.payloads.ts";
 import {
-  AppliedTermsSchema,
   CapturedIntentSchema,
   RetainedRequestsReadSchema,
   UpgradeParametersSchema,
 } from "#jazz/stripe.payloads.ts";
-import {
-  decodeSourcePeriodEvidence,
-  readSourceInvoiceLines,
-  selectOriginalSourcePeriod,
-  type SourcePeriodEvidence,
-} from "#subscription/paidPurchase.storage.ts";
 import { recoverScheduleCreation } from "#subscription/paidTransition.provider.ts";
 import type { PurchaseOperation } from "#subscription/purchase.storage.ts";
+import { readPreparedSource, type PreparedSource } from "#subscription/subscriptionFacts.ts";
 
 import {
   connectStripeCustomer,
@@ -172,9 +166,20 @@ const readOperations = Effect.fnUntraced(function* (
 const decodeUpgradeParameters = Schema.decodeUnknownOption(UpgradeParametersSchema, {
   onExcessProperty: "error",
 });
-const decodeAppliedTerms = Schema.decodeUnknownOption(AppliedTermsSchema);
 const sameRequests = Schema.toEquivalence(RetainedRequestsReadSchema);
 const sameIntent = Schema.toEquivalence(CapturedIntentSchema);
+
+function matchesPreparedSourceOwner(
+  original: readonly PurchaseOperation[],
+  prepared: PreparedSource,
+): boolean {
+  // Resume aliases must not hide the original owner named by the prepared binding.
+  const owner = original.find((history) => history.id === prepared.operationId);
+  return (
+    owner?.appliedSubscriptionItemId === prepared.itemId &&
+    owner?.appliedPriceId === prepared.priceId
+  );
+}
 
 const removalMetadata = Schema.Record(Schema.String, Schema.String);
 const removalDiscount = Schema.Union([
@@ -282,6 +287,7 @@ const stoppedPaidTransition = Effect.fnUntraced(function* (
       history.planVersionId === sourceVersion?.id &&
       history.subscriptionId === row.sourceSubscriptionId,
   );
+  const prepared = yield* Effect.try(() => readPreparedSource(row, true)).pipe(Effect.option);
   if (
     !source ||
     !sourceVersion ||
@@ -313,9 +319,12 @@ const stoppedPaidTransition = Effect.fnUntraced(function* (
     target.planId !== sourceVersion.planId;
   if (!resume && !free && !schedule) return false;
   if (!schedule && row.subscriptionScheduleId !== null) return false;
+  if (requests.length === 0) return true;
+  if (Option.isNone(prepared)) return false;
+  if (!matchesPreparedSourceOwner(original, prepared.value)) return false;
   const seen = new Set<string>();
   for (const request of requests) {
-    if (!stoppedRequest(request, scope) || request.upgradeContext !== undefined) return false;
+    if (!stoppedRequest(request, scope)) return false;
     const parameters = request.parameters;
     const targetId = request.targetResourceId;
     if (!parameters) return false;
@@ -418,30 +427,9 @@ const stoppedPaidTransition = Effect.fnUntraced(function* (
           targetPhase.items[0].price !== targetMapping.stripePriceId
         )
           return false;
-        const lines = yield* readSourceInvoiceLines(tx, tables, row.customerId).pipe(
-          Effect.mapError((error) =>
-            error instanceof SynzaError ? unknownOutcome(error.message) : error,
-          ),
-        );
-        const sourceEvidence: SourcePeriodEvidence[] = [];
-        for (const history of original) {
-          if (Option.isNone(decodeAppliedTerms(history.appliedTerms))) return false;
-          sourceEvidence.push(
-            yield* decodeSourcePeriodEvidence(history).pipe(
-              Effect.mapError((error) => unknownOutcome(error.message)),
-            ),
-          );
-        }
-        const fact = yield* Effect.result(
-          Effect.try({
-            try: () => selectOriginalSourcePeriod(row, source, sourceEvidence, lines),
-            catch: () => unknownOutcome("The original source billing boundary is unconfirmed."),
-          }),
-        );
         if (
-          fact._tag === "Failure" ||
-          fact.success.priceId !== sourceMapping.stripePriceId ||
-          fact.success.boundary !== targetPhase.start_date
+          prepared.value.priceId !== sourceMapping.stripePriceId ||
+          prepared.value.boundary !== targetPhase.start_date
         )
           return false;
       } else if (
@@ -499,8 +487,7 @@ const stoppedUpgrade = Effect.fnUntraced(function* (
       history.planVersionId === sourceVersion?.id &&
       history.subscriptionId === row.sourceSubscriptionId,
   );
-  // Resume can add accepted history for the same assignment and Subscription.
-  // Its presence must not hide the original owner named by upgrade context.
+  const prepared = yield* Effect.try(() => readPreparedSource(row, true)).pipe(Effect.option);
   if (
     !source ||
     !sourceVersion ||
@@ -518,6 +505,9 @@ const stoppedUpgrade = Effect.fnUntraced(function* (
     intent.value.planId !== target.planId
   )
     return false;
+  if (requests.length === 0) return true;
+  if (Option.isNone(prepared)) return false;
+  if (!matchesPreparedSourceOwner(original, prepared.value)) return false;
   const seen = new Set<string>();
   for (const request of requests) {
     if (!stoppedRequest(request, scope)) return false;
@@ -527,7 +517,6 @@ const stoppedUpgrade = Effect.fnUntraced(function* (
     if (request.route === `/v1/subscription_schedules/${targetId}/release`) {
       if (
         seen.has("release") ||
-        request.upgradeContext !== undefined ||
         Object.keys(parameters).length !== 1 ||
         parameters.preserve_cancel_date !== true ||
         (request.observedResourceId !== undefined && request.observedResourceId !== targetId) ||
@@ -561,27 +550,24 @@ const stoppedUpgrade = Effect.fnUntraced(function* (
     seen.add(step);
     if (step === "upgrade") {
       const decoded = decodeUpgradeParameters(parameters);
-      const context = request.upgradeContext;
+      const context = prepared.value;
       if (
         Option.isNone(decoded) ||
-        !context ||
-        !original.some((history) => history.id === context.sourceOperationId) ||
-        !context.sourceInvoiceId ||
-        context.periodStartsAt >= context.periodEndsAt ||
+        !context.invoiceId ||
+        context.periodStartsAt >= context.boundary ||
         context.billingCycleAnchor > context.periodStartsAt ||
         decoded.value.proration_date < context.periodStartsAt ||
-        decoded.value.proration_date >= context.periodEndsAt ||
-        !decoded.value.items[0].id ||
+        decoded.value.proration_date >= context.boundary ||
+        decoded.value.items[0].id !== context.itemId ||
         !decoded.value.items[0].price ||
         (request.observedResourceId !== undefined &&
           (!request.observedResourceId.startsWith("in_") ||
-            request.observedResourceId === context.sourceInvoiceId))
+            request.observedResourceId === context.invoiceId))
       )
         return false;
       continue;
     }
     if (
-      request.upgradeContext !== undefined ||
       (request.observedResourceId !== undefined && request.observedResourceId !== targetId) ||
       Object.keys(parameters).length !== 2
     )

@@ -20,6 +20,7 @@ import {
   makeObservedPaidTransitionStore,
   readFuturePurchases,
   readPaidPurchase,
+  preparePaidPurchase,
   type PaidPurchaseTables,
 } from "./paidPurchase.storage.ts";
 import { continuePaidTransition, type PaidTransitionContext } from "./paidTransition.provider.ts";
@@ -33,7 +34,8 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
 ): Effect.fn.Return<{ readonly changed: boolean; readonly result: SubscribeResult }, SynzaError> {
   const transaction = <A, E>(body: (tx: JazzTransaction) => Effect.Effect<A, E>) =>
     billingTransaction(options.db, body).pipe(Effect.mapError(billingOperationError));
-  const captured = yield* transaction((tx) => readPaidPurchase(tx, options.tables, operationId));
+  const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
+  const captured = yield* preparePaidPurchase(options, stripe, operationId);
   if (captured.kind === "upgrade") return yield* continueUpgradePurchase(options, operationId);
   if (captured.kind === "crossCurrency") {
     return yield* continueCheckoutPurchase(options, operationId);
@@ -46,7 +48,6 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
       subscriptionId: captured.operation.sourceSubscriptionId!,
     }),
   );
-  const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
   const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
     Effect.mapError(() => paidTransitionError("Stripe destination is unavailable.")),
   );

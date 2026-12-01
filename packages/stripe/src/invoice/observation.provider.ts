@@ -4,14 +4,7 @@ import type Stripe from "stripe";
 import { SynzaError } from "synza/error";
 
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
-import {
-  amount,
-  completeListEffect,
-  instant,
-  resourceId,
-  signedAmount,
-} from "#internal/stripeResource.ts";
-import type { PaymentSummary } from "#jazz/stripe.payloads.ts";
+import { amount, instant, resourceId, signedAmount } from "#internal/stripeResource.ts";
 
 import type { InvoiceProjection } from "./projection.storage.ts";
 
@@ -23,48 +16,6 @@ const invalidObservation = () =>
 
 function requireObservation(condition: unknown): asserts condition {
   if (!condition) throw invalidObservation();
-}
-
-function paymentSummary(
-  allocation: Stripe.InvoicePayment,
-  invoice: Stripe.Invoice,
-): PaymentSummary {
-  requireObservation(
-    resourceId(allocation.invoice) === invoice.id &&
-      allocation.livemode === invoice.livemode &&
-      allocation.currency === invoice.currency &&
-      (allocation.status === "open" ||
-        allocation.status === "paid" ||
-        allocation.status === "canceled"),
-  );
-  const paymentType = allocation.payment.type;
-  requireObservation(
-    paymentType === "payment_intent" ||
-      paymentType === "charge" ||
-      paymentType === "payment_record",
-  );
-  const paymentId = resourceId(
-    paymentType === "payment_intent"
-      ? allocation.payment.payment_intent
-      : paymentType === "charge"
-        ? allocation.payment.charge
-        : allocation.payment.payment_record,
-  );
-  requireObservation(typeof paymentId === "string" && paymentId.length > 0);
-  // @lat: [[stripeSchema#Stripe tables#Invoice payment summaries]]
-  // Stripe reports an allocated amount only after the allocation is paid.
-  requireObservation(
-    allocation.status === "paid"
-      ? allocation.amount_paid !== null
-      : allocation.amount_paid === null,
-  );
-  return {
-    invoicePaymentId: allocation.id,
-    paymentType,
-    paymentId,
-    status: allocation.status,
-    amountPaid: allocation.amount_paid === null ? null : amount(allocation.amount_paid).toString(),
-  };
 }
 
 // @lat: [[stripeNotifications#Notifications and reconciliation#Agreed rule]]
@@ -130,13 +81,5 @@ export const readInvoiceObservation = Effect.fnUntraced(function* (options: {
   const status = yield* Schema.decodeUnknownEffect(
     Schema.NullOr(Schema.Literals(["draft", "open", "paid", "uncollectible", "void"])),
   )(invoiceFields.status).pipe(Effect.mapError(invalidObservation));
-  // Native SDK iteration follows all pages and rejects repeated allocation IDs.
-  const allocations = yield* completeListEffect(() =>
-    options.stripe.invoicePayments.list({ invoice: invoice.id, limit: 100 }, stripeRequestOptions),
-  ).pipe(Effect.mapError(invalidObservation));
-  const paymentSummaries = yield* Effect.try({
-    try: () => allocations.map((allocation) => paymentSummary(allocation, invoice)),
-    catch: invalidObservation,
-  });
-  return { ...invoiceFields, status, paymentSummaries };
+  return { ...invoiceFields, status };
 });

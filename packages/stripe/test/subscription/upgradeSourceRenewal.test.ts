@@ -187,7 +187,7 @@ describe("source renewal after an unpaid upgrade", () => {
       const observed = pending.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
       const owner = pending.stripeSubscriptions.find((row) => row.id === seed.sourceOperationId)!;
       const retained = observed.retainedRequests!;
-      assert(retained.some((request) => request.upgradeContext !== undefined));
+      assert.isNotNull(observed.preparedSourceOperationId);
       const isPreparation = Schema.is(
         Schema.Struct({
           metadata: Schema.Struct({
@@ -203,20 +203,11 @@ describe("source renewal after an unpaid upgrade", () => {
       yield* billingTransaction(db, (tx) =>
         Effect.gen(function* () {
           yield* tx.update(app.synza_stripe_subscription, observed.id, {
-            retainedRequests:
+            preparedSourceOperationId:
               scenario === "wrongFrozenOwner"
-                ? retained.map((request) =>
-                    request.upgradeContext
-                      ? {
-                          ...request,
-                          upgradeContext: {
-                            ...request.upgradeContext,
-                            sourceOperationId: seed.futureOperationId,
-                          },
-                        }
-                      : request,
-                  )
-                : preparation,
+                ? seed.futureOperationId
+                : observed.preparedSourceOperationId,
+            retainedRequests: scenario === "wrongFrozenOwner" ? retained : preparation,
           });
           if (scenario !== "wrongFrozenOwner") {
             // Resume retains an assignment; it does not become its creating owner.
@@ -232,7 +223,8 @@ describe("source renewal after an unpaid upgrade", () => {
               sourceAssignmentId:
                 scenario === "preparationWithResume" ? seed.sourceAssignmentId : null,
               resultAssignmentId: seed.sourceAssignmentId,
-              appliedTerms: owner.appliedTerms,
+              appliedSubscriptionItemId: owner.appliedSubscriptionItemId,
+              appliedPriceId: owner.appliedPriceId,
               status: "active",
               cancelAtPeriodEnd: false,
               recordedAt: new Date(scheduledAt),
@@ -290,19 +282,7 @@ describe("source renewal after an unpaid upgrade", () => {
       assertRenewedAllowances(before, after, renewalSeed);
       const invoice = after.stripeInvoices.find((row) => row.invoiceId === input.invoiceId)!;
       assert.strictEqual(invoice.amountPaid, 2000n);
-      assert.deepStrictEqual(invoice.lineEvidence, [
-        {
-          lineId: "il_renewal",
-          operationId: seed.sourceOperationId,
-          assignmentId: seed.sourceAssignmentId,
-          subscriptionId: seed.subscriptionId,
-          subscriptionItemId: seed.subscriptionItemId,
-          priceId: seed.stripePriceId,
-          periodStartsAt: new Date(boundary).toISOString(),
-          periodEndsAt: new Date(renewalEndsAt).toISOString(),
-          proration: false,
-        },
-      ]);
+      assert.strictEqual(invoice.status, "paid");
       assert.strictEqual(
         after.webhookEvents.find((row) => row.id === receipt.eventRowId)!.status,
         "processed",
@@ -440,19 +420,7 @@ describe("source renewal after an unpaid upgrade", () => {
         assertRenewedAllowances(before, after, renewalSeed);
         const invoice = after.stripeInvoices.find((row) => row.invoiceId === input.invoiceId)!;
         assert.strictEqual(invoice.amountPaid, 2000n);
-        assert.deepStrictEqual(invoice.lineEvidence, [
-          {
-            lineId: "il_renewal",
-            operationId: seed.sourceOperationId,
-            assignmentId: seed.sourceAssignmentId,
-            subscriptionId: seed.subscriptionId,
-            subscriptionItemId: seed.subscriptionItemId,
-            priceId: seed.stripePriceId,
-            periodStartsAt: new Date(boundary).toISOString(),
-            periodEndsAt: new Date(renewalEndsAt).toISOString(),
-            proration: false,
-          },
-        ]);
+        assert.strictEqual(invoice.status, "paid");
         assert.deepStrictEqual(
           after.stripeInvoices.filter((row) => row.invoiceId !== input.invoiceId),
           before.stripeInvoices,

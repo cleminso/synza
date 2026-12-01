@@ -12,18 +12,6 @@ const requestTimestamp = Schema.String.check(
   }),
 );
 
-// @lat: [[stripeSchema#Stripe tables#Retained request context]]
-// Upgrade recovery binds the original source obligation and billing clock,
-// independently of mutable Subscription state and later invoice observations.
-export const UpgradeContextSchema = Schema.Struct({
-  sourceOperationId: Schema.String,
-  sourceInvoiceId: Schema.String,
-  periodStartsAt: Schema.Int,
-  periodEndsAt: Schema.Int,
-  billingCycleAnchor: Schema.Int,
-});
-export type UpgradeContext = typeof UpgradeContextSchema.Type;
-
 export const UpgradeParametersSchema = Schema.Struct({
   payment_behavior: Schema.Literal("pending_if_incomplete"),
   proration_behavior: Schema.Literal("always_invoice"),
@@ -38,8 +26,6 @@ export const UpgradeParametersSchema = Schema.Struct({
 // @lat: [[stripeSchema#Stripe tables#Retained request context]]
 /** Recovery-needed requests, not history. Reuse and match entries by requestId, not position. */
 export const RequestStepSchema = Schema.Struct({
-  /** Local source evidence; never sent as Stripe wire parameters. */
-  upgradeContext: Schema.optionalKey(UpgradeContextSchema),
   /** Stable request identity and POST idempotency key, distinct from the owning operation. */
   requestId: Schema.String.check(Schema.isUUID()),
   /** Known result; an HTTP 500 or 409 alone does not confirm failure. */
@@ -110,68 +96,6 @@ export const CapturedIntentSchema = Schema.Struct({
   cancelUrl: Schema.String,
 });
 export type CapturedIntent = typeof CapturedIntentSchema.Type;
-
-/** Per-item provider periods do not establish accepted access coverage. */
-export const ItemPeriodSchema = Schema.Struct({
-  subscriptionItemId: Schema.String,
-  periodStartAt: Schema.String,
-  periodEndAt: Schema.String,
-});
-export type ItemPeriod = typeof ItemPeriodSchema.Type;
-export const ItemPeriodsSchema = Schema.Array(ItemPeriodSchema);
-
-/** Invoice-owned allocation, not an independently managed payment. */
-export const PaymentSummarySchema = Schema.Struct({
-  invoicePaymentId: Schema.String,
-  // The adapter still validates payment kinds against its selected provider API.
-  paymentType: Schema.String,
-  paymentId: Schema.String,
-  status: Schema.Literals(["open", "paid", "canceled"]),
-  /** Exact minor-unit integer text, not a floating-point amount. */
-  amountPaid: Schema.NullOr(Schema.String),
-});
-export type PaymentSummary = typeof PaymentSummarySchema.Type;
-export const PaymentSummariesSchema = Schema.Array(PaymentSummarySchema);
-
-// @lat: [[stripeSchema#Stripe tables#Subscription linkage]]
-// The operation already owns the Customer, Subscription, and immutable version.
-// These are matching facts, not another copy of the commercial terms or coverage.
-export const AppliedTermsSchema = Schema.Struct({
-  subscriptionItemId: Schema.NonEmptyString,
-  priceId: Schema.NonEmptyString,
-});
-export type AppliedTerms = typeof AppliedTermsSchema.Type;
-
-const invoiceLine = Schema.Struct({
-  lineId: Schema.NonEmptyString,
-  operationId: Schema.String.check(Schema.isUUID()),
-  assignmentId: Schema.NullOr(Schema.String.check(Schema.isUUID())),
-  subscriptionId: Schema.NonEmptyString,
-  subscriptionItemId: Schema.NonEmptyString,
-  priceId: Schema.NonEmptyString,
-  periodStartsAt: requestTimestamp,
-  periodEndsAt: requestTimestamp,
-  proration: Schema.Boolean,
-});
-// @lat: [[stripeSchema#Stripe tables#Invoice summary]]
-// One invoice may span assignments. Never infer attribution from the newest
-// operation sharing a provider Subscription.
-export const InvoiceLineEvidenceSchema = Schema.Array(invoiceLine);
-export type InvoiceLineEvidence = typeof InvoiceLineEvidenceSchema.Type;
-export const InvoiceLineEvidenceReadSchema = Schema.Array(
-  Schema.Struct({
-    ...invoiceLine.fields,
-    periodStartsAt: retainedRequestTimestamp,
-    periodEndsAt: retainedRequestTimestamp,
-  }),
-).check(
-  Schema.makeFilter(
-    (lines) =>
-      new Set(lines.map((line) => line.lineId)).size === lines.length &&
-      lines.every((line) => line.periodStartsAt < line.periodEndsAt),
-    { message: "Expected unique lines and ordered service periods" },
-  ),
-);
 
 // @lat: [[stripeSchema#Stripe tables#Saved payment method]]
 /** Validate the native card columns together before accepting a projection. */

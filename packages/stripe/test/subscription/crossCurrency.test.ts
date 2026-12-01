@@ -199,24 +199,6 @@ function makeTransport(seed: Effect.Success<ReturnType<typeof seedCrossCurrency>
             has_more: false,
           });
         }
-        if (url.pathname === "/v1/charges/ch_renewal")
-          return response({
-            id: "ch_renewal",
-            object: "charge",
-            payment_intent: null,
-            customer: seed.stripeCustomerId,
-            currency: "eur",
-            livemode: false,
-            status: "succeeded",
-            paid: true,
-            captured: true,
-            refunded: false,
-            disputed: false,
-            amount: 4000,
-            amount_captured: 4000,
-            amount_refunded: 0,
-            payment_method_details: { type: "card" },
-          });
         return target.httpClient.makeRequest(...args);
       },
     } satisfies Stripe.HttpClient,
@@ -751,7 +733,7 @@ describe("cross-currency Checkout", () => {
         const options = optionsFor(db, transport);
         yield* subscribe(options, inputFor(seed));
         transport.paid();
-        if (reason === "unpaid") transport.target.settlement.payment.amount_paid = 0;
+        if (reason === "unpaid") transport.target.settlement.invoice.status = "uncollectible";
         if (reason === "ineligible") transport.target.settlement.subscription.status = "canceled";
         if (reason === "unknownCancellation") transport.unknownCancellation = true;
         const operation = (yield* billingState(db)).stripeSubscriptions.find(

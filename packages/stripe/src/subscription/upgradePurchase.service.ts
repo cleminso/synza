@@ -1,4 +1,4 @@
-import { DateTime, Effect, Schema, Stream } from "effect";
+import { DateTime, Effect, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
@@ -10,20 +10,16 @@ import { checkoutPageUrl } from "#checkout/purchase.storage.ts";
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
-import { completeListEffect, resourceId, stripeListStream } from "#internal/stripeResource.ts";
+import { completeListEffect, resourceId } from "#internal/stripeResource.ts";
 import { readInvoiceRevision } from "#invoice/projection.storage.ts";
-import {
-  RetainedRequestsReadSchema,
-  type RequestStep,
-  type UpgradeContext,
-} from "#jazz/stripe.payloads.ts";
+import { RetainedRequestsReadSchema, type RequestStep } from "#jazz/stripe.payloads.ts";
 import { CapturedIntentSchema } from "#jazz/stripe.payloads.ts";
 
-import { verifySubscriptionEvidence } from "./evidence.provider.ts";
 import { recordVerifiedInvoice } from "./invoiceEvidence.storage.ts";
 import { readAssignmentObservation } from "./observation.storage.ts";
 import {
   makeObservedPaidTransitionStore,
+  preparePaidPurchase,
   readPaidPurchase,
   type PaidPurchaseTables,
 } from "./paidPurchase.storage.ts";
@@ -39,7 +35,7 @@ import {
 } from "./paidTransition.storage.ts";
 import { resolveCapturedSelection } from "./purchase.storage.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
-import { resolveSourceObservationOwner } from "./reconciliation.service.ts";
+import { readPreparedSource, type PreparedSource } from "./subscriptionFacts.ts";
 import { verifyAppliedSubscriptionTerms } from "./terms.provider.ts";
 import { verifyUpgradeInvoice } from "./upgradeEvidence.provider.ts";
 
@@ -64,6 +60,14 @@ const conflict = () =>
 const transaction = <A, E>(options: Options, body: (tx: JazzTransaction) => Effect.Effect<A, E>) =>
   billingTransaction(options.db, body).pipe(Effect.mapError(billingOperationError));
 const sameRequest = Schema.toEquivalence(RetainedRequestsReadSchema);
+const samePreparedSource = (left: PreparedSource, right: PreparedSource) =>
+  left.operationId === right.operationId &&
+  left.itemId === right.itemId &&
+  left.priceId === right.priceId &&
+  left.invoiceId === right.invoiceId &&
+  left.periodStartsAt === right.periodStartsAt &&
+  left.boundary === right.boundary &&
+  left.billingCycleAnchor === right.billingCycleAnchor;
 const readUpgrade = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   options: Options,
@@ -150,6 +154,8 @@ const decodeUpgrade = Effect.fnUntraced(function* (state: State) {
   const request = state.request;
   if (
     !request ||
+    typeof request.livemode !== "boolean" ||
+    typeof request.accountId !== "string" ||
     !request.firstAttemptAt ||
     request.outcome === "confirmedFailure" ||
     `${request.accountId}:${request.livemode}` !== state.sourceMapping.publicationScope
@@ -163,7 +169,7 @@ const decodeUpgrade = Effect.fnUntraced(function* (state: State) {
     item.price !== state.targetMapping.stripePriceId ||
     parameters.metadata.synza_transition_step !== "upgrade" ||
     context.periodStartsAt > parameters.proration_date ||
-    parameters.proration_date >= context.periodEndsAt ||
+    parameters.proration_date >= context.boundary ||
     context.billingCycleAnchor > context.periodStartsAt
   )
     return yield* Effect.fail(unknown());
@@ -178,37 +184,22 @@ const invoiceEvidence = Effect.fnUntraced(function* (
 ) {
   const { context, parameters, item } = original;
   const currency = state.target.currency;
-  const taxTreatment = state.target.taxTreatment;
-  if (
-    !currency ||
-    !taxTreatment ||
-    state.sourceVersion.amountMinor === null ||
-    state.target.amountMinor === null
-  )
-    return yield* Effect.fail(unknown());
+  if (!currency) return yield* Effect.fail(unknown());
   return yield* verifyUpgradeInvoice({
     stripe,
     invoiceId,
     operationId: state.operation.id,
     stripeCustomerId: state.association.stripeCustomerId!,
     subscriptionId: state.operation.sourceSubscriptionId!,
+    livemode: original.request.livemode!,
     subscriptionItemId: item.id,
-    sourceOperationId: context.sourceOperationId,
-    sourceAssignmentId: state.source.id,
-    sourceInvoiceId: context.sourceInvoiceId,
-    sourcePriceId: state.sourceMapping.stripePriceId!,
-    sourceProductId: state.sourceMapping.stripeProductId!,
-    sourceAmountMinor: state.sourceVersion.amountMinor,
     targetPriceId: item.price,
     targetProductId: state.targetMapping.stripeProductId!,
-    targetAmountMinor: state.target.amountMinor,
     currency,
-    taxTreatment,
     prorationDate: parameters.proration_date,
     periodStartsAt: context.periodStartsAt,
-    periodEndsAt: context.periodEndsAt,
+    periodEndsAt: context.boundary,
     now: yield* DateTime.nowAsDate,
-    authorizedDiscountIds: [],
   });
 });
 
@@ -216,118 +207,24 @@ const invoiceEvidence = Effect.fnUntraced(function* (
 // Verify the source obligation before cleanup can remove future intent or
 // before Stripe can credit unused source service.
 const verifySourcePayment = Effect.fnUntraced(function* (
-  options: Options,
   stripe: Stripe,
   captured: Effect.Success<ReturnType<typeof readPaidPurchase>>,
   destination: { readonly accountId: string; readonly livemode: boolean },
 ) {
-  const source = yield* transaction(options, (tx) =>
-    Effect.gen(function* () {
-      const rows = yield* tx.all(
-        options.tables.synza_stripe_subscription.where({ id: captured.fact.operationId }),
-      );
-      const row = rows[0];
-      if (!row) return yield* Effect.fail(unknown());
-      const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-        row.retainedRequests ?? [],
-      ).pipe(Effect.mapError(unknown));
-      return requests.some(
-        (request) =>
-          paidTransitionStep(request) === "upgrade" &&
-          request.observedResourceId === captured.fact.invoiceId,
-      )
-        ? yield* readUpgrade(tx, options, row.id)
-        : undefined;
-    }),
-  );
-  if (source) {
-    const original = yield* decodeUpgrade(source);
-    const verified = yield* invoiceEvidence(stripe, source, original, captured.fact.invoiceId);
-    if (!verified) return yield* Effect.fail(unknown());
-    return;
-  }
-  const terms = captured.sourceVersion;
-  if (
-    terms.amountMinor === null ||
-    !terms.currency ||
-    !terms.billingInterval ||
-    !terms.taxTreatment ||
-    !captured.sourceProductId
-  )
-    return yield* Effect.fail(unknown());
+  if (!captured.fact.invoiceId) return yield* Effect.fail(unknown());
   const invoice = yield* Effect.tryPromise({
-    try: () => stripe.invoices.retrieve(captured.fact.invoiceId, {}, stripeRequestOptions),
+    try: () => stripe.invoices.retrieve(captured.fact.invoiceId!, {}, stripeRequestOptions),
     catch: unknown,
   });
-  const metadata = invoice.parent?.subscription_details?.metadata;
-  if (!metadata?.synza_operation_id || !metadata.synza_plan_version_id)
-    return yield* Effect.fail(unknown());
-  let invoiceCorrelation;
   if (
-    metadata.synza_operation_id !== captured.fact.operationId ||
-    metadata.synza_plan_version_id !== captured.source.planVersionId
-  ) {
-    const owner = yield* transaction(options, (tx) =>
-      resolveSourceObservationOwner(
-        tx,
-        options.tables,
-        {
-          kind: "coverage",
-          operationId: metadata.synza_operation_id,
-          invoiceId: captured.fact.invoiceId,
-          subscriptionItemId: captured.fact.itemId,
-          periodStartsAt: captured.fact.periodStartsAt,
-          periodEndsAt: captured.fact.boundary,
-        },
-        {
-          ...destination,
-          stripeCustomerId: captured.stripeCustomerId,
-          subscriptionId: captured.operation.sourceSubscriptionId!,
-          planVersionId: metadata.synza_plan_version_id,
-        },
-      ),
-    );
-    if (
-      !owner ||
-      owner.owner.id !== captured.fact.operationId ||
-      owner.owner.customerId !== captured.operation.customerId ||
-      owner.owner.resultAssignmentId !== captured.source.id
-    )
-      return yield* Effect.fail(unknown());
-    invoiceCorrelation = {
-      operationId: owner.observed.id,
-      planVersionId: owner.observed.planVersionId,
-    };
-  }
-  const verified = yield* verifySubscriptionEvidence({
-    stripe,
-    intent: {
-      kind: "coverage",
-      subscriptionId: captured.operation.sourceSubscriptionId!,
-      invoiceId: captured.fact.invoiceId,
-      subscriptionItemId: captured.fact.itemId,
-      assignmentId: captured.source.id,
-      livemode: destination.livemode,
-      periodStartsAt: captured.fact.periodStartsAt,
-      periodEndsAt: captured.fact.boundary,
-      ...(invoiceCorrelation ? { invoiceCorrelation } : {}),
-    },
-    operationId: captured.fact.operationId,
-    planVersionId: captured.source.planVersionId,
-    stripeCustomerId: captured.stripeCustomerId,
-    productId: captured.sourceProductId,
-    priceId: captured.fact.priceId,
-    terms: {
-      productId: captured.sourceProductId,
-      amountMinor: terms.amountMinor,
-      currency: terms.currency,
-      interval: terms.billingInterval,
-      taxTreatment: terms.taxTreatment,
-    },
-    now: yield* DateTime.nowAsDate,
-    authorizedDiscountIds: [],
-  });
-  if (!verified) return yield* Effect.fail(unknown());
+    invoice.id !== captured.fact.invoiceId ||
+    invoice.livemode !== destination.livemode ||
+    resourceId(invoice.customer) !== captured.stripeCustomerId ||
+    resourceId(invoice.parent?.subscription_details?.subscription) !==
+      captured.operation.sourceSubscriptionId ||
+    invoice.status !== "paid"
+  )
+    return yield* Effect.fail(unknown());
 });
 
 const sendStep = (
@@ -426,10 +323,8 @@ export const continueUpgradePurchase = Effect.fnUntraced(function* (
     sourceObservation,
   );
   if (!state.request) {
-    const captured = yield* transaction(options, (tx) =>
-      readPaidPurchase(tx, options.tables, operationId),
-    );
-    yield* verifySourcePayment(options, stripe, captured, destination);
+    const captured = yield* preparePaidPurchase(options, stripe, operationId);
+    yield* verifySourcePayment(stripe, captured, destination);
     const cleaned = yield* continuePaidTransition(
       { ...options, stripe, store: transitionStore },
       {
@@ -463,16 +358,10 @@ export const continueUpgradePurchase = Effect.fnUntraced(function* (
       item.current_period_start !== captured.fact.periodStartsAt ||
       item.current_period_end !== captured.fact.boundary ||
       !Number.isSafeInteger(subscription.billing_cycle_anchor) ||
+      subscription.billing_cycle_anchor !== captured.fact.billingCycleAnchor ||
       now.getTime() >= captured.fact.boundary * 1000
     )
       return yield* Effect.fail(unknown());
-    const context: UpgradeContext = {
-      sourceOperationId: captured.fact.operationId,
-      sourceInvoiceId: captured.fact.invoiceId,
-      periodStartsAt: captured.fact.periodStartsAt,
-      periodEndsAt: captured.fact.boundary,
-      billingCycleAnchor: subscription.billing_cycle_anchor,
-    };
     const prepared = yield* store.prepare(
       "upgrade",
       `/v1/subscriptions/${subscription.id}`,
@@ -486,7 +375,6 @@ export const continueUpgradePurchase = Effect.fnUntraced(function* (
           items: [{ id: item.id, price: state.targetMapping.stripePriceId!, quantity: 1 }],
           metadata: paidTransitionMetadata(operationId, state.target.id, requestId, "upgrade"),
         }) satisfies Stripe.SubscriptionUpdateParams,
-      context,
     );
     if (prepared.send) {
       const result = yield* sendStep(options, store, prepared.request, subscription.id);
@@ -495,7 +383,7 @@ export const continueUpgradePurchase = Effect.fnUntraced(function* (
         result.id !== subscription.id ||
         resourceId(result.customer) !== captured.stripeCustomerId ||
         !invoiceId ||
-        invoiceId === context.sourceInvoiceId
+        invoiceId === captured.fact.invoiceId
       )
         return yield* Effect.fail(unknown());
       // For this step the observed result is the original invoice, not a
@@ -537,39 +425,41 @@ const findOriginalInvoice = Effect.fnUntraced(function* (
       return yield* Effect.fail(unknown());
     return retained;
   }
+  const subscription = yield* Effect.tryPromise({
+    try: () =>
+      stripe.subscriptions.retrieve(
+        state.operation.sourceSubscriptionId!,
+        {},
+        stripeRequestOptions,
+      ),
+    catch: unknown,
+  });
+  const candidates = [
+    ...new Set(
+      [observation?.invoiceId, resourceId(subscription.latest_invoice)].filter((id): id is string =>
+        Boolean(id),
+      ),
+    ),
+  ];
   const matches: string[] = [];
-  yield* stripeListStream(() =>
-    stripe.invoices.list(
-      {
-        customer: state.association.stripeCustomerId!,
-        subscription: state.operation.sourceSubscriptionId!,
-        limit: 100,
-      },
-      stripeRequestOptions,
-    ),
-  ).pipe(
-    Stream.runForEach((invoice) =>
-      Effect.try({
-        try: () => {
-          const metadata = invoice.parent?.subscription_details?.metadata;
-          const signedOriginal =
-            observation?.invoiceId === invoice.id &&
-            observation.requestKey === original.request.requestId;
-          if (
-            invoice.billing_reason === "subscription_update" &&
-            (signedOriginal ||
-              (metadata?.synza_operation_id === state.operation.id &&
-                metadata.synza_request_id === original.request.requestId &&
-                metadata.synza_plan_version_id === state.target.id))
-          )
-            matches.push(invoice.id);
-        },
-        catch: unknown,
-      }),
-    ),
-    Effect.mapError(unknown),
-    Effect.catchDefect(() => Effect.fail(unknown())),
-  );
+  for (const id of candidates) {
+    const invoice = yield* Effect.tryPromise({
+      try: () => stripe.invoices.retrieve(id, {}, stripeRequestOptions),
+      catch: unknown,
+    });
+    const metadata = invoice.parent?.subscription_details?.metadata;
+    const signedOriginal =
+      observation?.invoiceId === id && observation.requestKey === original.request.requestId;
+    if (
+      invoice.id === id &&
+      invoice.billing_reason === "subscription_update" &&
+      (signedOriginal ||
+        (metadata?.synza_operation_id === state.operation.id &&
+          metadata.synza_request_id === original.request.requestId &&
+          metadata.synza_plan_version_id === state.target.id))
+    )
+      matches.push(id);
+  }
   if (matches.length !== 1) return yield* Effect.fail(unknown());
   return matches[0]!;
 });
@@ -662,7 +552,7 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
       sourceItem?.id === original.item.id &&
       sourceItem.quantity === 1 &&
       sourceItem.current_period_start === context.periodStartsAt &&
-      sourceItem.current_period_end === context.periodEndsAt &&
+      sourceItem.current_period_end === context.boundary &&
       sourceItem.price.id === state.sourceMapping.stripePriceId &&
       subscription.billing_cycle_anchor === context.billingCycleAnchor
     ) {
@@ -742,7 +632,7 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
     if (
       applied &&
       (Date.parse(applied.periodStartsAt) / 1000 !== context.periodStartsAt ||
-        Date.parse(applied.periodEndsAt) / 1000 !== context.periodEndsAt)
+        Date.parse(applied.periodEndsAt) / 1000 !== context.boundary)
     )
       return yield* Effect.fail(unknown());
     const accept = Effect.fnUntraced(function* (tx: JazzTransaction) {
@@ -751,7 +641,12 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
         return { changed: false, result: acceptedResult };
       if (current.operation.outcome === "terminalUnpaid")
         return { changed: false, result: undefined };
+      const currentSource = yield* Effect.try({
+        try: () => readPreparedSource(current.operation, true),
+        catch: unknown,
+      });
       if (
+        !samePreparedSource(currentSource, original.context) ||
         current.customer.removalId !== null ||
         current.operation.outcome !== "unresolved" ||
         !current.request ||
@@ -818,8 +713,6 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
       });
       yield* recordVerifiedInvoice(tx, options.tables, {
         customerRowId: current.customer.id,
-        operationId,
-        assignmentId,
         now: at,
         invoice: verified!,
         expectedRevision: expectedInvoiceRevision,
@@ -831,17 +724,13 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
         outcomeRecordedAt: at,
         updatedAt: at,
         syncedAt: now,
-        appliedTerms: applied!.appliedTerms,
+        appliedSubscriptionItemId: applied!.appliedTerms.subscriptionItemId,
+        appliedPriceId: applied!.appliedTerms.priceId,
         status: applied!.status,
         cancelAtPeriodEnd: applied!.cancelAtPeriodEnd,
         subscriptionScheduleId: applied!.subscriptionScheduleId,
-        itemPeriods: [
-          {
-            subscriptionItemId: original.item.id,
-            periodStartAt: applied!.periodStartsAt,
-            periodEndAt: applied!.periodEndsAt,
-          },
-        ],
+        currentPeriodStartAt: new Date(applied!.periodStartsAt),
+        currentPeriodEndAt: new Date(applied!.periodEndsAt),
         retainedRequests,
       });
       return { changed: true, result: acceptedResult };

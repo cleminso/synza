@@ -89,6 +89,9 @@ How often a recurring charge occurs.
 **Invoice**:
 A billing record with an amount and payment status.
 
+**Accepted provider payment outcome**:
+The payment provider's authoritative paid result for the exact intended invoice.
+
 **Payment method**:
 A saved payment instrument, such as a card.
 

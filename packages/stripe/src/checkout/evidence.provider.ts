@@ -5,11 +5,11 @@ import { SynzaError } from "synza/error";
 
 import type { PriceTerms } from "#catalog/stripePriceTerms.provider.ts";
 import type { InvoiceRevision } from "#invoice/projection.storage.ts";
-import type { AppliedTerms } from "#jazz/stripe.payloads.ts";
 import {
   verifySubscriptionEvidence,
   type VerifiedSubscriptionEvidence,
 } from "#subscription/evidence.provider.ts";
+import type { AppliedTerms } from "#subscription/subscriptionFacts.ts";
 
 export type VerifiedCheckoutActivation = VerifiedSubscriptionEvidence & {
   readonly appliedTerms: AppliedTerms;
@@ -29,7 +29,6 @@ export const verifyCheckoutActivation = Effect.fnUntraced(function* (options: {
   readonly priceId: string;
   readonly terms: PriceTerms;
   readonly now: Date;
-  readonly authorizedDiscountIds: readonly string[];
   readonly beforeInvoiceRead?:
     | ((invoiceId: string) => Effect.Effect<InvoiceRevision, SynzaError>)
     | undefined;

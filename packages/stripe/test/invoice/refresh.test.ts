@@ -40,10 +40,6 @@ it.effect("accepts invoice observations and completion without accepting access"
     const db = yield* openWebhookStore();
     const seed = yield* seedInvoicePaid(db);
     const transport = makeInvoicePaidTransport(seed);
-    Object.assign(transport.payment.payment, {
-      type: "payment_record",
-      payment_record: "pyr_external",
-    });
     const options = {
       db,
       tables: app,
@@ -65,8 +61,7 @@ it.effect("accepts invoice observations and completion without accepting access"
       app.synza_stripe_invoice.where({ invoiceId: seed.input.invoiceId }),
     ))[0]!;
     assert.strictEqual(invoice.status, "paid");
-    assert.strictEqual(invoice.paymentSummaries![0]!.paymentType, "payment_record");
-    assert.isNull(invoice.lineEvidence);
+    assert.isFalse(transport.requests.some(({ path }) => path.startsWith("/v1/invoice_payments")));
     assert.isFalse((yield* consumeInvoiceObservation(options, claim)).changed);
   }),
 );
@@ -101,7 +96,7 @@ it.effect("retains an unknown Customer receipt without creating or processing it
   }),
 );
 
-// @lat: [[stripeSchema#Stripe tables#Invoice payment summaries]]
+// @lat: [[stripeSchema#Stripe tables#Invoice summary]]
 it.effect("rejects reversed prepared fetch completion instead of regressing the projection", () =>
   Effect.gen(function* () {
     const db = yield* openWebhookStore();
@@ -140,7 +135,6 @@ it.effect(
         amount_paid: 100,
         amount_remaining: 1900,
       });
-      transport.payment.amount_paid = 100;
       const entered = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -179,21 +173,18 @@ it.effect(
       yield* Effect.gen(function* () {
         yield* Deferred.await(entered);
         Object.assign(transport.invoice, { amount_paid: 700, amount_remaining: 1300 });
-        transport.payment.amount_paid = 700;
         const competing = yield* prepareInvoiceObservation(
           { ...options, stripeConfig: { httpClient: transport.httpClient } },
           inputFor(seed),
         );
         yield* billingTransaction(db, (tx) => competing.accept(tx, Effect.void));
         Object.assign(transport.invoice, { amount_paid: 900, amount_remaining: 1100 });
-        transport.payment.amount_paid = 900;
       }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
       yield* Fiber.join(worker);
       const after = yield* billingState(db);
       assert.lengthOf(after.stripeInvoices, 1);
       assert.strictEqual(after.stripeInvoices[0]!.amountPaid, 900n);
       assert.strictEqual(after.stripeInvoices[0]!.amountRemaining, 1100n);
-      assert.strictEqual(after.stripeInvoices[0]!.paymentSummaries![0]!.amountPaid, "900");
       assert.deepStrictEqual(after.subscriptions, before.subscriptions);
       assert.deepStrictEqual(after.entitlements, before.entitlements);
       assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
@@ -263,15 +254,6 @@ it.effect(
       assert.strictEqual(recovered.total, BigInt(transport.invoice.total));
       assert.strictEqual(recovered.amountPaid, BigInt(transport.invoice.amount_paid));
       assert.strictEqual(recovered.amountRemaining, BigInt(transport.invoice.amount_remaining));
-      assert.deepStrictEqual(recovered.paymentSummaries, [
-        {
-          invoicePaymentId: transport.payment.id,
-          paymentType: "charge",
-          paymentId: transport.payment.payment.charge,
-          status: "paid",
-          amountPaid: String(transport.payment.amount_paid),
-        },
-      ]);
       assert.strictEqual(completed.webhookEvents[0]!.status, "processed");
       assert.strictEqual(completed.webhookEvents[0]!.id, receipt.eventRowId);
       assert.strictEqual(completed.webhookEvents[0]!.eventId, before.webhookEvents[0]!.eventId);

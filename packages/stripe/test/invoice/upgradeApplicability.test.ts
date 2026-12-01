@@ -29,49 +29,37 @@ describe("external invoice after an accepted upgrade", () => {
       name: "observes copied metadata without replacing the bound invoice",
       envelope: "upgrade",
       originalRequestKey: false,
-      boundInvoice: false,
     },
     {
       name: "blocks an original request key that contradicts the bound invoice",
       envelope: "upgrade",
       originalRequestKey: true,
-      boundInvoice: false,
     },
     {
       name: "observes an invoice hint with copied metadata without replacing the bound invoice",
       envelope: "invoice",
       originalRequestKey: false,
-      boundInvoice: false,
     },
     {
       name: "blocks an invoice hint whose original request key contradicts the bound invoice",
       envelope: "invoice",
       originalRequestKey: true,
-      boundInvoice: false,
-    },
-    {
-      name: "blocks a bound invoice hint without historical lines",
-      envelope: "invoice",
-      originalRequestKey: false,
-      boundInvoice: true,
     },
     {
       name: "rechecks legacy upgrade applicability after the external invoice read",
       envelope: "upgrade",
       originalRequestKey: false,
-      boundInvoice: false,
       race: true,
     },
     {
       name: "rechecks invoice hint applicability after the external invoice read",
       envelope: "invoice",
       originalRequestKey: false,
-      boundInvoice: false,
       race: true,
     },
   ] as const)("$name", (scenario) =>
     Effect.gen(function* () {
-      const { envelope, originalRequestKey, boundInvoice } = scenario;
+      const { envelope, originalRequestKey } = scenario;
       const race = "race" in scenario && scenario.race;
       const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
       const db = yield* openWebhookStore();
@@ -145,22 +133,7 @@ describe("external invoice after an accepted upgrade", () => {
             );
             changedState = await runPromise(billingState(db));
           }
-          if (
-            url.pathname !== "/v1/invoice_payments" ||
-            url.searchParams.get("invoice") !== externalInvoice.id
-          )
-            return response;
-          const page = {
-            object: "list",
-            url: url.pathname,
-            data: [],
-            has_more: false,
-          };
-          return {
-            ...response,
-            getRawResponse: () => page,
-            toJSON: async () => page,
-          };
+          return response;
         },
       };
       let notifications = 0;
@@ -176,7 +149,7 @@ describe("external invoice after an accepted upgrade", () => {
       const originalInput = upgradeInput(seed, transport);
       const legacyInput = {
         ...originalInput,
-        invoiceId: boundInvoice ? transport.invoice.id : externalInvoice.id,
+        invoiceId: externalInvoice.id,
         requestKey: originalRequestKey ? request.requestId : null,
         metadata: { ...externalInvoice.parent.subscription_details.metadata },
         webhookIdentities: {
@@ -212,20 +185,10 @@ describe("external invoice after an accepted upgrade", () => {
       const claim = yield* claimWebhookEvent(observationOptions, receipt);
       assert(claim);
       const before = yield* billingState(db);
-      const originalInvoice = before.stripeInvoices.find(
-        (row) => row.invoiceId === transport.invoice.id,
-      )!;
-      assert.isNotNull(originalInvoice.lineEvidence);
-      assert.isTrue(
-        originalInvoice.lineEvidence!.some(
-          (line) =>
-            line.operationId === operation.id && line.assignmentId === operation.resultAssignmentId,
-        ),
-      );
       const mutations = transport.mutations.length;
       const reads = transport.requests.length;
 
-      if (originalRequestKey || boundInvoice || race) {
+      if (originalRequestKey || race) {
         const error = yield* Effect.flip(consume(observationOptions, claim));
         assert.strictEqual(
           error.code,
@@ -286,8 +249,6 @@ describe("external invoice after an accepted upgrade", () => {
           total: 7301n,
           amountPaid: 0n,
           amountRemaining: 7301n,
-          paymentSummaries: [],
-          lineEvidence: null,
         });
         assert.strictEqual(
           after.webhookEvents.find((row) => row.id === receipt.eventRowId)!.status,

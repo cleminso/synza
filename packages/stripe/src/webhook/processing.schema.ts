@@ -140,7 +140,6 @@ export const InvoiceEventTypeSchema = Schema.Literals([
   "invoice.payment_failed",
   "invoice.voided",
   "invoice.marked_uncollectible",
-  "invoice_payment.paid",
 ]);
 const invoiceInput = Schema.Struct({
   version: Schema.Literal(1),
@@ -151,7 +150,7 @@ const invoiceInput = Schema.Struct({
     apiVersion: Schema.Literal(stripeApiVersion),
     accountId: Schema.NonEmptyString,
     livemode: Schema.Boolean,
-    stripeCustomerId: Schema.NullOr(Schema.NonEmptyString),
+    stripeCustomerId: Schema.NonEmptyString,
   }),
   invoiceId: Schema.NonEmptyString,
   // Incomplete upgrade-shaped snapshots admit observation work, but cannot

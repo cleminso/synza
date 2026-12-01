@@ -4,10 +4,43 @@ import { Effect } from "effect";
 import { billingTransaction, SynzaError } from "synza/effect";
 
 import { makeBillingReads } from "#billing/billing.read.ts";
+import { readAppliedTerms, readObservedPeriod } from "#subscription/subscriptionFacts.ts";
 
 import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { seedScheduledFree, sourceStartsAt, boundary } from "../fixtures/scheduledFree.fixture.ts";
+
+it("rejects partial native applied terms and periods without an exact applied item", () => {
+  const absent = {
+    appliedSubscriptionItemId: null,
+    appliedPriceId: null,
+    currentPeriodStartAt: null,
+    currentPeriodEndAt: null,
+  };
+  assert.isNull(readAppliedTerms(absent));
+  assert.isNull(readObservedPeriod(absent));
+  const complete = {
+    appliedSubscriptionItemId: "si_exact",
+    appliedPriceId: "price_exact",
+    currentPeriodStartAt: new Date(sourceStartsAt),
+    currentPeriodEndAt: new Date(boundary),
+  };
+  assert.throws(() => readAppliedTerms({ ...complete, appliedPriceId: null }));
+  assert.throws(() => readAppliedTerms({ ...complete, appliedSubscriptionItemId: "" }));
+  assert.throws(() => readObservedPeriod({ ...complete, currentPeriodStartAt: null }));
+  assert.throws(() => readObservedPeriod({ ...complete, currentPeriodEndAt: null }));
+  assert.throws(() => readObservedPeriod({ ...complete, currentPeriodStartAt: new Date(NaN) }));
+  assert.throws(() =>
+    readObservedPeriod({ ...complete, currentPeriodEndAt: new Date(sourceStartsAt) }),
+  );
+  assert.throws(() =>
+    readObservedPeriod({
+      ...complete,
+      appliedSubscriptionItemId: null,
+      appliedPriceId: null,
+    }),
+  );
+});
 
 // @lat: [[billingReads#Customer summaries]]
 it.effect(
@@ -18,18 +51,8 @@ it.effect(
       const seed = yield* seedScheduledFree(db);
       yield* billingTransaction(db, (tx) =>
         tx.update(app.synza_stripe_subscription, seed.sourceOperationId, {
-          itemPeriods: [
-            {
-              subscriptionItemId: "si_unrelated",
-              periodStartAt: new Date(0).toISOString(),
-              periodEndAt: new Date(1).toISOString(),
-            },
-            {
-              subscriptionItemId: seed.subscriptionItemId,
-              periodStartAt: new Date(sourceStartsAt).toISOString(),
-              periodEndAt: new Date(boundary).toISOString(),
-            },
-          ],
+          currentPeriodStartAt: new Date(sourceStartsAt),
+          currentPeriodEndAt: new Date(boundary),
         }),
       );
       const before = yield* billingState(db);
@@ -82,13 +105,8 @@ it.effect("preserves status and cancellation when the exact item has no period o
     );
     yield* billingTransaction(db, (tx) =>
       tx.update(app.synza_stripe_subscription, seed.sourceOperationId, {
-        itemPeriods: [
-          {
-            subscriptionItemId: "si_other",
-            periodStartAt: new Date(0).toISOString(),
-            periodEndAt: new Date(1).toISOString(),
-          },
-        ],
+        currentPeriodStartAt: null,
+        currentPeriodEndAt: null,
       }),
     );
     const result = yield* billingTransaction(db, (tx) =>
@@ -149,17 +167,10 @@ it.effect.each(["item", "price"] as const)(
           outcome: "accepted",
           resultAssignmentId: seed.sourceAssignmentId,
           subscriptionId: seed.subscriptionId,
-          appliedTerms: {
-            subscriptionItemId: itemId,
-            priceId: different === "price" ? "price_other" : seed.stripePriceId,
-          },
-          itemPeriods: [
-            {
-              subscriptionItemId: itemId,
-              periodStartAt: new Date(sourceStartsAt).toISOString(),
-              periodEndAt: new Date(boundary).toISOString(),
-            },
-          ],
+          appliedSubscriptionItemId: itemId,
+          appliedPriceId: different === "price" ? "price_other" : seed.stripePriceId,
+          currentPeriodStartAt: new Date(sourceStartsAt),
+          currentPeriodEndAt: new Date(boundary),
           recordedAt: new Date(sourceStartsAt),
           updatedAt: new Date(boundary),
         }),

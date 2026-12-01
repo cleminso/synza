@@ -60,18 +60,10 @@ describe("upgrade removal", () => {
             items: [{ id: seed.subscriptionItemId, price: "price_higher", quantity: 1 }],
             metadata,
           },
-          upgradeContext: {
-            sourceOperationId: seed.sourceOperationId,
-            sourceInvoiceId: "in_source",
-            periodStartsAt: sourceStartsAt / 1000,
-            periodEndsAt: boundary / 1000,
-            billingCycleAnchor: sourceStartsAt / 1000,
-          },
         };
         if (mode === "preparation" || mode === "resumedPreparation") {
-          const { upgradeContext: _, ...preparation } = request;
           request = {
-            ...preparation,
+            ...request,
             parameters: {
               cancel_at_period_end: false,
               metadata: { ...metadata, synza_transition_step: "clearCancellation" },
@@ -80,11 +72,6 @@ describe("upgrade removal", () => {
           };
         }
         if (mode === "unknown") request = { ...request, route: "/v1/subscriptions" };
-        if (mode === "resumedWrongOwner")
-          request = {
-            ...request,
-            upgradeContext: { ...request.upgradeContext!, sourceOperationId: crypto.randomUUID() },
-          };
         const removalId = crypto.randomUUID();
         const { ownedEmptyMetadataKeys, ...storedRequest } = request;
         yield* db.serializableTransaction((tx) =>
@@ -105,6 +92,14 @@ describe("upgrade removal", () => {
             }
             yield* tx.update(app.synza_customers, seed.customerRowId, { removalId });
             yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
+              preparedSourceOperationId:
+                mode === "resumedWrongOwner" ? crypto.randomUUID() : seed.sourceOperationId,
+              preparedSourceItemId: seed.subscriptionItemId,
+              preparedSourcePriceId: seed.stripePriceId,
+              preparedSourceInvoiceId: "in_source",
+              preparedSourcePeriodStartsAt: new Date(sourceStartsAt),
+              preparedSourcePeriodEndsAt: new Date(boundary),
+              preparedSourceBillingCycleAnchorAt: new Date(sourceStartsAt),
               retainedRequests:
                 mode === "unsent" || mode === "resumedUnsent"
                   ? []

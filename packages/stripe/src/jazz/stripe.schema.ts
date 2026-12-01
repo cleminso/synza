@@ -6,12 +6,8 @@ import { WebhookProcessingInputSchema } from "#webhook/processing.schema.ts";
 import {
   CapturedIntentSchema,
   CardSummarySchema,
-  ItemPeriodsSchema,
-  PaymentSummariesSchema,
   RemovalCleanupSchema,
   RetainedRequestsSchema,
-  AppliedTermsSchema,
-  InvoiceLineEvidenceSchema,
 } from "./stripe.payloads.ts";
 
 // Consumers validate the full native card projection with this schema before writes.
@@ -135,16 +131,26 @@ export const stripeTables = {
         canceledAt: s.timestamp().optional(),
         /** Observed provider termination. */
         endedAt: s.timestamp().optional(),
-        /** Per-item billing periods; these do not establish paid access coverage. */
-        itemPeriods: s.json(Schema.toStandardJSONSchemaV1(ItemPeriodsSchema)).optional(),
-        /** Verified matching facts; immutable version retains the commercial terms. */
-        appliedTerms: s.json(Schema.toStandardJSONSchemaV1(AppliedTermsSchema)).optional(),
+        /** Observed period of the exact applied item, not paid access coverage. */
+        currentPeriodStartAt: s.timestamp().optional(),
+        currentPeriodEndAt: s.timestamp().optional(),
+        /** Verified matching identities; immutable version retains commercial terms. */
+        appliedSubscriptionItemId: s.string().optional(),
+        appliedPriceId: s.string().optional(),
         /** Observed Subscription-level invoice default. */
         defaultPaymentMethodId: s.string().optional(),
         /** Accepted target Subscription-default observation; fences provider reads. */
         paymentDefaultRevision: s.uuid().optional(),
         /** Source provider Subscription, distinct from the target Subscription above. */
         sourceSubscriptionId: s.string().optional(),
+        /** Immutable first verified source preparation, before provider mutations. */
+        preparedSourceOperationId: s.uuid().optional(),
+        preparedSourceItemId: s.string().optional(),
+        preparedSourcePriceId: s.string().optional(),
+        preparedSourceInvoiceId: s.string().optional(),
+        preparedSourcePeriodStartsAt: s.timestamp().optional(),
+        preparedSourcePeriodEndsAt: s.timestamp().optional(),
+        preparedSourceBillingCycleAnchorAt: s.timestamp().optional(),
         /** Recovery-needed Checkout, update, cancellation, and reconciliation requests. */
         retainedRequests: retainedRequests(),
         /** First accepted local creation. */
@@ -174,7 +180,7 @@ export const stripeTables = {
     ])
     .compositeIndex(["customerId", "requestKey"]),
 
-  /** Local invoice history with invoice-owned payment allocation summaries. */
+  /** Local invoice history; provider verification owns payment acceptance. */
   synza_stripe_invoice: s
     .table(
       {
@@ -196,18 +202,14 @@ export const stripeTables = {
         periodEndAt: s.timestamp(),
         /** Last observed invoice status; a paid marker alone does not prove settlement. */
         status: s.enum("draft", "open", "paid", "uncollectible", "void").optional(),
-        /** Currency of all invoice amounts and owned payment allocations. */
+        /** Currency of the invoice amounts. */
         currency: s.string(),
         /** Invoice total in exact minor units. */
         total: s.bigint(),
-        /** Amount credited as paid; can include nonqualifying external payments. */
+        /** Provider-observed amount paid; not proof of accepted payment coverage. */
         amountPaid: s.bigint(),
         /** Provider outstanding amount; do not derive it from total minus amountPaid. */
         amountRemaining: s.bigint(),
-        /** Null means unobserved; an accepted empty collection means no allocations. */
-        paymentSummaries: s.json(Schema.toStandardJSONSchemaV1(PaymentSummariesSchema)).optional(),
-        /** Exact line attribution; a provider Subscription can span local assignments. */
-        lineEvidence: s.json(Schema.toStandardJSONSchemaV1(InvoiceLineEvidenceSchema)).optional(),
         /** First accepted local creation. */
         recordedAt: s.timestamp(),
         /** Most recent accepted local write. */

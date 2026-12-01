@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
@@ -6,22 +6,26 @@ import type Stripe from "stripe";
 import { SynzaError } from "synza/error";
 
 import {
-  AppliedTermsSchema,
-  ItemPeriodSchema,
+  readAppliedTerms,
+  readObservedPeriod,
+  stripeSeconds,
   type AppliedTerms,
   type ItemPeriod,
-} from "#jazz/stripe.payloads.ts";
+  type AppliedColumns,
+  type PeriodColumns,
+} from "./subscriptionFacts.ts";
 
-type ObservationRow = {
-  readonly id: string;
-  readonly customerId: string;
-  readonly outcome: string;
-  readonly resultAssignmentId: string | null;
-  readonly planVersionId: string;
-  readonly subscriptionId: string | null;
-  readonly cancelAtPeriodEnd: boolean | null;
-  readonly appliedTerms: unknown;
-};
+type ObservationRow = AppliedColumns &
+  PeriodColumns & {
+    readonly id: string;
+    readonly customerId: string;
+    readonly outcome: string;
+    readonly resultAssignmentId: string | null;
+    readonly planVersionId: string;
+    readonly subscriptionId: string | null;
+    readonly cancelAtPeriodEnd: boolean | null;
+    readonly status: Stripe.Subscription.Status | null;
+  };
 type ObservationValues = {
   readonly status?: Stripe.Subscription.Status | undefined;
   readonly cancelAtPeriodEnd?: boolean | undefined;
@@ -47,22 +51,6 @@ const invalidObservation = () =>
   new SynzaError({ code: "OUTCOME_UNKNOWN", message: "Exact assignment observations conflict." });
 const changedObservation = () =>
   new SynzaError({ code: "CONFLICT", message: "Subscription observation preparation changed." });
-const periodsSchema = Schema.Array(ItemPeriodSchema);
-const storedObservationSchema = Schema.Struct({
-  status: Schema.NullOr(
-    Schema.Literals([
-      "active",
-      "canceled",
-      "incomplete",
-      "incomplete_expired",
-      "past_due",
-      "paused",
-      "trialing",
-      "unpaid",
-    ]),
-  ),
-  itemPeriods: Schema.NullOr(periodsSchema),
-});
 
 // @lat: [[billingReads#Customer summaries]]
 // Membership and the owned facts fence provider reads. Processing/default timestamps
@@ -89,46 +77,22 @@ export const readAssignmentObservation = Effect.fnUntraced(function* (
   const facts = yield* Effect.forEach(
     aliases.filter((row) => row.subscriptionId === identity.subscriptionId),
     Effect.fnUntraced(function* (row) {
-      // Purchase query capabilities expose identity fields. Decode the stored
-      // observation fields without widening every operation consumer's row type.
-      const stored = yield* Schema.decodeUnknownEffect(storedObservationSchema)(row).pipe(
-        Effect.mapError(invalidObservation),
-      );
-      const applied =
-        row.appliedTerms === null
-          ? null
-          : yield* Schema.decodeUnknownEffect(AppliedTermsSchema)(row.appliedTerms).pipe(
-              Effect.mapError(invalidObservation),
-            );
-      const periods = stored.itemPeriods ?? [];
-      const matching = periods.filter(
-        (item) => item.subscriptionItemId === applied?.subscriptionItemId,
-      );
-      if (
-        matching.length > 1 ||
-        matching.some(
-          (period) =>
-            !Number.isFinite(Date.parse(period.periodStartAt)) ||
-            !Number.isFinite(Date.parse(period.periodEndAt)) ||
-            Date.parse(period.periodStartAt) >= Date.parse(period.periodEndAt),
-        )
-      )
-        return yield* Effect.fail(invalidObservation());
+      const { applied, period } = yield* Effect.try({
+        try: () => ({ applied: readAppliedTerms(row), period: readObservedPeriod(row) }),
+        catch: invalidObservation,
+      });
       return {
         id: row.id,
-        status: stored.status,
+        status: row.status,
         cancelAtPeriodEnd: row.cancelAtPeriodEnd,
         applied,
-        period: matching[0] ?? null,
+        period,
       };
     }),
   );
   return {
     identity,
     facts,
-    snapshot: JSON.stringify({
-      facts: [...facts].sort((left, right) => left.id.localeCompare(right.id)),
-    }),
   };
 });
 
@@ -140,13 +104,48 @@ export const checkAssignmentObservation = Effect.fnUntraced(function* (
   prepared: AssignmentObservation,
 ) {
   const current = yield* readAssignmentObservation(tx, tables, prepared.identity);
-  if (current.snapshot !== prepared.snapshot) return yield* Effect.fail(changedObservation());
+  if (
+    current.facts.length !== prepared.facts.length ||
+    current.facts.some((fact) => {
+      const prior = prepared.facts.find((value) => value.id === fact.id);
+      return (
+        !prior ||
+        prior.status !== fact.status ||
+        prior.cancelAtPeriodEnd !== fact.cancelAtPeriodEnd ||
+        !sameApplied(prior.applied, fact.applied) ||
+        !samePeriod(prior.period, fact.period)
+      );
+    })
+  )
+    return yield* Effect.fail(changedObservation());
 });
 
-function uniqueFact<A>(values: readonly (A | null)[]): A | undefined {
+function uniqueFact<A>(
+  values: readonly (A | null)[],
+  same: (left: A, right: A) => boolean = Object.is,
+): A | undefined {
   const known = values.filter((value) => value !== null);
-  if (new Set(known.map((value) => JSON.stringify(value))).size > 1) throw invalidObservation();
+  if (known.some((value) => !same(value, known[0]!))) throw invalidObservation();
   return known[0];
+}
+function sameApplied(left: AppliedTerms | null, right: AppliedTerms | null) {
+  return (
+    left === right ||
+    (left !== null &&
+      right !== null &&
+      left.subscriptionItemId === right.subscriptionItemId &&
+      left.priceId === right.priceId)
+  );
+}
+type Period = NonNullable<ReturnType<typeof readObservedPeriod>>;
+function samePeriod(left: Period | null, right: Period | null) {
+  return (
+    left === right ||
+    (left !== null &&
+      right !== null &&
+      left.periodStartAt.getTime() === right.periodStartAt.getTime() &&
+      left.periodEndAt.getTime() === right.periodEndAt.getTime())
+  );
 }
 
 // The caller checks preparation before changing result linkage, then propagates
@@ -160,30 +159,52 @@ export const acceptAssignmentObservation = Effect.fnUntraced(function* (
   const current = yield* readAssignmentObservation(tx, tables, identity);
   const values = yield* Effect.try({
     try: () => {
-      const appliedTerms = uniqueFact([
-        ...current.facts.map((fact) => fact.applied),
-        patch.appliedTerms ?? null,
-      ]);
+      const appliedTerms = uniqueFact(
+        [...current.facts.map((fact) => fact.applied), patch.appliedTerms ?? null],
+        sameApplied,
+      );
+      if (appliedTerms && (!appliedTerms.subscriptionItemId || !appliedTerms.priceId))
+        throw invalidObservation();
+      const matching = patch.itemPeriods?.filter(
+        (item) => item.subscriptionItemId === appliedTerms?.subscriptionItemId,
+      );
+      if (matching && matching.length !== 1) throw invalidObservation();
       const period =
         patch.itemPeriods === undefined
-          ? uniqueFact(current.facts.map((fact) => fact.period))
-          : patch.itemPeriods?.find(
-              (item) => item.subscriptionItemId === appliedTerms?.subscriptionItemId,
-            );
+          ? uniqueFact(
+              current.facts.map((fact) => fact.period),
+              samePeriod,
+            )
+          : matching?.[0] && {
+              periodStartAt: new Date(matching[0].periodStartAt),
+              periodEndAt: new Date(matching[0].periodEndAt),
+            };
       if (patch.itemPeriods && (!appliedTerms || !period)) throw invalidObservation();
+      if (period && stripeSeconds(period.periodStartAt) >= stripeSeconds(period.periodEndAt))
+        throw invalidObservation();
       return {
         status: patch.status ?? uniqueFact(current.facts.map((fact) => fact.status)),
         cancelAtPeriodEnd:
           patch.cancelAtPeriodEnd ??
           uniqueFact(current.facts.map((fact) => fact.cancelAtPeriodEnd)),
-        ...(appliedTerms ? { appliedTerms } : {}),
-        ...(period ? { itemPeriods: [period] } : {}),
+        ...(appliedTerms
+          ? {
+              appliedSubscriptionItemId: appliedTerms.subscriptionItemId,
+              appliedPriceId: appliedTerms.priceId,
+            }
+          : {}),
+        ...(period
+          ? {
+              currentPeriodStartAt: period.periodStartAt,
+              currentPeriodEndAt: period.periodEndAt,
+            }
+          : {}),
         ...(patch.syncedAt ? { syncedAt: patch.syncedAt } : {}),
         ...(patch.subscriptionScheduleId !== undefined
           ? { subscriptionScheduleId: patch.subscriptionScheduleId }
           : {}),
         updatedAt: patch.updatedAt,
-      } satisfies ObservationValues;
+      };
     },
     catch: invalidObservation,
   });

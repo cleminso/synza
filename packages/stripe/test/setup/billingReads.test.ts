@@ -101,7 +101,7 @@ describe("configured local billing reads", () => {
           invoices,
         );
         assert.strictEqual(invoices.data[0]!.total, 9007199254740993n);
-        assert.strictEqual(invoices.data[0]!.paymentSummaries, null);
+        assert.isFalse("paymentSummaries" in invoices.data[0]!);
         assert.deepStrictEqual(invoices.data[0]!.createdAt, now);
         const methods = yield* instance.effects.listPaymentMethods({ customerId: "customer" });
         assert.deepStrictEqual(

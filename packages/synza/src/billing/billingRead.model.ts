@@ -18,14 +18,6 @@ export type SubscriptionObservation = {
   readonly cancelAtPeriodEnd: boolean | null;
 };
 
-export type InvoicePaymentSummary = {
-  readonly invoicePaymentId: string;
-  readonly paymentType: "payment_intent" | "charge" | "payment_record";
-  readonly paymentId: string;
-  readonly status: "open" | "paid" | "canceled";
-  readonly amountPaid: bigint | null;
-};
-
 export type InvoiceSummary = {
   readonly invoiceId: string;
   readonly number: string | null;
@@ -39,7 +31,6 @@ export type InvoiceSummary = {
   readonly total: bigint;
   readonly amountPaid: bigint;
   readonly amountRemaining: bigint;
-  readonly paymentSummaries: readonly InvoicePaymentSummary[] | null;
 };
 
 export type PaymentMethodSummary = {

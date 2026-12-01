@@ -37,7 +37,7 @@ Keep owner-local values in the existing tables. Current-period state supports al
 | Report decisions | Retain normalized intent, success or refusal, and consumed quantity. Do not persist receipt `deductions`; historical allocation attribution is not required for replay. |
 | Accepted coverage | Native `coverageEndsAt` bounds continuous coverage from `effectiveAt` under [[subscriptions#Accepted access]]. |
 
-The [native schema](../../packages/synza/src/jazz/billing.schema.ts) uses the existing tables. Stripe evidence verification is unchanged.
+The [native schema](../../packages/synza/src/jazz/billing.schema.ts) uses the existing tables. [[stripe#Payment coverage evidence|Stripe payment outcomes]] remain separate from allowance accounting.
 
 For an activated assignment, null `coverageEndsAt` means open-ended coverage. Lifecycle and activation facts distinguish unactivated assignments from open-ended coverage. Keep `endedAt` separate; it can stop eligibility before coverage expires.
 

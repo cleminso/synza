@@ -177,13 +177,6 @@ const deletedInvoiceSnapshot = Schema.Struct({
   amount_paid: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   amount_remaining: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
 });
-const invoicePaymentSnapshot = Schema.Struct({
-  id: Schema.NonEmptyString,
-  object: Schema.Literal("invoice_payment"),
-  invoice: resourceIdentity,
-  livemode: Schema.Boolean,
-  status: Schema.Literal("paid"),
-});
 const renewalInvoiceKind = Schema.Struct({
   parent: Schema.Struct({
     type: Schema.Literal("subscription_details"),
@@ -514,25 +507,6 @@ export function makeStripeWebhookIngress(options: {
         });
       }
       if (invoiceEvent && !renewalInvoice) {
-        if (event.type === "invoice_payment.paid") {
-          const payment = yield* Schema.decodeUnknownEffect(invoicePaymentSnapshot)(
-            event.data.object,
-          );
-          if (payment.livemode !== destination.livemode) return yield* Effect.fail("invalid");
-          return yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema)({
-            version: 1,
-            kind: "invoice",
-            webhookIdentities: {
-              eventId: event.id,
-              type: event.type,
-              apiVersion: event.api_version,
-              ...destination,
-              stripeCustomerId: null,
-            },
-            invoiceId: resourceId(payment.invoice),
-            deletedInvoice: null,
-          });
-        }
         const invoice = yield* Schema.decodeUnknownEffect(observedInvoiceSnapshot)(
           event.data.object,
         );

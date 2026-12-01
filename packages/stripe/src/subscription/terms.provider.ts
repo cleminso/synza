@@ -7,7 +7,8 @@ import { resolveStripeTaxTreatment, type PriceTerms } from "#catalog/stripePrice
 import { operationMetadataKey, versionMetadataKey } from "#checkout/purchase.storage.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { amount, completeListEffect, instant, resourceId } from "#internal/stripeResource.ts";
-import type { AppliedTerms } from "#jazz/stripe.payloads.ts";
+
+import type { AppliedTerms } from "./subscriptionFacts.ts";
 
 const unknownOutcome = () =>
   new SynzaError({

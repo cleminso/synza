@@ -9,7 +9,7 @@ import type { StripeCustomerTables } from "#customer/customer.storage.ts";
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
-import { instant, resourceId } from "#internal/stripeResource.ts";
+import { instant } from "#internal/stripeResource.ts";
 import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
 
 import { readInvoiceObservation } from "./observation.provider.ts";
@@ -58,20 +58,19 @@ export const prepareInvoiceObservation = Effect.fnUntraced(function* (
   input: {
     readonly invoiceId: string;
     readonly webhookIdentities: {
-      readonly stripeCustomerId: string | null;
+      readonly stripeCustomerId: string;
       readonly accountId: string;
       readonly livemode: boolean;
     };
     readonly deletedInvoice?: DeletedInvoice | null | undefined;
   },
 ) {
+  const stripeCustomerId = input.webhookIdentities.stripeCustomerId;
   const originalInvoice = yield* billingTransaction(options.db, (tx) =>
     readInvoiceProjection(tx, options.tables, input.invoiceId),
   ).pipe(Effect.mapError(billingOperationError));
-  const { stripeCustomerId, stripe } = yield* Effect.gen(function* () {
-    const stripeCustomerId = input.webhookIdentities.stripeCustomerId;
-    if (originalInvoice?.$deletedAt || input.deletedInvoice)
-      return { stripeCustomerId, stripe: undefined };
+  const stripe = yield* Effect.gen(function* () {
+    if (originalInvoice?.$deletedAt || input.deletedInvoice) return undefined;
     const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
     const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
       Effect.mapError(unknown),
@@ -81,30 +80,10 @@ export const prepareInvoiceObservation = Effect.fnUntraced(function* (
       destination.livemode !== input.webhookIdentities.livemode
     )
       return yield* Effect.fail(unknown());
-    if (stripeCustomerId === null) {
-      // InvoicePayment snapshots may name only the invoice. This read discovers
-      // ownership after the revision capture, not settlement or access.
-      const invoice = yield* Effect.tryPromise({
-        try: () => stripe.invoices.retrieve(input.invoiceId, {}, stripeRequestOptions),
-        catch: unknown,
-      });
-      if (invoice.id !== input.invoiceId || invoice.livemode !== destination.livemode)
-        return yield* Effect.fail(unknown());
-      return { stripeCustomerId: resourceId(invoice.customer) ?? null, stripe };
-    }
-    return { stripeCustomerId, stripe };
+    return stripe;
   });
   const initial = yield* billingTransaction(options.db, (tx) =>
     Effect.gen(function* () {
-      if (stripeCustomerId === null) {
-        if (!originalInvoice?.$deletedAt) return yield* Effect.fail(unknown());
-        const customers = yield* tx.all(
-          options.tables.synza_customers.where({ id: originalInvoice.customerId }),
-        );
-        if (customers.length !== 1 || !customers[0] || customers[0].removalId !== null)
-          return yield* Effect.fail(unknown());
-        return { customer: customers[0], invoice: originalInvoice };
-      }
       const associations = yield* tx.all(
         options.tables.synza_stripe_customer.where({
           stripeCustomerId,
@@ -143,13 +122,12 @@ export const prepareInvoiceObservation = Effect.fnUntraced(function* (
           total: BigInt(deleted.total),
           amountPaid: BigInt(deleted.amountPaid),
           amountRemaining: BigInt(deleted.amountRemaining),
-          paymentSummaries: null,
           syncedAt: now,
         }),
         catch: unknown,
       });
     }
-    if (!stripe || !stripeCustomerId) return yield* Effect.fail(unknown());
+    if (!stripe) return yield* Effect.fail(unknown());
     return yield* readInvoiceObservation({
       stripe,
       invoiceId: input.invoiceId,
@@ -162,13 +140,11 @@ export const prepareInvoiceObservation = Effect.fnUntraced(function* (
     tx: JazzTransaction,
     business: Effect.Effect<A, E>,
   ) {
-    if (stripeCustomerId !== null) {
-      const associations = yield* tx.all(
-        options.tables.synza_stripe_customer.where({ stripeCustomerId }),
-      );
-      if (associations.length !== 1 || associations[0]?.customerId !== initial.customer.id)
-        return yield* Effect.fail(unknown());
-    }
+    const associations = yield* tx.all(
+      options.tables.synza_stripe_customer.where({ stripeCustomerId }),
+    );
+    if (associations.length !== 1 || associations[0]?.customerId !== initial.customer.id)
+      return yield* Effect.fail(unknown());
     const customers = yield* tx.all(
       options.tables.synza_customers.where({ id: initial.customer.id }),
     );

@@ -45,3 +45,15 @@ export function rejectsInvalidReadInputs(billing: Awaited<ReturnType<typeof crea
     customers: billing.listCustomers({ planIds: [42] }),
   };
 }
+
+export function rejectsInvoiceAllocations(
+  invoice: InvoiceSummary,
+  effectInvoice: EffectInvoiceSummary,
+) {
+  return {
+    // @ts-expect-error Allocation summaries are not part of the basic invoice API.
+    promise: invoice.paymentSummaries,
+    // @ts-expect-error Both surfaces expose the same basic invoice API.
+    effect: effectInvoice.paymentSummaries,
+  };
+}

@@ -31,7 +31,8 @@ Scope a purchase identity to one Customer within one logical billing store, acro
 - A purchase identity is neither authorization nor a provider request key.
 - Before provider work, bind the identity and captured intent under [[storage#Purchase admission|Jazz purchase admission]]. Identical requests resolve one operation, not independent Checkouts.
 - Match the requested logical Plan ID exactly. Compare return destinations under [[billingApi#Return destinations|the captured absolute-destination rules]]. Changed intent conflicts before new billing effects.
-- Capture the source, exact target version and terms, currency, approved frontend base when supplied, resolved destinations, and provider parameters.
+- At admission, capture the source assignment, exact target version and terms, currency, approved frontend base when supplied, and resolved destinations.
+- Before provider mutations, accept [[stripeExecution#Subscription change coordination|source preparation]]. Admission does not fix a billing period.
 
 [[billingApi#Purchase request identity and reentry|Billing API]] defines the optional `requestKey`, caller obligations, and generated-key behavior. [[subscriptions#Purchase occupancy|Subscriptions]] owns occupancy and conflicts independently of request identity.
 
@@ -39,7 +40,7 @@ Scope a purchase identity to one Customer within one logical billing store, acro
 
 Resolve the retained operation before choosing a source or target from current state. Reentry continues the original attempt, not today's interpretation of its intent.
 
-- Load the retained operation before resolving relative return paths. Reuse its captured frontend base, source, target version and terms, currency, URLs, and provider parameters.
+- Load the retained operation before resolving relative return paths. Reuse its captured frontend base, source, target version and terms, currency, URLs, and saved source preparation.
 - Validate the request and authorize every call. Revalidate captured destinations under current host policy; changed authorization does not permit substituting different intent.
 - Return the operation's verified outcome or usable payment continuation. Unknown execution requires reconciliation; it is not permission to create another Checkout.
 - Replay a terminal outcome without repeating provider work or allocations.

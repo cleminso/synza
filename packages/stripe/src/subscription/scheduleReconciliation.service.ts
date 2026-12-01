@@ -15,7 +15,6 @@ import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { resourceId } from "#internal/stripeResource.ts";
 import {
-  AppliedTermsSchema,
   CapturedIntentSchema,
   RetainedRequestsReadSchema,
   type RequestStep,
@@ -36,6 +35,7 @@ import {
   transitionVersionMetadataKey,
 } from "./paidTransition.storage.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
+import { readAppliedTerms } from "./subscriptionFacts.ts";
 
 type ScheduleInput = Extract<WebhookProcessingInput, { kind: "schedule" }>;
 type Tables = PaidPurchaseTables;
@@ -207,9 +207,7 @@ const readBinding = Effect.fnUntraced(function* (
   // Resume retains the assignment, so several accepted operations can attest
   // its source terms. All linked evidence must agree.
   const applied = yield* Effect.forEach(sourceOperations, (row) =>
-    Schema.decodeUnknownEffect(AppliedTermsSchema)(row.appliedTerms).pipe(
-      Effect.mapError(unknownEvidence),
-    ),
+    Effect.try({ try: () => readAppliedTerms(row, true), catch: unknownEvidence }),
   );
   const sourceTerms = applied[0]!;
   if (

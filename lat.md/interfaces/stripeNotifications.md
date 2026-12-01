@@ -31,16 +31,15 @@ The snapshot registration subscribes to exactly these events for the selected op
 | `checkout.session.completed` | Correlate Checkout with the captured operation and start verification. Completion alone does not prove settlement. |
 | `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` | Verify applied terms, status, cancellation, termination, item periods, and Subscription payment defaults. |
 | `customer.subscription.pending_update_applied`, `customer.subscription.pending_update_expired` | Reconcile applied or expired upgrade work without assuming payment and applied terms completed together. |
-| `invoice.created`, `invoice.updated`, `invoice.finalized`, `invoice.deleted` | Refresh invoice history and allocations, including draft deletion. Preserve deletion evidence against stale deliveries. |
-| `invoice.paid`, `invoice.payment_failed`, `invoice.voided`, `invoice.marked_uncollectible` | Verify settlement or failure facts and refresh invoice state and allocations. |
-| `invoice_payment.paid` | Refresh the owning invoice and its allocations. One paid allocation does not establish full settlement. |
+| `invoice.created`, `invoice.updated`, `invoice.finalized`, `invoice.deleted` | Refresh basic invoice history, including draft deletion. Preserve deletion evidence against stale deliveries. |
+| `invoice.paid`, `invoice.payment_failed`, `invoice.voided`, `invoice.marked_uncollectible` | Verify payment outcome or failure facts and refresh basic invoice state. |
 | `payment_method.attached`, `payment_method.updated`, `payment_method.automatically_updated`, `payment_method.detached` | Maintain saved-method associations and summaries without changing assignments. |
 | `customer.updated` | Refresh Customer invoice payment defaults, not authoritative core profile values or outbound synchronization checkpoints. |
 | `subscription_schedule.created`, `subscription_schedule.updated`, `subscription_schedule.released`, `subscription_schedule.completed`, `subscription_schedule.canceled`, `subscription_schedule.aborted` | Reconcile schedule identity, future phases, release, completion, cancellation, and interruption. These events do not themselves accept target activation. |
 
-Invoice events and `invoice_payment.paid` use the same invoice refresh workflow. Fetch every allocation page when refreshing an existing invoice, and accept the invoice and its payment summaries together. The [InvoicePayment reference](https://docs.stripe.com/api/invoice-payment/object) defines allocation status and invoice-specific paid amounts.
+Invoice lifecycle events refresh basic summaries. [[stripe#Subscription operations|Unpaid upgrade closure]] can read payment allocations separately.
 
-Observation does not require qualifying settlement or assignment attribution. Preserve accepted line attribution. When an event also requires renewal or upgrade reconciliation, accept its observation, applicable business effects, and completion together. Blocked reconciliation can delay the observation.
+Observation does not require a paid outcome or assignment attribution. When an event also requires renewal or upgrade reconciliation, accept its observation, applicable business effects, and completion together. Blocked reconciliation can delay the observation.
 
 A `subscription_update` invoice without an applicable retained Synza upgrade has observation work only. Copied metadata cannot replace an upgrade's bound invoice. If an unresolved upgrade still lacks its original invoice and correlation is insufficient, retain the unknown outcome.
 
@@ -48,7 +47,7 @@ An invoice notification without a known local Customer association remains block
 
 During Customer removal, correlate late completions with retained cleanup work rather than activating purchases. [[stripe#Customer lifecycle#Customer removal|Removal cleanup]] owns the required Stripe actions; notification receipt alone does not complete them.
 
-External allocation creation or cancellation alone has no guaranteed event-driven refresh. Do not assume `invoice.updated` covers every allocation change. Later selected notifications or reconciliation can refresh those facts. Local summaries remain the last accepted observation, not guaranteed-current Stripe state or an allocation-transition history.
+Local summaries remain the last accepted basic invoice observation, not guaranteed-current Stripe state or a payment-transition history.
 
 The event list serves the selected automatic-card subscription scope. [Partial subscription payments](https://docs.stripe.com/invoicing/partial-payments) under `send_invoice` do not establish support for initiating partial payments under automatic collection.
 

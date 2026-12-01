@@ -827,6 +827,24 @@ describe("Signed invoice ingress", () => {
         (yield* handler(signedRequest({ ...snapshot(), type: "invoice.upcoming" }))).status,
         422,
       );
+      assert.strictEqual(
+        (yield* handler(
+          signedRequest({
+            ...snapshot(),
+            type: "invoice_payment.paid",
+            data: {
+              object: {
+                id: "inpay_local",
+                object: "invoice_payment",
+                invoice: "in_local",
+                livemode: false,
+                status: "paid",
+              },
+            },
+          }),
+        )).status,
+        422,
+      );
       assert.strictEqual((yield* billingState(db)).webhookEvents.length, 0);
     }),
   );

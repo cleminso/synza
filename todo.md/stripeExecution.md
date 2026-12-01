@@ -20,13 +20,20 @@ Recover retained paid mutations without activating disabled Customers.
   - Evidence: [Checkout creation](../packages/stripe/test/checkout/creation.test.ts), [cleanup progress](../packages/stripe/test/customer/cleanupProgress.test.ts), and [Catalog publication](../packages/stripe/test/catalog/publication.test.ts) cover request identity and recovery facts.
   - Limits: affected recovery validation is incomplete. Live-provider behavior is unverified. The [fresh-store baseline policy](../lat.md/architecture/schema.md#embedded-json-encoding) applies.
 
-- [ ] [deferred] Review the [billing evidence redesign](../todo.md/billingEvidence/design.md).
-  - Trigger: joint review of the linked proposal.
-  - Complete when: each candidate has an evidence-based decision. Implementation requires separate approval.
+- [x] [superseded] Review the former billing evidence candidates.
+  - Replacement: the [approved redesign](billingEvidence/design.md) selects provider-authoritative paid outcomes, basic invoices, and prepared source binding.
+
+- [ ] [ready] Verify the [billing evidence redesign](billingEvidence/design.md).
+  - Scope: [payment evidence](../lat.md/interfaces/stripe.md#payment-coverage-evidence), [financial reads](../lat.md/interfaces/billingReads.md#financial-reads), and [source preparation](../lat.md/architecture/stripeExecution.md#subscription-change-coordination).
+  - Outcome: payment-outcome verification, basic invoice reads, prepared source binding, and generated baselines are implemented.
+  - Representation: source preparation, applied item and Price, and exact-item periods use [native columns](../lat.md/architecture/stripeSchema.md#representation-status). [Fact validation](../packages/stripe/src/subscription/subscriptionFacts.ts) checks complete groups and exact Stripe seconds.
+  - Complete when: callers use exact paid-invoice correlation and applied terms without funding reconstruction; basic invoice reads exclude allocations; first verified preparation persists before every provider mutation and cannot retarget after renewal.
+  - Evidence: [prepared-source checks](../packages/stripe/test/subscription/preparedSource.test.ts) use native Jazz with read-only Stripe doubles for binding, renewal, competing preparation, and failed persistence. [Payment-outcome checks](../packages/stripe/test/subscription/upgradeEvidence.test.ts) cover accepted paid outcomes and rejected correlation.
+  - Limits: end-to-end purchase, removal, crash recovery, configured-host, and CLI acceptance remain unverified. Local preparation checks do not establish these guarantees. Fresh-store baseline only; migration, legacy compatibility, and live-provider verification are outside scope.
 
 - [x] [done] Recover interrupted resume, paid scheduling, and paid-to-Free during Customer removal.
   - Outcome: [removal coordination](../packages/stripe/src/customer/removeStripeCustomer.command.ts) validates stopped requests, retains cleanup inventory, and recovers original schedule creation read-only. Existing Checkout and upgrade cleanup remain supported. Missing proof keeps removal blocked.
-  - Reuse: ordinary continuation and removal share original source-period selection and schedule-creation lookup. Retained invoice evidence fixes the original billing boundary; current item observations do not.
+  - Reuse: ordinary continuation and removal share schedule-creation lookup and [prepared source binding](../lat.md/architecture/stripeExecution.md#subscription-change-coordination). The redesign item above owns remaining acceptance.
   - Evidence: [paid removal checks](../packages/stripe/test/customer/paidRemoval.test.ts) cover grouped and ungrouped resume, interrupted scheduling, creation-checkpoint recovery, late resources, terminal cleanup, and removal after source renewal and termination.
   - Limits: native Jazz and Stripe HTTP doubles. Unfinished senders and unknown creation remain blocked. Live Stripe and separate-process recovery remain unverified.
 

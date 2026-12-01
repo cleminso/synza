@@ -281,11 +281,9 @@ const seedResume = (
       resultAssignmentId: fixture.seed.sourceAssignmentId,
       sourceSubscriptionId: fixture.seed.subscriptionId,
       subscriptionId: fixture.seed.subscriptionId,
-      appliedTerms: {
-        subscriptionItemId:
-          evidence === "item" ? "si_conflicting" : fixture.seed.subscriptionItemId,
-        priceId: evidence === "price" ? "price_conflicting" : fixture.seed.stripePriceId,
-      },
+      appliedSubscriptionItemId:
+        evidence === "item" ? "si_conflicting" : fixture.seed.subscriptionItemId,
+      appliedPriceId: evidence === "price" ? "price_conflicting" : fixture.seed.stripePriceId,
       recordedAt: new Date(scheduledAt),
       updatedAt: new Date(scheduledAt),
     }),

@@ -957,19 +957,7 @@ describe("Assembled Stripe billing", () => {
         assert.strictEqual(after.stripeInvoices[0]!.invoiceId, seed.input.invoiceId);
         assert.strictEqual(after.stripeInvoices[0]!.customerId, seed.customerRowId);
         assert.strictEqual(after.stripeInvoices[0]!.amountPaid, 2000n);
-        assert.deepStrictEqual(after.stripeInvoices[0]!.lineEvidence, [
-          {
-            lineId: "il_renewal",
-            operationId: seed.sourceOperationId,
-            assignmentId: seed.sourceAssignmentId,
-            subscriptionId: seed.subscriptionId,
-            subscriptionItemId: seed.subscriptionItemId,
-            priceId: seed.stripePriceId,
-            periodStartsAt: new Date(boundary).toISOString(),
-            periodEndsAt: new Date(renewalEndsAt).toISOString(),
-            proration: false,
-          },
-        ]);
+        assert.strictEqual(after.stripeInvoices[0]!.status, "paid");
         assert.deepStrictEqual(
           after.customers,
           before.customers.map((customer) =>

@@ -75,7 +75,6 @@ it.effect("interrupts the invoice revision read with its Checkout verification",
         taxTreatment: "exclusive",
       },
       now: new Date(boundary),
-      authorizedDiscountIds: [],
       beforeInvoiceRead: Effect.fnUntraced(
         function* () {
           yield* Deferred.succeed(entered, undefined);
@@ -152,12 +151,7 @@ function assertActivated(
   assert.strictEqual(after.stripeInvoices[0]!.amountPaid, 2000n);
   const invoice = after.stripeInvoices[0]!;
   assert.strictEqual(invoice.customerId, seed.customerRowId);
-  assert.lengthOf(invoice.lineEvidence!, 1);
-  assert.include(invoice.lineEvidence![0], {
-    operationId: seed.operationId,
-    assignmentId: assignment.id,
-    subscriptionId: seed.subscriptionId,
-  });
+  assert.strictEqual(invoice.status, "paid");
   assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
   assert.deepStrictEqual(
     after.subscriptions.filter((row) => row.customerId !== seed.customerRowId),
@@ -397,7 +391,7 @@ describe("checkout.session.completed acceptance", () => {
   );
 
   it.effect(
-    "does not grant access when Checkout is complete but card settlement is insufficient",
+    "does not grant access when Checkout is complete but the intended invoice is unpaid",
     () =>
       Effect.gen(function* () {
         const db = yield* openWebhookStore();
@@ -406,7 +400,7 @@ describe("checkout.session.completed acceptance", () => {
         const claim = yield* admit(db, seed.input);
         const before = yield* billingState(db);
         const transport = makeCheckoutCompletedTransport(seed);
-        transport.settlement.payment.amount_paid = 0;
+        transport.settlement.invoice.status = "uncollectible";
         const error = yield* Effect.flip(
           consumeCheckoutCompleted(
             {

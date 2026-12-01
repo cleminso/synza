@@ -52,6 +52,7 @@ Request
   → Evaluate selection
   → Select and capture target for a new purchase
   → Obtain Jazz acceptance of admission and captured intent
+  → Verify and accept source preparation before any provider mutation
   → Perform provider work, if needed
   → Accept local changes
   → Return outcome
@@ -63,13 +64,13 @@ Return the [[billingApi#Billing interaction results|agreed interaction result]] 
 
 Use [[subscriptions#Conflicting and future changes|the future-intent policy]] for upgrades and [[subscriptions#Same-Plan resume|the resume policy]] for current-Plan selection.
 
-For that upgrade with future work: authorize → release the future schedule and clear cancellation → confirm clearance → submit the payment-gated upgrade → verify and accept replacement. Do not require a separate host resume call. Reconcile unknown results before advancing. Cross-currency replacement rejects conflicting future work; it does not use this cleanup path.
+For that upgrade with future work: authorize → accept first verified source preparation → release the future schedule and clear cancellation → confirm clearance → submit the payment-gated upgrade → verify and accept replacement. Do not require a separate host resume call. Reconcile unknown results before advancing. Cross-currency replacement rejects conflicting future work; it does not use this cleanup path.
 
 If upgrade payment fails after clearance, the old Plan remains and renews normally. Do not restore the former future change automatically. Explain this consequence to the Customer. A pending ordinary same-currency upgrade blocks different-Plan changes; retries continue that operation and return its current result.
 
 To change a scheduled target, verify the replacement future intent under the conflict rules before accepting it.
 
-For same-Plan resume: request withdrawal of the relevant future intent → confirm the result → accept resume under the linked policy. Reconcile missing, conflicting, or unknown evidence. [[stripe#Subscription operations#Same-Plan resume|Stripe]] owns provider response verification and any additional reads.
+For same-Plan resume: accept required source preparation → request withdrawal of the relevant future intent → confirm the result → accept resume under the linked policy. Reconcile missing, conflicting, or unknown evidence. [[stripe#Subscription operations#Same-Plan resume|Stripe]] owns provider response verification and any additional reads.
 
 ## External changes and late coverage
 
@@ -81,7 +82,7 @@ Follow its [[reconcileSubscription#External cancellation, reversal, and terminat
 
 Follow the [[subscriptions#Cross-currency replacement|currency policy]] and [[provider#Cross-currency verification|provider evidence contract]].
 
-Authorize and capture intent → reject conflicts → obtain Jazz acceptance of admission → continue/create Checkout for a new Stripe Subscription → verify target payment and terms → schedule and confirm source period-end cancellation → recheck operation, source authority, and target eligibility → accept replacement in Jazz → return outcome.
+Authorize and capture intent → reject conflicts → obtain Jazz acceptance of admission → accept first verified source preparation → continue/create Checkout for a new Stripe Subscription → verify target payment and terms → schedule and confirm source period-end cancellation → recheck operation, source authority, and target eligibility → accept replacement in Jazz → return outcome.
 
 Select a different logical Plan through `subscribe`; Synza detects the currency change. Same-Plan currency migration is unsupported. Follow [[purchases#Reentry and replay|the shared retry contract]]: resolve the retained binding before choosing a source or target, reject changed input, and continue or replay the existing operation without creating another Checkout. A new key does not bypass unresolved conflicts.
 

@@ -11,7 +11,7 @@ Complete Customer identity, setup, provider synchronization, and removal. The ho
     - [x] [done] Dispatch the [App event](../lat.md/interfaces/appEvents.md#registration-and-payload) with readonly subscription summaries for newly accepted lifecycle changes, including Free defaults.
       - Outcome: [callback dispatch](../packages/synza/src/subscription/callbacks.service.ts) reuses [SubscriptionSummary](../packages/synza/src/customer/customer.query.ts) through a separate read-only query. Both configured surfaces use the shared [setup pipeline](../packages/synza/src/customer/upsertCustomer.command.ts). The [App event contract](../lat.md/interfaces/appEvents.md#dispatch-and-failures) owns dispatch rules.
       - Evidence: [Customer](../packages/synza/test/customer/upsertCustomer.test.ts), [assembled lifecycle](../packages/stripe/test/setup/billingLifecycle.test.ts), [callback](../packages/stripe/test/subscription/callbacks.test.ts), and [HTTP setup](../packages/synza/test/http/setupCustomer.test.ts) tests exercise payloads, acceptance boundaries, and failure handling.
-      - Validation gap: reported allowance-storage failures remain unresolved. Callback-completion and startup-recovery checks still need a passing run.
+      - Validation gap: callback-completion and startup-recovery acceptance remain unverified.
       - Exclusions: accounting changes are out of scope.
       - Limits: checks use native Jazz and Stripe transport doubles, with injected acceptance faults. Live Stripe, transport loss, separate-process acceptance, and crash delivery remain unverified.
     - [x] [done] Synchronize after local acceptance. Reuse associations, retain unknown creation evidence, preserve unrelated Stripe metadata, and checkpoint only confirmed results.

@@ -10,10 +10,10 @@ import {
   RetainedRequestsReadSchema,
   UpgradeParametersSchema,
   type RequestStep,
-  type UpgradeContext,
 } from "#jazz/stripe.payloads.ts";
 
 import { type PurchaseOperation, type PurchaseTables } from "./purchase.storage.ts";
+import { readPreparedSource, type PreparedSourceColumns } from "./subscriptionFacts.ts";
 
 export const sameOriginalPaidRequest = Schema.toEquivalence(
   RequestStepSchema.mapFields(
@@ -28,7 +28,6 @@ export const sameOriginalPaidRequest = Schema.toEquivalence(
       "firstAttemptAt",
       "targetResourceId",
       "ownedEmptyMetadataKeys",
-      "upgradeContext",
     ]),
   ),
 );
@@ -77,14 +76,20 @@ export function paidTransitionStep(request: RequestStep): PaidTransitionStep | u
 // Destination authority and permission to send or accept remain caller-owned.
 export const decodeUpgradeRequest = Effect.fnUntraced(function* (
   request: RequestStep,
-  operation: Pick<PurchaseOperation, "id" | "planVersionId" | "sourceSubscriptionId">,
+  operation: PreparedSourceColumns &
+    Pick<PurchaseOperation, "id" | "planVersionId" | "sourceSubscriptionId">,
 ) {
-  const context = request.upgradeContext;
+  const source = yield* Effect.try({
+    try: () => readPreparedSource(operation),
+    catch: () => paidTransitionError("The frozen upgrade source is invalid."),
+  });
+  if (!source)
+    return yield* Effect.fail(paidTransitionError("The frozen upgrade source is missing."));
   const parameters = yield* Schema.decodeUnknownEffect(UpgradeParametersSchema, {
     onExcessProperty: "error",
   })(request.parameters);
   if (
-    !context ||
+    !source.invoiceId ||
     request.method !== "POST" ||
     request.route !== `/v1/subscriptions/${operation.sourceSubscriptionId}` ||
     request.targetResourceId !== operation.sourceSubscriptionId ||
@@ -94,7 +99,9 @@ export const decodeUpgradeRequest = Effect.fnUntraced(function* (
     parameters.metadata.synza_request_id !== request.requestId
   )
     return yield* Effect.fail(paidTransitionError("The frozen upgrade request is invalid."));
-  return { context, parameters };
+  if (parameters.items[0].id !== source.itemId)
+    return yield* Effect.fail(paidTransitionError("The frozen upgrade source item differs."));
+  return { context: source, parameters };
 });
 
 /** Each method accepts only database work. Provider calls run between these methods. */
@@ -105,7 +112,6 @@ export type PaidTransitionStore = {
     route: string,
     targetResourceId: string | undefined,
     parameters: (requestId: string) => unknown,
-    upgradeContext?: UpgradeContext,
   ) => Effect.Effect<{ readonly request: RequestStep; readonly send: boolean }, SynzaError>;
   readonly claimRetry: (request: RequestStep) => Effect.Effect<RequestStep | undefined, SynzaError>;
   readonly finish: (request: RequestStep) => Effect.Effect<void, SynzaError>;
@@ -178,10 +184,14 @@ export function makePaidTransitionStore(options: {
   };
   return {
     read: () => transaction(read),
-    prepare: (step, route, targetResourceId, parameters, upgradeContext) =>
+    prepare: (step, route, targetResourceId, parameters) =>
       transaction((tx) =>
         Effect.gen(function* () {
-          const { requests } = yield* read(tx);
+          const { operation, requests } = yield* read(tx);
+          yield* Effect.try({
+            try: () => readPreparedSource(operation, true),
+            catch: () => paidTransitionError("Provider work requires a prepared source."),
+          });
           const matches = requests.filter((request) => paidTransitionStep(request) === step);
           if (matches.length > 1)
             return yield* Effect.fail(
@@ -230,7 +240,6 @@ export function makePaidTransitionStore(options: {
             firstAttemptAt: now.toISOString(),
             parameters: frozen,
             ...(targetResourceId === undefined ? {} : { targetResourceId }),
-            ...(upgradeContext === undefined ? {} : { upgradeContext }),
           };
           yield* tx.update(options.tables.synza_stripe_subscription, options.operationId, {
             retainedRequests: [...requests, request],

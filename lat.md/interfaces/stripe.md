@@ -175,9 +175,9 @@ Use [[subscriptions#Plan selection|selection rules]], [[subscriptions#Cross-curr
 | Scheduled same-currency paid-to-paid change, including billing-interval changes | Stripe Subscription Schedule. Stripe executes the future phase; Synza retains local intent and verifies the result. Do not use local timed provider updates as an alternative execution path. |
 | Paid-to-Free | Release an attached schedule, then set `cancel_at_period_end: true` and retain a local Free target. Verify the resulting cancellation schedule and apply the existing scheduled-activation rules. Do not cancel the paid subscription immediately as a substitute for period-end cancellation. |
 
-[[subscriptions#Immediate upgrade charges|Immediate upgrade charging]] owns the unpaid-source gate and proration rule. Keep the source assignment until target activation is accepted. Verify qualifying settlement and applied target terms separately; a returned Subscription, paid invoice marker, or pending-update notification alone is insufficient. If an update creates no invoice or no pending update, the same verification gate still applies.
+[[subscriptions#Immediate upgrade charges|Immediate upgrade charging]] owns the unpaid-source gate and proration rule. Keep the source assignment until target activation is accepted. Verify the accepted provider payment outcome for the exact intended invoice and applied target terms separately. A returned Subscription or pending-update notification alone is insufficient. A paid upgrade that creates no invoice remains unresolved.
 
-The immediate-upgrade executor freezes the proration instant and source evidence before updating one existing item. Configure card collection separately when required. Continue payment on the original invoice without repeating the upgrade. A verified unpaid void closes the operation only after its sender stopped, no live payment allocation remains, and the unchanged source terms are observed without a pending update. Expiry alone does not establish this result.
+[[stripeExecution#Subscription change coordination|First verified preparation]] freezes the source period and necessary execution facts before any provider mutation, including cleanup or card configuration. Capture the proration instant in the original upgrade request after prerequisite cleanup. Update one existing item and continue payment on the original invoice without repeating the upgrade. A verified unpaid void closes the operation only after its sender stopped, no live payment allocation remains, and the unchanged source terms are observed without a pending update. Read allocations only where needed for this closure evidence. Expiry alone does not establish closure.
 
 Recovery requires a causal link to the original invoice: a retained response result, original-request event evidence, or matching invoice target metadata. If the response and checkpoint are lost and invoice metadata retains source values, a later payment request does not supply that link. Keep the outcome unknown, even after payment; matching proration amounts or current Subscription state is insufficient.
 
@@ -237,13 +237,15 @@ Use Stripe-specific edge cases alongside the existing domain examples.
 
 ## Payment coverage evidence
 
-Establish payment and applied terms for the intended Customer, change, and period. Do not use one status-to-access conversion.
+Correlate Stripe's authoritative paid invoice outcome and applied terms with the intended Customer, operation, and service period.
 
 ### Agreed rule
 
-Apply [[provider#Verification and uncertain outcomes|provider verification]] and [[subscriptions#Qualifying settlement|settlement qualification]]. [[subscriptions#Accepted access|Subscriptions]] owns acceptance; [[subscriptions#Scheduled activation without grace|verified coverage]] owns access when confirmation is missing.
+Apply [[provider#Verification and uncertain outcomes|provider verification]] and [[subscriptions#Qualifying settlement|accepted provider payment outcomes]]. [[subscriptions#Accepted access|Subscriptions]] owns acceptance; [[subscriptions#Scheduled activation without grace|verified coverage]] owns access when confirmation is missing.
 
-Verify that settlement covers the intended invoice obligation, not only that one InvoicePayment is paid. Check applied credits or discounts when no positive collection is required. Available cash funds must be applied to the intended obligation before they qualify.
+Verify the exact invoice's paid outcome and its scoped Customer, operation, Subscription, item, target Price, quantity, currency, and service period. Verify applied target terms separately. Stripe decides financial payment completion, including applied credits, discounts, manual marked-paid outcomes, and minimum-charge debt carry-forward. Do not reconstruct funding sources or audit tax and proration arithmetic.
+
+Original-invoice correlation, applied-term checks, unpaid-source checks, and terminal unpaid closure require provider evidence.
 
 For later-verified source coverage, apply the existing [[subscriptions#Accepted access|acceptance requirements]] to the intended terms and period. Payment alone does not establish uninterrupted eligibility or authorize changes to accepted reports.
 
@@ -253,17 +255,17 @@ Stripe's [ACH subscription guide](https://docs.stripe.com/billing/subscriptions/
 
 With [pending updates](https://docs.stripe.com/billing/subscriptions/pending-updates), payment and application of changed terms can complete separately. A paused-subscription resumption can apply an update without successful payment. Neither fact alone proves the full intended result.
 
-[Customer invoice balance](https://docs.stripe.com/billing/customer/balance) adjustments differ from cash balances. Stripe can mark an invoice paid while moving a minimum-charge debt forward. Neither that marker nor payment recorded outside Stripe establishes qualifying settlement.
+[Customer invoice balance](https://docs.stripe.com/billing/customer/balance) adjustments differ from cash balances. Stripe can mark an invoice paid while moving a minimum-charge debt forward. This integration accepts that financial outcome, including externally marked-paid invoices, after exact correlation and applied-term verification.
 
 ### Acceptance examples
 
 Use separate payment and terms evidence to test the acceptance gate.
 
-- Receive Checkout completion without sufficient settlement evidence. Do not treat the returned interaction as accepted activation.
+- Receive Checkout completion without the intended invoice's paid outcome. Do not treat the returned interaction as accepted activation.
 - Verify an invoice payment for a different Customer or target. Reject it as evidence for the intended change.
 - Receive payment confirmation before the pending target terms are applied. Keep the two verification results distinct.
-- Verify authorized discounts or applied invoice credits covering the obligation with no further collection required. Accept settlement only with the intended target terms verified.
-- Receive a paid marker for an externally marked-paid invoice or minimum-charge debt carry-forward. Do not activate automatically from that marker.
+- Verify a paid invoice with credits or discounts. Accept its payment outcome without independently reconstructing funding; require the intended applied terms.
+- Verify an externally marked-paid invoice or minimum-charge debt carry-forward. Accept Stripe's paid outcome when exact correlation and applied target terms are established.
 
 ## Operation identity and correlation
 
@@ -337,9 +339,9 @@ Synchronize financial records and support the host's selected interactions. Port
 
 [[storage#Billing state|Storage]] owns core authority. [[billingReads#Financial reads|Financial reads]] and [[billingApi#Billing interaction results|interaction results]] own the public surface; [[openCustomerPortal|the portal journey]] owns entry-point sequencing.
 
-Hosts can read invoice history, invoice-owned payment summaries, and saved-payment-method summaries from Synza/Jazz without calling Stripe. Payment summaries describe InvoicePayment allocations, not independent payment management. [[stripeSchema#Stripe tables|Stripe schema]] records the selected fields and synchronization ownership.
+Hosts can read basic invoice history and saved-payment-method summaries from Synza/Jazz without calling Stripe. Invoice payment allocations are not part of the public surface. [[stripeSchema#Stripe tables|Stripe schema]] records the selected fields and synchronization ownership.
 
-The invoice workflow refreshes its payment summaries; no independently synchronized payment resource is selected. [[stripeNotifications#Notifications and reconciliation|Notifications]] owns the refresh triggers and their limits. Local inspection shows the last accepted synchronized state, not guaranteed current Stripe state.
+[[stripeNotifications#Notifications and reconciliation|Notifications]] owns invoice lifecycle refresh. Local inspection shows the last accepted observation, not guaranteed current Stripe state. [[subscriptions#Qualifying settlement|Payment policy]] owns refund and dispute limits.
 
 Use the merchant's default Stripe portal configuration. The host controls enabled portal features and payment-method settings within the selected card-only scope. Synza does not require a portal configuration ID, inspect feature settings at runtime, reject a configuration because of its feature choices, or rewrite merchant settings. This requires merchant portal setup, not automatic provisioning or new host infrastructure.
 
@@ -381,7 +383,7 @@ Establish these mappings against the selected API and SDK versions. Escalate onl
 | Payment evidence | Customer, item, Price, invoice, payment, and period evidence for each operation, including interrupted states such as `past_due` and terminal unpaid Checkout. |
 | Correlation | Associations and metadata needed to recover the original Customer, assignment, captured target, and operation. |
 | Notifications | Verify durable facts, resource retrieval, and duplicate, delayed, and reordered processing for the selected event list. |
-| Financial records | API mappings, pagination, non-regressing refresh, and reconciliation for invoice-owned payment summaries and the other selected fields in [[stripeSchema#Stripe tables]]. |
+| Financial records | API mappings, pagination, non-regressing invoice lifecycle refresh, and the selected fields in [[stripeSchema#Stripe tables]]. |
 
 [[stripeExecution|Stripe execution]] owns coordination and recovery design. [[stripeSchema#Stripe tables|Stripe schema]] owns records, fields, and encoding. Neither requires a new journal or coordination table by default.
 

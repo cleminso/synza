@@ -1,4 +1,3 @@
-import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
@@ -20,12 +19,4 @@ export type PurchaseExecutionTables = PurchaseTables &
   StripeCustomerTables &
   InvoiceEvidenceTables;
 
-type SourceInvoice = { id: string; invoiceId: string; customerId: string; lineEvidence: unknown };
-
-// Keep this query capability first: intersection order controls tx.all row inference.
-export type PaidPurchaseExecutionTables = {
-  synza_stripe_invoice: TableProxy<SourceInvoice, unknown> & {
-    where(filter: { customerId: string }): QueryBuilder<SourceInvoice>;
-  };
-} & PurchaseExecutionTables &
-  SubscriptionTables;
+export type PaidPurchaseExecutionTables = PurchaseExecutionTables & SubscriptionTables;
