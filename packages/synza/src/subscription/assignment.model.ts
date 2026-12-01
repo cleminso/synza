@@ -21,12 +21,7 @@ export function acceptedAssignmentFields(options: {
     effectiveAt: options.effectiveAt,
     activationAcceptedAt: options.activationAcceptedAt,
     activationSequence: options.activationSequence,
-    acceptedCoverage: [
-      {
-        startsAt: options.effectiveAt.toISOString(),
-        endsAt: options.coverageEndsAt?.toISOString() ?? null,
-      },
-    ],
+    coverageEndsAt: options.coverageEndsAt,
     updatedAt: options.activationAcceptedAt,
   };
 }

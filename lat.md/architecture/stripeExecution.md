@@ -162,6 +162,6 @@ Demonstrate the agreed guarantees without treating every representation choice a
 - Correlate repeated processing, retained request facts, and completions.
 - Preserve partial subscription-cleanup progress and verify prerequisite results before upgrades. Reconcile resume from sufficient returned state without mandatory extra reads.
 - Coordinate disabled-Customer cleanup, late purchase completions, and the verified gate before final local deletion.
-- Select remaining reconciliation bounds and error encodings. Implement the selected [[stripe#Remote execution and local acceptance|SDK retry bound]] and [[stripeSchema#Stripe tables#Retained request context|request encoding]].
+- Verify the implemented [[stripe#Remote execution and local acceptance|SDK retry bound]], [[stripeSchema#Stripe tables#Retained request context|request encoding]], and operation-specific recovery. Remaining reconciliation bounds and error encodings depend on the selected operation.
 
 Use the [[stripeNotifications#Notifications and reconciliation#Acceptance examples|delivery examples]] and [[stripe#Remote execution and local acceptance#Acceptance examples|remote recovery examples]] to check the chosen mechanisms. Escalate a design choice if it changes the guarantees above.

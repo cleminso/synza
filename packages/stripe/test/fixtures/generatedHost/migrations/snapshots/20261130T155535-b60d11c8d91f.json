@@ -2966,38 +2966,10 @@
       },
       {
         "column_type": {
-          "schema": {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "items": {
-              "additionalProperties": true,
-              "properties": {
-                "endsAt": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "startsAt": {
-                  "type": "string"
-                }
-              },
-              "required": ["startsAt", "endsAt"],
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "type": "Json"
+          "type": "Timestamp"
         },
-        "default": {
-          "type": "Text",
-          "value": "[]"
-        },
-        "name": "acceptedCoverage",
-        "nullable": false
+        "name": "coverageEndsAt",
+        "nullable": true
       },
       {
         "column_type": {

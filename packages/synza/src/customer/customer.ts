@@ -4,7 +4,6 @@ import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
 import type { CatalogTables } from "#catalog/catalog.storage.ts";
 import { billingStorageErrorCode } from "#error/billingStorageError.ts";
-import type { CoverageInterval } from "#jazz/billing.payloads.ts";
 
 export class CustomerError extends Data.TaggedError("CustomerError")<{
   readonly code:
@@ -67,7 +66,7 @@ export type DefaultAssignmentInsert = Recorded & {
   readonly activationAcceptedAt: Date;
   readonly effectiveAt: Date;
   readonly activationSequence: bigint;
-  readonly acceptedCoverage: readonly CoverageInterval[];
+  readonly coverageEndsAt: Date | null;
 };
 // Generated handles carry storage insert types, not the narrower command payloads.
 // Open JSON is validated on reads; command writes retain their own payload checks.
@@ -82,7 +81,7 @@ export type CustomerTables = Pick<CatalogTables, "synza_products" | "synza_produ
       activationAcceptedAt?: Date | null;
       effectiveAt?: Date | null;
       activationSequence?: bigint | null;
-      acceptedCoverage?: unknown;
+      coverageEndsAt?: Date | null;
     }
   >;
   readonly synza_entitlements: OwnedTable<

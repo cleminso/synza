@@ -326,13 +326,8 @@ it.effect("historical settlement preserves all current alias observations", () =
     const after = yield* billingState(db);
     assert.deepStrictEqual(after.stripeSubscriptions, before.stripeSubscriptions);
     assert.deepStrictEqual(
-      after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!.acceptedCoverage,
-      [
-        {
-          startsAt: new Date(sourceStartsAt).toISOString(),
-          endsAt: new Date(renewalEndsAt).toISOString(),
-        },
-      ],
+      after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!.coverageEndsAt,
+      new Date(renewalEndsAt),
     );
     assertRenewedAllowances(before, after, seed);
     assert.deepStrictEqual(

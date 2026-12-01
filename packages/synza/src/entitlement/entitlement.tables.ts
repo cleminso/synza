@@ -22,7 +22,7 @@ export type Assignment = {
   readonly activationSequence: bigint | null;
   readonly endedAt: Date | null;
   readonly endSequence: bigint | null;
-  readonly acceptedCoverage: unknown;
+  readonly coverageEndsAt: Date | null;
 };
 export type Inclusion = {
   readonly id: string;

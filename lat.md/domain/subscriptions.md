@@ -315,6 +315,8 @@ Do not grant target access before the integration verifies the target terms and 
 
 Reject retrospective activation that would change an accepted usage report's success or refusal. An earlier effective instant does not authorize reassigning accepted consumption. [[allowances#Renewal boundaries|Allowances]] owns the resulting balances and the distinction between maintenance order and accepted business order.
 
+An accepted assignment has continuous coverage from its effective activation instant to its verified end, or an open end. Eligibility also respects its accepted termination cutoff. Same-assignment resumption across an uncovered gap is not supported.
+
 [[allowances#Replacement policies|Replacement policy]] defines allowance treatment after acceptance. It does not select transition timing or monetary proration. [[allowances#Renewal boundaries|Renewal boundaries]] owns accounting when activation coincides with renewal.
 
 ## Qualifying settlement
@@ -382,6 +384,10 @@ These access results do not classify delayed confirmation as payment failure. Wh
 Late verification can establish missed eligible renewals for an already accepted assignment. It does not backdate a new scheduled target's activation.
 
 Require evidence of exact uninterrupted historical coverage and applicable terms for that existing assignment. Payment alone does not prove continuity. Exclude coverage gaps and periods superseded by another assignment.
+
+Extend only a currently effective assignment. Evidence must overlap or touch its accepted coverage end. Older evidence cannot shorten coverage. Extension must not reset consumption or refill an earned period.
+
+Missing earlier coverage leaves later evidence unresolved. Accepting the missing coverage does not automatically retry blocked work. Late evidence does not extend an assignment after its accepted end.
 
 Established historical eligibility feeds [[allowances#Renewal boundaries|allowance catch-up]]. That contract owns current-period remaining allowance, earning once, and preservation of accepted reports and consumption effects.
 

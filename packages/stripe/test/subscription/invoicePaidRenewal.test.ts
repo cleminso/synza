@@ -23,6 +23,39 @@ import { boundary, sourceStartsAt } from "../fixtures/scheduledFree.fixture.ts";
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 // Native Jazz acceptance and provider HTTP doubles; no live settlement or signatures.
 describe("invoice.paid renewal acceptance", () => {
+  it.effect("rejects noncontiguous settlement without retaining its invoice observation", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedInvoicePaid(db);
+      yield* TestClock.setTime(boundary + 1000);
+      const startsAt = boundary / 1000 + 1;
+      const input = {
+        ...seed.input,
+        lines: [{ ...seed.input.lines[0], periodStartsAt: startsAt }],
+      };
+      const transport = makeInvoicePaidTransport(seed);
+      transport.line.period.start = startsAt;
+      transport.invoice.period_start = startsAt;
+      const receipt = yield* receiveWebhookEvent({ db, tables: app }, input);
+      const claim = (yield* claimWebhookEvent({ db, tables: app }, receipt))!;
+      const before = yield* billingState(db);
+      const error = yield* Effect.flip(
+        consumeInvoicePaid(
+          {
+            db,
+            tables: app,
+            apiKey: "unused-local-key",
+            stripeConfig: { httpClient: transport.httpClient },
+          },
+          claim,
+        ),
+      );
+      assert(error instanceof SynzaError);
+      assert.strictEqual(error.code, "CONFLICT");
+      assert.deepStrictEqual(yield* billingState(db), before);
+    }),
+  );
+
   it.effect(
     "accepts coverage, Allowances, invoice evidence and completion together; replays without reads",
     () =>
@@ -46,12 +79,8 @@ describe("invoice.paid renewal acceptance", () => {
         assert.deepStrictEqual(yield* consumeInvoicePaid(options, claim!), { changed: false });
         const after = yield* billingState(db);
         const assignment = after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!;
-        assert.deepStrictEqual(assignment.acceptedCoverage, [
-          {
-            startsAt: new Date(sourceStartsAt).toISOString(),
-            endsAt: new Date(renewalEndsAt).toISOString(),
-          },
-        ]);
+        assert.deepStrictEqual(assignment.effectiveAt, new Date(sourceStartsAt));
+        assert.deepStrictEqual(assignment.coverageEndsAt, new Date(renewalEndsAt));
         assert.deepStrictEqual(after.stripeSubscriptions, before.stripeSubscriptions);
         assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
         assert.lengthOf(after.entitlements, before.entitlements.length);
@@ -273,14 +302,8 @@ describe("invoice.paid renewal acceptance", () => {
         assert.lengthOf(accepted.stripeInvoices, 1);
         assert.strictEqual(accepted.webhookEvents[0]!.status, "processed");
         assert.deepStrictEqual(
-          accepted.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!
-            .acceptedCoverage,
-          [
-            {
-              startsAt: new Date(sourceStartsAt).toISOString(),
-              endsAt: new Date(renewalEndsAt).toISOString(),
-            },
-          ],
+          accepted.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!.coverageEndsAt,
+          new Date(renewalEndsAt),
         );
       }),
   );
@@ -442,13 +465,8 @@ describe("invoice.paid renewal acceptance", () => {
         assert(error instanceof WebhookAcceptanceUnknown);
         const after = yield* billingState(db);
         assert.deepStrictEqual(
-          after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!.acceptedCoverage,
-          [
-            {
-              startsAt: new Date(sourceStartsAt).toISOString(),
-              endsAt: new Date(renewalEndsAt).toISOString(),
-            },
-          ],
+          after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!.coverageEndsAt,
+          new Date(renewalEndsAt),
         );
         assert.deepStrictEqual(after.stripeSubscriptions, before.stripeSubscriptions);
         assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);

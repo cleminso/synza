@@ -68,7 +68,7 @@ Exclusions: managed Vercel storage requires separate approval; Vercel execution 
   - Contract: [package-integration interfaces](../lat.md/interfaces/setup.md#package-integration-interfaces).
   - Outcome: production Stripe and CLI imports use Synza package APIs.
   - Evidence: [Synza identity checks](../packages/synza/test/setup/integrationExports.test.ts) and [Jiti loading](../packages/cli/test/schema.test.ts).
-  - Limits: full-suite acceptance is unresolved; failure baseline and attribution are unknown. [Allowances](allowances.md) owns accounting acceptance verification. Installed-package execution remains blocked below.
+  - Limits: full-suite acceptance remains unverified. [Allowances](allowances.md) owns accounting acceptance verification. Installed-package execution remains blocked below.
 
 - [ ] [blocked] Verify standard installed-package execution on Node.
   - Blocked by: private packages export raw TypeScript and have no library release build. A packed package fails native Node loading under `node_modules`; source-workspace execution does not establish installation support.

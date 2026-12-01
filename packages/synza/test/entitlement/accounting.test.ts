@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   allowanceAt,
   currentAllowances,
+  eligibleAt,
   reconcileEntitlementAccounting,
   type Predecessor,
 } from "../../src/entitlement/accounting.model.ts";
@@ -31,7 +32,7 @@ const assignment = (overrides: Partial<Assignment> = {}): Assignment => ({
   activationSequence: 1n,
   endedAt: null,
   endSequence: null,
-  acceptedCoverage: [{ startsAt: at(1).toISOString(), endsAt: null }],
+  coverageEndsAt: null,
   ...overrides,
 });
 const terms = (overrides: Partial<Inclusion> = {}): Inclusion => ({
@@ -93,6 +94,37 @@ const assertConsumptionConflict = (consume: () => unknown) => {
 
 // @lat: [[allowances#Safety requirements]]
 describe("current-period allowance accounting", () => {
+  it("uses the native finite coverage end as a half-open bound", () => {
+    const assigned = { ...assignment(), coverageEndsAt: at(2) };
+    assert.isTrue(eligibleAt(assigned, at(1)));
+    assert.isFalse(eligibleAt(assigned, at(2)));
+    assert.isFalse(eligibleAt(assigned, at(3)));
+  });
+
+  it.each([at(1), at(0), new Date(NaN)])(
+    "rejects invalid activated coverage bounds",
+    (coverageEndsAt) => {
+      const assigned = { ...assignment(), coverageEndsAt };
+      assert.throws(() => eligibleAt(assigned, at(1)));
+      assert.throws(() => reconcile(initialized(), assigned));
+    },
+  );
+
+  it("does not treat null coverage as activation for scheduled or retired targets", () => {
+    for (const phase of ["scheduled", "ended"] as const) {
+      const assigned = {
+        ...assignment(),
+        phase,
+        effectiveAt: null,
+        activationAcceptedAt: null,
+        activationSequence: null,
+        coverageEndsAt: null,
+      };
+      assert.isFalse(eligibleAt(assigned, at(2)));
+      assert.strictEqual(reconcile(entitlement(), assigned).anchorAt, null);
+    }
+  });
+
   it("initializes once and retains consumed units and allocation identity on reentry", () => {
     const first = reconcile(entitlement());
     assert.strictEqual(first.periodGranted, true);
@@ -139,7 +171,7 @@ describe("current-period allowance accounting", () => {
 
   it("earns target terms at Continue activation even when the inherited period was unearned", () => {
     const expired = assignment({
-      acceptedCoverage: [{ startsAt: at(1).toISOString(), endsAt: at(2).toISOString() }],
+      coverageEndsAt: at(2),
     });
     const source = reconcile(initialized({ baseConsumed: 80n }), expired, terms(), at(2));
     assert.strictEqual(source.periodGranted, false);
@@ -148,7 +180,7 @@ describe("current-period allowance accounting", () => {
     const targetAssignment = assignment({
       effectiveAt,
       sourceAssignmentId: "source",
-      acceptedCoverage: [{ startsAt: effectiveAt.toISOString(), endsAt: null }],
+      coverageEndsAt: null,
     });
     const targetTerms = terms({ limit: 20n, replacementPolicy: "continue" });
     const target = reconcile(entitlement(), targetAssignment, targetTerms, effectiveAt, {
@@ -243,7 +275,7 @@ describe("current-period allowance accounting", () => {
   // @lat: [[subscriptions#Late confirmation of existing coverage]]
   it("repairs only the unearned current period after maintenance, once", () => {
     const expired = assignment({
-      acceptedCoverage: [{ startsAt: at(1).toISOString(), endsAt: at(2).toISOString() }],
+      coverageEndsAt: at(2),
     });
     const missed = reconcile(initialized({ baseConsumed: 80n }), expired, terms(), at(4));
     assert.strictEqual(missed.periodOrdinal, 3n);
@@ -256,10 +288,7 @@ describe("current-period allowance accounting", () => {
     const consumed = { ...repaired, baseConsumed: 100n };
     assert.strictEqual(reconcile(consumed, assignment(), terms(), at(4)), consumed);
     const reconfirmed = assignment({
-      acceptedCoverage: [
-        { startsAt: at(1).toISOString(), endsAt: at(4).toISOString() },
-        { startsAt: at(4).toISOString(), endsAt: at(10).toISOString() },
-      ],
+      coverageEndsAt: at(10),
     });
     assert.strictEqual(reconcile(consumed, reconfirmed, terms(), at(4)), consumed);
   });
@@ -274,20 +303,21 @@ describe("current-period allowance accounting", () => {
     assert.strictEqual(repeated, current);
   });
 
-  it("does not grant at a gap boundary or invent a new reset when access resumes mid-period", () => {
-    const gap = assignment({
-      acceptedCoverage: [
-        { startsAt: at(1).toISOString(), endsAt: at(2).toISOString() },
-        { startsAt: new Date(at(3).getTime() + 1000).toISOString(), endsAt: null },
-      ],
+  it("does not grant expired coverage a reset or grace during later maintenance", () => {
+    const expired = assignment({
+      coverageEndsAt: at(2),
     });
-    const missed = reconcile(initialized(), gap, terms(), new Date(at(3).getTime() + 2000));
+    const missed = reconcile(initialized(), expired, terms(), new Date(at(3).getTime() + 2000));
     assert.strictEqual(missed.limit, 0n);
     assert.strictEqual(missed.periodGranted, false);
-    assert.strictEqual(reconcile(missed, gap, terms(), new Date(at(3).getTime() + 3000)), missed);
-    const renewed = reconcile(missed, gap, terms(), at(4));
-    assert.strictEqual(renewed.limit, 100n);
-    assert.strictEqual(renewed.periodGranted, true);
+    assert.strictEqual(
+      reconcile(missed, expired, terms(), new Date(at(3).getTime() + 3000)),
+      missed,
+    );
+    const renewed = reconcile(missed, expired, terms(), at(4));
+    assert.strictEqual(renewed.limit, 0n);
+    assert.strictEqual(renewed.periodGranted, false);
+    assert.isUndefined(allowanceAt(renewed, expired, terms(), at(4)));
   });
 
   it("does not grant or renew an ended source at or after its cutoff", () => {
@@ -300,11 +330,11 @@ describe("current-period allowance accounting", () => {
 
   it("does not restore expired units when only an earlier missed boundary becomes covered", () => {
     const gap = assignment({
-      acceptedCoverage: [{ startsAt: at(1).toISOString(), endsAt: at(2).toISOString() }],
+      coverageEndsAt: at(2),
     });
     const missed = reconcile(initialized(), gap, terms(), at(4));
     const confirmedEarlier = assignment({
-      acceptedCoverage: [{ startsAt: at(1).toISOString(), endsAt: at(3).toISOString() }],
+      coverageEndsAt: at(3),
     });
     assert.strictEqual(reconcile(missed, confirmedEarlier, terms(), at(4)), missed);
     assert.strictEqual(missed.limit, 0n);
@@ -319,7 +349,7 @@ describe("current-period allowance accounting", () => {
       planVersionId: "daily-version",
       effectiveAt: at(3),
       activationAcceptedAt: at(3),
-      acceptedCoverage: [{ startsAt: at(3).toISOString(), endsAt: null }],
+      coverageEndsAt: null,
     });
     const weeklyTerms = terms({
       id: "weekly-inclusion",
@@ -374,7 +404,7 @@ describe("current-period allowance accounting", () => {
       planVersionId: "daily-version",
       effectiveAt: at(7),
       activationAcceptedAt: at(7),
-      acceptedCoverage: [{ startsAt: at(7).toISOString(), endsAt: null }],
+      coverageEndsAt: null,
     });
     const weeklyTerms = terms({ resetInterval: "week" });
     const dailyTerms = terms({ id: "daily-inclusion", planVersionId: "daily-version" });
@@ -483,7 +513,7 @@ describe("current-period allowance accounting", () => {
     const march = new Date("2024-03-31T12:30:00.000Z");
     const assigned = assignment({
       effectiveAt: anchor,
-      acceptedCoverage: [{ startsAt: anchor.toISOString(), endsAt: null }],
+      coverageEndsAt: null,
     });
     const inclusion = terms({ resetInterval: "month" });
     const source = reconcile(

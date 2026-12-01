@@ -113,12 +113,7 @@ function assertActivated(
   assert.strictEqual(assignment.planVersionId, seed.planVersionId);
   assert.deepStrictEqual(assignment.activationAcceptedAt, new Date(boundary));
   assert.deepStrictEqual(assignment.effectiveAt, new Date(boundary));
-  assert.deepStrictEqual(assignment.acceptedCoverage, [
-    {
-      startsAt: new Date(boundary).toISOString(),
-      endsAt: new Date(renewalEndsAt).toISOString(),
-    },
-  ]);
+  assert.deepStrictEqual(assignment.coverageEndsAt, new Date(renewalEndsAt));
   const allowances = after.entitlements.filter((row) => row.subscriptionId === assignment.id);
   assert.lengthOf(allowances, 2);
   assert(allowances.every((row) => row.limit === 10n && row.baseConsumed === 0n));

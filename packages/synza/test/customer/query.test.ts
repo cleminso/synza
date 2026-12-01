@@ -333,7 +333,7 @@ describe("Customer queries with native Jazz", () => {
               effectiveAt: scheduledFor,
               activationAcceptedAt: now,
               activationSequence: customer.billingSequence + 1n,
-              acceptedCoverage: [{ startsAt: scheduledFor.toISOString(), endsAt: null }],
+              coverageEndsAt: null,
             });
             yield* tx.update(app.synza_customers, customer.id, {
               billingSequence: customer.billingSequence + 1n,
@@ -377,10 +377,13 @@ describe("Customer queries with native Jazz", () => {
         yield* db.serializableTransaction((tx) =>
           Effect.gen(function* () {
             for (const assignment of yield* tx.all(app.synza_subscriptions)) {
-              yield* tx.update(app.synza_subscriptions, assignment.id, { acceptedCoverage: [] });
+              yield* tx.update(app.synza_subscriptions, assignment.id, {
+                coverageEndsAt: new Date(assignment.effectiveAt!.getTime() + 1),
+              });
             }
           }),
         );
+        yield* TestClock.adjust("1 second");
         const result = yield* listCustomers(db, app, reads, { planIds: ["free"] });
         assert.strictEqual(result.total, 2);
         assert.lengthOf(result.data, 2);

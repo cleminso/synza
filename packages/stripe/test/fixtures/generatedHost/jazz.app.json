@@ -2,7 +2,7 @@
   "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "f7611f9b8084b74331f2fcc169b5b5df03d5e1919f274733bd1d9998ff2589c6"
+    "sha256": "14fa8c918b7567c418ef9173915c9ec82cbfa1f0e4eb0f94cbb97055244c88bc"
   },
   "tables": {
     "synza_customers": {
@@ -1282,22 +1282,7 @@
         "activationSequence": "bigint?",
         "endedAt": "timestamp?",
         "endSequence": "bigint?",
-        "acceptedCoverage": {
-          "json": {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "items": {
-              "additionalProperties": true,
-              "properties": {
-                "endsAt": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
-                "startsAt": { "type": "string" }
-              },
-              "required": ["startsAt", "endsAt"],
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "default": []
-        },
+        "coverageEndsAt": "timestamp?",
         "recordedAt": "timestamp",
         "updatedAt": "timestamp"
       },

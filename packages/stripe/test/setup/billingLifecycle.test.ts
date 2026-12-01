@@ -793,12 +793,7 @@ describe("Assembled Stripe billing", () => {
         );
         const after = yield* billingState(db);
         const assignment = after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!;
-        assert.deepStrictEqual(assignment.acceptedCoverage, [
-          {
-            startsAt: new Date(assignment.activationAcceptedAt!).toISOString(),
-            endsAt: new Date(renewalEndsAt).toISOString(),
-          },
-        ]);
+        assert.deepStrictEqual(assignment.coverageEndsAt, new Date(renewalEndsAt));
         assert.strictEqual(after.webhookEvents[0]!.status, "processed");
         assert.isNull(after.webhookEvents[0]!.claimId);
         assert.lengthOf(after.stripeInvoices, 1);
@@ -947,12 +942,7 @@ describe("Assembled Stripe billing", () => {
         assert.isNull(completed.error);
         assert.isNull(completed.blockedReason);
         const assignment = after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!;
-        assert.deepStrictEqual(assignment.acceptedCoverage, [
-          {
-            startsAt: new Date(assignment.activationAcceptedAt!).toISOString(),
-            endsAt: new Date(renewalEndsAt).toISOString(),
-          },
-        ]);
+        assert.deepStrictEqual(assignment.coverageEndsAt, new Date(renewalEndsAt));
         assertRenewedAllowances(before, after, seed);
         assert.lengthOf(after.entitlements, before.entitlements.length);
         assert.deepStrictEqual(
@@ -1079,12 +1069,7 @@ describe("Assembled Stripe billing", () => {
       const assignment = after.subscriptions.find(
         (row) => row.id === retained.seed.sourceAssignmentId,
       )!;
-      assert.deepStrictEqual(assignment.acceptedCoverage, [
-        {
-          startsAt: new Date(assignment.activationAcceptedAt!).toISOString(),
-          endsAt: new Date(renewalEndsAt).toISOString(),
-        },
-      ]);
+      assert.deepStrictEqual(assignment.coverageEndsAt, new Date(renewalEndsAt));
       assert.strictEqual(after.webhookEvents[0]!.attemptCount, 1);
       assert.lengthOf(after.stripeInvoices, 1);
       assertRenewedAllowances(retained.before, after, retained.seed);

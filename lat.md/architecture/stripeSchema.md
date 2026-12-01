@@ -168,7 +168,7 @@ Commercial and inclusion terms remain on the referenced exact Plan versions.
 
 [[storage#Purchase admission|Purchase admission]] also checks Customer and logical Plan across keys, versions, and Groups. Resolve assignment versions to logical Plan identity and include scheduled assignments and unresolved operations. Representation and lookup must support this check; an ordinary index does not enforce it.
 
-Retain the recorded terminal business outcome and enough result data to replay it for the key's lifetime. Pruning a completed provider request step must not remove this evidence. This does not require permanent raw provider-request history. These fields describe the target representation; source declarations still need alignment.
+Retain the recorded terminal business outcome and enough result data to replay it for the key's lifetime. Pruning a completed provider request step must not remove this evidence. This does not require permanent raw provider-request history. The native schema declares captured intent and operation outcomes; declaration alone does not verify replay.
 
 Each `itemPeriods` entry maps fields from one corresponding Stripe item:
 
@@ -421,7 +421,9 @@ Stripe defines provider field semantics. Synza contracts require exact assignmen
 
 ## Remaining representation work
 
-Complete lifecycle consumers of typed verification and line-level correlation. Validate the declared operation intent/outcome and source-cancellation facts. Implement and verify the selected retained-request representation.
+Verify lifecycle consumers of typed verification, line-level correlation, operation intent, and outcomes.
+
+Align declared source-cancellation fields with existing retained-request evidence. Typed retained requests are implemented; capture and recovery require operation-specific verification.
 
 Select API-version-specific payment variants and implement lookup and uniqueness constraints.
 

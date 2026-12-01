@@ -5,11 +5,9 @@ import { SynzaError } from "#error/synzaError.ts";
 import { nonnegativeCounter } from "#jazz/quantity.ts";
 
 import { accountingError, initialMeteredAllowance } from "./entitlement.model.ts";
-import { AcceptedCoverageReadSchema } from "./entitlement.read.ts";
 import type { Assignment, Entitlement, Inclusion } from "./entitlement.tables.ts";
 import { boundaryAt, periodOrdinalAt } from "./renewal.model.ts";
 
-const decodeCoverage = Schema.decodeUnknownSync(AcceptedCoverageReadSchema);
 const isValidDate = Schema.is(Schema.Date);
 
 export function currentAllowances(
@@ -72,44 +70,17 @@ function validDate(value: Date): Date {
   return value;
 }
 
-// @lat: [[subscriptions#Late confirmation of existing coverage]]
-// Coverage is half-open. A gap is not evidence for earning its reset allocation.
-export function parseCoverage(value: unknown) {
-  const intervals = decodeCoverage(value);
-  let previousEnd = -Infinity;
-  for (const interval of intervals) {
-    const start = interval.startsAt.getTime();
-    const end = interval.endsAt?.getTime() ?? Infinity;
-    if (start < previousEnd || end <= start) throw accountingError();
-    previousEnd = end;
-  }
-  return intervals;
-}
-
 // @lat: [[subscriptions#Accepted access]]
 // New activation needs coverage at activation. Later expiry retains that history.
-export function validateActivationCoverage(
-  assignment: Assignment,
-  coverage = parseCoverage(assignment.acceptedCoverage),
-): void {
+export function validateActivationCoverage(assignment: Assignment): void {
   const activationAt = assignment.effectiveAt;
   if (activationAt === null) throw accountingError();
   validDate(activationAt);
-  if (
-    !coverage.some(
-      (interval) =>
-        interval.startsAt <= activationAt &&
-        (interval.endsAt === null || activationAt < interval.endsAt),
-    )
-  )
+  if (assignment.coverageEndsAt !== null && validDate(assignment.coverageEndsAt) <= activationAt)
     throw accountingError();
 }
 
-export function eligibleAt(
-  assignment: Assignment,
-  at: Date,
-  coverage = parseCoverage(assignment.acceptedCoverage),
-): boolean {
+export function eligibleAt(assignment: Assignment, at: Date): boolean {
   validDate(at);
   if (
     assignment.effectiveAt === null ||
@@ -119,6 +90,7 @@ export function eligibleAt(
   )
     return false;
   validDate(assignment.effectiveAt);
+  validateActivationCoverage(assignment);
   validDate(assignment.activationAcceptedAt);
   nonnegativeCounter(assignment.activationSequence);
   if (assignment.endedAt !== null) validDate(assignment.endedAt);
@@ -131,9 +103,7 @@ export function eligibleAt(
     throw accountingError();
   if (at < assignment.effectiveAt || (assignment.endedAt !== null && at >= assignment.endedAt))
     return false;
-  return coverage.some(
-    (interval) => interval.startsAt <= at && (interval.endsAt === null || at < interval.endsAt),
-  );
+  return assignment.coverageEndsAt === null || at < assignment.coverageEndsAt;
 }
 
 type MeteredEntitlement = Entitlement & {
@@ -187,7 +157,12 @@ export function reconcileEntitlementAccounting(
     original.featureId !== terms.featureId
   )
     throw accountingError();
-  const coverage = parseCoverage(assignment.acceptedCoverage);
+  if (
+    assignment.effectiveAt !== null &&
+    assignment.activationAcceptedAt !== null &&
+    assignment.activationSequence !== null
+  )
+    validateActivationCoverage(assignment);
   if (terms.limit === null) {
     if (
       terms.resetInterval !== null ||
@@ -226,7 +201,7 @@ export function reconcileEntitlementAccounting(
   nonnegativeCounter(assignment.activationSequence);
   let row = original;
   if (row.anchorAt === null && row.periodId === null) {
-    validateActivationCoverage(assignment, coverage);
+    validateActivationCoverage(assignment);
     if (
       row.limit !== null ||
       row.baseConsumed !== null ||
@@ -283,7 +258,6 @@ export function reconcileEntitlementAccounting(
     const granted = eligibleAt(
       assignment,
       boundaryAt(row.anchorAt, terms.resetInterval, dueOrdinal),
-      coverage,
     );
     row = {
       ...row,
@@ -298,11 +272,7 @@ export function reconcileEntitlementAccounting(
   // Repair an unearned current period once. Exhaustion is not missing coverage.
   if (
     !row.periodGranted &&
-    eligibleAt(
-      assignment,
-      boundaryAt(row.anchorAt!, terms.resetInterval, row.periodOrdinal!),
-      coverage,
-    )
+    eligibleAt(assignment, boundaryAt(row.anchorAt!, terms.resetInterval, row.periodOrdinal!))
   ) {
     row = { ...row, limit: terms.limit, periodGranted: true };
   }

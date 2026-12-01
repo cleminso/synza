@@ -183,9 +183,7 @@ describe("Scheduled Free notification acceptance", () => {
         assert.strictEqual(target.phase, "assigned");
         assert.deepStrictEqual(target.effectiveAt, new Date(effectiveAt));
         assert.deepStrictEqual(target.activationAcceptedAt, new Date(now));
-        assert.deepStrictEqual(target.acceptedCoverage, [
-          { startsAt: new Date(effectiveAt).toISOString(), endsAt: null },
-        ]);
+        assert.isNull(target.coverageEndsAt);
         assert.deepStrictEqual(source.endedAt, new Date(effectiveAt));
         assert.strictEqual(
           accepted.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
@@ -757,9 +755,7 @@ describe("Scheduled Free notification acceptance", () => {
       assert.deepStrictEqual(target.effectiveAt, new Date(boundary));
       assert.deepStrictEqual(target.activationAcceptedAt, new Date(boundary));
       assert.isNotNull(target.activationSequence);
-      assert.deepStrictEqual(target.acceptedCoverage, [
-        { startsAt: new Date(boundary).toISOString(), endsAt: null },
-      ]);
+      assert.isNull(target.coverageEndsAt);
       assert.strictEqual(source.phase, "ended");
       assert.deepStrictEqual(source.endedAt, new Date(boundary));
       assert.strictEqual(source.endSequence, target.activationSequence);

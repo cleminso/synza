@@ -3,7 +3,7 @@ import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import type { CustomerTables } from "#customer/customer.ts";
-import { parseCoverage } from "#entitlement/accounting.model.ts";
+import { validateActivationCoverage } from "#entitlement/accounting.model.ts";
 import { reconcileAssignmentAllowances } from "#entitlement/entitlement.storage.ts";
 import type { Assignment, AssignmentAllowanceTables } from "#entitlement/entitlement.tables.ts";
 import { SynzaError } from "#error/synzaError.ts";
@@ -14,7 +14,11 @@ import { selectPaidPurchaseTransition } from "./purchase.policy.ts";
 
 const readAssignmentState = (assignment: Assignment, now: Date) =>
   Effect.try({
-    try: () => assignmentStateAt(assignment, now),
+    try: () => {
+      const state = assignmentStateAt(assignment, now);
+      if (assignment.effectiveAt !== null) validateActivationCoverage(assignment);
+      return state;
+    },
     catch: (error) =>
       error instanceof SynzaError
         ? error
@@ -463,7 +467,7 @@ export const activateScheduledAssignment = Effect.fnUntraced(function* (
 
 // @lat: [[subscriptions#Late confirmation of existing coverage]]
 // This fact attests exact uninterrupted coverage under the captured terms, not
-// payment alone. Merge only with accepted coverage; never infer a covered gap.
+// payment alone. Extend only continuous accepted coverage; never infer a gap.
 export const extendAssignmentCoverage = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: AssignmentTables,
@@ -482,21 +486,15 @@ export const extendAssignmentCoverage = Effect.fnUntraced(function* (
   );
   const proof = options.verifiedCoverage;
   const state = yield* readAssignmentState(assignment, options.now);
-  const intervals = yield* Effect.try({
-    try: () => parseCoverage(assignment.acceptedCoverage),
-    catch: () => new SynzaError({ code: "INTERNAL_ERROR", message: "Invalid accepted coverage." }),
-  });
-  const last = intervals.at(-1);
   if (
     state !== "current" ||
-    !last ||
-    last.endsAt === null ||
+    assignment.coverageEndsAt === null ||
     ![proof.startsAt, proof.endsAt, proof.verifiedAt].every((date) =>
       Number.isFinite(date.getTime()),
     ) ||
     proof.verifiedAt > options.now ||
     proof.startsAt >= proof.endsAt ||
-    proof.startsAt > last.endsAt
+    proof.startsAt > assignment.coverageEndsAt
   ) {
     return yield* Effect.fail(
       new SynzaError({
@@ -509,7 +507,7 @@ export const extendAssignmentCoverage = Effect.fnUntraced(function* (
     assignment.endedAt !== null && assignment.endedAt < proof.endsAt
       ? assignment.endedAt
       : proof.endsAt;
-  if (coverageEnd <= last.endsAt) return assignment.id;
+  if (coverageEnd <= assignment.coverageEndsAt) return assignment.id;
   const sequence = yield* Effect.try({
     try: () => nextSequence(customer.billingSequence),
     catch: () => new SynzaError({ code: "INTERNAL_ERROR", message: "Invalid billing sequence." }),
@@ -519,11 +517,7 @@ export const extendAssignmentCoverage = Effect.fnUntraced(function* (
     updatedAt: options.now,
   });
   yield* tx.update(tables.synza_subscriptions, assignment.id, {
-    acceptedCoverage: intervals.map((interval, index) => ({
-      startsAt: interval.startsAt.toISOString(),
-      endsAt:
-        (index === intervals.length - 1 ? coverageEnd : interval.endsAt)?.toISOString() ?? null,
-    })),
+    coverageEndsAt: coverageEnd,
     updatedAt: options.now,
   });
   yield* reconcileAssignmentAllowances(tx, tables, {

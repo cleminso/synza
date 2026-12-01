@@ -35,9 +35,11 @@ Keep owner-local values in the existing tables. Current-period state supports al
 | --- | --- |
 | Current allowance period | Native `limit`, `baseConsumed`, `anchorAt`, `periodId`, `periodOrdinal`, and `periodGranted` hold current state. Derive remaining units; do not store a second total. |
 | Report decisions | Retain normalized intent, success or refusal, and consumed quantity. Do not persist receipt `deductions`; historical allocation attribution is not required for replay. |
-| Accepted access intervals | JSON on the assignment preserves gaps and open ends under [[subscriptions#Accepted access]]. |
+| Accepted coverage | Native `coverageEndsAt` bounds continuous coverage from `effectiveAt` under [[subscriptions#Accepted access]]. |
 
-The [native schema](../../packages/synza/src/jazz/billing.schema.ts) uses the existing tables. Accepted access intervals and Stripe coverage evidence are unchanged.
+The [native schema](../../packages/synza/src/jazz/billing.schema.ts) uses the existing tables. Stripe evidence verification is unchanged.
+
+For an activated assignment, null `coverageEndsAt` means open-ended coverage. Lifecycle and activation facts distinguish unactivated assignments from open-ended coverage. Keep `endedAt` separate; it can stop eligibility before coverage expires.
 
 Null period fields mean uninitialized metered accounting; Boolean allocations have no metered period. `periodGranted` defaults to `false` and distinguishes an unearned period from an earned period, including an exhausted one. A zero balance or consumption count alone does not establish earning.
 
@@ -54,10 +56,9 @@ Effect Schemas provide one definition for stored shapes, validation, inferred ty
 - JSON quantities use decimal strings because JSON cannot hold native `bigint`. Convert directly to `bigint` at accounting boundaries, never through `number`.
 - Instants use UTC text in `YYYY-MM-DDTHH:mm:ss.sssZ` form so JSON preserves their precision.
 - Nullable fields are explicit nulls. Provider collections distinguish unobserved null from observed empty `[]`.
-- Coverage entries default to `[]`.
 - Generate Jazz definitions with `Schema.toStandardJSONSchemaV1`. Payload schemas describe structure; encoding validation and conversion belong at actual read/write boundaries, not a separate public codec API.
 
-The current-period representation targets fresh stores with replacement generated baselines. It requires no existing-store migration or legacy decoder. General [[setup#Integration configuration and lifecycle#Host-managed generation|whole-app migration ownership]] is unchanged.
+The billing representation targets fresh stores with replacement generated baselines. It requires no existing-store migration or legacy decoder. General [[setup#Integration configuration and lifecycle#Host-managed generation|whole-app migration ownership]] is unchanged.
 
 ### Accounting query validation
 

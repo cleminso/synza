@@ -28,11 +28,15 @@ Decision: [unknown-Feature checks](../lat.md/domain/allowances.md#check-eligibil
 
 Implementation: [accounting decisions](../packages/synza/src/entitlement/accounting.model.ts), [Jazz evaluation and assignment reconciliation](../packages/synza/src/entitlement/entitlement.storage.ts), [storage types](../packages/synza/src/entitlement/entitlement.tables.ts), and [check and report](../packages/synza/src/entitlement/entitlement.service.ts). Reconciliation reads already-verified assignment facts in the caller's transaction. It does not verify payment or accept that transaction.
 
+Native `periodGranted` distinguishes unearned periods from earned or exhausted periods. Report receipts retain intent and results, not deduction lists. [Current-period state](../lat.md/architecture/schema.md#representation-status) replaces historical accounting events.
+
 Read validation preserves generated storage definitions. Malformed retained accounting state returns `INTERNAL_ERROR`. Customer reentry preserves existing periods, consumption state, and replay evidence.
 
 Retained [report checks](../packages/synza/test/entitlement/report.test.ts) cover normalized replay, unchanged accounting on intent conflicts, competing consumption, and clean SQLite reopen. They use native Jazz and generated tables.
 
-Disposable probe evidence is not retained regression coverage:
+[Coverage checks](../packages/synza/test/subscription/assignmentCoverage.test.ts) exercise native continuous coverage, monotonic extension, and rejection without state changes. [Subscriptions](../lat.md/domain/subscriptions.md#accepted-access) owns eligibility; coverage expiry and assignment termination remain separate.
+
+Historical disposable probes predate current-period accounting and continuous coverage. Their superseded history and gap assertions do not validate the current representation:
 
 - Native memory/SQLite probes cover input validation, payload/schema compatibility, Clock timestamps, input snapshots, Customer reentry, renewal, Continue, rollback, and counter exhaustion. Lost-confirmation replay preserves deductions and the Customer counter.
 - Pure probes cover signed64 sequence-counter exhaustion and clamped UTC calendar boundaries.
@@ -40,7 +44,9 @@ Disposable probe evidence is not retained regression coverage:
 - Accounting probes cover Continue chains, coverage gaps and catch-up, ended-assignment repair, Fresh reentry, shared-boundary ownership, and preserved consumption and deductions. Same-sequence renewal repair grants once without refilling an exhausted inherited period. Injected failures preserve receipts and affected state after rollback.
 - Native SQLite clean close/reopen checks preserve identity, receipts, exact balances, conflicts, and replay on both direct surfaces.
 
-Evaluation reconciles assigned Subscription roots; Continue reads its exact Subscription/Feature source. Explicit ended-assignment repair remains supported. Customer/Feature, Subscription/Feature, and Customer/attempt plans use composite indexes. With 1 or 100 unrelated ended allocations, required includes return one assigned root, but physical root statements return 2 and 101 candidates. Snapshot reconstruction and temporary sorting remain. Result exclusion does not bound physical historical work.
+Evaluation reconciles assigned Subscription roots; Continue reads its exact Subscription/Feature source. Accounting can reconcile an ended source through its cutoff; this does not extend its coverage or reactivate it. Customer/Feature, Subscription/Feature, and Customer/attempt plans use composite indexes.
+
+Historical query probes with 1 or 100 unrelated ended allocations returned one assigned root, but physical root statements returned 2 and 101 candidates. This does not establish current query bounds. Result exclusion alone does not bound physical historical work.
 
 Limits: retained accounting checks use a NOOP Customer provider for Free defaults. Configured Free execution uses native memory and a Stripe transport double. Probes use named clock, provider, acceptance-fault, and assignment-evidence doubles and seeded catalog facts. SQLite checks use one process and clean shutdown. Crash recovery, remote transport loss, competing processes, and verified paid configured activation remain unverified.
 

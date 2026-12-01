@@ -2,6 +2,12 @@
 
 Complete durable webhook processing and recovery for selected Stripe operations. Domain owners decide billing consequences.
 
+## Contents
+
+- [Remote-mutation recovery](#remote-mutation-recovery)
+- [Runtime integration](#runtime-integration)
+- [Verification](#verification)
+
 ## Remote-mutation recovery
 
 Recover retained paid mutations without activating disabled Customers.

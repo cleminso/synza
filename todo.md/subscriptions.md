@@ -2,6 +2,12 @@
 
 Complete Plan selection, accepted assignments, and reconciliation for existing Customers, including the agreed Stripe transition paths.
 
+## Contents
+
+- [Transition implementation](#transition-implementation)
+- [Missing integration](#missing-integration)
+- [Verification](#verification)
+
 ## Transition implementation
 
 Agreed transition executors preserve captured intent through continuation and removal.

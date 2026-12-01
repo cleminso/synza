@@ -25,7 +25,7 @@ Existing assignments must keep their exact versions. Incomplete publication must
 Core retention, shared preview, and `synza publish` are implemented. Sandbox and cross-process verification remain open.
 
 - [ ] [ready] Implement the complete Catalog capability.
-  - Next action: resolve the [Allowance validation blocker](allowances.md), then complete configured-host validation. Sandbox and cross-process checks remain separate.
+  - Next action: complete configured-host validation. [Allowances](allowances.md) owns accounting acceptance verification; sandbox and cross-process checks remain separate.
   - Complete when: a host can use `synza publish` to preview and publish Free and paid versions; repeat, concurrent, incomplete, and uncertain publication satisfy the owning contracts, with explicit verification evidence.
   - Steps, in dependency order. Mark each complete only with supporting evidence:
     - [x] [done] Expose synchronous `feature` and `plan` declarations with callable Feature inclusions and inferred IDs through the [package root](../packages/synza/src/index.ts).
@@ -42,15 +42,15 @@ Core retention, shared preview, and `synza publish` are implemented. Sandbox and
     - [x] [done] Implement [catalog preview and publication through `synza publish`](../lat.md/journeys/publishCatalog.md#goal-and-invocation).
       - Outcome: the CLI uses the shared configuration module to preview and publish Plans. Both storage modes use owned publication connections, without runtime processing or a separate deployment file.
       - Evidence: [core evaluation](../packages/synza/src/catalog/catalog.service.ts), [Stripe preview](../packages/stripe/src/catalog/preview.query.ts), [publication command](../packages/cli/src/publish.ts), and [target acquisition](../packages/synza/src/setup/synza.storage.ts).
-    - [ ] [blocked] Complete configured-host validation through `synza publish`.
+    - [ ] [ready] Complete configured-host validation through `synza publish`.
       - Implemented checks: native managed SQLite, lazy complete-host configuration, default-no confirmation, dry-run mutation exclusion, paid publication through a Stripe HTTP double, and unchanged blocked work.
-      - Blocked by: the pre-existing [Allowance conflict](allowances.md) in the configured-host journey. Built CLI publication completes before that journey fails.
+      - Remaining: verify publication and configured-host billing acceptance separately. A completed publication does not establish successful allowance acceptance.
       - Evidence: [CLI checks](../packages/cli/test/publish.test.ts), [built host](../packages/cli/test/integration.test.ts), and [owned storage](../packages/synza/test/setup/publicationStorage.test.ts).
-      - Limits: live Stripe and separate-process acceptance remain unverified.
+      - Limits: full configured-host acceptance, live Stripe, and separate-process acceptance remain unverified.
 
 ## Evidence
 
-Public declarations, shared evaluation, Stripe publication, and local CLI boundaries have verification evidence. Full configured-host acceptance remains blocked under the publication verification item.
+Public declarations, shared evaluation, Stripe publication, and local CLI boundaries have verification evidence. Full configured-host acceptance remains unverified under the publication verification item.
 
 - Type evidence: disposable probes checked host-handle compatibility and rejection of non-JSON request parameters.
 - Core runtime: disposable Jazz memory and SQLite probes passed for public imports, validation, normalization, retention, single-authority concurrency, rollback, and reopen. Retained Feature conflicts were rejected before Stripe calls.

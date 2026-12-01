@@ -517,12 +517,7 @@ describe("Scheduled paid lifecycle activation", () => {
       assert.strictEqual(target.phase, "assigned");
       assert.deepStrictEqual(target.effectiveAt, new Date(now));
       assert.deepStrictEqual(target.activationAcceptedAt, new Date(now));
-      assert.deepStrictEqual(target.acceptedCoverage, [
-        {
-          startsAt: new Date(now).toISOString(),
-          endsAt: new Date(renewalEndsAt).toISOString(),
-        },
-      ]);
+      assert.deepStrictEqual(target.coverageEndsAt, new Date(renewalEndsAt));
       assert.strictEqual(source.phase, "ended");
       assert.deepStrictEqual(source.endedAt, new Date(now));
       assert.strictEqual(source.endSequence, target.activationSequence);

@@ -162,9 +162,9 @@ A serializable transaction helper returning is not authority acceptance. Synza m
 
 Authority acceptance concerns the selected authority, not a replication quorum. A memory authority can accept writes without providing durable production storage.
 
-Synza's [[boundaries#Execution layers|shared Effect implementation]] uses Jazz's Effect serializable transaction helper for acceptance. Synza's Promise wrapper waits for that same operation; it does not open a second transaction. Keep bounded retries around database-only decisions. Provider calls and host notifications stay outside the transaction retry scope. Retry bounds remain implementation work.
+Synza's [[boundaries#Execution layers|shared Effect implementation]] uses Jazz's Effect serializable transaction helper for acceptance. Synza's Promise wrapper waits for that same operation; it does not open a second transaction. The [billing transaction helper](../../packages/synza/src/jazz/billingTransaction.ts) retries confirmed conflicts at most three times. Provider calls and host notifications stay outside that retry scope.
 
-[[storage#Customer setup acceptance|Setup]] and [[storage#Report acceptance|reporting]] own the required atomic changes. Retry bounds, error encoding, and reconciliation mechanisms remain implementation work.
+[[storage#Customer setup acceptance|Setup]] and [[storage#Report acceptance|reporting]] own the required atomic changes. [Storage error classification](../../packages/synza/src/error/billingStorageError.ts) and retained-report reconciliation are implemented. Other operations retain their own recovery boundaries; complete integration verification remains open.
 
 Evidence: Jazz's [Promise transaction helper](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/src/runtime/db.ts), [serializable result waiting](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/src/runtime/client.ts), and [Effect transaction helper](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/src/effect/jazz.ts) distinguish these mechanisms. They do not establish verified Synza transaction composition.
 
@@ -249,7 +249,7 @@ If fractional reporting is later approved, Effect's `BigDecimal` is a candidate 
 
 Direct server [[billingApi#Allowance results|check/report results]] also use native `bigint`. Combined balances are derived totals and need not fit one persisted field. Keep their arithmetic exact; do not convert them to `number` without checking the safe-integer range.
 
-Keep allocation amounts separate and derive combined totals with `bigint`. A total can exceed one field's range. The [[schema#Representation status|embedded shape]] preserves this distinction without adding tables or a second authoritative balance.
+Keep allocation amounts separate and derive combined totals with `bigint`. A total can exceed one field's range. The [[schema#Representation status|native per-allocation fields]] preserve this distinction without adding tables or a second authoritative balance.
 
 Do not rely on Jazz's database `sum()` for totals that can exceed signed 64-bit. Application-side exact reduction still requires reading the relevant amounts; numeric correctness does not establish bounded query cost. [[schema#Representation status#Accounting query validation|Schema]] owns the unresolved query strategy.
 
@@ -270,7 +270,7 @@ Evidence: Jazz's [value converter](https://github.com/garden-co/jazz/blob/5eeabf
 
 ## Implementation work
 
-Complete transaction composition, conflict retries, and reconciliation under the agreed acceptance rules. Related billing changes must preserve their domain invariants.
+Verify transaction composition, bounded conflict retries, and operation-specific reconciliation under the agreed acceptance rules. Related billing changes must preserve their domain invariants.
 
 Allocation-bound and conservation verification belongs here, not in a hidden aggregate balance cap.
 

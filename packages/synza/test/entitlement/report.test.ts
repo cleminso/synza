@@ -82,9 +82,7 @@ const seedActiveAllowance = Effect.fnUntraced(function* (db: JazzDb) {
   assert.isNotNull(assignment.activationAcceptedAt);
   assert.isNotNull(assignment.activationSequence);
   assert.isNotNull(assignment.effectiveAt);
-  assert.deepStrictEqual(assignment.acceptedCoverage, [
-    { startsAt: assignment.effectiveAt!.toISOString(), endsAt: null },
-  ]);
+  assert.isNull(assignment.coverageEndsAt);
   assert.strictEqual(state.entitlements.length, 2);
   for (const entitlement of state.entitlements) {
     assert.strictEqual(entitlement.subscriptionId, assignment.id);

@@ -1,7 +1,4 @@
-import { Schema } from "effect";
 import { schema as s } from "jazz-tools";
-
-import { AcceptedCoverageSchema } from "./billing.payloads.ts";
 
 // Lookup indexes and relationships do not enforce uniqueness or ownership.
 // Billing writes must validate those invariants in accepted serializable transactions.
@@ -145,8 +142,8 @@ export const billingTables = {
         endedAt: s.timestamp().optional(),
         /** Customer business order of accepted assignment end. */
         endSequence: s.bigint().optional(),
-        /** Accepted access intervals; preserve gaps. Expiry does not end the assignment. */
-        acceptedCoverage: s.json(Schema.toStandardJSONSchemaV1(AcceptedCoverageSchema)).default([]),
+        /** Continuous accepted access end; null is unbounded only after activation. */
+        coverageEndsAt: s.timestamp().optional(),
         /** First accepted local creation. */
         recordedAt: s.timestamp(),
         /** Most recent accepted local write. */

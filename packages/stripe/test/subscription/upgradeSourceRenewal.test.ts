@@ -20,7 +20,7 @@ import {
   makeInvoicePaidTransport,
   renewalEndsAt,
 } from "../fixtures/invoicePaid.fixture.ts";
-import { boundary, scheduledAt, sourceStartsAt } from "../fixtures/scheduledFree.fixture.ts";
+import { boundary, scheduledAt } from "../fixtures/scheduledFree.fixture.ts";
 import {
   makeUpgradeTransport,
   seedUpgradePurchase,
@@ -285,12 +285,7 @@ describe("source renewal after an unpaid upgrade", () => {
       const source = after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!;
       assert.strictEqual(source.phase, "assigned");
       assert.strictEqual(source.planVersionId, seed.paidVersionId);
-      assert.deepStrictEqual(source.acceptedCoverage, [
-        {
-          startsAt: new Date(sourceStartsAt).toISOString(),
-          endsAt: new Date(renewalEndsAt).toISOString(),
-        },
-      ]);
+      assert.deepStrictEqual(source.coverageEndsAt, new Date(renewalEndsAt));
       assert.lengthOf(after.entitlements, before.entitlements.length);
       assertRenewedAllowances(before, after, renewalSeed);
       const invoice = after.stripeInvoices.find((row) => row.invoiceId === input.invoiceId)!;
@@ -431,12 +426,7 @@ describe("source renewal after an unpaid upgrade", () => {
         const source = after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!;
         assert.strictEqual(source.phase, "assigned");
         assert.strictEqual(source.planVersionId, seed.paidVersionId);
-        assert.deepStrictEqual(source.acceptedCoverage, [
-          {
-            startsAt: new Date(sourceStartsAt).toISOString(),
-            endsAt: new Date(renewalEndsAt).toISOString(),
-          },
-        ]);
+        assert.deepStrictEqual(source.coverageEndsAt, new Date(renewalEndsAt));
         assert.deepStrictEqual(after.stripeSubscriptions, before.stripeSubscriptions);
         assert.deepStrictEqual(
           after.subscriptions.filter((row) => row.id !== seed.sourceAssignmentId),

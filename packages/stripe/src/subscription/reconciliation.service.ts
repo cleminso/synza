@@ -1105,22 +1105,13 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
         if (subscription.cancel_at_period_end && endedAt === null) {
           // The core has no verified future-cutoff operation. Accept this subset only
           // when existing finite coverage already ends at or before the verified end.
-          const coverage = yield* Schema.decodeUnknownEffect(
-            Schema.Array(
-              Schema.Struct({
-                startsAt: Schema.DateFromString,
-                endsAt: Schema.NullOr(Schema.DateFromString),
-              }),
-            ),
-          )(current.assignment.acceptedCoverage).pipe(Effect.mapError(unknownEvidence));
+          const coverageEndsAt = current.assignment.coverageEndsAt;
           if (
-            coverage.length === 0 ||
-            coverage.some(
-              (period) =>
-                period.endsAt === null ||
-                !Number.isFinite(period.endsAt.getTime()) ||
-                period.endsAt.getTime() > item.current_period_end * 1000,
-            )
+            coverageEndsAt === null ||
+            !Number.isFinite(coverageEndsAt.getTime()) ||
+            current.assignment.effectiveAt === null ||
+            coverageEndsAt <= current.assignment.effectiveAt ||
+            coverageEndsAt.getTime() > item.current_period_end * 1000
           )
             return yield* Effect.fail(unknownEvidence());
         }
