@@ -9,7 +9,7 @@ import { subscribe } from "#subscription/subscribe.command.ts";
 import { claimWebhookEvent } from "#webhook/attempts.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import { billingState, openWebhookStore, readStripePurchase } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import {
   makeUpgradeTransport,
@@ -64,6 +64,9 @@ describe("external invoice after an accepted upgrade", () => {
         (row) => row.id === seed.operationId,
       )!;
       const originalUpgradeRequest = pendingOperation.action!;
+      const originalPending = yield* billingTransaction(db, (tx) =>
+        readStripePurchase(tx, seed.operationId),
+      );
       transport.pay();
       transport.apply();
       assert.strictEqual((yield* subscribe(options, purchase)).status, "accepted");
@@ -101,21 +104,30 @@ describe("external invoice after an accepted upgrade", () => {
             // @lat: [[stripeNotifications#Notifications and reconciliation]]
             // Applicability can change after provider reads but before acceptance.
             await runPromise(
-              billingTransaction(db, (tx) => {
-                const { observedResourceId: _originalInvoice, ...unboundRequest } =
-                  originalUpgradeRequest;
-                return tx.update(app.synza_stripe_subscription, operation.id, {
-                  outcome: "unresolved",
-                  resultAssignmentId: null,
-                  upgradeRequestId: null,
-                  upgradeInvoiceId: null,
-                  pendingRequestId: unboundRequest.requestId,
-                  pendingFirstAttemptAt: unboundRequest.firstAttemptAt,
-                  pendingSenderRevision: unboundRequest.senderRevision,
-                  pendingActionKind: "upgrade",
-                  pendingProrationSecond: pendingOperation.pendingProrationSecond,
-                });
-              }),
+              billingTransaction(db, (tx) =>
+                Effect.gen(function* () {
+                  const { observedResourceId: _originalInvoice, ...unboundRequest } =
+                    originalUpgradeRequest;
+                  const stripeOperation = yield* readStripePurchase(tx, operation.id);
+                  yield* tx.update(app.synza_purchases, stripeOperation.purchaseId, {
+                    outcome: "unresolved",
+                    resultAssignmentId: null,
+                  });
+                  yield* tx.update(app.synza_stripe_subscription, stripeOperation.id, {
+                    upgradeRequestId: null,
+                    upgradeInvoiceId: null,
+                    pendingRequestId: unboundRequest.requestId,
+                    pendingFirstAttemptAt: unboundRequest.firstAttemptAt,
+                    pendingSenderRevision: unboundRequest.senderRevision,
+                    pendingKind: originalPending.pendingKind,
+                    pendingSuccessUrl: originalPending.pendingSuccessUrl,
+                    pendingCancelUrl: originalPending.pendingCancelUrl,
+                    pendingTargetId: originalPending.pendingTargetId,
+                    pendingProrationSecond: originalPending.pendingProrationSecond,
+                    pendingSourcePhase: originalPending.pendingSourcePhase,
+                  });
+                }),
+              ),
             );
             changedState = await runPromise(billingState(db));
           }

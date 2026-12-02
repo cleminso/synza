@@ -40,7 +40,6 @@ const assignment = (id: string, planVersionId: string): PurchaseAssignmentFacts 
   sourceAssignmentId: null,
   phase: "assigned",
   effectiveAt: new Date("2026-01-01T00:00:00Z"),
-  activationAcceptedAt: new Date("2026-01-01T00:00:00Z"),
   activationSequence: 1n,
   endedAt: null,
   endSequence: null,
@@ -59,7 +58,7 @@ const operation = (
   sourceAssignmentId: null,
   resultAssignmentId: null,
   outcome: "unresolved",
-  recordedAt: now,
+  admittedAt: now,
   hasBoundSource: false,
   hasUnresolvedRequests: false,
   localOnly: true,
@@ -135,7 +134,6 @@ describe("purchase admission facts", () => {
       ...assignment("future", target.id),
       phase: "scheduled" as const,
       effectiveAt: null,
-      activationAcceptedAt: null,
       activationSequence: null,
     };
     assertConflict(() => selectAdmission([target], [scheduled], [], "plan", now));
@@ -174,7 +172,6 @@ describe("purchase admission facts", () => {
       phase: "ended" as const,
       sourceAssignmentId: "source",
       effectiveAt: null,
-      activationAcceptedAt: null,
       activationSequence: null,
       endedAt: now,
       endSequence: 2n,

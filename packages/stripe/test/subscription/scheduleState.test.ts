@@ -8,7 +8,11 @@ import { makeStripeClient } from "#internal/stripeClient.ts";
 import { continuePaidTransition } from "#subscription/paidTransition.provider.ts";
 import { makePaidTransitionStore } from "#subscription/paidTransition.storage.ts";
 
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import {
+  billingState,
+  openWebhookStore,
+  updateStripePurchase,
+} from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { renewalEndsAt } from "../fixtures/invoicePaid.fixture.ts";
 import { boundary, sourceStartsAt } from "../fixtures/scheduledFree.fixture.ts";
@@ -22,9 +26,7 @@ describe("owned schedule state recovery", () => {
       const db = yield* openWebhookStore();
       const seed = yield* seedUpgradePurchase(db);
       yield* billingTransaction(db, (tx) =>
-        tx.update(app.synza_stripe_subscription, seed.operationId, {
-          accountId: "acct_local",
-          livemode: false,
+        updateStripePurchase(tx, seed.operationId, {
           clearancePhase: "cancellationCleared",
           preparedSourcePeriodStartsAt: new Date(sourceStartsAt),
           preparedSourcePeriodEndsAt: new Date(boundary),
@@ -151,9 +153,7 @@ describe("owned schedule state recovery", () => {
       const db = yield* openWebhookStore();
       const seed = yield* seedUpgradePurchase(db);
       yield* billingTransaction(db, (tx) =>
-        tx.update(app.synza_stripe_subscription, seed.operationId, {
-          requestedTransition: "resume",
-          requestedPlanId: "paid",
+        tx.update(app.synza_purchases, seed.operationId, {
           planVersionId: seed.paidVersionId,
         }),
       );
@@ -231,9 +231,7 @@ describe("owned schedule state recovery", () => {
         const db = yield* openWebhookStore();
         const seed = yield* seedUpgradePurchase(db);
         yield* billingTransaction(db, (tx) =>
-          tx.update(app.synza_stripe_subscription, seed.operationId, {
-            accountId: "acct_local",
-            livemode: false,
+          updateStripePurchase(tx, seed.operationId, {
             clearancePhase: "cancellationCleared",
             preparedSourcePeriodStartsAt: new Date(sourceStartsAt),
             preparedSourcePeriodEndsAt: new Date(boundary),
@@ -312,7 +310,7 @@ describe("owned schedule state recovery", () => {
         const seed = yield* seedUpgradePurchase(db);
         const scheduleId = "sub_sched_owned";
         yield* billingTransaction(db, (tx) =>
-          tx.update(app.synza_stripe_subscription, seed.operationId, {
+          updateStripePurchase(tx, seed.operationId, {
             preparedSourcePeriodStartsAt: new Date(sourceStartsAt),
             preparedSourcePeriodEndsAt: new Date(boundary),
             preparedSourceBillingCycleAnchorAt: new Date(sourceStartsAt),
@@ -401,7 +399,7 @@ describe("owned schedule state recovery", () => {
               await run(
                 billingTransaction(db, (tx) =>
                   Effect.gen(function* () {
-                    yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
+                    yield* updateStripePurchase(tx, seed.operationId, {
                       pendingSenderRevision: crypto.randomUUID(),
                     });
                   }),

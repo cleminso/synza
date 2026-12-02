@@ -4,9 +4,18 @@ import { Effect } from "effect";
 import { billingTransaction, SynzaError } from "synza/effect";
 
 import { makeBillingReads } from "#billing/billing.read.ts";
+import { readAssignmentObservation } from "#subscription/observation.storage.ts";
+import { readSourceOperation } from "#subscription/purchase.storage.ts";
+import { readPurchaseLinks, readPurchaseOperations } from "#subscription/purchaseReader.storage.ts";
 import { readAppliedTerms, readObservedPeriod } from "#subscription/subscriptionFacts.ts";
 
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import {
+  billingState,
+  openWebhookStore,
+  insertPurchase,
+  readStripePurchase,
+  updateStripePurchase,
+} from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { seedScheduledFree, sourceStartsAt, boundary } from "../fixtures/scheduledFree.fixture.ts";
 
@@ -50,7 +59,7 @@ it.effect(
       const db = yield* openWebhookStore();
       const seed = yield* seedScheduledFree(db);
       yield* billingTransaction(db, (tx) =>
-        tx.update(app.synza_stripe_subscription, seed.sourceOperationId, {
+        updateStripePurchase(tx, seed.sourceOperationId, {
           currentPeriodStartAt: new Date(sourceStartsAt),
           currentPeriodEndAt: new Date(boundary),
         }),
@@ -91,20 +100,22 @@ it.effect("preserves status and cancellation when the exact item has no period o
     const db = yield* openWebhookStore();
     const seed = yield* seedScheduledFree(db);
     yield* billingTransaction(db, (tx) =>
-      tx.insert(app.synza_stripe_subscription, {
-        customerId: seed.customerRowId,
-        planVersionId: seed.paidVersionId,
-        requestedTransition: "resume",
-        outcome: "accepted",
-        resultAssignmentId: seed.sourceAssignmentId,
-        subscriptionId: seed.subscriptionId,
-        cancelAtPeriodEnd: false,
-        recordedAt: new Date(sourceStartsAt),
-        updatedAt: new Date(boundary),
-      }),
+      insertPurchase(
+        tx,
+        {
+          customerId: seed.customerRowId,
+          planVersionId: seed.paidVersionId,
+          requestKey: crypto.randomUUID(),
+          outcome: "accepted",
+          sourceAssignmentId: seed.sourceAssignmentId,
+          resultAssignmentId: seed.sourceAssignmentId,
+          admittedAt: new Date(sourceStartsAt),
+        },
+        {},
+      ),
     );
     yield* billingTransaction(db, (tx) =>
-      tx.update(app.synza_stripe_subscription, seed.sourceOperationId, {
+      updateStripePurchase(tx, seed.sourceOperationId, {
         currentPeriodStartAt: null,
         currentPeriodEndAt: null,
       }),
@@ -123,120 +134,231 @@ it.effect("preserves status and cancellation when the exact item has no period o
   }),
 );
 
-it.effect("does not choose a conflicting resume alias by unrelated updatedAt", () =>
+it.effect("ignores malformed unrelated pending transport when reading accepted summaries", () =>
   Effect.gen(function* () {
     const db = yield* openWebhookStore();
     const seed = yield* seedScheduledFree(db);
     yield* billingTransaction(db, (tx) =>
-      tx.insert(app.synza_stripe_subscription, {
-        customerId: seed.customerRowId,
-        planVersionId: seed.paidVersionId,
-        requestedTransition: "resume",
-        outcome: "accepted",
-        resultAssignmentId: seed.sourceAssignmentId,
-        subscriptionId: seed.subscriptionId,
-        cancelAtPeriodEnd: true,
-        recordedAt: new Date(sourceStartsAt),
-        updatedAt: new Date(boundary),
+      updateStripePurchase(tx, seed.operationId, {
+        pendingKind: "checkout",
+        pendingSuccessUrl: null,
+        pendingCancelUrl: null,
       }),
     );
-    const error = yield* Effect.flip(
-      billingTransaction(db, (tx) =>
-        makeBillingReads(app).subscriptions(tx, seed.customerRowId, [
-          { id: seed.sourceAssignmentId, planVersionId: seed.paidVersionId },
-        ]),
-      ),
+    const before = yield* billingState(db);
+    const links = yield* billingTransaction(db, (tx) =>
+      readPurchaseLinks(tx, app, { id: seed.operationId }),
     );
-    assert(error instanceof SynzaError);
-    assert.strictEqual(error.code, "INTERNAL_ERROR");
+    assert.lengthOf(links, 1);
+    assert.strictEqual(links[0]!.id, seed.operationId);
+    assert.strictEqual(links[0]!.pendingKind, "checkout");
+    const result = yield* billingTransaction(db, (tx) =>
+      makeBillingReads(app).subscriptions(tx, seed.customerRowId, [
+        { id: seed.sourceAssignmentId, planVersionId: seed.paidVersionId },
+        { id: seed.targetAssignmentId, planVersionId: seed.freeVersionId },
+      ]),
+    );
+    assert.strictEqual(result.get(seed.sourceAssignmentId)?.billingStatus, "active");
+    assert.isFalse(result.has(seed.targetAssignmentId));
+    assert.deepStrictEqual(yield* billingState(db), before);
   }),
 );
 
-it.effect.each(["item", "price"] as const)(
-  "rejects conflicting immutable %s identities before merging alias observations",
-  (different) =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const seed = yield* seedScheduledFree(db);
-      const itemId = different === "item" ? "si_other" : seed.subscriptionItemId;
-      yield* billingTransaction(db, (tx) =>
-        tx.insert(app.synza_stripe_subscription, {
-          customerId: seed.customerRowId,
-          planVersionId: seed.paidVersionId,
-          requestedTransition: "resume",
-          outcome: "accepted",
-          resultAssignmentId: seed.sourceAssignmentId,
-          subscriptionId: seed.subscriptionId,
-          appliedSubscriptionItemId: itemId,
-          appliedPriceId: different === "price" ? "price_other" : seed.stripePriceId,
-          currentPeriodStartAt: new Date(sourceStartsAt),
-          currentPeriodEndAt: new Date(boundary),
-          recordedAt: new Date(sourceStartsAt),
-          updatedAt: new Date(boundary),
-        }),
-      );
-      const before = yield* billingState(db);
-      const result = yield* Effect.result(
-        billingTransaction(db, (tx) =>
-          makeBillingReads(app).subscriptions(tx, seed.customerRowId, [
-            { id: seed.sourceAssignmentId, planVersionId: seed.paidVersionId },
-          ]),
-        ),
-      );
-      assert.strictEqual(result._tag, "Failure");
-      if (result._tag === "Failure") {
-        assert(result.failure instanceof SynzaError);
-        assert.strictEqual(result.failure.code, "INTERNAL_ERROR");
-      }
-      assert.deepStrictEqual(yield* billingState(db), before);
-    }),
-);
-
-it.effect(
-  "keeps assignment observations independent of source-only operations and timestamps",
-  () =>
+// @lat: [[stripeSchema#Stripe tables#Subscription linkage]]
+it.effect.each([
+  { reader: "source", version: "same", extension: "present" },
+  { reader: "source", version: "different", extension: "present" },
+  { reader: "summary", version: "same", extension: "present" },
+  { reader: "summary", version: "different", extension: "present" },
+  { reader: "source", version: "same", extension: "missing" },
+  { reader: "summary", version: "same", extension: "missing" },
+  { reader: "source", version: "same", extension: "soleMissing" },
+  { reader: "summary", version: "same", extension: "soleMissing" },
+] as const)(
+  "rejects invalid creator ownership through $reader with $version version and $extension extension",
+  ({ reader, version, extension }) =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
       const seed = yield* seedScheduledFree(db);
       yield* billingTransaction(db, (tx) =>
         Effect.gen(function* () {
-          yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
-            updatedAt: new Date(boundary + 1),
-            // A source observation cannot establish these target facts.
-            status: "canceled",
-            subscriptionId: seed.subscriptionId,
+          if (extension === "soleMissing") {
+            const owner = yield* readStripePurchase(tx, seed.sourceOperationId);
+            yield* tx.delete(app.synza_stripe_subscription, owner.id);
+            return;
+          }
+          const competing = yield* insertPurchase(
+            tx,
+            {
+              customerId: seed.customerRowId,
+              planVersionId: version === "same" ? seed.paidVersionId : seed.freeVersionId,
+              requestKey: crypto.randomUUID(),
+              outcome: "accepted",
+              resultAssignmentId: seed.sourceAssignmentId,
+              admittedAt: new Date(sourceStartsAt),
+            },
+            { subscriptionId: version === "same" ? null : seed.subscriptionId },
+          );
+          if (extension === "missing")
+            yield* tx.delete(app.synza_stripe_subscription, competing.stripeId);
+        }),
+      );
+      const before = yield* billingState(db);
+      const result = yield* Effect.result(
+        billingTransaction(db, (tx) =>
+          Effect.gen(function* () {
+            if (reader === "summary") {
+              yield* makeBillingReads(app).subscriptions(tx, seed.customerRowId, [
+                { id: seed.sourceAssignmentId, planVersionId: seed.paidVersionId },
+              ]);
+            } else {
+              const assignments = yield* tx.all(
+                app.synza_subscriptions.where({ id: seed.sourceAssignmentId }),
+              );
+              yield* readSourceOperation(tx, app, seed.customerRowId, assignments[0]!);
+            }
+          }),
+        ),
+      );
+      assert.strictEqual(result._tag, "Failure");
+      if (result._tag === "Failure") {
+        assert(result.failure instanceof SynzaError);
+        assert.strictEqual(
+          result.failure.code,
+          reader === "summary" ? "INTERNAL_ERROR" : "OUTCOME_UNKNOWN",
+        );
+      }
+      assert.deepStrictEqual(yield* billingState(db), before);
+    }),
+);
+
+// @lat: [[stripeSchema#Stripe tables#Subscription linkage]]
+it.effect.each([
+  { reader: "id", initialOnly: false, foreignOnly: false },
+  { reader: "customer", initialOnly: false, foreignOnly: false },
+  { reader: "observation", initialOnly: false, foreignOnly: false },
+  { reader: "observation", initialOnly: true, foreignOnly: false },
+  { reader: "source", initialOnly: true, foreignOnly: false },
+  { reader: "observation", initialOnly: true, foreignOnly: true },
+  { reader: "source", initialOnly: true, foreignOnly: true },
+] as const)(
+  "rejects foreign creator ownership: $reader, initialOnly=$initialOnly, foreignOnly=$foreignOnly",
+  ({ reader, initialOnly, foreignOnly }) =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedScheduledFree(db);
+      yield* billingTransaction(db, (tx) =>
+        Effect.gen(function* () {
+          if (initialOnly) {
+            const extensions = yield* tx.all(
+              app.synza_stripe_subscription.where({ purchaseId: seed.operationId }),
+            );
+            for (const extension of extensions)
+              yield* tx.delete(app.synza_stripe_subscription, extension.id);
+            yield* tx.delete(app.synza_purchases, seed.operationId);
+          }
+          if (foreignOnly) {
+            const extensions = yield* tx.all(
+              app.synza_stripe_subscription.where({ purchaseId: seed.sourceOperationId }),
+            );
+            for (const extension of extensions)
+              yield* tx.delete(app.synza_stripe_subscription, extension.id);
+            yield* tx.delete(app.synza_purchases, seed.sourceOperationId);
+          }
+          const foreignCustomer = yield* tx.insert(app.synza_customers, {
+            customerId: "foreign-creator",
           });
-          yield* tx.insert(app.synza_stripe_subscription, {
+          yield* insertPurchase(
+            tx,
+            {
+              customerId: foreignCustomer.id,
+              planVersionId: seed.paidVersionId,
+              requestKey: crypto.randomUUID(),
+              outcome: "accepted",
+              resultAssignmentId: seed.sourceAssignmentId,
+              admittedAt: new Date(sourceStartsAt),
+            },
+            { subscriptionId: seed.subscriptionId },
+          );
+        }),
+      );
+      const before = yield* billingState(db);
+      const result = yield* Effect.result(
+        billingTransaction(db, (tx) =>
+          reader === "source"
+            ? Effect.gen(function* () {
+                const assignments = yield* tx.all(
+                  app.synza_subscriptions.where({ id: seed.sourceAssignmentId }),
+                );
+                yield* readSourceOperation(tx, app, seed.customerRowId, assignments[0]!);
+              })
+            : reader === "observation"
+              ? readAssignmentObservation(tx, app, {
+                  customerId: seed.customerRowId,
+                  assignmentId: seed.sourceAssignmentId,
+                  planVersionId: seed.paidVersionId,
+                  subscriptionId: seed.subscriptionId,
+                }).pipe(Effect.asVoid)
+              : readPurchaseOperations(
+                  tx,
+                  app,
+                  reader === "id" ? { id: seed.operationId } : { customerId: seed.customerRowId },
+                ).pipe(Effect.asVoid),
+        ),
+      );
+      assert.strictEqual(result._tag, "Failure");
+      if (result._tag === "Failure") {
+        assert(result.failure instanceof SynzaError);
+        assert.strictEqual(result.failure.code, "OUTCOME_UNKNOWN");
+      }
+      assert.deepStrictEqual(yield* billingState(db), before);
+    }),
+);
+
+it.effect("keeps assignment observations independent of source-only operations", () =>
+  Effect.gen(function* () {
+    const db = yield* openWebhookStore();
+    const seed = yield* seedScheduledFree(db);
+    yield* billingTransaction(db, (tx) =>
+      Effect.gen(function* () {
+        yield* updateStripePurchase(tx, seed.operationId, {
+          // A source observation cannot establish these target facts.
+          status: "canceled",
+          subscriptionId: seed.subscriptionId,
+        });
+        yield* insertPurchase(
+          tx,
+          {
             customerId: seed.customerRowId,
             planVersionId: seed.freeVersionId,
-            requestedTransition: "selectPlan",
+            requestKey: crypto.randomUUID(),
             outcome: "unresolved",
             sourceAssignmentId: seed.sourceAssignmentId,
-            sourceSubscriptionId: seed.subscriptionId,
-            recordedAt: new Date(sourceStartsAt),
-            updatedAt: new Date(boundary),
-          });
-        }),
-      );
-      const read = () =>
-        billingTransaction(db, (tx) =>
-          makeBillingReads(app).subscriptions(tx, seed.customerRowId, [
-            { id: seed.sourceAssignmentId, planVersionId: seed.paidVersionId },
-            { id: seed.targetAssignmentId, planVersionId: seed.freeVersionId },
-          ]),
+            admittedAt: new Date(sourceStartsAt),
+          },
+          {},
         );
-      const established = yield* read();
-      assert.strictEqual(established.get(seed.sourceAssignmentId)!.cancelAtPeriodEnd, false);
-      assert.strictEqual(established.get(seed.sourceAssignmentId)!.billingStatus, "active");
-      assert.isFalse(established.has(seed.targetAssignmentId));
-      yield* billingTransaction(db, (tx) =>
-        tx.update(app.synza_stripe_subscription, seed.sourceOperationId, {
-          cancelAtPeriodEnd: null,
-        }),
+      }),
+    );
+    const read = () =>
+      billingTransaction(db, (tx) =>
+        makeBillingReads(app).subscriptions(tx, seed.customerRowId, [
+          { id: seed.sourceAssignmentId, planVersionId: seed.paidVersionId },
+          { id: seed.targetAssignmentId, planVersionId: seed.freeVersionId },
+        ]),
       );
-      const unknown = yield* read();
-      assert.isNull(unknown.get(seed.sourceAssignmentId)!.cancelAtPeriodEnd);
-      assert.strictEqual(unknown.get(seed.sourceAssignmentId)!.billingStatus, "active");
-      assert.isFalse(unknown.has(seed.targetAssignmentId));
-    }),
+    const established = yield* read();
+    assert.strictEqual(established.get(seed.sourceAssignmentId)!.cancelAtPeriodEnd, false);
+    assert.strictEqual(established.get(seed.sourceAssignmentId)!.billingStatus, "active");
+    assert.isFalse(established.has(seed.targetAssignmentId));
+    yield* billingTransaction(db, (tx) =>
+      updateStripePurchase(tx, seed.sourceOperationId, {
+        cancelAtPeriodEnd: null,
+      }),
+    );
+    const unknown = yield* read();
+    assert.isNull(unknown.get(seed.sourceAssignmentId)!.cancelAtPeriodEnd);
+    assert.strictEqual(unknown.get(seed.sourceAssignmentId)!.billingStatus, "active");
+    assert.isFalse(unknown.has(seed.targetAssignmentId));
+  }),
 );

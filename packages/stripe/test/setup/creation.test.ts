@@ -70,30 +70,6 @@ describe("Synza-managed creation", () => {
     }
   });
 
-  it.effect("uses the packaged app without requiring host artifacts", () =>
-    Effect.gen(function* () {
-      const transport = destinationTransport();
-      const scope = yield* Effect.acquireRelease(Scope.make(), (owned) =>
-        Scope.close(owned, Exit.void),
-      );
-      const billing = yield* createSynza({
-        storage: { type: "memory" },
-        plans: [],
-        plugins: [transport.plugin],
-      }).pipe(Scope.provide(scope));
-      assert.deepStrictEqual(yield* billing.upsertCustomer({ id: "managed-customer" }), {
-        id: "managed-customer",
-      });
-      assert.strictEqual(
-        (yield* billing.getCustomer({ id: "managed-customer" }))?.id,
-        "managed-customer",
-      );
-      yield* Scope.close(scope, Exit.void);
-      const refused = yield* billing.upsertCustomer({ id: "after-close" }).pipe(Effect.flip);
-      assert.strictEqual(refused.code, "SERVICE_UNAVAILABLE");
-    }),
-  );
-
   it.effect("rejects duplicate SQLite acquisition without changing the first instance", () =>
     Effect.gen(function* () {
       const path = yield* Effect.acquireRelease(
@@ -1308,7 +1284,7 @@ describe("Supplied-Jazz creation", () => {
         ...mixedTables,
         synza_customers: {
           ...appFile.tables.synza_customers,
-          indexes: ["customerId"],
+          indexes: ["email"],
         },
       },
     ],

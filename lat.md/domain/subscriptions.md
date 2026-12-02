@@ -313,7 +313,9 @@ Subscriptions owns acceptance and its access consequences. [[provider|Provider i
 
 Do not grant target access before the integration verifies the target terms and [[subscriptions#Qualifying settlement|required provider payment outcome]]. Record an explicit effective activation instant for accepted replacements. [[subscriptions#Scheduled activation|Scheduled activation]] defines that instant for a scheduled target; a provider event or billing-period date does not choose it.
 
-Reject retrospective activation that would change an accepted usage report's success or refusal. An earlier effective instant does not authorize reassigning accepted consumption. [[allowances#Renewal boundaries|Allowances]] owns the resulting balances and the distinction between maintenance order and accepted business order.
+Prospective activation preserves accepted report decisions without reconstructing historical report times or order. Do not reassign accepted consumption. [[allowances#Renewal boundaries|Allowances]] owns balances and the distinction between maintenance order and accepted business order.
+
+Every activation path sets `effectiveAt` at or after its acceptance instant. Lifecycle sequence presence proves accepted activation; no separate `activationAcceptedAt` is retained. Activation and end sequences, coverage, and termination remain distinct facts.
 
 An accepted assignment has continuous coverage from its effective activation instant to its verified end, or an open end. Eligibility also respects its accepted termination cutoff. Same-assignment resumption across an uncovered gap is not supported.
 

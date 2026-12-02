@@ -4,13 +4,20 @@ import type Stripe from "stripe";
 
 import { consumeCheckoutCompleted } from "#checkout/consumeCompletedNotification.ts";
 import { readCustomerAction } from "#customer/customer.storage.ts";
-import { prepareStripeCustomerRemoval } from "#customer/removeStripeCustomer.command.ts";
+import {
+  deleteStripeOwnedRecords,
+  prepareStripeCustomerRemoval,
+} from "#customer/removeStripeCustomer.command.ts";
 import { synchronizeCustomer } from "#customer/syncStripeCustomer.command.ts";
 import { clearPurchaseAction } from "#subscription/purchase.storage.ts";
 import { claimWebhookEvent } from "#webhook/attempts.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import {
+  billingState,
+  openWebhookStore,
+  updateStripePurchase,
+} from "../fixtures/billing.fixture.ts";
 import {
   makeCheckoutCompletedTransport,
   seedCheckoutCompleted,
@@ -29,15 +36,13 @@ describe("Customer DELETE admission", () => {
             customerId: "rejected-sync",
             email: "rejected@example.test",
             billingSequence: 0n,
-            recordedAt: new Date(0),
-            updatedAt: new Date(0),
           });
           yield* tx.insert(app.synza_stripe_customer, {
             customerId: row.id,
             stripeCustomerId: "cus_rejected",
             ownedMetadataKeys: ["accepted"],
-            recordedAt: new Date(0),
-            updatedAt: new Date(0),
+            accountId: "acct_local",
+            livemode: false,
           });
           return row;
         }),
@@ -113,7 +118,7 @@ describe("Customer DELETE admission", () => {
         "POST /v1/customers/cus_rejected",
         "DELETE /v1/customers/cus_rejected",
       ]);
-      assert.strictEqual(after.pendingPhase, "customerDeleted");
+      assert.strictEqual(after.pendingPhase, "deleteVerified");
       assert.notStrictEqual(after.pendingRequestId, original.requestId);
     }),
   );
@@ -128,16 +133,18 @@ describe("Customer DELETE admission", () => {
         yield* db.serializableTransaction((tx) =>
           Effect.gen(function* () {
             yield* tx.update(app.synza_customers, seed.customerRowId, { removalId });
-            yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
+            yield* updateStripePurchase(tx, seed.operationId, {
               ...clearPurchaseAction,
-              ...(corruption === "changed logical Plan" ? { requestedPlanId: "unrelated" } : {}),
             });
-            if (corruption !== "changed logical Plan")
-              yield* tx.update(
-                app.synza_products,
-                seed.planVersionId,
-                corruption === "unpublished" ? { publishedAt: null } : { amountMinor: null },
-              );
+            yield* tx.update(
+              app.synza_products,
+              seed.planVersionId,
+              corruption === "changed logical Plan"
+                ? { planId: "unrelated" }
+                : corruption === "unpublished"
+                  ? { publishedAt: null }
+                  : { amountMinor: null },
+            );
           }),
         );
         const transport = makeCheckoutCompletedTransport(seed);
@@ -175,7 +182,7 @@ describe("Customer DELETE admission", () => {
           (row) => row.id === seed.operationId,
         )!;
         assert.strictEqual(operation.outcome, "closedWithoutActivation");
-        assert.strictEqual(operation.outcomeReason, "REMOVAL_BEFORE_CHECKOUT");
+        assert.strictEqual(operation.terminalReason, "REMOVAL_BEFORE_CHECKOUT");
         assert.isFalse(transport.requests.some((request) => request.method === "POST"));
       }),
   );
@@ -190,14 +197,12 @@ describe("Customer DELETE admission", () => {
             customerId: "complete-pagination",
             billingSequence: 0n,
             removalId,
-            recordedAt: new Date(0),
-            updatedAt: new Date(0),
           });
           yield* tx.insert(app.synza_stripe_customer, {
             customerId: customer.id,
             stripeCustomerId: "cus_pages",
-            recordedAt: new Date(0),
-            updatedAt: new Date(0),
+            accountId: "acct_local",
+            livemode: false,
           });
           return customer.id;
         }),
@@ -327,7 +332,7 @@ describe("Customer DELETE admission", () => {
         ["DELETE", "/v1/customers/cus_pages"],
       ]);
       const action = readCustomerAction((yield* billingState(db)).stripeCustomers[0]!)!;
-      assert.strictEqual(action.phase, "customerDeleted");
+      assert.strictEqual(action.phase, "deleteVerified");
       assert.strictEqual(action.targetId, "cus_pages");
     }),
   );
@@ -351,17 +356,29 @@ describe("Customer DELETE admission", () => {
     yield* db.serializableTransaction((tx) =>
       Effect.gen(function* () {
         if (removing) yield* tx.update(app.synza_customers, seed.customerRowId, { removalId });
-        yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
+        yield* updateStripePurchase(tx, seed.operationId, {
           checkoutSessionId: seed.checkoutSessionId,
           subscriptionId: seed.subscriptionId,
-          ...(corruption === "changed logical Plan" ? { requestedPlanId: "unrelated" } : {}),
-          ...(corruption === "wrong scope" ? { accountId: "acct_other" } : {}),
         });
-        if (corruption === "unpublished" || corruption === "missing term")
+        if (corruption === "wrong scope") {
+          const [association] = yield* tx.all(
+            app.synza_stripe_customer.where({ customerId: seed.customerRowId }),
+          );
+          yield* tx.update(app.synza_stripe_customer, association!.id, { accountId: "acct_other" });
+        }
+        if (
+          corruption === "unpublished" ||
+          corruption === "missing term" ||
+          corruption === "changed logical Plan"
+        )
           yield* tx.update(
             app.synza_products,
             seed.planVersionId,
-            corruption === "unpublished" ? { publishedAt: null } : { amountMinor: null },
+            corruption === "changed logical Plan"
+              ? { planId: "unrelated" }
+              : corruption === "unpublished"
+                ? { publishedAt: null }
+                : { amountMinor: null },
           );
       }),
     );
@@ -452,60 +469,57 @@ describe("Customer DELETE admission", () => {
     );
   }
 
-  for (const mode of ["originalSession", "wrongSession"] as const) {
-    it.effect(`handles marker loss with ${mode} creation proof`, () =>
-      Effect.gen(function* () {
-        const db = yield* openWebhookStore();
-        const seed = yield* seedCheckoutCompleted(db);
-        const removalId = crypto.randomUUID();
-        yield* db.serializableTransaction((tx) =>
-          Effect.gen(function* () {
-            yield* tx.update(app.synza_customers, seed.customerRowId, { removalId });
-            yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
-              checkoutSessionId: seed.checkoutSessionId,
-              subscriptionId: seed.subscriptionId,
-            });
-          }),
-        );
-        const before = yield* billingState(db);
-        const transport = makeCheckoutCompletedTransport(seed);
-        transport.removal = true;
-        if (mode === "wrongSession")
-          transport.session.metadata.synza_request_id = crypto.randomUUID();
-        const result = yield* Effect.result(
-          prepareStripeCustomerRemoval(
-            {
-              db,
-              tables: app,
-              apiKey: "unused-local-key",
-              stripeConfig: { httpClient: transport.httpClient, maxNetworkRetries: 0 },
-            },
-            seed.customerRowId,
-            removalId,
-          ),
-        );
-        assert.strictEqual(result._tag, mode === "originalSession" ? "Success" : "Failure");
-        if (result._tag === "Success") yield* db.serializableTransaction(result.success);
-        const after = yield* billingState(db);
-        assert.deepStrictEqual(after.subscriptions, before.subscriptions);
-        assert.deepStrictEqual(after.entitlements, before.entitlements);
-        assert.deepStrictEqual(
-          transport.requests
-            .filter((request) => request.method !== "GET")
-            .map((request) => [request.method, request.path]),
-          mode === "originalSession" ? [["DELETE", `/v1/customers/${seed.stripeCustomerId}`]] : [],
-        );
-      }),
-    );
-  }
+  it.effect("handles marker loss with wrongSession creation proof", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedCheckoutCompleted(db);
+      const removalId = crypto.randomUUID();
+      yield* db.serializableTransaction((tx) =>
+        Effect.gen(function* () {
+          yield* tx.update(app.synza_customers, seed.customerRowId, { removalId });
+          yield* updateStripePurchase(tx, seed.operationId, {
+            checkoutSessionId: seed.checkoutSessionId,
+            subscriptionId: seed.subscriptionId,
+          });
+        }),
+      );
+      const before = yield* billingState(db);
+      const transport = makeCheckoutCompletedTransport(seed);
+      transport.removal = true;
+      transport.session.metadata.synza_request_id = crypto.randomUUID();
+      const result = yield* Effect.result(
+        prepareStripeCustomerRemoval(
+          {
+            db,
+            tables: app,
+            apiKey: "unused-local-key",
+            stripeConfig: { httpClient: transport.httpClient, maxNetworkRetries: 0 },
+          },
+          seed.customerRowId,
+          removalId,
+        ),
+      );
+      assert.strictEqual(result._tag, "Failure");
+      const after = yield* billingState(db);
+      assert.deepStrictEqual(after.subscriptions, before.subscriptions);
+      assert.deepStrictEqual(after.entitlements, before.entitlements);
+      assert.deepStrictEqual(
+        transport.requests
+          .filter((request) => request.method !== "GET")
+          .map((request) => [request.method, request.path]),
+        [],
+      );
+    }),
+  );
 
   for (const mode of [
-    "confirmed",
-    "retry",
     "changedRemoval",
     "changedScope",
     "changedCustomer",
     "overlapping",
+    "missingVersionAfterAdmission",
+    "missingVersionAfterDeletion",
+    "freeSourceAfterDeletion",
   ] as const) {
     it.effect(`uses the retained DELETE barrier for ${mode}`, () =>
       Effect.gen(function* () {
@@ -517,18 +531,42 @@ describe("Customer DELETE admission", () => {
               customerId: `barrier-${mode}`,
               billingSequence: 0n,
               removalId,
-              recordedAt: new Date(0),
-              updatedAt: new Date(0),
             });
             yield* tx.insert(app.synza_stripe_customer, {
               customerId: customer.id,
               stripeCustomerId: "cus_barrier",
-              recordedAt: new Date(0),
-              updatedAt: new Date(0),
+              accountId: "acct_local",
+              livemode: false,
             });
             return customer.id;
           }),
         );
+        const seed =
+          mode === "missingVersionAfterAdmission" ||
+          mode === "missingVersionAfterDeletion" ||
+          mode === "freeSourceAfterDeletion"
+            ? yield* seedCheckoutCompleted(db)
+            : undefined;
+        if (seed)
+          yield* db.serializableTransaction((tx) =>
+            Effect.gen(function* () {
+              yield* tx.update(app.synza_purchases, seed.operationId, { customerId });
+              yield* updateStripePurchase(tx, seed.operationId, clearPurchaseAction);
+              if (mode === "freeSourceAfterDeletion") {
+                const source = yield* tx.insert(app.synza_subscriptions, {
+                  customerId,
+                  planVersionId: seed.history.freeVersionId,
+                  phase: "assigned",
+                  effectiveAt: new Date(0),
+                  activationSequence: 1n,
+                });
+                yield* tx.update(app.synza_customers, customerId, { billingSequence: 1n });
+                yield* tx.update(app.synza_purchases, seed.operationId, {
+                  sourceAssignmentId: source.id,
+                });
+              }
+            }),
+          );
         let deleted = false;
         let restarted = false;
         let customerReads = 0;
@@ -558,7 +596,8 @@ describe("Customer DELETE admission", () => {
               }
               if (method === "DELETE") {
                 mutations.push(method);
-                if (mode === "retry" && !restarted) throw new Error("DELETE did not reach Stripe.");
+                if (mode === "missingVersionAfterAdmission" && !restarted)
+                  throw new Error("DELETE did not reach Stripe.");
                 deleted = true;
               }
               data = { id: "cus_barrier", livemode: false, ...(deleted ? { deleted: true } : {}) };
@@ -588,9 +627,12 @@ describe("Customer DELETE admission", () => {
         const first = yield* Effect.result(
           prepareStripeCustomerRemoval(options, customerId, removalId),
         );
-        assert.strictEqual(first._tag, mode === "retry" ? "Failure" : "Success");
-        const original = readCustomerAction((yield* billingState(db)).stripeCustomers[0]!)!;
-        assert.strictEqual(original.phase, mode === "retry" ? "deleteCustomer" : "customerDeleted");
+        const retryDelete = mode === "missingVersionAfterAdmission";
+        assert.strictEqual(first._tag, retryDelete ? "Failure" : "Success");
+        const original = readCustomerAction(
+          (yield* billingState(db)).stripeCustomers.find((row) => row.customerId === customerId)!,
+        )!;
+        assert.strictEqual(original.phase, retryDelete ? "deleteRequested" : "deleteVerified");
         assert.isString(original.requestId);
         if (mode === "overlapping") {
           assert.isNull(actionBeforeOverlap);
@@ -599,12 +641,72 @@ describe("Customer DELETE admission", () => {
           assert.deepStrictEqual(mutations, ["DELETE"]);
         }
         const originalAttempts = mutations.length;
+        const beforeReentry = yield* billingState(db);
+        if (seed) {
+          const purchase = beforeReentry.purchases.find((row) => row.id === seed.operationId)!;
+            assert.strictEqual(purchase.outcome, "unresolved");
+            assert.isNull(purchase.terminalReason);
+            assert.strictEqual(
+              beforeReentry.stripePurchaseExtensions.find((row) => row.purchaseId === seed.operationId)!.clearancePhase,
+              "removalBeforeCheckout",
+            );
+        }
+        const extension = seed
+          ? beforeReentry.stripePurchaseExtensions.find(
+              (row) => row.purchaseId === seed.operationId,
+            )!
+          : undefined;
+        if (seed) {
+          yield* db.serializableTransaction((tx) =>
+            tx.delete(app.synza_products, seed.planVersionId),
+          );
+          const association = beforeReentry.stripeCustomers.find(
+            (row) => row.customerId === customerId,
+          )!;
+          for (const change of ["removal", "account", "livemode"] as const) {
+            yield* db.serializableTransaction((tx) =>
+              change === "removal"
+                ? tx.update(app.synza_customers, customerId, { removalId: crypto.randomUUID() })
+                : tx.update(
+                    app.synza_stripe_customer,
+                    association.id,
+                    change === "account" ? { accountId: "acct_other" } : { livemode: true },
+                  ),
+            );
+            const rejected = yield* Effect.result(
+              prepareStripeCustomerRemoval(options, customerId, removalId),
+            );
+            assert.strictEqual(rejected._tag, "Failure");
+            assert.strictEqual(mutations.length, originalAttempts);
+            yield* db.serializableTransaction((tx) =>
+              Effect.gen(function* () {
+                yield* tx.update(app.synza_customers, customerId, { removalId });
+                yield* tx.update(app.synza_stripe_customer, association.id, {
+                  accountId: association.accountId,
+                  livemode: association.livemode,
+                  stripeCustomerId: association.stripeCustomerId,
+                });
+              }),
+            );
+          }
+        }
         restarted = true;
         const accept = yield* prepareStripeCustomerRemoval(options, customerId, removalId);
-        const recovered = readCustomerAction((yield* billingState(db)).stripeCustomers[0]!)!;
+        const recoveredState = yield* billingState(db);
+        const recovered = readCustomerAction(
+          recoveredState.stripeCustomers.find((row) => row.customerId === customerId)!,
+        )!;
         assert.strictEqual(recovered.requestId, original.requestId);
+        assert.strictEqual(recovered.phase, "deleteVerified");
+        assert.strictEqual(recovered.targetId, "cus_barrier");
+        assert.strictEqual(recovered.accountId, "acct_local");
+        assert.isFalse(recovered.livemode);
+        assert.strictEqual(
+          recoveredState.customers.find((row) => row.id === customerId)!.removalId,
+          removalId,
+        );
         assert.isTrue(mutations.every((method) => method === "DELETE"));
-        assert.strictEqual(mutations.length, originalAttempts + (mode === "retry" ? 1 : 0));
+        assert.strictEqual(mutations.length, originalAttempts + (retryDelete ? 1 : 0));
         if (mode === "changedRemoval") {
           yield* db.serializableTransaction((tx) =>
             tx.update(app.synza_customers, customerId, {
@@ -615,7 +717,7 @@ describe("Customer DELETE admission", () => {
           const association = (yield* billingState(db)).stripeCustomers[0]!;
           yield* db.serializableTransaction((tx) =>
             tx.update(app.synza_stripe_customer, association.id, {
-              pendingAccountId: "acct_other",
+              accountId: "acct_other",
             }),
           );
         } else if (mode === "changedCustomer") {
@@ -626,13 +728,41 @@ describe("Customer DELETE admission", () => {
             }),
           );
         }
-        const accepted = yield* Effect.result(db.serializableTransaction(accept));
+        const accepted = yield* Effect.result(
+          db.serializableTransaction((tx) =>
+            Effect.gen(function* () {
+              yield* accept(tx);
+              if (seed) {
+                const [purchase] = yield* tx.all(
+                  app.synza_purchases.where({ id: seed.operationId }),
+                );
+                assert.strictEqual(purchase!.outcome, "closedWithoutActivation");
+                assert.strictEqual(purchase!.terminalReason, "REMOVAL_BEFORE_CHECKOUT");
+              }
+              yield* deleteStripeOwnedRecords(tx, app, customerId, removalId);
+            }),
+          ),
+        );
         assert.strictEqual(
           accepted._tag,
           mode === "changedRemoval" || mode === "changedScope" || mode === "changedCustomer"
             ? "Failure"
             : "Success",
         );
+        if (accepted._tag === "Success") {
+          const final = yield* billingState(db);
+          assert.isFalse(final.stripeCustomers.some((row) => row.customerId === customerId));
+          if (seed)
+            assert.isFalse(final.stripePurchaseExtensions.some((row) => row.id === extension!.id));
+          assert.deepStrictEqual(
+            final.stripePurchaseExtensions,
+            beforeReentry.stripePurchaseExtensions.filter((row) => row.id !== extension?.id),
+          );
+          assert.strictEqual(
+            final.customers.find((row) => row.id === customerId)!.removalId,
+            removalId,
+          );
+        }
       }),
     );
   }
@@ -647,14 +777,12 @@ describe("Customer DELETE admission", () => {
             customerId: "partial-discovery",
             billingSequence: 0n,
             removalId,
-            recordedAt: new Date(0),
-            updatedAt: new Date(0),
           });
           yield* tx.insert(app.synza_stripe_customer, {
             customerId: customer.id,
             stripeCustomerId: "cus_partial",
-            recordedAt: new Date(0),
-            updatedAt: new Date(0),
+            accountId: "acct_local",
+            livemode: false,
           });
           return customer.id;
         }),

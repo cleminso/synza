@@ -6,11 +6,24 @@ import { JazzError, JazzWriteRejected, type JazzDb } from "jazz-tools/effect";
 import { billingTransaction, clearFutureAssignment, SynzaError } from "synza/effect";
 
 import { makeBillingReads } from "#billing/billing.read.ts";
-import { acceptAssignmentObservation } from "#subscription/observation.storage.ts";
+import {
+  acceptAssignmentObservation,
+  checkAssignmentObservation,
+  readAssignmentObservation,
+} from "#subscription/observation.storage.ts";
 import { continuePaidPurchase } from "#subscription/paidPurchase.service.ts";
 import { prepareSubscriptionReconciliation } from "#subscription/reconciliation.service.ts";
+import { bindUpgradeReconciliation } from "#subscription/upgradePurchase.service.ts";
+import { claimWebhookEvent } from "#webhook/attempts.ts";
+import { consumeInvoicePaid } from "#webhook/consumeInvoicePaid.ts";
+import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import {
+  billingState,
+  openWebhookStore,
+  insertPurchase,
+  updateStripePurchase,
+} from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import {
   assertRenewedAllowances,
@@ -31,6 +44,148 @@ const purchaseDestinations = {
   cancelUrl: "https://example.test/cancel",
   approvedReturnOrigins: ["https://example.test"],
 };
+
+// @lat: [[stripeSchema#Stripe tables#Subscription linkage]]
+it.effect("keeps provider preparation fenced across a serialization retry", () =>
+  Effect.gen(function* () {
+    const db = yield* openWebhookStore();
+    const seed = yield* seedScheduledFree(db);
+    const identity = {
+      customerId: seed.customerRowId,
+      assignmentId: seed.sourceAssignmentId,
+      planVersionId: seed.paidVersionId,
+      subscriptionId: seed.subscriptionId,
+    };
+    const prepared = yield* billingTransaction(db, (tx) =>
+      readAssignmentObservation(tx, app, identity),
+    );
+    let attempts = 0;
+    let competingState: Effect.Success<ReturnType<typeof billingState>> | undefined;
+    const competingDb: JazzDb = {
+      ...db,
+      serializableTransaction: (body) =>
+        db.serializableTransaction((tx) =>
+          Effect.gen(function* () {
+            attempts++;
+            const result = yield* body(tx);
+            if (attempts === 1) {
+              // Accept the newer observation after staging the older result,
+              // forcing the outer transaction to retry its original capture.
+              yield* billingTransaction(db, (other) =>
+                acceptAssignmentObservation(other, app, identity, { status: "active" }),
+              ).pipe(Effect.orDie);
+              competingState = yield* billingState(db).pipe(Effect.orDie);
+            }
+            return result;
+          }),
+        ),
+    };
+    const result = yield* Effect.result(
+      billingTransaction(competingDb, (tx) =>
+        Effect.gen(function* () {
+          yield* checkAssignmentObservation(tx, app, prepared);
+          yield* acceptAssignmentObservation(tx, app, identity, { status: "past_due" });
+        }),
+      ),
+    );
+    assert.strictEqual(attempts, 2);
+    assert.strictEqual(result._tag, "Failure");
+    if (result._tag === "Failure") {
+      assert(result.failure instanceof SynzaError);
+      assert.strictEqual(result.failure.code, "CONFLICT");
+    }
+    assert.isDefined(competingState);
+    assert.deepStrictEqual(yield* billingState(db), competingState);
+  }),
+);
+
+// @lat: [[subscriptions#Scheduled activation]]
+it.effect("fences an unactivated paid target without inventing accepted observations", () =>
+  Effect.gen(function* () {
+    const db = yield* openWebhookStore();
+    const seed = yield* seedUpgradePurchase(db);
+    yield* billingTransaction(db, (tx) =>
+      Effect.gen(function* () {
+        yield* tx.update(app.synza_subscriptions, seed.targetAssignmentId, {
+          planVersionId: seed.targetVersionId,
+        });
+        yield* tx.update(app.synza_purchases, seed.futureOperationId, {
+          planVersionId: seed.targetVersionId,
+        });
+      }),
+    );
+    const identity = {
+      customerId: seed.customerRowId,
+      assignmentId: seed.targetAssignmentId,
+      planVersionId: seed.targetVersionId,
+      subscriptionId: seed.subscriptionId,
+    };
+    const prepared = yield* billingTransaction(db, (tx) =>
+      readAssignmentObservation(tx, app, identity),
+    );
+    yield* billingTransaction(db, (tx) => checkAssignmentObservation(tx, app, prepared));
+    const before = yield* billingState(db);
+    const result = yield* Effect.result(
+      billingTransaction(db, (tx) =>
+        acceptAssignmentObservation(tx, app, identity, { status: "active" }),
+      ),
+    );
+    assert.strictEqual(result._tag, "Failure");
+    assert.deepStrictEqual(yield* billingState(db), before);
+    const extension = before.stripePurchaseExtensions.find(
+      (row) => row.purchaseId === seed.futureOperationId,
+    )!;
+    assert.isNull(extension.subscriptionId);
+    assert.isNull(extension.status);
+    assert.isNull(extension.observationRevision);
+    yield* billingTransaction(db, (tx) =>
+      tx.update(app.synza_purchases, seed.futureOperationId, { resultAssignmentId: null }),
+    );
+    const changed = yield* billingState(db);
+    const stale = yield* Effect.result(
+      billingTransaction(db, (tx) => checkAssignmentObservation(tx, app, prepared)),
+    );
+    assert.strictEqual(stale._tag, "Failure");
+    assert.deepStrictEqual(yield* billingState(db), changed);
+  }),
+);
+
+// @lat: [[stripeSchema#Stripe tables#Subscription linkage]]
+it.effect("rejects upgrade acceptance prepared before a same-value source observation", () =>
+  Effect.gen(function* () {
+    const db = yield* openWebhookStore();
+    const seed = yield* seedUpgradePurchase(db);
+    const transport = makeUpgradeTransport(seed);
+    const options = {
+      db,
+      tables: app,
+      apiKey: "unused-local-key",
+      stripeConfig: { httpClient: transport.httpClient },
+    };
+    yield* continuePaidPurchase(options, seed.operationId, purchaseDestinations);
+    transport.pay();
+    transport.apply();
+    const prepare = yield* bindUpgradeReconciliation(options, seed.operationId);
+    yield* billingTransaction(db, (tx) =>
+      acceptAssignmentObservation(
+        tx,
+        app,
+        {
+          customerId: seed.customerRowId,
+          assignmentId: seed.sourceAssignmentId,
+          planVersionId: seed.paidVersionId,
+          subscriptionId: seed.subscriptionId,
+        },
+        { status: "active" },
+      ),
+    );
+    const { accept } = yield* prepare;
+    const before = yield* billingState(db);
+    const result = yield* Effect.result(billingTransaction(db, accept));
+    assert.strictEqual(result._tag, "Failure");
+    assert.deepStrictEqual(yield* billingState(db), before);
+  }),
+);
 
 it.effect.each(["unrelated", "missing", "ambiguous"] as const)(
   "accepts only one exact applied-item period: %s",
@@ -65,7 +220,6 @@ it.effect.each(["unrelated", "missing", "ambiguous"] as const)(
               status: "past_due",
               cancelAtPeriodEnd: true,
               itemPeriods,
-              updatedAt: new Date(boundary),
             },
           ),
         ),
@@ -75,16 +229,14 @@ it.effect.each(["unrelated", "missing", "ambiguous"] as const)(
         const rows = (yield* billingState(db)).stripeSubscriptions.filter(
           (row) => row.resultAssignmentId === seed.sourceAssignmentId,
         );
-        assert.sameMembers(
-          rows.map((row) => row.id),
-          [seed.sourceOperationId, alias.id],
-        );
-        for (const row of rows) {
-          assert.deepStrictEqual(row.currentPeriodStartAt, new Date(sourceStartsAt + 1000));
-          assert.deepStrictEqual(row.currentPeriodEndAt, new Date(boundary));
-          assert.strictEqual(row.status, "past_due");
-          assert.strictEqual(row.cancelAtPeriodEnd, true);
-        }
+        const owner = rows.find((row) => row.id === seed.sourceOperationId)!;
+        assert.deepStrictEqual(owner.currentPeriodStartAt, new Date(sourceStartsAt + 1000));
+        assert.deepStrictEqual(owner.currentPeriodEndAt, new Date(boundary));
+        assert.strictEqual(owner.status, "past_due");
+        assert.strictEqual(owner.cancelAtPeriodEnd, true);
+        const receipt = rows.find((row) => row.id === alias.id)!;
+        assert.isNull(receipt.status);
+        assert.isNull(receipt.currentPeriodStartAt);
       } else {
         assert.strictEqual(result._tag, "Failure");
         assert.deepStrictEqual(yield* billingState(db), before);
@@ -96,22 +248,19 @@ const seedAliases = Effect.fnUntraced(function* () {
   const db = yield* openWebhookStore();
   const seed = yield* seedScheduledFree(db);
   const alias = yield* billingTransaction(db, (tx) =>
-    tx.insert(app.synza_stripe_subscription, {
-      customerId: seed.customerRowId,
-      planVersionId: seed.paidVersionId,
-      requestedTransition: "resume",
-      outcome: "accepted",
-      sourceAssignmentId: seed.sourceAssignmentId,
-      resultAssignmentId: seed.sourceAssignmentId,
-      subscriptionId: seed.subscriptionId,
-      appliedSubscriptionItemId: seed.subscriptionItemId,
-      appliedPriceId: seed.stripePriceId,
-      cancelAtPeriodEnd: false,
-      currentPeriodStartAt: new Date(sourceStartsAt),
-      currentPeriodEndAt: new Date(boundary),
-      recordedAt: new Date(sourceStartsAt),
-      updatedAt: new Date(sourceStartsAt),
-    }),
+    insertPurchase(
+      tx,
+      {
+        customerId: seed.customerRowId,
+        planVersionId: seed.paidVersionId,
+        requestKey: crypto.randomUUID(),
+        outcome: "accepted",
+        sourceAssignmentId: seed.sourceAssignmentId,
+        resultAssignmentId: seed.sourceAssignmentId,
+        admittedAt: new Date(sourceStartsAt),
+      },
+      {},
+    ),
   );
   const transport = makeScheduledFreeTransport({
     ...seed,
@@ -141,57 +290,57 @@ const seedAliases = Effect.fnUntraced(function* () {
 
 // @lat: [[billingReads#Customer summaries]]
 // Real Jazz acceptance with the existing read-only Stripe transport double.
-it.effect("propagates lifecycle periods and cancellation across exact resume aliases only", () =>
-  Effect.gen(function* () {
-    const { db, seed, alias, transport, prepare, read } = yield* seedAliases();
-    transport.item.current_period_end += 86400;
-    transport.subscription.cancel_at = transport.item.current_period_end;
-    const before = yield* billingState(db);
-    const accept = yield* prepare();
-    yield* billingTransaction(db, accept);
-    const result = yield* read();
-    assert.deepStrictEqual(result.get(seed.sourceAssignmentId), {
-      billingStatus: "active",
-      cancelAtPeriodEnd: true,
-      currentPeriodStart: new Date(sourceStartsAt),
-      currentPeriodEnd: new Date(boundary + 86400000),
-    });
-    assert.isFalse(result.has(seed.targetAssignmentId));
-    const after = yield* billingState(db);
-    assert.deepStrictEqual(
-      after.stripeSubscriptions.find((row) => row.id === seed.operationId),
-      before.stripeSubscriptions.find((row) => row.id === seed.operationId),
-    );
-    const observedAlias = after.stripeSubscriptions.find((row) => row.id === alias.id)!;
-    assert.strictEqual(observedAlias.status, "active");
-    assert.strictEqual(observedAlias.cancelAtPeriodEnd, true);
-    // Unrelated payment-default writes must not change which observation wins.
-    yield* billingTransaction(db, (tx) =>
-      tx.update(app.synza_stripe_subscription, alias.id, {
-        defaultPaymentMethodId: "pm_other",
-        syncedAt: new Date(boundary + 1),
-        updatedAt: new Date(boundary + 1),
-      }),
-    );
-    assert.deepStrictEqual(yield* read(), result);
-    yield* billingTransaction(db, (tx) =>
-      clearFutureAssignment(tx, app, {
-        customerRowId: seed.customerRowId,
-        sourceAssignmentId: seed.sourceAssignmentId,
-        futureAssignmentId: seed.targetAssignmentId,
-        now: new Date(sourceStartsAt),
-      }),
-    );
-    transport.subscription.cancel_at_period_end = false;
-    transport.subscription.cancel_at = null;
-    yield* billingTransaction(db, yield* prepare());
-    assert.strictEqual((yield* read()).get(seed.sourceAssignmentId)!.cancelAtPeriodEnd, false);
-    const reversed = yield* db.all(app.synza_stripe_subscription.where({ id: alias.id }));
-    assert.strictEqual(reversed[0]!.cancelAtPeriodEnd, false);
-  }),
+it.effect(
+  "reads coherent lifecycle facts from the creator without copying resume observations",
+  () =>
+    Effect.gen(function* () {
+      const { db, seed, alias, transport, prepare, read } = yield* seedAliases();
+      transport.item.current_period_end += 86400;
+      transport.subscription.cancel_at = transport.item.current_period_end;
+      const before = yield* billingState(db);
+      const accept = yield* prepare();
+      yield* billingTransaction(db, accept);
+      const result = yield* read();
+      assert.deepStrictEqual(result.get(seed.sourceAssignmentId), {
+        billingStatus: "active",
+        cancelAtPeriodEnd: true,
+        currentPeriodStart: new Date(sourceStartsAt),
+        currentPeriodEnd: new Date(boundary + 86400000),
+      });
+      assert.isFalse(result.has(seed.targetAssignmentId));
+      const after = yield* billingState(db);
+      assert.deepStrictEqual(
+        after.stripeSubscriptions.find((row) => row.id === seed.operationId),
+        before.stripeSubscriptions.find((row) => row.id === seed.operationId),
+      );
+      const observedAlias = after.stripeSubscriptions.find((row) => row.id === alias.id)!;
+      assert.isNull(observedAlias.status);
+      assert.isNull(observedAlias.cancelAtPeriodEnd);
+      // Other operation progress does not change the creator's observations.
+      yield* billingTransaction(db, (tx) =>
+        updateStripePurchase(tx, seed.operationId, {
+          clearancePhase: "cancellationCleared",
+        }),
+      );
+      assert.deepStrictEqual(yield* read(), result);
+      yield* billingTransaction(db, (tx) =>
+        clearFutureAssignment(tx, app, {
+          customerRowId: seed.customerRowId,
+          sourceAssignmentId: seed.sourceAssignmentId,
+          futureAssignmentId: seed.targetAssignmentId,
+          now: new Date(sourceStartsAt),
+        }),
+      );
+      transport.subscription.cancel_at_period_end = false;
+      transport.subscription.cancel_at = null;
+      yield* billingTransaction(db, yield* prepare());
+      assert.strictEqual((yield* read()).get(seed.sourceAssignmentId)!.cancelAtPeriodEnd, false);
+      const reversed = yield* db.all(app.synza_stripe_subscription.where({ purchaseId: alias.id }));
+      assert.isNull(reversed[0]!.cancelAtPeriodEnd);
+    }),
 );
 
-it.effect("inherits omitted resume status and propagates one coherent period pair", () =>
+it.effect("preserves omitted resume status and keeps one canonical period pair", () =>
   Effect.gen(function* () {
     const db = yield* openWebhookStore();
     const seed = yield* seedUpgradePurchase(db);
@@ -203,10 +352,8 @@ it.effect("inherits omitted resume status and propagates one coherent period pai
           futureAssignmentId: seed.targetAssignmentId,
           now: new Date(sourceStartsAt),
         });
-        yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
+        yield* tx.update(app.synza_purchases, seed.operationId, {
           planVersionId: seed.paidVersionId,
-          requestedTransition: "resume",
-          requestedPlanId: "paid",
         });
       }),
     );
@@ -229,35 +376,52 @@ it.effect("inherits omitted resume status and propagates one coherent period pai
       (row) => row.resultAssignmentId === seed.sourceAssignmentId && row.outcome === "accepted",
     );
     assert.lengthOf(aliases, 2);
-    for (const alias of aliases) {
-      assert.strictEqual(alias.status, "active");
-      assert.strictEqual(alias.cancelAtPeriodEnd, false);
-      assert.deepStrictEqual(alias.currentPeriodStartAt, new Date(sourceStartsAt + 86400000));
-      assert.deepStrictEqual(alias.currentPeriodEndAt, new Date(boundary));
-    }
+    const owner = aliases.find((row) => row.id === seed.sourceOperationId)!;
+    assert.strictEqual(owner.status, "active");
+    assert.strictEqual(owner.cancelAtPeriodEnd, false);
+    assert.deepStrictEqual(owner.currentPeriodStartAt, new Date(sourceStartsAt + 86400000));
+    assert.deepStrictEqual(owner.currentPeriodEndAt, new Date(boundary));
+    const receipt = aliases.find((row) => row.id === seed.operationId)!;
+    assert.isNull(receipt.status);
+    assert.isNull(receipt.subscriptionId);
+    assert.isNull(receipt.currentPeriodStartAt);
     assert.isTrue(transport.requests.every((request) => request.method === "GET"));
   }),
 );
 
 it.effect.each(["facts", "membership"] as const)(
-  "rejects prepared lifecycle evidence after competing alias $0 changes",
+  "rejects prepared lifecycle evidence after competing creator $0 changes",
   (change) =>
     Effect.gen(function* () {
-      const { db, seed, alias, prepare } = yield* seedAliases();
+      const { db, seed, prepare } = yield* seedAliases();
       const accept = yield* prepare();
       yield* billingTransaction(db, (tx) =>
         change === "facts"
-          ? tx.update(app.synza_stripe_subscription, alias.id, { cancelAtPeriodEnd: true })
-          : tx.insert(app.synza_stripe_subscription, {
-              customerId: seed.customerRowId,
-              planVersionId: seed.paidVersionId,
-              requestedTransition: "resume",
-              outcome: "accepted",
-              resultAssignmentId: seed.sourceAssignmentId,
-              subscriptionId: seed.subscriptionId,
-              recordedAt: new Date(sourceStartsAt),
-              updatedAt: new Date(sourceStartsAt),
-            }),
+          ? acceptAssignmentObservation(
+              tx,
+              app,
+              {
+                customerId: seed.customerRowId,
+                assignmentId: seed.sourceAssignmentId,
+                planVersionId: seed.paidVersionId,
+                subscriptionId: seed.subscriptionId,
+              },
+              { cancelAtPeriodEnd: true },
+            )
+          : insertPurchase(
+              tx,
+              {
+                customerId: seed.customerRowId,
+                planVersionId: seed.paidVersionId,
+                requestKey: crypto.randomUUID(),
+                outcome: "accepted",
+                resultAssignmentId: seed.sourceAssignmentId,
+                admittedAt: new Date(sourceStartsAt),
+              },
+              {
+                subscriptionId: seed.subscriptionId,
+              },
+            ),
       );
       const before = yield* billingState(db);
       const error = yield* Effect.flip(billingTransaction(db, accept));
@@ -267,7 +431,7 @@ it.effect.each(["facts", "membership"] as const)(
     }),
 );
 
-it.effect("rolls back observation fanout with the enclosing acceptance", () =>
+it.effect("rolls back canonical observations with the enclosing acceptance", () =>
   Effect.gen(function* () {
     const { db, prepare } = yield* seedAliases();
     const accept = yield* prepare();
@@ -286,72 +450,75 @@ it.effect("rolls back observation fanout with the enclosing acceptance", () =>
   }),
 );
 
-it.effect("rejects conflicting item and price identity without partial lifecycle fanout", () =>
+it.effect("rejects conflicting creator item and price identity without partial acceptance", () =>
   Effect.gen(function* () {
-    const { db, alias, prepare } = yield* seedAliases();
+    const { db, seed, prepare } = yield* seedAliases();
+    const accept = yield* prepare();
     yield* billingTransaction(db, (tx) =>
-      tx.update(app.synza_stripe_subscription, alias.id, {
+      updateStripePurchase(tx, seed.sourceOperationId, {
         appliedSubscriptionItemId: "si_other",
         appliedPriceId: "price_other",
       }),
     );
-    const accept = yield* prepare();
     const before = yield* billingState(db);
     const error = yield* Effect.flip(billingTransaction(db, accept));
     assert(error instanceof SynzaError);
-    assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
+    assert.strictEqual(error.code, "CONFLICT");
     assert.deepStrictEqual(yield* billingState(db), before);
   }),
 );
 
-it.effect("does not overwrite divergent status when a verified patch omits status", () =>
+it.effect("preserves canonical status when a verified patch omits status", () =>
   Effect.gen(function* () {
     const { db, seed, alias } = yield* seedAliases();
     yield* billingTransaction(db, (tx) =>
-      tx.update(app.synza_stripe_subscription, alias.id, {
+      updateStripePurchase(tx, seed.sourceOperationId, {
         status: "past_due",
       }),
     );
     const before = yield* billingState(db);
-    const error = yield* Effect.flip(
-      billingTransaction(db, (tx) =>
-        acceptAssignmentObservation(
-          tx,
-          app,
-          {
-            customerId: seed.customerRowId,
-            assignmentId: seed.sourceAssignmentId,
-            planVersionId: seed.paidVersionId,
-            subscriptionId: seed.subscriptionId,
-          },
-          { cancelAtPeriodEnd: true, updatedAt: new Date(boundary) },
-        ),
+    yield* billingTransaction(db, (tx) =>
+      acceptAssignmentObservation(
+        tx,
+        app,
+        {
+          customerId: seed.customerRowId,
+          assignmentId: seed.sourceAssignmentId,
+          planVersionId: seed.paidVersionId,
+          subscriptionId: seed.subscriptionId,
+        },
+        { cancelAtPeriodEnd: true },
       ),
     );
-    assert(error instanceof SynzaError);
-    assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
-    assert.deepStrictEqual(yield* billingState(db), before);
+    const after = yield* billingState(db);
+    const owner = after.stripeSubscriptions.find((row) => row.id === seed.sourceOperationId)!;
+    assert.strictEqual(owner.status, "past_due");
+    assert.isTrue(owner.cancelAtPeriodEnd);
+    assert.deepStrictEqual(
+      after.stripePurchaseExtensions.find((row) => row.purchaseId === alias.id),
+      before.stripePurchaseExtensions.find((row) => row.purchaseId === alias.id),
+    );
   }),
 );
 
-it.effect("historical settlement preserves all current alias observations", () =>
+it.effect("historical settlement preserves the current creator revision and resume receipts", () =>
   Effect.gen(function* () {
     const db = yield* openWebhookStore();
     const seed = yield* seedInvoicePaid(db);
     yield* billingTransaction(db, (tx) =>
-      tx.insert(app.synza_stripe_subscription, {
-        customerId: seed.customerRowId,
-        planVersionId: seed.paidVersionId,
-        requestedTransition: "resume",
-        outcome: "accepted",
-        resultAssignmentId: seed.sourceAssignmentId,
-        subscriptionId: seed.subscriptionId,
-        appliedSubscriptionItemId: seed.subscriptionItemId,
-        appliedPriceId: seed.stripePriceId,
-        cancelAtPeriodEnd: false,
-        recordedAt: new Date(sourceStartsAt),
-        updatedAt: new Date(sourceStartsAt),
-      }),
+      insertPurchase(
+        tx,
+        {
+          customerId: seed.customerRowId,
+          planVersionId: seed.paidVersionId,
+          requestKey: crypto.randomUUID(),
+          outcome: "accepted",
+          sourceAssignmentId: seed.sourceAssignmentId,
+          resultAssignmentId: seed.sourceAssignmentId,
+          admittedAt: new Date(sourceStartsAt),
+        },
+        {},
+      ),
     );
     yield* TestClock.setTime(boundary);
     const transport = makeInvoicePaidTransport(seed);
@@ -391,9 +558,7 @@ it.effect("old resume progress cannot clear a later external cancellation", () =
     const db = yield* openWebhookStore();
     const seed = yield* seedUpgradePurchase(db);
     yield* billingTransaction(db, (tx) =>
-      tx.update(app.synza_stripe_subscription, seed.operationId, {
-        requestedTransition: "resume",
-        requestedPlanId: "paid",
+      tx.update(app.synza_purchases, seed.operationId, {
         planVersionId: seed.paidVersionId,
       }),
     );
@@ -406,7 +571,7 @@ it.effect("old resume progress cannot clear a later external cancellation", () =
           Effect.flatMap((result) =>
             Effect.gen(function* () {
               const [operation] = yield* db.all(
-                app.synza_stripe_subscription.where({ id: seed.operationId }),
+                app.synza_stripe_subscription.where({ purchaseId: seed.operationId }),
               );
               if (!stopped && operation?.clearancePhase === "cancellationCleared") {
                 stopped = true;
@@ -431,7 +596,7 @@ it.effect("old resume progress cannot clear a later external cancellation", () =
     );
     assert.isTrue(stopped);
     const [operation] = yield* db.all(
-      app.synza_stripe_subscription.where({ id: seed.operationId }),
+      app.synza_stripe_subscription.where({ purchaseId: seed.operationId }),
     );
     assert.isNull(operation!.pendingRequestId);
     transport.subscription.cancel_at_period_end = true;
@@ -445,49 +610,95 @@ it.effect("old resume progress cannot clear a later external cancellation", () =
 );
 
 // @lat: [[storage#Jazz transaction acceptance]]
-it.effect("resumes after schedule release and cancellation clearance under one operation", () =>
-  Effect.gen(function* () {
-    const db = yield* openWebhookStore();
-    const seed = yield* seedUpgradePurchase(db);
-    yield* billingTransaction(db, (tx) =>
-      tx.update(app.synza_stripe_subscription, seed.operationId, {
-        planVersionId: seed.paidVersionId,
-        requestedTransition: "resume",
-        requestedPlanId: "paid",
-      }),
-    );
-    const transport = makeUpgradeTransport(seed);
-    transport.subscription.schedule = transport.schedule.id;
-    const before = yield* billingState(db);
-    const result = yield* continuePaidPurchase(
-      {
+it.effect(
+  "resumes under one operation and renews its creating assignment without copying owner facts",
+  () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedUpgradePurchase(db);
+      yield* billingTransaction(db, (tx) =>
+        tx.update(app.synza_purchases, seed.operationId, {
+          planVersionId: seed.paidVersionId,
+        }),
+      );
+      const transport = makeUpgradeTransport(seed);
+      transport.subscription.schedule = transport.schedule.id;
+      const before = yield* billingState(db);
+      const result = yield* continuePaidPurchase(
+        {
+          db,
+          tables: app,
+          apiKey: "unused-local-key",
+          stripeConfig: { httpClient: transport.httpClient },
+        },
+        seed.operationId,
+        purchaseDestinations,
+      );
+      assert.strictEqual(result.result.status, "accepted");
+      const after = yield* billingState(db);
+      assert.strictEqual(
+        after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!.phase,
+        "assigned",
+      );
+      assert.deepStrictEqual(
+        after.subscriptions.find((row) => row.id === seed.sourceAssignmentId),
+        before.subscriptions.find((row) => row.id === seed.sourceAssignmentId),
+      );
+      assert.deepStrictEqual(after.entitlements, before.entitlements);
+      const operation = after.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
+      assert.strictEqual(operation.outcome, "accepted");
+      assert.isNull(operation.pendingRequestId);
+      assert.lengthOf(transport.upgrades, 0);
+      assert.strictEqual(transport.schedule.status, "released");
+      assert.isFalse(transport.subscription.cancel_at_period_end);
+      assert.isNull(transport.subscription.cancel_at);
+      const renewal = makeInvoicePaidTransport(seed);
+      Object.assign(
+        renewal.invoice.parent.subscription_details.metadata,
+        transport.subscription.metadata,
+      );
+      Object.assign(renewal.subscription.metadata, transport.subscription.metadata);
+      renewal.subscription.cancel_at_period_end = false;
+      renewal.subscription.cancel_at = null;
+      assert.strictEqual(
+        renewal.invoice.parent.subscription_details.metadata.synza_operation_id,
+        seed.operationId,
+      );
+      const options = {
         db,
         tables: app,
         apiKey: "unused-local-key",
-        stripeConfig: { httpClient: transport.httpClient },
-      },
-      seed.operationId,
-      purchaseDestinations,
-    );
-    assert.strictEqual(result.result.status, "accepted");
-    const after = yield* billingState(db);
-    assert.strictEqual(
-      after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!.phase,
-      "assigned",
-    );
-    assert.deepStrictEqual(
-      after.subscriptions.find((row) => row.id === seed.sourceAssignmentId),
-      before.subscriptions.find((row) => row.id === seed.sourceAssignmentId),
-    );
-    assert.deepStrictEqual(after.entitlements, before.entitlements);
-    const operation = after.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
-    assert.strictEqual(operation.outcome, "accepted");
-    assert.isNull(operation.pendingRequestId);
-    assert.lengthOf(transport.upgrades, 0);
-    assert.strictEqual(transport.schedule.status, "released");
-    assert.isFalse(transport.subscription.cancel_at_period_end);
-    assert.isNull(transport.subscription.cancel_at);
-  }),
+        stripeConfig: { httpClient: renewal.httpClient },
+      };
+      yield* TestClock.setTime(boundary);
+      const receipt = yield* receiveWebhookEvent(options, {
+        ...seed.input,
+        eventId: "evt_renewal_after_resume",
+        operationId: seed.operationId,
+        planVersionId: seed.paidVersionId,
+      });
+      const claim = (yield* claimWebhookEvent(options, receipt))!;
+      yield* consumeInvoicePaid(options, claim);
+      const renewed = yield* billingState(db);
+      assert.deepStrictEqual(
+        renewed.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!.coverageEndsAt,
+        new Date(renewalEndsAt),
+      );
+      assertRenewedAllowances(after, renewed, seed);
+      assert.deepStrictEqual(
+        renewed.stripePurchaseExtensions.find((row) => row.purchaseId === seed.operationId),
+        after.stripePurchaseExtensions.find((row) => row.purchaseId === seed.operationId),
+      );
+      assert.strictEqual(
+        renewed.webhookEvents.find((row) => row.id === receipt.eventRowId)!.status,
+        "processed",
+      );
+      const requests = renewal.requests.length;
+      yield* consumeInvoicePaid(options, claim);
+      assert.deepStrictEqual(yield* billingState(db), renewed);
+      assert.strictEqual(renewal.requests.length, requests);
+      assert(renewal.requests.every((request) => request.method === "GET"));
+    }),
 );
 
 // @lat: [[storage#Jazz transaction acceptance]]
@@ -501,14 +712,12 @@ for (const transition of ["resume", "upgrade"] as const) {
         const seed = yield* seedUpgradePurchase(db);
         yield* billingTransaction(db, (tx) =>
           Effect.gen(function* () {
-            yield* tx.update(app.synza_stripe_subscription, seed.sourceOperationId, {
+            yield* updateStripePurchase(tx, seed.sourceOperationId, {
               cancelAtPeriodEnd: true,
             });
             if (transition === "resume")
-              yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
+              yield* tx.update(app.synza_purchases, seed.operationId, {
                 planVersionId: seed.paidVersionId,
-                requestedTransition: "resume",
-                requestedPlanId: "paid",
               });
           }),
         );
@@ -525,12 +734,12 @@ for (const transition of ["resume", "upgrade"] as const) {
                   const result = yield* body(tx);
                   const operations = yield* tx.all(
                     app.synza_stripe_subscription.where({
-                      id: seed.operationId,
+                      purchaseId: seed.operationId,
                     }),
                   );
                   const owners = yield* tx.all(
                     app.synza_stripe_subscription.where({
-                      id: seed.sourceOperationId,
+                      purchaseId: seed.sourceOperationId,
                     }),
                   );
                   const confirmed =
@@ -623,10 +832,12 @@ for (const transition of ["resume", "upgrade"] as const) {
                 row.outcome === "accepted" && row.resultAssignmentId === seed.sourceAssignmentId,
             );
             assert.lengthOf(aliases, 2);
-            for (const alias of aliases) {
-              assert.strictEqual(alias.status, "active");
-              assert.strictEqual(alias.cancelAtPeriodEnd, false);
-            }
+            const owner = aliases.find((row) => row.id === seed.sourceOperationId)!;
+            assert.strictEqual(owner.status, "active");
+            assert.strictEqual(owner.cancelAtPeriodEnd, false);
+            const receipt = aliases.find((row) => row.id === seed.operationId)!;
+            assert.isNull(receipt.status);
+            assert.isNull(receipt.cancelAtPeriodEnd);
             assert.lengthOf(
               transport.requests.filter((request) => request.method !== "GET"),
               1,
@@ -723,7 +934,17 @@ it.effect.each(["accepted", "staleSource"] as const)(
       );
       if (mode === "staleSource") {
         yield* billingTransaction(db, (tx) =>
-          tx.update(app.synza_stripe_subscription, alias.id, { cancelAtPeriodEnd: true }),
+          acceptAssignmentObservation(
+            tx,
+            app,
+            {
+              customerId: seed.customerRowId,
+              assignmentId: seed.sourceAssignmentId,
+              planVersionId: seed.paidVersionId,
+              subscriptionId: seed.subscriptionId,
+            },
+            { cancelAtPeriodEnd: true },
+          ),
         );
         const before = yield* billingState(db);
         const error = yield* Effect.flip(billingTransaction(db, accept));
@@ -737,11 +958,14 @@ it.effect.each(["accepted", "staleSource"] as const)(
           state.subscriptions.find((row) => row.id === seed.targetAssignmentId)!.phase,
           "assigned",
         );
-        for (const id of [seed.sourceOperationId, alias.id]) {
-          const observed = state.stripeSubscriptions.find((row) => row.id === id)!;
-          assert.strictEqual(observed.status, "canceled");
-          assert.strictEqual(observed.cancelAtPeriodEnd, true);
-        }
+        const observed = state.stripeSubscriptions.find(
+          (row) => row.id === seed.sourceOperationId,
+        )!;
+        assert.strictEqual(observed.status, "canceled");
+        assert.strictEqual(observed.cancelAtPeriodEnd, true);
+        const receipt = state.stripeSubscriptions.find((row) => row.id === alias.id)!;
+        assert.isNull(receipt.status);
+        assert.isNull(receipt.cancelAtPeriodEnd);
         const target = state.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
         assert.isNull(target.subscriptionId);
       }

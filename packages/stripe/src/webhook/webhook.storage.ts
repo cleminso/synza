@@ -1,4 +1,4 @@
-import { DateTime, Effect, Predicate, Schema } from "effect";
+import { Effect, Predicate, Schema, Struct } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
 
@@ -6,75 +6,65 @@ import { billingStorageErrorCode, SynzaError } from "synza/error";
 
 import {
   WebhookProcessingInputSchema,
-  webhookWorkSchemas,
   WebhookIdentityFields,
   type WebhookProcessingInput,
 } from "./processing.schema.ts";
 
-export const webhookWorkColumns = [
-  "stripeCustomerId",
-  "subscriptionId",
-  "operationId",
-  "planVersionId",
-  "checkoutSessionId",
-  "invoiceId",
-  "paymentMethodId",
-  "requestKey",
-  "metadataRequestId",
-  "observePaymentDefault",
-  "scheduleId",
-  "releasedSubscriptionId",
-] as const;
-type NativeWork = {
+type WebhookWorkColumns = {
+  readonly invoiceId: string | null;
+  readonly paymentMethodId: string | null;
+  readonly workKind: WebhookProcessingInput["kind"] | null;
   readonly stripeCustomerId: string | null;
   readonly subscriptionId: string | null;
   readonly operationId: string | null;
   readonly planVersionId: string | null;
-  readonly checkoutSessionId: string | null;
-  readonly invoiceId: string | null;
-  readonly paymentMethodId: string | null;
-  readonly requestKey: string | null;
   readonly metadataRequestId: string | null;
-  readonly observePaymentDefault: boolean | null;
+  readonly requestKey: string | null;
   readonly scheduleId: string | null;
   readonly releasedSubscriptionId: string | null;
+  readonly checkoutSessionId: string | null;
 };
 
-export type WebhookEvent = NativeWork & {
+const clearedWork = {
+  workKind: null,
+  stripeCustomerId: null,
+  subscriptionId: null,
+  operationId: null,
+  planVersionId: null,
+  metadataRequestId: null,
+  requestKey: null,
+  scheduleId: null,
+  releasedSubscriptionId: null,
+  checkoutSessionId: null,
+} as const;
+
+export type WebhookEvent = WebhookWorkColumns & {
   readonly id: string;
   readonly eventId: string;
   readonly type: string;
   readonly accountId: string;
   readonly livemode: boolean;
   readonly apiVersion: string;
-  readonly kind: WebhookProcessingInput["kind"];
   readonly status: "pending" | "processing" | "processed" | "blocked";
   readonly claimId: string | null;
   readonly claimedAt: Date | null;
   readonly attemptCount: number;
-  readonly processedAt: Date | null;
   readonly blockedReason: string | null;
   readonly receivedAt: Date;
-  readonly updatedAt: Date;
 };
 
-// Match native optional-column and defaulted initializers. Receipt still writes
-// validated input; this type does not authorize creating input-free new work.
-type WebhookEventInsert = Partial<NativeWork> & {
+type WebhookEventInsert = Partial<WebhookWorkColumns> & {
   readonly eventId: string;
   readonly type: string;
   readonly accountId: string;
   readonly livemode: boolean;
   readonly apiVersion: string;
-  readonly kind: WebhookProcessingInput["kind"];
   readonly status: WebhookEvent["status"];
   readonly claimId?: string | null;
   readonly claimedAt?: Date | null;
   readonly attemptCount?: number;
-  readonly processedAt?: Date | null;
   readonly blockedReason?: string | null;
   readonly receivedAt: Date;
-  readonly updatedAt: Date;
 };
 
 export type WebhookTables = {
@@ -91,37 +81,68 @@ export type WebhookTables = {
 
 const validInstant = (value: Date | null) =>
   value instanceof Date && Number.isFinite(value.getTime());
-const validType = (schema: Schema.Top, type: string) => Schema.is(schema)(type);
+const processingSchema = Schema.Struct(WebhookIdentityFields);
+const validResourceKey = (value: string | null) =>
+  value === null || Schema.is(Schema.NonEmptyString)(value);
+
+function processingFacts(row: WebhookEvent) {
+  const fields = WebhookProcessingInputSchema.members.find((schema) =>
+    Schema.is(schema.fields.kind)(row.workKind),
+  )?.fields;
+  if (!fields) return undefined;
+  const facts: Record<string, unknown> = {
+    ...Struct.pick(row, ["eventId", "type", "apiVersion", "accountId", "livemode"]),
+    kind: row.workKind,
+  };
+  // Null means unused or explicitly absent. Keep it for applicable fields,
+  // and reject non-null facts which belong to a different work kind.
+  const work = Struct.pick(row, [
+    "stripeCustomerId",
+    "subscriptionId",
+    "operationId",
+    "planVersionId",
+    "metadataRequestId",
+    "requestKey",
+    "scheduleId",
+    "releasedSubscriptionId",
+    "checkoutSessionId",
+    "invoiceId",
+    "paymentMethodId",
+  ]);
+  for (const [key, value] of Object.entries(work)) {
+    if (Object.hasOwn(fields, key)) facts[key] = value;
+    else if (value !== null) return undefined;
+  }
+  return facts;
+}
 
 // @lat: [[stripeSchema#Stripe tables#Webhook event]]
 // Column nullability cannot establish a valid processing state.
 export function hasValidWebhookState(row: WebhookEvent) {
   if (
-    !Schema.is(Schema.Struct(WebhookIdentityFields))(row) ||
-    !Object.hasOwn(webhookWorkSchemas, row.kind) ||
-    !validType(webhookWorkSchemas[row.kind].fields.type, row.type) ||
+    !Schema.is(processingSchema)(row) ||
+    !WebhookProcessingInputSchema.members.some((schema) =>
+      Schema.is(schema.fields.type)(row.type),
+    ) ||
     !Number.isSafeInteger(row.attemptCount) ||
     row.attemptCount < 0 ||
-    ![row.receivedAt, row.updatedAt].every(validInstant)
+    !validInstant(row.receivedAt) ||
+    !validResourceKey(row.invoiceId) ||
+    !validResourceKey(row.paymentMethodId)
   )
     return false;
   const noClaim = row.claimId === null && row.claimedAt === null;
   if (row.status === "processed")
     return (
-      (row.type !== "invoice.deleted" ||
-        (row.kind === "invoice" &&
-          typeof row.invoiceId === "string" &&
-          row.invoiceId.length > 0)) &&
-      (row.type !== "payment_method.detached" ||
-        (row.kind === "paymentMethod" &&
-          typeof row.paymentMethodId === "string" &&
-          row.paymentMethodId.length > 0)) &&
+      (row.type === "invoice.deleted" ? row.invoiceId !== null : row.invoiceId === null) &&
+      (row.type === "payment_method.detached"
+        ? row.paymentMethodId !== null
+        : row.paymentMethodId === null) &&
       row.attemptCount > 0 &&
       noClaim &&
       row.blockedReason === null &&
-      validInstant(row.processedAt)
+      Object.entries(clearedWork).every(([key]) => row[key as keyof typeof clearedWork] === null)
     );
-  if (row.processedAt !== null) return false;
   if (row.status === "pending") return noClaim && row.blockedReason === null;
   if (row.status === "blocked")
     return noClaim && typeof row.blockedReason === "string" && row.blockedReason.length > 0;
@@ -136,16 +157,11 @@ export function hasValidWebhookState(row: WebhookEvent) {
 }
 
 export const decodeWebhookEventInput = Effect.fnUntraced(function* (row: WebhookEvent) {
-  const fields = webhookWorkSchemas[row.kind]?.fields;
-  if (!fields || webhookWorkColumns.some((key) => !(key in fields) && row[key] != null))
+  const facts = processingFacts(row);
+  if (!facts)
     return yield* Effect.fail(
       new SynzaError({ code: "OUTCOME_UNKNOWN", message: "Stored webhook work is invalid." }),
     );
-  // Select native kind fields for strict processing-input decoding.
-  // Scheduling and unrelated null columns are not processing input.
-  const facts = Object.fromEntries(
-    Object.keys(fields).map((key) => [key, row[key as keyof WebhookEvent]]),
-  );
   const processingInput = yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema, {
     onExcessProperty: "error",
   })(facts).pipe(
@@ -218,18 +234,15 @@ export const markWebhookProcessed = Effect.fnUntraced(function* (
   const rows = yield* tx.all(tables.synza_stripe_webhook_event.where({ id: eventRowId }));
   const row = rows[0];
   if (rows.length !== 1 || !row) return yield* Effect.fail(unavailableClaim());
-  const clearedWork = Object.fromEntries(webhookWorkColumns.map((key) => [key, null]));
-  const now = yield* DateTime.nowAsDate;
   yield* tx.update(tables.synza_stripe_webhook_event, eventRowId, {
     ...clearedWork,
-    paymentMethodId: row.type === "payment_method.detached" ? row.paymentMethodId : null,
+    // Retain terminal evidence only, not historical processing identities.
     invoiceId: row.type === "invoice.deleted" ? row.invoiceId : null,
+    paymentMethodId: row.type === "payment_method.detached" ? row.paymentMethodId : null,
     status: "processed",
-    processedAt: now,
     claimId: null,
     claimedAt: null,
     blockedReason: null,
-    updatedAt: now,
   });
 });
 

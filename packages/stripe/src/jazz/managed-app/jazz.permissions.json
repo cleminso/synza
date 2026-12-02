@@ -2,7 +2,7 @@
   "$schema": "https://jazz.tools/schemas/jazz.permissions.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "469282425929161009b5eed0ab42bf5179c2ddbedf7b4c2ff2968347fd7be4af"
+    "sha256": "c354115a0052bc83f1f3c3daee11c886f211f1c7d4bb72ae013e68b6d7fa2132"
   },
   "tables": {
     "synza_customers": { "read": "false", "insert": "false", "update": "false", "delete": "false" },
@@ -20,6 +20,7 @@
       "delete": "false"
     },
     "synza_products": { "read": "false", "insert": "false", "update": "false", "delete": "false" },
+    "synza_purchases": { "read": "false", "insert": "false", "update": "false", "delete": "false" },
     "synza_report_receipts": {
       "read": "false",
       "insert": "false",

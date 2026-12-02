@@ -32,7 +32,8 @@ export function assertRenewedAllowances(
   // @lat: [[allowances#Renewal]]
   // Each eligible reset earns the full allocation, including after lost confirmation.
   for (const row of renewed) {
-    assert.strictEqual(row.limit, 10n);
+    const terms = after.productFeatures.find((value) => value.id === row.productFeatureId)!;
+    assert.strictEqual(terms.limit, 10n);
     assert.strictEqual(row.periodOrdinal, 1n);
     assert.strictEqual(row.baseConsumed, 0n);
     // @lat: [[allowances#Renewal boundaries]]

@@ -3,7 +3,6 @@ import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { ResetInterval, ReplacementPolicy } from "#catalog/catalog.model.ts";
 import type { CustomerTables } from "#customer/customer.ts";
 
-type Recorded = { readonly recordedAt: Date; readonly updatedAt: Date };
 type Table<
   Row extends { readonly id: string },
   Insert,
@@ -18,7 +17,6 @@ export type Assignment = {
   readonly sourceAssignmentId: string | null;
   readonly phase: "scheduled" | "assigned" | "ended";
   readonly effectiveAt: Date | null;
-  readonly activationAcceptedAt: Date | null;
   readonly activationSequence: bigint | null;
   readonly endedAt: Date | null;
   readonly endSequence: bigint | null;
@@ -38,18 +36,15 @@ export type Entitlement = {
   readonly subscriptionId: string;
   readonly productFeatureId: string;
   readonly featureId: string;
-  readonly limit: bigint | null;
   readonly anchorAt: Date | null;
   readonly periodId: string | null;
   readonly periodOrdinal: bigint | null;
   readonly baseConsumed: bigint | null;
   readonly periodGranted: boolean;
-  readonly recordedAt: Date;
-  readonly updatedAt: Date;
 };
 type OptionalEntitlementFields = Pick<
   Entitlement,
-  "periodGranted" | "anchorAt" | "periodId" | "periodOrdinal" | "baseConsumed" | "limit"
+  "periodGranted" | "anchorAt" | "periodId" | "periodOrdinal" | "baseConsumed"
 >;
 export type Receipt = {
   readonly id: string;
@@ -57,10 +52,7 @@ export type Receipt = {
   readonly attemptId: string;
   readonly featureId: string;
   readonly amount: bigint;
-  readonly decidedAt: Date;
-  readonly decisionSequence: bigint;
   readonly success: boolean;
-  readonly consumed: bigint;
 };
 // Infer native relation metadata from the subscription query, not its include consumer.
 type EntitlementQuery<SubscriptionQuery extends QueryBuilder<Assignment>> =
@@ -106,7 +98,7 @@ export type AllowanceTables<
   readonly synza_entitlements: EntitlementTable<EntitlementQuery<SubscriptionQuery>>;
   readonly synza_report_receipts: Table<
     Receipt,
-    Omit<Receipt, "id"> & Recorded,
+    Omit<Receipt, "id">,
     { customerId: string; attemptId: string } | { customerId: string }
   >;
 };

@@ -9,12 +9,11 @@ import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 
 import { app } from "./generatedHost/jazz.generated.ts";
-import { makeInvoicePaidTransport, seedInvoicePaid } from "./invoicePaid.fixture.ts";
+import { seedInvoicePaid } from "./invoicePaid.fixture.ts";
 
 // Native Jazz fixture with read-only HTTP responses, not live Stripe evidence.
 export const paymentObservationFixture = Effect.fnUntraced(function* (db: JazzDb) {
   const seed = yield* seedInvoicePaid(db);
-  const existing = makeInvoicePaidTransport(seed);
   const paymentMethod: Record<string, unknown> = {
     id: "pm_saved",
     object: "payment_method",
@@ -23,50 +22,27 @@ export const paymentObservationFixture = Effect.fnUntraced(function* (db: JazzDb
     type: "card",
     card: { brand: "visa", last4: "4242", exp_month: 12, exp_year: 2035 },
   };
-  const customer: Record<string, unknown> = {
-    id: seed.stripeCustomerId,
-    object: "customer",
-    livemode: false,
-    email: "provider@example.test",
-    name: "Provider profile",
-    metadata: { provider: "not authoritative" },
-    invoice_settings: { default_payment_method: "pm_saved" },
-  };
-  const subscription = {
-    ...existing.subscription,
-    default_payment_method: "pm_saved" as string | { id: string } | null,
-  };
   const requests: Array<{ method: string; path: string }> = [];
   const transport = {
     paymentMethod,
-    customer,
-    subscription,
     requests,
     beforeRead: undefined as (() => Promise<void>) | undefined,
   };
   const httpClient: Stripe.HttpClient = {
     getClientName: () => "payment-observation-read-only",
-    makeRequest: async (host, port, path, method, headers, data, protocol, timeout) => {
+    makeRequest: async (_host, _port, path, method) => {
       requests.push({ method, path });
       assert.strictEqual(method, "GET");
       const pathname = new URL(path, "https://stripe.invalid").pathname;
       let value: unknown;
-      if (pathname === "/v1/payment_methods/pm_saved") value = paymentMethod;
-      else if (pathname === `/v1/customers/${seed.stripeCustomerId}`) value = customer;
-      else if (pathname === `/v1/subscriptions/${seed.subscriptionId}`) value = subscription;
-      else
-        return existing.httpClient.makeRequest(
-          host,
-          port,
-          path,
-          method,
-          headers,
-          data,
-          protocol,
-          timeout,
-        );
+      if (pathname === "/v1/account") value = { id: "acct_local", object: "account" };
+      else if (pathname === "/v1/balance") value = { object: "balance", livemode: false };
+      else {
+        assert.strictEqual(pathname, "/v1/payment_methods/pm_saved");
+        value = paymentMethod;
+      }
       const snapshot = structuredClone(value);
-      await transport.beforeRead?.();
+      if (pathname === "/v1/payment_methods/pm_saved") await transport.beforeRead?.();
       return {
         getStatusCode: () => 200,
         getHeaders: () => ({}),
@@ -100,16 +76,6 @@ export const paymentObservationFixture = Effect.fnUntraced(function* (db: JazzDb
       eventId,
       type: detached ? ("payment_method.detached" as const) : ("payment_method.updated" as const),
       stripeCustomerId: detached ? null : seed.stripeCustomerId,
-    }),
-    defaultInput: (eventId: string, resource: "customer" | "subscription") => ({
-      ...webhookIdentities,
-      kind: "paymentDefault" as const,
-      subscriptionId: resource === "subscription" ? seed.subscriptionId : null,
-      eventId,
-      type:
-        resource === "customer"
-          ? ("customer.updated" as const)
-          : ("customer.subscription.updated" as const),
     }),
   };
 });

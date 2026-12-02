@@ -13,7 +13,11 @@ import { claimWebhookEvent, webhookClaimLeaseMilliseconds } from "#webhook/attem
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 import { makeStripeWebhookIngress } from "#webhook/webhook.ingress.ts";
 
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import {
+  billingState,
+  openWebhookStore,
+  updateStripePurchase,
+} from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { sourceStartsAt } from "../fixtures/scheduledFree.fixture.ts";
 import { boundary, scheduledAt } from "../fixtures/scheduledFree.fixture.ts";
@@ -92,7 +96,19 @@ describe("same-currency paid upgrade", () => {
             );
             yield* tx.update(app.synza_stripe_product, mapping!.id, { stripePriceId: null });
           }
-          yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
+          if (corruption === "accountId" || corruption === "livemode") {
+            const [association] = yield* tx.all(
+              app.synza_stripe_customer.where({ customerId: seed.customerRowId }),
+            );
+            yield* tx.update(
+              app.synza_stripe_customer,
+              association!.id,
+              corruption === "accountId"
+                ? { accountId: "acct_unrelated" }
+                : { livemode: !operation.livemode },
+            );
+          }
+          yield* updateStripePurchase(tx, seed.operationId, {
             ...(corruption === "missing preparedSource"
               ? {
                   preparedSourceInvoiceId: null,
@@ -101,11 +117,11 @@ describe("same-currency paid upgrade", () => {
                   preparedSourceBillingCycleAnchorAt: null,
                 }
               : {}),
-            ...(corruption === "kind" ? { pendingActionKind: null } : {}),
+            ...(corruption === "kind" ? { pendingKind: null } : {}),
             ...(corruption === "requestId" ? { pendingRequestId: crypto.randomUUID() } : {}),
-            ...(corruption === "accountId" ? { accountId: "acct_unrelated" } : {}),
-            ...(corruption === "livemode" ? { livemode: !operation.livemode } : {}),
-            ...(corruption === "proration" ? { pendingProrationSecond: boundary / 1000 } : {}),
+            ...(corruption === "proration"
+              ? { pendingKind: "upgrade" as const, pendingProrationSecond: boundary / 1000 }
+              : {}),
           });
         }),
       );
@@ -214,7 +230,7 @@ describe("same-currency paid upgrade", () => {
       const before = yield* billingState(db);
       if (scenario === "active sender")
         yield* billingTransaction(db, (tx) =>
-          tx.update(app.synza_stripe_subscription, seed.operationId, {
+          updateStripePurchase(tx, seed.operationId, {
             pendingSenderRevision: null,
           }),
         );
@@ -231,7 +247,7 @@ describe("same-currency paid upgrade", () => {
         if (scenario === "changed sender")
           await run(
             billingTransaction(db, (tx) =>
-              tx.update(app.synza_stripe_subscription, seed.operationId, {
+              updateStripePurchase(tx, seed.operationId, {
                 pendingSenderRevision: crypto.randomUUID(),
               }),
             ),
@@ -395,7 +411,10 @@ describe("same-currency paid upgrade", () => {
             (row) => row.subscriptionId === target.id && features.get(row.featureId) === policy,
           )!;
           assert.isDefined(current);
-          assert.strictEqual(current.limit, 20n);
+          assert.strictEqual(
+            after.productFeatures.find((row) => row.id === current.productFeatureId)!.limit,
+            20n,
+          );
           if (policy === "continued") {
             assert.strictEqual(current.periodId, prior.periodId);
             assert.deepStrictEqual(current.anchorAt, prior.anchorAt);
@@ -536,7 +555,10 @@ describe("same-currency paid upgrade", () => {
         assert.notStrictEqual(result.status, "accepted");
         assert.lengthOf(transport.upgrades, attempts);
         const operations = yield* db.all(
-          app.synza_stripe_subscription.where({ requestKey: seed.requestKey }),
+          app.synza_purchases.where({
+            customerId: seed.customerRowId,
+            requestKey: seed.requestKey,
+          }),
         );
         assert.lengthOf(operations, 1);
         assert.strictEqual(operations[0]!.id, seed.operationId);
@@ -788,8 +810,7 @@ describe("same-currency paid upgrade", () => {
         });
         assert.lengthOf(transport.upgrades, 1);
         assert.strictEqual(
-          (yield* db.all(app.synza_stripe_subscription.where({ id: seed.operationId })))[0]!
-            .outcome,
+          (yield* db.all(app.synza_purchases.where({ id: seed.operationId })))[0]!.outcome,
           "accepted",
         );
       }),
@@ -849,7 +870,7 @@ describe("same-currency paid upgrade", () => {
           200,
         );
         const event = (yield* db.all(app.synza_stripe_webhook_event))[0]!;
-        assert.strictEqual(event.kind, "upgrade");
+        assert.strictEqual(event.workKind, "upgrade");
         const receipt = { eventRowId: event.id };
         const claim = (yield* claimWebhookEvent(options, receipt))!;
         const before = yield* billingState(db);
@@ -1052,7 +1073,7 @@ describe("same-currency paid upgrade", () => {
           transport.subscription.items.data[0]!.current_period_end;
       if (remaining === "unfinishedSender") {
         yield* db.serializableTransaction((tx) =>
-          tx.update(app.synza_stripe_subscription, seed.operationId, {
+          updateStripePurchase(tx, seed.operationId, {
             pendingSenderRevision: null,
           }),
         );
@@ -1104,7 +1125,7 @@ describe("same-currency paid upgrade", () => {
         } else {
           assert.strictEqual(result._tag, "Success");
           assert.strictEqual(operation.outcome, "closedWithoutActivation");
-          assert.strictEqual(operation.outcomeReason, "UPGRADE_CLOSED_WITHOUT_ACTIVATION");
+          assert.strictEqual(operation.terminalReason, "UPGRADE_CLOSED_WITHOUT_ACTIVATION");
         }
         assert.deepStrictEqual(after.subscriptions, before.subscriptions);
         assert.deepStrictEqual(after.entitlements, before.entitlements);
@@ -1211,10 +1232,10 @@ describe("same-currency paid upgrade", () => {
               ...tx,
               update: Effect.fnUntraced(function* (table, id, data, writeOptions) {
                 yield* tx.update(table, id, data, writeOptions);
-                if (id === seed.operationId && !injected) {
-                  const operation = (yield* tx.all(
-                    app.synza_stripe_subscription.where({ id }),
-                  ))[0]!;
+                const operation = (yield* tx.all(
+                  app.synza_stripe_subscription.where({ purchaseId: seed.operationId }),
+                ))[0];
+                if (id === operation?.id && !injected) {
                   if (operation.upgradeInvoiceId === "in_upgrade") {
                     injected = true;
                     return yield* new JazzError({
@@ -1318,10 +1339,10 @@ describe("same-currency paid upgrade", () => {
                 ...tx,
                 update: Effect.fnUntraced(function* (table, id, data, writeOptions) {
                   yield* tx.update(table, id, data, writeOptions);
-                  if (id === seed.operationId && !injected) {
-                    const operation = (yield* tx.all(
-                      app.synza_stripe_subscription.where({ id }),
-                    ))[0]!;
+                  const operation = (yield* tx.all(
+                    app.synza_stripe_subscription.where({ purchaseId: seed.operationId }),
+                  ))[0];
+                  if (id === operation?.id && !injected) {
                     if (operation.upgradeInvoiceId === "in_upgrade") {
                       injected = true;
                       return yield* new JazzError({

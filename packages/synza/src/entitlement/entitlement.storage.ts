@@ -46,7 +46,6 @@ export const reconcileEntitlements = Effect.fnUntraced(function* (
 ) {
   const completed = new Map<string, Entitlement>();
   const visiting = new Set<string>();
-  let changed = false;
   const assignmentRows = new Map<string, Assignment>();
   const termRows = new Map<string, Inclusion>();
   const assignmentFor = Effect.fnUntraced(function* (id: string) {
@@ -69,16 +68,13 @@ export const reconcileEntitlements = Effect.fnUntraced(function* (
   });
   const persist = Effect.fnUntraced(function* (row: Entitlement) {
     yield* tx.update(tables.synza_entitlements, row.id, {
-      limit: row.limit,
       anchorAt: row.anchorAt,
       periodId: row.periodId,
       periodOrdinal: row.periodOrdinal,
       baseConsumed: row.baseConsumed,
       periodGranted: row.periodGranted,
-      updatedAt: options.asOf,
     });
     completed.set(row.id, row);
-    changed = true;
   });
   const visit = Effect.fnUntraced(function* (
     original: Entitlement,
@@ -170,7 +166,6 @@ export const reconcileEntitlements = Effect.fnUntraced(function* (
     entitlementsBeforeReconciliation: options.entitlements,
     assignmentRows,
     termRows,
-    changed,
   };
 });
 
@@ -212,16 +207,14 @@ export const evaluateAllowances = Effect.fnUntraced(function* <
     entitlements: [...assigned, ...ending],
   });
   return yield* Effect.try({
-    try: () => ({
-      ...currentAllowances(
+    try: () =>
+      currentAllowances(
         reconciled.entitlements,
         reconciled.assignmentRows,
         reconciled.termRows,
         options.asOf,
         reconciled.entitlementsBeforeReconciliation,
       ),
-      changed: reconciled.changed,
-    }),
     catch: mapAllowanceError,
   });
 });
@@ -241,7 +234,6 @@ export const reconcileAssignmentAllowances = Effect.fnUntraced(function* (
     assignment === undefined ||
     assignment.activationSequence === null ||
     assignment.effectiveAt === null ||
-    assignment.activationAcceptedAt === null ||
     assignment.phase === "scheduled"
   )
     return yield* Effect.fail(accountingError());
@@ -270,7 +262,6 @@ export const reconcileAssignmentAllowances = Effect.fnUntraced(function* (
     ...(yield* tx.all(tables.synza_entitlements.where({ subscriptionId: assignment.id }))),
   ];
   const features = new Set<string>();
-  let inserted = false;
   for (const inclusion of terms) {
     if (features.has(inclusion.featureId)) return yield* Effect.fail(accountingError());
     features.add(inclusion.featureId);
@@ -283,18 +274,14 @@ export const reconcileAssignmentAllowances = Effect.fnUntraced(function* (
           subscriptionId: assignment.id,
           productFeatureId: inclusion.id,
           featureId: inclusion.featureId,
-          recordedAt: options.asOf,
-          updatedAt: options.asOf,
         }),
       );
-      inserted = true;
     }
   }
   if (entitlements.some((row) => !features.has(row.featureId)))
     return yield* Effect.fail(accountingError());
-  const reconciled = yield* reconcileEntitlements(tx, tables, {
+  yield* reconcileEntitlements(tx, tables, {
     entitlements,
     asOf: options.asOf,
   });
-  return { changed: inserted || reconciled.changed };
 }, Effect.mapError(mapAllowanceError));

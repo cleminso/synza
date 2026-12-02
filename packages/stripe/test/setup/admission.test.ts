@@ -251,6 +251,18 @@ describe("Billing runtime admission", () => {
       const entered = yield* Deferred.make<void>();
       const finish = yield* Deferred.make<void>();
       let calls = 0;
+      const gatedDb: typeof db = {
+        ...db,
+        serializableTransaction: (body) =>
+          db.serializableTransaction((tx) =>
+            Effect.gen(function* () {
+              calls++;
+              yield* Deferred.succeed(entered, undefined);
+              yield* Deferred.await(finish);
+              return yield* body(tx);
+            }),
+          ),
+      };
       const admission = yield* startSynzaRuntime({
         run: Deferred.await(failure),
         ready: Effect.void,
@@ -262,7 +274,7 @@ describe("Billing runtime admission", () => {
         approvedReturnOrigins: ["https://app.example"],
         returnUrlBase: "https://app.example",
         runtime: admission,
-        context: { db, tables: app },
+        context: { db: gatedDb, tables: app },
         integration: {
           billingReads: makeBillingReads(app),
           createCustomerPortalSession: () => Effect.die("Unexpected portal session."),
@@ -272,16 +284,7 @@ describe("Billing runtime admission", () => {
             cleanUp: () => Effect.void,
             deleteOwnedRecords: () => Effect.void,
           },
-          purchaseIntegration: {
-            ...purchaseIntegration,
-            find: Effect.fnUntraced(function* (tx, customerId, requestKey) {
-              calls++;
-              const found = yield* purchaseIntegration.find(tx, customerId, requestKey);
-              yield* Deferred.succeed(entered, undefined);
-              yield* Deferred.await(finish);
-              return found;
-            }),
-          },
+          purchaseIntegration,
         },
         handler: () => Effect.succeed(new Response(null, { status: 200 })),
       });

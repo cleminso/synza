@@ -52,23 +52,9 @@
         },
         "name": "removalId",
         "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "recordedAt",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "updatedAt",
-        "nullable": false
       }
     ],
-    "indexed_columns": ["customerId", "recordedAt"]
+    "indexed_columns": ["customerId"]
   },
   "synza_entitlements": {
     "columns": [
@@ -103,13 +89,6 @@
         "name": "featureId",
         "nullable": false,
         "references": "synza_features"
-      },
-      {
-        "column_type": {
-          "type": "BigInt"
-        },
-        "name": "limit",
-        "nullable": true
       },
       {
         "column_type": {
@@ -148,20 +127,6 @@
           "value": false
         },
         "name": "periodGranted",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "recordedAt",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "updatedAt",
         "nullable": false
       }
     ],
@@ -216,20 +181,6 @@
         },
         "name": "unit",
         "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "recordedAt",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "updatedAt",
-        "nullable": false
       }
     ],
     "indexed_columns": ["featureId"]
@@ -274,20 +225,6 @@
         },
         "name": "replacementPolicy",
         "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "recordedAt",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "updatedAt",
-        "nullable": false
       }
     ],
     "composite_indexes": [["planVersionId", "featureId"]],
@@ -383,20 +320,6 @@
         },
         "name": "publishedAt",
         "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "recordedAt",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "updatedAt",
-        "nullable": false
       }
     ],
     "composite_indexes": [
@@ -404,6 +327,101 @@
       ["planId", "version"]
     ],
     "indexed_columns": ["planId"]
+  },
+  "synza_purchases": {
+    "columns": [
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "customerId",
+        "nullable": false,
+        "references": "synza_customers"
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "requestKey",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "planVersionId",
+        "nullable": false,
+        "references": "synza_products"
+      },
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "sourceAssignmentId",
+        "nullable": true,
+        "references": "synza_subscriptions"
+      },
+      {
+        "column_type": {
+          "type": "Enum",
+          "variants": [
+            "unresolved",
+            "scheduled",
+            "accepted",
+            "confirmedFailure",
+            "closedWithoutActivation"
+          ]
+        },
+        "name": "outcome",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "resultAssignmentId",
+        "nullable": true,
+        "references": "synza_subscriptions"
+      },
+      {
+        "column_type": {
+          "type": "Timestamp"
+        },
+        "name": "admittedAt",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "terminalReason",
+        "nullable": true
+      }
+    ],
+    "composite_indexes": [["customerId", "requestKey"]],
+    "indexed_columns": ["customerId", "sourceAssignmentId", "resultAssignmentId"],
+    "relations": {
+      "customer": {
+        "kind": "forward",
+        "table": "synza_customers",
+        "column": "customerId"
+      },
+      "planVersion": {
+        "kind": "forward",
+        "table": "synza_products",
+        "column": "planVersionId"
+      },
+      "sourceAssignment": {
+        "kind": "forward",
+        "table": "synza_subscriptions",
+        "column": "sourceAssignmentId"
+      },
+      "resultAssignment": {
+        "kind": "forward",
+        "table": "synza_subscriptions",
+        "column": "resultAssignmentId"
+      }
+    }
   },
   "synza_report_receipts": {
     "columns": [
@@ -439,52 +457,13 @@
       },
       {
         "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "decidedAt",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "BigInt"
-        },
-        "name": "decisionSequence",
-        "nullable": false
-      },
-      {
-        "column_type": {
           "type": "Boolean"
         },
         "name": "success",
         "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "BigInt"
-        },
-        "name": "consumed",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "recordedAt",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "updatedAt",
-        "nullable": false
       }
     ],
-    "composite_indexes": [
-      ["customerId", "attemptId"],
-      ["customerId", "decisionSequence"],
-      ["customerId", "featureId", "decidedAt"]
-    ],
+    "composite_indexes": [["customerId", "attemptId"]],
     "indexed_columns": ["customerId"],
     "relations": {
       "customer": {
@@ -532,20 +511,6 @@
       },
       {
         "column_type": {
-          "type": "Text"
-        },
-        "name": "defaultPaymentMethodId",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Uuid"
-        },
-        "name": "paymentDefaultRevision",
-        "nullable": true
-      },
-      {
-        "column_type": {
           "type": "Uuid"
         },
         "name": "pendingRequestId",
@@ -566,8 +531,8 @@
             "syncCustomer",
             "expireCheckout",
             "cancelSchedule",
-            "deleteCustomer",
-            "customerDeleted"
+            "deleteRequested",
+            "deleteVerified"
           ]
         },
         "name": "pendingPhase",
@@ -577,14 +542,14 @@
         "column_type": {
           "type": "Text"
         },
-        "name": "pendingAccountId",
+        "name": "accountId",
         "nullable": true
       },
       {
         "column_type": {
           "type": "Boolean"
         },
-        "name": "pendingLivemode",
+        "name": "livemode",
         "nullable": true
       },
       {
@@ -592,27 +557,6 @@
           "type": "Text"
         },
         "name": "pendingTargetId",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "recordedAt",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "updatedAt",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "syncedAt",
         "nullable": true
       }
     ],
@@ -722,27 +666,6 @@
       },
       {
         "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "recordedAt",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "updatedAt",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "syncedAt",
-        "nullable": true
-      },
-      {
-        "column_type": {
           "type": "Uuid"
         },
         "name": "observationRevision",
@@ -824,27 +747,6 @@
         },
         "name": "observationRevision",
         "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "recordedAt",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "updatedAt",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "syncedAt",
-        "nullable": true
       }
     ],
     "composite_indexes": [["customerId", "detachedAt"]],
@@ -923,27 +825,6 @@
         },
         "name": "pendingProductName",
         "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "recordedAt",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "updatedAt",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "syncedAt",
-        "nullable": true
       }
     ],
     "indexed_columns": ["planVersionId", "planId"],
@@ -961,53 +842,9 @@
         "column_type": {
           "type": "Uuid"
         },
-        "name": "customerId",
+        "name": "purchaseId",
         "nullable": false,
-        "references": "synza_customers"
-      },
-      {
-        "column_type": {
-          "type": "Uuid"
-        },
-        "name": "planVersionId",
-        "nullable": false,
-        "references": "synza_products"
-      },
-      {
-        "column_type": {
-          "type": "Enum",
-          "variants": ["selectPlan", "resume"]
-        },
-        "name": "requestedTransition",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "requestKey",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "requestedPlanId",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "accountId",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Boolean"
-        },
-        "name": "livemode",
-        "nullable": true
+        "references": "synza_purchases"
       },
       {
         "column_type": {
@@ -1053,34 +890,6 @@
       },
       {
         "column_type": {
-          "type": "Enum",
-          "variants": [
-            "unresolved",
-            "scheduled",
-            "accepted",
-            "confirmedFailure",
-            "closedWithoutActivation"
-          ]
-        },
-        "name": "outcome",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "outcomeRecordedAt",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "outcomeReason",
-        "nullable": true
-      },
-      {
-        "column_type": {
           "type": "Text"
         },
         "name": "subscriptionId",
@@ -1119,22 +928,6 @@
       },
       {
         "column_type": {
-          "type": "Uuid"
-        },
-        "name": "sourceAssignmentId",
-        "nullable": true,
-        "references": "synza_subscriptions"
-      },
-      {
-        "column_type": {
-          "type": "Uuid"
-        },
-        "name": "resultAssignmentId",
-        "nullable": true,
-        "references": "synza_subscriptions"
-      },
-      {
-        "column_type": {
           "type": "Text"
         },
         "name": "checkoutSessionId",
@@ -1170,23 +963,9 @@
       },
       {
         "column_type": {
-          "type": "Text"
-        },
-        "name": "defaultPaymentMethodId",
-        "nullable": true
-      },
-      {
-        "column_type": {
           "type": "Uuid"
         },
-        "name": "paymentDefaultRevision",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "sourceSubscriptionId",
+        "name": "observationRevision",
         "nullable": true
       },
       {
@@ -1252,22 +1031,15 @@
           "variants": [
             "checkout",
             "releaseSchedule",
+            "upgrade",
+            "updateSchedule",
             "clearCancellation",
             "configureCardCollection",
-            "upgrade",
             "createSchedule",
-            "updateSchedule",
             "cancelAtPeriodEnd"
           ]
         },
-        "name": "pendingActionKind",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "pendingTargetId",
+        "name": "pendingKind",
         "nullable": true
       },
       {
@@ -1286,6 +1058,13 @@
       },
       {
         "column_type": {
+          "type": "Text"
+        },
+        "name": "pendingTargetId",
+        "nullable": true
+      },
+      {
+        "column_type": {
           "type": "Integer"
         },
         "name": "pendingProrationSecond",
@@ -1297,57 +1076,19 @@
         },
         "name": "pendingSourcePhase",
         "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "recordedAt",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "updatedAt",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "syncedAt",
-        "nullable": true
       }
     ],
-    "composite_indexes": [["customerId", "requestKey"]],
     "indexed_columns": [
-      "customerId",
-      "sourceAssignmentId",
+      "purchaseId",
       "checkoutSessionId",
       "subscriptionId",
       "subscriptionScheduleId"
     ],
     "relations": {
-      "customer": {
+      "purchase": {
         "kind": "forward",
-        "table": "synza_customers",
-        "column": "customerId"
-      },
-      "planVersion": {
-        "kind": "forward",
-        "table": "synza_products",
-        "column": "planVersionId"
-      },
-      "sourceAssignment": {
-        "kind": "forward",
-        "table": "synza_subscriptions",
-        "column": "sourceAssignmentId"
-      },
-      "resultAssignment": {
-        "kind": "forward",
-        "table": "synza_subscriptions",
-        "column": "resultAssignmentId"
+        "table": "synza_purchases",
+        "column": "purchaseId"
       }
     }
   },
@@ -1390,6 +1131,20 @@
       },
       {
         "column_type": {
+          "type": "Text"
+        },
+        "name": "invoiceId",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "paymentMethodId",
+        "nullable": true
+      },
+      {
+        "column_type": {
           "type": "Enum",
           "variants": [
             "lifecycle",
@@ -1398,12 +1153,11 @@
             "checkoutCompleted",
             "upgrade",
             "invoice",
-            "paymentMethod",
-            "paymentDefault"
+            "paymentMethod"
           ]
         },
-        "name": "kind",
-        "nullable": false
+        "name": "workKind",
+        "nullable": true
       },
       {
         "column_type": {
@@ -1437,14 +1191,7 @@
         "column_type": {
           "type": "Text"
         },
-        "name": "checkoutSessionId",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "invoiceId",
+        "name": "metadataRequestId",
         "nullable": true
       },
       {
@@ -1452,20 +1199,6 @@
           "type": "Text"
         },
         "name": "requestKey",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "metadataRequestId",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Boolean"
-        },
-        "name": "observePaymentDefault",
         "nullable": true
       },
       {
@@ -1486,7 +1219,7 @@
         "column_type": {
           "type": "Text"
         },
-        "name": "paymentMethodId",
+        "name": "checkoutSessionId",
         "nullable": true
       },
       {
@@ -1534,20 +1267,6 @@
           "type": "Timestamp"
         },
         "name": "receivedAt",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "processedAt",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "updatedAt",
         "nullable": false
       }
     ],
@@ -1604,13 +1323,6 @@
         "column_type": {
           "type": "Timestamp"
         },
-        "name": "activationAcceptedAt",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
         "name": "effectiveAt",
         "nullable": true
       },
@@ -1641,20 +1353,6 @@
         },
         "name": "coverageEndsAt",
         "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "recordedAt",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "updatedAt",
-        "nullable": false
       }
     ],
     "composite_indexes": [["planVersionId", "phase", "customerId"]],

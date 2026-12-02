@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
+import { JazzError, type JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
 import { plan } from "synza";
@@ -15,7 +16,12 @@ import {
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
 import { subscribe } from "#subscription/subscribe.command.ts";
 
-import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
+import {
+  billingState,
+  openWebhookStore,
+  startStripeBilling,
+  updateStripePurchase,
+} from "../fixtures/billing.fixture.ts";
 import {
   makeCheckoutCompletedTransport,
   seedCheckoutCompleted,
@@ -30,7 +36,7 @@ const checkoutRoute = "/v1/checkout/sessions";
 // @lat: [[purchases#Reentry and replay]]
 // Real Jazz acceptance with a local Stripe HTTP double, not live payment evidence.
 it.effect(
-  "creates initial paid Checkout and replays its captured continuation without another POST",
+  "rolls back rejected paid admission before creating Checkout and replays its captured continuation without another POST",
   () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
@@ -58,8 +64,6 @@ it.effect(
           stripePriceId: history.stripePriceId,
           publicationScope: "acct_local:false",
           mappingVerifiedAt: now,
-          recordedAt: now,
-          updatedAt: now,
         }),
       );
       yield* acceptReadyVersions(db, app, [version!], (tx) =>
@@ -87,8 +91,8 @@ it.effect(
         tx.insert(app.synza_stripe_customer, {
           customerId: customer.id,
           stripeCustomerId,
-          recordedAt: now,
-          updatedAt: now,
+          accountId: "acct_local",
+          livemode: false,
         }),
       );
       const before = yield* billingState(db);
@@ -193,8 +197,37 @@ it.effect(
           };
         },
       };
+      let rejectExtension = true;
+      const admissionDb: JazzDb = {
+        ...db,
+        serializableTransaction: (body) =>
+          db.serializableTransaction((tx) =>
+            body({
+              ...tx,
+              insert: Effect.fnUntraced(function* (table, data, options) {
+                if (rejectExtension && Object.is(table, app.synza_stripe_subscription)) {
+                  rejectExtension = false;
+                  assert.lengthOf(
+                    yield* tx.all(
+                      app.synza_purchases.where({
+                        customerId: customer.id,
+                        requestKey: input.requestKey,
+                      }),
+                    ),
+                    1,
+                  );
+                  return yield* new JazzError({
+                    operation: "insert",
+                    cause: "Injected purchase extension failure.",
+                  });
+                }
+                return yield* tx.insert(table, data, options);
+              }),
+            }),
+          ),
+      };
       const billing = yield* startStripeBilling({
-        db,
+        db: admissionDb,
         tables: app,
         apiKey: "unused-local-key",
         signingSecret: "whsec_creation",
@@ -202,6 +235,13 @@ it.effect(
         returnUrlBase: "https://example.test",
         approvedReturnOrigins: ["https://example.test"],
       });
+      assert.strictEqual(
+        (yield* Effect.flip(billing.effects.subscribe(input))).code,
+        "SERVICE_UNAVAILABLE",
+      );
+      assert.isFalse(rejectExtension);
+      assert.deepStrictEqual(yield* billingState(db), before);
+      assert.isTrue(requests.every((request) => request.method === "GET"));
       const result = yield* billing.effects.subscribe(input);
       assert.deepStrictEqual(result, {
         status: "interaction_required",
@@ -267,9 +307,51 @@ it.effect(
         assert.strictEqual(body.get(`metadata[${key}]`), value);
         assert.strictEqual(body.get(`subscription_data[metadata][${key}]`), value);
       }
+      const purchases = after.purchases.filter((row) => row.customerId === customer.id);
+      assert.lengthOf(purchases, 1);
+      assert.deepStrictEqual(purchases[0], {
+        id: operation.id,
+        customerId: customer.id,
+        requestKey: input.requestKey,
+        planVersionId: history.paidVersionId,
+        sourceAssignmentId: null,
+        outcome: "unresolved",
+        resultAssignmentId: null,
+        admittedAt: now,
+        terminalReason: null,
+      });
+      assert.deepStrictEqual(
+        purchases,
+        admitted!.purchases.filter((row) => row.customerId === customer.id),
+      );
+      const extensions = after.stripePurchaseExtensions.filter(
+        (row) => row.purchaseId === operation.id,
+      );
+      const admittedExtensions = admitted!.stripePurchaseExtensions.filter(
+        (row) => row.purchaseId === operation.id,
+      );
+      assert.lengthOf(extensions, 1);
+      assert.lengthOf(admittedExtensions, 1);
+      const extension = extensions[0]!;
+      const admittedExtension = admittedExtensions[0]!;
+      assert.notStrictEqual(extension.id, operation.id);
+      assert.strictEqual(extension.checkoutSessionId, checkoutSessionId);
+      assert.isNotNull(extension.pendingSenderRevision);
+      assert.deepStrictEqual(
+        {
+          ...extension,
+          checkoutSessionId: admittedExtension.checkoutSessionId,
+          pendingSenderRevision: admittedExtension.pendingSenderRevision,
+        },
+        admittedExtension,
+      );
       assert.deepStrictEqual(
         {
           ...after,
+          purchases: after.purchases.filter((row) => row.customerId !== customer.id),
+          stripePurchaseExtensions: after.stripePurchaseExtensions.filter(
+            (row) => row.purchaseId !== operation.id,
+          ),
           stripeSubscriptions: after.stripeSubscriptions.filter(
             (row) => row.customerId !== customer.id,
           ),
@@ -345,7 +427,7 @@ it.effect("accepts completed Checkout after its frozen return origins lose appro
     const seed = yield* seedCheckoutCompleted(db);
     yield* TestClock.setTime(boundary);
     yield* db.serializableTransaction((tx) =>
-      tx.update(app.synza_stripe_subscription, seed.operationId, {
+      updateStripePurchase(tx, seed.operationId, {
         checkoutSessionId: seed.checkoutSessionId,
       }),
     );

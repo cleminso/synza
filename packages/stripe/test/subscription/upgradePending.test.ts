@@ -8,12 +8,17 @@ import { billingTransaction } from "synza/effect";
 
 import { consumeUpgradeNotification } from "#subscription/consumeUpgradeNotification.ts";
 import { readPurchaseRequest } from "#subscription/paidTransition.storage.ts";
+import { readPurchaseOperations } from "#subscription/purchase.storage.ts";
 import { subscribe } from "#subscription/subscribe.command.ts";
 import { claimWebhookEvent } from "#webhook/attempts.ts";
 import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import {
+  billingState,
+  openWebhookStore,
+  updateStripePurchase,
+} from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import {
   makeUpgradeTransport,
@@ -27,12 +32,14 @@ const readOperation = Effect.fnUntraced(function* (
   db: Pick<JazzDb, "all" | "serializableTransaction">,
   operationId: string,
 ) {
-  const [operation] = yield* db.all(app.synza_stripe_subscription.where({ id: operationId }));
-  assert.isDefined(operation);
-  const action = yield* db.serializableTransaction((tx) =>
-    readPurchaseRequest(tx, app, operation!),
+  return yield* db.serializableTransaction((tx) =>
+    Effect.gen(function* () {
+      const [operation] = yield* readPurchaseOperations(tx, app, { id: operationId });
+      assert.isDefined(operation);
+      const action = yield* readPurchaseRequest(tx, app, operation!);
+      return { ...operation!, action };
+    }),
   );
-  return { ...operation!, action };
 });
 
 // @lat: [[stripeSchema#Stripe tables#Subscription linkage]]
@@ -81,8 +88,10 @@ const interruptedUpgrade = Effect.fnUntraced(function* (
           ...tx,
           update: Effect.fnUntraced(function* (table, id, data, writeOptions) {
             yield* tx.update(table, id, data, writeOptions);
-            if (id !== seed.operationId || injected) return;
-            const [operation] = yield* tx.all(app.synza_stripe_subscription.where({ id }));
+            const [operation] = yield* tx.all(
+              app.synza_stripe_subscription.where({ purchaseId: seed.operationId }),
+            );
+            if (id !== operation?.id || injected) return;
             if (operation?.upgradeInvoiceId === transport.invoice.id) {
               injected = true;
               return yield* new JazzError({
@@ -193,7 +202,19 @@ describe("pending upgrade invoice correlation", () => {
         const stopped = yield* readOperation(db, seed.operationId);
         assert.strictEqual(stopped.outcome, "accepted");
         assert.isNull(stopped.pendingRequestId);
-        assert.isNull(stopped.pendingProrationSecond);
+        assert.isNull(stopped.pendingKind);
+        for (const key of [
+          "pendingRequestId",
+          "pendingFirstAttemptAt",
+          "pendingSenderRevision",
+          "pendingKind",
+          "pendingSuccessUrl",
+          "pendingCancelUrl",
+          "pendingTargetId",
+          "pendingProrationSecond",
+          "pendingSourcePhase",
+        ] as const)
+          assert.isNull(stopped[key], key);
         assert.lengthOf(transport.upgrades, 1);
         const acceptedState = yield* billingState(db);
         assert.strictEqual((yield* subscribe(options, input)).status, "accepted");
@@ -249,7 +270,19 @@ describe("pending upgrade invoice correlation", () => {
             );
             yield* tx.update(app.synza_stripe_product, mapping!.id, { stripePriceId: null });
           }
-          yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
+          if (corruption === "accountId" || corruption === "livemode") {
+            const [association] = yield* tx.all(
+              app.synza_stripe_customer.where({ customerId: seed.customerRowId }),
+            );
+            yield* tx.update(
+              app.synza_stripe_customer,
+              association!.id,
+              corruption === "accountId"
+                ? { accountId: "acct_unrelated" }
+                : { livemode: !operation.livemode },
+            );
+          }
+          yield* updateStripePurchase(tx, seed.operationId, {
             ...(corruption === "missing preparedSource"
               ? {
                   preparedSourceInvoiceId: null,
@@ -258,11 +291,12 @@ describe("pending upgrade invoice correlation", () => {
                   preparedSourceBillingCycleAnchorAt: null,
                 }
               : {}),
-            ...(corruption === "kind" ? { pendingActionKind: null } : {}),
-            ...(corruption === "accountId" ? { accountId: "acct_unrelated" } : {}),
-            ...(corruption === "livemode" ? { livemode: !operation.livemode } : {}),
+            ...(corruption === "kind" ? { pendingKind: null } : {}),
             ...(corruption === "proration"
-              ? { pendingProrationSecond: operation.preparedSourcePeriodEndsAt!.getTime() / 1000 }
+              ? {
+                  pendingKind: "upgrade" as const,
+                  pendingProrationSecond: operation.preparedSourcePeriodEndsAt!.getTime() / 1000,
+                }
               : {}),
           });
         }),
@@ -414,7 +448,7 @@ describe("pending upgrade invoice correlation", () => {
         assert.deepStrictEqual(bound.senderRevision, request.senderRevision);
         const receipt = pending.webhookEvents.find((row) => row.id === claim.eventRowId)!;
         assert.strictEqual(receipt.status, "processed");
-        assert.isNotNull(receipt.processedAt);
+        assert.strictEqual(receipt.status, "processed");
         const continuation = yield* subscribe(observedOptions, {
           customerId: seed.customerId,
           planId: "higher",
@@ -480,7 +514,7 @@ describe("pending upgrade invoice correlation", () => {
                   const rows = yield* tx.all(app.synza_stripe_webhook_event.where({ id }));
                   if (rows[0]!.status === "processed") {
                     const [operation] = yield* tx.all(
-                      app.synza_stripe_subscription.where({ id: seed.operationId }),
+                      app.synza_stripe_subscription.where({ purchaseId: seed.operationId }),
                     );
                     assert.isDefined(operation);
                     assertPreparedSourceUnchanged(prepared, operation!);
@@ -526,7 +560,7 @@ describe("pending upgrade invoice correlation", () => {
     Effect.gen(function* () {
       const { db, seed, transport, options, claim } = yield* interruptedUpgrade();
       yield* billingTransaction(db, (tx) =>
-        tx.update(app.synza_stripe_subscription, seed.operationId, {
+        updateStripePurchase(tx, seed.operationId, {
           pendingSenderRevision: null,
         }),
       );
@@ -542,45 +576,48 @@ describe("pending upgrade invoice correlation", () => {
     }),
   );
 
-  it.effect(
-    "rejects changed ownership, input, or retained request during pending verification",
-    () =>
+  it.effect.each(["claim", "input", "request"] as const)(
+    "rejects changed %s during pending verification",
+    (changed) =>
       Effect.gen(function* () {
         const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
-        for (const changed of ["claim", "input", "request"] as const) {
-          const { db, seed, transport, options, claim } = yield* interruptedUpgrade();
-          let changedState: Effect.Success<ReturnType<typeof billingState>> | undefined;
-          transport.beforeInvoiceRead = async () => {
-            transport.beforeInvoiceRead = undefined;
-            await runPromise(
-              billingTransaction(db, (tx) =>
-                Effect.gen(function* () {
-                  if (changed === "claim") {
-                    yield* tx.update(app.synza_stripe_webhook_event, claim.eventRowId, {
-                      claimId: crypto.randomUUID(),
-                    });
-                  } else if (changed === "input") {
-                    yield* tx.update(app.synza_stripe_webhook_event, claim.eventRowId, {
-                      requestKey: "changed-original-request",
-                    });
-                  } else {
-                    yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
-                      pendingRequestId: crypto.randomUUID(),
-                    });
-                  }
-                }),
-              ),
-            );
-            changedState = await runPromise(billingState(db));
-          };
-          yield* Effect.flip(consumeUpgradeNotification(options, claim));
-          assert.isDefined(changedState);
-          assert.deepStrictEqual(yield* billingState(db), changedState);
-          const operation = yield* readOperation(db, seed.operationId);
-          assert.strictEqual(operation.outcome, "unresolved");
-          assert.isUndefined(operation.action!.observedResourceId);
-          assert.lengthOf(transport.upgrades, 1);
-        }
+        const { db, seed, transport, options, claim } = yield* interruptedUpgrade();
+        let changedState: Effect.Success<ReturnType<typeof billingState>> | undefined;
+        transport.beforeInvoiceRead = async () => {
+          transport.beforeInvoiceRead = undefined;
+          await runPromise(
+            billingTransaction(db, (tx) =>
+              Effect.gen(function* () {
+                if (changed === "claim") {
+                  yield* tx.update(app.synza_stripe_webhook_event, claim.eventRowId, {
+                    claimId: crypto.randomUUID(),
+                  });
+                } else if (changed === "input") {
+                  const [receipt] = yield* tx.all(
+                    app.synza_stripe_webhook_event.where({ id: claim.eventRowId }),
+                  );
+                  if (receipt!.workKind !== "upgrade")
+                    throw new Error("Expected upgrade recovery work.");
+                  yield* tx.update(app.synza_stripe_webhook_event, claim.eventRowId, {
+                    requestKey: "changed-original-request",
+                  });
+                } else {
+                  yield* updateStripePurchase(tx, seed.operationId, {
+                    pendingRequestId: crypto.randomUUID(),
+                  });
+                }
+              }),
+            ),
+          );
+          changedState = await runPromise(billingState(db));
+        };
+        yield* Effect.flip(consumeUpgradeNotification(options, claim));
+        assert.isDefined(changedState);
+        assert.deepStrictEqual(yield* billingState(db), changedState);
+        const operation = yield* readOperation(db, seed.operationId);
+        assert.strictEqual(operation.outcome, "unresolved");
+        assert.isUndefined(operation.action!.observedResourceId);
+        assert.lengthOf(transport.upgrades, 1);
       }),
   );
 
@@ -588,7 +625,7 @@ describe("pending upgrade invoice correlation", () => {
     Effect.gen(function* () {
       const { db, seed, transport, options, claim } = yield* interruptedUpgrade();
       yield* billingTransaction(db, (tx) =>
-        tx.update(app.synza_stripe_subscription, seed.operationId, {
+        updateStripePurchase(tx, seed.operationId, {
           upgradeInvoiceId: "in_conflicting_upgrade",
         }),
       );

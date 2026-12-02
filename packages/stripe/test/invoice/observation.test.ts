@@ -51,7 +51,6 @@ function fixture() {
       invoiceId: invoice.id,
       stripeCustomerId: "cus_history",
       livemode: false,
-      now: new Date(300000),
     },
   };
 }
@@ -76,7 +75,6 @@ it.effect("observes independent invoice amounts without reading payment allocati
       total: 1000n,
       amountPaid: 100n,
       amountRemaining: 700n,
-      syncedAt: new Date(300000),
     });
   }),
 );

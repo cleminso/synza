@@ -10,6 +10,7 @@ import {
   type WebhookProcessingInput,
 } from "#webhook/processing.schema.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+import { decodeWebhookEventInput } from "#webhook/webhook.storage.ts";
 
 import {
   billingState,
@@ -26,7 +27,6 @@ const states = [
     attemptCount: 2,
     claimId: null,
     claimedAt: null,
-    processedAt: null,
     blockedReason: null,
   },
   {
@@ -34,7 +34,6 @@ const states = [
     attemptCount: 2,
     claimId: "active-claim",
     claimedAt: new Date(2_000),
-    processedAt: null,
     blockedReason: null,
   },
   {
@@ -42,7 +41,7 @@ const states = [
     attemptCount: 2,
     claimId: null,
     claimedAt: null,
-    processedAt: new Date(2_000),
+    ...emptyWebhookWork,
     blockedReason: null,
   },
   {
@@ -50,7 +49,6 @@ const states = [
     attemptCount: 2,
     claimId: null,
     claimedAt: null,
-    processedAt: null,
     blockedReason: "missing_evidence",
   },
 ] as const;
@@ -58,6 +56,25 @@ const states = [
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 // @lat: [[stripeSchema#Stripe tables#Webhook event]]
 describe("Durable webhook receipt", () => {
+  it.effect.each([
+    { type: "payment_method.updated" },
+    { kind: "paymentMethod", paymentMethodId: "pm_wrong_kind" },
+    { invoiceLines: [] },
+  ] as const)("rejects invalid normalized input without storing work: %j", (invalid) =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const before = yield* billingState(db);
+      const error = yield* Effect.flip(
+        receiveWebhookEvent({ db, tables: app }, {
+          ...processingInput,
+          ...invalid,
+        } as WebhookProcessingInput),
+      );
+      assert.strictEqual(error.code, "INVALID_INPUT");
+      assert.deepStrictEqual(yield* billingState(db), before);
+    }),
+  );
+
   it.each([
     "subscriptionId",
     "requestKey",
@@ -82,32 +99,6 @@ describe("Durable webhook receipt", () => {
       [field]: "correlated",
     };
     assert.throws(() => Schema.decodeUnknownSync(WebhookProcessingInputSchema)(input));
-  });
-
-  it("preserves empty selected signed metadata on upgrade work", () => {
-    const input = {
-      eventId: "evt_empty_metadata",
-      type: "invoice.updated",
-      apiVersion: processingInput.apiVersion,
-      accountId: processingInput.accountId,
-      livemode: false,
-      kind: "upgrade",
-      stripeCustomerId: "cus_local",
-      subscriptionId: "sub_local",
-      invoiceId: "in_local",
-      requestKey: null,
-      operationId: "",
-      planVersionId: "",
-      metadataRequestId: "",
-    };
-    const decode = Schema.decodeUnknownSync(WebhookProcessingInputSchema, {
-      onExcessProperty: "error",
-    });
-    const decoded = decode(input);
-    assert(decoded.kind === "upgrade");
-    assert.strictEqual(decoded.operationId, "");
-    assert.strictEqual(decoded.planVersionId, "");
-    assert.strictEqual(decoded.metadataRequestId, "");
   });
 
   it.each([
@@ -143,7 +134,12 @@ describe("Durable webhook receipt", () => {
       assert.strictEqual(row.type, processingInput.type);
       assert.strictEqual(row.status, "pending");
       assert.strictEqual(row.attemptCount, 0);
-      assert.deepInclude(row, processingInput);
+      assert.deepStrictEqual(yield* decodeWebhookEventInput(row), processingInput);
+      assert.isFalse(Object.hasOwn(row, "kind"));
+      assert.strictEqual(row.workKind, processingInput.kind);
+      assert.isFalse(Object.hasOwn(row, "work"));
+      assert.isFalse(Object.hasOwn(row, "processedAt"));
+      assert.isFalse(Object.hasOwn(row, "updatedAt"));
       assert.isFalse(Object.hasOwn(row, "processingInput"));
       assert.isFalse(Object.hasOwn(row, "payload"));
       assert.isFalse(Object.hasOwn(row, "version"));
@@ -181,7 +177,7 @@ describe("Durable webhook receipt", () => {
       assert.lengthOf(stored.webhookEvents, 1);
       const row = stored.webhookEvents[0]!;
       assert.deepStrictEqual(receipt, { eventRowId: row.id, duplicate: false });
-      assert.deepInclude(row, input);
+      assert.deepStrictEqual(yield* decodeWebhookEventInput(row), input);
       assert.strictEqual(row.status, "pending");
       assert.strictEqual(row.attemptCount, 0);
       assert.deepStrictEqual(stored, { ...empty, webhookEvents: [row] });
@@ -189,7 +185,6 @@ describe("Durable webhook receipt", () => {
       yield* db.serializableTransaction((tx) =>
         tx.update(app.synza_stripe_webhook_event, receipt.eventRowId, {
           ...states[1],
-          updatedAt: new Date(2_000),
         }),
       );
       const before = yield* billingState(db);
@@ -221,7 +216,6 @@ describe("Durable webhook receipt", () => {
       yield* db.serializableTransaction((tx) =>
         tx.update(app.synza_stripe_webhook_event, receipt.eventRowId, {
           ...state,
-          updatedAt: new Date(2_000),
         }),
       );
       const before = yield* billingState(db);
@@ -241,7 +235,6 @@ describe("Durable webhook receipt", () => {
         tx.update(app.synza_stripe_webhook_event, receipt.eventRowId, {
           ...states[2],
           ...emptyWebhookWork,
-          updatedAt: new Date(2_000),
         }),
       );
       const before = yield* billingState(db);
@@ -268,6 +261,8 @@ describe("Durable webhook receipt", () => {
           tx.update(app.synza_stripe_webhook_event, receipt.eventRowId, {
             ...states[2],
             ...emptyWebhookWork,
+            invoiceId: null,
+            paymentMethodId: null,
           }),
         );
         const before = yield* billingState(db);
@@ -320,6 +315,25 @@ describe("Durable webhook receipt", () => {
     }),
   );
 
+  it.effect("rejects a valid work tag that disagrees with the native event type", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const options = { db, tables: app };
+      const receipt = yield* receiveWebhookEvent(options, processingInput);
+      yield* db.serializableTransaction((tx) =>
+        tx.update(app.synza_stripe_webhook_event, receipt.eventRowId, {
+          ...emptyWebhookWork,
+          workKind: "paymentMethod",
+          paymentMethodId: "pm_wrong_event",
+        }),
+      );
+      const before = yield* billingState(db);
+      const error = yield* Effect.flip(claimWebhookEvent(options, receipt));
+      assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
+      assert.deepStrictEqual(yield* billingState(db), before);
+    }),
+  );
+
   it.effect.each(["invoice", "paymentMethod"] as const)(
     "rejects a processed $0 receipt whose terminal resource key is missing",
     (kind) =>
@@ -357,6 +371,8 @@ describe("Durable webhook receipt", () => {
           tx.update(app.synza_stripe_webhook_event, receipt.eventRowId, {
             ...states[2],
             ...emptyWebhookWork,
+            invoiceId: null,
+            paymentMethodId: null,
           }),
         );
         const before = yield* billingState(db);
@@ -364,5 +380,34 @@ describe("Durable webhook receipt", () => {
         assert.strictEqual(error.code, "CONFLICT");
         assert.deepStrictEqual(yield* billingState(db), before);
       }),
+  );
+  it.effect.each([
+    { workKind: null },
+    { subscriptionId: "sub_inapplicable" },
+    { paymentMethodId: null },
+  ] as const)("rejects invalid native work during application validation: %j", (work) =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const receipt = yield* receiveWebhookEvent(
+        { db, tables: app },
+        {
+          eventId: "evt_native_json",
+          apiVersion: processingInput.apiVersion,
+          accountId: processingInput.accountId,
+          livemode: false,
+          type: "payment_method.updated",
+          kind: "paymentMethod",
+          paymentMethodId: "pm_native",
+          stripeCustomerId: null,
+        },
+      );
+      yield* db.serializableTransaction((tx) =>
+        tx.update(app.synza_stripe_webhook_event, receipt.eventRowId, work),
+      );
+      const before = yield* billingState(db);
+      const error = yield* Effect.flip(claimWebhookEvent({ db, tables: app }, receipt));
+      assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
+      assert.deepStrictEqual(yield* billingState(db), before);
+    }),
   );
 });

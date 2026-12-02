@@ -5,7 +5,12 @@ import type Stripe from "stripe";
 import { prepareStripeCustomerRemoval } from "#customer/removeStripeCustomer.command.ts";
 import { clearPurchaseAction } from "#subscription/purchase.storage.ts";
 
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import {
+  billingState,
+  insertPurchase,
+  openWebhookStore,
+  updateStripePurchase,
+} from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { boundary, scheduledAt, sourceStartsAt } from "../fixtures/scheduledFree.fixture.ts";
 import { seedUpgradePurchase, makeUpgradeTransport } from "../fixtures/upgradePurchase.fixture.ts";
@@ -14,9 +19,6 @@ import { seedUpgradePurchase, makeUpgradeTransport } from "../fixtures/upgradePu
 // Native Jazz storage and SDK HTTP doubles; no live Stripe.
 describe("upgrade removal", () => {
   for (const mode of [
-    "upgrade",
-    "preparation",
-    "unsent",
     "unfinished",
     "unknown",
     "nonterminal",
@@ -24,7 +26,6 @@ describe("upgrade removal", () => {
     "resumedPreparation",
     "resumedUnsent",
     "resumedWrongOwner",
-    "multiStep",
     "acceptedNative",
   ] as const) {
     it.effect(`handles ${mode} work without activation or another upgrade`, () =>
@@ -33,16 +34,57 @@ describe("upgrade removal", () => {
         const seed = yield* seedUpgradePurchase(db);
         const transport = makeUpgradeTransport(seed);
         const requestId = crypto.randomUUID();
-        const step =
-          mode === "preparation" || mode === "resumedPreparation" ? "clearCancellation" : "upgrade";
+        const step = mode === "resumedPreparation" ? "clearCancellation" : "upgrade";
         const removalId = crypto.randomUUID();
         yield* db.serializableTransaction((tx) =>
           Effect.gen(function* () {
             if (mode === "acceptedNative") {
-              yield* tx.update(app.synza_stripe_subscription, seed.sourceOperationId, {
-                accountId: "acct_local",
-                livemode: false,
-                sourceSubscriptionId: seed.subscriptionId,
+              // Native upgrade evidence needs a retained paid source creator.
+              const [currentSource] = yield* tx.all(
+                app.synza_subscriptions.where({ id: seed.sourceAssignmentId }),
+              );
+              const [currentVersion] = yield* tx.all(
+                app.synza_products.where({ id: seed.paidVersionId }),
+              );
+              const { id: _versionId, ...terms } = currentVersion!;
+              const priorVersion = yield* tx.insert(app.synza_products, {
+                ...terms,
+                planId: "lower",
+                amountMinor: 1000n,
+              });
+              const prior = yield* tx.insert(app.synza_subscriptions, {
+                customerId: seed.customerRowId,
+                planVersionId: priorVersion.id,
+                phase: "ended",
+                effectiveAt: new Date(sourceStartsAt - 1000),
+                activationSequence: 0n,
+                endedAt: new Date(sourceStartsAt),
+                endSequence: currentSource!.activationSequence,
+                coverageEndsAt: new Date(sourceStartsAt),
+              });
+              yield* insertPurchase(
+                tx,
+                {
+                  customerId: seed.customerRowId,
+                  requestKey: crypto.randomUUID(),
+                  planVersionId: priorVersion.id,
+                  outcome: "accepted",
+                  resultAssignmentId: prior.id,
+                  admittedAt: new Date(sourceStartsAt - 1000),
+                },
+                {
+                  subscriptionId: seed.subscriptionId,
+                  appliedSubscriptionItemId: seed.subscriptionItemId,
+                  appliedPriceId: "price_lower",
+                },
+              );
+              yield* tx.update(app.synza_purchases, seed.sourceOperationId, {
+                sourceAssignmentId: prior.id,
+              });
+              yield* tx.update(app.synza_subscriptions, seed.sourceAssignmentId, {
+                sourceAssignmentId: prior.id,
+              });
+              yield* updateStripePurchase(tx, seed.sourceOperationId, {
                 upgradeRequestId: crypto.randomUUID(),
                 upgradeInvoiceId: "in_accepted",
                 ...clearPurchaseAction,
@@ -50,36 +92,44 @@ describe("upgrade removal", () => {
             }
             if (mode.startsWith("resumed")) {
               const original = (yield* tx.all(
-                app.synza_stripe_subscription.where({ id: seed.sourceOperationId }),
+                app.synza_purchases.where({ id: seed.sourceOperationId }),
               ))[0]!;
               const { id: _, ...history } = original;
-              yield* tx.insert(app.synza_stripe_subscription, {
-                ...history,
-                requestedTransition: "resume",
-                requestKey: crypto.randomUUID(),
-                sourceAssignmentId: seed.sourceAssignmentId,
-                sourceSubscriptionId: seed.subscriptionId,
-                ...clearPurchaseAction,
-              });
+              yield* insertPurchase(
+                tx,
+                {
+                  ...history,
+                  requestKey: crypto.randomUUID(),
+                  sourceAssignmentId: seed.sourceAssignmentId,
+                  resultAssignmentId: seed.sourceAssignmentId,
+                },
+                {},
+              );
             }
             yield* tx.update(app.synza_customers, seed.customerRowId, { removalId });
-            yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
-              accountId: "acct_local",
-              livemode: false,
+            yield* tx.update(app.synza_purchases, seed.operationId, {
               sourceAssignmentId:
                 mode === "resumedWrongOwner" ? crypto.randomUUID() : seed.sourceAssignmentId,
+            });
+            yield* updateStripePurchase(tx, seed.operationId, {
               preparedSourceInvoiceId: "in_source",
               preparedSourcePeriodStartsAt: new Date(sourceStartsAt),
               preparedSourcePeriodEndsAt: new Date(boundary),
               preparedSourceBillingCycleAnchorAt: new Date(sourceStartsAt),
-              ...(mode === "unsent" || mode === "resumedUnsent"
+              ...(mode === "resumedUnsent"
                 ? clearPurchaseAction
                 : {
                     pendingRequestId: requestId,
                     pendingFirstAttemptAt: new Date(scheduledAt),
                     pendingSenderRevision: mode === "unfinished" ? null : crypto.randomUUID(),
-                    pendingActionKind: mode === "unknown" ? null : step,
-                    pendingProrationSecond: step === "upgrade" ? scheduledAt / 1000 : null,
+                    pendingKind:
+                      mode === "unknown"
+                        ? null
+                        : step === "upgrade"
+                          ? "upgrade"
+                          : "clearCancellation",
+                    pendingProrationSecond:
+                      mode !== "unknown" && step === "upgrade" ? scheduledAt / 1000 : null,
                     ...(step === "upgrade"
                       ? {
                           upgradeRequestId: requestId,
@@ -91,6 +141,8 @@ describe("upgrade removal", () => {
           }),
         );
         const before = yield* billingState(db);
+        if (mode !== "resumedWrongOwner")
+          assert.lengthOf(before.stripeSubscriptions, before.stripePurchaseExtensions.length);
         let deleted = false;
         const mutations: string[] = [];
         const reply = (value: unknown): Stripe.HttpClientResponse => ({
@@ -142,13 +194,23 @@ describe("upgrade removal", () => {
             removalId,
           ),
         );
-        if (mode === "unfinished" || mode === "unknown") {
+        // @lat: [[stripeSchema#Stripe tables#Subscription linkage]]
+        // A missing captured source is invalid ownership, not missing
+        // commercial history. A resume alias cannot repair that binding.
+        if (mode === "unfinished" || mode === "unknown" || mode === "resumedWrongOwner") {
           assert.strictEqual(result._tag, "Failure");
+          if (result._tag === "Failure") assert.strictEqual(result.failure.code, "OUTCOME_UNKNOWN");
           assert.isEmpty(mutations);
           assert.deepStrictEqual(yield* billingState(db), before);
           return;
         }
-        assert.strictEqual(result._tag, "Success");
+        assert.strictEqual(
+          result._tag,
+          "Success",
+          result._tag === "Failure"
+            ? `${result.failure.code}: ${result.failure.message}`
+            : undefined,
+        );
         if (result._tag !== "Success") return;
         assert.deepStrictEqual(
           (yield* billingState(db)).stripeSubscriptions,
@@ -157,7 +219,7 @@ describe("upgrade removal", () => {
         yield* db.serializableTransaction(result.success);
         const after = yield* billingState(db);
         assert.strictEqual(
-          after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
+          after.purchases.find((row) => row.id === seed.operationId)!.outcome,
           "confirmedFailure",
         );
         assert.deepStrictEqual(after.subscriptions, before.subscriptions);

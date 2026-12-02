@@ -17,11 +17,7 @@ type CatalogTable<
   Query = QueryBuilder<Fields & { id: string }>,
 > = TableProxy<
   Fields & { id: string },
-  Omit<Fields, Optional> &
-    Partial<Pick<Fields, Optional>> & {
-      recordedAt: Date;
-      updatedAt: Date;
-    }
+  Omit<Fields, Optional> & Partial<Pick<Fields, Optional>>
 > & { where(filter: Filter): Query };
 
 // Keep generated relation metadata without coupling to unrelated host tables.

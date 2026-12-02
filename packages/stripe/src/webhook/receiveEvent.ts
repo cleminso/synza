@@ -17,17 +17,6 @@ import {
   type WebhookTables,
 } from "./webhook.storage.ts";
 
-// Receipt deduplication accepts the additive observation flag without replacing
-// retained work. Worker input comparisons remain exact, including that flag.
-function sameReceiptInput(original: WebhookProcessingInput, current: WebhookProcessingInput) {
-  if (original.kind === "lifecycle" && current.kind === "lifecycle") {
-    const { observePaymentDefault: _original, ...retained } = original;
-    const { observePaymentDefault: _current, ...received } = current;
-    return sameWebhookProcessingInput(retained, received);
-  }
-  return sameWebhookProcessingInput(original, current);
-}
-
 const readReceipt = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: WebhookTables,
@@ -96,31 +85,9 @@ export const receiveWebhookEvent = Effect.fnUntraced(function* (
   return yield* billingTransaction(options.db, (tx) =>
     Effect.gen(function* () {
       const existing = yield* readReceipt(tx, options.tables, identity);
-      if (existing) {
-        if (existing.status === "processed") return { eventRowId: existing.id, duplicate: true };
-        const original = yield* decodeWebhookEventInput(existing);
-        const received = yield* Schema.decodeEffect(WebhookProcessingInputSchema, {
-          onExcessProperty: "error",
-        })(input).pipe(
-          Effect.mapError(
-            () =>
-              new SynzaError({
-                code: "INVALID_INPUT",
-                message: "Webhook processing input is invalid.",
-              }),
-          ),
-        );
-        if (!sameReceiptInput(original, received))
-          return yield* Effect.fail(
-            new SynzaError({
-              code: "CONFLICT",
-              message: "Webhook receipt conflicts with stored work.",
-            }),
-          );
-        // Duplicate receipt cannot reset a claim, retry budget, completion, or
-        // first receipt instant. Missing input is not repaired from diagnostics.
-        return { eventRowId: existing.id, duplicate: true };
-      }
+      if (existing?.status === "processed") return { eventRowId: existing.id, duplicate: true };
+      // Validate normalized input here, not in each trusted ingress branch.
+      // The schema also checks event type against work kind and rejects excess fields.
       const processingInput = yield* Schema.decodeEffect(WebhookProcessingInputSchema, {
         onExcessProperty: "error",
       })(input).pipe(
@@ -132,17 +99,30 @@ export const receiveWebhookEvent = Effect.fnUntraced(function* (
             }),
         ),
       );
+      if (existing) {
+        const original = yield* decodeWebhookEventInput(existing);
+        if (!sameWebhookProcessingInput(original, processingInput))
+          return yield* Effect.fail(
+            new SynzaError({
+              code: "CONFLICT",
+              message: "Webhook receipt conflicts with stored work.",
+            }),
+          );
+        // Duplicate receipt cannot reset a claim, retry budget, completion, or
+        // first receipt instant. Missing input is not repaired from diagnostics.
+        return { eventRowId: existing.id, duplicate: true };
+      }
       const now = yield* DateTime.nowAsDate;
+      const { kind: workKind, ...facts } = processingInput;
       const row = yield* tx.insert(options.tables.synza_stripe_webhook_event, {
-        ...processingInput,
+        ...facts,
+        workKind,
         status: "pending",
         attemptCount: 0,
         claimId: null,
         claimedAt: null,
-        processedAt: null,
         blockedReason: null,
         receivedAt: now,
-        updatedAt: now,
       });
       return { eventRowId: row.id, duplicate: false };
     }),

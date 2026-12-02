@@ -1,4 +1,5 @@
 import type { Effect } from "effect";
+import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import type { PlanFields } from "#catalog/catalog.model.ts";
@@ -13,7 +14,7 @@ export type PurchaseOperationFacts = {
   readonly id: string;
   readonly customerId: string;
   readonly planVersionId: string;
-  readonly requestKey: string | null;
+  readonly requestKey: string;
   readonly requestedTransition: "selectPlan" | "resume";
   readonly requestedPlanId: string | null;
   readonly outcome:
@@ -24,7 +25,7 @@ export type PurchaseOperationFacts = {
     | "closedWithoutActivation";
   readonly sourceAssignmentId: string | null;
   readonly resultAssignmentId: string | null;
-  readonly recordedAt: Date;
+  readonly admittedAt: Date;
   readonly hasBoundSource: boolean;
   readonly localOnly: boolean;
 };
@@ -36,7 +37,6 @@ export type PurchaseAssignmentFacts = {
   readonly phase: "assigned" | "scheduled" | "ended";
   readonly effectiveAt: Date | null;
   readonly endedAt: Date | null;
-  readonly activationAcceptedAt: Date | null;
   readonly activationSequence: bigint | null;
   readonly endSequence: bigint | null;
 };
@@ -70,6 +70,26 @@ export type PurchaseDecision = {
 // Transaction-local methods use the supplied acceptance transaction without provider I/O.
 // Continuation runs after acceptance. Core owns occupancy and replay decisions.
 export type PurchaseIntegration<E> = {
+  readonly hasUnresolvedRequests: (
+    tx: JazzTransaction,
+    operationId: string,
+  ) => Effect.Effect<boolean, E>;
+  readonly readSource: PurchaseStore<E>["readSource"];
+  readonly assertExecutable: (
+    tx: JazzTransaction,
+    selection: PurchaseSelection | PurchaseOperationFacts,
+  ) => Effect.Effect<void, E>;
+  readonly continuePurchase: (
+    operationId: string,
+    invocation: {
+      readonly successUrl: string;
+      readonly cancelUrl: string;
+      readonly approvedReturnOrigins: readonly string[];
+    },
+  ) => Effect.Effect<{ readonly changed: boolean; readonly result: SubscribeResult }, E>;
+};
+
+export type PurchaseStore<E> = {
   readonly find: (
     tx: JazzTransaction,
     customerId: string,
@@ -91,32 +111,47 @@ export type PurchaseIntegration<E> = {
     source: PurchaseAssignmentFacts,
     reentryOperationId: string | undefined,
   ) => Effect.Effect<PurchaseSourceFacts, E>;
-  readonly insert: (
-    tx: JazzTransaction,
-    selection: PurchaseSelection,
-    decision: PurchaseDecision,
-  ) => Effect.Effect<PurchaseOperationFacts, E>;
-  readonly recordOutcome: (
-    tx: JazzTransaction,
-    operationId: string,
-    assignmentId: string,
-    now: Date,
-  ) => Effect.Effect<void, E>;
-  readonly assertExecutable: (
-    tx: JazzTransaction,
-    selection: PurchaseSelection | PurchaseOperationFacts,
-  ) => Effect.Effect<void, E>;
-  readonly continuePurchase: (
-    operationId: string,
-    invocation: {
-      readonly successUrl: string;
-      readonly cancelUrl: string;
-      readonly approvedReturnOrigins: readonly string[];
-    },
-  ) => Effect.Effect<{ readonly changed: boolean; readonly result: SubscribeResult }, E>;
 };
 
-export type PurchaseStore<E> = Pick<PurchaseIntegration<E>, "find" | "list" | "readSource">;
+export type PurchaseRow = Pick<
+  PurchaseOperationFacts,
+  | "id"
+  | "customerId"
+  | "requestKey"
+  | "planVersionId"
+  | "sourceAssignmentId"
+  | "outcome"
+  | "resultAssignmentId"
+  | "admittedAt"
+> & { readonly terminalReason: string | null };
 
 export type PurchaseCoreTables = Pick<CustomerTables, "synza_customers" | "synza_products"> &
-  SubscriptionTables;
+  SubscriptionTables & {
+    readonly synza_products: CustomerTables["synza_products"] & {
+      where(filter: { id: { in: string[] } }): QueryBuilder<PurchaseVersion>;
+    };
+    readonly synza_subscriptions: SubscriptionTables["synza_subscriptions"] & {
+      where(filter: {
+        id: { in: string[] };
+      }): ReturnType<SubscriptionTables["synza_subscriptions"]["where"]>;
+    };
+    readonly synza_purchases: TableProxy<
+      PurchaseRow,
+      Omit<PurchaseRow, "id" | "terminalReason" | "sourceAssignmentId" | "resultAssignmentId"> & {
+        readonly sourceAssignmentId?: string | null;
+        readonly resultAssignmentId?: string | null;
+        readonly terminalReason?: string | null;
+      }
+    > & {
+      where(
+        filter:
+          | { id: string | { in: string[] } }
+          | { resultAssignmentId: string | { in: string[] } }
+          | { customerId: string }
+          | {
+              customerId: string;
+              requestKey: string;
+            },
+      ): QueryBuilder<PurchaseRow>;
+    };
+  };

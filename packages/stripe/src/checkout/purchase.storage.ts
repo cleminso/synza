@@ -11,6 +11,7 @@ import {
   type PurchaseOperation,
   type PurchaseTables,
   readPurchaseActionIdentity,
+  readPurchaseOperations,
   type PurchaseActionIdentity,
 } from "#subscription/purchase.storage.ts";
 import type {
@@ -22,14 +23,7 @@ export type CheckoutTables = PurchaseExecutionTables;
 export type CheckoutOptions = PurchaseExecutionConfig & {
   readonly tables: CheckoutTables;
 };
-export type CheckoutReadTables = Pick<
-  PurchaseTables,
-  | "synza_customers"
-  | "synza_products"
-  | "synza_subscriptions"
-  | "synza_stripe_subscription"
-  | "synza_stripe_product"
-> &
+export type CheckoutReadTables = PurchaseTables &
   Pick<StripeCustomerTables, "synza_stripe_customer">;
 export type CheckoutRecoveryOptions = PurchaseExecutionConfig & {
   readonly tables: CheckoutReadTables;
@@ -54,7 +48,18 @@ export const sameCheckoutRequest = (left: PurchaseActionIdentity, right: Purchas
 // @lat: [[stripeExecution#Customer removal coordination]]
 // Request acceptance precedes provider work. No request or target resource can remain
 // when removal classifies a Checkout purchase as never sent.
-export function isUnsentCheckout(operation: PurchaseOperation) {
+export function isUnsentCheckout(
+  operation: Pick<
+    PurchaseOperation,
+    | "outcome"
+    | "requestedTransition"
+    | "checkoutSessionId"
+    | "subscriptionId"
+    | "subscriptionScheduleId"
+    | "resultAssignmentId"
+    | "pendingRequestId"
+  >,
+) {
   return (
     operation.outcome === "unresolved" &&
     operation.requestedTransition === "selectPlan" &&
@@ -81,7 +86,7 @@ export const readCheckoutOwnership = Effect.fnUntraced(function* (
   tables: CheckoutReadTables,
   operationId: string,
 ) {
-  const rows = yield* tx.all(tables.synza_stripe_subscription.where({ id: operationId }));
+  const rows = yield* readPurchaseOperations(tx, tables, { id: operationId });
   const operation = rows[0];
   if (rows.length !== 1 || !operation) {
     return yield* uncertainCheckout("The original purchase operation is unavailable.");
@@ -260,7 +265,7 @@ export const finishCheckoutSender = Effect.fnUntraced(function* (
       if (!current || current.requestId !== requestId) return;
       if (current.senderRevision !== null) return;
       const completed = { ...state.operation, pendingSenderRevision: senderRevision };
-      yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
+      yield* tx.update(options.tables.synza_stripe_subscription, state.operation.stripeId, {
         pendingSenderRevision: senderRevision,
         ...retireAcceptedAction(completed),
       });

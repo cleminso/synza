@@ -9,6 +9,7 @@ import { billingTransaction } from "#jazz/billingTransaction.ts";
 import { activateFreeAssignment } from "./assignment.storage.ts";
 import { notifySubscriptionChange, type SubscriptionCallbacks } from "./callbacks.service.ts";
 import type { PurchaseInput, SubscribeResult } from "./purchase.model.ts";
+import { insertPurchase, purchaseStore, recordPurchaseOutcome } from "./purchase.storage.ts";
 import {
   preparePurchase,
   resolveCapturedSelection,
@@ -57,9 +58,10 @@ export const selectSubscription = Effect.fnUntraced(function* <E>(
 ) {
   const prepared = yield* preparePurchase(options, input);
   const { db, tables, integration } = options;
+  const store = purchaseStore(tables, integration);
   const accepted = yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
-      const resolved = yield* resolvePurchase(tx, tables, prepared, integration);
+      const resolved = yield* resolvePurchase(tx, tables, prepared, store);
       let selection: PurchaseSelection;
       let retained: PurchaseOperationFacts | undefined;
       if (resolved.kind === "retained") {
@@ -103,7 +105,7 @@ export const selectSubscription = Effect.fnUntraced(function* <E>(
           tables,
           resolved.customer,
           operation,
-          integration,
+          store,
         );
         retained = operation;
       } else {
@@ -118,7 +120,7 @@ export const selectSubscription = Effect.fnUntraced(function* <E>(
       if (requiresIntegration) {
         // Unsupported paths must fail before an unresolved operation is written.
         yield* integration.assertExecutable(tx, selection);
-        const operation = yield* integration.insert(tx, selection, {
+        const operation = yield* insertPurchase(tx, tables, selection, {
           now: yield* DateTime.nowAsDate,
           outcome: "unresolved",
           resultAssignmentId: null,
@@ -150,9 +152,16 @@ export const selectSubscription = Effect.fnUntraced(function* <E>(
         );
       }
       if (retained) {
-        yield* integration.recordOutcome(tx, retained.id, resultAssignmentId, now);
+        yield* recordPurchaseOutcome(tx, tables, retained.id, {
+          outcome: "accepted",
+          resultAssignmentId,
+        });
       } else {
-        yield* integration.insert(tx, selection, { now, outcome: "accepted", resultAssignmentId });
+        yield* insertPurchase(tx, tables, selection, {
+          now,
+          outcome: "accepted",
+          resultAssignmentId,
+        });
       }
       return { kind: "local" as const, changed: !selection.noOp, status: "accepted" as const };
     }),

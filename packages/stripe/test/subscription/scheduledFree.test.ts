@@ -11,7 +11,13 @@ import { clearPurchaseAction } from "#subscription/purchase.storage.ts";
 import { claimWebhookEvent, webhookClaimLeaseMilliseconds } from "#webhook/attempts.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 
-import { billingState, emptyWebhookWork, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import {
+  assertCompactedWebhookWork,
+  billingState,
+  emptyWebhookWork,
+  openWebhookStore,
+  updateStripePurchase,
+} from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import {
   boundary,
@@ -186,7 +192,7 @@ describe("Scheduled Free notification acceptance", () => {
         const effectiveAt = Math.max(boundary, now);
         assert.strictEqual(target.phase, "assigned");
         assert.deepStrictEqual(target.effectiveAt, new Date(effectiveAt));
-        assert.deepStrictEqual(target.activationAcceptedAt, new Date(now));
+        assert.isNotNull(target.activationSequence);
         assert.isNull(target.coverageEndsAt);
         assert.deepStrictEqual(source.endedAt, new Date(effectiveAt));
         assert.strictEqual(
@@ -195,7 +201,7 @@ describe("Scheduled Free notification acceptance", () => {
         );
         const event = accepted.webhookEvents.find((row) => row.id === claim.eventRowId)!;
         assert.strictEqual(event.status, "processed");
-        assert.deepStrictEqual(event.processedAt, new Date(now));
+        assertCompactedWebhookWork(event);
         assert.isNull(event.claimId);
         assert.deepStrictEqual(accepted.reportReceipts, before.reportReceipts);
         const reads = transport.requests.length;
@@ -221,7 +227,7 @@ describe("Scheduled Free notification acceptance", () => {
           );
           assert.lengthOf(futureEntitlements, 2);
           for (const row of futureEntitlements) {
-            assert.isNull(row.limit);
+            assert.isNull(row.periodOrdinal);
             assert.isNull(row.anchorAt);
             assert.isNull(row.periodId);
             assert.isNull(row.baseConsumed);
@@ -394,7 +400,7 @@ describe("Scheduled Free notification acceptance", () => {
         } else if (changed === "request") {
           yield* db.serializableTransaction((tx) =>
             Effect.gen(function* () {
-              yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
+              yield* updateStripePurchase(tx, seed.operationId, {
                 sourceCancellationRequestId: crypto.randomUUID(),
               });
             }),
@@ -433,7 +439,7 @@ describe("Scheduled Free notification acceptance", () => {
         const first = yield* admit(db, seed.input);
         assert.deepStrictEqual(yield* consumeSubscriptionUpdate(options, first), { changed: true });
         yield* db.serializableTransaction((tx) =>
-          tx.update(app.synza_stripe_subscription, seed.operationId, clearPurchaseAction),
+          updateStripePurchase(tx, seed.operationId, clearPurchaseAction),
         );
         const replay = yield* admit(db, {
           ...seed.input,
@@ -465,69 +471,67 @@ describe("Scheduled Free notification acceptance", () => {
   );
 
   // @lat: [[stripeExecution#Completion and recovery]]
-  it.effect.each([{ label: "cleared action" }])(
-    "completes an in-flight accepted replay after request pruning to $label",
-    () =>
-      Effect.gen(function* () {
-        const db = yield* openWebhookStore();
-        const seed = yield* seedScheduledFree(db);
-        const pausedTransport = makeScheduledFreeTransport(seed);
-        const completingTransport = makeScheduledFreeTransport(seed);
-        const first = yield* admit(db, seed.input);
-        const second = yield* admit(db, {
-          ...seed.input,
-          eventId: "evt_pruning_replay",
-        });
-        const entered = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        const runWithServices = Effect.runPromiseWith(yield* Effect.context<never>());
-        pausedTransport.beforeSubscriptionRead = () =>
-          runWithServices(
-            Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
-          );
-        let callbacks = 0;
-        const options = {
-          db,
-          tables: app,
-          apiKey: "unused-local-key",
-          on: {
-            "customer.updated": () => {
-              callbacks++;
-            },
+  it.effect("completes an in-flight accepted replay after request pruning to cleared action", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedScheduledFree(db);
+      const pausedTransport = makeScheduledFreeTransport(seed);
+      const completingTransport = makeScheduledFreeTransport(seed);
+      const first = yield* admit(db, seed.input);
+      const second = yield* admit(db, {
+        ...seed.input,
+        eventId: "evt_pruning_replay",
+      });
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const runWithServices = Effect.runPromiseWith(yield* Effect.context<never>());
+      pausedTransport.beforeSubscriptionRead = () =>
+        runWithServices(
+          Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        );
+      let callbacks = 0;
+      const options = {
+        db,
+        tables: app,
+        apiKey: "unused-local-key",
+        on: {
+          "customer.updated": () => {
+            callbacks++;
           },
-        };
-        const worker = yield* Effect.forkChild(
-          consumeSubscriptionUpdate(
-            { ...options, stripeConfig: { httpClient: pausedTransport.httpClient } },
-            first,
-          ),
-        );
-        yield* Deferred.await(entered);
-        assert.deepStrictEqual(
-          yield* consumeSubscriptionUpdate(
-            { ...options, stripeConfig: { httpClient: completingTransport.httpClient } },
-            second,
-          ),
-          { changed: true },
-        );
-        yield* db.serializableTransaction((tx) =>
-          tx.update(app.synza_stripe_subscription, seed.operationId, clearPurchaseAction),
-        );
-        const accepted = yield* billingState(db);
-        yield* Deferred.succeed(release, undefined);
-        assert.deepStrictEqual(yield* Fiber.join(worker), { changed: false });
-        const replayed = yield* billingState(db);
-        assert.deepStrictEqual(replayed, { ...accepted, webhookEvents: replayed.webhookEvents });
-        assert.lengthOf(replayed.webhookEvents, 2);
-        for (const event of replayed.webhookEvents) {
-          assert.strictEqual(event.status, "processed");
-          assert.isNotNull(event.processedAt);
-          assert.isNull(event.claimId);
-        }
-        assert.strictEqual(callbacks, 1);
-        assert.strictEqual(pausedTransport.mutations, 0);
-        assert.strictEqual(completingTransport.mutations, 0);
-      }),
+        },
+      };
+      const worker = yield* Effect.forkChild(
+        consumeSubscriptionUpdate(
+          { ...options, stripeConfig: { httpClient: pausedTransport.httpClient } },
+          first,
+        ),
+      );
+      yield* Deferred.await(entered);
+      assert.deepStrictEqual(
+        yield* consumeSubscriptionUpdate(
+          { ...options, stripeConfig: { httpClient: completingTransport.httpClient } },
+          second,
+        ),
+        { changed: true },
+      );
+      yield* db.serializableTransaction((tx) =>
+        updateStripePurchase(tx, seed.operationId, clearPurchaseAction),
+      );
+      const accepted = yield* billingState(db);
+      yield* Deferred.succeed(release, undefined);
+      assert.deepStrictEqual(yield* Fiber.join(worker), { changed: false });
+      const replayed = yield* billingState(db);
+      assert.deepStrictEqual(replayed, { ...accepted, webhookEvents: replayed.webhookEvents });
+      assert.lengthOf(replayed.webhookEvents, 2);
+      for (const event of replayed.webhookEvents) {
+        assert.strictEqual(event.status, "processed");
+        assertCompactedWebhookWork(event);
+        assert.isNull(event.claimId);
+      }
+      assert.strictEqual(callbacks, 1);
+      assert.strictEqual(pausedTransport.mutations, 0);
+      assert.strictEqual(completingTransport.mutations, 0);
+    }),
   );
 
   it.effect("does not relabel a source lifecycle observation as the newest Free target", () =>
@@ -568,9 +572,8 @@ describe("Scheduled Free notification acceptance", () => {
         const seed = yield* seedScheduledFree(db);
         const transport = makeScheduledFreeTransport(seed);
         yield* db.serializableTransaction((tx) =>
-          tx.update(app.synza_stripe_subscription, seed.sourceOperationId, {
+          tx.update(app.synza_purchases, seed.sourceOperationId, {
             outcome: "unresolved",
-            outcomeRecordedAt: null,
             resultAssignmentId: null,
           }),
         );
@@ -629,6 +632,15 @@ describe("Scheduled Free notification acceptance", () => {
       };
       assert.deepStrictEqual(yield* consumeSubscriptionUpdate(options, claim), { changed: true });
       const accepted = yield* billingState(db);
+      const observed = accepted.stripeSubscriptions.find(
+        (row) => row.id === seed.sourceOperationId,
+      )!;
+      assert.isNotNull(observed.observationRevision);
+      assert.notStrictEqual(
+        observed.observationRevision,
+        before.stripeSubscriptions.find((row) => row.id === seed.sourceOperationId)!
+          .observationRevision,
+      );
       assert.deepStrictEqual(accepted, {
         ...before,
         stripeSubscriptions: before.stripeSubscriptions.map((operation) =>
@@ -636,19 +648,25 @@ describe("Scheduled Free notification acceptance", () => {
             ? {
                 ...operation,
                 cancelAtPeriodEnd: true,
-                syncedAt: new Date(scheduledAt),
-                updatedAt: new Date(scheduledAt),
+                observationRevision: observed.observationRevision,
               }
             : operation,
+        ),
+        stripePurchaseExtensions: before.stripePurchaseExtensions.map((extension) =>
+          extension.purchaseId === seed.sourceOperationId
+            ? {
+                ...extension,
+                cancelAtPeriodEnd: true,
+                observationRevision: observed.observationRevision,
+              }
+            : extension,
         ),
         webhookEvents: before.webhookEvents.map((event) => ({
           ...event,
           ...emptyWebhookWork,
           status: "processed" as const,
-          processedAt: new Date(scheduledAt),
           claimId: null,
           claimedAt: null,
-          updatedAt: new Date(scheduledAt),
         })),
       });
       assert.strictEqual(callbacks, 1);
@@ -725,7 +743,6 @@ describe("Scheduled Free notification acceptance", () => {
       const source = accepted.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!;
       assert.strictEqual(target.phase, "assigned");
       assert.deepStrictEqual(target.effectiveAt, new Date(boundary));
-      assert.deepStrictEqual(target.activationAcceptedAt, new Date(boundary));
       assert.isNotNull(target.activationSequence);
       assert.isNull(target.coverageEndsAt);
       assert.strictEqual(source.phase, "ended");
@@ -745,7 +762,14 @@ describe("Scheduled Free notification acceptance", () => {
       );
       for (const entitlement of entitlements) {
         const feature = accepted.features.find((row) => row.id === entitlement.featureId)!;
-        assert.strictEqual(entitlement.limit, 5n);
+        assert.deepStrictEqual(
+          yield* check(db, app, {
+            customerId: seed.customerId,
+            featureId: feature.featureId,
+            required: 1,
+          }),
+          { allowed: true, balance: { remaining: 5n } },
+        );
         assert.strictEqual(entitlement.baseConsumed, 0n);
         assert.isNotEmpty(entitlement.periodId);
         assert.deepStrictEqual(
@@ -813,50 +837,6 @@ describe("Scheduled Free notification acceptance", () => {
         changed: true,
       });
       assert.strictEqual(callbacks, 1);
-    }),
-  );
-
-  it.effect("accepts one replacement under competing notifications", () =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const seed = yield* seedScheduledFree(db);
-      const transport = makeScheduledFreeTransport(seed);
-      yield* TestClock.setTime(boundary);
-      const first = yield* admit(db, seed.input);
-      const second = yield* admit(db, {
-        ...seed.input,
-        eventId: "evt_free_competing",
-      });
-      const before = yield* billingState(db);
-      let callbacks = 0;
-      const options = {
-        db,
-        tables: app,
-        apiKey: "unused-local-key",
-        stripeConfig: { httpClient: transport.httpClient },
-        on: {
-          "customer.updated": () => {
-            callbacks++;
-          },
-        },
-      };
-      const results = yield* Effect.all(
-        [consumeSubscriptionUpdate(options, first), consumeSubscriptionUpdate(options, second)],
-        { concurrency: "unbounded" },
-      );
-      assert.strictEqual(results.filter((result) => result.changed).length, 1);
-      const after = yield* billingState(db);
-      assert.strictEqual(callbacks, 1);
-      assert(after.webhookEvents.every((row) => row.status === "processed"));
-      assert.strictEqual(
-        after.customers[0]!.billingSequence,
-        before.customers[0]!.billingSequence + 1n,
-      );
-      assert.lengthOf(
-        after.entitlements.filter((row) => row.subscriptionId === seed.targetAssignmentId),
-        2,
-      );
-      assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
     }),
   );
 

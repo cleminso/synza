@@ -64,15 +64,11 @@ describe("configured local billing reads", () => {
               total: 9007199254740993n,
               amountPaid: 0n,
               amountRemaining: 9007199254740993n,
-              recordedAt: now,
-              updatedAt: now,
             });
             yield* tx.insert(app.synza_stripe_payment_method, {
               customerId: customer.id,
               paymentMethodId: "pm_local",
               type: "link",
-              recordedAt: now,
-              updatedAt: now,
             });
           }),
         );

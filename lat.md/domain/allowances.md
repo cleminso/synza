@@ -41,7 +41,7 @@ Keep catalog terms, customer allocations, and combined results distinct without 
 
 - [[catalog|Plan feature terms]] describe what a plan version offers.
 - An Entitlement records one Customer's allocation of one Feature.
-- Metered allocations retain their limit, remaining balance, reset boundary, and cumulative current-period consumption. Boolean allocations represent access without a metered balance.
+- Metered allocations retain current-period consumption, earning state, period identity, ordinal, and anchor. Derive the limit from immutable assigned terms and earning state, then derive remaining balance. Boolean allocations have no metered balance.
 - Multiple eligible allocations combine for access checks and consumption. A combined result does not erase individual allocation identity or source.
 
 ## Quantity accounting
@@ -90,13 +90,13 @@ A replayed success describes earlier consumption; it does not authorize new appl
 
 Keep replay protection while the same Customer identity is retained. Subscription cancellation or payment failure must not erase it. This requires lasting evidence of successes and refusals, with no automatic expiry; the storage cost is deliberate. Final full Customer deletion is the exception under [[customers#Removal|Customer removal]].
 
-Retain normalized intent and the original result, not a per-allocation deduction list. Replay does not reconstruct allocation history. Removing historical evidence must not undo, reassign, or repeat accepted consumption effects.
+Retain Customer, attempt identity, Feature, normalized amount, and success. Derive consumed quantity from amount and success. Store no decision timestamp, sequence, or per-allocation deduction list. Replay does not reconstruct allocation history or repeat consumption.
 
 ## Report decision time
 
 Use Synza's decision instant for new reports, not request arrival, an earlier read, or a caller-supplied occurrence time. Caller backdating is not supported.
 
-An accepted decision retains its original instant and success or refusal. Replay never reevaluates it. After confirmed transaction conflict rejection, reread current state and sample a fresh decision instant under the same report identity. Before the first accepted decision, renewal or replacement can therefore change the result.
+Sample the decision instant inside each transaction attempt. Retain success or refusal, not that instant or historical decision order. Replay never reevaluates the decision. After confirmed conflict rejection, reread state and sample again under the same identity.
 
 Uncertain acceptance requires reconciliation under the same identity. A missing receipt alone does not prove rejection or permit an automatic new decision.
 

@@ -195,9 +195,18 @@ describe("Customer queries with native Jazz", () => {
       for (const customer of after) {
         assert.strictEqual(
           customer.billingSequence,
-          before.find((row) => row.id === customer.id)!.billingSequence +
-            (customer.customerId === "m" ? 1n : 0n),
+          before.find((row) => row.id === customer.id)!.billingSequence,
         );
+      }
+      const allocations = yield* db.all(app.synza_entitlements);
+      const meteredFeature = (yield* db.all(
+        app.synza_features.where({ featureId: "messages" }),
+      ))[0]!;
+      for (const customer of after) {
+        const allocation = allocations.find(
+          (row) => row.customerId === customer.id && row.featureId === meteredFeature.id,
+        );
+        assert.strictEqual(allocation?.periodOrdinal, customer.customerId === "m" ? 1n : 0n);
       }
       assert.deepStrictEqual(yield* listCustomers(db, app, reads, { planIds: ["unknown"] }), {
         data: [],
@@ -271,8 +280,6 @@ describe("Customer queries with native Jazz", () => {
             sourceAssignmentId: source.id,
             phase: "scheduled",
             scheduledFor,
-            recordedAt: now,
-            updatedAt: now,
           }),
         );
         const observedReads = {
@@ -331,7 +338,6 @@ describe("Customer queries with native Jazz", () => {
             yield* tx.update(app.synza_subscriptions, target.id, {
               phase: "assigned",
               effectiveAt: scheduledFor,
-              activationAcceptedAt: now,
               activationSequence: customer.billingSequence + 1n,
               coverageEndsAt: null,
             });

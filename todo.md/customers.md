@@ -2,6 +2,8 @@
 
 Complete Customer identity, setup, provider synchronization, and removal. The host owns identity mapping and action authorization.
 
+The [approved stored-state audit](subscriptions.md#transition-implementation) owns permanent Stripe destination scope, timestamp removal, default-projection removal, and cleanup through core purchase ownership. Existing lifecycle and DELETE barriers remain. See that item for evidence and validation limits.
+
 - [x] [done] Simplify Customer action phases while preserving convergence and creation binding.
   - Contracts: [Customer synchronization](../lat.md/interfaces/provider.md#customer-synchronization), [Stripe lifecycle](../lat.md/interfaces/stripe.md#customer-lifecycle), and [Customer fields](../lat.md/architecture/stripeSchema.md#customer-association).
   - Creation outcome: verified identity binds independently of old profile values under [Stripe lifecycle](../lat.md/interfaces/stripe.md#customer-lifecycle). Removal recovery binds only.

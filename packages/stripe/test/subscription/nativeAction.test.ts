@@ -4,7 +4,11 @@ import { Effect } from "effect";
 import { makePaidTransitionStore } from "#subscription/paidTransition.storage.ts";
 import { clearPurchaseAction } from "#subscription/purchase.storage.ts";
 
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import {
+  billingState,
+  openWebhookStore,
+  updateStripePurchase,
+} from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { seedScheduledFree } from "../fixtures/scheduledFree.fixture.ts";
 
@@ -16,10 +20,12 @@ describe("native purchase action", () => {
         const db = yield* openWebhookStore();
         const seed = yield* seedScheduledFree(db);
         yield* db.serializableTransaction((tx) =>
-          tx.update(app.synza_stripe_subscription, seed.operationId, {
-            outcome: "unresolved",
-            sourceCancellationRequestId: null,
-            ...clearPurchaseAction,
+          Effect.gen(function* () {
+            yield* tx.update(app.synza_purchases, seed.operationId, { outcome: "unresolved" });
+            yield* updateStripePurchase(tx, seed.operationId, {
+              sourceCancellationRequestId: null,
+              ...clearPurchaseAction,
+            });
           }),
         );
         const store = makePaidTransitionStore({

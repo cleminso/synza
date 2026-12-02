@@ -17,12 +17,9 @@ const openStore = Effect.fnUntraced(function* () {
   );
   yield* Effect.promise(() => backend.ready());
   const db = Jazz.fromDb(backend.db);
-  const now = new Date(0);
   const customer = yield* db.serializableTransaction((tx) =>
     tx.insert(app.synza_customers, {
       customerId: "public-customer",
-      recordedAt: now,
-      updatedAt: now,
     }),
   );
   return { db, customer };

@@ -5,6 +5,7 @@ import type Stripe from "stripe";
 import { billingOperationError, SynzaError } from "synza/error";
 import {
   activatePaidAssignment,
+  recordPurchaseOutcome,
   resolveDestinations,
   type PurchaseIntegration,
   type SubscribeResult,
@@ -20,7 +21,7 @@ import { makeStripeClient } from "#internal/stripeClient.ts";
 import { isWithinStripeRetryWindow, stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { resourceId } from "#internal/stripeResource.ts";
 import { readInvoiceRevision } from "#invoice/projection.storage.ts";
-import { recordVerifiedInvoice } from "#subscription/invoiceEvidence.storage.ts";
+import { writeInvoiceProjection } from "#invoice/projection.storage.ts";
 import {
   acceptAssignmentObservation,
   checkAssignmentObservation,
@@ -36,7 +37,7 @@ import {
   type PurchaseRequest as RequestStep,
   readPurchaseRequest,
 } from "#subscription/paidTransition.storage.ts";
-import { retireAcceptedAction, prepareOperationScope } from "#subscription/purchase.storage.ts";
+import { retireAcceptedAction, assertOperationScope } from "#subscription/purchase.storage.ts";
 import {
   resolveCapturedSelection,
   clearPurchaseAction,
@@ -334,13 +335,12 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
           current.operation.outcome !== "unresolved"
         )
           return yield* uncertainCheckout("Checkout sender progress changed before source work.");
-        yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
+        yield* tx.update(options.tables.synza_stripe_subscription, current.operation.stripeId, {
           appliedSubscriptionItemId: evidence.appliedTerms.subscriptionItemId,
           appliedPriceId: evidence.appliedTerms.priceId,
           currentPeriodStartAt: new Date(evidence.periodStartsAt),
           currentPeriodEndAt: new Date(evidence.periodEndsAt),
           ...clearPurchaseAction,
-          updatedAt: yield* DateTime.nowAsDate,
         });
       }),
     );
@@ -450,24 +450,23 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
         verifiedAt: new Date(evidence.verifiedAt),
       },
     });
-    yield* recordVerifiedInvoice(tx, options.tables, {
+    yield* writeInvoiceProjection(tx, options.tables, {
       customerRowId: current.customer.id,
-      now: activationAt,
       invoice: evidence.invoice,
       expectedRevision: evidence.invoiceRevision,
       scope: connection,
     });
-    yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
+    yield* recordPurchaseOutcome(tx, options.tables, operationId, {
+      outcome: "accepted",
+      resultAssignmentId: assignmentId,
+    });
+    yield* tx.update(options.tables.synza_stripe_subscription, current.operation.stripeId, {
       checkoutSessionId: session.id,
       subscriptionId: resourceId(session.subscription)!,
       ...retireAcceptedAction({ ...current.operation, outcome: "accepted" }),
-      outcome: "accepted",
-      resultAssignmentId: assignmentId,
-      outcomeRecordedAt: activationAt,
-      updatedAt: activationAt,
       currentPeriodStartAt: new Date(evidence.periodStartsAt),
       currentPeriodEndAt: new Date(evidence.periodEndsAt),
-      syncedAt: new Date(evidence.verifiedAt),
+      observationRevision: crypto.randomUUID(),
       appliedSubscriptionItemId: evidence.appliedTerms.subscriptionItemId,
       appliedPriceId: evidence.appliedTerms.priceId,
       status: evidence.status,
@@ -481,8 +480,6 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
         sourceCancellation.observation.identity,
         {
           cancelAtPeriodEnd: sourceCancellation.cancelAtPeriodEnd,
-          syncedAt: sourceCancellation.verifiedAt,
-          updatedAt: activationAt,
         },
       );
     return { changed: true, result: acceptedResult };
@@ -570,8 +567,8 @@ const prepareCheckout = Effect.fnUntraced(function* (
   return yield* checkoutTransaction(options, (tx) =>
     Effect.gen(function* () {
       const state = yield* readCheckoutPurchase(tx, options.tables, operationId);
-      const scope = yield* Effect.try({
-        try: () => prepareOperationScope(state.operation, connection),
+      yield* Effect.try({
+        try: () => assertOperationScope(state.operation, connection),
         catch: () => checkoutError("The original operation scope differs."),
       });
       if (state.request) {
@@ -620,14 +617,12 @@ const prepareCheckout = Effect.fnUntraced(function* (
       const requestId = crypto.randomUUID();
       const fields = {
         ...clearPurchaseAction,
-        ...scope,
         pendingRequestId: requestId,
         pendingFirstAttemptAt: now,
         pendingSenderRevision: null,
-        pendingActionKind: "checkout" as const,
+        pendingKind: "checkout" as const,
         pendingSuccessUrl: invocation.successUrl,
         pendingCancelUrl: invocation.cancelUrl,
-        updatedAt: now,
       };
       const request = yield* readPurchaseRequest(
         tx,
@@ -639,7 +634,7 @@ const prepareCheckout = Effect.fnUntraced(function* (
         stripeCustomerId,
       );
       if (!request) return yield* uncertainCheckout("Checkout inputs cannot be prepared.");
-      yield* tx.update(options.tables.synza_stripe_subscription, operationId, fields);
+      yield* tx.update(options.tables.synza_stripe_subscription, state.operation.stripeId, fields);
       return { request, send: true };
     }),
   );
@@ -668,9 +663,8 @@ const claimCheckoutRetry = Effect.fnUntraced(function* (
       yield* decodeCheckoutRequest(state, request);
       if (!sameCheckoutRequest(request, original)) return undefined;
       const claimed = { ...request, senderRevision: null };
-      yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
+      yield* tx.update(options.tables.synza_stripe_subscription, state.operation.stripeId, {
         pendingSenderRevision: null,
-        updatedAt: now,
       });
       return claimed;
     }),
@@ -715,7 +709,8 @@ function matchesSession(
     matchesSessionOwnership(session, state, request) &&
     session.metadata?.[productMetadataKey] === state.mapping.stripeProductId &&
     (!request ||
-      (session.success_url === state.operation.pendingSuccessUrl &&
+      (state.operation.pendingKind === "checkout" &&
+        session.success_url === state.operation.pendingSuccessUrl &&
         session.cancel_url === state.operation.pendingCancelUrl)) &&
     session.currency === state.target.currency &&
     session.payment_method_types?.length === 1 &&
@@ -786,11 +781,9 @@ const checkpointSession = Effect.fnUntraced(function* (
       ) {
         return yield* uncertainCheckout("The original provider Subscription is inconsistent.");
       }
-      const now = yield* DateTime.nowAsDate;
-      yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
+      yield* tx.update(options.tables.synza_stripe_subscription, state.operation.stripeId, {
         checkoutSessionId: session.id,
         subscriptionId,
-        updatedAt: now,
       });
     }),
   );
@@ -860,13 +853,13 @@ export const acceptUnsentCheckoutRemoval = Effect.fnUntraced(function* (
   const state = yield* readCheckoutOwnership(tx, tables, operationId);
   if (state.customer.removalId === null || !isUnsentCheckout(state.operation))
     return yield* uncertainCheckout("Checkout removal requires reconciliation.");
-  const now = yield* DateTime.nowAsDate;
-  yield* tx.update(tables.synza_stripe_subscription, operationId, {
+  yield* recordPurchaseOutcome(tx, tables, operationId, {
     outcome: "closedWithoutActivation",
-    outcomeReason: "REMOVAL_BEFORE_CHECKOUT",
+    resultAssignmentId: state.operation.resultAssignmentId,
+    terminalReason: "REMOVAL_BEFORE_CHECKOUT",
+  });
+  yield* tx.update(tables.synza_stripe_subscription, state.operation.stripeId, {
     clearancePhase: null,
-    outcomeRecordedAt: now,
-    updatedAt: now,
   });
 });
 
@@ -891,14 +884,14 @@ const closeUnpaidCheckout = Effect.fnUntraced(function* (
         !state.request.senderRevision
       )
         return yield* uncertainCheckout("Unpaid Checkout closure is unconfirmed.");
-      const now = yield* DateTime.nowAsDate;
-      yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
+      yield* recordPurchaseOutcome(tx, options.tables, operationId, {
         outcome: "closedWithoutActivation",
-        outcomeReason: "EXPIRED_UNPAID_CHECKOUT",
+        resultAssignmentId: state.operation.resultAssignmentId,
+        terminalReason: "EXPIRED_UNPAID_CHECKOUT",
+      });
+      yield* tx.update(options.tables.synza_stripe_subscription, state.operation.stripeId, {
         ...clearPurchaseAction,
         clearancePhase: null,
-        outcomeRecordedAt: now,
-        updatedAt: now,
       });
     }),
   );

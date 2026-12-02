@@ -1,4 +1,4 @@
-import { Data, DateTime, Effect } from "effect";
+import { Data, Effect } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { Jazz } from "jazz-tools/backend";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
@@ -10,7 +10,10 @@ import { billingTransaction } from "synza/jazz";
 
 import { stripeDestination, type StripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
-import type { SynzaStripeProduct } from "#jazz/managed-app/jazz.generated.ts";
+import type {
+  SynzaStripeProduct,
+  SynzaStripeProductInsert,
+} from "#jazz/managed-app/jazz.generated.ts";
 
 type Mapping = Pick<
   SynzaStripeProduct,
@@ -61,12 +64,7 @@ export function readPublicationAction(row: Mapping): PublicationAction | undefin
   };
 }
 
-export type MappingInsert = Pick<Mapping, "planId" | "planVersionId"> &
-  Partial<Omit<Mapping, "id" | "planId" | "planVersionId">> & {
-    recordedAt: Date;
-    updatedAt: Date;
-    syncedAt?: Date | null;
-  };
+export type MappingInsert = SynzaStripeProductInsert;
 
 export type PublicationTables = CatalogTables & {
   synza_stripe_product: TableProxy<Mapping, MappingInsert> &
@@ -169,12 +167,10 @@ export function claimPublication(
       const planRows = rows.filter((row) => row.planId === version.planId);
       const current = planRows.find((row) => row.planVersionId === version.id);
       const productId = planRows.find((row) => row.stripeProductId !== null)?.stripeProductId;
-      const now = yield* DateTime.nowAsDate;
       const fields = {
         publicationClaim: claim,
         publicationScope: scope,
         ...(productId ? { stripeProductId: productId } : {}),
-        updatedAt: now,
       } satisfies Partial<MappingInsert>;
       if (current) yield* tx.update(mappings, current.id, fields);
       const row =
@@ -182,7 +178,6 @@ export function claimPublication(
         (yield* tx.insert(mappings, {
           planId: version.planId,
           planVersionId: version.id,
-          recordedAt: now,
           ...fields,
         } satisfies MappingInsert));
       return {

@@ -14,7 +14,12 @@ import { consumeInvoicePaid } from "#webhook/consumeInvoicePaid.ts";
 import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import {
+  billingState,
+  openWebhookStore,
+  updateStripePurchase,
+  insertPurchase,
+} from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import {
   assertRenewedAllowances,
@@ -191,34 +196,35 @@ describe("source renewal after an unpaid upgrade", () => {
       assert.isNotNull(observed.preparedSourceInvoiceId);
       yield* billingTransaction(db, (tx) =>
         Effect.gen(function* () {
-          yield* tx.update(app.synza_stripe_subscription, observed.id, {
+          yield* updateStripePurchase(tx, observed.id, {
             ...clearPurchaseAction,
             upgradeRequestId: null,
             upgradeInvoiceId: null,
           });
           if (scenario === "preparationWithResume" || scenario === "preparationWithTwoOwners") {
             // Resume retains an assignment; it does not become its creating owner.
-            yield* tx.insert(app.synza_stripe_subscription, {
-              customerId: owner.customerId,
-              planVersionId: owner.planVersionId,
-              requestedTransition: scenario === "preparationWithResume" ? "resume" : "selectPlan",
-              requestedPlanId: owner.requestedPlanId,
-              accountId: owner.accountId,
-              livemode: owner.livemode,
-              outcome: "accepted",
-              outcomeRecordedAt: new Date(scheduledAt),
-              subscriptionId: owner.subscriptionId,
-              sourceSubscriptionId: owner.subscriptionId,
-              sourceAssignmentId:
-                scenario === "preparationWithResume" ? seed.sourceAssignmentId : null,
-              resultAssignmentId: seed.sourceAssignmentId,
-              appliedSubscriptionItemId: owner.appliedSubscriptionItemId,
-              appliedPriceId: owner.appliedPriceId,
-              status: "active",
-              cancelAtPeriodEnd: false,
-              recordedAt: new Date(scheduledAt),
-              updatedAt: new Date(scheduledAt),
-            });
+            yield* insertPurchase(
+              tx,
+              {
+                customerId: owner.customerId,
+                planVersionId: owner.planVersionId,
+                requestKey: crypto.randomUUID(),
+                outcome: "accepted",
+                sourceAssignmentId:
+                  scenario === "preparationWithResume" ? seed.sourceAssignmentId : null,
+                resultAssignmentId: seed.sourceAssignmentId,
+                admittedAt: new Date(scheduledAt),
+              },
+              scenario === "preparationWithResume"
+                ? {}
+                : {
+                    subscriptionId: owner.subscriptionId,
+                    appliedSubscriptionItemId: owner.appliedSubscriptionItemId,
+                    appliedPriceId: owner.appliedPriceId,
+                    status: "active",
+                    cancelAtPeriodEnd: false,
+                  },
+            );
           }
         }),
       );
@@ -255,26 +261,25 @@ describe("source renewal after an unpaid upgrade", () => {
             Effect.gen(function* () {
               if (injected) return;
               yield* billingTransaction(db, (tx) =>
-                tx.insert(app.synza_stripe_subscription, {
-                  customerId: owner.customerId,
-                  planVersionId: owner.planVersionId,
-                  requestedTransition: "selectPlan",
-                  requestedPlanId: owner.requestedPlanId,
-                  accountId: owner.accountId,
-                  livemode: owner.livemode,
-                  outcome: "accepted",
-                  outcomeRecordedAt: new Date(scheduledAt),
-                  subscriptionId: owner.subscriptionId,
-                  sourceSubscriptionId: owner.subscriptionId,
-                  sourceAssignmentId: null,
-                  resultAssignmentId: seed.sourceAssignmentId,
-                  appliedSubscriptionItemId: owner.appliedSubscriptionItemId,
-                  appliedPriceId: owner.appliedPriceId,
-                  status: "active",
-                  cancelAtPeriodEnd: false,
-                  recordedAt: new Date(scheduledAt),
-                  updatedAt: new Date(scheduledAt),
-                }),
+                insertPurchase(
+                  tx,
+                  {
+                    customerId: owner.customerId,
+                    planVersionId: owner.planVersionId,
+                    requestKey: crypto.randomUUID(),
+                    outcome: "accepted",
+                    sourceAssignmentId: null,
+                    resultAssignmentId: seed.sourceAssignmentId,
+                    admittedAt: new Date(scheduledAt),
+                  },
+                  {
+                    subscriptionId: owner.subscriptionId,
+                    appliedSubscriptionItemId: owner.appliedSubscriptionItemId,
+                    appliedPriceId: owner.appliedPriceId,
+                    status: "active",
+                    cancelAtPeriodEnd: false,
+                  },
+                ),
               );
               injected = true;
               before = yield* billingState(db);

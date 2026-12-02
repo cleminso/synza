@@ -224,12 +224,15 @@ describe("configured instance to generated host app", () => {
          const methods = await billing.listPaymentMethods({ customerId: customer.id });
         const rows = await jazz.db.all(app.synza_customers);
         const plans = await jazz.db.all(app.synza_products);
-        const receipts = await jazz.db.all(app.synza_report_receipts);
+         const receipts = await jazz.db.all(app.synza_report_receipts);
+         const purchases = await jazz.db.all(app.synza_purchases);
+         const stripePurchases = await jazz.db.all(app.synza_stripe_subscription);
          const notes = await jazz.db.all(app.host_notes);
          const response = await GET(new Request("https://app.example/synza/api/subscribe"));
         console.log("RESULT:" + JSON.stringify({
           customer, customers: rows.map(row => row.customerId), beforePlans, plans: plans.length,
-          check, report, replay, remaining, receipts: receipts.length,
+           check, report, replay, remaining, receipts: receipts.length,
+           purchases: purchases.length, stripePurchases: stripePurchases.length,
            selection: { status: selection.status, paymentUrl: selection.paymentUrl },
            summary: {
              id: summary.id,
@@ -269,6 +272,8 @@ describe("configured instance to generated host app", () => {
       replay: { success: true, consumed: "2" },
       remaining: { allowed: true, balance: { remaining: "3" } },
       receipts: 1,
+      purchases: 1,
+      stripePurchases: 0,
       selection: { status: "accepted", paymentUrl: null },
       summary: {
         id: "configured-host",

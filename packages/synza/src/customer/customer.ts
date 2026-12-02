@@ -23,8 +23,7 @@ export type CustomerProfile = {
 };
 
 type Cell = { readonly id: string };
-type Recorded = { readonly recordedAt: Date; readonly updatedAt: Date };
-export type CustomerInsert = Recorded & {
+export type CustomerInsert = {
   readonly customerId: string;
   readonly name?: string | null;
   readonly email?: string | null;
@@ -52,18 +51,17 @@ type OwnedTable<Row extends Cell, Init> = TableProxy<Row, Init> & {
 };
 type Assignment = Cell & {
   readonly planVersionId: string;
+  readonly sourceAssignmentId: string | null;
   readonly phase: "scheduled" | "assigned" | "ended";
   readonly effectiveAt: Date | null;
   readonly endedAt: Date | null;
-  readonly activationAcceptedAt: Date | null;
   readonly activationSequence: bigint | null;
   readonly endSequence: bigint | null;
 };
-export type DefaultAssignmentInsert = Recorded & {
+export type DefaultAssignmentInsert = {
   readonly customerId: string;
   readonly planVersionId: string;
   readonly phase: "assigned";
-  readonly activationAcceptedAt: Date;
   readonly effectiveAt: Date;
   readonly activationSequence: bigint;
   readonly coverageEndsAt: Date | null;
@@ -74,11 +72,10 @@ export type CustomerTables = Pick<CatalogTables, "synza_products" | "synza_produ
   readonly synza_customers: CustomerTable;
   readonly synza_subscriptions: OwnedTable<
     Assignment,
-    Recorded & {
+    {
       customerId: string;
       planVersionId: string;
       phase: Assignment["phase"];
-      activationAcceptedAt?: Date | null;
       effectiveAt?: Date | null;
       activationSequence?: bigint | null;
       coverageEndsAt?: Date | null;
@@ -86,12 +83,11 @@ export type CustomerTables = Pick<CatalogTables, "synza_products" | "synza_produ
   >;
   readonly synza_entitlements: OwnedTable<
     Cell,
-    Recorded & {
+    {
       customerId: string;
       subscriptionId: string;
       productFeatureId: string;
       featureId: string;
-      limit?: bigint | null;
       anchorAt?: Date | null;
       periodId?: string | null;
       periodOrdinal?: bigint | null;
@@ -99,6 +95,20 @@ export type CustomerTables = Pick<CatalogTables, "synza_products" | "synza_produ
     }
   >;
   readonly synza_report_receipts: OwnedTable<Cell, unknown>;
+  readonly synza_purchases: OwnedTable<
+    Cell & {
+      readonly planVersionId: string;
+      readonly sourceAssignmentId: string | null;
+      readonly resultAssignmentId: string | null;
+      readonly outcome:
+        | "unresolved"
+        | "scheduled"
+        | "accepted"
+        | "confirmedFailure"
+        | "closedWithoutActivation";
+    },
+    unknown
+  >;
 };
 
 // The adapter reads its occupancy facts and checks/deletes its evidence in the

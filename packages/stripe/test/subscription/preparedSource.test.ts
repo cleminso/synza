@@ -8,7 +8,8 @@ import { makeStripeClient } from "#internal/stripeClient.ts";
 import { continuePaidPurchase } from "#subscription/paidPurchase.service.ts";
 import { preparePaidPurchase } from "#subscription/paidPurchase.storage.ts";
 import { makePurchaseIntegration } from "#subscription/purchase.binding.ts";
-import { purchaseOperationFacts } from "#subscription/purchase.storage.ts";
+import { checkOperationCorrelation } from "#subscription/purchase.storage.ts";
+import { readPurchaseOperations } from "#subscription/purchaseReader.storage.ts";
 import {
   readPreparedSource,
   stripeDate,
@@ -16,7 +17,13 @@ import {
   type PreparedSourceColumns,
 } from "#subscription/subscriptionFacts.ts";
 
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import {
+  billingState,
+  insertPurchase,
+  openWebhookStore,
+  readStripePurchase,
+  updateStripePurchase,
+} from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { renewalEndsAt } from "../fixtures/invoicePaid.fixture.ts";
 import { boundary, scheduledAt, sourceStartsAt } from "../fixtures/scheduledFree.fixture.ts";
@@ -68,8 +75,6 @@ const seedSource = Effect.fnUntraced(function* (db: JazzDb) {
     Effect.gen(function* () {
       const customer = yield* tx.insert(app.synza_customers, {
         customerId: "preparation",
-        recordedAt: now,
-        updatedAt: now,
       });
       const source = yield* tx.insert(app.synza_products, {
         planId: "paid",
@@ -80,8 +85,6 @@ const seedSource = Effect.fnUntraced(function* (db: JazzDb) {
         billingInterval: "month",
         taxTreatment: "exclusive",
         publishedAt: now,
-        recordedAt: now,
-        updatedAt: now,
       });
       const target = yield* tx.insert(app.synza_products, {
         planId: "higher",
@@ -92,25 +95,20 @@ const seedSource = Effect.fnUntraced(function* (db: JazzDb) {
         billingInterval: "month",
         taxTreatment: "exclusive",
         publishedAt: now,
-        recordedAt: now,
-        updatedAt: now,
       });
       const assignment = yield* tx.insert(app.synza_subscriptions, {
         customerId: customer.id,
         planVersionId: source.id,
         phase: "assigned",
-        activationAcceptedAt: now,
         effectiveAt: now,
         activationSequence: 1n,
         coverageEndsAt: new Date(boundary),
-        recordedAt: now,
-        updatedAt: now,
       });
       yield* tx.insert(app.synza_stripe_customer, {
         customerId: customer.id,
         stripeCustomerId: "cus_source",
-        recordedAt: now,
-        updatedAt: now,
+        accountId: "acct_local",
+        livemode: false,
       });
       for (const [version, price] of [
         [source, "price_source"],
@@ -123,38 +121,40 @@ const seedSource = Effect.fnUntraced(function* (db: JazzDb) {
           stripePriceId: price,
           mappingVerifiedAt: now,
           publicationScope: "acct_local:false",
-          recordedAt: now,
-          updatedAt: now,
         });
-      const owner = yield* tx.insert(app.synza_stripe_subscription, {
-        customerId: customer.id,
-        planVersionId: source.id,
-        requestedTransition: "selectPlan",
-        requestedPlanId: "paid",
-        outcome: "accepted",
-        resultAssignmentId: assignment.id,
-        subscriptionId: "sub_source",
-        appliedSubscriptionItemId: "si_source",
-        appliedPriceId: "price_source",
-        status: "active",
-        cancelAtPeriodEnd: false,
-        recordedAt: now,
-        updatedAt: now,
-      });
-      const operation = yield* tx.insert(app.synza_stripe_subscription, {
-        customerId: customer.id,
-        planVersionId: target.id,
-        requestedTransition: "selectPlan",
-        requestKey: crypto.randomUUID(),
-        requestedPlanId: "higher",
-        outcome: "unresolved",
-        sourceAssignmentId: assignment.id,
-        sourceSubscriptionId: "sub_source",
-        recordedAt: new Date(scheduledAt),
-        updatedAt: new Date(scheduledAt),
-      });
+      const owner = yield* insertPurchase(
+        tx,
+        {
+          customerId: customer.id,
+          planVersionId: source.id,
+          requestKey: crypto.randomUUID(),
+          outcome: "accepted",
+          resultAssignmentId: assignment.id,
+          admittedAt: now,
+        },
+        {
+          subscriptionId: "sub_source",
+          appliedSubscriptionItemId: "si_source",
+          appliedPriceId: "price_source",
+          status: "active",
+          cancelAtPeriodEnd: false,
+        },
+      );
+      const operation = yield* insertPurchase(
+        tx,
+        {
+          customerId: customer.id,
+          planVersionId: target.id,
+          requestKey: crypto.randomUUID(),
+          outcome: "unresolved",
+          sourceAssignmentId: assignment.id,
+          admittedAt: new Date(scheduledAt),
+        },
+        {},
+      );
       return {
         operationId: operation.id,
+        operationStripeId: operation.stripeId,
         ownerId: owner.id,
         assignmentId: assignment.id,
         sourceVersionId: source.id,
@@ -269,12 +269,10 @@ describe("paid source preparation", () => {
       });
       yield* db.serializableTransaction((tx) =>
         Effect.gen(function* () {
-          yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
-            requestedTransition: "resume",
+          yield* tx.update(app.synza_purchases, seed.operationId, {
             planVersionId: seed.sourceVersionId,
-            requestedPlanId: "paid",
-            accountId: "acct_local",
-            livemode: false,
+          });
+          yield* updateStripePurchase(tx, seed.operationId, {
             clearancePhase: "cancellationCleared",
           });
           const future = yield* tx.insert(app.synza_subscriptions, {
@@ -285,21 +283,20 @@ describe("paid source preparation", () => {
             phase: "scheduled",
             sourceAssignmentId: seed.assignmentId,
             scheduledFor: new Date(boundary),
-            recordedAt: new Date(scheduledAt + 1000),
-            updatedAt: new Date(scheduledAt + 1000),
           });
-          yield* tx.insert(app.synza_stripe_subscription, {
-            customerId: future.customerId,
-            planVersionId: seed.targetVersionId,
-            requestedTransition: "selectPlan",
-            requestedPlanId: "higher",
-            outcome: "scheduled",
-            sourceAssignmentId: seed.assignmentId,
-            resultAssignmentId: future.id,
-            sourceSubscriptionId: "sub_source",
-            recordedAt: new Date(scheduledAt + 1000),
-            updatedAt: new Date(scheduledAt + 1000),
-          });
+          yield* insertPurchase(
+            tx,
+            {
+              customerId: future.customerId,
+              planVersionId: seed.targetVersionId,
+              requestKey: crypto.randomUUID(),
+              outcome: "scheduled",
+              sourceAssignmentId: seed.assignmentId,
+              resultAssignmentId: future.id,
+              admittedAt: new Date(scheduledAt + 1000),
+            },
+            {},
+          );
         }),
       );
       const before = yield* billingState(db);
@@ -318,6 +315,8 @@ describe("paid source preparation", () => {
       assert.deepStrictEqual(after.subscriptions, before.subscriptions);
       assert.deepStrictEqual(after.entitlements, before.entitlements);
       assert.deepStrictEqual(after.stripeSubscriptions, before.stripeSubscriptions);
+      assert.deepStrictEqual(after.purchases, before.purchases);
+      assert.deepStrictEqual(after.stripePurchaseExtensions, before.stripePurchaseExtensions);
       assert.lengthOf(transport.mutations, 0);
     }),
   );
@@ -333,13 +332,13 @@ describe("paid source preparation", () => {
         cancel_at: null,
       });
       yield* db.serializableTransaction((tx) =>
-        tx.update(app.synza_stripe_subscription, seed.operationId, {
-          requestedTransition: "resume",
-          planVersionId: seed.sourceVersionId,
-          requestedPlanId: "paid",
-          accountId: "acct_local",
-          livemode: false,
-          clearancePhase: "cancellationCleared",
+        Effect.gen(function* () {
+          yield* tx.update(app.synza_purchases, seed.operationId, {
+            planVersionId: seed.sourceVersionId,
+          });
+          yield* updateStripePurchase(tx, seed.operationId, {
+            clearancePhase: "cancellationCleared",
+          });
         }),
       );
       const stripe = yield* makeStripeClient("local", { httpClient: transport.httpClient });
@@ -364,7 +363,11 @@ describe("paid source preparation", () => {
       assert.isNull(operation.preparedSourcePeriodStartsAt);
       assert.isNull(operation.preparedSourcePeriodEndsAt);
       assert.isNull(operation.preparedSourceBillingCycleAnchorAt);
-      assert.deepStrictEqual(operation.currentPeriodEndAt, new Date(renewalEndsAt));
+      assert.isNull(operation.currentPeriodEndAt);
+      assert.deepStrictEqual(
+        after.stripeSubscriptions.find((row) => row.id === seed.ownerId)!.currentPeriodEndAt,
+        new Date(renewalEndsAt),
+      );
       assert.lengthOf(transport.mutations, 0);
     }),
   );
@@ -384,10 +387,9 @@ describe("paid source preparation", () => {
       const before = yield* billingState(db);
       yield* db.serializableTransaction((tx) =>
         Effect.gen(function* () {
-          const [operation] = yield* tx.all(
-            app.synza_stripe_subscription.where({ id: seed.operationId }),
-          );
-          yield* integration.assertExecutable(tx, yield* purchaseOperationFacts(operation!));
+          const [operation] = yield* readPurchaseOperations(tx, app, { id: seed.operationId });
+          yield* checkOperationCorrelation(operation!);
+          yield* integration.assertExecutable(tx, operation!);
         }),
       );
       assert.deepStrictEqual(yield* billingState(db), before);
@@ -396,39 +398,40 @@ describe("paid source preparation", () => {
     }),
   );
 
-  it.effect.each(["partial", "conflicting alias"] as const)(
+  it.effect.each(["partial", "conflicting creator"] as const)(
     "refuses admission for a %s prepared source without provider work or state changes",
     (scenario) =>
       Effect.gen(function* () {
         const db = yield* openWebhookStore();
         const seed = yield* seedSource(db);
         const transport = sourceTransport();
-        if (scenario === "conflicting alias") {
+        if (scenario === "conflicting creator") {
           const stripe = yield* makeStripeClient("local", { httpClient: transport.httpClient });
           yield* preparePaidPurchase({ db, tables: app }, stripe, seed.operationId);
           yield* db.serializableTransaction((tx) =>
             Effect.gen(function* () {
-              const [owner] = yield* tx.all(
-                app.synza_stripe_subscription.where({ id: seed.ownerId }),
+              const [owner] = yield* readPurchaseOperations(tx, app, { id: seed.ownerId });
+              yield* insertPurchase(
+                tx,
+                {
+                  customerId: owner!.customerId,
+                  planVersionId: seed.sourceVersionId,
+                  requestKey: crypto.randomUUID(),
+                  outcome: "accepted",
+                  resultAssignmentId: seed.assignmentId,
+                  admittedAt: new Date(scheduledAt),
+                },
+                {
+                  subscriptionId: "sub_source",
+                  appliedSubscriptionItemId: "si_changed",
+                  appliedPriceId: "price_source",
+                },
               );
-              yield* tx.insert(app.synza_stripe_subscription, {
-                customerId: owner!.customerId,
-                planVersionId: seed.sourceVersionId,
-                requestedTransition: "resume",
-                requestedPlanId: "paid",
-                outcome: "accepted",
-                resultAssignmentId: seed.assignmentId,
-                subscriptionId: "sub_source",
-                appliedSubscriptionItemId: "si_changed",
-                appliedPriceId: "price_source",
-                recordedAt: new Date(scheduledAt),
-                updatedAt: new Date(scheduledAt),
-              });
             }),
           );
         } else {
           yield* db.serializableTransaction((tx) =>
-            tx.update(app.synza_stripe_subscription, seed.operationId, {
+            updateStripePurchase(tx, seed.operationId, {
               preparedSourcePeriodStartsAt: new Date(sourceStartsAt),
             }),
           );
@@ -444,10 +447,9 @@ describe("paid source preparation", () => {
         const error = yield* Effect.flip(
           db.serializableTransaction((tx) =>
             Effect.gen(function* () {
-              const [operation] = yield* tx.all(
-                app.synza_stripe_subscription.where({ id: seed.operationId }),
-              );
-              yield* integration.assertExecutable(tx, yield* purchaseOperationFacts(operation!));
+              const [operation] = yield* readPurchaseOperations(tx, app, { id: seed.operationId });
+              yield* checkOperationCorrelation(operation!);
+              yield* integration.assertExecutable(tx, operation!);
             }),
           ),
         );
@@ -488,10 +490,8 @@ describe("paid source preparation", () => {
         const transport = sourceTransport();
         yield* db.serializableTransaction((tx) =>
           kind === "resume"
-            ? tx.update(app.synza_stripe_subscription, seed.operationId, {
-                requestedTransition: "resume",
+            ? tx.update(app.synza_purchases, seed.operationId, {
                 planVersionId: seed.sourceVersionId,
-                requestedPlanId: "paid",
               })
             : tx.update(app.synza_products, seed.targetVersionId, { amountMinor: 1000n }),
         );
@@ -578,9 +578,9 @@ describe("paid source preparation", () => {
         yield* Deferred.succeed(release, undefined);
         const second = yield* Fiber.join(competing);
         assert.deepStrictEqual(second.fact, first.fact);
-        const retained = (yield* db.all(
-          app.synza_stripe_subscription.where({ id: seed.operationId }),
-        ))[0]!;
+        const retained = yield* db.serializableTransaction((tx) =>
+          readStripePurchase(tx, seed.operationId),
+        );
         assert.strictEqual(retained.preparedSourceInvoiceId, first.fact.invoiceId);
         assert.deepStrictEqual(
           retained.preparedSourcePeriodStartsAt,
@@ -610,12 +610,57 @@ describe("paid source preparation", () => {
       transport.line.parent.subscription_item_details.proration = true;
       transport.line.period.start = scheduledAt / 1000;
       yield* db.serializableTransaction((tx) =>
-        tx.update(app.synza_stripe_subscription, seed.ownerId, {
-          accountId: "acct_local",
-          livemode: false,
-          sourceSubscriptionId: transport.subscription.id,
-          upgradeRequestId: crypto.randomUUID(),
-          upgradeInvoiceId: "in_source",
+        Effect.gen(function* () {
+          const [owner] = yield* tx.all(app.synza_purchases.where({ id: seed.ownerId }));
+          const priorVersion = yield* tx.insert(app.synza_products, {
+            planId: "lower",
+            version: 1n,
+            groupId: "main",
+            amountMinor: 1000n,
+            currency: "usd",
+            billingInterval: "month",
+            taxTreatment: "exclusive",
+            publishedAt: new Date(sourceStartsAt - 86_400_000),
+          });
+          const prior = yield* tx.insert(app.synza_subscriptions, {
+            customerId: owner!.customerId,
+            planVersionId: priorVersion.id,
+            phase: "ended",
+            activationSequence: 1n,
+            effectiveAt: new Date(sourceStartsAt - 86_400_000),
+            endedAt: new Date(sourceStartsAt),
+            endSequence: 2n,
+            coverageEndsAt: new Date(boundary),
+          });
+          yield* insertPurchase(
+            tx,
+            {
+              customerId: owner!.customerId,
+              requestKey: crypto.randomUUID(),
+              planVersionId: priorVersion.id,
+              outcome: "accepted",
+              resultAssignmentId: prior.id,
+              admittedAt: new Date(sourceStartsAt - 86_400_000),
+            },
+            {
+              subscriptionId: transport.subscription.id,
+              appliedSubscriptionItemId: transport.item.id,
+              appliedPriceId: "price_lower",
+            },
+          );
+          yield* tx.update(app.synza_purchases, seed.ownerId, {
+            sourceAssignmentId: prior.id,
+          });
+          yield* tx.update(app.synza_subscriptions, seed.assignmentId, {
+            activationSequence: 2n,
+          });
+          yield* tx.update(app.synza_customers, owner!.customerId, {
+            billingSequence: 2n,
+          });
+          yield* updateStripePurchase(tx, seed.ownerId, {
+            upgradeRequestId: crypto.randomUUID(),
+            upgradeInvoiceId: "in_source",
+          });
         }),
       );
       const stripe = yield* makeStripeClient("local", { httpClient: transport.httpClient });
@@ -641,7 +686,7 @@ describe("paid source preparation", () => {
             body({
               ...tx,
               update: Effect.fnUntraced(function* (table, id, data, options) {
-                if (id === seed.operationId && "preparedSourceInvoiceId" in data) {
+                if (id === seed.operationStripeId && "preparedSourceInvoiceId" in data) {
                   injected = true;
                   return yield* new JazzError({ operation: "update", cause: "Freeze rejected." });
                 }

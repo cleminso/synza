@@ -8,7 +8,11 @@ import { continuePaidTransition } from "#subscription/paidTransition.provider.ts
 import { makePaidTransitionStore } from "#subscription/paidTransition.storage.ts";
 import { clearPurchaseAction } from "#subscription/purchase.storage.ts";
 
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import {
+  billingState,
+  openWebhookStore,
+  updateStripePurchase,
+} from "../fixtures/billing.fixture.ts";
 import { seedCheckoutCompleted } from "../fixtures/checkoutCompleted.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import {
@@ -50,15 +54,15 @@ describe("paid transition sender ownership", () => {
           },
         };
         yield* billingTransaction(db, (tx) =>
-          tx.update(app.synza_stripe_subscription, seed.operationId, {
-            outcome,
-            accountId: request.accountId,
-            livemode: request.livemode,
-            sourceCancellationRequestId: requestId,
-            pendingRequestId: request.requestId,
-            pendingFirstAttemptAt: request.firstAttemptAt,
-            pendingSenderRevision: null,
-            pendingActionKind: "cancelAtPeriodEnd",
+          Effect.gen(function* () {
+            yield* tx.update(app.synza_purchases, seed.operationId, { outcome });
+            yield* updateStripePurchase(tx, seed.operationId, {
+              sourceCancellationRequestId: requestId,
+              pendingRequestId: request.requestId,
+              pendingFirstAttemptAt: request.firstAttemptAt,
+              pendingSenderRevision: null,
+              pendingKind: "cancelAtPeriodEnd",
+            });
           }),
         );
         const store = makePaidTransitionStore({
@@ -97,15 +101,12 @@ describe("paid transition sender ownership", () => {
         parameters: { mode: "subscription", client_reference_id: seed.operationId },
       };
       yield* billingTransaction(db, (tx) =>
-        tx.update(app.synza_stripe_subscription, seed.operationId, {
-          outcome: "unresolved",
-          accountId: request.accountId,
-          livemode: request.livemode,
+        updateStripePurchase(tx, seed.operationId, {
           sourceCancellationRequestId: null,
           pendingRequestId: request.requestId,
           pendingFirstAttemptAt: request.firstAttemptAt,
           pendingSenderRevision: null,
-          pendingActionKind: "checkout",
+          pendingKind: "checkout",
           pendingSuccessUrl: "https://example.test/success",
           pendingCancelUrl: "https://example.test/cancel",
         }),
@@ -134,15 +135,15 @@ describe("paid transition sender ownership", () => {
         const seed = yield* seedScheduledFree(db);
         const requestId = crypto.randomUUID();
         yield* billingTransaction(db, (tx) =>
-          tx.update(app.synza_stripe_subscription, seed.operationId, {
-            outcome: "unresolved",
-            accountId: "acct_local",
-            livemode: false,
-            sourceCancellationRequestId: requestId,
-            pendingRequestId: requestId,
-            pendingActionKind: scenario === "missingStep" ? null : "cancelAtPeriodEnd",
-            pendingFirstAttemptAt: new Date(scheduledAt),
-            pendingSenderRevision: crypto.randomUUID(),
+          Effect.gen(function* () {
+            yield* tx.update(app.synza_purchases, seed.operationId, { outcome: "unresolved" });
+            yield* updateStripePurchase(tx, seed.operationId, {
+              sourceCancellationRequestId: requestId,
+              pendingRequestId: requestId,
+              pendingKind: scenario === "missingStep" ? null : "cancelAtPeriodEnd",
+              pendingFirstAttemptAt: new Date(scheduledAt),
+              pendingSenderRevision: crypto.randomUUID(),
+            });
           }),
         );
         const store = makePaidTransitionStore({
@@ -227,15 +228,15 @@ describe("paid transition sender ownership", () => {
       senderRevision: senderStopped ? crypto.randomUUID() : null,
     };
     yield* billingTransaction(db, (tx) =>
-      tx.update(app.synza_stripe_subscription, seed.operationId, {
-        outcome: "unresolved",
-        accountId: request.accountId,
-        livemode: request.livemode,
-        sourceCancellationRequestId: null,
-        pendingRequestId: request.requestId,
-        pendingFirstAttemptAt: request.firstAttemptAt,
-        pendingSenderRevision: request.senderRevision,
-        pendingActionKind: "clearCancellation",
+      Effect.gen(function* () {
+        yield* tx.update(app.synza_purchases, seed.operationId, { outcome: "unresolved" });
+        yield* updateStripePurchase(tx, seed.operationId, {
+          sourceCancellationRequestId: null,
+          pendingRequestId: request.requestId,
+          pendingFirstAttemptAt: request.firstAttemptAt,
+          pendingSenderRevision: request.senderRevision,
+          pendingKind: "clearCancellation",
+        });
       }),
     );
     const store = makePaidTransitionStore({
@@ -286,9 +287,11 @@ describe("paid transition sender ownership", () => {
       Effect.gen(function* () {
         const { db, seed, metadata, request, store } = yield* prepareClearance(false);
         yield* billingTransaction(db, (tx) =>
-          tx.update(app.synza_stripe_subscription, seed.operationId, {
-            outcome,
-            ...(retainVerified ? {} : clearPurchaseAction),
+          Effect.gen(function* () {
+            yield* tx.update(app.synza_purchases, seed.operationId, { outcome });
+            yield* updateStripePurchase(tx, seed.operationId, {
+              ...(retainVerified ? {} : clearPurchaseAction),
+            });
           }),
         );
         const beforeFinish = yield* billingState(db);
@@ -376,7 +379,7 @@ describe("paid transition sender ownership", () => {
           if (scenario === "identityChanged") {
             await run(
               billingTransaction(db, (tx) =>
-                tx.update(app.synza_stripe_subscription, seed.operationId, {
+                updateStripePurchase(tx, seed.operationId, {
                   pendingRequestId: crypto.randomUUID(),
                 }),
               ),
@@ -409,7 +412,7 @@ describe("paid transition sender ownership", () => {
         const retained = state.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
         assert.strictEqual(result._tag, expectedResult);
         if (expectedResult === "Failure") {
-          assert.strictEqual(retained.pendingActionKind, "clearCancellation");
+          assert.strictEqual(retained.pendingKind, "clearCancellation");
           if (scenario === "retryClaimed") assert.isNull(retained.pendingSenderRevision);
           else if (scenario === "identityChanged")
             assert.deepStrictEqual(retained, successorAction);

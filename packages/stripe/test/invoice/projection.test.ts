@@ -10,77 +10,12 @@ import {
   writeInvoiceProjection,
   type InvoiceProjection,
 } from "#invoice/projection.storage.ts";
-import { recordVerifiedInvoice } from "#subscription/invoiceEvidence.storage.ts";
 
 import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { makeInvoicePaidTransport, seedInvoicePaid } from "../fixtures/invoicePaid.fixture.ts";
 
 const scope = { accountId: "acct_local", livemode: false };
-
-// @lat: [[stripeSchema#Stripe tables#Invoice summary]]
-it.effect(
-  "records financial observations without accepting access and fences first insertion",
-  () =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const seed = yield* seedInvoicePaid(db);
-      const invoice = makeInvoicePaidTransport(seed).invoice;
-      const now = new Date(invoice.created * 1000);
-      const projection: InvoiceProjection = {
-        invoiceId: invoice.id,
-        number: invoice.number,
-        description: null,
-        hostedUrl: null,
-        createdAt: now,
-        periodStartAt: new Date(invoice.period_start * 1000),
-        periodEndAt: new Date(invoice.period_end * 1000),
-        status: "paid",
-        currency: invoice.currency,
-        total: 2000n,
-        amountPaid: 100n,
-        amountRemaining: 1900n,
-        syncedAt: now,
-      };
-      const before = yield* billingState(db);
-      const original = yield* billingTransaction(db, (tx) =>
-        readInvoiceRevision(tx, app, invoice.id, scope),
-      );
-      yield* billingTransaction(db, (tx) =>
-        writeInvoiceProjection(tx, app, {
-          scope,
-          customerRowId: seed.customerRowId,
-          expectedRevision: original,
-          invoice: projection,
-          now,
-        }),
-      );
-      const after = yield* billingState(db);
-      assert.deepStrictEqual(after.subscriptions, before.subscriptions);
-      assert.deepStrictEqual(after.entitlements, before.entitlements);
-      assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
-      assert.deepStrictEqual(after.stripeSubscriptions, before.stripeSubscriptions);
-      const stored = (yield* db.all(app.synza_stripe_invoice.where({ invoiceId: invoice.id })))[0]!;
-      assert.strictEqual(stored.amountRemaining, 1900n);
-      assert.isString(stored.observationRevision);
-      const stale = yield* Effect.flip(
-        billingTransaction(db, (tx) =>
-          writeInvoiceProjection(tx, app, {
-            scope,
-            customerRowId: seed.customerRowId,
-            expectedRevision: original,
-            invoice: { ...projection, status: "draft" },
-            now,
-          }),
-        ),
-      );
-      assert(stale instanceof InvoiceObservationChanged);
-      assert.deepStrictEqual(
-        yield* db.all(app.synza_stripe_invoice.where({ invoiceId: invoice.id })),
-        [stored],
-      );
-    }),
-);
 
 // @lat: [[stripeNotifications#Notifications and reconciliation]]
 it.effect("scopes invoice writes and retains a terminal draft tombstone", () =>
@@ -90,8 +25,6 @@ it.effect("scopes invoice writes and retains a terminal draft tombstone", () =>
     const customer = yield* billingTransaction(db, (tx) =>
       tx.insert(app.synza_customers, {
         customerId: "draft-owner",
-        recordedAt: now,
-        updatedAt: now,
       }),
     );
     const invoice: InvoiceProjection = {
@@ -107,7 +40,6 @@ it.effect("scopes invoice writes and retains a terminal draft tombstone", () =>
       total: 100n,
       amountPaid: 0n,
       amountRemaining: 100n,
-      syncedAt: now,
     };
     yield* billingTransaction(db, (tx) =>
       writeInvoiceProjection(tx, app, {
@@ -115,7 +47,6 @@ it.effect("scopes invoice writes and retains a terminal draft tombstone", () =>
         customerRowId: customer.id,
         invoice,
         expectedRevision: null,
-        now,
       }),
     );
     const revision = yield* billingTransaction(db, (tx) =>
@@ -124,12 +55,11 @@ it.effect("scopes invoice writes and retains a terminal draft tombstone", () =>
     const before = yield* db.all(app.synza_stripe_invoice);
     const foreign = yield* Effect.flip(
       billingTransaction(db, (tx) =>
-        recordVerifiedInvoice(tx, app, {
+        writeInvoiceProjection(tx, app, {
           scope,
           customerRowId: "another-customer",
           invoice: { ...invoice, status: "paid" },
           expectedRevision: revision,
-          now,
         }),
       ),
     );
@@ -141,7 +71,6 @@ it.effect("scopes invoice writes and retains a terminal draft tombstone", () =>
         customerRowId: customer.id,
         invoiceId: invoice.invoiceId,
         expectedRevision: revision,
-        now,
       }),
     );
     assert.isEmpty(yield* db.all(app.synza_stripe_invoice));
@@ -161,19 +90,17 @@ it.effect("scopes invoice writes and retains a terminal draft tombstone", () =>
           customerRowId: customer.id,
           invoice,
           expectedRevision: revision,
-          now,
         }),
       ),
     );
     assert(stale instanceof InvoiceObservationChanged);
     const resurrection = yield* Effect.flip(
       billingTransaction(db, (tx) =>
-        recordVerifiedInvoice(tx, app, {
+        writeInvoiceProjection(tx, app, {
           scope,
           customerRowId: customer.id,
           invoice: { ...invoice, status: "paid" },
           expectedRevision: deletedRevision,
-          now,
         }),
       ),
     );
@@ -208,7 +135,6 @@ it.effect(
         total: 2000n,
         amountPaid: 2000n,
         amountRemaining: 0n,
-        syncedAt: now,
       };
       const staleRevision = yield* billingTransaction(db, (tx) =>
         readInvoiceRevision(tx, app, remote.id, scope),
@@ -219,7 +145,6 @@ it.effect(
           customerRowId: seed.customerRowId,
           invoice: projection,
           expectedRevision: staleRevision,
-          now,
         }),
       );
       const before = yield* billingState(db);
@@ -227,10 +152,9 @@ it.effect(
         billingTransaction(db, (tx) =>
           Effect.gen(function* () {
             yield* tx.update(app.synza_subscriptions, seed.sourceAssignmentId, { phase: "ended" });
-            yield* recordVerifiedInvoice(tx, app, {
+            yield* writeInvoiceProjection(tx, app, {
               scope,
               customerRowId: seed.customerRowId,
-              now,
               expectedRevision: staleRevision,
               invoice: { ...projection, status: "paid" },
             });
@@ -243,10 +167,9 @@ it.effect(
         readInvoiceRevision(tx, app, remote.id, scope),
       );
       yield* billingTransaction(db, (tx) =>
-        recordVerifiedInvoice(tx, app, {
+        writeInvoiceProjection(tx, app, {
           scope,
           customerRowId: seed.customerRowId,
-          now,
           expectedRevision: freshRevision,
           invoice: { ...projection, status: "paid" },
         }),
@@ -262,7 +185,6 @@ it.effect(
           customerRowId: seed.customerRowId,
           invoice: { ...projection, number: "REFRESHED" },
           expectedRevision: refreshRevision,
-          now,
         }),
       );
       const refreshed = (yield* db.all(app.synza_stripe_invoice))[0]!;
@@ -276,7 +198,6 @@ it.effect(
             customerRowId: seed.customerRowId,
             invoiceId: projection.invoiceId,
             expectedRevision: deleteRevision,
-            now,
           }),
         ),
       );

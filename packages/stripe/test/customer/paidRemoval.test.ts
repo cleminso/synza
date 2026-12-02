@@ -17,7 +17,12 @@ import { claimWebhookEvent } from "#webhook/attempts.ts";
 import { consumeInvoicePaid } from "#webhook/consumeInvoicePaid.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import {
+  billingState,
+  openWebhookStore,
+  readStripePurchase,
+  updateStripePurchase,
+} from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { makeInvoicePaidTransport, renewalEndsAt } from "../fixtures/invoicePaid.fixture.ts";
 import { boundary, scheduledAt, sourceStartsAt } from "../fixtures/scheduledFree.fixture.ts";
@@ -36,12 +41,10 @@ describe("interrupted paid removal", () => {
         transport.subscription.schedule = transport.schedule.id;
         yield* db.serializableTransaction((tx) =>
           Effect.gen(function* () {
-            yield* tx.update(app.synza_stripe_subscription, seed.sourceOperationId, {
+            yield* updateStripePurchase(tx, seed.sourceOperationId, {
               subscriptionScheduleId: transport.schedule.id,
             });
-            yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
-              requestedTransition: "resume",
-              requestedPlanId: "paid",
+            yield* tx.update(app.synza_purchases, seed.operationId, {
               planVersionId: seed.paidVersionId,
             });
           }),
@@ -135,10 +138,14 @@ describe("interrupted paid removal", () => {
         yield* db.serializableTransaction((tx) =>
           Effect.gen(function* () {
             yield* tx.update(app.synza_customers, seed.customerRowId, { removalId });
-            if (ownership === "wrongRequestScope")
-              yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
+            if (ownership === "wrongRequestScope") {
+              const [association] = yield* tx.all(
+                app.synza_stripe_customer.where({ customerId: seed.customerRowId }),
+              );
+              yield* tx.update(app.synza_stripe_customer, association!.id, {
                 accountId: "acct_other",
               });
+            }
           }),
         );
         if (ownership === "wrongCustomer") transport.schedule.customer = "cus_other";
@@ -181,9 +188,7 @@ describe("interrupted paid removal", () => {
     "freeUngrouped",
     "scheduleUngrouped",
     "freeUnsent",
-    "freeCancel",
     "scheduleUnsent",
-    "scheduleClear",
     "createMissing",
     "unfinished",
     "wrongOwner",
@@ -220,18 +225,15 @@ describe("interrupted paid removal", () => {
         const removalId = crypto.randomUUID();
         const requestId = crypto.randomUUID();
         let targetVersionId = seed.targetVersionId;
-        let planId = "higher";
         if (resume) {
           const source = (yield* db.all(
             app.synza_subscriptions.where({ id: seed.sourceAssignmentId }),
           ))[0]!;
           targetVersionId = source.planVersionId;
-          planId = "paid";
         }
         if (free) {
           const target = (yield* db.all(app.synza_products)).find((row) => row.planId === "free")!;
           targetVersionId = target.id;
-          planId = "free";
         }
         const scheduleId = "sub_sched_removal";
         const metadata = (step: string) => ({
@@ -333,42 +335,56 @@ describe("interrupted paid removal", () => {
             // Updates use the immutable binding; release cleanup uses its frozen
             // request target after clearance has removed the mutable attachment.
             if (update && mode !== "customerOwnedSchedule" && mode !== "scheduleCreated")
-              yield* tx.update(app.synza_stripe_subscription, seed.futureOperationId, {
+              yield* updateStripePurchase(tx, seed.futureOperationId, {
                 originalScheduleId: scheduleId,
               });
-            yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
+            const [association] = yield* tx.all(
+              app.synza_stripe_customer.where({ customerId: seed.customerRowId }),
+            );
+            yield* tx.update(app.synza_stripe_customer, association!.id, {
               accountId: request.accountId,
               livemode: request.livemode,
+            });
+            yield* tx.update(app.synza_purchases, seed.operationId, {
+              planVersionId: targetVersionId,
+            });
+            yield* updateStripePurchase(tx, seed.operationId, {
               ...(scheduleCreateRequestId
                 ? {
                     originalScheduleId: scheduleId,
                     scheduleCreateRequestId,
                   }
                 : {}),
-              requestedTransition: resume ? "resume" : "selectPlan",
-              planVersionId: targetVersionId,
-              requestedPlanId: planId,
               ...(unsent
                 ? clearPurchaseAction
                 : {
                     pendingRequestId: request.requestId,
                     pendingFirstAttemptAt: request.firstAttemptAt,
                     pendingSenderRevision: request.senderRevision,
-                    pendingActionKind: request.step,
-                    pendingTargetId: release || update ? scheduleId : null,
-                    pendingSourcePhase: update
-                      ? {
-                          start_date: sourceStartsAt / 1000,
-                          end_date: boundary / 1000,
-                          items: [{ price: seed.stripePriceId, quantity: 1 }],
-                          metadata: mode === "badCurrentMetadata" ? { malformed: 1 } : {},
-                          proration_behavior: "none",
-                        }
-                      : null,
-                    ...(mode === "wrongTarget"
-                      ? { pendingActionKind: "releaseSchedule", pendingTargetId: "sub_other" }
-                      : {}),
-                    ...(mode === "duplicateStep" ? { pendingActionKind: null } : {}),
+                    pendingKind:
+                      mode === "duplicateStep"
+                        ? null
+                        : mode === "wrongTarget" || release
+                          ? "releaseSchedule"
+                          : create
+                            ? "createSchedule"
+                            : update
+                              ? "updateSchedule"
+                              : free
+                                ? "cancelAtPeriodEnd"
+                                : "clearCancellation",
+                    pendingTargetId:
+                      mode === "wrongTarget" ? "sub_other" : release ? scheduleId : null,
+                    pendingSourcePhase:
+                      update && mode !== "wrongTarget" && mode !== "duplicateStep"
+                        ? {
+                            start_date: sourceStartsAt / 1000,
+                            end_date: boundary / 1000,
+                            items: [{ price: seed.stripePriceId, quantity: 1 }],
+                            metadata: mode === "badCurrentMetadata" ? { malformed: 1 } : {},
+                            proration_behavior: "none",
+                          }
+                        : null,
                   }),
               preparedSourcePeriodStartsAt:
                 mode === "scheduleMissingPreparation" ? null : new Date(sourceStartsAt),
@@ -489,8 +505,8 @@ describe("interrupted paid removal", () => {
                 await runWithServices(
                   db.serializableTransaction((tx) =>
                     Effect.gen(function* () {
-                      yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
-                        requestedPlanId: "changed-plan",
+                      yield* tx.update(app.synza_products, targetVersionId, {
+                        planId: "changed-plan",
                       });
                     }),
                   ),
@@ -578,12 +594,10 @@ describe("interrupted paid removal", () => {
                     Object.is(table, app.synza_stripe_subscription) &&
                     !rejectedCreationCheckpoint
                   ) {
-                    const rows = yield* tx.all(
-                      app.synza_stripe_subscription.where({ id: seed.operationId }),
-                    );
+                    const row = yield* readStripePurchase(tx, seed.operationId);
                     if (
-                      rows[0]?.scheduleCreateRequestId !== null &&
-                      rows[0]?.originalScheduleId === scheduleId
+                      row.scheduleCreateRequestId !== null &&
+                      row.originalScheduleId === scheduleId
                     ) {
                       rejectedCreationCheckpoint = true;
                       return yield* new JazzError({
@@ -695,7 +709,8 @@ describe("interrupted paid removal", () => {
         assert.deepStrictEqual(prepared.entitlements, before.entitlements);
         if (mode === "changedBeforeAcceptance") {
           yield* db.serializableTransaction((tx) =>
-            tx.update(app.synza_stripe_subscription, seed.operationId, {
+            updateStripePurchase(tx, seed.operationId, {
+              pendingKind: "releaseSchedule",
               pendingTargetId: "sub_other",
             }),
           );
@@ -718,7 +733,7 @@ describe("interrupted paid removal", () => {
           "confirmedFailure",
         );
         assert.strictEqual(
-          after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcomeReason,
+          after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.terminalReason,
           "CUSTOMER_REMOVED",
         );
         assert.deepStrictEqual(after.subscriptions, before.subscriptions);
@@ -737,7 +752,7 @@ describe("interrupted paid removal", () => {
         if (mode === "lateMutation") {
           const association = after.stripeCustomers[0]!;
           assert.strictEqual(lateSubscription.status, "canceled");
-          assert.strictEqual(association.pendingPhase, "customerDeleted");
+          assert.strictEqual(association.pendingPhase, "deleteVerified");
         }
         const retained = readCustomerAction(after.stripeCustomers[0]!);
         const completedMutations = [...mutations];

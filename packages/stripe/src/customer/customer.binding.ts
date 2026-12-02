@@ -2,7 +2,7 @@ import { Effect } from "effect";
 
 import { customerStorageError, type upsertCustomer } from "synza/customer";
 
-import { readPurchaseSender } from "#subscription/purchase.storage.ts";
+import { readPurchaseSender, readPurchaseOperations } from "#subscription/purchase.storage.ts";
 
 import { unknownOutcome, type StripeCustomerOptions } from "./customer.storage.ts";
 import { deleteStripeOwnedRecords, removeStripeCustomer } from "./removeStripeCustomer.command.ts";
@@ -15,17 +15,16 @@ export function stripeCustomerProvider(
   const { tables } = options;
   return {
     occupiedPlanVersions: Effect.fnUntraced(function* (tx, customerId) {
-      const rows = yield* tx
-        .all(tables.synza_stripe_subscription.where({ customerId }))
-        .pipe(Effect.mapError(customerStorageError));
+      const rows = yield* readPurchaseOperations(tx, tables, { customerId }).pipe(
+        Effect.mapError(() => unknownOutcome("Original purchase evidence is invalid.")),
+      );
       const versions: string[] = [];
       for (const row of rows) {
         const action = yield* Effect.try({
           try: () => readPurchaseSender(row),
           catch: () => unknownOutcome("Original purchase action evidence is invalid."),
         });
-        if (row.outcome === "unresolved" || row.outcome === "scheduled" || action !== undefined)
-          versions.push(row.planVersionId);
+        if (action !== undefined) versions.push(row.planVersionId);
       }
       return versions;
     }),

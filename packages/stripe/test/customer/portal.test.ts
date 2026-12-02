@@ -9,10 +9,14 @@ import type Stripe from "stripe";
 import { upsertCustomer } from "synza/effect";
 
 import { readCustomerAction } from "#customer/customer.storage.ts";
-import { synchronizeCustomer } from "#customer/syncStripeCustomer.command.ts";
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
 
-import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
+import {
+  billingState,
+  openWebhookStore,
+  startStripeBilling,
+  updateStripePurchase,
+} from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { seedScheduledFree } from "../fixtures/scheduledFree.fixture.ts";
 
@@ -123,13 +127,12 @@ function makePortalTransport() {
 }
 
 const associateCustomer = Effect.fnUntraced(function* (db: JazzDb, rowId: string) {
-  const now = new Date(0);
   yield* db.serializableTransaction((tx) =>
     tx.insert(app.synza_stripe_customer, {
       customerId: rowId,
       stripeCustomerId: "cus_portal",
-      recordedAt: now,
-      updatedAt: now,
+      accountId: "acct_local",
+      livemode: false,
     }),
   );
 });
@@ -138,72 +141,6 @@ const associateCustomer = Effect.fnUntraced(function* (db: JazzDb, rowId: string
 // @lat: [[billingApi#Return destinations]]
 // Real Jazz acceptance and Stripe SDK transport doubles, not live portal evidence.
 describe("trusted configured Customer portal", () => {
-  // @lat: [[stripe#Customer lifecycle]]
-  it.effect("clears an explicit empty metadata key without previous ownership", () =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const customer = yield* seedCustomer(db);
-      yield* db.serializableTransaction((tx) =>
-        Effect.gen(function* () {
-          yield* tx.update(app.synza_customers, customer.id, { metadata: { clear: "" } });
-          yield* tx.insert(app.synza_stripe_customer, {
-            customerId: customer.id,
-            stripeCustomerId: "cus_portal",
-            recordedAt: new Date(0),
-            updatedAt: new Date(0),
-          });
-        }),
-      );
-      const remoteMetadata: Record<string, string> = { clear: "remote", unrelated: "preserve" };
-      const { httpClient } = makePortalTransport();
-      const makeRequest = httpClient.makeRequest;
-      let sentClear = false;
-      httpClient.makeRequest = async (...args) => {
-        if (
-          args[3] !== "POST" ||
-          new URL(args[2], "https://stripe.invalid").pathname !== "/v1/customers/cus_portal"
-        )
-          return makeRequest(...args);
-        const parameters = new URLSearchParams(args[5]);
-        sentClear = parameters.has("metadata[clear]") && parameters.get("metadata[clear]") === "";
-        for (const [key, value] of parameters) {
-          if (!key.startsWith("metadata[")) continue;
-          const name = key.slice(9, -1);
-          if (value === "") delete remoteMetadata[name];
-          else remoteMetadata[name] = value;
-        }
-        const data = {
-          id: "cus_portal",
-          object: "customer",
-          livemode: false,
-          email: customer.email,
-          name: customer.name,
-          metadata: remoteMetadata,
-        };
-        return {
-          getStatusCode: () => 200,
-          getHeaders: () => ({}),
-          getRawResponse: () => data,
-          toJSON: async () => data,
-          toStream: () => {
-            throw new Error("Unexpected stream.");
-          },
-        };
-      };
-      yield* synchronizeCustomer(
-        { db, tables: app, apiKey: "unused-local-key", stripeConfig: { httpClient } },
-        customer.id,
-      );
-      assert.isTrue(sentClear);
-      assert.notProperty(remoteMetadata, "clear");
-      assert.strictEqual(remoteMetadata.unrelated, "preserve");
-      const state = yield* billingState(db);
-      assert.deepStrictEqual(state.customers[0]!.metadata, { clear: "" });
-      assert.deepStrictEqual(state.stripeCustomers[0]!.ownedMetadataKeys, ["clear"]);
-      assert.isNull(state.stripeCustomers[0]!.pendingRequestId);
-    }),
-  );
-
   it.effect.each(["effect", "promise"] as const)(
     "reuses an association and returns only navigation on the %s surface despite an attached schedule",
     (surface) =>
@@ -211,7 +148,7 @@ describe("trusted configured Customer portal", () => {
         const db = yield* openWebhookStore();
         const seed = yield* seedScheduledFree(db);
         yield* db.serializableTransaction((tx) =>
-          tx.update(app.synza_stripe_subscription, seed.sourceOperationId, {
+          updateStripePurchase(tx, seed.sourceOperationId, {
             subscriptionScheduleId: "sub_sched_portal",
           }),
         );

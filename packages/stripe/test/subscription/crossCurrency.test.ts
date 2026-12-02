@@ -13,7 +13,13 @@ import { subscribe } from "#subscription/subscribe.command.ts";
 import { claimWebhookEvent } from "#webhook/attempts.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 
-import { billingState, openWebhookStore, startStripeBilling } from "../fixtures/billing.fixture.ts";
+import {
+  billingState,
+  openWebhookStore,
+  startStripeBilling,
+  deletePurchase,
+  updateStripePurchase,
+} from "../fixtures/billing.fixture.ts";
 import { makeCheckoutCompletedTransport } from "../fixtures/checkoutCompleted.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { renewalEndsAt } from "../fixtures/invoicePaid.fixture.ts";
@@ -27,7 +33,7 @@ const seedCrossCurrency = Effect.fnUntraced(function* (db: JazzDb) {
   yield* db.serializableTransaction((tx) =>
     Effect.gen(function* () {
       // Remove only this fixture's unrelated scheduled Free selection.
-      yield* tx.delete(app.synza_stripe_subscription, seed.futureOperationId);
+      yield* deletePurchase(tx, seed.futureOperationId);
       yield* tx.delete(app.synza_subscriptions, seed.targetAssignmentId);
       yield* tx.update(app.synza_products, seed.targetVersionId, { currency: "eur" });
       const associations = yield* tx.all(
@@ -115,11 +121,12 @@ function makeTransport(seed: Effect.Success<ReturnType<typeof seedCrossCurrency>
   });
   const requests: Array<{ method: string; path: string; body: string; key: string | undefined }> =
     [];
-  const response = (value: unknown) => {
+  const response = (value: unknown, status = 200) => {
     const snapshot = structuredClone(value);
     return {
-      getStatusCode: () => 200,
-      getHeaders: () => ({}),
+      getStatusCode: () => status,
+      getHeaders: (): Record<string, string> =>
+        status === 200 ? {} : { "stripe-should-retry": "false" },
       getRawResponse: () => snapshot,
       toJSON: async () => snapshot,
       toStream: () => {
@@ -186,7 +193,14 @@ function makeTransport(seed: Effect.Success<ReturnType<typeof seedCrossCurrency>
         if (url.pathname === `/v1/subscriptions/${seed.subscriptionId}`) {
           if (method === "POST") {
             await transport.beforeCancellation?.();
-            if (transport.unknownCancellation) throw new Error("Cancellation unavailable.");
+            // Recovery needs an unknown outcome, not SDK backoff in every case.
+            if (transport.unknownCancellation)
+              return response(
+                {
+                  error: { type: "api_error", message: "Cancellation unavailable." },
+                },
+                503,
+              );
             const params = new URLSearchParams(body);
             assert.strictEqual(params.get("cancel_at_period_end"), "true");
             for (const [key, value] of params) {
@@ -291,7 +305,15 @@ describe("cross-currency Checkout", () => {
                 ...tx,
                 update: Effect.fnUntraced(function* (table, id, data, updateOptions) {
                   yield* tx.update(table, id, data, updateOptions);
-                  if (!lostCheckpoint && id === seed.operationId && "checkoutSessionId" in data) {
+                  const [extension] = yield* tx.all(
+                    app.synza_stripe_subscription.where({ purchaseId: seed.operationId }),
+                  );
+                  if (
+                    !lostCheckpoint &&
+                    Object.is(table, app.synza_stripe_subscription) &&
+                    id === extension?.id &&
+                    "checkoutSessionId" in data
+                  ) {
                     lostCheckpoint = true;
                     return yield* new JazzError({
                       operation: "update",
@@ -372,9 +394,7 @@ describe("cross-currency Checkout", () => {
       Effect.gen(function* () {
         const db = yield* openWebhookStore();
         const seed = yield* seedCrossCurrency(db);
-        yield* db.serializableTransaction((tx) =>
-          tx.delete(app.synza_stripe_subscription, seed.operationId),
-        );
+        yield* db.serializableTransaction((tx) => deletePurchase(tx, seed.operationId));
         const transport = makeTransport(seed);
         const options = optionsFor(db, transport);
         const before = yield* billingState(db);
@@ -382,9 +402,9 @@ describe("cross-currency Checkout", () => {
           (yield* subscribe(options, inputFor(seed))).status,
           "interaction_required",
         );
-        const operation = (yield* db.all(
-          app.synza_stripe_subscription.where({ requestKey: seed.requestKey }),
-        ))[0]!;
+        const operation = (yield* billingState(db)).stripeSubscriptions.find(
+          (row) => row.requestKey === seed.requestKey,
+        )!;
         assert.notStrictEqual(operation.id, seed.operationId);
         assert.strictEqual(operation.sourceAssignmentId, seed.sourceAssignmentId);
         assert.strictEqual(operation.sourceSubscriptionId, seed.subscriptionId);
@@ -393,7 +413,10 @@ describe("cross-currency Checkout", () => {
           "interaction_required",
         );
         const reentered = yield* db.all(
-          app.synza_stripe_subscription.where({ requestKey: seed.requestKey }),
+          app.synza_purchases.where({
+            customerId: seed.customerRowId,
+            requestKey: seed.requestKey,
+          }),
         );
         assert.deepStrictEqual(
           reentered.map((row) => row.id),
@@ -442,7 +465,10 @@ describe("cross-currency Checkout", () => {
             (row) => row.subscriptionId === target.id && features.get(row.featureId) === featureId,
           )!;
           assert.strictEqual(prior.baseConsumed, 3n);
-          assert.strictEqual(current.limit, 20n);
+          assert.strictEqual(
+            after.productFeatures.find((row) => row.id === current.productFeatureId)!.limit,
+            20n,
+          );
           assert.deepStrictEqual(
             yield* check(db, app, { customerId: seed.customerId, featureId, required: 1 }),
             { allowed: true, balance: { remaining } },
@@ -629,9 +655,8 @@ describe("cross-currency Checkout", () => {
         });
         assert.isNull(acceptedOperation.pendingRequestId);
         if (phase === "renewed") {
-          assert.deepStrictEqual(
-            accepted.subscriptions.find((row) => row.id === targetId)!.activationAcceptedAt,
-            new Date(renewalEndsAt),
+          assert.isNotNull(
+            accepted.subscriptions.find((row) => row.id === targetId)!.activationSequence,
           );
           assert(accepted.stripeInvoices.some((row) => row.invoiceId === "in_target_renewal"));
         }
@@ -674,11 +699,16 @@ describe("cross-currency Checkout", () => {
                     claimId: crypto.randomUUID(),
                   });
                 } else if (changed === "input") {
+                  const [receipt] = yield* tx.all(
+                    app.synza_stripe_webhook_event.where({ id: claim.eventRowId }),
+                  );
+                  if (receipt!.workKind !== "checkoutCompleted")
+                    throw new Error("Expected Checkout recovery work.");
                   yield* tx.update(app.synza_stripe_webhook_event, claim.eventRowId, {
                     checkoutSessionId: "cs_substituted",
                   });
                 } else {
-                  yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
+                  yield* updateStripePurchase(tx, seed.operationId, {
                     pendingFirstAttemptAt: new Date(scheduledAt - 1),
                   });
                 }
@@ -883,7 +913,7 @@ describe("cross-currency Checkout", () => {
           );
         if (scenario === "active sender" || scenario === "verified active sender")
           yield* billingTransaction(db, (tx) =>
-            tx.update(app.synza_stripe_subscription, seed.operationId, {
+            updateStripePurchase(tx, seed.operationId, {
               sourceCancellationRequestId:
                 scenario === "verified active sender"
                   ? operation.action!.requestId
@@ -904,7 +934,7 @@ describe("cross-currency Checkout", () => {
           if (scenario === "changed owner" && readsSource)
             await run(
               billingTransaction(db, (tx) =>
-                tx.update(app.synza_stripe_subscription, seed.operationId, {
+                tx.update(app.synza_purchases, seed.operationId, {
                   sourceAssignmentId: crypto.randomUUID(),
                 }),
               ),
@@ -917,7 +947,7 @@ describe("cross-currency Checkout", () => {
           )
             await run(
               billingTransaction(db, (tx) =>
-                tx.update(app.synza_stripe_subscription, seed.operationId, {
+                updateStripePurchase(tx, seed.operationId, {
                   pendingSenderRevision: crypto.randomUUID(),
                 }),
               ),
@@ -930,17 +960,26 @@ describe("cross-currency Checkout", () => {
           yield* Effect.flip(consumeSubscriptionUpdate(options, claim));
           if (scenario === "active sender" || scenario === "verified active sender")
             assert.strictEqual(sourceReads, 0);
-        } else if (scenario === "removal" || scenario === "changed owner") {
+        } else if (scenario === "removal") {
           yield* Effect.flip(subscribe(options, inputFor(seed)));
         } else {
           assert.strictEqual((yield* subscribe(options, inputFor(seed))).status, "pending");
+        }
+        if (scenario === "changed owner") {
+          assert.isAbove(sourceReads, 0);
+          const reads = transport.requests.length;
+          const error = yield* Effect.flip(subscribe(options, inputFor(seed)));
+          assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
+          assert.strictEqual(transport.requests.length, reads);
         }
         const after = yield* billingState(db);
         assert.deepStrictEqual(after.subscriptions, before.subscriptions);
         assert.deepStrictEqual(after.entitlements, before.entitlements);
         assert.deepStrictEqual(after.stripeInvoices, before.stripeInvoices);
+        if (scenario === "changed owner")
+          assert.deepStrictEqual(after.stripePurchaseExtensions, before.stripePurchaseExtensions);
         assert.strictEqual(
-          after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
+          after.purchases.find((row) => row.id === seed.operationId)!.outcome,
           "unresolved",
         );
         assert.strictEqual(
@@ -968,8 +1007,10 @@ describe("cross-currency Checkout", () => {
               ...tx,
               update: Effect.fnUntraced(function* (table, id, data, updateOptions) {
                 yield* tx.update(table, id, data, updateOptions);
-                if (id !== seed.operationId || replaced) return;
-                const rows = yield* tx.all(app.synza_stripe_subscription.where({ id }));
+                const rows = yield* tx.all(
+                  app.synza_stripe_subscription.where({ purchaseId: seed.operationId }),
+                );
+                if (id !== rows[0]?.id || replaced) return;
                 if (rows[0]!.sourceCancellationRequestId === null) return;
                 replaced = true;
                 yield* tx.update(app.synza_stripe_subscription, id, {
@@ -1063,8 +1104,10 @@ describe("cross-currency Checkout", () => {
                 ...tx,
                 update: Effect.fnUntraced(function* (table, id, data, updateOptions) {
                   yield* tx.update(table, id, data, updateOptions);
-                  if (id !== seed.operationId) return;
-                  const rows = yield* tx.all(app.synza_stripe_subscription.where({ id }));
+                  const rows = yield* tx.all(
+                    app.synza_stripe_subscription.where({ purchaseId: seed.operationId }),
+                  );
+                  if (id !== rows[0]?.id) return;
                   if (rows[0]!.sourceCancellationRequestId !== null) {
                     rejected = true;
                     return yield* new JazzError({

@@ -1,35 +1,52 @@
-import { Effect, Schema } from "effect";
+import { Effect, Equal, Schema } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
 
-import type { CustomerTables, CustomerRow } from "synza/customer";
+import type { CustomerRow } from "synza/customer";
 import { billingOperationError, SynzaError } from "synza/error";
 import {
   resolveCapturedSelection as resolveCoreCapturedSelection,
+  purchaseStore,
   type SubscriptionTables,
 } from "synza/subscription";
-import type { PurchaseStore, PurchaseAssignmentFacts } from "synza/subscription";
+import type { PurchaseAssignmentFacts } from "synza/subscription";
 
-import type {
-  SynzaStripeSubscription,
-  SynzaStripeSubscriptionInsert,
-} from "#jazz/managed-app/jazz.generated.ts";
-
+import {
+  readPurchaseOperations,
+  acceptedCreators,
+  type PurchaseReaderTables,
+  type PurchaseOperation,
+} from "./purchaseReader.storage.ts";
 import { readAppliedTerms, readPreparedSource } from "./subscriptionFacts.ts";
 
-export type PurchaseOperation = SynzaStripeSubscription;
-type OperationInsert = SynzaStripeSubscriptionInsert;
+export { readPurchaseOperations, type PurchaseOperation } from "./purchaseReader.storage.ts";
 export const clearPurchaseAction = {
   pendingRequestId: null,
   pendingFirstAttemptAt: null,
   pendingSenderRevision: null,
-  pendingActionKind: null,
-  pendingTargetId: null,
+  pendingKind: null,
   pendingSuccessUrl: null,
   pendingCancelUrl: null,
+  pendingTargetId: null,
   pendingProrationSecond: null,
   pendingSourcePhase: null,
 } as const;
+type PendingInputs = Pick<
+  PurchaseOperation,
+  | "pendingKind"
+  | "pendingSuccessUrl"
+  | "pendingCancelUrl"
+  | "pendingTargetId"
+  | "pendingProrationSecond"
+  | "pendingSourcePhase"
+>;
+export const samePendingInputs = (left: PendingInputs, right: PendingInputs) =>
+  left.pendingKind === right.pendingKind &&
+  left.pendingSuccessUrl === right.pendingSuccessUrl &&
+  left.pendingCancelUrl === right.pendingCancelUrl &&
+  left.pendingTargetId === right.pendingTargetId &&
+  left.pendingProrationSecond === right.pendingProrationSecond &&
+  Equal.equals(left.pendingSourcePhase, right.pendingSourcePhase);
 const uuid = Schema.is(Schema.String.check(Schema.isUUID()));
 export function readPurchaseSender(
   row: Pick<
@@ -56,11 +73,13 @@ export function readPurchaseSender(
   };
 }
 const phases = ["scheduleReleased", "cancellationCleared", "cardCollectionConfigured"] as const;
+export type PaidClearancePhase = (typeof phases)[number];
 export const clearanceReached = (
   operation: Pick<PurchaseOperation, "clearancePhase">,
-  phase: NonNullable<PurchaseOperation["clearancePhase"]>,
+  phase: PaidClearancePhase,
 ) =>
   operation.clearancePhase !== null &&
+  operation.clearancePhase !== "removalBeforeCheckout" &&
   phases.indexOf(operation.clearancePhase) >= phases.indexOf(phase);
 export const readPurchaseActionIdentity = (operation: PurchaseOperation) =>
   Effect.try({
@@ -77,7 +96,7 @@ export const readPurchaseActionIdentity = (operation: PurchaseOperation) =>
           });
         return undefined;
       }
-      const kind = operation.pendingActionKind;
+      const kind = operation.pendingKind;
       if (!kind || !operation.accountId || operation.livemode === null)
         throw incompletePurchaseEvidenceError();
       const step = kind === "checkout" ? undefined : kind;
@@ -180,26 +199,22 @@ export const checkOperationCorrelation = (
     try: () => assertOperationCorrelation(operation, request),
     catch: incompletePurchaseEvidenceError,
   });
-export function prepareOperationScope(
+export function assertOperationScope(
   operation: Parameters<typeof assertOperationCorrelation>[0],
   scope: { readonly accountId: string; readonly livemode: boolean },
 ) {
   assertOperationCorrelation(operation);
-  if (
-    operation.accountId !== null &&
-    (operation.accountId !== scope.accountId || operation.livemode !== scope.livemode)
-  )
+  if (operation.accountId !== scope.accountId || operation.livemode !== scope.livemode)
     throw incompletePurchaseEvidenceError();
-  return { accountId: scope.accountId, livemode: scope.livemode };
 }
 export function verifiedPaidRequestCorrelation(
   operation: Parameters<typeof assertOperationCorrelation>[0],
   request: CorrelationRequest,
   observedResourceId: string,
-): Partial<OperationCorrelation> {
-  const scope = prepareOperationScope(operation, request);
+): Partial<Omit<OperationCorrelation, "accountId" | "livemode">> {
+  assertOperationScope(operation, request);
   if (!request.accountId || !observedResourceId) throw incompletePurchaseEvidenceError();
-  const changes: Partial<OperationCorrelation> =
+  const changes: Partial<Omit<OperationCorrelation, "accountId" | "livemode">> =
     request.step === "upgrade"
       ? { upgradeRequestId: request.requestId, upgradeInvoiceId: observedResourceId }
       : request.step === "cancelAtPeriodEnd"
@@ -211,10 +226,10 @@ export function verifiedPaidRequestCorrelation(
             : {};
   if (request.step === "cancelAtPeriodEnd" && operation.sourceSubscriptionId !== observedResourceId)
     throw incompletePurchaseEvidenceError();
-  for (const key of Object.keys(changes) as (keyof OperationCorrelation)[])
+  for (const key of Object.keys(changes) as (keyof typeof changes)[])
     if (operation[key] !== null && operation[key] !== changes[key])
       throw incompletePurchaseEvidenceError();
-  return { ...scope, ...changes };
+  return changes;
 }
 export function retireAcceptedAction(
   operation: OperationCorrelation &
@@ -243,15 +258,7 @@ type Mapping = {
   publicationScope: string | null;
 };
 
-export type PurchaseTables = Pick<CustomerTables, "synza_customers" | "synza_products"> & {
-  synza_subscriptions: TableProxy<PurchaseAssignment, unknown> & {
-    where(filter: { customerId: string }): QueryBuilder<PurchaseAssignment>;
-  };
-  synza_stripe_subscription: TableProxy<PurchaseOperation, OperationInsert> & {
-    where(
-      filter: { id: string } | { customerId: string } | { customerId: string; requestKey: string },
-    ): QueryBuilder<PurchaseOperation>;
-  };
+export type PurchaseTables = PurchaseReaderTables & {
   synza_stripe_product: TableProxy<Mapping, unknown> & {
     where(filter: { planVersionId: string }): QueryBuilder<Mapping>;
   };
@@ -265,32 +272,23 @@ export const incompletePurchaseEvidenceError = () =>
 
 export const readPurchaseSource = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: Pick<PurchaseTables, "synza_stripe_subscription" | "synza_subscriptions">,
+  tables: PurchaseTables,
   operation: PurchaseOperation,
 ) {
   const assignments = yield* tx.all(
     tables.synza_subscriptions.where({ customerId: operation.customerId }),
   );
   const source = assignments.find((row) => row.id === operation.sourceAssignmentId);
-  const rows = yield* tx.all(
-    tables.synza_stripe_subscription.where({ customerId: operation.customerId }),
-  );
-  const aliases = rows.filter(
-    (row) =>
-      row.outcome === "accepted" &&
-      row.resultAssignmentId === source?.id &&
-      row.subscriptionId === operation.sourceSubscriptionId,
-  );
-  const owners = aliases.filter(
-    (row) => row.requestedTransition === "selectPlan" && row.sourceAssignmentId !== source?.id,
-  );
+  const rows = yield* readPurchaseOperations(tx, tables, { customerId: operation.customerId });
+  const owners = acceptedCreators(rows, source?.id ?? "");
   const owner = owners[0];
   if (
     !source ||
     !operation.sourceSubscriptionId ||
     owners.length !== 1 ||
     !owner ||
-    aliases.some((row) => row.planVersionId !== source.planVersionId)
+    owner.subscriptionId !== operation.sourceSubscriptionId ||
+    owner.planVersionId !== source.planVersionId
   )
     return yield* Effect.fail(
       new SynzaError({
@@ -301,15 +299,6 @@ export const readPurchaseSource = Effect.fnUntraced(function* (
   const applied = yield* Effect.try({
     try: () => {
       const terms = readAppliedTerms(owner, true);
-      if (
-        aliases.some((row) => {
-          const alias = readAppliedTerms(row, true);
-          return (
-            alias.subscriptionItemId !== terms.subscriptionItemId || alias.priceId !== terms.priceId
-          );
-        })
-      )
-        throw incompletePurchaseEvidenceError();
       return terms;
     },
     catch: incompletePurchaseEvidenceError,
@@ -318,7 +307,7 @@ export const readPurchaseSource = Effect.fnUntraced(function* (
 });
 export const readPreparedPurchaseSource = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: Pick<PurchaseTables, "synza_stripe_subscription" | "synza_subscriptions">,
+  tables: PurchaseTables,
   operation: PurchaseOperation,
 ) {
   const { owner, applied } = yield* readPurchaseSource(tx, tables, operation);
@@ -334,59 +323,19 @@ export const readPreparedPurchaseSource = Effect.fnUntraced(function* (
   };
 });
 
-function operationIdentityFacts(operation: PurchaseOperation) {
-  return {
-    id: operation.id,
-    customerId: operation.customerId,
-    planVersionId: operation.planVersionId,
-    requestKey: operation.requestKey,
-    requestedTransition: operation.requestedTransition,
-    requestedPlanId: operation.requestedPlanId,
-    outcome: operation.outcome,
-    sourceAssignmentId: operation.sourceAssignmentId,
-    resultAssignmentId: operation.resultAssignmentId,
-    recordedAt: operation.recordedAt,
-    hasBoundSource: operation.sourceSubscriptionId !== null,
-    localOnly:
-      operation.requestedTransition === "selectPlan" &&
-      operation.subscriptionId === null &&
-      operation.sourceSubscriptionId === null &&
-      operation.checkoutSessionId === null &&
-      operation.subscriptionScheduleId === null &&
-      operation.pendingRequestId === null,
-  };
-}
-
-export const purchaseOperationFacts = Effect.fnUntraced(function* (operation: PurchaseOperation) {
-  yield* checkOperationCorrelation(operation);
-  return operationIdentityFacts(operation);
-});
-
-const openOperationFacts = Effect.fnUntraced(function* (operation: PurchaseOperation) {
-  const action = yield* Effect.try({
-    try: () => readPurchaseSender(operation),
-    catch: incompletePurchaseEvidenceError,
-  });
-  yield* checkOperationCorrelation(operation);
-  return {
-    ...operationIdentityFacts(operation),
-    hasUnresolvedRequests: action !== undefined,
-  };
-});
-
 export const readSourceOperation = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: PurchaseTables,
   customerId: string,
   source: PurchaseAssignmentFacts,
 ) {
-  const operations = (yield* tx.all(tables.synza_stripe_subscription.where({ customerId }))).filter(
-    (row) =>
-      row.outcome === "accepted" &&
-      row.resultAssignmentId === source.id &&
-      row.subscriptionId !== null,
-  );
-  if (new Set(operations.map((row) => row.subscriptionId)).size > 1)
+  const rows = yield* readPurchaseOperations(tx, tables, { resultAssignmentId: source.id });
+  if (rows.some((row) => row.customerId !== customerId))
+    return yield* Effect.fail(incompletePurchaseEvidenceError());
+  const creators = acceptedCreators(rows, source.id);
+  if (creators.length > 1) return yield* Effect.fail(incompletePurchaseEvidenceError());
+  const operations = creators.filter((row) => row.subscriptionId !== null);
+  if (operations.some((row) => row.planVersionId !== source.planVersionId))
     return yield* Effect.fail(incompletePurchaseEvidenceError());
   for (const operation of operations) {
     yield* Effect.try({
@@ -395,27 +344,31 @@ export const readSourceOperation = Effect.fnUntraced(function* (
     });
     yield* checkOperationCorrelation(operation);
   }
-  return operations.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0];
+  return operations[0];
 });
 
-export function makePurchaseStore(tables: PurchaseTables): PurchaseStore<SynzaError> {
+export function makePurchaseStore(tables: PurchaseTables) {
   return {
-    find: (tx, customerId, requestKey) =>
-      tx.all(tables.synza_stripe_subscription.where({ customerId, requestKey })).pipe(
-        Effect.flatMap((rows) => Effect.forEach(rows, purchaseOperationFacts)),
-        Effect.mapError(billingOperationError),
-      ),
-    list: (tx, customerId, excludedOperationId) =>
-      tx.all(tables.synza_stripe_subscription.where({ customerId })).pipe(
-        Effect.flatMap((rows) =>
-          Effect.forEach(
-            rows.filter((row) => row.id !== excludedOperationId),
-            openOperationFacts,
-          ),
-        ),
-        Effect.mapError(billingOperationError),
-      ),
-    readSource: Effect.fnUntraced(function* (tx, customerId, source, reentryOperationId) {
+    hasUnresolvedRequests: Effect.fnUntraced(function* (tx: JazzTransaction, operationId: string) {
+      const rows = yield* tx.all(
+        tables.synza_stripe_subscription.where({ purchaseId: operationId }),
+      );
+      if (rows.length > 1) return yield* Effect.fail(incompletePurchaseEvidenceError());
+      const row = rows[0];
+      return (
+        row !== undefined &&
+        (yield* Effect.try({
+          try: () => readPurchaseSender(row) !== undefined,
+          catch: incompletePurchaseEvidenceError,
+        }))
+      );
+    }, Effect.mapError(billingOperationError)),
+    readSource: Effect.fnUntraced(function* (
+      tx: JazzTransaction,
+      customerId: string,
+      source: PurchaseAssignmentFacts,
+      reentryOperationId: string | undefined,
+    ) {
       const operation = yield* readSourceOperation(tx, tables, customerId, source);
       let futureIntentOwnerId: string | undefined;
       if (
@@ -423,9 +376,7 @@ export function makePurchaseStore(tables: PurchaseTables): PurchaseStore<SynzaEr
         operation?.cancelAtPeriodEnd === true &&
         operation.subscriptionScheduleId === null
       ) {
-        const rows = yield* tx.all(
-          tables.synza_stripe_subscription.where({ id: reentryOperationId }),
-        );
+        const rows = yield* readPurchaseOperations(tx, tables, { id: reentryOperationId });
         const original = rows[0];
         if (original) {
           yield* checkOperationCorrelation(original);
@@ -447,7 +398,7 @@ export function makePurchaseStore(tables: PurchaseTables): PurchaseStore<SynzaEr
           original.customerId === customerId &&
           original.sourceAssignmentId === source.id &&
           original.sourceSubscriptionId === operation.subscriptionId &&
-          ((original.pendingActionKind === "cancelAtPeriodEnd" &&
+          ((original.pendingKind === "cancelAtPeriodEnd" &&
             original.pendingSenderRevision !== null) ||
             (original.pendingRequestId === null &&
               original.sourceCancellationRequestId !== null)) &&
@@ -480,7 +431,7 @@ export const resolveCapturedSelection = Effect.fnUntraced(function* (
     tx,
     tables,
     customer,
-    operationIdentityFacts(operation),
-    makePurchaseStore(tables),
+    operation,
+    purchaseStore(tables, makePurchaseStore(tables)),
   );
 });

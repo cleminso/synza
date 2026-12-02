@@ -25,8 +25,6 @@ const seed = Effect.fnUntraced(function* () {
   const db = Jazz.fromDb(backend.db);
   const customer = yield* db.insert(app.synza_customers, {
     customerId: "customer",
-    recordedAt: at(1),
-    updatedAt: at(1),
   });
   const version = yield* db.insert(app.synza_products, {
     planId: "paid",
@@ -36,8 +34,6 @@ const seed = Effect.fnUntraced(function* () {
     billingInterval: "month",
     taxTreatment: "exclusive",
     publishedAt: at(1),
-    recordedAt: at(1),
-    updatedAt: at(1),
   });
   const assignmentId = yield* db.serializableTransaction((tx) =>
     activatePaidAssignment(tx, app, {
@@ -100,8 +96,6 @@ describe("native continuous assignment coverage", () => {
       const feature = yield* db.insert(app.synza_features, {
         featureId: "requests",
         kind: "metered",
-        recordedAt: at(1),
-        updatedAt: at(1),
       });
       const inclusion = yield* db.insert(app.synza_product_features, {
         planVersionId: assigned.planVersionId,
@@ -109,22 +103,17 @@ describe("native continuous assignment coverage", () => {
         limit: 10n,
         resetInterval: "month",
         replacementPolicy: "fresh",
-        recordedAt: at(1),
-        updatedAt: at(1),
       });
       const entitlement = yield* db.insert(app.synza_entitlements, {
         customerId: assigned.customerId,
         subscriptionId: assignmentId,
         productFeatureId: inclusion.id,
         featureId: feature.id,
-        limit: 10n,
         baseConsumed: 6n,
         anchorAt: at(1),
         periodId: crypto.randomUUID(),
         periodOrdinal: 0n,
         periodGranted: true,
-        recordedAt: at(1),
-        updatedAt: at(1),
       });
       yield* extend(at(1), at(4));
       const after = yield* state();

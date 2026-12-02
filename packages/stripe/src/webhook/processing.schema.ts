@@ -23,15 +23,14 @@ const subscriptionFields = {
   operationId: Schema.NonEmptyString,
   planVersionId: Schema.NonEmptyString,
 };
-export const WebhookIdentitiesSchema = Schema.Struct({
+const webhookIdentitiesSchema = Schema.Struct({
   ...WebhookIdentityFields,
   ...subscriptionFields,
   type: lifecycleTypes,
 });
 const lifecycleInput = Schema.Struct({
-  ...WebhookIdentitiesSchema.fields,
+  ...webhookIdentitiesSchema.fields,
   kind: Schema.Literal("lifecycle"),
-  observePaymentDefault: Schema.optionalKey(Schema.NullOr(Schema.Literal(true))),
 });
 export const PaymentMethodEventTypeSchema = Schema.Literals([
   "payment_method.attached",
@@ -46,24 +45,6 @@ const paymentMethodInput = Schema.Struct({
   paymentMethodId: Schema.NonEmptyString,
   stripeCustomerId: Schema.NullOr(Schema.NonEmptyString),
 });
-const paymentDefaultInput = Schema.Struct({
-  ...WebhookIdentityFields,
-  type: Schema.Literals([
-    "customer.updated",
-    "customer.subscription.created",
-    "customer.subscription.updated",
-    "customer.subscription.deleted",
-  ]),
-  kind: Schema.Literal("paymentDefault"),
-  subscriptionId: Schema.NullOr(Schema.NonEmptyString),
-  stripeCustomerId: Schema.NonEmptyString,
-}).check(
-  Schema.makeFilter((input) =>
-    input.type === "customer.updated"
-      ? input.subscriptionId === null
-      : input.subscriptionId !== null,
-  ),
-);
 const checkoutCompletedInput = Schema.Struct({
   ...WebhookIdentityFields,
   ...subscriptionFields,
@@ -157,17 +138,6 @@ export const WebhookProcessingInputSchema = Schema.Union([
   upgradeInput,
   invoiceInput,
   paymentMethodInput,
-  paymentDefaultInput,
 ]);
 export type WebhookProcessingInput = typeof WebhookProcessingInputSchema.Type;
 export const sameWebhookProcessingInput = Schema.toEquivalence(WebhookProcessingInputSchema);
-export const webhookWorkSchemas = {
-  lifecycle: lifecycleInput,
-  invoicePaid: invoicePaidInput,
-  schedule: scheduleInput,
-  checkoutCompleted: checkoutCompletedInput,
-  upgrade: upgradeInput,
-  invoice: invoiceInput,
-  paymentMethod: paymentMethodInput,
-  paymentDefault: paymentDefaultInput,
-};

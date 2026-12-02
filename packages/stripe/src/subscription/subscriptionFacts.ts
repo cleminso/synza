@@ -23,14 +23,12 @@ export type ItemPeriod = {
   readonly periodEndAt: string;
 };
 
-export type AppliedColumns = {
-  readonly appliedSubscriptionItemId: string | null;
-  readonly appliedPriceId: string | null;
-};
-export type PeriodColumns = {
-  readonly currentPeriodStartAt: Date | null;
-  readonly currentPeriodEndAt: Date | null;
-};
+export type AppliedColumns = Readonly<
+  Pick<SynzaStripeSubscription, "appliedSubscriptionItemId" | "appliedPriceId">
+>;
+export type PeriodColumns = Readonly<
+  Pick<SynzaStripeSubscription, "currentPeriodStartAt" | "currentPeriodEndAt">
+>;
 export type PreparedSourceColumns = Pick<
   SynzaStripeSubscription,
   | "preparedSourceInvoiceId"

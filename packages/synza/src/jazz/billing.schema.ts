@@ -24,14 +24,10 @@ export const billingTables = {
         billingSequence: s.bigint().default(0n),
         /** Pending removal identity; kept until owned records are deleted. */
         removalId: s.uuid().optional(),
-        /** First accepted local creation. */
-        recordedAt: s.timestamp(),
-        /** Most recent accepted local write. */
-        updatedAt: s.timestamp(),
       },
       {},
     )
-    .indexOnly(["customerId", "recordedAt"]),
+    .indexOnly(["customerId"]),
 
   /** Reusable Feature identities, independent of Plan limits. */
   synza_features: s
@@ -43,10 +39,6 @@ export const billingTables = {
         kind: s.enum("boolean", "metered"),
         /** Meaning of one metered Feature unit. */
         unit: s.string().optional(),
-        /** First accepted local creation. */
-        recordedAt: s.timestamp(),
-        /** Most recent accepted local write. */
-        updatedAt: s.timestamp(),
       },
       {},
     )
@@ -77,10 +69,6 @@ export const billingTables = {
         taxTreatment: s.enum("inclusive", "exclusive").optional(),
         /** Accepted publication time. */
         publishedAt: s.timestamp().optional(),
-        /** First accepted local creation. */
-        recordedAt: s.timestamp(),
-        /** Most recent accepted local write. */
-        updatedAt: s.timestamp(),
       },
       {},
     )
@@ -103,10 +91,6 @@ export const billingTables = {
         resetInterval: s.enum("day", "week", "month", "year").optional(),
         /** Replacement behavior; omitted metered policy resolves to Fresh. */
         replacementPolicy: s.enum("fresh", "continue").optional(),
-        /** First accepted local creation. */
-        recordedAt: s.timestamp(),
-        /** Most recent accepted local write. */
-        updatedAt: s.timestamp(),
       },
       {
         /** Exact Plan version owning these terms. */
@@ -132,8 +116,6 @@ export const billingTables = {
         phase: s.enum("scheduled", "assigned", "ended"),
         /** Earliest scheduled activation; scheduling alone grants no access. */
         scheduledFor: s.timestamp().optional(),
-        /** First accepted verified activation. */
-        activationAcceptedAt: s.timestamp().optional(),
         /** Accepted effective activation instant; preserved on replay. */
         effectiveAt: s.timestamp().optional(),
         /** Customer business order of activation acceptance. */
@@ -144,10 +126,6 @@ export const billingTables = {
         endSequence: s.bigint().optional(),
         /** Continuous accepted access end; null is unbounded only after activation. */
         coverageEndsAt: s.timestamp().optional(),
-        /** First accepted local creation. */
-        recordedAt: s.timestamp(),
-        /** Most recent accepted local write. */
-        updatedAt: s.timestamp(),
       },
       {
         /** Customer owning this assignment. */
@@ -174,8 +152,6 @@ export const billingTables = {
         /** Internal Feature reference; must match the inclusion. */
         featureId: s.uuid(),
         // Boolean allocations have no metered accounting.
-        /** Captured base allowance for the assigned inclusion. */
-        limit: s.bigint().optional(),
         /** Original UTC schedule anchor; Continue preserves it. */
         anchorAt: s.timestamp().optional(),
         /** Base allocation and period identity; survives Continue replacements. */
@@ -187,10 +163,6 @@ export const billingTables = {
         // Derive base remaining from limit and baseConsumed; do not store a second total.
         /** Current-period earning accepted; zero consumption does not prove an unearned grant. */
         periodGranted: s.boolean().default(false),
-        /** First accepted local creation. */
-        recordedAt: s.timestamp(),
-        /** Most recent accepted local write. */
-        updatedAt: s.timestamp(),
       },
       {
         /** Customer owning this allocation. */
@@ -219,18 +191,8 @@ export const billingTables = {
         featureId: s.uuid(),
         /** Normalized requested whole units. */
         amount: s.bigint(),
-        /** Synza decision instant accepted with the receipt; preserved on replay. */
-        decidedAt: s.timestamp(),
-        /** Customer business order of the original decision. */
-        decisionSequence: s.bigint(),
         /** Whether the original decision accepted consumption. */
         success: s.boolean(),
-        /** Requested amount on success; zero on refusal. */
-        consumed: s.bigint(),
-        /** First accepted local creation. */
-        recordedAt: s.timestamp(),
-        /** Most recent accepted local write. */
-        updatedAt: s.timestamp(),
       },
       {
         /** Customer whose report decision is retained. */
@@ -240,7 +202,35 @@ export const billingTables = {
       },
     )
     .indexOnly(["customerId"])
-    .compositeIndex(["customerId", "attemptId"])
-    .compositeIndex(["customerId", "decisionSequence"])
-    .compositeIndex(["customerId", "featureId", "decidedAt"]),
+    .compositeIndex(["customerId", "attemptId"]),
+
+  /** Provider-independent captured purchases and lasting replay decisions. */
+  synza_purchases: s
+    .table(
+      {
+        customerId: s.uuid(),
+        requestKey: s.string(),
+        planVersionId: s.uuid(),
+        sourceAssignmentId: s.uuid().optional(),
+        outcome: s.enum(
+          "unresolved",
+          "scheduled",
+          "accepted",
+          "confirmedFailure",
+          "closedWithoutActivation",
+        ),
+        resultAssignmentId: s.uuid().optional(),
+        /** Admission chronology survives delayed, backdated source termination. */
+        admittedAt: s.timestamp(),
+        terminalReason: s.string().optional(),
+      },
+      {
+        customer: s.rel("synza_customers", "customerId"),
+        planVersion: s.rel("synza_products", "planVersionId"),
+        sourceAssignment: s.rel("synza_subscriptions", "sourceAssignmentId"),
+        resultAssignment: s.rel("synza_subscriptions", "resultAssignmentId"),
+      },
+    )
+    .indexOnly(["customerId", "sourceAssignmentId", "resultAssignmentId"])
+    .compositeIndex(["customerId", "requestKey"]),
 };

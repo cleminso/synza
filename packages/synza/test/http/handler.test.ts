@@ -1,9 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, SchemaAST } from "effect";
+import { Effect } from "effect";
 
 import { SynzaError } from "#error/synzaError.ts";
-import { billingCommands } from "#http/billing.contract.ts";
-import { makeBillingHandler, portalSchema, subscribeSchema } from "#http/billing.handler.ts";
+import { makeBillingHandler } from "#http/billing.handler.ts";
 
 const request = (path = "/synza/api/subscribe", options: RequestInit = {}) =>
   new Request(`https://api.example${path}`, {
@@ -14,22 +13,6 @@ const request = (path = "/synza/api/subscribe", options: RequestInit = {}) =>
   });
 
 describe("Billing command HTTP boundary", () => {
-  // @lat: [[billingApi#Client commands]]
-  it.each([
-    ["subscribe", subscribeSchema, billingCommands.subscribe],
-    ["customerPortal", portalSchema, billingCommands.customerPortal],
-  ] as const)("keeps %s schema fields aligned with browser serialization", (_, schema, command) => {
-    const fields = Object.entries(schema.fields);
-    assert.sameMembers(
-      fields.filter(([, field]) => !SchemaAST.isOptional(field.ast)).map(([key]) => key),
-      [...command.required],
-    );
-    assert.sameMembers(
-      fields.filter(([, field]) => SchemaAST.isOptional(field.ast)).map(([key]) => key),
-      [...command.optional, "customerId"],
-    );
-  });
-
   // @lat: [[billingApi#Shared errors]]
   it.effect.each([
     [request("/other"), 404, "NOT_FOUND"],

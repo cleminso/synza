@@ -25,6 +25,13 @@ export {
   resolveCapturedSelection,
 } from "./purchaseAdmission.service.ts";
 export { subscribe, selectSubscription } from "./subscribe.service.ts";
+export {
+  readPurchase,
+  derivePurchase,
+  purchaseStore,
+  insertPurchase,
+  recordPurchaseOutcome,
+} from "./purchase.storage.ts";
 export type {
   PurchaseIntegration,
   PurchaseStore,
@@ -35,4 +42,6 @@ export type {
   PurchaseIntent,
   PurchaseSourceFacts,
   PurchaseVersion,
+  PurchaseCoreTables,
+  PurchaseRow,
 } from "./purchaseIntegration.model.ts";

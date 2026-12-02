@@ -73,7 +73,6 @@ type MappingUpdate = {
   readonly stripePriceId?: string;
   readonly publicationClaim?: null;
   readonly mappingVerifiedAt?: Date;
-  readonly syncedAt?: Date;
 };
 
 const publishPaidVersion = Effect.fnUntraced(function* (
@@ -120,7 +119,6 @@ function checkpoint(
                 pendingProductName: action.productName,
               }
             : {}),
-        updatedAt: yield* DateTime.nowAsDate,
       } satisfies Partial<MappingInsert>);
     }),
   );
@@ -139,7 +137,6 @@ const acceptVerifiedMapping = Effect.fnUntraced(function* (
     {
       stripePriceId: priceId,
       mappingVerifiedAt: yield* DateTime.nowAsDate,
-      syncedAt: yield* DateTime.nowAsDate,
       publicationClaim: null,
     },
     null,
@@ -211,11 +208,7 @@ const writeStripeCatalog = Effect.fnUntraced(function* <
       message: "Stripe returned unexpected catalog terms.",
     });
   }
-  yield* checkpoint(
-    publication,
-    { ...operation.record(resource), syncedAt: yield* DateTime.nowAsDate },
-    null,
-  );
+  yield* checkpoint(publication, operation.record(resource), null);
   return resource;
 });
 
@@ -245,7 +238,6 @@ const ensureProduct = Effect.fnUntraced(function* (publication: Publication, nam
   if (existing?.name === name) {
     yield* checkpoint(publication, {
       stripeProductId: existing.id,
-      syncedAt: yield* DateTime.nowAsDate,
     });
     return existing;
   }

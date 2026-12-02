@@ -157,14 +157,11 @@ for (const productExists of [false, true]) {
             plans: [declaration],
             taxTreatment: "exclusive",
           });
-          const now = new Date();
           yield* db.insert(app.synza_stripe_product, {
             planId: "paid",
             planVersionId: version!.id,
             stripeProductId: transport.product.id,
             publicationScope: "acct_local:false",
-            recordedAt: now,
-            updatedAt: now,
           });
           transport.product.name = "Old name";
         }
@@ -332,7 +329,6 @@ for (const kind of ["product", "price"] as const) {
         const claim = randomUUID();
         const requestId = `${claim}:${kind}`;
         transport[kind].metadata = { synza_catalog_request: requestId, synza_plan: "paid" };
-        const now = new Date();
         const mapping = yield* db.insert(app.synza_stripe_product, {
           planId: "paid",
           planVersionId: version!.id,
@@ -341,8 +337,6 @@ for (const kind of ["product", "price"] as const) {
           stripeProductId: kind === "price" ? transport.product.id : null,
           pendingPhase: kind,
           pendingProductName: kind === "product" ? "Paid" : null,
-          recordedAt: now,
-          updatedAt: now,
         });
         if (evidence === "wrongRequest")
           transport[kind].metadata.synza_catalog_request = randomUUID();
@@ -567,8 +561,6 @@ it.effect("keeps unchanged incomplete versions visible and requires exact accept
       stripePriceId: "price_paid",
       publicationScope: "acct_local:false",
       mappingVerifiedAt: now,
-      recordedAt: now,
-      updatedAt: now,
     });
     assert.deepStrictEqual((yield* previewCatalog(options)).plans, [expected]);
     yield* db.update(app.synza_products, version!.id, { publishedAt: now });
@@ -582,8 +574,6 @@ it.effect("keeps unchanged incomplete versions visible and requires exact accept
       stripePriceId: "price_paid",
       publicationScope: "acct_local:false",
       mappingVerifiedAt: now,
-      recordedAt: now,
-      updatedAt: now,
     });
     assert.strictEqual((yield* previewCatalog(options)).plans[0]!.publication, "blocked");
     yield* db.update(app.synza_stripe_product, duplicate.id, { planVersionId: randomUUID() });
@@ -654,15 +644,12 @@ it.effect(
         taxTreatment: "exclusive" as const,
       };
       const [version] = yield* retainCatalogVersions(db, app, options);
-      const now = new Date();
       const mapping = yield* db.insert(app.synza_stripe_product, {
         planId: "paid",
         planVersionId: version!.id,
         stripeProductId: "prod_paid",
         publicationScope: "acct_local:false",
         publicationClaim: randomUUID(),
-        recordedAt: now,
-        updatedAt: now,
       });
       const assertBlocked = Effect.fnUntraced(function* (code: string, message: string) {
         const before = yield* db.all(app.synza_stripe_product);
@@ -701,8 +688,6 @@ it.effect(
         planVersionId: version!.id,
         stripeProductId: "prod_other",
         publicationScope: "acct_local:false",
-        recordedAt: now,
-        updatedAt: now,
       });
       yield* assertBlocked("CONFLICT", "The Plan version has duplicate Stripe mappings.");
       yield* db.update(app.synza_stripe_product, duplicate.id, { planVersionId: randomUUID() });

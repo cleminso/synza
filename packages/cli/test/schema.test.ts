@@ -150,6 +150,12 @@ it("generates native billing definitions and denies every direct client operatio
   expect(source).toContain('from "jazz-tools"');
   expect(source).toContain("s.table(");
   expect(source).toContain("ownedMetadataKeys: s.array(s.string()).default([])");
+  expect(source).toContain("pendingSuccessUrl: s.string().optional()");
+  expect(source).toContain("pendingProrationSecond: s.int().optional()");
+  expect(source).toContain("pendingSourcePhase: s.json().optional()");
+  expect(source).toContain("releasedSubscriptionId: s.string().optional()");
+  expect(source).not.toContain("pendingAction:");
+  expect(source).not.toContain("work: s.json(");
   expect(source).toContain(`      ["__proto__"]: s.json().default({
         ["__proto__"]: {
           safe: true,

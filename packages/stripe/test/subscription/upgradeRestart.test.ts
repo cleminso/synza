@@ -116,8 +116,10 @@ describe("Assembled upgrade recovery", () => {
           assert.strictEqual(before.webhookEvents[0]!.status, "pending");
           // Invoice parent metadata retains the original request. Exact retained
           // invoice binding is sufficient without a continuation request key.
+          const { kind, ...inputFields } = input;
           assert.deepInclude(before.webhookEvents[0]!, {
-            ...input,
+            ...inputFields,
+            workKind: kind,
             requestKey: null,
           });
           assert.deepStrictEqual(before.entitlements, original.entitlements);
@@ -214,7 +216,10 @@ describe("Assembled upgrade recovery", () => {
           (row) => features.get(row.featureId) === policy,
         )!;
         const current = allowances.find((row) => features.get(row.featureId) === policy)!;
-        assert.strictEqual(current.limit, 20n);
+        assert.strictEqual(
+          accepted.productFeatures.find((row) => row.id === current.productFeatureId)!.limit,
+          20n,
+        );
         if (policy === "continued") {
           assert.strictEqual(current.periodId, prior.periodId);
           assert.deepStrictEqual(current.anchorAt, prior.anchorAt);

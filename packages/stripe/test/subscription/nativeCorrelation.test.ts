@@ -20,7 +20,12 @@ import { readUpgradeNotificationBinding } from "#subscription/upgradeNotificatio
 import { claimWebhookEvent } from "#webhook/attempts.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 
-import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
+import {
+  billingState,
+  openWebhookStore,
+  insertPurchase,
+  updateStripePurchase,
+} from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { renewalEndsAt } from "../fixtures/invoicePaid.fixture.ts";
 import { boundary, scheduledAt, sourceStartsAt } from "../fixtures/scheduledFree.fixture.ts";
@@ -33,9 +38,7 @@ import {
 const seedNativeUpgrade = Effect.fnUntraced(function* (db: JazzDb) {
   const seed = yield* seedUpgradePurchase(db);
   yield* billingTransaction(db, (tx) =>
-    tx.update(app.synza_stripe_subscription, seed.futureOperationId, {
-      accountId: "acct_local",
-      livemode: false,
+    updateStripePurchase(tx, seed.futureOperationId, {
       sourceCancellationRequestId: seed.requestId,
     }),
   );
@@ -61,9 +64,8 @@ const preparedStore = Effect.fnUntraced(function* (scheduled = false) {
     seed.targetVersionId = versions[0]!.id;
     yield* billingTransaction(db, (tx) =>
       Effect.gen(function* () {
-        yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
+        yield* tx.update(app.synza_purchases, seed.operationId, {
           planVersionId: seed.targetVersionId,
-          requestedPlanId: "scheduledpaid",
         });
         yield* tx.insert(app.synza_stripe_product, {
           planId: "scheduledpaid",
@@ -72,14 +74,12 @@ const preparedStore = Effect.fnUntraced(function* (scheduled = false) {
           stripePriceId: "price_scheduledpaid",
           publicationScope: "acct_local:false",
           mappingVerifiedAt: new Date(scheduledAt),
-          recordedAt: new Date(scheduledAt),
-          updatedAt: new Date(scheduledAt),
         });
       }),
     );
   }
   yield* billingTransaction(db, (tx) =>
-    tx.update(app.synza_stripe_subscription, seed.operationId, {
+    updateStripePurchase(tx, seed.operationId, {
       preparedSourcePeriodStartsAt: new Date(sourceStartsAt),
       preparedSourcePeriodEndsAt: new Date(boundary),
       preparedSourceBillingCycleAnchorAt: new Date(sourceStartsAt),
@@ -148,7 +148,8 @@ describe("native operation correlation", () => {
       const sourcePhase = scheduledParameters(seed, seed.operationId, update.request.requestId)
         .phases[0]!;
       yield* billingTransaction(db, (tx) =>
-        tx.update(app.synza_stripe_subscription, seed.operationId, {
+        updateStripePurchase(tx, seed.operationId, {
+          pendingKind: "updateSchedule",
           pendingSourcePhase: Object.fromEntries(Object.entries(sourcePhase).reverse()),
         }),
       );
@@ -276,30 +277,31 @@ describe("native operation correlation", () => {
               futureAssignmentId: assignmentId,
               now: new Date(scheduledAt),
             });
-            yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
-              accountId: "acct_local",
-              livemode: false,
+            yield* tx.update(app.synza_purchases, seed.operationId, {
               outcome: "scheduled",
+              resultAssignmentId: assignmentId,
+            });
+            yield* updateStripePurchase(tx, seed.operationId, {
               originalScheduleId,
               scheduleCreateRequestId: creationRequestId,
               scheduleUpdateRequestId: crypto.randomUUID(),
-              resultAssignmentId: assignmentId,
             });
-            const successor = yield* tx.insert(app.synza_stripe_subscription, {
-              customerId: seed.customerRowId,
-              sourceAssignmentId: seed.sourceAssignmentId,
-              sourceSubscriptionId: seed.subscriptionId,
-              planVersionId: seed.targetVersionId,
-              requestedTransition: "selectPlan",
-              requestedPlanId: "scheduledpaid",
-              requestKey: crypto.randomUUID(),
-              outcome: "unresolved",
-              preparedSourcePeriodStartsAt: new Date(sourceStartsAt),
-              preparedSourcePeriodEndsAt: new Date(boundary),
-              preparedSourceBillingCycleAnchorAt: new Date(sourceStartsAt),
-              recordedAt: new Date(scheduledAt),
-              updatedAt: new Date(scheduledAt),
-            });
+            const successor = yield* insertPurchase(
+              tx,
+              {
+                customerId: seed.customerRowId,
+                sourceAssignmentId: seed.sourceAssignmentId,
+                planVersionId: seed.targetVersionId,
+                requestKey: crypto.randomUUID(),
+                outcome: "unresolved",
+                admittedAt: new Date(scheduledAt),
+              },
+              {
+                preparedSourcePeriodStartsAt: new Date(sourceStartsAt),
+                preparedSourcePeriodEndsAt: new Date(boundary),
+                preparedSourceBillingCycleAnchorAt: new Date(sourceStartsAt),
+              },
+            );
             return successor.id;
           }),
         );
@@ -363,9 +365,8 @@ describe("native operation correlation", () => {
       yield* acceptReadyVersions(db, app, versions, () => Effect.void);
       const targetVersionId = versions[0]!.id;
       yield* billingTransaction(db, (tx) =>
-        tx.update(app.synza_stripe_subscription, seed.operationId, {
+        tx.update(app.synza_purchases, seed.operationId, {
           planVersionId: targetVersionId,
-          requestedPlanId: "eurotarget",
         }),
       );
       const cancellation = yield* store.prepare({
@@ -425,12 +426,21 @@ describe("native operation correlation", () => {
         });
         yield* store.confirm(prepared.request, seed.subscriptionId);
         yield* billingTransaction(db, (tx) =>
-          tx.update(app.synza_stripe_subscription, seed.operationId, {
-            ...(corruption === "partial scope" ? { accountId: null } : {}),
-            ...(corruption === "partial upgrade" ? { upgradeRequestId: crypto.randomUUID() } : {}),
-            ...(corruption === "conflicting request"
-              ? { sourceCancellationRequestId: crypto.randomUUID() }
-              : {}),
+          Effect.gen(function* () {
+            if (corruption === "partial scope") {
+              const [association] = yield* tx.all(
+                app.synza_stripe_customer.where({ customerId: seed.customerRowId }),
+              );
+              yield* tx.update(app.synza_stripe_customer, association!.id, { accountId: null });
+            }
+            yield* updateStripePurchase(tx, seed.operationId, {
+              ...(corruption === "partial upgrade"
+                ? { upgradeRequestId: crypto.randomUUID() }
+                : {}),
+              ...(corruption === "conflicting request"
+                ? { sourceCancellationRequestId: crypto.randomUUID() }
+                : {}),
+            });
           }),
         );
         const before = yield* billingState(db);
@@ -479,18 +489,18 @@ describe("native operation correlation", () => {
       assert.strictEqual(binding?.operation.id, seed.operationId);
       assert.propertyVal(binding!.operation, "upgradeInvoiceId", transport.invoice.id);
       const next = yield* billingTransaction(db, (tx) =>
-        tx.insert(app.synza_stripe_subscription, {
-          customerId: seed.customerRowId,
-          planVersionId: seed.highestVersionId,
-          requestedTransition: "selectPlan",
-          requestedPlanId: "highest",
-          requestKey: crypto.randomUUID(),
-          outcome: "unresolved",
-          sourceAssignmentId: operation.resultAssignmentId,
-          sourceSubscriptionId: seed.subscriptionId,
-          recordedAt: new Date(scheduledAt),
-          updatedAt: new Date(scheduledAt),
-        }),
+        insertPurchase(
+          tx,
+          {
+            customerId: seed.customerRowId,
+            planVersionId: seed.highestVersionId,
+            requestKey: crypto.randomUUID(),
+            outcome: "unresolved",
+            sourceAssignmentId: operation.resultAssignmentId,
+            admittedAt: new Date(scheduledAt),
+          },
+          {},
+        ),
       );
       const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
       const prepared = yield* preparePaidPurchase(options, stripe, next.id);
@@ -509,10 +519,10 @@ describe("native operation correlation", () => {
         "pendingRequestId",
         "pendingFirstAttemptAt",
         "pendingSenderRevision",
-        "pendingActionKind",
-        "pendingTargetId",
+        "pendingKind",
         "pendingSuccessUrl",
         "pendingCancelUrl",
+        "pendingTargetId",
         "pendingProrationSecond",
         "pendingSourcePhase",
       ] as const;
@@ -532,14 +542,14 @@ describe("native operation correlation", () => {
       yield* store.finish(update.request);
       yield* store.confirm(update.request, "sub_sched_original");
       const operation = (yield* db.all(
-        app.synza_stripe_subscription.where({ id: seed.operationId }),
+        app.synza_stripe_subscription.where({ purchaseId: seed.operationId }),
       ))[0]!;
       assert.propertyVal(operation, "originalScheduleId", "sub_sched_original");
       assert.propertyVal(operation, "scheduleCreateRequestId", create.request.requestId);
       assert.propertyVal(operation, "scheduleUpdateRequestId", update.request.requestId);
       for (const field of retiredFields) assert.isNull(operation[field], field);
       yield* billingTransaction(db, (tx) =>
-        tx.update(app.synza_stripe_subscription, seed.operationId, {
+        updateStripePurchase(tx, seed.operationId, {
           subscriptionScheduleId: null,
         }),
       );
@@ -558,7 +568,7 @@ describe("native operation correlation", () => {
             scheduledFor: new Date(boundary),
             now: new Date(scheduledAt),
           });
-          yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
+          yield* tx.update(app.synza_purchases, seed.operationId, {
             outcome: "scheduled",
             resultAssignmentId: id,
           });
@@ -566,13 +576,13 @@ describe("native operation correlation", () => {
         }),
       );
       const acceptedSchedule = (yield* db.all(
-        app.synza_stripe_subscription.where({ id: seed.operationId }),
+        app.synza_stripe_subscription.where({ purchaseId: seed.operationId }),
       ))[0]!;
       for (const field of retiredFields) assert.isNull(acceptedSchedule[field], field);
       yield* TestClock.setTime(scheduledAt + 1000);
       yield* store.finish(update.request);
       const scheduled = (yield* db.all(
-        app.synza_stripe_subscription.where({ id: seed.operationId }),
+        app.synza_stripe_subscription.where({ purchaseId: seed.operationId }),
       ))[0]!;
       for (const field of retiredFields) assert.isNull(scheduled[field], field);
       yield* billingTransaction(db, (tx) =>
@@ -585,7 +595,7 @@ describe("native operation correlation", () => {
       );
       yield* store.finish(update.request);
       assert.isNull(
-        (yield* db.all(app.synza_stripe_subscription.where({ id: seed.operationId })))[0]!
+        (yield* db.all(app.synza_stripe_subscription.where({ purchaseId: seed.operationId })))[0]!
           .pendingRequestId,
       );
       const replay = yield* prepareScheduleReconciliation(

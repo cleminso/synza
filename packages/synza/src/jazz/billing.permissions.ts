@@ -10,4 +10,5 @@ export const billingPermissions = {
   synza_subscriptions: denyAll,
   synza_entitlements: denyAll,
   synza_report_receipts: denyAll,
+  synza_purchases: denyAll,
 };

@@ -154,7 +154,7 @@ export function acceptReadyVersions<E>(
       const now = yield* DateTime.nowAsDate;
       for (const row of selected) {
         if (row.publishedAt === null) {
-          yield* tx.update(tables.synza_products, row.id, { publishedAt: now, updatedAt: now });
+          yield* tx.update(tables.synza_products, row.id, { publishedAt: now });
         }
       }
       return accepted as readonly RetainedPlanVersion[];
@@ -246,8 +246,6 @@ const retainVersions = Effect.fnUntraced(function* (
     synza_products: products,
     synza_product_features: inclusions,
   } = tables;
-  const now = yield* DateTime.nowAsDate;
-  const timestamps = { recordedAt: now, updatedAt: now };
   const versions: RetainedPlanVersion[] = [];
   for (const plan of plans) {
     for (const feature of plan.includes) {
@@ -256,14 +254,13 @@ const retainVersions = Effect.fnUntraced(function* (
         featureId: feature.id,
         kind: feature.kind,
         unit: feature.kind === "metered" ? feature.unit : null,
-        ...timestamps,
       });
       featureRowIds.set(feature.id, row.id);
     }
   }
   for (const { plan, name, terms, desiredInclusions, decision } of prepared) {
     if (decision.type === "rename") {
-      yield* tx.update(products, decision.version.id, { name, updatedAt: now });
+      yield* tx.update(products, decision.version.id, { name });
     }
     if (decision.type !== "createVersion") {
       versions.push(decision.version);
@@ -274,14 +271,12 @@ const retainVersions = Effect.fnUntraced(function* (
       version: decision.version,
       name,
       ...terms,
-      ...timestamps,
     });
     for (const [featureId, inclusion] of desiredInclusions) {
       yield* tx.insert(inclusions, {
         planVersionId: row.id,
         featureId: featureRowIds.get(featureId)!,
         ...inclusion,
-        ...timestamps,
       });
     }
     versions.push({ id: row.id, planId: plan.id, version: row.version });

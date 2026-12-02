@@ -288,14 +288,11 @@ describe("Customer setup with native Jazz", () => {
       yield* upsertCustomer(db, app, { id: "customer" }, occupiedProvider);
       assert.lengthOf(yield* db.all(app.synza_subscriptions), 0);
       const customer = (yield* db.all(app.synza_customers))[0]!;
-      const now = new Date();
       yield* db.serializableTransaction((tx) =>
         tx.insert(app.synza_subscriptions, {
           customerId: customer.id,
           planVersionId: version.id,
           phase: "scheduled",
-          recordedAt: now,
-          updatedAt: now,
         }),
       );
       const assignments = yield* db.all(app.synza_subscriptions);
@@ -456,31 +453,6 @@ describe("Customer setup with native Jazz", () => {
       assert.notStrictEqual(fresh.periodId, original.periodId);
       assert.notStrictEqual(fresh.subscriptionId, original.subscriptionId);
       assert.strictEqual(fresh.baseConsumed, 0n);
-    }),
-  );
-
-  // @lat: [[storage#Customer setup acceptance]]
-  // @lat: [[setupCustomer#Failure boundaries]]
-  it.live("synchronizes the accepted Customer and defaults outside setup acceptance", () =>
-    Effect.gen(function* () {
-      const { db } = yield* openStore();
-      let synchronized = false;
-      yield* upsertCustomer(
-        db,
-        app,
-        { id: "customer", upsertProviderCustomer: true },
-        {
-          ...provider,
-          synchronize: Effect.fnUntraced(function* (acceptedDb: JazzDb, rowId: string) {
-            const customers = yield* acceptedDb.all(app.synza_customers.where({ id: rowId }));
-            assert.strictEqual(customers[0]!.customerId, "customer");
-            assert.lengthOf(yield* acceptedDb.all(app.synza_subscriptions), 1);
-            assert.lengthOf(yield* acceptedDb.all(app.synza_entitlements), 1);
-            synchronized = true;
-          }, Effect.orDie),
-        },
-      );
-      assert.strictEqual(synchronized, true);
     }),
   );
 });

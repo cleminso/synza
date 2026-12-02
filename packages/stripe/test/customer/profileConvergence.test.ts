@@ -19,15 +19,13 @@ const fixture = Effect.fnUntraced(function* (associated = true) {
         name: "First",
         metadata: { introduced: "first" },
         billingSequence: 0n,
-        recordedAt: new Date(0),
-        updatedAt: new Date(0),
       });
       if (associated)
         yield* tx.insert(app.synza_stripe_customer, {
           customerId: customer.id,
           stripeCustomerId: "cus_profile",
-          recordedAt: new Date(0),
-          updatedAt: new Date(0),
+          accountId: "acct_local",
+          livemode: false,
         });
       return customer;
     }),
@@ -320,14 +318,12 @@ describe("latest accepted Customer profile", () => {
             const otherCustomer = yield* tx.insert(app.synza_customers, {
               customerId: crypto.randomUUID(),
               billingSequence: 0n,
-              recordedAt: new Date(0),
-              updatedAt: new Date(0),
             });
             yield* tx.insert(app.synza_stripe_customer, {
               customerId: otherCustomer.id,
               stripeCustomerId: f.remote.id,
-              recordedAt: new Date(0),
-              updatedAt: new Date(0),
+              accountId: "acct_local",
+              livemode: false,
             });
           }),
         );

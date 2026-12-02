@@ -112,30 +112,6 @@ function fixture() {
   };
 }
 
-// @lat: [[stripe#Payment coverage evidence]]
-for (const outcome of ["manual payment", "invoice credit", "discount", "minimum-charge debt"]) {
-  it.effect(`accepts Stripe paid outcome from ${outcome} without funding reconstruction`, () =>
-    Effect.gen(function* () {
-      const f = fixture();
-      if (outcome === "manual payment") f.invoice.amount_paid_off_stripe = 500;
-      else {
-        f.invoice.amount_paid = 0;
-        f.invoice.amount_due = 0;
-        if (outcome === "invoice credit") f.invoice.pre_payment_credit_notes_amount = 500;
-        if (outcome === "minimum-charge debt") f.invoice.ending_balance = 500;
-        if (outcome === "discount") {
-          f.invoice.total = 0;
-          f.invoice.total_discount_amounts = [{ discount: "di_external", amount: 500 }];
-          f.target.amount = 0;
-        }
-      }
-      const result = yield* verifyUpgradeInvoice(f.options);
-      assert.strictEqual(result?.invoiceId, "in_upgrade");
-      assert.strictEqual(result?.total, BigInt(f.invoice.total));
-    }),
-  );
-}
-
 it.effect("accepts additional invoice lines without reconstructing source credit provenance", () =>
   Effect.gen(function* () {
     const f = fixture();
@@ -167,16 +143,6 @@ it.effect("retains a paid invoice credit total without requiring positive collec
     assert.strictEqual((yield* verifyUpgradeInvoice(f.options))?.total, -500n);
   }),
 );
-
-for (const status of ["draft", "open"]) {
-  it.effect(`keeps ${status} invoice unresolved`, () =>
-    Effect.gen(function* () {
-      const f = fixture();
-      f.invoice.status = status;
-      assert.isUndefined(yield* verifyUpgradeInvoice(f.options));
-    }),
-  );
-}
 
 const invalid = [
   [

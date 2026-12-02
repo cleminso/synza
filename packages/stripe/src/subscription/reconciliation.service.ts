@@ -8,6 +8,7 @@ import {
   assignmentStateAt,
   extendAssignmentCoverage,
   terminateAssignment,
+  recordPurchaseOutcome,
   type SubscriptionTables,
   type SubscribeResult,
 } from "synza/subscription";
@@ -19,17 +20,21 @@ import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { completeListEffect, resourceId } from "#internal/stripeResource.ts";
-import { readInvoiceRevision } from "#invoice/projection.storage.ts";
+import { readInvoiceRevision, writeInvoiceProjection } from "#invoice/projection.storage.ts";
 
 import { verifySubscriptionEvidence } from "./evidence.provider.ts";
-import { recordVerifiedInvoice } from "./invoiceEvidence.storage.ts";
 import {
   acceptAssignmentObservation,
   checkAssignmentObservation,
   readAssignmentObservation,
 } from "./observation.storage.ts";
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
-import { checkOperationCorrelation, retireAcceptedAction } from "./purchase.storage.ts";
+import {
+  checkOperationCorrelation,
+  samePendingInputs,
+  retireAcceptedAction,
+  readPurchaseOperations,
+} from "./purchase.storage.ts";
 import {
   incompletePurchaseEvidenceError,
   readPurchaseActionIdentity,
@@ -91,7 +96,7 @@ const readOperation = Effect.fnUntraced(function* (
   tables: PaidPurchaseTables,
   operationId: string,
 ) {
-  const rows = yield* tx.all(tables.synza_stripe_subscription.where({ id: operationId }));
+  const rows = yield* readPurchaseOperations(tx, tables, { id: operationId });
   if (rows.length !== 1 || !rows[0]) return yield* Effect.fail(unknownEvidence());
   yield* checkOperationCorrelation(rows[0]).pipe(Effect.mapError(unknownEvidence));
   return rows[0];
@@ -109,6 +114,38 @@ const resolveSourceObservationOwner = Effect.fnUntraced(function* (
 ) {
   if (requested.kind === "scheduled") return undefined;
   const observed = yield* readOperation(tx, tables, requested.operationId);
+  // A resume receipt retains metadata identity, not the creating owner's terms.
+  // Keep that identity for provider proof and revalidate both owners at acceptance.
+  if (observed.outcome === "accepted" && observed.requestedTransition === "resume") {
+    const request = yield* readPurchaseActionIdentity(observed).pipe(
+      Effect.mapError(unknownEvidence),
+    );
+    const { owner } = yield* readPurchaseSource(tx, tables, observed);
+    const [sourceVersion] = yield* tx.all(
+      tables.synza_products.where({ id: observed.planVersionId }),
+    );
+    if (
+      observed.sourceAssignmentId !== observed.resultAssignmentId ||
+      owner.planVersionId !== observed.planVersionId ||
+      !sourceVersion ||
+      sourceVersion.amountMinor === null ||
+      (requested.kind === "lifecycle" && request && !request.senderRevision) ||
+      (expected &&
+        (expected.subscriptionId !== observed.sourceSubscriptionId ||
+          expected.planVersionId !== observed.planVersionId ||
+          expected.accountId !== observed.accountId ||
+          expected.livemode !== observed.livemode))
+    )
+      return yield* Effect.fail(unknownEvidence());
+    return {
+      observed,
+      request,
+      owner,
+      sourceVersion,
+      boundary: undefined,
+      crossCurrency: false as const,
+    };
+  }
   const observesReplacementSource =
     requested.kind === "lifecycle" &&
     expected?.subscriptionId === observed.sourceSubscriptionId &&
@@ -218,8 +255,8 @@ const resolveSourceObservationOwner = Effect.fnUntraced(function* (
     upgrade &&
     !completed &&
     (!context.invoiceId ||
+      observed.pendingKind !== "upgrade" ||
       observed.pendingProrationSecond === null ||
-      !Number.isSafeInteger(observed.pendingProrationSecond) ||
       observed.pendingProrationSecond < context.periodStartsAt ||
       observed.pendingProrationSecond >= context.boundary)
   )
@@ -321,10 +358,10 @@ const readReconciliation = Effect.fnUntraced(function* (
     !source ||
     !sourceVersion ||
     sourceVersion.amountMinor === null ||
-    source.activationAcceptedAt === null ||
+    source.activationSequence === null ||
     (input.kind === "scheduled" &&
       (assignment.phase !== "scheduled" ||
-        assignment.activationAcceptedAt !== null ||
+        assignment.activationSequence !== null ||
         assignment.sourceAssignmentId !== source.id ||
         !assignment.scheduledFor ||
         !(
@@ -333,7 +370,7 @@ const readReconciliation = Effect.fnUntraced(function* (
             source.phase === "ended" &&
             source.endedAt?.getTime() === assignment.scheduledFor.getTime())
         ))) ||
-    (input.kind !== "scheduled" && assignment.activationAcceptedAt === null)
+    (input.kind !== "scheduled" && assignment.activationSequence === null)
   )
     return yield* Effect.fail(conflict());
   if (operation.requestedPlanId !== target.planId) return yield* Effect.fail(unknownEvidence());
@@ -361,9 +398,7 @@ const readReconciliation = Effect.fnUntraced(function* (
   const subscriptionId =
     input.kind === "scheduled" ? operation.sourceSubscriptionId : operation.subscriptionId;
   if (!subscriptionId) return yield* Effect.fail(unknownEvidence());
-  const operations = yield* tx.all(
-    tables.synza_stripe_subscription.where({ customerId: customer.id }),
-  );
+  const operations = yield* readPurchaseOperations(tx, tables, { customerId: customer.id });
   if (input.kind === "scheduled" && source.phase === "ended") {
     // @lat: [[subscriptions#Scheduled activation]]
     // Reordered verified termination does not cancel this explicit Free intent.
@@ -379,15 +414,13 @@ const readReconciliation = Effect.fnUntraced(function* (
             target.planId !== sourceVersion.planId &&
             assignmentStateAt(source, now) === "ended" &&
             assignmentStateAt(assignment, now) === "future" &&
-            assignment.activationAcceptedAt === null &&
+            assignment.activationSequence === null &&
             source.effectiveAt !== null &&
-            source.activationAcceptedAt !== null &&
             source.activationSequence !== null &&
             source.endSequence !== null &&
             source.endedAt !== null &&
             source.endedAt <= now &&
             source.effectiveAt <= source.endedAt &&
-            source.activationAcceptedAt <= source.endedAt &&
             source.endSequence > source.activationSequence &&
             assignments.every((row) => {
               if (row.id === source.id || row.id === assignment.id) return true;
@@ -651,7 +684,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
         owner.observed.upgradeInvoiceId !== original.observed.upgradeInvoiceId ||
         owner.boundary !== original.boundary ||
         !Equal.equals(owner.request, original.request) ||
-        owner.observed.pendingProrationSecond !== original.observed.pendingProrationSecond ||
+        !samePendingInputs(owner.observed, original.observed) ||
         owner.observed.preparedSourceInvoiceId !== original.observed.preparedSourceInvoiceId ||
         owner.observed.preparedSourcePeriodStartsAt?.getTime() !==
           original.observed.preparedSourcePeriodStartsAt?.getTime() ||
@@ -695,7 +728,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
       // Renewal may carry upgrade metadata. Its verified period must not start
       // before the independently retained source boundary.
       if (
-        initial.coverageOwner &&
+        initial.coverageOwner?.boundary !== undefined &&
         Date.parse(evidence.periodStartsAt) < initial.coverageOwner.boundary * 1000
       )
         return yield* Effect.fail(unknownEvidence());
@@ -716,9 +749,8 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
               verifiedAt: new Date(evidence.verifiedAt),
             },
           });
-          yield* recordVerifiedInvoice(tx, options.tables, {
+          yield* writeInvoiceProjection(tx, options.tables, {
             customerRowId: current.operation.customerId,
-            now,
             invoice: evidence.invoice,
             expectedRevision: expectedInvoiceRevision,
             scope: destination,
@@ -882,25 +914,25 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
               verifiedAt: new Date(evidence.verifiedAt),
             },
           });
-          yield* recordVerifiedInvoice(tx, options.tables, {
+          yield* writeInvoiceProjection(tx, options.tables, {
             customerRowId: current.operation.customerId,
-            now,
             invoice: evidence.invoice,
             expectedRevision: expectedInvoiceRevision,
             scope: destination,
           });
-          yield* tx.update(options.tables.synza_stripe_subscription, input.operationId, {
+          yield* recordPurchaseOutcome(tx, options.tables, input.operationId, {
             outcome: "accepted",
+            resultAssignmentId: current.operation.resultAssignmentId,
+          });
+          yield* tx.update(options.tables.synza_stripe_subscription, current.operation.stripeId, {
             ...retireAcceptedAction({ ...operation, outcome: "accepted" }),
-            outcomeRecordedAt: now,
-            updatedAt: now,
             subscriptionId: current.subscriptionId,
             appliedSubscriptionItemId: applied.appliedTerms.subscriptionItemId,
             appliedPriceId: applied.appliedTerms.priceId,
             status: applied.status,
             cancelAtPeriodEnd: applied.cancelAtPeriodEnd,
             subscriptionScheduleId: applied.subscriptionScheduleId,
-            syncedAt: verifiedAt,
+            observationRevision: crypto.randomUUID(),
             currentPeriodStartAt: new Date(applied.periodStartsAt),
             currentPeriodEndAt: new Date(applied.periodEndsAt),
           });
@@ -977,12 +1009,12 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
             now,
             verifiedCoverage: null,
           });
-          yield* tx.update(options.tables.synza_stripe_subscription, input.operationId, {
+          yield* recordPurchaseOutcome(tx, options.tables, input.operationId, {
             outcome: "accepted",
+            resultAssignmentId: current.operation.resultAssignmentId,
+          });
+          yield* tx.update(options.tables.synza_stripe_subscription, current.operation.stripeId, {
             ...retireAcceptedAction({ ...current.operation, outcome: "accepted" }),
-            outcomeRecordedAt: now,
-            updatedAt: now,
-            syncedAt: verifiedAt,
           });
           yield* acceptAssignmentObservation(tx, options.tables, initial.observation!.identity, {
             status: subscription.status,
@@ -995,8 +1027,6 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
                 periodEndAt: new Date(item.current_period_end * 1000).toISOString(),
               },
             ],
-            syncedAt: verifiedAt,
-            updatedAt: now,
           });
           return { changed: true, result: acceptedResult };
         });
@@ -1117,8 +1147,6 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
               periodEndAt: new Date(item.current_period_end * 1000).toISOString(),
             },
           ],
-          syncedAt: verifiedAt,
-          updatedAt: now,
         });
         return {
           changed:
@@ -1146,7 +1174,13 @@ const unchanged = Effect.fnUntraced(function* (
   current: Effect.Success<ReturnType<typeof readReconciliation>>,
 ) {
   if (
-    current.operation.updatedAt.getTime() !== captured.operation.updatedAt.getTime() ||
+    current.operation.observationRevision !== captured.operation.observationRevision ||
+    current.operation.outcome !== captured.operation.outcome ||
+    current.operation.resultAssignmentId !== captured.operation.resultAssignmentId ||
+    current.operation.pendingRequestId !== captured.operation.pendingRequestId ||
+    current.operation.pendingSenderRevision !== captured.operation.pendingSenderRevision ||
+    !samePendingInputs(current.operation, captured.operation) ||
+    current.operation.clearancePhase !== captured.operation.clearancePhase ||
     current.operation.cancelAtPeriodEnd !== captured.operation.cancelAtPeriodEnd ||
     current.operation.subscriptionScheduleId !== captured.operation.subscriptionScheduleId ||
     current.operation.sourceAssignmentId !== captured.operation.sourceAssignmentId ||

@@ -4,7 +4,15 @@ import type { JazzTransaction } from "jazz-tools/effect";
 
 import { SynzaError } from "synza/error";
 
-import { hasValidWebhookState, type WebhookTables } from "#webhook/webhook.storage.ts";
+import type {
+  SynzaStripeInvoice,
+  SynzaStripeInvoiceInsert,
+} from "#jazz/managed-app/jazz.generated.ts";
+import {
+  decodeWebhookEventInput,
+  hasValidWebhookState,
+  type WebhookTables,
+} from "#webhook/webhook.storage.ts";
 
 export type InvoiceProjection = {
   readonly invoiceId: string;
@@ -19,43 +27,19 @@ export type InvoiceProjection = {
   readonly total: bigint;
   readonly amountPaid: bigint;
   readonly amountRemaining: bigint;
-  readonly syncedAt: Date;
 };
 
-type StoredInvoiceRow = {
-  id: string;
-  customerId: string;
-  status: InvoiceProjection["status"];
-  observationRevision?: string | null | undefined;
-};
+type StoredInvoiceRow = Pick<
+  SynzaStripeInvoice,
+  "id" | "customerId" | "status" | "observationRevision"
+>;
 type InvoiceRow = StoredInvoiceRow & { readonly $deletedAt: Date | null };
 export type InvoiceScope = { readonly accountId: string; readonly livemode: boolean };
 // Native table inserts permit omitted observations. The prepared projection
 // above remains complete; table optionality must not weaken its proof boundary.
-type InvoiceInsert = Pick<
-  InvoiceProjection,
-  | "invoiceId"
-  | "createdAt"
-  | "periodStartAt"
-  | "periodEndAt"
-  | "currency"
-  | "total"
-  | "amountPaid"
-  | "amountRemaining"
-> & {
-  customerId: string;
-  recordedAt: Date;
-  updatedAt: Date;
-  number?: string | null | undefined;
-  description?: string | null | undefined;
-  hostedUrl?: string | null | undefined;
-  status?: InvoiceProjection["status"] | undefined;
-  syncedAt?: Date | null | undefined;
-  observationRevision?: string | null | undefined;
-};
 export type InvoiceProjectionTables = {
   synza_stripe_webhook_event: WebhookTables["synza_stripe_webhook_event"];
-  synza_stripe_invoice: TableProxy<StoredInvoiceRow, InvoiceInsert> & {
+  synza_stripe_invoice: TableProxy<StoredInvoiceRow, SynzaStripeInvoiceInsert> & {
     where(filter: { invoiceId: string }): QueryBuilder<StoredInvoiceRow> & {
       includeDeleted(): {
         select(...columns: ["*", "$deletedAt"]): QueryBuilder<InvoiceRow>;
@@ -80,9 +64,7 @@ export const hasCompletedInvoiceDeletion = Effect.fnUntraced(function* (
   );
   for (const receipt of receipts) {
     if (receipt.accountId !== scope.accountId || receipt.livemode !== scope.livemode) continue;
-    if (receipt.status !== "processed") continue;
     if (
-      receipt.kind !== "invoice" ||
       receipt.type !== "invoice.deleted" ||
       receipt.invoiceId !== invoiceId ||
       !hasValidWebhookState(receipt)
@@ -93,7 +75,8 @@ export const hasCompletedInvoiceDeletion = Effect.fnUntraced(function* (
           message: "Invoice deletion evidence is invalid.",
         }),
       );
-    return true;
+    if (receipt.status === "processed") return true;
+    yield* decodeWebhookEventInput(receipt);
   }
   return false;
 });
@@ -176,7 +159,6 @@ export const writeInvoiceProjection = Effect.fnUntraced(function* (
     readonly customerRowId: string;
     readonly invoice: InvoiceProjection;
     readonly expectedRevision: InvoiceRevision;
-    readonly now: Date;
     readonly scope: InvoiceScope;
   },
 ) {
@@ -206,13 +188,12 @@ export const writeInvoiceProjection = Effect.fnUntraced(function* (
   const values = {
     ...invoice,
     customerId: options.customerRowId,
-    updatedAt: options.now,
     observationRevision: crypto.randomUUID(),
   };
   if (existing) {
     yield* tx.update(tables.synza_stripe_invoice, existing.id, values);
   } else {
-    yield* tx.insert(tables.synza_stripe_invoice, { ...values, recordedAt: options.now });
+    yield* tx.insert(tables.synza_stripe_invoice, values);
   }
 });
 
@@ -224,7 +205,6 @@ export const deleteDraftInvoiceProjection = Effect.fnUntraced(function* (
     readonly invoiceId: string;
     readonly customerRowId: string;
     readonly expectedRevision: InvoiceRevision;
-    readonly now: Date;
   },
 ) {
   const existing = yield* assertInvoiceRevision(
@@ -247,7 +227,6 @@ export const deleteDraftInvoiceProjection = Effect.fnUntraced(function* (
   if (existing.$deletedAt) return;
   yield* tx.update(tables.synza_stripe_invoice, existing.id, {
     observationRevision: crypto.randomUUID(),
-    updatedAt: options.now,
   });
   yield* tx.delete(tables.synza_stripe_invoice, existing.id);
 });

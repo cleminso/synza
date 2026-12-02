@@ -55,7 +55,7 @@ Customer profile UPDATE recovery can retire a stopped unknown action and converg
 
 Accepted upgrade and cross-currency readers use native correlation rather than frozen wire bodies. Keep a schedule's temporary source-phase snapshot only while its update remains retryable. Enforce action retirement at its owning acceptance boundary, not through a generic pruner, history table, expiry policy, or new public API.
 
-Bind all subscription request steps to one immutable account and mode pair. Preserve the verified original upgrade invoice, original schedule, and source-cancellation checkpoint separately from mutable observations. A later `latest_invoice` or observed schedule association cannot replace these bindings.
+Derive subscription reads and request destinations from the retained Stripe Customer association's immutable account and mode, not current configuration or copied operation columns. Keep the association through cleanup. Preserve original invoice, schedule, and source-cancellation bindings independently of mutable observations; later observations cannot replace them.
 
 Derive pending verification from native result bindings and accepted progress, not a stored action outcome. Derive Product and Price from the verified exact-version mapping. Resolve source operation, item, and Price from the unique accepted source owner and its immutable applied terms.
 
@@ -132,9 +132,11 @@ Block cleanup while a resource creator remains unknown or a sender can still cre
 
 Before admitting Customer DELETE, complete the current attempt's discovery and all pages. Close open Checkout Sessions and active or not-started schedules one target at a time. Retire stopped terminal targets; keep verified closures in that attempt only. An interruption before DELETE admission requires rediscovery.
 
-Admit the original Customer DELETE request only after its prerequisites are verified. That durable request is the restart barrier. Later attempts verify or resend the same idempotent DELETE without rediscovery or reconstruction of commercial history. A sufficient scoped deletion result needs no universal post-DELETE Subscription GET.
+Admit the original Customer DELETE request as `deleteRequested` only after its prerequisites are verified. That durable request is the restart barrier. Later attempts verify or resend the same idempotent DELETE without rediscovery or reconstruction of commercial history. A sufficient scoped deletion result needs no universal post-DELETE Subscription GET.
 
-Customer DELETE derives its target from the bound Customer. Verified deletion advances to a durable deleted-Customer phase instead of storing a separate pending outcome or result. Cleanup actions keep explicit targets only for Checkout Sessions and schedules.
+Retain never-sent Checkout proof with first DELETE admission, including for a Free source. This proof survives failed DELETE without closing the purchase. Final acceptance closes the purchase; notification-driven closure shares receipt completion's transaction.
+
+Customer DELETE derives its target from the bound Customer. Verified deletion advances to durable `deleteVerified` instead of storing a separate pending outcome or result. Cleanup actions keep explicit targets only for Checkout Sessions and schedules.
 
 Removal verifies resource identity, ownership, closure, and sender safety, not purchase commercial terms. Purchase acceptance still requires full terms and payment verification. Final local deletion requires verified scoped Customer deletion and unchanged native Customer identity and `removalId`.
 
@@ -154,7 +156,7 @@ Lago illustrates [durable receipt](https://github.com/getlago/lago-api/blob/2355
 
 - **Ingress:** apply [[setup#Integration configuration and lifecycle#Synza lifecycle|lifecycle admission]] before accepting webhook work; processor-loop unavailability returns HTTP 503. For admitted requests, verify the raw-body signature and configured destination, then confirm durable acceptance of deduplicated, recoverable pending work before returning HTTP 200. Return HTTP 400 for malformed input or invalid signatures, and `5xx` for failed or uncertain durable receipt. Process accepted work asynchronously; acknowledgment confirms durable receipt, not completed billing effects.
 - **Duplicates:** while lifecycle admission permits webhook requests, return HTTP 200 for an already accepted event only when its recoverable work is durable or its processing is complete. For unfinished receipts, compare required work without replacing it. Completed receipts use scoped event identity and completion, not historical input comparison. Signed ingress validation still applies.
-- **Acceptance:** workers verify current claim ownership and accept local effects, processing status `processed`, `processedAt`, and removal of work-only facts atomically under [[storage#Jazz transaction acceptance|Jazz acceptance]]. Reentry for completed receipts returns before decoding unfinished work. Confirmed failed attempts update processing state without successful completion. Stripe calls and host notifications are outside that atomic boundary.
+- **Acceptance:** workers verify current claim ownership and accept local effects, processing status `processed`, and cleared work columns atomically under [[storage#Jazz transaction acceptance|Jazz acceptance]]. Store no completion timestamp. Completed reentry returns before decoding unfinished work. Confirmed failure does not establish completion. Stripe calls and host notifications stay outside this boundary.
 - **Recovery:** when invoked, Synza retries or reconciles incomplete operation and webhook work within the selected bounds. Unresolved outcomes may remain blocked; eventual completion is not promised. A new host-facing billing recovery method is not required.
 - **Retention:** webhook records have no automatic expiry, including after Customer removal. Preserve scoped event identity, completion, and required terminal resource keys. Keep required recovery facts while work is unfinished; clear work-only facts at accepted completion. Claim expiry and retry budgets are not retention limits. Removing a record removes its event-level duplicate protection and any terminal protection it owns.
 
@@ -190,9 +192,9 @@ Verify restart recovery by stopping after confirmed durable webhook receipt but 
 
 Persistent Jazz storage does not supply execution after an HTTP response. [[vercelAdapter|Proposed Vercel support]] separates Function ingress from Daemon processing. It is not verified support or a selected generic queue framework.
 
-Persist native event identity, destination, processing kind, and required recovery facts before acknowledging receipt. Upgrade, schedule, and renewal work retain original-operation and resource correlation, not historical term collections. Renewal reads the exact original invoice and complete provider lines under [[stripe#Payment coverage evidence|coverage verification]]. Do not perform provider reads or mutations merely to prepare ingress. Event-ID retrieval alone is not durable recovery input.
+Persist native event identity, destination, and unfinished work columns before acknowledging selected work. Keep terminal invoice and method keys native. Upgrade, schedule, and renewal work retain original correlation, not historical terms. Renewal uses [[stripe#Payment coverage evidence|the original invoice]]. Ingress performs no provider work. Event-ID retrieval alone is insufficient.
 
-Signed ingress verifies the pinned API version. Unsupported event types return HTTP 422 without receipt. [[stripeNotifications#Notifications and reconciliation|Notification rules]] define selected events.
+Signed ingress verifies the pinned API version. Valid default-only events are acknowledged without storage or queue work. Other unsupported types return HTTP 422 without receipt. [[stripeNotifications#Notifications and reconciliation|Notification rules]] define selected events.
 
 [[stripeSchema#Stripe tables#Webhook event|Webhook schema]] defines native recovery facts, scheduling, and claims. Demonstrate recovery coverage for each supported event. [Stripe execution work](../../todo.md/stripeExecution.md) tracks incomplete support and verification.
 

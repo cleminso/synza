@@ -4,10 +4,14 @@ import { Effect } from "effect";
 import { billingTransaction } from "synza/effect";
 import { SynzaError } from "synza/error";
 
-import { retireAcceptedAction, clearPurchaseAction } from "#subscription/purchase.storage.ts";
+import {
+  retireAcceptedAction,
+  clearPurchaseAction,
+  clearanceReached,
+} from "#subscription/purchase.storage.ts";
 import { readUpgradeNotificationBinding } from "#subscription/upgradeNotificationBinding.ts";
 
-import { openWebhookStore } from "../fixtures/billing.fixture.ts";
+import { openWebhookStore, updateStripePurchase } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { seedUpgradePurchase } from "../fixtures/upgradePurchase.fixture.ts";
 
@@ -24,15 +28,11 @@ const seedNativeUpgrade = Effect.fnUntraced(function* (
   } as const;
   yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
-      yield* tx.update(app.synza_stripe_subscription, seed.futureOperationId, {
-        accountId: request.accountId,
-        livemode: request.livemode,
+      yield* updateStripePurchase(tx, seed.futureOperationId, {
         sourceCancellationRequestId: seed.requestId,
       });
-      yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
-        outcome,
-        accountId: request.accountId,
-        livemode: request.livemode,
+      yield* tx.update(app.synza_purchases, seed.operationId, { outcome });
+      yield* updateStripePurchase(tx, seed.operationId, {
         upgradeRequestId: request.requestId,
         upgradeInvoiceId: request.observedResourceId,
         ...clearPurchaseAction,
@@ -110,9 +110,10 @@ describe("accepted upgrade correlation", () => {
     Effect.gen(function* () {
       const { db, seed, request, input } = yield* seedNativeUpgrade();
       yield* billingTransaction(db, (tx) =>
-        tx.update(app.synza_stripe_subscription, seed.operationId, {
+        updateStripePurchase(tx, seed.operationId, {
           pendingRequestId: request.requestId,
-          pendingActionKind: "upgrade",
+          pendingKind: "upgrade",
+          pendingProrationSecond: 1,
         }),
       );
       const error = yield* Effect.flip(
@@ -136,6 +137,12 @@ describe("accepted upgrade correlation", () => {
 });
 
 describe("accepted request compaction", () => {
+  // @lat: [[stripeExecution#Customer removal coordination]]
+  it("does not treat removal proof as paid clearance", () => {
+    for (const phase of ["scheduleReleased", "cancellationCleared", "cardCollectionConfigured"] as const)
+      assert.isFalse(clearanceReached({ clearancePhase: "removalBeforeCheckout" }, phase));
+  });
+
   const operation = {
     accountId: "acct_local",
     livemode: false,
@@ -150,13 +157,6 @@ describe("accepted request compaction", () => {
     pendingSenderRevision: crypto.randomUUID(),
     outcome: "accepted" as const,
   };
-
-  it("retires the stopped action after accepted business completion", () => {
-    assert.deepStrictEqual(retireAcceptedAction(operation), {
-      ...clearPurchaseAction,
-      clearancePhase: null,
-    });
-  });
 
   it.each(["unresolved", "confirmedFailure"] as const)("preserves %s action inputs", (outcome) => {
     assert.deepStrictEqual(retireAcceptedAction({ ...operation, outcome }), {});

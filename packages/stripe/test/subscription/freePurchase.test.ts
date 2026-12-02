@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
+import { JazzError, type JazzDb } from "jazz-tools/effect";
 
 import { feature, plan } from "synza";
 import {
@@ -8,7 +9,6 @@ import {
   check,
   report,
   retainCatalogVersions,
-  SynzaError,
   upsertCustomer,
 } from "synza/effect";
 import { selectSubscription } from "synza/subscription";
@@ -104,12 +104,13 @@ describe("provider-free purchase acceptance", () => {
       assert.deepStrictEqual(yield* subscribe(configured, input("second", "replacement")), result);
       assert.deepStrictEqual(yield* billingState(options.db), before);
       assert.strictEqual(notifications, 2);
-      assert.lengthOf(before.stripeSubscriptions, 2);
+      assert.lengthOf(before.purchases, 2);
+      assert.lengthOf(before.stripePurchaseExtensions, 0);
       assert.lengthOf(before.stripeCustomers, 0);
       assert.lengthOf(before.stripeInvoices, 0);
       assert.strictEqual(
         before.subscriptions.find((row) => row.phase === "assigned")!.planVersionId,
-        before.stripeSubscriptions.find((row) => row.requestKey === "replacement")!.planVersionId,
+        before.purchases.find((row) => row.requestKey === "replacement")!.planVersionId,
       );
       assert.notStrictEqual(
         before.subscriptions.find((row) => row.phase === "assigned")!.planVersionId,
@@ -141,8 +142,9 @@ describe("provider-free purchase acceptance", () => {
       const state = yield* billingState(options.db);
       assert.lengthOf(state.subscriptions, 1);
       assert.lengthOf(state.entitlements, 1);
-      assert.lengthOf(state.stripeSubscriptions, 1);
-      assert.strictEqual(state.stripeSubscriptions[0]!.requestKey, request.requestKey);
+      assert.lengthOf(state.purchases, 1);
+      assert.lengthOf(state.stripePurchaseExtensions, 0);
+      assert.strictEqual(state.purchases[0]!.requestKey, request.requestKey);
       assert.strictEqual(notifications, 1);
     }),
   );
@@ -154,15 +156,14 @@ describe("provider-free purchase acceptance", () => {
       const options = yield* seed();
       yield* subscribe(options, input("first", "initial"));
       const state = yield* billingState(options.db);
-      const operation = state.stripeSubscriptions[0]!;
+      const operation = state.purchases[0]!;
       // Inject retained uncertain work; acceptance alone does not prove its completion.
       yield* billingTransaction(options.db, (tx) =>
-        tx.update(app.synza_stripe_subscription, operation.id, {
-          accountId: "acct_local",
-          livemode: false,
+        tx.insert(app.synza_stripe_subscription, {
+          purchaseId: operation.id,
           pendingRequestId: crypto.randomUUID(),
-          pendingActionKind: "clearCancellation",
-          pendingFirstAttemptAt: operation.recordedAt,
+          pendingKind: "clearCancellation",
+          pendingFirstAttemptAt: operation.admittedAt,
         }),
       );
       const before = yield* billingState(options.db);
@@ -177,18 +178,33 @@ describe("provider-free purchase acceptance", () => {
     Effect.gen(function* () {
       const options = yield* seed();
       const before = yield* billingState(options.db);
-      const failure = new SynzaError({
-        code: "INTERNAL_ERROR",
-        message: "Injected outcome failure.",
+      const failure = new JazzError({
+        operation: "update",
+        cause: new Error("Injected outcome failure."),
       });
-      const integration = {
-        ...makePurchaseIntegration(options),
-        insert: () => Effect.fail(failure),
+      const rejecting: JazzDb = {
+        ...options.db,
+        serializableTransaction: (body) =>
+          options.db.serializableTransaction((tx) =>
+            Effect.gen(function* () {
+              const result = yield* body(tx);
+              const purchases = yield* tx.all(app.synza_purchases);
+              if (purchases.some((row) => row.requestKey === "failed-outcome"))
+                return yield* Effect.fail(failure);
+              return result;
+            }),
+          ),
       };
       const error = yield* Effect.flip(
-        selectSubscription({ ...options, integration }, input("first", "failed-outcome")),
+        selectSubscription(
+          { ...options, db: rejecting, integration: makePurchaseIntegration(options) },
+          input("first", "failed-outcome"),
+        ),
       );
+      assert(error instanceof JazzError);
       assert.strictEqual(error, failure);
+      assert.strictEqual(error.operation, "update");
+      assert.strictEqual(error.cause, failure.cause);
       assert.deepStrictEqual(yield* billingState(options.db), before);
     }),
   );

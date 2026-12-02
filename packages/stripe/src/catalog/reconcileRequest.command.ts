@@ -1,4 +1,4 @@
-import { DateTime, Effect, Equal } from "effect";
+import { Effect, Equal } from "effect";
 import type { Jazz } from "jazz-tools/backend";
 import type Stripe from "stripe";
 
@@ -81,13 +81,9 @@ export const reconcileCatalogRequest = Effect.fnUntraced(function* (options: {
           message: "The outstanding request changed during reconciliation.",
         });
       }
-      const updatedAt = yield* DateTime.nowAsDate;
-      const syncedAt = yield* DateTime.nowAsDate;
       yield* tx.update(mappings, row.id, {
         ...checkpoint,
         publicationClaim: null,
-        updatedAt,
-        syncedAt,
         ...clearPublicationAction,
       } satisfies Partial<MappingInsert>);
     }),

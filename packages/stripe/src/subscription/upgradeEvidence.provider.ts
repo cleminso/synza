@@ -132,7 +132,6 @@ export const verifyUpgradeInvoice = Effect.fnUntraced(function* (options: {
         total: signedAmount(invoice.total),
         amountPaid: amount(invoice.amount_paid),
         amountRemaining: amount(invoice.amount_remaining),
-        syncedAt: new Date(options.now),
       };
     },
     catch: unknownOutcome,

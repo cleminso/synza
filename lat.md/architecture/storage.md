@@ -140,7 +140,7 @@ Production restore support requires a verified recovery procedure before [[setup
 
 ## Billing state
 
-Synza core stores the catalog, Customers, accepted Plan assignments, Entitlements, and report decisions. These responsibilities are agreed; the detailed schema is not.
+Synza core stores the catalog, Customers, purchase attempts, accepted Plan assignments, Entitlements, and report decisions. [[schema|Schema]] defines the approved representation targets.
 
 Core assignments, Entitlements, and report decisions also exist for Free Plans without a provider subscription. Provider-specific records do not replace core access or accounting authority.
 
@@ -185,7 +185,7 @@ Accept purchase identity, captured terms, and admission together before creating
 
 Resolve an existing request key first. For new work, read Customer removal state, current and scheduled assignments, and unresolved operations inside the serializable transaction. Enforce [[subscriptions#Purchase occupancy|logical-Plan occupancy]] across versions, Group membership, and different keys, alongside Group conflicts.
 
-Accept the stable key, native `requestedPlanId`, source, and exact target together. Terminal replay reads retained identity and outcome without a new Catalog lookup. Destinations are invocation authorization, not stored purchase intent; [[billingApi#Return destinations|Return destinations]] owns frozen Checkout parameters.
+Core accepts the stable key, source, and exact target together. Derive logical Plan identity from the retained version, including during terminal replay. Do not select a current version on replay. [[billingApi#Return destinations|Return destinations]] owns invocation authorization and frozen Checkout parameters.
 
 Concurrent requests must not both pass an empty-slot check. Wait for Jazz authority acceptance before Checkout or provider subscription creation. On confirmed conflict, reread and reevaluate; uncertain acceptance requires reconciliation under the same operation, not another key.
 
@@ -224,6 +224,8 @@ Use [[storage#Jazz transaction acceptance|authority acceptance]] for both local 
 Accept the report decision, replay protection, and related accounting changes together in Jazz.
 
 Reporting must order correctly against competing reports, renewal, and replacement. Outcomes must correspond to a valid serial business order; do not combine an earlier balance check with incompatible accounting state.
+
+Reports and allowance maintenance write no Customer sequence or timestamp. Their serializable reads and accounting writes preserve the required order. Keep the Customer counter used for assignment lifecycle acceptance; do not use it as historical report order.
 
 Read Customer removal state with the decision. Reject new reports after accepted removal intent; retained receipts may still replay under [[customers#Removal|removal rules]].
 

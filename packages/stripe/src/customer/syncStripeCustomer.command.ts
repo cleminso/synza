@@ -127,7 +127,7 @@ const admitSync = Effect.fnUntraced(function* (
         )
       )
         return yield* unknownOutcome("Stored Stripe metadata ownership is invalid.");
-      if (previous && !sameCustomerDestination(previous, connection))
+      if (association && !sameCustomerDestination(association, connection))
         return yield* unknownOutcome("The original Stripe Customer destination changed.");
       const now = yield* DateTime.nowAsDate;
       const action: CustomerAction = {
@@ -149,15 +149,13 @@ const admitSync = Effect.fnUntraced(function* (
         pendingRequestId: action.requestId,
         pendingPhase: action.phase,
         pendingSenderStopped: false,
-        pendingAccountId: action.accountId,
-        pendingLivemode: action.livemode,
+        accountId: action.accountId,
+        livemode: action.livemode,
         // Unknown writes may introduce keys. Admit ownership before any provider send.
         ownedMetadataKeys: [...new Set([...ownedMetadataKeys, ...Object.keys(metadata)])],
-        updatedAt: now,
       } satisfies Partial<AssociationInsert>;
       if (association) yield* tx.update(tables.synza_stripe_customer, association.id, changes);
-      else
-        yield* tx.insert(tables.synza_stripe_customer, { customerId, ...changes, recordedAt: now });
+      else yield* tx.insert(tables.synza_stripe_customer, { customerId, ...changes });
       return { action, snapshot, firstAttemptAt: now } as const;
     }),
   );
@@ -181,7 +179,6 @@ const finishSync = Effect.fnUntraced(function* (
         ...(action.phase === "createCustomer" && confirmedFailure
           ? clearCustomerAction
           : { pendingSenderStopped: true }),
-        updatedAt: yield* DateTime.nowAsDate,
       });
     }),
   );
@@ -283,7 +280,6 @@ const acceptSync = Effect.fnUntraced(function* (
         stripeCustomerId,
         ...(snapshot ? { ownedMetadataKeys: Object.keys(snapshot.metadata) } : {}),
         ...clearCustomerAction,
-        updatedAt: yield* DateTime.nowAsDate,
       });
       if (!snapshot) return false;
       const customer = yield* requireCustomer(tx, tables, customerId, null);

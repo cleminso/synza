@@ -4,17 +4,20 @@ import type Stripe from "stripe";
 
 import { billingOperationError, SynzaError } from "synza/error";
 import { billingTransaction } from "synza/jazz";
-import { activatePaidAssignment, type SubscribeResult } from "synza/subscription";
+import {
+  activatePaidAssignment,
+  recordPurchaseOutcome,
+  type SubscribeResult,
+} from "synza/subscription";
 
 import { checkoutPageUrl } from "#checkout/purchase.storage.ts";
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { completeListEffect, resourceId } from "#internal/stripeResource.ts";
-import { readInvoiceRevision } from "#invoice/projection.storage.ts";
+import { readInvoiceRevision, writeInvoiceProjection } from "#invoice/projection.storage.ts";
 
-import { recordVerifiedInvoice } from "./invoiceEvidence.storage.ts";
-import { readAssignmentObservation } from "./observation.storage.ts";
+import { readAssignmentObservation, checkAssignmentObservation } from "./observation.storage.ts";
 import {
   makeObservedPaidTransitionStore,
   preparePaidPurchase,
@@ -26,12 +29,14 @@ import { decodeUpgradeRequest, type PaidTransitionStore } from "./paidTransition
 import { type PurchaseRequest as RequestStep } from "./paidTransition.storage.ts";
 import {
   checkOperationCorrelation,
+  samePendingInputs,
   retireAcceptedAction,
   verifiedPaidRequestCorrelation,
 } from "./purchase.storage.ts";
 import {
   resolveCapturedSelection,
   readPurchaseSource,
+  readPurchaseOperations,
   readPreparedPurchaseSource,
   clearanceReached,
   type PurchaseOperation,
@@ -75,7 +80,7 @@ const readUpgrade = Effect.fnUntraced(function* (
   operationId: string,
 ) {
   const { tables } = options;
-  const operations = yield* tx.all(tables.synza_stripe_subscription.where({ id: operationId }));
+  const operations = yield* readPurchaseOperations(tx, tables, { id: operationId });
   const operation = operations[0];
   if (
     operations.length !== 1 ||
@@ -170,7 +175,9 @@ const decodeUpgrade = Effect.fnUntraced(function* (state: State) {
     priceId: state.sourceBinding.applied.priceId,
   };
   const item = { id: context.itemId, price: state.targetMapping.stripePriceId! };
-  const prorationDate = state.operation.pendingProrationSecond!;
+  const prorationDate =
+    state.operation.pendingKind === "upgrade" ? state.operation.pendingProrationSecond : null;
+  if (prorationDate === null) return yield* Effect.fail(unknown());
   return { request, context, prorationDate, item };
 });
 
@@ -313,7 +320,18 @@ export const continueUpgradePurchase = Effect.fnUntraced(function* (
   options: Options,
   operationId: string,
 ): Effect.fn.Return<{ readonly changed: boolean; readonly result: SubscribeResult }, SynzaError> {
-  const state = yield* transaction(options, (tx) => readUpgrade(tx, options, operationId));
+  const { state, sourceObservation } = yield* transaction(options, (tx) =>
+    Effect.gen(function* () {
+      const state = yield* readUpgrade(tx, options, operationId);
+      const sourceObservation = yield* readAssignmentObservation(tx, options.tables, {
+        customerId: state.customer.id,
+        assignmentId: state.source.id,
+        planVersionId: state.source.planVersionId,
+        subscriptionId: state.operation.sourceSubscriptionId!,
+      });
+      return { state, sourceObservation };
+    }),
+  );
   if (state.operation.outcome === "accepted") return { changed: false, result: acceptedResult };
   if (state.operation.outcome !== "unresolved" || state.customer.removalId !== null)
     return yield* Effect.fail(conflict());
@@ -323,14 +341,6 @@ export const continueUpgradePurchase = Effect.fnUntraced(function* (
   );
   if (destination.scope !== state.sourceMapping.publicationScope)
     return yield* Effect.fail(unknown());
-  const sourceObservation = yield* transaction(options, (tx) =>
-    readAssignmentObservation(tx, options.tables, {
-      customerId: state.customer.id,
-      assignmentId: state.source.id,
-      planVersionId: state.source.planVersionId,
-      subscriptionId: state.operation.sourceSubscriptionId!,
-    }),
-  );
   const { store, transitionStore } = makeObservedPaidTransitionStore(
     {
       ...options,
@@ -492,7 +502,18 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
   operationId: string,
   observation?: UpgradeObservation,
 ) {
-  const state = yield* transaction(options, (tx) => readUpgrade(tx, options, operationId));
+  const { state, sourceObservation } = yield* transaction(options, (tx) =>
+    Effect.gen(function* () {
+      const state = yield* readUpgrade(tx, options, operationId);
+      const sourceObservation = yield* readAssignmentObservation(tx, options.tables, {
+        customerId: state.customer.id,
+        assignmentId: state.source.id,
+        planVersionId: state.source.planVersionId,
+        subscriptionId: state.operation.sourceSubscriptionId!,
+      });
+      return { state, sourceObservation };
+    }),
+  );
   if (state.operation.outcome !== "unresolved" || state.operation.resultAssignmentId !== null)
     return yield* Effect.fail(unknown());
   const original = yield* decodeUpgrade(state);
@@ -665,6 +686,7 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
         return { changed: false, result: acceptedResult };
       if (current.operation.outcome === "closedWithoutActivation")
         return { changed: false, result: undefined };
+      yield* checkAssignmentObservation(tx, options.tables, sourceObservation);
       const currentSource = yield* readPreparedPurchaseSource(
         tx,
         options.tables,
@@ -678,7 +700,7 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
         !current.request ||
         !Equal.equals(current.request, original.request) ||
         current.targetMapping.stripePriceId !== state.targetMapping.stripePriceId ||
-        current.operation.pendingProrationSecond !== state.operation.pendingProrationSecond ||
+        !samePendingInputs(current.operation, state.operation) ||
         current.source.id !== state.source.id ||
         current.target.id !== state.target.id
       )
@@ -694,19 +716,19 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
         // Accept correlation, not access. Only the SDK sender can establish that
         // it finished; recording a proven invoice must not invent that evidence.
         if (current.request.observedResourceId !== invoiceId)
-          yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
+          yield* tx.update(options.tables.synza_stripe_subscription, current.operation.stripeId, {
             ...correlation,
-            updatedAt: at,
           });
         return { changed: false, result: pendingResult };
       }
       if (closedWithoutActivation) {
-        yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
-          ...correlation,
+        yield* recordPurchaseOutcome(tx, options.tables, operationId, {
           outcome: "closedWithoutActivation",
-          outcomeReason: "UPGRADE_CLOSED_WITHOUT_ACTIVATION",
-          outcomeRecordedAt: at,
-          updatedAt: at,
+          resultAssignmentId: current.operation.resultAssignmentId,
+          terminalReason: "UPGRADE_CLOSED_WITHOUT_ACTIVATION",
+        });
+        yield* tx.update(options.tables.synza_stripe_subscription, current.operation.stripeId, {
+          ...correlation,
           ...retireAcceptedAction({ ...completedOperation, outcome: "closedWithoutActivation" }),
         });
         return { changed: false, result: undefined };
@@ -729,21 +751,20 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
           verifiedAt: now,
         },
       });
-      yield* recordVerifiedInvoice(tx, options.tables, {
+      yield* writeInvoiceProjection(tx, options.tables, {
         customerRowId: current.customer.id,
-        now: at,
         invoice: verified!,
         expectedRevision: expectedInvoiceRevision,
         scope: destination,
       });
-      yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
-        ...correlation,
+      yield* recordPurchaseOutcome(tx, options.tables, operationId, {
         outcome: "accepted",
         resultAssignmentId: assignmentId,
+      });
+      yield* tx.update(options.tables.synza_stripe_subscription, current.operation.stripeId, {
+        ...correlation,
         subscriptionId: current.operation.sourceSubscriptionId,
-        outcomeRecordedAt: at,
-        updatedAt: at,
-        syncedAt: now,
+        observationRevision: crypto.randomUUID(),
         appliedSubscriptionItemId: applied!.appliedTerms.subscriptionItemId,
         appliedPriceId: applied!.appliedTerms.priceId,
         status: applied!.status,

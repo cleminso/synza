@@ -57,56 +57,6 @@ function signedRequest(type: string, object: unknown, eventId: string, secret = 
 }
 
 // @lat: [[stripeNotifications#Notifications and reconciliation]]
-it.effect("retains ownerless signed detachment without provider calls", () =>
-  Effect.gen(function* () {
-    const db = yield* openWebhookStore();
-    let reads = 0;
-    const ingress = makeStripeWebhookIngress({
-      db,
-      tables: app,
-      apiKey: "unused_test_key",
-      signingSecret,
-      destination,
-      stripeConfig: {
-        httpClient: {
-          getClientName: () => "forbidden-provider-read",
-          makeRequest: async () => {
-            reads++;
-            throw new Error("Ingress must not call Stripe.");
-          },
-        },
-      },
-    });
-    const response = yield* ingress(
-      signedRequest(
-        "payment_method.detached",
-        {
-          id: "pm_detached",
-          object: "payment_method",
-          customer: null,
-          livemode: false,
-          type: "card",
-        },
-        "evt_detached",
-      ),
-    );
-    assert.strictEqual(response.status, 200);
-    assert.strictEqual(reads, 0);
-    const receipts = yield* db.all(
-      app.synza_stripe_webhook_event.where({ eventId: "evt_detached" }),
-    );
-    assert.lengthOf(receipts, 1);
-    assert.strictEqual(receipts[0]!.status, "pending");
-    assert.deepInclude(receipts[0]!, {
-      kind: "paymentMethod",
-      paymentMethodId: "pm_detached",
-      type: "payment_method.detached",
-    });
-    assert.isEmpty(yield* db.all(app.synza_stripe_payment_method));
-  }),
-);
-
-// @lat: [[stripeNotifications#Notifications and reconciliation]]
 it.effect.each([
   "payment_method.attached",
   "payment_method.updated",
@@ -139,7 +89,8 @@ it.effect.each([
     assert.lengthOf(rows, 1);
     assert.strictEqual(rows[0]!.paymentMethodId, "pm_current");
     assert.deepInclude(rows[0]!, {
-      kind: "paymentMethod",
+      workKind: "paymentMethod",
+      stripeCustomerId: "cus_known",
       paymentMethodId: "pm_current",
       type,
     });
@@ -147,7 +98,7 @@ it.effect.each([
 );
 
 // @lat: [[stripeNotifications#Notifications and reconciliation]]
-it.effect("separates default observation from missing subscription business correlation", () =>
+it.effect("acknowledges valid default-only events without receipt work", () =>
   Effect.gen(function* () {
     const db = yield* openWebhookStore();
     const ingress = makeStripeWebhookIngress({
@@ -182,16 +133,15 @@ it.effect("separates default observation from missing subscription business corr
       assert.strictEqual((yield* ingress(signedRequest(type, object, `evt_${type}`))).status, 200);
     }
     const rows = yield* db.all(app.synza_stripe_webhook_event);
-    assert.lengthOf(rows, 2);
-    for (const row of rows) assert.deepInclude(row, { kind: "paymentDefault" });
+    assert.isEmpty(rows);
     assert.isEmpty(yield* db.all(app.synza_customers));
   }),
 );
 
 // @lat: [[stripeExecution#Processing and recovery decisions]]
-it.effect(
-  "rejects a malformed explicit Subscription default instead of dropping its observation",
-  () =>
+it.effect.each(["customer.updated", "customer.subscription.updated"] as const)(
+  "rejects malformed default-only delivery without receipt work: %s",
+  (type) =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
       const ingress = makeStripeWebhookIngress({
@@ -201,23 +151,60 @@ it.effect(
         signingSecret,
         destination,
       });
-      const response = yield* ingress(
-        signedRequest(
-          "customer.subscription.updated",
-          {
-            id: "sub_known",
-            object: "subscription",
-            livemode: false,
-            customer: "cus_known",
-            metadata: { synza_operation_id: "operation", synza_plan_version_id: "version" },
-            default_payment_method: 42,
-          },
-          "evt_invalid_default",
-        ),
+      const object =
+        type === "customer.updated"
+          ? {
+              id: "cus_known",
+              object: "customer",
+              livemode: false,
+              invoice_settings: { default_payment_method: 42 },
+            }
+          : {
+              id: "sub_known",
+              object: "subscription",
+              customer: "cus_known",
+              livemode: false,
+              metadata: {},
+              default_payment_method: 42,
+            };
+      assert.strictEqual(
+        (yield* ingress(signedRequest(type, object, "evt_malformed_default_only"))).status,
+        400,
       );
-      assert.strictEqual(response.status, 400);
       assert.isEmpty(yield* db.all(app.synza_stripe_webhook_event));
     }),
+);
+
+// @lat: [[stripeExecution#Processing and recovery decisions]]
+it.effect("retains correlated lifecycle work independently of unused default fields", () =>
+  Effect.gen(function* () {
+    const db = yield* openWebhookStore();
+    const ingress = makeStripeWebhookIngress({
+      db,
+      tables: app,
+      apiKey: "unused_test_key",
+      signingSecret,
+      destination,
+    });
+    const response = yield* ingress(
+      signedRequest(
+        "customer.subscription.updated",
+        {
+          id: "sub_known",
+          object: "subscription",
+          livemode: false,
+          customer: "cus_known",
+          metadata: { synza_operation_id: "operation", synza_plan_version_id: "version" },
+          default_payment_method: 42,
+        },
+        "evt_invalid_default",
+      ),
+    );
+    assert.strictEqual(response.status, 200);
+    const rows = yield* db.all(app.synza_stripe_webhook_event);
+    assert.lengthOf(rows, 1);
+    assert.strictEqual(rows[0]!.workKind, "lifecycle");
+  }),
 );
 
 // @lat: [[stripeNotifications#Notifications and reconciliation#Acceptance examples]]
@@ -245,7 +232,7 @@ it.effect("authenticates duplicates after processing and compacting their origin
     assert.strictEqual(receipt.id, pending[0]!.id);
     assert.strictEqual(receipt.eventId, eventId);
     assert.strictEqual(receipt.status, "processed");
-    assert.instanceOf(receipt.processedAt, Date);
+    assert.isFalse(Object.hasOwn(receipt, "processedAt"));
     assertCompactedWebhookWork(receipt);
     assert.lengthOf(completed.paymentMethods, 1);
     assert.deepInclude(completed.paymentMethods[0]!, {
@@ -318,7 +305,7 @@ it.effect.each(["processing", "processed"] as const)(
 
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 it.effect.each([true, false])(
-  "accepts default projection with lifecycle business work only when verified: %s",
+  "accepts lifecycle business work independently of defaults only when verified: %s",
   (verified) =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
@@ -346,10 +333,8 @@ it.effect.each([true, false])(
         200,
       );
       const rows = yield* db.all(app.synza_stripe_webhook_event);
-      assert.deepInclude(rows[0]!, {
-        kind: "lifecycle",
-        observePaymentDefault: true,
-      });
+      assert.strictEqual(rows[0]!.workKind, "lifecycle");
+      assert.isFalse(Object.hasOwn(rows[0]!, "observePaymentDefault"));
       const claim = yield* claimWebhookEvent(options, { eventRowId: rows[0]!.id });
       assert(claim);
       const before = yield* billingState(db);
@@ -369,12 +354,7 @@ it.effect.each([true, false])(
         assert.strictEqual(operation.outcome, "accepted");
         assert.strictEqual(operation.resultAssignmentId, target.id);
         assert.strictEqual(after.webhookEvents[0]!.status, "processed");
-        const targets = after.stripeSubscriptions.filter(
-          (row) => row.subscriptionId === seed.subscriptionId,
-        );
-        assert.isAbove(targets.length, 0);
-        for (const target of targets)
-          assert.strictEqual(target.defaultPaymentMethodId, "pm_subscription");
+        assert.isFalse(Object.hasOwn(operation, "defaultPaymentMethodId"));
       }
     }),
 );

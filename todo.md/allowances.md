@@ -2,6 +2,8 @@
 
 Complete access checks and usage accounting. Subscription activation supplies eligibility facts; this scope does not decide payment acceptance.
 
+The [approved stored-state audit](subscriptions.md#transition-implementation) owns removal of stored limits, receipt consumed totals and historical decision metadata, and report/maintenance Customer writes. Current-period counters and earning state remain. See that item for evidence and validation limits.
+
 - [ ] [ready] Implement the agreed Allowance capability.
   - Next action: complete Synza acceptance checks and query-bound verification.
   - Steps:

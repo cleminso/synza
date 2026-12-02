@@ -89,7 +89,8 @@ describe("Configured billing HTTP operations", () => {
       assert.strictEqual(accepted.customers.length, 1);
       assert.strictEqual(accepted.customers[0]?.email, "first@example.com");
       assert.strictEqual(accepted.subscriptions.length, 1);
-      assert.strictEqual(accepted.stripeSubscriptions.length, 1);
+      assert.strictEqual(accepted.purchases.length, 1);
+      assert.isEmpty(accepted.stripePurchaseExtensions);
       const replay = yield* runtime.effects.handler(command(selection));
       assert.strictEqual(replay.status, 200);
       assert.deepStrictEqual(yield* Effect.promise(() => replay.json()), result);

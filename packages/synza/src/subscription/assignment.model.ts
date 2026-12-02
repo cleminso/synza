@@ -9,7 +9,6 @@ export function acceptedAssignmentFields(options: {
   readonly planVersionId: string;
   readonly sourceAssignmentId: string | null;
   readonly effectiveAt: Date;
-  readonly activationAcceptedAt: Date;
   readonly activationSequence: bigint;
   readonly coverageEndsAt: Date | null;
 }) {
@@ -19,10 +18,8 @@ export function acceptedAssignmentFields(options: {
     sourceAssignmentId: options.sourceAssignmentId,
     phase: "assigned" as const,
     effectiveAt: options.effectiveAt,
-    activationAcceptedAt: options.activationAcceptedAt,
     activationSequence: options.activationSequence,
     coverageEndsAt: options.coverageEndsAt,
-    updatedAt: options.activationAcceptedAt,
   };
 }
 
@@ -35,14 +32,12 @@ export function assignmentStateAt(
     readonly phase: "scheduled" | "assigned" | "ended";
     readonly effectiveAt: Date | null;
     readonly endedAt: Date | null;
-    readonly activationAcceptedAt: Date | null;
     readonly activationSequence: bigint | null;
     readonly endSequence: bigint | null;
   },
   now: Date,
 ): "current" | "future" | "ended" {
-  const { effectiveAt, endedAt, activationAcceptedAt, activationSequence, endSequence } =
-    assignment;
+  const { effectiveAt, endedAt, activationSequence, endSequence } = assignment;
   const invalid = () =>
     new SynzaError({
       code: "INTERNAL_ERROR",
@@ -50,9 +45,7 @@ export function assignmentStateAt(
     });
   try {
     if (
-      ![now, effectiveAt, endedAt, activationAcceptedAt].every(
-        (date) => date === null || Number.isFinite(date.getTime()),
-      )
+      ![now, effectiveAt, endedAt].every((date) => date === null || Number.isFinite(date.getTime()))
     )
       throw invalid();
     if (activationSequence !== null) nonnegativeCounter(activationSequence);
@@ -60,7 +53,7 @@ export function assignmentStateAt(
   } catch {
     throw invalid();
   }
-  const unactivated = activationAcceptedAt === null && activationSequence === null;
+  const unactivated = activationSequence === null;
   if (assignment.phase === "scheduled") {
     if (effectiveAt !== null || endedAt !== null || endSequence !== null || !unactivated)
       throw invalid();
@@ -72,7 +65,6 @@ export function assignmentStateAt(
     return "ended";
   }
   if (
-    activationAcceptedAt === null ||
     activationSequence === null ||
     (endedAt === null) !== (endSequence === null) ||
     (assignment.phase === "ended" && endedAt === null) ||

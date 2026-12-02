@@ -7,6 +7,7 @@ import { SynzaError } from "#error/synzaError.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 import { nextSequence } from "#jazz/quantity.ts";
 import { acceptedAssignmentFields, assignmentStateAt } from "#subscription/assignment.model.ts";
+import { hasLiveScheduledAssignment } from "#subscription/purchaseAdmission.service.ts";
 
 import {
   CustomerError,
@@ -135,8 +136,21 @@ const activateDefaults = Effect.fnUntraced(function* (
         message: "Stored assignment lifecycle is invalid.",
       }),
   });
+  const purchases = yield* tx.all(tables.synza_purchases.where({ customerId: customerRowId }));
+  const occupiedPurchases = yield* Effect.try({
+    try: () =>
+      purchases.filter(
+        (row) => row.outcome === "unresolved" || hasLiveScheduledAssignment(row, assignments, now),
+      ),
+    catch: () =>
+      new CustomerError({
+        code: "OUTCOME_UNKNOWN",
+        message: "Purchase occupancy evidence is incomplete.",
+      }),
+  });
   const occupied = [
     ...occupiedAssignments.map((row) => row.planVersionId),
+    ...occupiedPurchases.map((row) => row.planVersionId),
     ...(yield* provider.occupiedPlanVersions(tx, customerRowId)),
   ];
   const defaults = selectFreeDefaults(versions, occupied);
@@ -151,18 +165,17 @@ const activateDefaults = Effect.fnUntraced(function* (
           message: "Customer billing sequence is outside the storage range.",
         }),
     });
-    const assignment = yield* tx.insert(tables.synza_subscriptions, {
-      ...acceptedAssignmentFields({
+    const assignment = yield* tx.insert(
+      tables.synza_subscriptions,
+      acceptedAssignmentFields({
         customerId: customerRowId,
         planVersionId: version.id,
         sourceAssignmentId: null,
         effectiveAt: now,
-        activationAcceptedAt: now,
         activationSequence: sequence,
         coverageEndsAt: null,
-      }),
-      recordedAt: now,
-    } satisfies DefaultAssignmentInsert);
+      }) satisfies DefaultAssignmentInsert,
+    );
     newAssignments.push({ id: assignment.id, planVersionId: version.id });
     const terms = yield* tx.all(tables.synza_product_features.where({ planVersionId: version.id }));
     for (const term of terms) {
@@ -173,11 +186,7 @@ const activateDefaults = Effect.fnUntraced(function* (
         subscriptionId: assignment.id,
         productFeatureId: term.id,
         featureId: term.featureId,
-        ...(term.limit === null
-          ? {}
-          : initialMeteredAllowance(term.limit, now, crypto.randomUUID())),
-        recordedAt: now,
-        updatedAt: now,
+        ...(term.limit === null ? {} : initialMeteredAllowance(now, crypto.randomUUID())),
       });
     }
   }
@@ -228,8 +237,6 @@ const acceptCustomerSetup = Effect.fnUntraced(function* <E extends SynzaError = 
       (yield* tx.insert(tables.synza_customers, {
         customerId: id,
         ...patch,
-        recordedAt: now,
-        updatedAt: now,
       } satisfies CustomerInsert));
     const { billingSequence, newAssignments } = yield* activateDefaults(
       tx,
@@ -250,7 +257,6 @@ const acceptCustomerSetup = Effect.fnUntraced(function* <E extends SynzaError = 
       yield* tx.update(tables.synza_customers, row.id, {
         ...patch,
         billingSequence,
-        updatedAt: now,
       } satisfies Partial<CustomerInsert>);
     }
     return {

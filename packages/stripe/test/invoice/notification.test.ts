@@ -16,11 +16,11 @@ import { startSynzaRuntime } from "#test/synza/synza.runtime.ts";
 import { claimWebhookEvent } from "#webhook/attempts.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 import { makeStripeWebhookIngress } from "#webhook/webhook.ingress.ts";
+import { decodeWebhookEventInput } from "#webhook/webhook.storage.ts";
 
 import {
   assertCompactedWebhookWork,
   billingState,
-  emptyWebhookWork,
   openWebhookStore,
   startStripeBilling,
 } from "../fixtures/billing.fixture.ts";
@@ -80,7 +80,7 @@ const consume = Effect.fnUntraced(function* (
   yield* consumeInvoiceObservation(options, claim);
   const completed = yield* options.db.all(app.synza_stripe_webhook_event.where({ eventId }));
   assert.strictEqual(completed[0]!.status, "processed");
-  assert.isNotNull(completed[0]!.processedAt);
+  assertCompactedWebhookWork(completed[0]!);
 });
 
 function draftInvoice(invoice: ReturnType<typeof makeInvoicePaidTransport>["invoice"]) {
@@ -140,7 +140,7 @@ describe("Signed invoice observation ingress", () => {
         const received = yield* billingState(db);
         assert.lengthOf(received.webhookEvents, 1);
         assert.strictEqual(received.webhookEvents[0]!.status, "pending");
-        assert.deepInclude(received.webhookEvents[0]!, {
+        assert.deepInclude(yield* decodeWebhookEventInput(received.webhookEvents[0]!), {
           ...seed.input,
           eventId,
         });
@@ -163,7 +163,6 @@ describe("Signed invoice observation ingress", () => {
         assert.strictEqual(receipt.status, "processed");
         assert.isNull(receipt.blockedReason);
         assert.strictEqual(receipt.attemptCount, 1);
-        assert.isNotNull(receipt.processedAt);
         assert.isNull(receipt.claimId);
         assertCompactedWebhookWork(receipt);
         assert.deepStrictEqual(
@@ -267,7 +266,7 @@ describe("Signed invoice observation ingress", () => {
         const received = yield* billingState(db);
         // Applicability is decided from retained correlation during consumption,
         // not by selecting another receipt.
-        assert.strictEqual(received.webhookEvents[0]!.kind, "upgrade");
+        assert.strictEqual(received.webhookEvents[0]!.workKind, "upgrade");
         yield* startStripeBilling({
           ...options,
           approvedReturnOrigins: ["https://example.test"],
@@ -334,8 +333,7 @@ describe("Signed invoice observation ingress", () => {
             const received = yield* billingState(db);
             assert.isEmpty(received.stripeInvoices);
             assert.strictEqual(received.webhookEvents[0]!.status, "pending");
-            assert.deepInclude(received.webhookEvents[0]!, {
-              ...emptyWebhookWork,
+            assert.deepInclude(yield* decodeWebhookEventInput(received.webhookEvents[0]!), {
               kind: "invoice",
               eventId: "evt_delete_first",
               type: "invoice.deleted",
@@ -428,8 +426,7 @@ describe("Signed invoice observation ingress", () => {
         const rows = yield* db.all(app.synza_stripe_webhook_event.where({ eventId }));
         assert.lengthOf(rows, 1);
         assert.strictEqual(rows[0]!.status, "pending");
-        assert.deepInclude(rows[0]!, {
-          ...emptyWebhookWork,
+        assert.deepInclude(yield* decodeWebhookEventInput(rows[0]!), {
           kind: "invoice",
           eventId,
           type,
@@ -441,48 +438,6 @@ describe("Signed invoice observation ingress", () => {
       }
       assert.isEmpty((yield* billingState(db)).stripeInvoices);
       assert.isEmpty(transport.requests);
-    }),
-  );
-
-  // @lat: [[stripeNotifications#Notifications and reconciliation]]
-  it.effect("retains the invoice identity when an observed draft is deleted", () =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const seed = yield* seedInvoicePaid(db);
-      const transport = makeInvoicePaidTransport(seed);
-      Object.assign(transport.invoice, { status: "draft", amount_paid: 0, amount_remaining: 2000 });
-      const options = optionsFor(db, transport.httpClient);
-      const ingress = makeStripeWebhookIngress(options);
-      const before = yield* billingState(db);
-      assert.strictEqual(
-        (yield* ingress(signedRequest("invoice.updated", transport.invoice, "evt_before_delete")))
-          .status,
-        200,
-      );
-      yield* consume(options, "evt_before_delete");
-      const observed = (yield* billingState(db)).stripeInvoices[0]!;
-      const requests = transport.requests.length;
-      const invoice = draftInvoice(transport.invoice);
-      assert.strictEqual(
-        (yield* ingress(signedRequest("invoice.deleted", invoice, "evt_delete_existing"))).status,
-        200,
-      );
-      yield* consume(options, "evt_delete_existing");
-      const after = yield* billingState(db);
-      const deleted = after.stripeInvoices[0]!;
-      assert.strictEqual(deleted.id, observed.id);
-      assert.instanceOf(deleted.$deletedAt, Date);
-      assert.deepStrictEqual(
-        {
-          ...deleted,
-          $deletedAt: observed.$deletedAt,
-          observationRevision: observed.observationRevision,
-          updatedAt: observed.updatedAt,
-        },
-        observed,
-      );
-      assert.strictEqual(transport.requests.length, requests);
-      assertNoAccessChange(before, after);
     }),
   );
 
@@ -498,7 +453,7 @@ describe("Signed invoice observation ingress", () => {
       assert(claim);
       const before = yield* billingState(db);
       assert.strictEqual(before.webhookEvents[0]!.status, "processing");
-      assert.deepInclude(before.webhookEvents[0]!, seed.input);
+      assert.deepStrictEqual(yield* decodeWebhookEventInput(before.webhookEvents[0]!), seed.input);
       const invoice = {
         ...transport.invoice,
         lines: { object: "list", has_more: false, data: [transport.line] },

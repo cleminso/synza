@@ -12,6 +12,23 @@ Complete Plan selection, accepted assignments, and reconciliation for existing C
 
 Agreed transition executors preserve captured intent through continuation and removal.
 
+- [x] [done] Remove duplicate and implementation-layout test cases.
+  - Outcome: existing consumer-level checks replace weaker helper, schema-layout, and repeated happy-path cases. No replacement test framework or production behavior was added.
+  - Evidence: [receipt recovery](../packages/stripe/test/webhook/receipt.test.ts), [retained DELETE recovery](../packages/stripe/test/customer/removalAdmission.test.ts), [invoice rollback](../packages/stripe/test/invoice/refresh.test.ts), and [report acceptance](../packages/synza/test/entitlement/report.test.ts) retain distinct failure and replay guarantees.
+
+- [x] [done] Resolve the stored-state implementation review findings.
+  - Outcome: admitted DELETE recovery no longer needs commercial history. Never-sent Checkout proof survives failed DELETE; purchase closure remains atomic with notification completion. Execution and summary reads reject competing core creators even when a Stripe extension is missing. Report and observation retries preserve accepted state.
+  - Outcome: generated storage types and shared derivation replace duplicate declarations and forwarding wrappers. Receipt admission validates normalized work once; renewal processing still verifies the original invoice and complete provider lines.
+  - Contracts: [Customer removal](../lat.md/architecture/stripeExecution.md#customer-removal-coordination), [local summaries](../lat.md/interfaces/billingReads.md#customer-summaries), and [renewal admission](../lat.md/interfaces/stripeNotifications.md#notifications-and-reconciliation).
+  - Evidence: [DELETE recovery](../packages/stripe/test/customer/removalAdmission.test.ts), [summary boundaries](../packages/stripe/test/subscription/localRead.test.ts), [admission rollback](../packages/stripe/test/checkout/creation.test.ts), [observation fencing](../packages/stripe/test/subscription/observation.test.ts), [report races](../packages/synza/test/entitlement/report.test.ts), and [signed admission](../packages/stripe/test/webhook/ingress.test.ts) use native Jazz with provider doubles.
+  - Limits: local Jazz and provider doubles only. Live-provider, abrupt-crash, and existing-store migration guarantees are unchanged.
+
+- [x] [done] Implement and validate the approved stored-state audit across core and Stripe.
+  - Contracts: [core representation](../lat.md/architecture/schema.md#representation-status), [purchase persistence](../lat.md/architecture/schema.md#core-tables), [Stripe extension](../lat.md/architecture/stripeSchema.md#subscription-linkage), [webhook work](../lat.md/architecture/stripeSchema.md#webhook-event), and [selected notifications](../lat.md/interfaces/stripeNotifications.md#notifications-and-reconciliation).
+  - Outcome: core owns purchase storage, replay, and occupancy; provider extensions retain recovery facts. Unique creating owners retain observations with fresh revision fences. Customer destination scope remains available through cleanup. Defaults, copied limits, receipt totals, and generic timestamps are removed. Pending-action and webhook facts use readable inline columns in matching fresh-store baselines.
+  - Evidence: [core persistence](../packages/synza/test/subscription/purchaseStorage.test.ts), [canonical observations and resumed renewal](../packages/stripe/test/subscription/observation.test.ts), [retained-version replay](../packages/stripe/test/checkout/creation.test.ts), [receipt completion](../packages/stripe/test/webhook/receipt.test.ts), [invoice races](../packages/stripe/test/invoice/refresh.test.ts), and [allowance conservation](../packages/synza/test/entitlement/accounting.test.ts).
+  - Limits: native Jazz memory and clean SQLite reopen with Stripe HTTP doubles establish local behavior only. Live Stripe, abrupt crash loss, remote authority, and existing-store migration remain unverified or excluded. No new public API, blanket history pruning, expiry, sender takeover, workflow engine, or dependencies.
+
 - [x] [done] Simplify subscription recovery state while preserving closure and retry safety.
   - Contracts: [source preparation](../lat.md/architecture/stripeExecution.md#subscription-change-coordination), [Stripe closure](../lat.md/interfaces/stripe.md#subscription-operations), and [purchase closure](../lat.md/domain/purchases.md#retention-and-closure).
   - Outcome: derived identities, native progress, and sender revisions reduce retained state under [Subscription linkage](../lat.md/architecture/stripeSchema.md#subscription-linkage). Required retry inputs remain; completed-step reentry preserves later intent.
@@ -45,7 +62,6 @@ Connect existing operations without rebuilding selection or reconciliation.
 Keep verification separate from missing modules.
 
 - [ ] [ready] Verify remaining selection cases, concurrent admission, captured-intent replay, delayed/stale evidence, payment failures, cross-currency closure, and uncertain acceptance as their executors become available.
-  - Replay review: complete when the [open question](../lat.md/domain/purchases.md#retention-and-closure) has an approved decision supported by same-key replay and removal evidence.
 
 Complete when: existing Customers can select or resume Plans and receive the agreed accepted, scheduled, interaction-required, or pending results without bypassing verified acceptance.
 

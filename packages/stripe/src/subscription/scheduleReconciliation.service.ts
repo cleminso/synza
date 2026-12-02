@@ -39,6 +39,7 @@ import {
   readPreparedPurchaseSource,
 } from "./purchase.storage.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
+import { acceptedCreators, readPurchaseOperations } from "./purchaseReader.storage.ts";
 import { readAppliedTerms } from "./subscriptionFacts.ts";
 
 type ScheduleInput = Extract<WebhookProcessingInput, { kind: "schedule" }>;
@@ -85,9 +86,7 @@ const readBinding = Effect.fnUntraced(function* (
   const customer = customerRows[0];
   if (customerRows.length !== 1 || !customer || customer.removalId !== null)
     return yield* Effect.fail(unknownEvidence());
-  const operations = yield* tx.all(
-    tables.synza_stripe_subscription.where({ customerId: customer.id }),
-  );
+  const operations = yield* readPurchaseOperations(tx, tables, { customerId: customer.id });
   const candidatesByIdentity =
     input.operationId === null
       ? operations
@@ -138,14 +137,7 @@ const readBinding = Effect.fnUntraced(function* (
         tables.synza_products.where({ id: source.planVersionId }).orderBy("version", "desc"),
       )
     : [];
-  const sourceOperations = operations
-    .filter(
-      (row) =>
-        row.resultAssignmentId === source?.id &&
-        row.subscriptionId === operation.sourceSubscriptionId &&
-        row.outcome === "accepted",
-    )
-    .sort((left, right) => left.id.localeCompare(right.id));
+  const sourceOperations = acceptedCreators(operations, source?.id ?? "");
   const mappings = source
     ? yield* tx.all(tables.synza_stripe_product.where({ planVersionId: source.planVersionId }))
     : [];
@@ -161,7 +153,8 @@ const readBinding = Effect.fnUntraced(function* (
     targetVersion.amountMinor === null ||
     targetVersion.planId !== operation.requestedPlanId ||
     !source ||
-    sourceOperations.length === 0 ||
+    sourceOperations.length !== 1 ||
+    sourceOperations[0]?.subscriptionId !== operation.sourceSubscriptionId ||
     sourceOperations.some((row) => row.planVersionId !== source.planVersionId) ||
     !operation.sourceSubscriptionId ||
     (target &&
@@ -186,22 +179,14 @@ const readBinding = Effect.fnUntraced(function* (
   const targetPriceId = targetMappings[0].stripePriceId;
   const completed =
     operation.outcome === "accepted" ||
-    (target?.phase === "ended" && target.activationAcceptedAt === null);
-  // @lat: [[subscriptions#Same-Plan resume]]
-  // Resume retains the assignment, so several accepted operations can attest
-  // its source terms. All linked evidence must agree.
-  const applied = yield* Effect.forEach(sourceOperations, (row) =>
-    Effect.try({ try: () => readAppliedTerms(row, true), catch: unknownEvidence }),
-  );
-  const sourceTerms = applied[0]!;
-  if (
-    applied.some(
-      (terms) =>
-        terms.priceId !== sourcePriceId ||
-        terms.subscriptionItemId !== sourceTerms.subscriptionItemId,
-    )
-  )
-    return yield* Effect.fail(unknownEvidence());
+    (target?.phase === "ended" && target.activationSequence === null);
+  // The assignment creator owns applied terms. Resume receipts do not attest
+  // provider observations and cannot become competing source owners.
+  const sourceTerms = yield* Effect.try({
+    try: () => readAppliedTerms(sourceOperations[0]!, true),
+    catch: unknownEvidence,
+  });
+  if (sourceTerms.priceId !== sourcePriceId) return yield* Effect.fail(unknownEvidence());
   if (request) {
     if (
       request.accountId !== identity.accountId ||
@@ -395,7 +380,7 @@ function canRetireTarget(
   return (
     captured.kind === "configured" &&
     target?.phase === "scheduled" &&
-    target.activationAcceptedAt === null &&
+    target.activationSequence === null &&
     target.activationSequence === null &&
     target.effectiveAt === null &&
     target.endedAt === null &&
@@ -551,7 +536,7 @@ const readProviderFacts = Effect.fnUntraced(function* (
     if (!binding.target) return yield* Effect.fail(unknownEvidence());
     if (
       schedule.status === "canceled" &&
-      !(binding.target.activationAcceptedAt !== null && binding.source.phase === "ended")
+      !(binding.target.activationSequence !== null && binding.source.phase === "ended")
     ) {
       // A canceled schedule prompts the read; only the exact Subscription and
       // item establish termination.
@@ -588,7 +573,7 @@ function decideSchedule(binding: Binding, facts: ProviderFacts): Decision | null
     return { confirmedRequest, sourceTermination: null, targetClosure: "unchanged" };
   }
   if (!target) return null;
-  if (target.activationAcceptedAt !== null || target.phase === "ended")
+  if (target.activationSequence !== null || target.phase === "ended")
     return { confirmedRequest, sourceTermination, targetClosure: "unchanged" };
   if (canRetireTarget(binding, schedule, sourceTermination?.endedAt ?? null, facts.verifiedAt))
     return { confirmedRequest, sourceTermination, targetClosure: "retire" };
@@ -618,7 +603,7 @@ const acceptScheduleReconciliation = Effect.fnUntraced(function* (
   const now = yield* DateTime.nowAsDate;
   if (targetClosure === "retire") {
     // Source termination and target retirement are separate local changes.
-    if (current.target?.phase !== "scheduled" || current.target.activationAcceptedAt !== null)
+    if (current.target?.phase !== "scheduled" || current.target.activationSequence !== null)
       return yield* Effect.fail(unknownEvidence());
     yield* retireScheduledAssignment(tx, tables, {
       customerRowId: current.customer.id,
@@ -664,8 +649,6 @@ const acceptScheduleReconciliation = Effect.fnUntraced(function* (
             ).toISOString(),
           },
         ],
-        syncedAt: verifiedAt,
-        updatedAt: now,
       },
     );
   }
@@ -681,7 +664,7 @@ const acceptScheduleReconciliation = Effect.fnUntraced(function* (
       });
       correlatedOperation = { ...correlatedOperation, ...correlation };
     }
-    yield* tx.update(tables.synza_stripe_subscription, current.operation.id, {
+    yield* tx.update(tables.synza_stripe_subscription, current.operation.stripeId, {
       originalScheduleId: correlatedOperation.originalScheduleId,
       scheduleCreateRequestId: correlatedOperation.scheduleCreateRequestId,
       scheduleUpdateRequestId: correlatedOperation.scheduleUpdateRequestId,
@@ -690,12 +673,6 @@ const acceptScheduleReconciliation = Effect.fnUntraced(function* (
           ? clearPurchaseAction
           : {}
         : retireAcceptedAction(correlatedOperation)),
-      ...(targetClosure === "unverified"
-        ? { outcomeReason: "schedule_closure_unverified" }
-        : targetClosure === "retire"
-          ? { outcomeReason: null }
-          : {}),
-      updatedAt: now,
     });
   }
   return { changed: targetClosure === "retire" || sourceChanged };

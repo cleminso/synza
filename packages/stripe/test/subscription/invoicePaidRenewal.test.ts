@@ -5,6 +5,7 @@ import { JazzError, type JazzDb } from "jazz-tools/effect";
 
 import { SynzaError } from "synza";
 
+import { acceptAssignmentObservation } from "#subscription/observation.storage.ts";
 import { WebhookAcceptanceUnknown } from "#webhook/acceptance.ts";
 import { claimWebhookEvent, webhookClaimLeaseMilliseconds } from "#webhook/attempts.ts";
 import { consumeInvoicePaid } from "#webhook/consumeInvoicePaid.ts";
@@ -300,10 +301,17 @@ describe("invoice.paid renewal acceptance", () => {
           assert.notStrictEqual(replacement!.claimId, claim.claimId);
         } else if (changed === "operation") {
           yield* db.serializableTransaction((tx) =>
-            tx.update(app.synza_stripe_subscription, seed.sourceOperationId, {
-              cancelAtPeriodEnd: true,
-              updatedAt: new Date(boundary + 1),
-            }),
+            acceptAssignmentObservation(
+              tx,
+              app,
+              {
+                customerId: seed.customerRowId,
+                assignmentId: seed.sourceAssignmentId,
+                planVersionId: seed.paidVersionId,
+                subscriptionId: seed.subscriptionId,
+              },
+              { cancelAtPeriodEnd: true },
+            ),
           );
         } else {
           yield* db.serializableTransaction((tx) =>
@@ -316,7 +324,7 @@ describe("invoice.paid renewal acceptance", () => {
                     status: "processed" as const,
                     claimId: null,
                     claimedAt: null,
-                    processedAt: new Date(boundary),
+                    invoiceId: null,
                   }
                 : { invoiceId: "in_substituted" },
             ),

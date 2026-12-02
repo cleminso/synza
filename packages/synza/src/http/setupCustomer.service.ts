@@ -11,8 +11,12 @@ import {
   notifySubscriptionChange,
   type SubscriptionCallbacks,
 } from "#subscription/callbacks.service.ts";
+import { purchaseStore } from "#subscription/purchase.storage.ts";
 import { preparePurchase, resolvePurchaseIntent } from "#subscription/purchaseAdmission.service.ts";
-import type { PurchaseCoreTables, PurchaseStore } from "#subscription/purchaseIntegration.model.ts";
+import type {
+  PurchaseCoreTables,
+  PurchaseIntegration,
+} from "#subscription/purchaseIntegration.model.ts";
 
 import type { BillingCommand, CustomerIdentity } from "./billing.handler.ts";
 
@@ -24,7 +28,10 @@ export const setupHttpCustomer = Effect.fnUntraced(function* (
     readonly db: JazzDb;
     readonly tables: CustomerTables & PurchaseCoreTables;
     readonly customerProvider: CustomerProvider;
-    readonly purchaseIntegration: PurchaseStore<SynzaError>;
+    readonly purchaseIntegration: Pick<
+      PurchaseIntegration<SynzaError>,
+      "readSource" | "hasUnresolvedRequests"
+    >;
     readonly on?: SubscriptionCallbacks | undefined;
     readonly reads: Pick<BillingReads, "subscriptions">;
     readonly returnUrlBase?: string | undefined;
@@ -74,7 +81,12 @@ export const setupHttpCustomer = Effect.fnUntraced(function* (
     options.customerProvider,
     notify,
     (tx, existing) =>
-      resolvePurchaseIntent(tx, prepared, options.purchaseIntegration, existing).pipe(
+      resolvePurchaseIntent(
+        tx,
+        prepared,
+        purchaseStore(options.tables, options.purchaseIntegration),
+        existing,
+      ).pipe(
         Effect.map((intent) =>
           intent.kind === "retained" && intent.operation.outcome !== "unresolved"
             ? ("skip" as const)

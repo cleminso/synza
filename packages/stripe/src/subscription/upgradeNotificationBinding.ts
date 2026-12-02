@@ -4,15 +4,12 @@ import type { JazzTransaction } from "jazz-tools/effect";
 import { SynzaError } from "synza/error";
 
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
-import { checkOperationCorrelation } from "./purchase.storage.ts";
+import { checkOperationCorrelation, readPurchaseOperations } from "./purchase.storage.ts";
 import type { PurchaseOperation } from "./purchase.storage.ts";
 import { readPurchaseActionIdentity } from "./purchase.storage.ts";
 import { readPreparedSource } from "./subscriptionFacts.ts";
 
-export type UpgradeBindingTables = Pick<
-  PaidPurchaseTables,
-  "synza_customers" | "synza_stripe_customer" | "synza_stripe_subscription"
->;
+export type UpgradeBindingTables = PaidPurchaseTables;
 const unknown = () =>
   new SynzaError({
     code: "OUTCOME_UNKNOWN",
@@ -22,7 +19,7 @@ const unknown = () =>
 // Read-only evidence needs original native identity and charge terms, not a wire body.
 export const readUpgradeAction = Effect.fnUntraced(function* (operation: PurchaseOperation) {
   const base = yield* readPurchaseActionIdentity(operation);
-  if (!base || operation.pendingActionKind !== "upgrade") return undefined;
+  if (!base || operation.pendingKind !== "upgrade") return undefined;
   return yield* Effect.try({
     try: () => {
       const source = readPreparedSource(operation, true);
@@ -31,8 +28,8 @@ export const readUpgradeAction = Effect.fnUntraced(function* (operation: Purchas
         !operation.accountId ||
         operation.livemode === null ||
         !source.invoiceId ||
-        !Number.isSafeInteger(prorationDate) ||
         prorationDate === null ||
+        !Number.isSafeInteger(prorationDate) ||
         prorationDate < source.periodStartsAt ||
         prorationDate >= source.boundary
       )
@@ -73,9 +70,7 @@ export const readUpgradeNotificationBinding = Effect.fnUntraced(function* (
   );
   const customer = customers[0];
   if (customers.length !== 1 || !customer) return yield* Effect.fail(unknown());
-  const operations = yield* tx.all(
-    options.tables.synza_stripe_subscription.where({ customerId: customer.id }),
-  );
+  const operations = yield* readPurchaseOperations(tx, options.tables, { customerId: customer.id });
   const candidates = [];
   let unboundUpgrade = false;
   for (const operation of operations) {

@@ -1,4 +1,4 @@
-import { DateTime, Effect, Option } from "effect";
+import { Effect, Option } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 
 import { billingTransaction } from "#jazz/billingTransaction.ts";
@@ -32,8 +32,7 @@ export const deleteCustomer = Effect.fnUntraced(function* (
         return yield* new CustomerError({ code: "NOT_FOUND", message: "Customer not found." });
       const removalId = row.removalId ?? crypto.randomUUID();
       if (row.removalId === null) {
-        const now = yield* DateTime.nowAsDate;
-        yield* tx.update(tables.synza_customers, row.id, { removalId, updatedAt: now });
+        yield* tx.update(tables.synza_customers, row.id, { removalId });
       }
       attempted = { rowId: row.id, removalId };
       return attempted;
@@ -68,6 +67,9 @@ export const deleteCustomer = Effect.fnUntraced(function* (
         });
       }
       yield* provider.deleteOwnedRecords(tx, rowId, removalId);
+      for (const record of yield* tx.all(tables.synza_purchases.where({ customerId: rowId }))) {
+        yield* tx.delete(tables.synza_purchases, record.id);
+      }
       for (const record of yield* tx.all(
         tables.synza_report_receipts.where({ customerId: rowId }),
       )) {

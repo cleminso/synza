@@ -23,6 +23,7 @@ import {
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
 import { consumeScheduleNotification } from "#subscription/consumeScheduleNotification.ts";
 import { clearPurchaseAction } from "#subscription/purchase.storage.ts";
+import { readPurchaseOperations } from "#subscription/purchaseReader.storage.ts";
 import { claimWebhookEvent } from "#webhook/attempts.ts";
 import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
@@ -31,8 +32,10 @@ import { makeStripeWebhookIngress } from "#webhook/webhook.ingress.ts";
 import {
   assertCompactedWebhookWork,
   billingState,
+  insertPurchase,
   openWebhookStore,
   startStripeBilling,
+  updateStripePurchase,
 } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import permissions from "../fixtures/generatedHost/jazz.permissions.json" with { type: "json" };
@@ -89,20 +92,19 @@ const seedSchedule = Effect.fnUntraced(function* (db: JazzDb) {
         stripePriceId: "price_lower",
         publicationScope: "acct_local:false",
         mappingVerifiedAt: new Date(scheduledAt),
-        recordedAt: new Date(scheduledAt),
-        updatedAt: new Date(scheduledAt),
       });
       yield* tx.update(app.synza_subscriptions, seed.targetAssignmentId, {
         planVersionId: version.id,
       });
-      yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
+      yield* tx.update(app.synza_purchases, seed.operationId, {
         planVersionId: version.id,
+      });
+      yield* updateStripePurchase(tx, seed.operationId, {
         subscriptionScheduleId: "sched_local",
         originalScheduleId: "sched_local",
         scheduleCreateRequestId: createRequestId,
         scheduleUpdateRequestId: seed.requestId,
         sourceCancellationRequestId: null,
-        requestedPlanId: "lower",
         ...clearPurchaseAction,
       });
     }),
@@ -207,29 +209,21 @@ const consume = Effect.fnUntraced(function* (
 const billingFacts = (db: JazzDb) =>
   billingState(db).pipe(Effect.map(({ webhookEvents: _events, ...state }) => state));
 
-const seedResume = (
-  db: JazzDb,
-  fixture: Effect.Success<ReturnType<typeof seedSchedule>>,
-  evidence = "consistent",
-) =>
+const seedResume = (db: JazzDb, fixture: Effect.Success<ReturnType<typeof seedSchedule>>) =>
   db.serializableTransaction((tx) =>
-    tx.insert(app.synza_stripe_subscription, {
-      customerId: fixture.seed.customerRowId,
-      planVersionId: fixture.seed.paidVersionId,
-      requestedTransition: "resume",
-      requestedPlanId: "paid",
-      outcome: "accepted",
-      outcomeRecordedAt: new Date(scheduledAt),
-      sourceAssignmentId: fixture.seed.sourceAssignmentId,
-      resultAssignmentId: fixture.seed.sourceAssignmentId,
-      sourceSubscriptionId: fixture.seed.subscriptionId,
-      subscriptionId: fixture.seed.subscriptionId,
-      appliedSubscriptionItemId:
-        evidence === "item" ? "si_conflicting" : fixture.seed.subscriptionItemId,
-      appliedPriceId: evidence === "price" ? "price_conflicting" : fixture.seed.stripePriceId,
-      recordedAt: new Date(scheduledAt),
-      updatedAt: new Date(scheduledAt),
-    }),
+    insertPurchase(
+      tx,
+      {
+        customerId: fixture.seed.customerRowId,
+        planVersionId: fixture.seed.paidVersionId,
+        requestKey: crypto.randomUUID(),
+        outcome: "accepted",
+        admittedAt: new Date(scheduledAt),
+        sourceAssignmentId: fixture.seed.sourceAssignmentId,
+        resultAssignmentId: fixture.seed.sourceAssignmentId,
+      },
+      {},
+    ),
   );
 
 // @lat: [[stripe#Subscription operations]]
@@ -290,7 +284,10 @@ describe("Schedule notification acceptance", () => {
             assert.strictEqual(response.status, 200);
             const before = yield* billingState(db);
             assert.strictEqual(before.webhookEvents[0]?.status, "pending");
-            assert.deepInclude(before.webhookEvents[0]!, fixture.input);
+            const { kind, ...inputFields } = fixture.input;
+            assert.deepInclude(before.webhookEvents[0]!, { workKind: kind, ...inputFields });
+            for (const key of ["eventId", "type", "accountId", "livemode", "apiVersion"] as const)
+              assert.strictEqual(before.webhookEvents[0]![key], fixture.input[key]);
             assert.isEmpty(fixture.source.requests);
             return { fixture, before };
           }),
@@ -336,18 +333,6 @@ describe("Schedule notification acceptance", () => {
       }),
   );
 
-  it.effect("completes configured active observations without activation or billing changes", () =>
-    Effect.gen(function* () {
-      const db = yield* openWebhookStore();
-      const fixture = yield* seedSchedule(db);
-      const before = yield* billingFacts(db);
-      assert.deepStrictEqual(yield* consume(db, fixture), { changed: false });
-      assert.deepStrictEqual(yield* billingFacts(db), before);
-      assert.strictEqual((yield* db.all(app.synza_stripe_webhook_event))[0]?.status, "processed");
-      assert(fixture.source.requests.every((request) => request.method === "GET"));
-    }),
-  );
-
   it.effect("blocks external phase changes without repairing or importing them", () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
@@ -367,7 +352,47 @@ describe("Schedule notification acceptance", () => {
       Effect.gen(function* () {
         const db = yield* openWebhookStore();
         const fixture = yield* seedSchedule(db);
-        yield* seedResume(db, fixture, evidence);
+        yield* seedResume(db, fixture);
+        if (evidence === "price")
+          yield* db.serializableTransaction((tx) =>
+            updateStripePurchase(tx, fixture.seed.sourceOperationId, {
+              appliedPriceId: "price_conflicting",
+            }),
+          );
+        if (evidence === "item") {
+          fixture.schedule.status = "canceled";
+          fixture.schedule.subscription = null;
+          fixture.schedule.canceled_at = boundary / 1000;
+          fixture.source.subscription.status = "canceled";
+          fixture.source.subscription.schedule = null;
+          fixture.source.subscription.ended_at = boundary / 1000;
+          fixture.source.item.id = "si_conflicting";
+          yield* TestClock.setTime(boundary);
+          const before = yield* billingFacts(db);
+          assert.strictEqual(
+            (yield* Effect.flip(
+              consume(db, fixture, {
+                ...fixture.input,
+                type: "subscription_schedule.canceled",
+                subscriptionId: null,
+              }),
+            )).code,
+            "OUTCOME_UNKNOWN",
+          );
+          assert.deepStrictEqual(yield* billingFacts(db), before);
+          assert.strictEqual(
+            (yield* db.all(app.synza_stripe_webhook_event))[0]!.status,
+            "processing",
+          );
+          assert(
+            fixture.source.requests.some(
+              (request) =>
+                new URL(request.path, "https://stripe.invalid").pathname ===
+                `/v1/subscriptions/${fixture.seed.subscriptionId}`,
+            ),
+          );
+          return;
+        }
         if (evidence === "termination") {
           fixture.schedule.status = "canceled";
           fixture.schedule.subscription = null;
@@ -388,11 +413,13 @@ describe("Schedule notification acceptance", () => {
             (row) => row.resultAssignmentId === fixture.seed.sourceAssignmentId,
           );
           assert.lengthOf(linked, 2);
-          for (const row of linked) {
-            assert.strictEqual(row.status, "canceled");
-            assert.isNull(row.subscriptionScheduleId);
-            assert.strictEqual(row.outcome, "accepted");
-          }
+          for (const row of linked) assert.strictEqual(row.outcome, "accepted");
+          const owner = linked.find((row) => row.id === fixture.seed.sourceOperationId)!;
+          assert.strictEqual(owner.status, "canceled");
+          assert.isNull(owner.subscriptionScheduleId);
+          const alias = linked.find((row) => row.id !== owner.id)!;
+          assert.isNull(alias.status);
+          assert.isNull(alias.subscriptionId);
           assert.strictEqual(
             after.subscriptions.find((row) => row.id === fixture.seed.sourceAssignmentId)!.phase,
             "ended",
@@ -414,43 +441,6 @@ describe("Schedule notification acceptance", () => {
           assert.strictEqual((yield* Effect.flip(consume(db, fixture))).code, "OUTCOME_UNKNOWN");
         }
         assert.deepStrictEqual(yield* billingFacts(db), before);
-      }),
-  );
-
-  it.effect(
-    "retires only an unactivated pre-boundary release and preserves scheduled purchase replay",
-    () =>
-      Effect.gen(function* () {
-        const db = yield* openWebhookStore();
-        const fixture = yield* seedSchedule(db);
-        fixture.schedule.status = "released";
-        fixture.schedule.subscription = null;
-        fixture.schedule.released_subscription = fixture.seed.subscriptionId;
-        fixture.schedule.released_at = scheduledAt / 1000;
-        fixture.source.subscription.schedule = null;
-        const result = yield* consume(db, fixture, {
-          ...fixture.input,
-          requestKey: null,
-          type: "subscription_schedule.released",
-          subscriptionId: null,
-          releasedSubscriptionId: fixture.seed.subscriptionId,
-        });
-        assert.deepStrictEqual(result, { changed: true });
-        const target = (yield* db.all(
-          app.synza_subscriptions.where({ id: fixture.seed.targetAssignmentId }),
-        ))[0]!;
-        const source = (yield* db.all(
-          app.synza_subscriptions.where({ id: fixture.seed.sourceAssignmentId }),
-        ))[0]!;
-        assert.strictEqual(target.phase, "ended");
-        assert.isNull(target.activationAcceptedAt);
-        assert.strictEqual(source.phase, "assigned");
-        assert.isNull(source.endedAt);
-        assert.strictEqual(
-          (yield* db.all(app.synza_stripe_subscription.where({ id: fixture.seed.operationId })))[0]
-            ?.outcome,
-          "scheduled",
-        );
       }),
   );
 
@@ -485,17 +475,21 @@ describe("Schedule notification acceptance", () => {
         const db = yield* openWebhookStore();
         const fixture = yield* seedSchedule(db);
         yield* db.serializableTransaction((tx) =>
-          tx.update(app.synza_stripe_subscription, fixture.seed.operationId, {
-            pendingRequestId: fixture.createRequestId,
-            pendingActionKind: "createSchedule",
-            pendingFirstAttemptAt: new Date(scheduledAt),
-            pendingSenderRevision: crypto.randomUUID(),
-            subscriptionScheduleId: null,
-            originalScheduleId: null,
-            scheduleCreateRequestId: null,
-            scheduleUpdateRequestId: null,
-            resultAssignmentId: null,
-            outcome: "unresolved",
+          Effect.gen(function* () {
+            yield* tx.update(app.synza_purchases, fixture.seed.operationId, {
+              resultAssignmentId: null,
+              outcome: "unresolved",
+            });
+            yield* updateStripePurchase(tx, fixture.seed.operationId, {
+              pendingRequestId: fixture.createRequestId,
+              pendingKind: "createSchedule",
+              pendingFirstAttemptAt: new Date(scheduledAt),
+              pendingSenderRevision: crypto.randomUUID(),
+              subscriptionScheduleId: null,
+              originalScheduleId: null,
+              scheduleCreateRequestId: null,
+              scheduleUpdateRequestId: null,
+            });
           }),
         );
         fixture.schedule.phases.splice(1);
@@ -584,7 +578,7 @@ describe("Schedule notification acceptance", () => {
           }),
         );
         yield* db.serializableTransaction((tx) =>
-          tx.update(app.synza_stripe_subscription, fixture.seed.operationId, {
+          tx.update(app.synza_purchases, fixture.seed.operationId, {
             outcome: "accepted",
           }),
         );
@@ -738,6 +732,7 @@ describe("Schedule notification acceptance", () => {
           200,
         );
         const event = (yield* db.all(app.synza_stripe_webhook_event))[0]!;
+        assert.strictEqual(event.workKind, "schedule");
         assert.strictEqual(event.scheduleId, fixture.schedule.id);
         assert.strictEqual(event.operationId, fixture.seed.operationId);
         const claim = (yield* claimWebhookEvent({ db, tables: app }, { eventRowId: event.id }))!;
@@ -1008,27 +1003,23 @@ describe("Schedule notification acceptance", () => {
         yield* db.serializableTransaction((tx) =>
           Effect.gen(function* () {
             if (evidence === "retiredAction") {
-              yield* tx.update(app.synza_stripe_subscription, fixture.seed.operationId, {
+              yield* updateStripePurchase(tx, fixture.seed.operationId, {
                 ...clearPurchaseAction,
               });
               return;
             }
             if (evidence === "linkedSource") {
-              const linked = yield* tx.all(
-                app.synza_stripe_subscription
-                  .where({
-                    resultAssignmentId: fixture.seed.sourceAssignmentId,
-                  })
-                  .orderBy("id"),
-              );
+              const linked = (yield* readPurchaseOperations(tx, app, {
+                customerId: fixture.seed.customerRowId,
+              })).filter((row) => row.resultAssignmentId === fixture.seed.sourceAssignmentId);
               const resume = linked.find((operation) => operation.requestedTransition === "resume");
               assert.isDefined(resume);
-              yield* tx.update(app.synza_stripe_subscription, resume!.id, {
+              yield* updateStripePurchase(tx, fixture.seed.sourceOperationId, {
                 appliedPriceId: "price_conflicting",
               });
               return;
             }
-            yield* tx.update(app.synza_stripe_subscription, fixture.seed.operationId, {
+            yield* updateStripePurchase(tx, fixture.seed.operationId, {
               scheduleUpdateRequestId: crypto.randomUUID(),
             });
           }),
@@ -1056,9 +1047,9 @@ describe("Schedule notification acceptance", () => {
       }),
   );
 
-  it.effect.each(["subscription_schedule.canceled", "subscription_schedule.aborted"] as const)(
-    "verifies source termination separately for %s and retires an unapplied target",
-    (type) =>
+  it.effect(
+    "verifies source termination separately for subscription_schedule.canceled and retires an unapplied target",
+    () =>
       Effect.gen(function* () {
         const db = yield* openWebhookStore();
         const fixture = yield* seedSchedule(db);
@@ -1070,7 +1061,7 @@ describe("Schedule notification acceptance", () => {
         fixture.source.subscription.ended_at = scheduledAt / 1000;
         const result = yield* consume(db, fixture, {
           ...fixture.input,
-          type,
+          type: "subscription_schedule.canceled",
           subscriptionId: null,
         });
         assert.deepStrictEqual(result, { changed: true });
@@ -1081,12 +1072,11 @@ describe("Schedule notification acceptance", () => {
           app.synza_subscriptions.where({ id: fixture.seed.sourceAssignmentId }),
         ))[0]!;
         assert.strictEqual(target.phase, "ended");
-        assert.isNull(target.activationAcceptedAt);
+        assert.isNull(target.activationSequence);
         assert.strictEqual(source.phase, "ended");
         assert.strictEqual(source.endedAt?.getTime(), scheduledAt);
         assert.strictEqual(
-          (yield* db.all(app.synza_stripe_subscription.where({ id: fixture.seed.operationId })))[0]
-            ?.outcome,
+          (yield* db.all(app.synza_purchases.where({ id: fixture.seed.operationId })))[0]?.outcome,
           "scheduled",
         );
       }),
@@ -1104,6 +1094,7 @@ describe("Schedule notification acceptance", () => {
       fixture.source.subscription.ended_at = scheduledAt / 1000;
       fixture.invoices.push({ id: "in_unresolved", status: "open" });
       yield* TestClock.setTime(boundary);
+      const before = yield* billingFacts(db);
       assert.deepStrictEqual(
         yield* consume(db, fixture, {
           ...fixture.input,
@@ -1119,13 +1110,19 @@ describe("Schedule notification acceptance", () => {
         app.synza_subscriptions.where({ id: fixture.seed.sourceAssignmentId }),
       ))[0]!;
       assert.strictEqual(target.phase, "scheduled");
-      assert.isNull(target.activationAcceptedAt);
-      assert.strictEqual(source.phase, "ended");
-      assert.strictEqual(
-        (yield* db.all(app.synza_stripe_subscription.where({ id: fixture.seed.operationId })))[0]!
-          .outcomeReason,
-        "schedule_closure_unverified",
+      assert.isNull(target.activationSequence);
+      assert.deepStrictEqual(
+        target,
+        before.subscriptions.find((row) => row.id === fixture.seed.targetAssignmentId),
       );
+      assert.strictEqual(source.phase, "ended");
+      assert.deepStrictEqual(source.endedAt, new Date(scheduledAt));
+      assert.deepStrictEqual(source.coverageEndsAt, new Date(boundary));
+      const purchase = (yield* db.all(
+        app.synza_purchases.where({ id: fixture.seed.operationId }),
+      ))[0]!;
+      assert.strictEqual(purchase.outcome, "scheduled");
+      assert.isNull(purchase.terminalReason);
     }),
   );
 
@@ -1203,7 +1200,8 @@ describe("Schedule notification acceptance", () => {
         "ended",
       );
       assert.strictEqual(
-        after.stripeSubscriptions.find((row) => row.id === fixture.seed.operationId)!.outcomeReason,
+        after.stripeSubscriptions.find((row) => row.id === fixture.seed.operationId)!
+          .terminalReason,
         null,
       );
       assert.strictEqual(after.webhookEvents[0]!.status, "processed");
@@ -1316,31 +1314,30 @@ describe("Schedule notification acceptance", () => {
               now: new Date(scheduledAt),
               scheduledFor: new Date(boundary),
             });
-            const operation = yield* tx.insert(app.synza_stripe_subscription, {
-              customerId: fixture.seed.customerRowId,
-              planVersionId: fixture.input.planVersionId,
-              requestedTransition: "selectPlan",
-              requestedPlanId: "lower",
-              accountId: "acct_local",
-              livemode: false,
-              originalScheduleId: "sched_local",
-              scheduleUpdateRequestId: "10000000-0000-4000-8000-000000000002",
-              outcome: "scheduled",
-              outcomeRecordedAt: new Date(scheduledAt),
-              sourceAssignmentId: fixture.seed.sourceAssignmentId,
-              resultAssignmentId: assignmentId,
-              sourceSubscriptionId: fixture.seed.subscriptionId,
-              subscriptionScheduleId: "sched_local",
-              recordedAt: new Date(scheduledAt),
-              updatedAt: new Date(scheduledAt),
-            });
+            const operation = yield* insertPurchase(
+              tx,
+              {
+                customerId: fixture.seed.customerRowId,
+                planVersionId: fixture.input.planVersionId,
+                requestKey: crypto.randomUUID(),
+                outcome: "scheduled",
+                admittedAt: new Date(scheduledAt),
+                sourceAssignmentId: fixture.seed.sourceAssignmentId,
+                resultAssignmentId: assignmentId,
+              },
+              {
+                originalScheduleId: "sched_local",
+                scheduleUpdateRequestId: "10000000-0000-4000-8000-000000000002",
+                subscriptionScheduleId: "sched_local",
+              },
+            );
             const metadata = {
               synza_operation_id: operation.id,
               synza_plan_version_id: fixture.input.planVersionId,
               synza_request_id: "10000000-0000-4000-8000-000000000002",
               synza_transition_step: "updateSchedule",
             };
-            yield* tx.update(app.synza_stripe_subscription, operation.id, {
+            yield* updateStripePurchase(tx, operation.id, {
               ...clearPurchaseAction,
             });
             return { assignmentId, metadata, operationId: operation.id };
@@ -1382,7 +1379,7 @@ describe("Schedule notification acceptance", () => {
                     )
                       return;
                     yield* db.serializableTransaction((tx) =>
-                      tx.update(app.synza_stripe_subscription, fixture.seed.operationId, {
+                      updateStripePurchase(tx, fixture.seed.operationId, {
                         scheduleUpdateRequestId: crypto.randomUUID(),
                       }),
                     );

@@ -25,7 +25,6 @@ export const readInvoiceObservation = Effect.fnUntraced(function* (options: {
   readonly invoiceId: string;
   readonly stripeCustomerId: string;
   readonly livemode: boolean;
-  readonly now: Date;
 }): Effect.fn.Return<InvoiceProjection, SynzaError> {
   yield* Effect.try({
     try: () => {
@@ -34,8 +33,7 @@ export const readInvoiceObservation = Effect.fnUntraced(function* (options: {
           options.invoiceId.length > 0 &&
           typeof options.stripeCustomerId === "string" &&
           options.stripeCustomerId.length > 0 &&
-          typeof options.livemode === "boolean" &&
-          Number.isFinite(options.now.getTime()),
+          typeof options.livemode === "boolean",
       );
     },
     catch: invalidObservation,
@@ -73,7 +71,6 @@ export const readInvoiceObservation = Effect.fnUntraced(function* (options: {
         total: signedAmount(invoice.total),
         amountPaid: amount(invoice.amount_paid),
         amountRemaining: amount(invoice.amount_remaining),
-        syncedAt: new Date(options.now.getTime()),
       };
     },
     catch: invalidObservation,

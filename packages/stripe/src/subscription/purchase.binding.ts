@@ -13,8 +13,7 @@ import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import {
   incompletePurchaseEvidenceError,
   makePurchaseStore,
-  purchaseOperationFacts,
-  readSourceOperation,
+  readPurchaseOperations,
 } from "./purchase.storage.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 
@@ -36,35 +35,6 @@ export function makePurchaseIntegration(options: {
   const { tables } = options;
   return {
     ...makePurchaseStore(tables),
-    insert: Effect.fnUntraced(function* (tx, selection, decision) {
-      const sourceOperation = selection.source
-        ? yield* readSourceOperation(tx, tables, selection.customer.id, selection.source)
-        : undefined;
-      const row = yield* tx.insert(tables.synza_stripe_subscription, {
-        customerId: selection.customer.id,
-        requestKey: selection.requestKey,
-        planVersionId: selection.target.id,
-        requestedTransition: selection.samePlan && !selection.noOp ? "resume" : "selectPlan",
-        requestedPlanId: selection.requestedPlanId,
-        sourceAssignmentId: selection.source?.id ?? null,
-        sourceSubscriptionId: sourceOperation?.subscriptionId ?? null,
-        resultAssignmentId: decision.resultAssignmentId,
-        ...(decision.outcome === "accepted" ? { outcomeRecordedAt: decision.now } : {}),
-        outcome: decision.outcome,
-        recordedAt: decision.now,
-        updatedAt: decision.now,
-      });
-      return yield* purchaseOperationFacts(row);
-    }, Effect.mapError(billingOperationError)),
-    recordOutcome: (tx, operationId, resultAssignmentId, now) =>
-      tx
-        .update(tables.synza_stripe_subscription, operationId, {
-          outcome: "accepted",
-          resultAssignmentId,
-          outcomeRecordedAt: now,
-          updatedAt: now,
-        })
-        .pipe(Effect.asVoid, Effect.mapError(billingOperationError)),
     assertExecutable: Effect.fnUntraced(function* (tx, purchase) {
       if (!options.apiKey) return yield* Effect.fail(unavailable());
       if ("kind" in purchase) {
@@ -80,6 +50,12 @@ export function makePurchaseIntegration(options: {
         }
         return;
       }
+      const extensions = yield* tx.all(
+        tables.synza_stripe_subscription.where({ purchaseId: purchase.id }),
+      );
+      if (extensions.length > 1) return yield* Effect.fail(incompletePurchaseEvidenceError());
+      if (extensions.length === 0)
+        yield* tx.insert(tables.synza_stripe_subscription, { purchaseId: purchase.id });
       if (purchase.hasBoundSource) {
         yield* readPaidPurchaseSource(tx, tables, purchase.id);
       }
@@ -87,7 +63,7 @@ export function makePurchaseIntegration(options: {
     continuePurchase: Effect.fnUntraced(function* (operationId, invocation) {
       const operation = yield* billingTransaction(options.db, (tx) =>
         Effect.gen(function* () {
-          const rows = yield* tx.all(tables.synza_stripe_subscription.where({ id: operationId }));
+          const rows = yield* readPurchaseOperations(tx, tables, { id: operationId });
           if (rows.length !== 1 || !rows[0])
             return yield* Effect.fail(incompletePurchaseEvidenceError());
           return rows[0];

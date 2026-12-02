@@ -5,11 +5,6 @@ import { SynzaError } from "synza/error";
 import { billingTransaction } from "synza/jazz";
 import { notifySubscriptionChange, type SubscriptionCallbacks } from "synza/subscription";
 
-import {
-  preparePaymentDefaultObservation,
-  retryPaymentDefaultObservation,
-  type PaymentDefaultTables,
-} from "#payment-method/defaultObservation.service.ts";
 import { webhookCompletionError } from "#webhook/acceptance.ts";
 import { sameWebhookProcessingInput } from "#webhook/processing.schema.ts";
 import {
@@ -20,6 +15,7 @@ import {
 } from "#webhook/webhook.storage.ts";
 
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
+import { readPurchaseOperations } from "./purchase.storage.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import { prepareSubscriptionReconciliation } from "./reconciliation.service.ts";
 import { makeSubscriptionRead, type SubscriptionReadTables } from "./subscription.query.ts";
@@ -33,10 +29,7 @@ const unavailableClaim = () =>
 // supplies an accepted claim; the scoped processor owns automatic dispatch.
 export const consumeSubscriptionUpdate = Effect.fnUntraced(function* (
   options: PurchaseExecutionConfig & {
-    readonly tables: PaidPurchaseTables &
-      WebhookTables &
-      PaymentDefaultTables &
-      SubscriptionReadTables;
+    readonly tables: PaidPurchaseTables & WebhookTables & SubscriptionReadTables;
     readonly on?: SubscriptionCallbacks | undefined;
   },
   input: {
@@ -53,9 +46,6 @@ export const consumeSubscriptionUpdate = Effect.fnUntraced(function* (
   const { processingInput } = initial;
   if (processingInput.kind !== "lifecycle") return yield* Effect.fail(unavailableClaim());
   const webhookIdentities = processingInput;
-  const defaults = processingInput.observePaymentDefault
-    ? yield* preparePaymentDefaultObservation(options, processingInput)
-    : undefined;
   const accept = yield* prepareSubscriptionReconciliation(
     options,
     {
@@ -75,10 +65,10 @@ export const consumeSubscriptionUpdate = Effect.fnUntraced(function* (
         return yield* Effect.fail(
           new SynzaError({ code: "CONFLICT", message: "Stored webhook input changed." }),
         );
-      const result = defaults ? yield* defaults.accept(tx, accept(tx)) : yield* accept(tx);
-      const operations = yield* tx.all(
-        options.tables.synza_stripe_subscription.where({ id: webhookIdentities.operationId }),
-      );
+      const result = yield* accept(tx);
+      const operations = yield* readPurchaseOperations(tx, options.tables, {
+        id: webhookIdentities.operationId,
+      });
       const operation = operations[0];
       if (operations.length !== 1 || !operation) return yield* Effect.fail(unavailableClaim());
       const customers = yield* tx.all(
@@ -96,4 +86,4 @@ export const consumeSubscriptionUpdate = Effect.fnUntraced(function* (
       accepted.customerId,
     );
   return { changed: accepted.changed };
-}, retryPaymentDefaultObservation);
+});

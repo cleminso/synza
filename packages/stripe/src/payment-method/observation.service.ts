@@ -10,6 +10,10 @@ import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { resourceId } from "#internal/stripeResource.ts";
+import type {
+  SynzaStripePaymentMethod,
+  SynzaStripePaymentMethodInsert,
+} from "#jazz/managed-app/jazz.generated.ts";
 import {
   decodeWebhookEventInput,
   hasValidWebhookState,
@@ -24,28 +28,12 @@ import {
 } from "./customerOwnership.storage.ts";
 import { CardSummarySchema } from "./paymentMethod.model.ts";
 
-type PaymentMethodRow = {
-  id: string;
-  customerId: string;
-  detachedAt?: Date | null | undefined;
-  observationRevision?: string | null | undefined;
-};
-type PaymentMethodInsert = {
-  customerId: string;
-  paymentMethodId: string;
-  type: string;
-  cardBrand?: string | null | undefined;
-  cardLast4?: string | null | undefined;
-  cardExpMonth?: number | null | undefined;
-  cardExpYear?: number | null | undefined;
-  detachedAt?: Date | null | undefined;
-  observationRevision?: string | null | undefined;
-  recordedAt: Date;
-  updatedAt: Date;
-  syncedAt?: Date | null | undefined;
-};
+type PaymentMethodRow = Pick<
+  SynzaStripePaymentMethod,
+  "id" | "customerId" | "detachedAt" | "observationRevision"
+>;
 export type PaymentMethodObservationTables = PaymentObservationCustomerTables & {
-  synza_stripe_payment_method: TableProxy<PaymentMethodRow, PaymentMethodInsert> & {
+  synza_stripe_payment_method: TableProxy<PaymentMethodRow, SynzaStripePaymentMethodInsert> & {
     where(filter: { paymentMethodId: string }): QueryBuilder<PaymentMethodRow>;
   };
   synza_stripe_webhook_event: WebhookTables["synza_stripe_webhook_event"];
@@ -62,14 +50,6 @@ export class PaymentMethodObservationChanged extends SynzaError {
     super({ code: "CONFLICT", message: "Payment method preparation changed." });
   }
 }
-
-export const retryPaymentMethodObservation = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(
-    Effect.retry({
-      times: 2,
-      while: (error) => error instanceof PaymentMethodObservationChanged,
-    }),
-  );
 
 const readPaymentMethod = Effect.fnUntraced(function* (
   tx: JazzTransaction,
@@ -97,7 +77,6 @@ const hasDetachReceipt = Effect.fnUntraced(function* (
   );
   for (const receipt of receipts) {
     if (
-      receipt.kind !== "paymentMethod" ||
       receipt.paymentMethodId !== paymentMethodId ||
       receipt.type !== "payment_method.detached" ||
       !hasValidWebhookState(receipt)
@@ -135,7 +114,7 @@ export const preparePaymentMethodObservation = Effect.fnUntraced(function* (
         input.type === "payment_method.detached" || receipt || row?.detachedAt != null;
       const owner =
         !terminal && input.stripeCustomerId !== null
-          ? yield* readPaymentObservationCustomer(tx, options.tables, input.stripeCustomerId)
+          ? yield* readPaymentObservationCustomer(tx, options.tables, input.stripeCustomerId, input)
           : undefined;
       return { row, terminal, owner };
     }),
@@ -167,7 +146,7 @@ export const preparePaymentMethodObservation = Effect.fnUntraced(function* (
     const owner =
       initial.owner ??
       (yield* billingTransaction(options.db, (tx) =>
-        readPaymentObservationCustomer(tx, options.tables, currentCustomerId),
+        readPaymentObservationCustomer(tx, options.tables, currentCustomerId, input),
       ).pipe(Effect.mapError(billingOperationError)));
     if (initial.row && initial.row.customerId !== owner.customerId)
       return yield* Effect.fail(paymentObservationUnknown());
@@ -192,8 +171,6 @@ export const preparePaymentMethodObservation = Effect.fnUntraced(function* (
         yield* tx.update(options.tables.synza_stripe_payment_method, current.id, {
           detachedAt: now,
           observationRevision: crypto.randomUUID(),
-          updatedAt: now,
-          syncedAt: now,
         });
       return;
     }
@@ -203,6 +180,7 @@ export const preparePaymentMethodObservation = Effect.fnUntraced(function* (
       tx,
       options.tables,
       prepared.stripeCustomerId,
+      input,
     );
     if (!samePaymentObservationCustomer(prepared.owner, currentOwner))
       return yield* Effect.fail(paymentObservationUnknown());
@@ -211,15 +189,12 @@ export const preparePaymentMethodObservation = Effect.fnUntraced(function* (
       customerId: prepared.owner.customerId,
       paymentMethodId: input.paymentMethodId,
       observationRevision: crypto.randomUUID(),
-      updatedAt: now,
-      syncedAt: now,
     };
     if (current) yield* tx.update(options.tables.synza_stripe_payment_method, current.id, values);
     else
       yield* tx.insert(options.tables.synza_stripe_payment_method, {
         ...values,
         detachedAt: null,
-        recordedAt: now,
       });
   });
   return { accept };

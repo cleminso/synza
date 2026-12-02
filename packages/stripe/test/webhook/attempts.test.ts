@@ -12,6 +12,7 @@ import {
   webhookClaimLeaseMilliseconds,
 } from "#webhook/attempts.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+import { decodeWebhookEventInput } from "#webhook/webhook.storage.ts";
 
 import {
   assertCompactedWebhookWork,
@@ -83,7 +84,6 @@ describe("Webhook attempt acceptance", () => {
             claimId: replacement!.claimId,
             claimedAt: new Date(2_000 + webhookClaimLeaseMilliseconds),
             attemptCount: 2,
-            updatedAt: new Date(2_000 + webhookClaimLeaseMilliseconds),
           },
         ],
       });
@@ -168,7 +168,6 @@ describe("Webhook attempt acceptance", () => {
             claimId: null,
             claimedAt: null,
             blockedReason: "retry_exhausted",
-            updatedAt: new Date(now),
           },
         ],
       });
@@ -189,14 +188,12 @@ describe("Webhook attempt acceptance", () => {
           apiVersion: processingInput.apiVersion,
           accountId: processingInput.accountId,
           livemode: processingInput.livemode,
-          kind: processingInput.kind,
           status: "pending",
           receivedAt: new Date(1_000),
-          updatedAt: new Date(1_000),
         }),
       );
       const before = yield* billingState(db);
-      assert.isNull(before.webhookEvents[0]!.subscriptionId);
+      assert.isNull(before.webhookEvents[0]!.workKind);
       const error = yield* Effect.flip(claimWebhookEvent(options, { eventRowId: legacy.id }));
       assert(error instanceof SynzaError);
       assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
@@ -224,10 +221,13 @@ describe("Webhook attempt acceptance", () => {
         Effect.gen(function* () {
           yield* tx.update(app.synza_stripe_webhook_event, receipt.eventRowId, { claimId: null });
           yield* tx.insert(app.synza_stripe_webhook_event, {
-            ...processingInput,
+            eventId: processingInput.eventId,
+            type: processingInput.type,
+            apiVersion: processingInput.apiVersion,
+            accountId: processingInput.accountId,
+            livemode: processingInput.livemode,
             status: "pending",
             receivedAt: new Date(1_000),
-            updatedAt: new Date(1_000),
           });
         }),
       );
@@ -276,7 +276,6 @@ describe("Webhook attempt acceptance", () => {
           ...emptyWebhookWork,
           claimId: null,
           claimedAt: null,
-          processedAt: new Date(2_000),
         }),
       );
       const completed = yield* billingState(db);
@@ -383,7 +382,7 @@ describe("Webhook attempt acceptance", () => {
         const row = accepted.webhookEvents[0]!;
         assert.strictEqual(row.attemptCount, 1);
         assert.strictEqual(row.status, operation === "claim" ? "processing" : "blocked");
-        assert.deepInclude(row, processingInput);
+        assert.deepStrictEqual(yield* decodeWebhookEventInput(row), processingInput);
         assert.isNull(yield* claimWebhookEvent(options, receipt));
         assert.deepStrictEqual(yield* billingState(db), accepted);
       }),

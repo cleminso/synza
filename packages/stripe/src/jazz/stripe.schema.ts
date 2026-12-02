@@ -15,10 +15,6 @@ export const stripeTables = {
         stripeCustomerId: s.string().optional(),
         /** Keys Synza must clear when absent, including keys from uncertain writes. */
         ownedMetadataKeys: s.array(s.string()).default([]),
-        /** Observed Customer-level invoice default, not the method used by every payment. */
-        defaultPaymentMethodId: s.string().optional(),
-        /** Accepted Customer-default observation; fences provider reads. */
-        paymentDefaultRevision: s.uuid().optional(),
         /** One pending sender on this association; no historical request bodies. */
         pendingRequestId: s.uuid().optional(),
         pendingSenderStopped: s.boolean().optional(),
@@ -28,19 +24,14 @@ export const stripeTables = {
             "syncCustomer",
             "expireCheckout",
             "cancelSchedule",
-            "deleteCustomer",
-            "customerDeleted",
+            "deleteRequested",
+            "deleteVerified",
           )
           .optional(),
-        pendingAccountId: s.string().optional(),
-        pendingLivemode: s.boolean().optional(),
+        /** Immutable destination shared by all work owned by this association. */
+        accountId: s.string().optional(),
+        livemode: s.boolean().optional(),
         pendingTargetId: s.string().optional(),
-        /** First accepted local creation. */
-        recordedAt: s.timestamp(),
-        /** Most recent accepted local write. */
-        updatedAt: s.timestamp(),
-        /** Last accepted provider observation, separate from the outbound checkpoint. */
-        syncedAt: s.timestamp().optional(),
       },
       {
         /** Core billing identity owning this association. */
@@ -56,19 +47,8 @@ export const stripeTables = {
   synza_stripe_subscription: s
     .table(
       {
-        /** Intended Core billing identity. */
-        customerId: s.uuid(),
-        /** Captured exact target; later publication does not redirect this operation. */
-        planVersionId: s.uuid(),
-        /** Immutable normalized billing intent for same-operation reentry. */
-        requestedTransition: s.enum("selectPlan", "resume"),
-        /** Lasting Customer-scoped purchase identity, not a Stripe retry key. */
-        requestKey: s.string().optional(),
-        /** Logical Plan input for self-contained billing-identity replay. */
-        requestedPlanId: s.string().optional(),
-        /** Immutable original destination, present or absent together. */
-        accountId: s.string().optional(),
-        livemode: s.boolean().optional(),
+        /** Core owns captured intent and outcome; this row owns provider work. */
+        purchaseId: s.uuid(),
         /** Verified original upgrade request and invoice, accepted together. */
         upgradeRequestId: s.uuid().optional(),
         upgradeInvoiceId: s.string().optional(),
@@ -78,18 +58,6 @@ export const stripeTables = {
         scheduleUpdateRequestId: s.uuid().optional(),
         /** Verified original source period-end cancellation. */
         sourceCancellationRequestId: s.uuid().optional(),
-        /** Local outcome; accepted scheduling does not establish target activation. */
-        outcome: s.enum(
-          "unresolved",
-          "scheduled",
-          "accepted",
-          "confirmedFailure",
-          "closedWithoutActivation",
-        ),
-        /** Most recent accepted outcome decision. */
-        outcomeRecordedAt: s.timestamp().optional(),
-        /** Sanitized pending, blocked, or terminal explanation. */
-        outcomeReason: s.string().optional(),
         /** Remote Subscription; several operation rows can share this ID. */
         subscriptionId: s.string().optional(),
         /** Remote schedule, when the selected operation uses one. */
@@ -109,10 +77,6 @@ export const stripeTables = {
           .optional(),
         /** Verified provider setting; absence is not false. */
         cancelAtPeriodEnd: s.boolean().optional(),
-        /** Original Core assignment for replacement work. */
-        sourceAssignmentId: s.uuid().optional(),
-        /** Resulting Core assignment once local acceptance is established. */
-        resultAssignmentId: s.uuid().optional(),
         /** Checkout belonging to this original operation. */
         checkoutSessionId: s.string().optional(),
         /** Observed period of the exact applied item, not paid access coverage. */
@@ -121,70 +85,51 @@ export const stripeTables = {
         /** Verified matching identities; immutable version retains commercial terms. */
         appliedSubscriptionItemId: s.string().optional(),
         appliedPriceId: s.string().optional(),
-        /** Observed Subscription-level invoice default. */
-        defaultPaymentMethodId: s.string().optional(),
-        /** Accepted target Subscription-default observation; fences provider reads. */
-        paymentDefaultRevision: s.uuid().optional(),
-        /** Source provider Subscription, distinct from the target Subscription above. */
-        sourceSubscriptionId: s.string().optional(),
+        /** Every accepted current observation advances this fence, even with equal values. */
+        observationRevision: s.uuid().optional(),
         /** Immutable first verified source preparation, before provider mutations. */
         preparedSourceInvoiceId: s.string().optional(),
         preparedSourcePeriodStartsAt: s.timestamp().optional(),
         preparedSourcePeriodEndsAt: s.timestamp().optional(),
         preparedSourceBillingCycleAnchorAt: s.timestamp().optional(),
-        /** Completed prerequisites are not repeated by reentry of the original operation. */
+        /** Completed paid prerequisites or proven never-sent Checkout during removal. */
         clearancePhase: s
-          .enum("scheduleReleased", "cancellationCleared", "cardCollectionConfigured")
+          .enum(
+            "scheduleReleased",
+            "cancellationCleared",
+            "cardCollectionConfigured",
+            "removalBeforeCheckout",
+          )
           .optional(),
         /** One pending action; stable intent and verified resource bindings remain above. */
         pendingRequestId: s.uuid().optional(),
         pendingFirstAttemptAt: s.timestamp().optional(),
         /** A fresh stopped revision fences observations across retries of the same request. */
         pendingSenderRevision: s.uuid().optional(),
-        pendingActionKind: s
+        pendingKind: s
           .enum(
             "checkout",
             "releaseSchedule",
+            "upgrade",
+            "updateSchedule",
             "clearCancellation",
             "configureCardCollection",
-            "upgrade",
             "createSchedule",
-            "updateSchedule",
             "cancelAtPeriodEnd",
           )
           .optional(),
-        pendingTargetId: s.string().optional(),
         pendingSuccessUrl: s.string().optional(),
         pendingCancelUrl: s.string().optional(),
+        pendingTargetId: s.string().optional(),
         pendingProrationSecond: s.int().optional(),
-        /** Temporary supported source-phase snapshot, not the schedule request envelope. */
+        /** Frozen provider settings have variable keys; action readers validate the group. */
         pendingSourcePhase: s.json().optional(),
-        /** First accepted local creation. */
-        recordedAt: s.timestamp(),
-        /** Most recent accepted local write. */
-        updatedAt: s.timestamp(),
-        /** Last accepted provider observation. */
-        syncedAt: s.timestamp().optional(),
       },
       {
-        /** Intended Core billing identity. */
-        customer: s.rel("synza_customers", "customerId"),
-        /** Captured exact target Plan version. */
-        planVersion: s.rel("synza_products", "planVersionId"),
-        /** Original assignment, independent of the remote Subscription lifecycle. */
-        sourceAssignment: s.rel("synza_subscriptions", "sourceAssignmentId"),
-        /** Accepted resulting assignment. */
-        resultAssignment: s.rel("synza_subscriptions", "resultAssignmentId"),
+        purchase: s.rel("synza_purchases", "purchaseId"),
       },
     )
-    .indexOnly([
-      "customerId",
-      "sourceAssignmentId",
-      "checkoutSessionId",
-      "subscriptionId",
-      "subscriptionScheduleId",
-    ])
-    .compositeIndex(["customerId", "requestKey"]),
+    .indexOnly(["purchaseId", "checkoutSessionId", "subscriptionId", "subscriptionScheduleId"]),
 
   /** Local invoice history; provider verification owns payment acceptance. */
   synza_stripe_invoice: s
@@ -216,12 +161,6 @@ export const stripeTables = {
         amountPaid: s.bigint(),
         /** Provider outstanding amount; do not derive it from total minus amountPaid. */
         amountRemaining: s.bigint(),
-        /** First accepted local creation. */
-        recordedAt: s.timestamp(),
-        /** Most recent accepted local write. */
-        updatedAt: s.timestamp(),
-        /** Last accepted invoice and payment projection refresh. */
-        syncedAt: s.timestamp().optional(),
         /** Accepted projection token; fences provider reads prepared before another write. */
         observationRevision: s.uuid().optional(),
       },
@@ -256,12 +195,6 @@ export const stripeTables = {
         detachedAt: s.timestamp().optional(),
         /** Accepted saved-method observation; fences provider reads. */
         observationRevision: s.uuid().optional(),
-        /** First accepted local creation. */
-        recordedAt: s.timestamp(),
-        /** Most recent accepted local write. */
-        updatedAt: s.timestamp(),
-        /** Last accepted provider association observation. */
-        syncedAt: s.timestamp().optional(),
       },
       {
         /** Core Customer owning the saved association. */
@@ -284,30 +217,30 @@ export const stripeTables = {
         accountId: s.string(),
         livemode: s.boolean(),
         apiVersion: s.string(),
-        kind: s.enum(
-          "lifecycle",
-          "invoicePaid",
-          "schedule",
-          "checkoutCompleted",
-          "upgrade",
-          "invoice",
-          "paymentMethod",
-          "paymentDefault",
-        ),
+        invoiceId: s.string().optional(),
+        /** Indexed signed method identity; terminal facts survive Customer removal. */
+        paymentMethodId: s.string().optional(),
+        /** Normalized recovery inputs; cleared atomically at completion. */
+        workKind: s
+          .enum(
+            "lifecycle",
+            "invoicePaid",
+            "schedule",
+            "checkoutCompleted",
+            "upgrade",
+            "invoice",
+            "paymentMethod",
+          )
+          .optional(),
         stripeCustomerId: s.string().optional(),
         subscriptionId: s.string().optional(),
         operationId: s.string().optional(),
         planVersionId: s.string().optional(),
-        checkoutSessionId: s.string().optional(),
-        invoiceId: s.string().optional(),
-        /** Signed Event request key, not metadata correlation. */
-        requestKey: s.string().optional(),
         metadataRequestId: s.string().optional(),
-        observePaymentDefault: s.boolean().optional(),
+        requestKey: s.string().optional(),
         scheduleId: s.string().optional(),
         releasedSubscriptionId: s.string().optional(),
-        /** Indexed signed method identity; terminal facts survive Customer removal. */
-        paymentMethodId: s.string().optional(),
+        checkoutSessionId: s.string().optional(),
         /** Local scheduling state; neither receipt nor an active claim proves completion. */
         status: s.enum("pending", "processing", "processed", "blocked"),
         /** Current worker ownership, checked atomically before accepting local effects. */
@@ -320,10 +253,6 @@ export const stripeTables = {
         blockedReason: s.string().optional(),
         /** First verified local receipt; unchanged on reclaim. */
         receivedAt: s.timestamp(),
-        /** Accepted successful completion, never the time of a failed attempt. */
-        processedAt: s.timestamp().optional(),
-        /** Most recent accepted local write. */
-        updatedAt: s.timestamp(),
       },
       {},
     )
@@ -355,12 +284,6 @@ export const stripeTables = {
         /** One best-effort publication action under the non-expiring claim. */
         pendingPhase: s.enum("product", "price").optional(),
         pendingProductName: s.string().optional(),
-        /** First accepted local creation. */
-        recordedAt: s.timestamp(),
-        /** Most recent accepted local write. */
-        updatedAt: s.timestamp(),
-        /** Last accepted mapping observation; not a complete-readiness flag. */
-        syncedAt: s.timestamp().optional(),
       },
       {
         /** Exact Core Plan version supplying commercial terms. */

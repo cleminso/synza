@@ -1,4 +1,4 @@
-import { DateTime, Effect } from "effect";
+import { Effect } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
@@ -37,8 +37,8 @@ const unknown = () =>
     message: "Invoice observation ownership cannot be established.",
   });
 
-// Only a changed local observation warrants refetching. Never retry an
-// uncertain authority verdict or repeat provider mutations under this policy.
+// Refetch changed local observations, not uncertain authority verdicts or
+// provider mutations. Keep the original webhook claim and bounded retry count.
 export const retryInvoiceObservation = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
     Effect.retry({
@@ -93,7 +93,13 @@ export const prepareInvoiceObservation = Effect.fnUntraced(function* (
         }),
       );
       const association = associations[0];
-      if (associations.length !== 1 || !association) return yield* Effect.fail(unknown());
+      if (
+        associations.length !== 1 ||
+        !association ||
+        association.accountId !== input.accountId ||
+        association.livemode !== input.livemode
+      )
+        return yield* Effect.fail(unknown());
       const customers = yield* tx.all(
         options.tables.synza_customers.where({ id: association.customerId }),
       );
@@ -106,7 +112,6 @@ export const prepareInvoiceObservation = Effect.fnUntraced(function* (
     }),
   ).pipe(Effect.mapError(billingOperationError));
   const expectedRevision = invoiceRevision(initial.invoice);
-  const now = yield* DateTime.nowAsDate;
   const projection = yield* Effect.gen(function* (): Effect.fn.Return<
     InvoiceProjection | undefined,
     SynzaError
@@ -118,7 +123,6 @@ export const prepareInvoiceObservation = Effect.fnUntraced(function* (
       invoiceId: input.invoiceId,
       stripeCustomerId,
       livemode: input.livemode,
-      now,
     });
   });
   const accept = Effect.fnUntraced(function* <A, E>(
@@ -128,7 +132,12 @@ export const prepareInvoiceObservation = Effect.fnUntraced(function* (
     const associations = yield* tx.all(
       options.tables.synza_stripe_customer.where({ stripeCustomerId }),
     );
-    if (associations.length !== 1 || associations[0]?.customerId !== initial.customer.id)
+    if (
+      associations.length !== 1 ||
+      associations[0]?.customerId !== initial.customer.id ||
+      associations[0]?.accountId !== input.accountId ||
+      associations[0]?.livemode !== input.livemode
+    )
       return yield* Effect.fail(unknown());
     const customers = yield* tx.all(
       options.tables.synza_customers.where({ id: initial.customer.id }),
@@ -143,7 +152,6 @@ export const prepareInvoiceObservation = Effect.fnUntraced(function* (
         invoiceId: input.invoiceId,
         customerRowId: initial.customer.id,
         expectedRevision,
-        now,
       });
     const result = yield* business;
     // Removal may delete Customer-owned invoice history. Never recreate it.
@@ -158,7 +166,6 @@ export const prepareInvoiceObservation = Effect.fnUntraced(function* (
         customerRowId: initial.customer.id,
         expectedRevision,
         invoice: projection,
-        now,
         scope: input,
       });
     }

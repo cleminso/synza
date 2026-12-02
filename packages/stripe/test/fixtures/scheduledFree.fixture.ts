@@ -90,8 +90,6 @@ export const seedScheduledFree = Effect.fnUntraced(function* (db: JazzDb) {
       stripePriceId,
       mappingVerifiedAt: start,
       publicationScope: "acct_local:false",
-      recordedAt: start,
-      updatedAt: start,
     }),
   );
   yield* acceptReadyVersions(db, app, versions, (tx, version) =>
@@ -113,8 +111,8 @@ export const seedScheduledFree = Effect.fnUntraced(function* (db: JazzDb) {
       yield* tx.insert(app.synza_stripe_customer, {
         customerId: customerRowId,
         stripeCustomerId,
-        recordedAt: start,
-        updatedAt: start,
+        accountId: "acct_local",
+        livemode: false,
       });
       // Terms and finite paid coverage are seeded facts. No payment verifier runs here.
       const sourceAssignmentId = yield* activatePaidAssignment(tx, app, {
@@ -124,25 +122,24 @@ export const seedScheduledFree = Effect.fnUntraced(function* (db: JazzDb) {
         now: start,
         verifiedCoverage: { startsAt: start, endsAt: end, verifiedAt: start },
       });
-      const sourceOperation = yield* tx.insert(app.synza_stripe_subscription, {
+      const sourceOperation = yield* tx.insert(app.synza_purchases, {
         customerId: customerRowId,
         planVersionId: paidVersionId,
-        requestedTransition: "selectPlan",
-        requestedPlanId: "paid",
-        accountId: "acct_local",
-        livemode: false,
+        requestKey: crypto.randomUUID(),
         outcome: "accepted",
-        outcomeRecordedAt: start,
-        subscriptionId,
         resultAssignmentId: sourceAssignmentId,
+        admittedAt: start,
+      });
+      yield* tx.insert(app.synza_stripe_subscription, {
+        purchaseId: sourceOperation.id,
+        subscriptionId,
         appliedSubscriptionItemId: subscriptionItemId,
         appliedPriceId: stripePriceId,
         status: "active",
         cancelAtPeriodEnd: false,
         currentPeriodStartAt: start,
         currentPeriodEndAt: end,
-        recordedAt: start,
-        updatedAt: start,
+        observationRevision: crypto.randomUUID(),
       });
       return { sourceAssignmentId, sourceOperationId: sourceOperation.id };
     }),
@@ -169,31 +166,27 @@ export const seedScheduledFree = Effect.fnUntraced(function* (db: JazzDb) {
         now: scheduled,
         scheduledFor: end,
       });
-      const operation = yield* tx.insert(app.synza_stripe_subscription, {
+      const operation = yield* tx.insert(app.synza_purchases, {
         customerId: customerRowId,
         planVersionId: freeVersionId,
-        requestedTransition: "selectPlan",
-        requestedPlanId: "free",
-        accountId: "acct_local",
-        livemode: false,
-        sourceCancellationRequestId: requestId,
+        requestKey: crypto.randomUUID(),
         outcome: "scheduled",
-        outcomeRecordedAt: scheduled,
         sourceAssignmentId: source.sourceAssignmentId,
         resultAssignmentId: targetAssignmentId,
-        sourceSubscriptionId: subscriptionId,
+        admittedAt: scheduled,
+      });
+      yield* tx.insert(app.synza_stripe_subscription, {
+        purchaseId: operation.id,
+        sourceCancellationRequestId: requestId,
         preparedSourcePeriodStartsAt: new Date(sourceStartsAt),
         preparedSourcePeriodEndsAt: new Date(boundary),
         preparedSourceBillingCycleAnchorAt: new Date(sourceStartsAt),
-        recordedAt: scheduled,
-        updatedAt: scheduled,
       });
       return { targetAssignmentId, operationId: operation.id };
     }),
   );
   const input = {
     kind: "lifecycle",
-    observePaymentDefault: null,
     eventId: "evt_scheduled_free",
     type: "customer.subscription.updated",
     apiVersion: stripeApiVersion,

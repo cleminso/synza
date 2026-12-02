@@ -23,12 +23,16 @@ type CustomerActionFields =
   | "pendingRequestId"
   | "pendingPhase"
   | "pendingSenderStopped"
-  | "pendingAccountId"
-  | "pendingLivemode"
   | "pendingTargetId";
 type Association = Pick<
   SynzaStripeCustomer,
-  CustomerActionFields | "id" | "customerId" | "stripeCustomerId" | "ownedMetadataKeys"
+  | CustomerActionFields
+  | "id"
+  | "customerId"
+  | "stripeCustomerId"
+  | "ownedMetadataKeys"
+  | "accountId"
+  | "livemode"
 >;
 export type AssociationInsert = Pick<
   SynzaStripeCustomerInsert,
@@ -36,22 +40,20 @@ export type AssociationInsert = Pick<
   | "customerId"
   | "stripeCustomerId"
   | "ownedMetadataKeys"
-  | "recordedAt"
-  | "updatedAt"
+  | "accountId"
+  | "livemode"
 >;
 
 export const clearCustomerAction = {
   pendingRequestId: null,
   pendingPhase: null,
   pendingSenderStopped: null,
-  pendingAccountId: null,
-  pendingLivemode: null,
   pendingTargetId: null,
 } as const satisfies Partial<AssociationInsert>;
 
 const requestIdSchema = Schema.String.check(Schema.isUUID());
 export function readCustomerAction(
-  row: Pick<Association, CustomerActionFields | "stripeCustomerId">,
+  row: Pick<Association, CustomerActionFields | "stripeCustomerId" | "accountId" | "livemode">,
 ) {
   if (row.pendingPhase === null) {
     if (Object.keys(clearCustomerAction).some((key) => row[key as CustomerActionFields] !== null))
@@ -65,22 +67,22 @@ export function readCustomerAction(
       "syncCustomer",
       "expireCheckout",
       "cancelSchedule",
-      "deleteCustomer",
-      "customerDeleted",
+      "deleteRequested",
+      "deleteVerified",
     ].includes(row.pendingPhase) ||
-    !row.pendingAccountId ||
-    typeof row.pendingLivemode !== "boolean" ||
+    !row.accountId ||
+    typeof row.livemode !== "boolean" ||
     typeof row.pendingSenderStopped !== "boolean" ||
     (row.pendingPhase !== "createCustomer" && !row.stripeCustomerId) ||
     (cleanup ? !row.pendingTargetId : row.pendingTargetId !== null) ||
-    (row.pendingPhase === "customerDeleted" && !row.pendingSenderStopped)
+    (row.pendingPhase === "deleteVerified" && !row.pendingSenderStopped)
   )
     throw new Error("Customer action identity is incomplete.");
   return {
     requestId: Schema.decodeUnknownSync(requestIdSchema)(row.pendingRequestId),
     phase: row.pendingPhase,
-    accountId: row.pendingAccountId,
-    livemode: row.pendingLivemode,
+    accountId: row.accountId,
+    livemode: row.livemode,
     senderStopped: row.pendingSenderStopped,
     // Only cleanup targets are independent of the verified Customer binding.
     targetId: cleanup ? row.pendingTargetId : row.stripeCustomerId,
@@ -88,7 +90,7 @@ export function readCustomerAction(
 }
 export type CustomerAction = NonNullable<ReturnType<typeof readCustomerAction>>;
 export type StripeCustomerTables = CustomerTables &
-  Pick<PurchaseTables, "synza_subscriptions" | "synza_stripe_product"> & {
+  PurchaseTables & {
     synza_stripe_customer: TableProxy<Association, AssociationInsert> & {
       where(
         filter: { customerId: string } | { stripeCustomerId: string },

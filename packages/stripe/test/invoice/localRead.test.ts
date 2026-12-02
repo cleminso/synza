@@ -17,8 +17,6 @@ it.effect("reads visible Customer invoices in contract order with exact basic su
     const customer = yield* billingTransaction(db, (tx) =>
       tx.insert(app.synza_customers, {
         customerId: "invoice-customer",
-        recordedAt: instant,
-        updatedAt: instant,
       }),
     );
     assert.deepStrictEqual(
@@ -28,8 +26,6 @@ it.effect("reads visible Customer invoices in contract order with exact basic su
     const other = yield* billingTransaction(db, (tx) =>
       tx.insert(app.synza_customers, {
         customerId: "other",
-        recordedAt: instant,
-        updatedAt: instant,
       }),
     );
     const insert = (invoiceId: string, customerId: string, createdAt: Date) =>
@@ -44,8 +40,6 @@ it.effect("reads visible Customer invoices in contract order with exact basic su
           total: -9007199254740993n,
           amountPaid: 1n,
           amountRemaining: 42n,
-          recordedAt: instant,
-          updatedAt: instant,
         }),
       );
     yield* insert("in_b", customer.id, instant);

@@ -7,11 +7,7 @@ import type { SubscriptionCallbacks } from "synza/subscription";
 
 import { consumeCheckoutCompleted } from "#checkout/consumeCompletedNotification.ts";
 import { consumeInvoiceObservation } from "#invoice/consumeNotification.ts";
-import {
-  consumePaymentMethodObservation,
-  consumePaymentDefaultObservation,
-} from "#payment-method/consumeNotification.ts";
-import type { PaymentDefaultTables } from "#payment-method/defaultObservation.service.ts";
+import { consumePaymentMethodObservation } from "#payment-method/consumeNotification.ts";
 import type { PaymentMethodObservationTables } from "#payment-method/observation.service.ts";
 import { consumeSubscriptionUpdate } from "#subscription/consumeLifecycleNotification.ts";
 import { consumeScheduleNotification } from "#subscription/consumeScheduleNotification.ts";
@@ -40,7 +36,6 @@ export type StripeProcessor<E = SynzaError> = {
 
 export type StripeProcessorTables = PaidPurchaseTables &
   SubscriptionReadTables &
-  PaymentDefaultTables &
   PaymentMethodObservationTables &
   WebhookDiscoveryTables;
 
@@ -199,8 +194,6 @@ function consumeClaim(
   switch (kind) {
     case "paymentMethod":
       return consumePaymentMethodObservation(options, claim);
-    case "paymentDefault":
-      return consumePaymentDefaultObservation(options, claim);
     case "invoice":
       return consumeInvoiceObservation(options, claim);
     case "upgrade":

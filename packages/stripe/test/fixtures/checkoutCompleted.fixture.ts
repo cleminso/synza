@@ -41,20 +41,18 @@ export const seedCheckoutCompleted = Effect.fnUntraced(function* (db: JazzDb) {
       yield* tx.insert(app.synza_stripe_customer, {
         customerId: customer.id,
         stripeCustomerId,
-        recordedAt: now,
-        updatedAt: now,
-      });
-      const operation = yield* tx.insert(app.synza_stripe_subscription, {
-        customerId: customer.id,
-        planVersionId: history.paidVersionId,
-        requestedTransition: "selectPlan",
-        requestKey: crypto.randomUUID(),
-        requestedPlanId: "paid",
         accountId: "acct_local",
         livemode: false,
+      });
+      const operation = yield* tx.insert(app.synza_purchases, {
+        customerId: customer.id,
+        planVersionId: history.paidVersionId,
+        requestKey: crypto.randomUUID(),
         outcome: "unresolved",
-        recordedAt: now,
-        updatedAt: now,
+        admittedAt: now,
+      });
+      const extension = yield* tx.insert(app.synza_stripe_subscription, {
+        purchaseId: operation.id,
       });
       const metadata = {
         [operationMetadataKey]: operation.id,
@@ -86,11 +84,11 @@ export const seedCheckoutCompleted = Effect.fnUntraced(function* (db: JazzDb) {
           subscription_data: { metadata },
         },
       } satisfies RequestStep;
-      yield* tx.update(app.synza_stripe_subscription, operation.id, {
+      yield* tx.update(app.synza_stripe_subscription, extension.id, {
         pendingRequestId: request.requestId,
         pendingFirstAttemptAt: request.firstAttemptAt,
         pendingSenderRevision: request.senderRevision,
-        pendingActionKind: "checkout",
+        pendingKind: "checkout",
         pendingSuccessUrl: "https://example.test/success",
         pendingCancelUrl: "https://example.test/cancel",
       });

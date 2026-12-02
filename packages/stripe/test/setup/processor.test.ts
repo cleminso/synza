@@ -8,6 +8,7 @@ import { makeStripeProcessor } from "#setup/stripe.processor.ts";
 import { startSynzaRuntime } from "#test/synza/synza.runtime.ts";
 import { claimWebhookEvent, webhookClaimLeaseMilliseconds } from "#webhook/attempts.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+import { decodeWebhookEventInput } from "#webhook/webhook.storage.ts";
 
 import { openWebhookStore, processingInput } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
@@ -60,34 +61,6 @@ describe("Stripe processor lifecycle", () => {
       assert.strictEqual(rows[0]!.status, "pending");
       assert.strictEqual(rows[0]!.attemptCount, 0);
     }),
-  );
-
-  // @lat: [[stripeExecution#Processing and recovery decisions]]
-  it.effect(
-    "discovers receipts present before startup and blocks missing evidence without provider work",
-    () =>
-      Effect.gen(function* () {
-        const db = yield* openWebhookStore();
-        providerRequests.length = 0;
-        const options = processorOptions(db);
-        const receipt = yield* receiveWebhookEvent(options, processingInput);
-        const processor = yield* makeStripeProcessor(options);
-        yield* startSynzaRuntime(processor);
-        yield* Stream.runHead(
-          db
-            .stream(app.synza_stripe_webhook_event.where({ id: receipt.eventRowId }))
-            .pipe(Stream.filter((rows) => rows[0]?.status === "blocked")),
-        );
-        const rows = yield* db.all(
-          app.synza_stripe_webhook_event.where({ id: receipt.eventRowId }),
-        );
-        assert.strictEqual(rows[0]!.status, "blocked");
-        assert.strictEqual(rows[0]!.attemptCount, 1);
-        assert.strictEqual(rows[0]!.blockedReason, "evidence_unavailable");
-        assert.isNull(rows[0]!.processedAt);
-        assert.deepInclude(rows[0]!, processingInput);
-        assert.isEmpty(providerRequests);
-      }),
   );
 
   it.effect.each([1, 2] as const)(
@@ -147,7 +120,7 @@ describe("Stripe processor lifecycle", () => {
         assert.strictEqual(row.status, "pending");
         assert.strictEqual(row.attemptCount, 0);
         assert.isNull(row.claimId);
-        assert.deepInclude(row, processingInput);
+        assert.deepStrictEqual(yield* decodeWebhookEventInput(row), processingInput);
         assert.isEmpty(providerRequests);
       }),
   );
@@ -207,7 +180,7 @@ describe("Stripe processor lifecycle", () => {
       ))[0]!;
       assert.strictEqual(row.attemptCount, 1);
       assert.strictEqual(row.blockedReason, "evidence_unavailable");
-      assert.deepInclude(row, processingInput);
+      assert.deepStrictEqual(yield* decodeWebhookEventInput(row), processingInput);
       assert.isEmpty(providerRequests);
     }),
   );
@@ -326,7 +299,7 @@ describe("Stripe processor lifecycle", () => {
               ))[0]!;
               assert.strictEqual(row.status, "pending");
               assert.strictEqual(row.attemptCount, 0);
-              assert.deepInclude(row, input);
+              assert.deepStrictEqual(yield* decodeWebhookEventInput(row), input);
             }
           }
           yield* Deferred.await(idle);
@@ -485,8 +458,8 @@ describe("Stripe processor lifecycle", () => {
         assert.strictEqual(row.attemptCount, boundary === "claim" ? 0 : 1);
         if (boundary === "failurePersistence") assert.isString(row.claimId);
         else assert.isNull(row.claimId);
-        assert.isNull(row.processedAt);
-        assert.deepInclude(row, processingInput);
+        assert.isFalse(Object.hasOwn(row, "processedAt"));
+        assert.deepStrictEqual(yield* decodeWebhookEventInput(row), processingInput);
         assert.isEmpty(providerRequests);
       }),
   );
@@ -548,7 +521,7 @@ describe("Stripe processor lifecycle", () => {
       assert.strictEqual(original.status, "processing");
       assert.strictEqual(original.claimId, replacementClaimId);
       assert.strictEqual(original.attemptCount, 2);
-      assert.isNull(original.processedAt);
+      assert.isFalse(Object.hasOwn(original, "processedAt"));
     }),
   );
 

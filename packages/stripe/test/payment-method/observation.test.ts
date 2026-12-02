@@ -45,7 +45,7 @@ it.effect("accepts complete card and non-card summaries without changing billing
       );
       assert.isNull(stored.detachedAt);
       assert.isString(stored.observationRevision);
-      assert.instanceOf(stored.syncedAt, Date);
+      assert.isFalse(Object.hasOwn(stored, "syncedAt"));
       assert.deepStrictEqual(after.customers, before.customers);
       assert.deepStrictEqual(after.subscriptions, before.subscriptions);
       assert.deepStrictEqual(after.entitlements, before.entitlements);
@@ -353,7 +353,7 @@ it.effect("rolls back a summary on completion failure and reenters with the same
       detachedAt: null,
     });
     assert.isString(method.observationRevision);
-    assert.instanceOf(method.syncedAt, Date);
+    assert.isFalse(Object.hasOwn(method, "syncedAt"));
     assert.lengthOf(after.webhookEvents, 1);
     const originalReceipt = before.webhookEvents[0]!;
     const receipt = after.webhookEvents[0]!;
@@ -361,7 +361,6 @@ it.effect("rolls back a summary on completion failure and reenters with the same
       id: claim.eventRowId,
       eventId: "evt_rollback",
       type: originalReceipt.type,
-      kind: originalReceipt.kind,
       accountId: originalReceipt.accountId,
       livemode: originalReceipt.livemode,
       apiVersion: originalReceipt.apiVersion,
@@ -372,7 +371,7 @@ it.effect("rolls back a summary on completion failure and reenters with the same
       claimedAt: null,
       blockedReason: null,
     });
-    assert.instanceOf(receipt.processedAt, Date);
+    assert.isFalse(Object.hasOwn(receipt, "processedAt"));
     assert.isFalse(Object.hasOwn(receipt, "recordedAt"));
     assert.isFalse(Object.hasOwn(receipt, "error"));
     assertCompactedWebhookWork(receipt);

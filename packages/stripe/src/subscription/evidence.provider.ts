@@ -393,7 +393,6 @@ const verifySubscriptionInvoice = Effect.fnUntraced(function* (
           total: signedAmount(invoice.total),
           amountPaid: amount(invoice.amount_paid),
           amountRemaining: amount(invoice.amount_remaining),
-          syncedAt: new Date(verifiedAt),
         },
       };
     },

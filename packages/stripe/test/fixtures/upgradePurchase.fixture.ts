@@ -53,8 +53,6 @@ export const seedUpgradePurchase = Effect.fnUntraced(function* (db: JazzDb) {
         stripePriceId: "price_higher",
         mappingVerifiedAt: now,
         publicationScope: "acct_local:false",
-        recordedAt: now,
-        updatedAt: now,
       });
       yield* tx.insert(app.synza_stripe_product, {
         planId: "highest",
@@ -63,21 +61,16 @@ export const seedUpgradePurchase = Effect.fnUntraced(function* (db: JazzDb) {
         stripePriceId: "price_highest",
         mappingVerifiedAt: now,
         publicationScope: "acct_local:false",
-        recordedAt: now,
-        updatedAt: now,
       });
-      const operation = yield* tx.insert(app.synza_stripe_subscription, {
+      const operation = yield* tx.insert(app.synza_purchases, {
         customerId: seed.customerRowId,
         planVersionId: target.id,
-        requestedTransition: "selectPlan",
         requestKey,
-        requestedPlanId: "higher",
         outcome: "unresolved",
         sourceAssignmentId: seed.sourceAssignmentId,
-        sourceSubscriptionId: seed.subscriptionId,
-        recordedAt: now,
-        updatedAt: now,
+        admittedAt: now,
       });
+      yield* tx.insert(app.synza_stripe_subscription, { purchaseId: operation.id });
       return operation.id;
     }),
   );

@@ -19,13 +19,14 @@ Read the governing contracts before selecting fields or indexes.
 
 Describe how accepted billing facts are represented, not new billing behavior.
 
-- Include fields for display, lifecycle inspection, synchronization, diagnostics, and testing.
+- Retain fields required by accepted behavior, recovery, or selected reads. Inspection alone does not justify generic timestamps.
 - Remove unused fields, ambiguous flags, and duplicate representations of the same responsibility. Keep core facts distinct from provider observations.
 - For each table, record its purpose, fields, types, nullability, defaults, and relationships.
 - Link uniqueness and write constraints to their governing invariants and acceptance contracts.
 - Justify indexes through required queries. Do not infer uniqueness from an ordinary index.
 - Mark proposed fields and unresolved choices. Do not fill gaps with assumed defaults.
 - Link lifecycle, retention, and migration requirements to their owners instead of repeating them.
+- Keep fixed recovery facts readable as inline columns in host-generated schemas, following Jazz's Better Auth adapter pattern. Reserve JSON for variable structured inputs.
 
 ## Representation status
 
@@ -33,11 +34,16 @@ Keep owner-local values in the existing tables. Current-period state supports al
 
 | Stored facts | Status and direction |
 | --- | --- |
-| Current allowance period | Native `limit`, `baseConsumed`, `anchorAt`, `periodId`, `periodOrdinal`, and `periodGranted` hold current state. Derive remaining units; do not store a second total. |
-| Report decisions | Retain normalized intent, success or refusal, and consumed quantity. Do not persist receipt `deductions`; historical allocation attribution is not required for replay. |
+| Current allowance period | Retain `baseConsumed`, `anchorAt`, `periodId`, `periodOrdinal`, and `periodGranted`. Derive the earned limit from immutable inclusion terms and `periodGranted`, then derive remaining units. |
+| Report decisions | Retain Customer, attempt identity, Feature, normalized amount, and success. Derive consumed quantity as the amount on success, otherwise zero. Store no decision timestamp, order, or `deductions`. |
+| Purchase attempts | Core owns admission, occupancy, storage, and replay. Retain the nine fields below; Stripe keeps a separate provider extension. |
 | Accepted coverage | Native `coverageEndsAt` bounds continuous coverage from `effectiveAt` under [[subscriptions#Accepted access]]. |
 
-The [native schema](../../packages/synza/src/jazz/billing.schema.ts) uses the existing tables. [[stripe#Payment coverage evidence|Stripe payment outcomes]] remain separate from allowance accounting.
+These are approved representation targets, not validation claims. The [implementation ledger](../../todo.md/subscriptions.md#transition-implementation) owns the cross-package audit refactor. [[stripe#Payment coverage evidence|Stripe payment outcomes]] remain separate from allowance accounting.
+
+Remove generic `recordedAt`, `updatedAt`, and `syncedAt` columns from core and Stripe-owned records. Keep required lifecycle instants, periods, cutoffs, retry origins, purchase `admittedAt`, invoice `createdAt`, and webhook receipt and claim times.
+
+Assignment acceptance uses lifecycle sequence presence, not `activationAcceptedAt`. Preserve distinct activation and end sequences, coverage, and `endedAt`. Follow [[subscriptions#Accepted access|activation timing]]. Keep assignment predecessor and phase query denormalizations.
 
 For an activated assignment, null `coverageEndsAt` means open-ended coverage. Lifecycle and activation facts distinguish unactivated assignments from open-ended coverage. Keep `endedAt` separate; it can stop eligibility before coverage expires.
 
@@ -51,12 +57,12 @@ Evidence: Jazz's [schema builders](https://github.com/garden-co/jazz/blob/5eeabf
 
 ### Embedded JSON encoding
 
-Effect Schemas provide one definition for stored shapes, validation, inferred types, and generated JSON Schema. This avoids divergent declarations.
+Declare fixed stored facts directly in Jazz schemas. Validate action-specific groups at storage boundaries without reconstructing a second storage model.
 
 - JSON quantities use decimal strings because JSON cannot hold native `bigint`. Convert directly to `bigint` at accounting boundaries, never through `number`.
 - Instants use UTC text in `YYYY-MM-DDTHH:mm:ss.sssZ` form so JSON preserves their precision.
 - Nullable fields are explicit nulls. Provider collections distinguish unobserved null from observed empty `[]`.
-- Generate Jazz definitions with `Schema.toStandardJSONSchemaV1`. Payload schemas describe structure; encoding validation and conversion belong at actual read/write boundaries, not a separate public codec API.
+- Use plain `s.json()` for variable object inputs such as the retained schedule source phase. Validate these inputs at read/write boundaries; do not export verbose generated JSON Schemas or a separate public codec API.
 
 The billing representation targets fresh stores with replacement generated baselines. It requires no existing-store migration or legacy decoder. General [[setup#Integration configuration and lifecycle#Host-managed generation|whole-app migration ownership]] is unchanged.
 
@@ -85,8 +91,11 @@ These working physical names represent the responsibilities in [[storage#Billing
 | `synza_subscriptions` | Accepted exact-Plan-version assignments, not provider subscription mirrors. See [[subscriptions#Assignment identity]]. |
 | `synza_entitlements` | Feature allocations and their accounting. See [[allowances#Allocations and access]]. |
 | `synza_report_receipts` | Lasting report decisions while the Customer is retained, including successes and refusals. See [[allowances#Report identity and replay]]. |
+| `synza_purchases` | Core-owned purchase admission, occupancy, and retained replay. See [[purchases#Identity and captured intent]]. |
 
-A separate core `subscription_receipts` table is not selected.
+The purchase record has exactly `id`, `customerId`, `requestKey`, `planVersionId`, `sourceAssignmentId`, `outcome`, `resultAssignmentId`, `admittedAt`, and `terminalReason`. Source, result, and terminal reason are nullable until applicable. No extra refusal-receipt table is selected.
+
+Derive the requested logical Plan from the retained exact version. Terminal replay may read that version in the transaction; it never selects the current version. Derive selection versus resume from immutable captured assignment identity.
 
 ### Customer identifiers
 

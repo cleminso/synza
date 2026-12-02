@@ -5,13 +5,12 @@ import { Jazz, type JazzDb } from "jazz-tools/effect";
 
 import { feature, plan } from "#catalog/catalog.model.ts";
 import { acceptReadyVersions, retainCatalogVersions } from "#catalog/catalog.service.ts";
-import { mapStorageError } from "#customer/customer.ts";
 import { upsertCustomer } from "#customer/upsertCustomer.command.ts";
 import { SynzaError } from "#error/synzaError.ts";
 import { setupHttpCustomer } from "#http/setupCustomer.service.ts";
 import type {
   PurchaseOperationFacts,
-  PurchaseStore,
+  PurchaseIntegration,
 } from "#subscription/purchaseIntegration.model.ts";
 import { selectSubscription } from "#subscription/subscribe.service.ts";
 
@@ -52,10 +51,19 @@ const openStore = Effect.fnUntraced(function* () {
     ],
   });
   yield* acceptReadyVersions(db, app, versions, () => Effect.die("Free Plan."));
-  let retained: PurchaseOperationFacts | undefined;
-  const integration: PurchaseStore<SynzaError> = {
-    find: () => Effect.succeed(retained ? [retained] : []),
-    list: () => Effect.succeed([]),
+  const paid = yield* db.insert(app.synza_products, {
+    planId: "paid",
+    version: 1n,
+    amountMinor: 1000n,
+    currency: "usd",
+    billingInterval: "month",
+    taxTreatment: "exclusive",
+  });
+  const integration: Pick<
+    PurchaseIntegration<SynzaError>,
+    "readSource" | "hasUnresolvedRequests"
+  > = {
+    hasUnresolvedRequests: () => Effect.succeed(false),
     readSource: () => Effect.succeed({ hasBinding: false, futureIntent: "none" }),
   };
   const options = {
@@ -67,23 +75,16 @@ const openStore = Effect.fnUntraced(function* () {
     returnUrlBase: "https://old.example",
     approvedReturnOrigins: ["https://old.example", "https://new.example"],
   };
-  const retain = (customerId: string, outcome: PurchaseOperationFacts["outcome"]) => {
-    retained = {
-      id: "operation",
+  const retain = (customerId: string, outcome: PurchaseOperationFacts["outcome"]) =>
+    db.insert(app.synza_purchases, {
       customerId,
-      planVersionId: "version",
+      planVersionId: paid.id,
       requestKey: "key",
-      requestedTransition: "selectPlan",
       outcome,
-      requestedPlanId: "paid",
       sourceAssignmentId: null,
-      resultAssignmentId: "assignment",
-      recordedAt: new Date(),
-      hasBoundSource: false,
-      localOnly: false,
-    };
-    return retained;
-  };
+      resultAssignmentId: null,
+      admittedAt: new Date(),
+    });
   return { db, options, retain };
 });
 
@@ -94,7 +95,7 @@ describe("automatic HTTP Customer setup", () => {
       Effect.gen(function* () {
         const { db, options, retain } = yield* openStore();
         yield* upsertCustomer(db, app, { id: "customer" }, provider);
-        retain((yield* db.all(app.synza_customers))[0]!.id, outcome);
+        yield* retain((yield* db.all(app.synza_customers))[0]!.id, outcome);
         const before = yield* db.all(app.synza_subscriptions);
         const unexpected = () => Effect.die("Terminal replay must not execute a purchase.");
         const result = yield* selectSubscription(
@@ -104,8 +105,6 @@ describe("automatic HTTP Customer setup", () => {
             approvedReturnOrigins: [],
             integration: {
               ...options.purchaseIntegration,
-              insert: unexpected,
-              recordOutcome: unexpected,
               assertExecutable: unexpected,
               continuePurchase: unexpected,
             },
@@ -249,7 +248,7 @@ describe("automatic HTTP Customer setup", () => {
             yield* tx.delete(app.synza_subscriptions, assignment.id);
         }),
       );
-      retain(customer.id, outcome);
+      yield* retain(customer.id, outcome);
       const before = yield* db.all(app.synza_customers);
       const assignments = yield* db.all(app.synza_subscriptions);
       const entitlements = yield* db.all(app.synza_entitlements);
@@ -285,7 +284,7 @@ describe("automatic HTTP Customer setup", () => {
       const customer = (yield* db.all(app.synza_customers))[0]!;
       const assignment = (yield* db.all(app.synza_subscriptions))[0]!;
       yield* db.serializableTransaction((tx) => tx.delete(app.synza_subscriptions, assignment.id));
-      retain(customer.id, "unresolved");
+      yield* retain(customer.id, "unresolved");
       const before = yield* db.all(app.synza_customers);
       const result = yield* Effect.result(
         setupHttpCustomer(
@@ -306,7 +305,7 @@ describe("automatic HTTP Customer setup", () => {
       const { db, options, retain } = yield* openStore();
       yield* upsertCustomer(db, app, { id: "customer" }, provider);
       const customer = (yield* db.all(app.synza_customers))[0]!;
-      retain(customer.id, "unresolved");
+      yield* retain(customer.id, "unresolved");
       yield* db.serializableTransaction((tx) =>
         tx.update(app.synza_customers, customer.id, { removalId: crypto.randomUUID() }),
       );
@@ -324,7 +323,7 @@ describe("automatic HTTP Customer setup", () => {
       Effect.gen(function* () {
         const { db, options, retain } = yield* openStore();
         yield* upsertCustomer(db, app, { id: "customer", name: "Original" }, provider);
-        retain((yield* db.all(app.synza_customers))[0]!.id, "accepted");
+        yield* retain((yield* db.all(app.synza_customers))[0]!.id, "accepted");
         const before = yield* db.all(app.synza_customers);
         const result = yield* Effect.result(
           setupHttpCustomer(
@@ -353,12 +352,11 @@ describe("automatic HTTP Customer setup", () => {
   // A retained key captured after identify must invalidate setup's earlier decision.
   it.live("rechecks a concurrent retained key before accepting profile or default changes", () =>
     Effect.gen(function* () {
-      const { db, options, retain } = yield* openStore();
+      const { db, options } = yield* openStore();
       yield* upsertCustomer(db, app, { id: "customer", name: "Original" }, provider);
       const customer = (yield* db.all(app.synza_customers))[0]!;
       const assignment = (yield* db.all(app.synza_subscriptions))[0]!;
       yield* db.serializableTransaction((tx) => tx.delete(app.synza_subscriptions, assignment.id));
-      const operation = retain(customer.id, "unresolved");
       const decided = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined).pipe(Effect.asVoid));
@@ -379,7 +377,6 @@ describe("automatic HTTP Customer setup", () => {
             ),
           ),
       };
-      const keys: string[] = [];
       const notifications: string[] = [];
       const setup = yield* setupHttpCustomer(
         {
@@ -390,44 +387,36 @@ describe("automatic HTTP Customer setup", () => {
               notifications.push(payload.customerId);
             },
           },
-          purchaseIntegration: {
-            ...options.purchaseIntegration,
-            find: (tx, customerId, requestKey) =>
-              Effect.gen(function* () {
-                keys.push(requestKey);
-                const row = (yield* tx.all(app.synza_customers.where({ id: customerId })))[0]!;
-                return row.metadata === null
-                  ? []
-                  : [
-                      {
-                        ...operation,
-                        requestKey,
-                        requestedPlanId: "different",
-                      },
-                    ];
-              }).pipe(Effect.mapError((error) => new SynzaError(mapStorageError(error)))),
-          },
         },
         { customerId: "customer", name: "Must not patch" },
         {
           action: "subscribe",
-          input: { planId: "paid", successUrl: "/success", cancelUrl: "/cancel" },
+          input: {
+            planId: "paid",
+            requestKey: "concurrent",
+            successUrl: "/success",
+            cancelUrl: "/cancel",
+          },
         },
       ).pipe(Effect.result, Effect.forkChild);
       yield* Deferred.await(decided);
       assert.deepStrictEqual(notifications, []);
-      yield* db.serializableTransaction((tx) =>
-        tx.update(app.synza_customers, customer.id, { metadata: { retained: "yes" } }),
-      );
+      const other = yield* db.insert(app.synza_products, { planId: "different", version: 1n });
+      yield* db.insert(app.synza_purchases, {
+        customerId: customer.id,
+        requestKey: "concurrent",
+        planVersionId: other.id,
+        outcome: "accepted",
+        admittedAt: new Date(),
+      });
       yield* Deferred.succeed(release, undefined);
       const result = yield* Fiber.join(setup);
       assert.strictEqual(result._tag, "Failure");
       if (result._tag === "Failure") assert.strictEqual(result.failure.code, "CONFLICT");
-      assert.strictEqual(new Set(keys).size, 1);
       assert.deepStrictEqual(notifications, []);
       const retainedCustomer = (yield* db.all(app.synza_customers))[0]!;
       assert.strictEqual(retainedCustomer.name, "Original");
-      assert.deepStrictEqual(retainedCustomer.metadata, { retained: "yes" });
+      assert.isNull(retainedCustomer.metadata);
       assert.strictEqual(retainedCustomer.billingSequence, customer.billingSequence);
       assert.lengthOf(yield* db.all(app.synza_subscriptions), 0);
     }),

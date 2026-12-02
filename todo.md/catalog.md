@@ -16,6 +16,8 @@ A host can declare and publish Free and paid Plans. Exact versions become purcha
 
 Include declaration types, validation, normalized terms, retained versions, Stripe Product/Price publication, concurrency, partial progress, and uncertain outcomes. Include the Jazz wiring and public entry points needed to use this capability.
 
+The [approved stored-state audit](subscriptions.md#transition-implementation) owns generic timestamp removal and replacement generated baselines. The verified-mapping marker and logical Plan query denormalization remain. See that item for evidence and validation limits.
+
 Exclude Customer operations, assignment execution, allowance accounting, Checkout, financial reads, browser transport, and general webhook processing. Catalog validates allowance terms; it does not execute usage or renewals.
 
 Existing assignments must keep their exact versions. Incomplete publication must preserve the previous ready version. [Catalog](../lat.md/domain/catalog.md) and [Publication](../lat.md/journeys/publishCatalog.md) own the rules.

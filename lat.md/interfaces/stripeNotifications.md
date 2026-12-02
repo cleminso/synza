@@ -29,12 +29,11 @@ The snapshot registration subscribes to exactly these events for the selected op
 | Snapshot events | Purpose |
 | --- | --- |
 | `checkout.session.completed` | Correlate Checkout with the captured operation and start verification. Completion alone does not prove settlement. |
-| `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` | Verify applied terms, status, cancellation, termination, item periods, and Subscription payment defaults. |
+| `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` | Verify applied terms, status, cancellation, termination, and item periods without reading payment defaults. |
 | `customer.subscription.pending_update_applied`, `customer.subscription.pending_update_expired` | Reconcile applied or expired upgrade work without assuming payment and applied terms completed together. |
 | `invoice.created`, `invoice.updated`, `invoice.finalized`, `invoice.deleted` | Refresh basic invoice history, including draft deletion. Preserve deletion evidence against stale deliveries. |
 | `invoice.paid`, `invoice.payment_failed`, `invoice.voided`, `invoice.marked_uncollectible` | Verify payment outcome or failure facts and refresh basic invoice state. |
 | `payment_method.attached`, `payment_method.updated`, `payment_method.automatically_updated`, `payment_method.detached` | Maintain saved-method associations and summaries without changing assignments. |
-| `customer.updated` | Refresh Customer invoice payment defaults, not authoritative core profile values or outbound metadata ownership. |
 | `subscription_schedule.created`, `subscription_schedule.updated`, `subscription_schedule.released`, `subscription_schedule.completed`, `subscription_schedule.canceled`, `subscription_schedule.aborted` | Reconcile schedule identity, future phases, release, completion, cancellation, and interruption. These events do not themselves accept target activation. |
 
 Invoice lifecycle events refresh basic summaries. [[stripe#Subscription operations|Unpaid upgrade closure]] can read payment allocations separately.
@@ -53,6 +52,8 @@ The event list serves the selected automatic-card subscription scope. [Partial s
 
 Do not subscribe to all events. Async Checkout payment events, `subscription_schedule.expiring`, trial reminders, refunds, and disputes have no selected processing responsibility. Adding methods or responsibilities requires revising the scope and event list together.
 
+Payment-default observation is removed. Valid default-only events, including `customer.updated`, are acknowledged and ignored after normal signed ingress validation. They create no receipt or queue work. Lifecycle events keep their independent business work without a default read.
+
 Upgrade and schedule notifications identify the original operation and trigger independent outcome verification. They do not require historical terms to match the captured request. Retain resource and request correlation before acknowledgment under [[stripeExecution#Processing and recovery decisions|durable recovery]].
 
 Verify the original invoice, payment outcome, applied terms, and service period separately. Schedule verification uses current provider terms and captured intent. Apply the exact [[stripe#Subscription operations|pre-boundary closure rules]], not a blanket any-invoice veto. A delayed event must not overwrite newer accepted intent. Exact metadata correlation can still identify the original invoice without an event request key.
@@ -61,15 +62,13 @@ Use [[stripeSchema#Stripe tables#Subscription linkage|native source identity and
 
 Renewal notifications identify the original invoice and operation. [[stripe#Payment coverage evidence|Renewal verification]] uses those identities.
 
-Validate signed snapshots. Require `has_more: false` at admission. Several signed subscription lines alone do not block renewal. Terminal resource evidence follows the rules below. Event-ID-only storage is insufficient durable input.
+Validate the signed destination, resource identities, and required correlation before admission. Embedded invoice lines and periods are not admission requirements or settlement evidence. Processing retrieves the original invoice and its complete lines. Event-ID-only storage is insufficient durable input.
 
 Resolve a detached PaymentMethod's existing local associations by scoped PaymentMethod ID; do not require the former Customer in that snapshot. Retain verified detachment even if attachment has not been processed. Delayed attachment or update deliveries must not restore the association. [[stripeSchema#Stripe tables#Saved payment method|Saved-method representation]] owns the terminal detachment field.
 
 Retain terminal detachment through native method identity, event type, and destination on the shared receipt. Every saved-method acceptance checks this evidence, including pending and blocked receipts. Detachment without an owner creates no Customer or saved-method row. Customer removal does not remove this shared evidence.
 
-Refresh Customer invoice defaults separately from Subscription defaults. For a verified Subscription, update every correctly Customer-bound operation whose target `subscriptionId` matches. A `sourceSubscriptionId` match alone does not select a target projection. Preserve captured intent, terminal outcomes, assignments, and owned metadata keys.
-
-Capture the saved-method or default owner's local revision before provider reads. Acceptance checks the revision, ownership, and complete target-operation membership. Advance revisions with accepted observations. Changed preparation requires fresh provider reads outside database-only retries. Receipt claim ownership and event timestamps do not establish cross-event freshness.
+Capture saved-method revision and ownership before provider reads. Recheck them and advance the revision at observation acceptance. Subscription observations use the [[stripeSchema#Stripe tables#Subscription linkage|unique creating owner and atomic capture]]. Changed preparation requires fresh provider reads outside database retries. Receipt claims and event timestamps do not establish cross-event freshness.
 
 Retain signed draft-deletion identity before acknowledgment, without the draft summary. Deletion becomes terminal when receipt completion is accepted. Pending or blocked receipts do not establish terminal deletion. Preserve live Customer, ownership, revision, and known non-draft conflict checks.
 
@@ -99,7 +98,7 @@ Use duplicate and reordered deliveries to test the processing boundary.
 - **Completed duplicate:** verify signed ingress, then recognize scoped event completion without decoding or comparing cleared work.
 - **Deletion before observation:** accept draft deletion without creating an invoice summary. Later observations and prepared writes cannot restore it. Pending or blocked deletion alone does not establish this terminal state.
 - **Stale upgrade or schedule terms:** reconcile the correctly identified original operation when independent provider verification establishes its permitted outcome. Unpaid or unapplied upgrades do not activate targets. Wrong resources and unsafe closure remain blocked.
-- **Renewal lines:** accept several valid signed subscription lines at ingress under the existing complete-snapshot gate. Processing selects exactly one non-proration provider line by retained Subscription, item, and Price before checking its terms and period.
+- **Renewal snapshots:** accept valid original-invoice identity and correlation even when embedded lines are absent, incomplete, or unsuitable for verification. Processing retrieves complete provider lines and selects exactly one non-proration candidate by retained Subscription, item, and Price before checking its terms and period.
 - **Delayed renewal:** obtain both coverage bounds from the original currently paid invoice's complete paginated lines. Newer Subscription periods and `latest_invoice` cannot replace them.
 
 ## Development delivery retry

@@ -4,8 +4,8 @@ import type Stripe from "stripe";
 import type { AssignmentTables, SubscriptionTables } from "synza/subscription";
 
 import type { StripeCustomerTables } from "#customer/customer.storage.ts";
+import type { InvoiceProjectionTables } from "#invoice/projection.storage.ts";
 
-import type { InvoiceEvidenceTables } from "./invoiceEvidence.storage.ts";
 import type { PurchaseTables } from "./purchase.storage.ts";
 
 export type PurchaseExecutionConfig = {
@@ -17,6 +17,6 @@ export type PurchaseExecutionConfig = {
 export type PurchaseExecutionTables = PurchaseTables &
   AssignmentTables &
   StripeCustomerTables &
-  InvoiceEvidenceTables;
+  InvoiceProjectionTables;
 
 export type PaidPurchaseExecutionTables = PurchaseExecutionTables & SubscriptionTables;

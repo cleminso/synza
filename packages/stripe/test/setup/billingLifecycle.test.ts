@@ -21,6 +21,7 @@ import {
 import type { SubscriptionCallbacks } from "#effect.ts";
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
 import { makeStripeWebhookIngress } from "#webhook/webhook.ingress.ts";
+import { decodeWebhookEventInput } from "#webhook/webhook.storage.ts";
 
 import {
   assertCompactedWebhookWork,
@@ -124,6 +125,10 @@ describe("Assembled Stripe billing", () => {
           surface === "effect"
             ? runtime.effects.upsertCustomer(input)
             : Effect.promise(() => runtime.promise.upsertCustomer(input));
+        const getSummary = () =>
+          surface === "effect"
+            ? runtime.effects.getCustomer({ id: "setup-callback" })
+            : Effect.promise(() => runtime.promise.getCustomer({ id: "setup-callback" }));
         assert.deepStrictEqual(yield* upsert({ id: "setup-callback" }), { id: "setup-callback" });
         assert.deepStrictEqual(notifications, [
           { payload: { customerId: "setup-callback", subscriptions: summaries[0] } },
@@ -168,7 +173,20 @@ describe("Assembled Stripe billing", () => {
           allowances.map((row) => row.subscriptionId),
           assignments.map((row) => row.id),
         );
-        assert.isTrue(allowances.every((row) => row.limit === 10n && row.baseConsumed === 0n));
+        assert.isTrue(allowances.every((row) => row.periodGranted && row.baseConsumed === 0n));
+        const initialSummary = yield* getSummary();
+        assert.sameDeepMembers(
+          initialSummary!.entitlements.map((entry) =>
+            entry.kind === "metered"
+              ? { featureId: entry.featureId, limit: entry.limit, remaining: entry.remaining }
+              : entry,
+          ),
+          ["main", "extra"].map((group) => ({
+            featureId: `messages-${group}`,
+            limit: 10n,
+            remaining: 10n,
+          })),
+        );
         yield* upsert({ id: "setup-callback" });
         yield* upsert({ id: "setup-callback", name: "Changed profile" });
         assert.lengthOf(notifications, 2);
@@ -272,7 +290,13 @@ describe("Assembled Stripe billing", () => {
         const newAllowance = laterAllowances.find(
           (row) => row.subscriptionId === newAssignment.id,
         )!;
-        assert.strictEqual(newAllowance.limit, 20n);
+        const laterSummary = yield* getSummary();
+        const laterAllocation = laterSummary!.entitlements.find(
+          (entry) => entry.featureId === "messages-later",
+        );
+        assert(laterAllocation?.kind === "metered");
+        assert.strictEqual(laterAllocation.limit, 20n);
+        assert.strictEqual(laterAllocation.remaining, 20n);
         assert.strictEqual(newAllowance.baseConsumed, 0n);
         yield* upsert({ id: "setup-callback" });
         assert.lengthOf(notifications, 4);
@@ -902,10 +926,10 @@ describe("Assembled Stripe billing", () => {
         assert.isNotNull(unresolved.claimId);
         assert.isNotNull(unresolved.claimedAt);
         assert.strictEqual(unresolved.attemptCount, 1);
-        assert.isNull(unresolved.processedAt);
+        assert.isFalse(Object.hasOwn(unresolved, "processedAt"));
         assert.isFalse(Object.hasOwn(unresolved, "error"));
         assert.isNull(unresolved.blockedReason);
-        assert.deepInclude(unresolved, seed.input);
+        assert.deepStrictEqual(yield* decodeWebhookEventInput(unresolved), seed.input);
         assert.deepStrictEqual(retained, original);
         assert.deepStrictEqual({ ...retained, webhookEvents: [] }, before);
         // Duplicate ingress checks admission before expiry, without replacing work.
@@ -939,7 +963,6 @@ describe("Assembled Stripe billing", () => {
         assert.strictEqual(completed.attemptCount, 2);
         assert.isNull(completed.claimId);
         assert.isNull(completed.claimedAt);
-        assert.isNotNull(completed.processedAt);
         assert.isFalse(Object.hasOwn(completed, "error"));
         assert.isNull(completed.blockedReason);
         const assignment = after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!;
@@ -966,7 +989,6 @@ describe("Assembled Stripe billing", () => {
               ? {
                   ...customer,
                   billingSequence: customer.billingSequence + 1n,
-                  updatedAt: completed.processedAt,
                 }
               : customer,
           ),
@@ -1189,7 +1211,7 @@ describe("Assembled Stripe billing", () => {
       const completed = after.webhookEvents.find((row) => row.eventId === seed.input.eventId)!;
       assert.strictEqual(completed.status, "processed");
       assert.strictEqual(completed.attemptCount, 1);
-      assert.isNotNull(completed.processedAt);
+      assertCompactedWebhookWork(completed);
       const waitingAfterStop = after.webhookEvents.find((row) => row.eventId === waitingEventId)!;
       assert.deepStrictEqual(waitingAfterStop, waitingBeforeStop);
       assert.strictEqual(waitingAfterStop.status, "pending");
@@ -1265,7 +1287,10 @@ describe("Assembled Stripe billing", () => {
         assert.deepStrictEqual(retained.entitlements, before.entitlements);
         assert.isEmpty(retained.stripeInvoices);
         assert.strictEqual(retained.webhookEvents[0]!.status, "processing");
-        assert.isNull(retained.webhookEvents[0]!.processedAt);
+        assert.deepStrictEqual(
+          yield* decodeWebhookEventInput(retained.webhookEvents[0]!),
+          seed.input,
+        );
         assert.strictEqual(
           (yield* runtime.effects.handler(webhookRequest(transport.invoice))).status,
           503,

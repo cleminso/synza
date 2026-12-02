@@ -12,6 +12,8 @@ Complete durable webhook processing and recovery for selected Stripe operations.
 
 Recover retained paid mutations without activating disabled Customers.
 
+The [approved stored-state audit](subscriptions.md#transition-implementation) owns the cross-package outcome, evidence, and validation limits. Pending actions and webhook work use inline columns under [Stripe schema](../lat.md/architecture/stripeSchema.md). Earlier completion entries describe their original representations.
+
 - [x] [done] Simplify recovery state and validate the approved local paths.
   - Contracts: [completion and recovery](../lat.md/architecture/stripeExecution.md#completion-and-recovery), [source preparation](../lat.md/architecture/stripeExecution.md#subscription-change-coordination), and [native fields](../lat.md/architecture/stripeSchema.md#retained-request-context).
   - Outcome: owning schemas replace duplicate action declarations and derivable request state under [native fields](../lat.md/architecture/stripeSchema.md#retained-request-context).
@@ -78,10 +80,10 @@ Recover retained paid mutations without activating disabled Customers.
 
 Configured startup connects the scoped runtime. Setup owns remaining host-integration verification.
 
-- [ ] [ready] Investigate replay-record and mutable-observation ownership.
+- [x] [superseded] Investigate replay-record and mutable-observation ownership.
   - Owner: [Subscription linkage](../lat.md/architecture/stripeSchema.md#subscription-linkage).
-  - Complete when: an approved decision compares representations and preserves replay, observation fences, and removal.
-  - Scope: investigation only. The completed alias-consistency item below records the current implementation.
+  - Decision: core owns purchase replay; the unique creating Stripe owner holds mutable observations with fresh revisions. Resume aliases read that owner.
+  - Replacement: the [approved audit](subscriptions.md#transition-implementation) owns implementation, removal integration, and validation. Prior alias-consistency evidence describes the replaced representation.
 
 - [x] [done] Reduce retained request and webhook facts; verify renewal from the original paid invoice.
   - Contracts: [request context](../lat.md/architecture/stripeSchema.md#retained-request-context), [webhook state](../lat.md/architecture/stripeSchema.md#webhook-event), [renewal verification](../lat.md/interfaces/stripe.md#payment-coverage-evidence), and [signed admission](../lat.md/interfaces/stripeNotifications.md#notifications-and-reconciliation).
@@ -134,7 +136,8 @@ Dependencies: [Setup](setup.md) owns lifecycle admission; [Subscriptions](subscr
 Exclusions: [Catalog](catalog.md) owns publication, Product coordination, and Catalog recovery. Reuse common request machinery without duplicating those tasks. Host callbacks remain best-effort.
 
 - [x] [done] Synchronize saved methods and Customer and Subscription payment defaults.
-  - Evidence: [method checks](../packages/stripe/test/payment-method/observation.test.ts), [default checks](../packages/stripe/test/payment-method/defaultObservation.test.ts), [signed ingress and SQLite recovery](../packages/stripe/test/payment-method/notification.test.ts), and [joint lifecycle acceptance](../packages/stripe/test/subscription/scheduledPaid.test.ts).
+  - Superseding scope: the [approved audit](subscriptions.md#transition-implementation) retains saved methods but removes all payment-default projection and queued default-only work. This entry records the former behavior, not validation of its replacement.
+  - Evidence: [method checks](../packages/stripe/test/payment-method/observation.test.ts), [signed ingress and SQLite recovery](../packages/stripe/test/payment-method/notification.test.ts), and [joint lifecycle acceptance](../packages/stripe/test/subscription/scheduledPaid.test.ts).
   - Limits: native Jazz memory and SQLite with Stripe HTTP doubles; fresh-store fixture only. Existing-store envelope migration and live Stripe remain unverified. Excludes public financial reads, payment mutations, and initial inventory backfill.
 
 - [x] [done] Accept [invoice observations](../lat.md/interfaces/stripeNotifications.md#notifications-and-reconciliation) without granting access.

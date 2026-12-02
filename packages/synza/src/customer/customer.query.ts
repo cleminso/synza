@@ -12,7 +12,6 @@ import {
 import { reconcileEntitlements } from "#entitlement/entitlement.storage.ts";
 import type { AllowanceTables, Assignment, Entitlement } from "#entitlement/entitlement.tables.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
-import { nextSequence, nonnegativeCounter } from "#jazz/quantity.ts";
 import { assignmentStateAt } from "#subscription/assignment.model.ts";
 import type { SubscriptionTables } from "#subscription/assignment.storage.ts";
 
@@ -187,10 +186,6 @@ const summarizeCustomer = Effect.fnUntraced(function* (
         ...(yield* tx.all(tables.synza_entitlements.where({ subscriptionId: assignment.id }))),
       );
     }
-    const sequence = yield* Effect.try({
-      try: () => nonnegativeCounter(customer.billingSequence) + 1n,
-      catch: mapAllowanceError,
-    });
     const reconciled = yield* reconcileEntitlements(tx, tables, {
       entitlements: roots,
       asOf,
@@ -208,27 +203,17 @@ const summarizeCustomer = Effect.fnUntraced(function* (
       const featureId = features[0]!.featureId;
       if (allocation.kind === "boolean") entitlements.push({ featureId, kind: "boolean" });
       else {
-        if (row.limit === null || terms.resetInterval === null)
+        if (terms.limit === null || terms.resetInterval === null)
           return yield* Effect.fail(accountingError());
         entitlements.push({
           featureId,
           kind: "metered",
-          limit: row.limit,
+          limit: row.periodGranted ? terms.limit : 0n,
           resetInterval: terms.resetInterval,
           resetAt: allocation.resetAt,
           remaining: allocation.remaining,
         });
       }
-    }
-    if (reconciled.changed) {
-      yield* Effect.try({
-        try: () => nextSequence(customer.billingSequence),
-        catch: mapAllowanceError,
-      });
-      yield* tx.update(tables.synza_customers, customer.id, {
-        billingSequence: sequence,
-        updatedAt: asOf,
-      });
     }
   }
   return {

@@ -4,7 +4,6 @@ import type { JazzDb } from "jazz-tools/effect";
 
 import { SynzaError } from "#error/synzaError.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
-import { nextSequence, nonnegativeCounter } from "#jazz/quantity.ts";
 
 import {
   accountingError,
@@ -48,25 +47,11 @@ export const check = Effect.fnUntraced(function* <
       if (customer.removalId !== null)
         return { allowed: false, balance: null } satisfies CheckResult;
       const now = yield* DateTime.nowAsDate;
-      const sequence = yield* Effect.try({
-        try: () => nonnegativeCounter(customer.billingSequence) + 1n,
-        catch: mapAllowanceError,
-      });
       const evaluated = yield* evaluateAllowances(tx, tables, {
         customerRowId: customer.id,
         featureRowId: features[0]!.id,
         asOf: now,
       });
-      if (evaluated.changed) {
-        yield* Effect.try({
-          try: () => nextSequence(customer.billingSequence),
-          catch: mapAllowanceError,
-        });
-        yield* tx.update(tables.synza_customers, customer.id, {
-          billingSequence: sequence,
-          updatedAt: now,
-        });
-      }
       return checkAllowance(evaluated, features[0]!.kind, required);
     }),
   ).pipe(Effect.mapError(mapAllowanceError));
@@ -125,10 +110,6 @@ export const report = Effect.fnUntraced(function* <
       // @lat: [[allowances#Report decision time]]
       // Confirmed rejection leaves no accepted instant; replay above keeps an accepted one.
       const now = yield* DateTime.nowAsDate;
-      const sequence = yield* Effect.try({
-        try: () => nextSequence(customer.billingSequence),
-        catch: mapAllowanceError,
-      });
       const { allocations, unsafeSourceEntitlementIds } = yield* evaluateAllowances(tx, tables, {
         customerRowId: customer.id,
         featureRowId: feature.id,
@@ -141,7 +122,6 @@ export const report = Effect.fnUntraced(function* <
       for (const update of prepared.updates) {
         yield* tx.update(tables.synza_entitlements, update.entitlementId, {
           baseConsumed: update.baseConsumed,
-          updatedAt: now,
         });
       }
       yield* tx.insert(tables.synza_report_receipts, {
@@ -149,15 +129,7 @@ export const report = Effect.fnUntraced(function* <
         attemptId: input.attemptId,
         featureId: feature.id,
         amount,
-        decidedAt: now,
-        decisionSequence: sequence,
-        ...prepared.result,
-        recordedAt: now,
-        updatedAt: now,
-      });
-      yield* tx.update(tables.synza_customers, customer.id, {
-        billingSequence: sequence,
-        updatedAt: now,
+        success: prepared.result.success,
       });
       attempted = { customerRowId: customer.id, featureRowId: feature.id };
       return prepared.result;

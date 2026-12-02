@@ -32,9 +32,8 @@ export type ReportResult = { readonly success: boolean; readonly consumed: bigin
 
 // @lat: [[allowances#Safety requirements]]
 // Only new allocations use these fields. Reentry must retain the existing period.
-export function initialMeteredAllowance(limit: bigint, activationAt: Date, periodId: string) {
+export function initialMeteredAllowance(activationAt: Date, periodId: string) {
   return {
-    limit,
     baseConsumed: 0n,
     anchorAt: activationAt,
     periodId,

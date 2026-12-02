@@ -84,13 +84,11 @@ export function eligibleAt(assignment: Assignment, at: Date): boolean {
   validDate(at);
   if (
     assignment.effectiveAt === null ||
-    assignment.activationAcceptedAt === null ||
     assignment.activationSequence === null ||
     assignment.phase === "scheduled"
   )
     return false;
   validateActivationCoverage(assignment);
-  validDate(assignment.activationAcceptedAt);
   nonnegativeCounter(assignment.activationSequence);
   if (assignment.endedAt !== null) validDate(assignment.endedAt);
   if (assignment.endSequence !== null) nonnegativeCounter(assignment.endSequence);
@@ -106,7 +104,6 @@ export function eligibleAt(assignment: Assignment, at: Date): boolean {
 }
 
 type MeteredEntitlement = Entitlement & {
-  readonly limit: bigint;
   readonly baseConsumed: bigint;
   readonly anchorAt: Date;
   readonly periodId: string;
@@ -115,7 +112,6 @@ type MeteredEntitlement = Entitlement & {
 
 function isMeteredEntitlement(row: Entitlement): row is MeteredEntitlement {
   return (
-    row.limit !== null &&
     row.baseConsumed !== null &&
     row.anchorAt !== null &&
     row.periodId !== null &&
@@ -123,11 +119,12 @@ function isMeteredEntitlement(row: Entitlement): row is MeteredEntitlement {
   );
 }
 
-function remaining(row: Entitlement): bigint {
-  if (row.limit === null || row.baseConsumed === null) throw accountingError();
-  nonnegativeCounter(row.limit);
+function remaining(row: Entitlement, limit: bigint): bigint {
+  if (row.baseConsumed === null) throw accountingError();
+  nonnegativeCounter(limit);
   nonnegativeCounter(row.baseConsumed);
-  return row.limit > row.baseConsumed ? row.limit - row.baseConsumed : 0n;
+  const granted = row.periodGranted ? limit : 0n;
+  return granted > row.baseConsumed ? granted - row.baseConsumed : 0n;
 }
 
 // Evaluation supplies the scoped, reconciled source; accounting checks continuation terms.
@@ -156,16 +153,11 @@ export function reconcileEntitlementAccounting(
     original.featureId !== terms.featureId
   )
     throw accountingError();
-  if (
-    assignment.effectiveAt !== null &&
-    assignment.activationAcceptedAt !== null &&
-    assignment.activationSequence !== null
-  )
+  if (assignment.effectiveAt !== null && assignment.activationSequence !== null)
     validateActivationCoverage(assignment);
   if (terms.limit === null) {
     if (
       terms.resetInterval !== null ||
-      original.limit !== null ||
       original.baseConsumed !== null ||
       original.anchorAt !== null ||
       original.periodId !== null ||
@@ -191,7 +183,6 @@ export function reconcileEntitlementAccounting(
   }
   if (
     assignment.effectiveAt === null ||
-    assignment.activationAcceptedAt === null ||
     assignment.activationSequence === null ||
     assignment.phase === "scheduled" ||
     options.asOf < validDate(assignment.effectiveAt)
@@ -200,23 +191,14 @@ export function reconcileEntitlementAccounting(
   nonnegativeCounter(assignment.activationSequence);
   let row = original;
   if (row.anchorAt === null && row.periodId === null) {
-    if (
-      row.limit !== null ||
-      row.baseConsumed !== null ||
-      row.periodOrdinal !== null ||
-      row.periodGranted
-    )
+    if (row.baseConsumed !== null || row.periodOrdinal !== null || row.periodGranted)
       throw accountingError();
-    const initial = initialMeteredAllowance(
-      terms.limit,
-      assignment.effectiveAt,
-      crypto.randomUUID(),
-    );
+    const initial = initialMeteredAllowance(assignment.effectiveAt, crypto.randomUUID());
     row = { ...row, ...initial };
     if (terms.replacementPolicy === "continue" && source !== undefined) {
       const predecessor = source.entitlement;
       if (!isMeteredEntitlement(predecessor)) throw accountingError();
-      remaining(predecessor);
+      nonnegativeCounter(predecessor.baseConsumed);
       const ordinal = nonnegativeCounter(
         periodOrdinalAt(predecessor.anchorAt, terms.resetInterval, assignment.effectiveAt),
       );
@@ -233,7 +215,7 @@ export function reconcileEntitlementAccounting(
   if (!isMeteredEntitlement(row)) throw accountingError();
   validDate(row.anchorAt);
   nonnegativeCounter(row.periodOrdinal);
-  remaining(row);
+  remaining(row, terms.limit);
   const finalOrdinal = nonnegativeCounter(
     periodOrdinalAt(row.anchorAt, terms.resetInterval, options.asOf),
   );
@@ -259,7 +241,6 @@ export function reconcileEntitlementAccounting(
     );
     row = {
       ...row,
-      limit: granted ? terms.limit : 0n,
       baseConsumed: 0n,
       periodOrdinal: dueOrdinal,
       periodId: crypto.randomUUID(),
@@ -272,9 +253,9 @@ export function reconcileEntitlementAccounting(
     !row.periodGranted &&
     eligibleAt(assignment, boundaryAt(row.anchorAt!, terms.resetInterval, row.periodOrdinal!))
   ) {
-    row = { ...row, limit: terms.limit, periodGranted: true };
+    row = { ...row, periodGranted: true };
   }
-  return row === original ? original : { ...row, updatedAt: options.asOf };
+  return row;
 }
 
 export type MeteredAllowance = {
@@ -307,7 +288,7 @@ export function allowanceAt(
   return {
     kind: "metered",
     entitlement: row,
-    remaining: remaining(row),
+    remaining: remaining(row, terms.limit),
     resetAt: boundaryAt(
       row.anchorAt,
       terms.resetInterval,

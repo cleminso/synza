@@ -7,6 +7,7 @@ import {
   assignmentStateAt,
   clearFutureAssignment,
   scheduleAssignment,
+  recordPurchaseOutcome,
   type SubscribeResult,
   type PurchaseIntegration,
 } from "synza/subscription";
@@ -151,7 +152,7 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
             futureAssignmentId: row.resultAssignmentId,
             now,
           });
-          yield* tx.update(options.tables.synza_stripe_subscription, row.id, {
+          yield* tx.update(options.tables.synza_stripe_subscription, row.stripeId, {
             ...retireAcceptedAction(row),
           });
         }
@@ -164,20 +165,13 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
         });
         status = "scheduled";
       } else return yield* Effect.fail(paidTransitionError("Financial acceptance is unavailable."));
-      yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
-        accountId: destination.accountId,
-        livemode: destination.livemode,
+      yield* recordPurchaseOutcome(tx, options.tables, operationId, {
         outcome: status,
-        ...retireAcceptedAction({ ...current.operation, outcome: status }),
         resultAssignmentId,
-        outcomeRecordedAt: now,
-        updatedAt: now,
+      });
+      yield* tx.update(options.tables.synza_stripe_subscription, current.operation.stripeId, {
+        ...retireAcceptedAction({ ...current.operation, outcome: status }),
         subscriptionScheduleId: facts.kind === "schedule" ? facts.schedule.id : null,
-        ...(facts.kind === "resume"
-          ? {
-              subscriptionId: context.sourceSubscriptionId,
-            }
-          : {}),
       });
       yield* acceptAssignmentObservation(tx, options.tables, observation.identity, {
         cancelAtPeriodEnd: facts.kind === "free",
@@ -194,7 +188,6 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
             }
           : {}),
         subscriptionScheduleId: facts.kind === "schedule" ? facts.schedule.id : null,
-        updatedAt: now,
       });
       return { changed: true, result: { status, paymentUrl: null, requiredAction: null } };
     }),

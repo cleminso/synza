@@ -70,7 +70,7 @@ const readBinding = Effect.fnUntraced(function* (
         state.operation.subscriptionId !== identity.subscriptionId)) ||
     (state.operation.outcome !== "unresolved" &&
       state.operation.outcome !== "accepted" &&
-      !(state.customer.removalId !== null && state.operation.outcomeReason === "CUSTOMER_REMOVED"))
+      !(state.customer.removalId !== null && state.operation.terminalReason === "CUSTOMER_REMOVED"))
   )
     return yield* Effect.fail(unknownEvidence());
   if (state.request) {

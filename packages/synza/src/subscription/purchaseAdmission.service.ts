@@ -175,11 +175,7 @@ export const resolveCapturedSelection = Effect.fnUntraced(function* <E>(
 ) {
   const { requestedPlanId } = operation;
   if (requestedPlanId === null) return yield* invalidEvidence();
-  if (
-    customer.removalId !== null ||
-    operation.requestKey === null ||
-    operation.customerId !== customer.id
-  ) {
+  if (customer.removalId !== null || operation.customerId !== customer.id) {
     return yield* conflict("Customer lifecycle state changed.");
   }
   return {
@@ -341,19 +337,16 @@ export function selectAdmission(
       captured.outcome === "unresolved" &&
       captured.requestedTransition === "selectPlan" &&
       captured.resultAssignmentId === null &&
-      captured.requestKey !== null &&
       captured.hasBoundSource &&
       original?.phase === "ended" &&
       assignmentStateAt(original, now) === "ended" &&
       original.effectiveAt !== null &&
-      original.activationAcceptedAt !== null &&
       original.activationSequence !== null &&
       original.endSequence !== null &&
       original.endSequence > original.activationSequence &&
       original.endedAt !== null &&
-      original.effectiveAt <= captured.recordedAt &&
-      original.activationAcceptedAt <= captured.recordedAt &&
-      captured.recordedAt < original.endedAt &&
+      original.effectiveAt <= captured.admittedAt &&
+      captured.admittedAt < original.endedAt &&
       original.endedAt <= now &&
       originalVersion?.amountMinor != null &&
       target.amountMinor !== null &&

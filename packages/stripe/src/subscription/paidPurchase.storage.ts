@@ -27,9 +27,13 @@ import {
 import {
   checkOperationCorrelation,
   retireAcceptedAction,
-  prepareOperationScope,
+  assertOperationScope,
 } from "./purchase.storage.ts";
-import { resolveCapturedSelection, readPurchaseSource } from "./purchase.storage.ts";
+import {
+  resolveCapturedSelection,
+  readPurchaseSource,
+  readPurchaseOperations,
+} from "./purchase.storage.ts";
 import type { PurchaseOperation } from "./purchase.storage.ts";
 import type { PaidPurchaseExecutionTables } from "./purchaseExecution.model.ts";
 import { readPreparedSource, stripeDate, type PreparedSource } from "./subscriptionFacts.ts";
@@ -43,7 +47,7 @@ export const readPaidPurchaseSource = Effect.fnUntraced(function* (
   tables: PaidPurchaseTables,
   operationId: string,
 ) {
-  const operations = yield* tx.all(tables.synza_stripe_subscription.where({ id: operationId }));
+  const operations = yield* readPurchaseOperations(tx, tables, { id: operationId });
   const operation = operations[0];
   if (operations.length !== 1 || !operation || operation.outcome !== "unresolved") {
     return yield* Effect.fail(paidTransitionError("The original paid purchase is not open."));
@@ -362,18 +366,15 @@ export const preparePaidPurchase = Effect.fnUntraced(function* (
         return yield* Effect.fail(
           paidTransitionError("Source ownership changed during preparation."),
         );
-      const now = yield* DateTime.nowAsDate;
-      const scope = yield* Effect.try({
-        try: () => prepareOperationScope(current.operation, destination),
+      yield* Effect.try({
+        try: () => assertOperationScope(current.operation, destination),
         catch: () => paidTransitionError("The original operation scope differs."),
       });
-      yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
-        ...scope,
+      yield* tx.update(options.tables.synza_stripe_subscription, current.operation.stripeId, {
         preparedSourceInvoiceId: prepared.invoiceId ?? null,
         preparedSourcePeriodStartsAt: stripeDate(prepared.periodStartsAt),
         preparedSourcePeriodEndsAt: stripeDate(prepared.boundary),
         preparedSourceBillingCycleAnchorAt: stripeDate(prepared.billingCycleAnchor),
-        updatedAt: now,
       });
       return yield* readPaidPurchase(tx, options.tables, operationId);
     }),
@@ -388,9 +389,9 @@ export const readFuturePurchases = Effect.fnUntraced(function* (
   const assignments = yield* tx.all(
     tables.synza_subscriptions.where({ customerId: operation.customerId }),
   );
-  const operations = yield* tx.all(
-    tables.synza_stripe_subscription.where({ customerId: operation.customerId }),
-  );
+  const operations = yield* readPurchaseOperations(tx, tables, {
+    customerId: operation.customerId,
+  });
   const now = yield* DateTime.nowAsDate;
   return yield* Effect.try({
     try: () =>
@@ -433,7 +434,7 @@ export const clearLocalFuture = Effect.fnUntraced(function* (
       futureAssignmentId: future.resultAssignmentId,
       now,
     });
-    yield* tx.update(tables.synza_stripe_subscription, future.id, {
+    yield* tx.update(tables.synza_stripe_subscription, future.stripeId, {
       ...retireAcceptedAction(future),
     });
   }
@@ -446,12 +447,9 @@ export const clearLocalFuture = Effect.fnUntraced(function* (
       planVersionId: current.source.planVersionId,
       subscriptionId: operation.sourceSubscriptionId!,
     },
-    {
-      ...(clearance.kind === "scheduleReleased"
-        ? { subscriptionScheduleId: null }
-        : { cancelAtPeriodEnd: false }),
-      updatedAt: now,
-    },
+    clearance.kind === "scheduleReleased"
+      ? { subscriptionScheduleId: null }
+      : { cancelAtPeriodEnd: false },
   );
 });
 

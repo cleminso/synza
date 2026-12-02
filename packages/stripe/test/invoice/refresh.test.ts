@@ -7,10 +7,10 @@ import { billingTransaction, SynzaError } from "synza/effect";
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
 import { consumeInvoiceObservation } from "#invoice/consumeNotification.ts";
 import { prepareInvoiceObservation } from "#invoice/observation.service.ts";
-import { InvoiceObservationChanged } from "#invoice/projection.storage.ts";
 import { claimWebhookEvent, recordWebhookFailure } from "#webhook/attempts.ts";
 import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
+import { decodeWebhookEventInput } from "#webhook/webhook.storage.ts";
 
 import {
   assertCompactedWebhookWork,
@@ -39,38 +39,6 @@ const inputFor = (
   stripeCustomerId: seed.stripeCustomerId,
   invoiceId: seed.input.invoiceId,
 });
-
-// @lat: [[stripeNotifications#Notifications and reconciliation]]
-it.effect("accepts invoice observations and completion without accepting access", () =>
-  Effect.gen(function* () {
-    const db = yield* openWebhookStore();
-    const seed = yield* seedInvoicePaid(db);
-    const transport = makeInvoicePaidTransport(seed);
-    const options = {
-      db,
-      tables: app,
-      apiKey: "unused-local-key",
-      stripeConfig: { httpClient: transport.httpClient },
-    };
-    const before = yield* billingState(db);
-    const receipt = yield* receiveWebhookEvent(options, inputFor(seed));
-    const claim = yield* claimWebhookEvent(options, { eventRowId: receipt.eventRowId });
-    assert(claim);
-    yield* consumeInvoiceObservation(options, claim);
-    const after = yield* billingState(db);
-    assert.deepStrictEqual(after.subscriptions, before.subscriptions);
-    assert.deepStrictEqual(after.entitlements, before.entitlements);
-    assert.deepStrictEqual(after.reportReceipts, before.reportReceipts);
-    assert.deepStrictEqual(after.stripeSubscriptions, before.stripeSubscriptions);
-    assert.strictEqual(after.webhookEvents[0]!.status, "processed");
-    const invoice = (yield* db.all(
-      app.synza_stripe_invoice.where({ invoiceId: seed.input.invoiceId }),
-    ))[0]!;
-    assert.strictEqual(invoice.status, "paid");
-    assert.isFalse(transport.requests.some(({ path }) => path.startsWith("/v1/invoice_payments")));
-    assert.isFalse((yield* consumeInvoiceObservation(options, claim)).changed);
-  }),
-);
 
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 it.effect("retains an unknown Customer receipt without creating or processing it", () =>
@@ -102,35 +70,10 @@ it.effect("retains an unknown Customer receipt without creating or processing it
   }),
 );
 
-// @lat: [[stripeSchema#Stripe tables#Invoice summary]]
-it.effect("rejects reversed prepared fetch completion instead of regressing the projection", () =>
-  Effect.gen(function* () {
-    const db = yield* openWebhookStore();
-    const seed = yield* seedInvoicePaid(db);
-    const transport = makeInvoicePaidTransport(seed);
-    const options = {
-      db,
-      tables: app,
-      apiKey: "unused-local-key",
-      stripeConfig: { httpClient: transport.httpClient },
-    };
-    Object.assign(transport.invoice, { status: "open", amount_paid: 0, amount_remaining: 2000 });
-    const first = yield* prepareInvoiceObservation(options, inputFor(seed));
-    Object.assign(transport.invoice, { status: "paid", amount_paid: 2000, amount_remaining: 0 });
-    const second = yield* prepareInvoiceObservation(options, inputFor(seed, "evt_newer"));
-    yield* billingTransaction(db, (tx) => second.accept(tx, Effect.void));
-    const accepted = yield* db.all(app.synza_stripe_invoice);
-    const error = yield* Effect.flip(billingTransaction(db, (tx) => first.accept(tx, Effect.void)));
-    assert(error instanceof InvoiceObservationChanged);
-    assert.deepStrictEqual(yield* db.all(app.synza_stripe_invoice), accepted);
-    assert.strictEqual(accepted[0]!.status, "paid");
-  }),
-);
-
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 // @lat: [[stripeNotifications#Notifications and reconciliation]]
 it.effect(
-  "refetches a stale observation and completes the original receipt without changing access",
+  "rejects stale preparation, then reenters the original claim without changing access",
   () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
@@ -175,7 +118,7 @@ it.effect(
       const claim = yield* claimWebhookEvent(options, receipt);
       assert(claim);
       const before = yield* billingState(db);
-      const worker = yield* Effect.forkChild(consumeInvoiceObservation(options, claim));
+      const worker = yield* consumeInvoiceObservation(options, claim).pipe(Effect.forkChild);
       yield* Effect.gen(function* () {
         yield* Deferred.await(entered);
         Object.assign(transport.invoice, { amount_paid: 700, amount_remaining: 1300 });
@@ -275,7 +218,11 @@ it.effect(
 );
 
 // @lat: [[stripeNotifications#Notifications and reconciliation]]
-it.effect("rejects a Customer association changed during observation preparation", () =>
+it.effect.each([
+  { stripeCustomerId: "cus_rebound" },
+  { accountId: "acct_other" },
+  { livemode: true },
+])("rejects a Customer association changed during observation preparation: %j", (change) =>
   Effect.gen(function* () {
     const db = yield* openWebhookStore();
     const seed = yield* seedInvoicePaid(db);
@@ -293,9 +240,7 @@ it.effect("rejects a Customer association changed during observation preparation
       }),
     ))[0]!;
     yield* billingTransaction(db, (tx) =>
-      tx.update(app.synza_stripe_customer, association.id, {
-        stripeCustomerId: "cus_rebound",
-      }),
+      tx.update(app.synza_stripe_customer, association.id, change),
     );
     const before = yield* billingState(db);
     const error = yield* Effect.flip(
@@ -309,7 +254,7 @@ it.effect("rejects a Customer association changed during observation preparation
 
 // @lat: [[stripeNotifications#Notifications and reconciliation]]
 // Both workers stage real native transactions. The paused completion loses
-// the commit race and must reevaluate against the other accepted transaction.
+// the commit race; original-claim reentry prepares against accepted state.
 it.effect.each(["observation", "deletion"] as const)(
   "orders draft deletion against a competing native $0 acceptance",
   (pausedWriter) =>
@@ -367,12 +312,12 @@ it.effect.each(["observation", "deletion"] as const)(
       const delayed = yield* consumeInvoiceObservation(
         { ...options, db: competingDb },
         delayedClaim,
-      ).pipe(Effect.result, Effect.forkChild);
+      ).pipe(Effect.forkChild);
       yield* Effect.gen(function* () {
         yield* Deferred.await(entered);
         yield* consumeInvoiceObservation(options, competingClaim);
       }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
-      assert.strictEqual((yield* Fiber.join(delayed))._tag, "Success");
+      yield* Fiber.join(delayed);
       const after = yield* billingState(db);
       const marker = after.webhookEvents.find((row) => row.id === deletion.eventRowId)!;
       assert.strictEqual(marker.status, "processed");
@@ -434,7 +379,6 @@ it.effect.each(["pending", "blocked", "ordinary", "otherAccount", "otherMode"] a
             invoiceId: input.invoiceId,
             status: "processed",
             attemptCount: 1,
-            processedAt: new Date(2_000),
           }),
         );
       }
@@ -456,7 +400,8 @@ it.effect.each(["pending", "blocked", "ordinary", "otherAccount", "otherMode"] a
         after.webhookEvents.filter((row) => row.id === receipt.eventRowId),
         retained,
       );
-      if (evidence === "pending" || evidence === "blocked") assert.deepInclude(retained[0]!, input);
+      if (evidence === "pending" || evidence === "blocked")
+        assert.deepStrictEqual(yield* decodeWebhookEventInput(retained[0]!), input);
       const completed = after.webhookEvents.find((row) => row.id === observation.eventRowId)!;
       assert.strictEqual(completed.status, "processed");
       assertCompactedWebhookWork(completed);
@@ -543,7 +488,6 @@ it.effect.each(["absent", "existing"] as const)(
           {
             ...deleted,
             $deletedAt: original.$deletedAt,
-            updatedAt: original.updatedAt,
             observationRevision: original.observationRevision,
           },
           original,

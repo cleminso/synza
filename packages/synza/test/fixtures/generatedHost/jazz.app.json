@@ -2,7 +2,7 @@
   "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "ec055b1cf28f7ac59970770f4391570b6c9c66f01819f639007d951b8f103568"
+    "sha256": "b824a994b5a4c628d72ad0eeb19721357ee1667dc6304d78feb2bc7e724da066"
   },
   "tables": {
     "synza_customers": {
@@ -15,11 +15,9 @@
           "optional": true
         },
         "billingSequence": { "type": "bigint", "default": "0" },
-        "removalId": "uuid?",
-        "recordedAt": "timestamp",
-        "updatedAt": "timestamp"
+        "removalId": "uuid?"
       },
-      "indexes": ["customerId", "recordedAt"]
+      "indexes": ["customerId"]
     },
     "synza_entitlements": {
       "columns": {
@@ -27,14 +25,11 @@
         "subscriptionId": "uuid",
         "productFeatureId": "uuid",
         "featureId": "uuid",
-        "limit": "bigint?",
         "anchorAt": "timestamp?",
         "periodId": "uuid?",
         "periodOrdinal": "bigint?",
         "baseConsumed": "bigint?",
-        "periodGranted": { "type": "boolean", "default": false },
-        "recordedAt": "timestamp",
-        "updatedAt": "timestamp"
+        "periodGranted": { "type": "boolean", "default": false }
       },
       "relations": {
         "customer": { "rel": "synza_customers", "column": "customerId" },
@@ -53,9 +48,7 @@
       "columns": {
         "featureId": "string",
         "kind": { "enum": ["boolean", "metered"] },
-        "unit": "string?",
-        "recordedAt": "timestamp",
-        "updatedAt": "timestamp"
+        "unit": "string?"
       },
       "indexes": ["featureId"]
     },
@@ -65,9 +58,7 @@
         "featureId": "uuid",
         "limit": "bigint?",
         "resetInterval": { "enum": ["day", "week", "month", "year"], "optional": true },
-        "replacementPolicy": { "enum": ["fresh", "continue"], "optional": true },
-        "recordedAt": "timestamp",
-        "updatedAt": "timestamp"
+        "replacementPolicy": { "enum": ["fresh", "continue"], "optional": true }
       },
       "relations": {
         "feature": { "rel": "synza_features", "column": "featureId" },
@@ -86,11 +77,41 @@
         "currency": { "enum": ["usd", "eur"], "optional": true },
         "billingInterval": { "enum": ["month", "year"], "optional": true },
         "taxTreatment": { "enum": ["inclusive", "exclusive"], "optional": true },
-        "publishedAt": "timestamp?",
-        "recordedAt": "timestamp",
-        "updatedAt": "timestamp"
+        "publishedAt": "timestamp?"
       },
       "indexes": ["planId", ["planId", "version"], ["groupId", "isDefault"]]
+    },
+    "synza_purchases": {
+      "columns": {
+        "customerId": "uuid",
+        "requestKey": "string",
+        "planVersionId": "uuid",
+        "sourceAssignmentId": "uuid?",
+        "outcome": {
+          "enum": [
+            "unresolved",
+            "scheduled",
+            "accepted",
+            "confirmedFailure",
+            "closedWithoutActivation"
+          ]
+        },
+        "resultAssignmentId": "uuid?",
+        "admittedAt": "timestamp",
+        "terminalReason": "string?"
+      },
+      "relations": {
+        "customer": { "rel": "synza_customers", "column": "customerId" },
+        "planVersion": { "rel": "synza_products", "column": "planVersionId" },
+        "resultAssignment": { "rel": "synza_subscriptions", "column": "resultAssignmentId" },
+        "sourceAssignment": { "rel": "synza_subscriptions", "column": "sourceAssignmentId" }
+      },
+      "indexes": [
+        "customerId",
+        "sourceAssignmentId",
+        "resultAssignmentId",
+        ["customerId", "requestKey"]
+      ]
     },
     "synza_report_receipts": {
       "columns": {
@@ -98,23 +119,13 @@
         "attemptId": "string",
         "featureId": "uuid",
         "amount": "bigint",
-        "decidedAt": "timestamp",
-        "decisionSequence": "bigint",
-        "success": "boolean",
-        "consumed": "bigint",
-        "recordedAt": "timestamp",
-        "updatedAt": "timestamp"
+        "success": "boolean"
       },
       "relations": {
         "customer": { "rel": "synza_customers", "column": "customerId" },
         "feature": { "rel": "synza_features", "column": "featureId" }
       },
-      "indexes": [
-        "customerId",
-        ["customerId", "attemptId"],
-        ["customerId", "decisionSequence"],
-        ["customerId", "featureId", "decidedAt"]
-      ]
+      "indexes": ["customerId", ["customerId", "attemptId"]]
     },
     "synza_subscriptions": {
       "columns": {
@@ -123,14 +134,11 @@
         "sourceAssignmentId": "uuid?",
         "phase": { "enum": ["scheduled", "assigned", "ended"] },
         "scheduledFor": "timestamp?",
-        "activationAcceptedAt": "timestamp?",
         "effectiveAt": "timestamp?",
         "activationSequence": "bigint?",
         "endedAt": "timestamp?",
         "endSequence": "bigint?",
-        "coverageEndsAt": "timestamp?",
-        "recordedAt": "timestamp",
-        "updatedAt": "timestamp"
+        "coverageEndsAt": "timestamp?"
       },
       "relations": {
         "customer": { "rel": "synza_customers", "column": "customerId" },

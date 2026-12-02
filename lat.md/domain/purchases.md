@@ -31,7 +31,7 @@ Scope a purchase identity to one Customer within one logical billing store, acro
 - A purchase identity is neither authorization nor a provider request key.
 - Before provider work, bind the identity and captured intent under [[storage#Purchase admission|Jazz purchase admission]]. Identical requests resolve one operation, not independent Checkouts.
 - Match the requested logical Plan ID exactly. A different logical Plan conflicts before new billing effects. Return destinations follow [[billingApi#Return destinations|invocation authorization and frozen-request rules]], not lifetime intent comparison.
-- At admission, retain the requested logical Plan ID, source assignment, and exact target version. The exact version owns terms and currency. Do not retain a separate purchase-input JSON object, frontend base, or return URLs.
+- At admission, retain the source assignment and exact target version. Derive the requested logical Plan ID from that retained version. The version owns terms and currency. Do not copy the logical Plan ID, transition, frontend base, or return URLs.
 - Before provider mutations, accept [[stripeExecution#Subscription change coordination|source preparation]]. Admission does not fix a billing period.
 
 [[billingApi#Purchase request identity and reentry|Billing API]] defines the optional `requestKey`, caller obligations, and generated-key behavior. [[subscriptions#Purchase occupancy|Subscriptions]] owns occupancy and conflicts independently of request identity.
@@ -40,7 +40,7 @@ Scope a purchase identity to one Customer within one logical billing store, acro
 
 Resolve the retained operation before choosing a source or target from current state. Reentry continues the original attempt, not today's interpretation of its intent.
 
-- Resolve the retained key and requested logical Plan ID before choosing a source or target. Terminal replay uses retained identity and outcome without a new Catalog read.
+- Resolve the retained key and exact version before choosing a source or target. Compare the logical Plan ID derived from that version. Terminal replay permits a retained-version lookup, not current Catalog selection.
 - Validate the request and authorize every call. Resolve and authorize invocation destinations before effects under [[billingApi#Return destinations|Return destinations]].
 - Reuse the source, exact target, action-specific source preparation, and any existing frozen provider request. Resume uses current clearance without requiring old-period equality. Changed invocation URLs neither conflict with purchase identity nor replace an existing Checkout Session.
 - Preserve completed prerequisite progress after its wire inputs retire. Reentry verifies current state or conflicts. An old operation does not authorize clearing a later external cancellation, configuration change, or schedule.
@@ -54,7 +54,7 @@ Resolve the retained operation before choosing a source or target from current s
 
 ## Retention and closure
 
-Retain the stable key, requested logical Plan ID, exact target, source correlation, and terminal outcome without automatic expiry while the same Customer exists.
+Retain the stable key, exact target, source correlation, and terminal outcome without automatic expiry while the same Customer exists. The retained version supplies logical Plan identity.
 
 After [[subscriptions#Cross-currency replacement|verified closure]] releases an attempt, another eligible attempt uses a new identity. Abandonment, timeouts, or a lost response do not establish closure.
 
@@ -62,10 +62,8 @@ Record terminal closure as `closedWithoutActivation` with its verified reason. T
 
 [[customers#Removal|Completed Customer removal]] deletes Customer-owned purchase replay evidence. A later Customer with the same public ID does not inherit it. Provider-step retention and shared webhook evidence follow their separate [[stripeExecution#Completion and recovery|execution contracts]].
 
-**Open review:** retain replay evidence for the Customer's lifetime? The current no-automatic-expiry rule remains unchanged. [Subscription verification work](../../todo.md/subscriptions.md#verification) owns the review.
-
 ## Related contracts
 
 Keep public shape, persistence, provider execution, and business identity distinct.
 
-[[billingApi#Purchase request identity and reentry|Billing API]] owns request fields. [[stripeSchema#Stripe tables#Subscription linkage|Stripe schema]] owns lookup and retained identity. [[stripeExecution#Processing and recovery decisions|Stripe execution]] resumes work when invoked; no host-facing recovery method is added.
+[[billingApi#Purchase request identity and reentry|Billing API]] owns request fields. [[schema#Core tables|Core schema]] owns purchase persistence and replay identity. [[stripeSchema#Stripe tables#Subscription linkage|Stripe schema]] owns the provider extension. No host-facing recovery method is added.

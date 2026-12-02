@@ -33,21 +33,18 @@ describe("Customer cleanup progress", () => {
         const checkoutId = "cs_cleanup";
         const scheduleId = "sub_sched_cleanup";
         const subscriptionId = "sub_cleanup";
-        const now = new Date(0);
         const customerRowId = yield* db.serializableTransaction((tx) =>
           Effect.gen(function* () {
             const customer = yield* tx.insert(app.synza_customers, {
               customerId: "cleanup-customer",
               billingSequence: 0n,
               removalId,
-              recordedAt: now,
-              updatedAt: now,
             });
             yield* tx.insert(app.synza_stripe_customer, {
               customerId: customer.id,
               stripeCustomerId,
-              recordedAt: now,
-              updatedAt: now,
+              accountId: "acct_local",
+              livemode: false,
             });
             return customer.id;
           }),
@@ -310,7 +307,7 @@ describe("Customer cleanup progress", () => {
           ["POST", `/v1/subscription_schedules/${scheduleId}/cancel`],
           ["DELETE", `/v1/customers/${stripeCustomerId}`],
         ];
-        assert.strictEqual(action.phase, "customerDeleted");
+        assert.strictEqual(action.phase, "deleteVerified");
         assert.isFalse(requests.some((request) => request.route.startsWith("/v1/subscriptions")));
         assert.isString(action.requestId);
         assert.strictEqual(action.accountId, "acct_local");

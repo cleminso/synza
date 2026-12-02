@@ -182,8 +182,6 @@ const activateAssignment = Effect.fnUntraced(function* (
       source.customerId !== customer.id ||
       source.effectiveAt === null ||
       source.effectiveAt > options.now ||
-      source.activationAcceptedAt === null ||
-      source.activationAcceptedAt > options.now ||
       source.activationSequence === null ||
       !sourceVersion ||
       (sourceVersion.amountMinor !== null && coverage === null && scheduled === undefined) ||
@@ -273,29 +271,23 @@ const activateAssignment = Effect.fnUntraced(function* (
         phase: "ended",
         endedAt: effectiveAt,
         endSequence: sequence,
-        updatedAt: options.now,
       });
     }
   }
   yield* tx.update(tables.synza_customers, customer.id, {
     billingSequence: sequence,
-    updatedAt: options.now,
   });
   const fields = acceptedAssignmentFields({
     customerId: customer.id,
     planVersionId: target.id,
     sourceAssignmentId: options.sourceAssignmentId,
     effectiveAt,
-    activationAcceptedAt: options.now,
     activationSequence: sequence,
     coverageEndsAt: coverage?.endsAt ?? null,
   });
   let assignmentId: string;
   if (scheduled === undefined) {
-    assignmentId = (yield* tx.insert(tables.synza_subscriptions, {
-      ...fields,
-      recordedAt: options.now,
-    })).id;
+    assignmentId = (yield* tx.insert(tables.synza_subscriptions, fields)).id;
   } else {
     assignmentId = scheduled.assignmentId;
     yield* tx.update(tables.synza_subscriptions, assignmentId, fields);
@@ -410,8 +402,6 @@ export const scheduleAssignment = Effect.fnUntraced(function* (
     sourceAssignmentId: source.id,
     phase: "scheduled",
     scheduledFor: options.scheduledFor,
-    recordedAt: options.now,
-    updatedAt: options.now,
   })).id;
 });
 
@@ -436,8 +426,7 @@ export const activateScheduledAssignment = Effect.fnUntraced(function* (
   );
   // A cleared future target retains its historical activation facts. An
   // unactivated retired schedule also replays without becoming assigned.
-  if (assignment.activationAcceptedAt !== null || assignment.phase === "ended")
-    return assignment.id;
+  if (assignment.activationSequence !== null || assignment.phase === "ended") return assignment.id;
   const rows = yield* tx.all(tables.synza_subscriptions.where({ id: assignment.id }));
   const scheduled = rows[0];
   if (
@@ -514,11 +503,9 @@ export const extendAssignmentCoverage = Effect.fnUntraced(function* (
   });
   yield* tx.update(tables.synza_customers, customer.id, {
     billingSequence: sequence,
-    updatedAt: options.now,
   });
   yield* tx.update(tables.synza_subscriptions, assignment.id, {
     coverageEndsAt: coverageEnd,
-    updatedAt: options.now,
   });
   yield* reconcileAssignmentAllowances(tx, tables, {
     assignmentId: assignment.id,
@@ -557,8 +544,6 @@ export const clearFutureAssignment = Effect.fnUntraced(function* (
     target.customerId !== customer.id ||
     target.sourceAssignmentId !== source.id ||
     source.effectiveAt === null ||
-    source.activationAcceptedAt === null ||
-    source.activationAcceptedAt > options.now ||
     source.activationSequence === null ||
     sourceState !== "current"
   ) {
@@ -578,10 +563,7 @@ export const clearFutureAssignment = Effect.fnUntraced(function* (
   }
   const unactivated = target.phase === "scheduled";
   const acceptedFuture =
-    target.phase === "assigned" &&
-    target.activationAcceptedAt !== null &&
-    target.activationAcceptedAt <= options.now &&
-    target.endedAt === null;
+    target.phase === "assigned" && target.activationSequence !== null && target.endedAt === null;
   if (
     targetState !== "future" ||
     (!unactivated && !acceptedFuture) ||
@@ -631,21 +613,18 @@ export const clearFutureAssignment = Effect.fnUntraced(function* (
   });
   yield* tx.update(tables.synza_customers, customer.id, {
     billingSequence: sequence,
-    updatedAt: options.now,
   });
   if (acceptedFuture) {
     yield* tx.update(tables.synza_subscriptions, source.id, {
       phase: "assigned",
       endedAt: null,
       endSequence: null,
-      updatedAt: options.now,
     });
   }
   yield* tx.update(tables.synza_subscriptions, target.id, {
     phase: "ended",
     endedAt: target.effectiveAt ?? options.now,
     endSequence: sequence,
-    updatedAt: options.now,
   });
   return source.id;
 });
@@ -683,13 +662,11 @@ export const retireScheduledAssignment = Effect.fnUntraced(function* (
   });
   yield* tx.update(tables.synza_customers, customer.id, {
     billingSequence: sequence,
-    updatedAt: options.now,
   });
   yield* tx.update(tables.synza_subscriptions, assignment.id, {
     phase: "ended",
     endedAt: options.now,
     endSequence: sequence,
-    updatedAt: options.now,
   });
   return assignment.id;
 });
@@ -748,13 +725,11 @@ export const terminateAssignment = Effect.fnUntraced(function* (
   });
   yield* tx.update(tables.synza_customers, customer.id, {
     billingSequence: sequence,
-    updatedAt: options.now,
   });
   yield* tx.update(tables.synza_subscriptions, assignment.id, {
     phase: "ended",
     endedAt: options.terminatedAt,
     endSequence: sequence,
-    updatedAt: options.now,
   });
   yield* reconcileAssignmentAllowances(tx, tables, {
     assignmentId: assignment.id,

@@ -102,7 +102,6 @@ These actions distinguish provider observations, settlement evidence, and host n
 | Invoice observations | Record basic invoice summaries and terminal draft deletion. | [[stripeNotifications#Notifications and reconciliation]], [[stripeSchema#Stripe tables#Invoice summary]] | [Stripe execution](../../todo.md/stripeExecution.md) |
 | Payment verification | Correlate the accepted provider payment outcome with the intended operation, terms, and period. | [[subscriptions#Qualifying settlement]], [[stripe#Payment coverage evidence]] | [Subscriptions](../../todo.md/subscriptions.md), [Stripe execution](../../todo.md/stripeExecution.md) |
 | Saved-method observations | Record selected instrument details and terminal detachment. | [[stripeNotifications#Notifications and reconciliation]], [[stripeSchema#Stripe tables#Saved payment method]] | [Stripe execution](../../todo.md/stripeExecution.md) |
-| Payment-default observations | Record Customer invoice defaults and Subscription defaults separately. | [[stripeNotifications#Notifications and reconciliation]] | [Stripe execution](../../todo.md/stripeExecution.md) |
 | Financial queries | List local invoice and saved-method summaries without refreshing the provider. | [[billingReads#Financial reads]] | [Billing API](../../todo.md/billingApi.md) |
 | Portal navigation | Ensure the provider association and return a portal URL without accepting billing activation. | [[openCustomerPortal]], [[stripe#Financial records and host interaction]] | [Billing API](../../todo.md/billingApi.md) |
 

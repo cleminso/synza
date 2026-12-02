@@ -21,8 +21,6 @@ it.effect(
       const other = yield* billingTransaction(db, (tx) =>
         tx.insert(app.synza_customers, {
           customerId: "other",
-          recordedAt: instant,
-          updatedAt: instant,
         }),
       );
       yield* billingTransaction(db, (tx) =>
@@ -41,8 +39,6 @@ it.effect(
                 ? { cardBrand: "visa", cardLast4: "4242", cardExpMonth: 12, cardExpYear: 2035 }
                 : {}),
               detachedAt,
-              recordedAt: instant,
-              updatedAt: instant,
             });
           }
         }),
@@ -90,8 +86,6 @@ it.effect("rejects inconsistent stored card facts", () =>
         paymentMethodId: "pm_bad",
         type: "card",
         cardBrand: "visa",
-        recordedAt: instant,
-        updatedAt: instant,
       }),
     );
     const error = yield* Effect.flip(

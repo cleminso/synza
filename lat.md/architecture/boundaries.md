@@ -87,7 +87,7 @@ Pure decision functions use supplied facts and return decisions or refusals with
 
 Core Subscriptions owns purchase transition policy, admission, captured-intent replay, and selection orchestration. Its integration boundary supplies normalized facts and transaction-local storage operations. Provider continuation runs after local acceptance, outside database-only retries.
 
-The Stripe adapter maps existing integration records to this boundary. Stripe retains request identity, SDK calls, evidence verification, notifications, and provider recovery. This ownership split changes neither storage nor the public billing contract.
+Core owns purchase persistence, occupancy, and replay. The Stripe adapter owns its provider extension, request-step identity, SDK calls, evidence verification, notifications, and recovery. This split adds no public billing API.
 
 ### Operation structure
 
