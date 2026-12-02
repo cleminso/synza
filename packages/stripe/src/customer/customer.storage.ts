@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzDb, JazzError, JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
@@ -9,23 +9,24 @@ import { billingTransaction } from "synza/jazz";
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
-import { RetainedRequestsReadSchema, type RequestStep } from "#jazz/stripe.payloads.ts";
 import type { PurchaseTables } from "#subscription/purchase.storage.ts";
+
+import { readCustomerAction, type CustomerActionColumns } from "./customerAction.model.ts";
 
 type Row = { id: string };
 type CustomerScoped<RowType extends Row, Init = unknown> = TableProxy<RowType, Init> & {
   where(filter: { customerId: string }): QueryBuilder<RowType>;
 };
-type Association = Row & {
-  customerId: string;
-  stripeCustomerId: string | null;
-  syncedEmail: string | null;
-  syncedName: string | null;
-  syncedMetadata: unknown;
-  profileSyncedAt: Date | null;
-  retainedRequests: unknown;
-};
-type StoredAssociationInsert = {
+type Association = Row &
+  CustomerActionColumns & {
+    customerId: string;
+    stripeCustomerId: string | null;
+    syncedEmail: string | null;
+    syncedName: string | null;
+    syncedMetadata: unknown;
+    profileSyncedAt: Date | null;
+  };
+type StoredAssociationInsert = Partial<CustomerActionColumns> & {
   customerId: string;
   recordedAt: Date;
   updatedAt: Date;
@@ -34,14 +35,9 @@ type StoredAssociationInsert = {
   syncedName?: string | null;
   syncedMetadata?: unknown;
   profileSyncedAt?: Date | null;
-  retainedRequests?: unknown;
 };
-export type AssociationInsert = Omit<
-  StoredAssociationInsert,
-  "syncedMetadata" | "retainedRequests"
-> & {
+export type AssociationInsert = Omit<StoredAssociationInsert, "syncedMetadata"> & {
   syncedMetadata?: Readonly<Record<string, string>> | null;
-  retainedRequests?: readonly RequestStep[] | null;
 };
 export type StripeCustomerTables = CustomerTables &
   Pick<PurchaseTables, "synza_subscriptions" | "synza_stripe_product"> & {
@@ -91,17 +87,12 @@ export const readAssociation = Effect.fnUntraced(function* (
   if (row === undefined) return undefined;
   return {
     ...row,
-    retainedRequests: yield* decodeRequests(row.retainedRequests),
+    action: yield* Effect.try({
+      try: () => readCustomerAction(row),
+      catch: () => unknownOutcome("Stripe Customer action evidence is invalid."),
+    }),
   };
 });
-
-export function decodeRequests(value: unknown) {
-  return value === null
-    ? Effect.succeed([] as readonly RequestStep[])
-    : Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(value).pipe(
-        Effect.mapError(() => unknownOutcome("Stripe request evidence is invalid.")),
-      );
-}
 
 export const requireCustomer = Effect.fnUntraced(function* (
   tx: JazzTransaction,
@@ -129,10 +120,6 @@ export const connectStripeCustomer = Effect.fnUntraced(function* (
   return { stripe, accountId, livemode };
 });
 export type CustomerConnection = Effect.Success<ReturnType<typeof connectStripeCustomer>>;
-
-export function sameDestination(request: RequestStep, connection: CustomerConnection) {
-  return request.accountId === connection.accountId && request.livemode === connection.livemode;
-}
 
 // A missing cursor or pagination flag cannot establish complete discovery.
 export async function* customerPages<A extends { id: string }>(

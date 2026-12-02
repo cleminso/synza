@@ -4,6 +4,7 @@ import type Stripe from "stripe";
 
 import { billingTransaction } from "synza/effect";
 
+import { pendingActionChanges } from "#internal/pendingAction.ts";
 import { consumeUpgradeNotification } from "#subscription/consumeUpgradeNotification.ts";
 import { subscribe } from "#subscription/subscribe.command.ts";
 import { claimWebhookEvent } from "#webhook/attempts.ts";
@@ -60,21 +61,19 @@ describe("external invoice after an accepted upgrade", () => {
         cancelUrl: "https://example.test/cancel",
       };
       assert.strictEqual((yield* subscribe(options, purchase)).status, "interaction_required");
-      const pendingOperation = (yield* db.all(
-        app.synza_stripe_subscription.where({ id: seed.operationId }),
-      ))[0]!;
-      const originalUpgradeRequest = pendingOperation.retainedRequests!.find(
-        (entry) => entry.step === "upgrade",
+      const pendingOperation = (yield* billingState(db)).stripeSubscriptions.find(
+        (row) => row.id === seed.operationId,
       )!;
+      const originalUpgradeRequest = pendingOperation.action!;
       transport.pay();
       transport.apply();
       assert.strictEqual((yield* subscribe(options, purchase)).status, "accepted");
-      const operation = (yield* db.all(
-        app.synza_stripe_subscription.where({ id: seed.operationId }),
-      ))[0]!;
+      const operation = (yield* billingState(db)).stripeSubscriptions.find(
+        (row) => row.id === seed.operationId,
+      )!;
       const request = originalUpgradeRequest;
       assert.strictEqual(operation.upgradeRequestId, request.requestId);
-      assert.deepStrictEqual(operation.retainedRequests, []);
+      assert.isNull(operation.pendingRequestId);
       assert.strictEqual(operation.outcome, "accepted");
       assert.isNotNull(operation.resultAssignmentId);
       assert.strictEqual(operation.upgradeInvoiceId, transport.invoice.id);
@@ -111,12 +110,15 @@ describe("external invoice after an accepted upgrade", () => {
                   resultAssignmentId: null,
                   upgradeRequestId: null,
                   upgradeInvoiceId: null,
-                  retainedRequests: [
-                    {
-                      ...unboundRequest,
-                      outcome: "unresolved",
-                    },
-                  ],
+                  ...pendingActionChanges({
+                    ...unboundRequest,
+                    outcome: "unresolved",
+                    recipeVersion: 1,
+                    senderFinishedAt: unboundRequest.senderFinishedAt ?? null,
+                  }),
+                  pendingActionKind: "upgrade",
+                  pendingPriceId: pendingOperation.pendingPriceId,
+                  pendingProrationSecond: pendingOperation.pendingProrationSecond,
                 });
               }),
             );
@@ -162,16 +164,18 @@ describe("external invoice after an accepted upgrade", () => {
         if (race) {
           assert.isDefined(changedState);
           assert.deepStrictEqual(after, changedState);
-          const changedOperation = (yield* db.all(
-            app.synza_stripe_subscription.where({ id: operation.id }),
-          ))[0]!;
-          assert.strictEqual(changedOperation.requestKey, operation.requestKey);
-          const retained = changedOperation.retainedRequests!.find(
-            (entry) => entry.requestId === request.requestId,
+          const changedOperation = (yield* billingState(db)).stripeSubscriptions.find(
+            (row) => row.id === operation.id,
           )!;
+          assert.strictEqual(changedOperation.requestKey, operation.requestKey);
+          const retained = changedOperation.action!;
           const { observedResourceId: _boundInvoiceId, ...originalRequest } =
             originalUpgradeRequest;
-          assert.deepStrictEqual(retained, { ...originalRequest, outcome: "unresolved" });
+          assert.deepStrictEqual(retained, {
+            ...originalRequest,
+            observedResourceId: undefined,
+            outcome: "unresolved",
+          });
           assert.isNull(changedOperation.upgradeRequestId);
           assert.isNull(changedOperation.upgradeInvoiceId);
           assert.isFalse(after.stripeInvoices.some((row) => row.invoiceId === externalInvoice.id));

@@ -28,13 +28,13 @@ Accept a non-expiring ownership claim on the version mapping before sending Prod
 
 Match each completion to its original request. Distinguish confirmed failure from missing evidence and unknown execution.
 
-- A pending request identifies its original `requestId`, destination, method, operation kind or route, API version, and parameters. Product updates also identify the target Product.
-- Retries reuse the same `requestId` entry. Keep distinct unresolved steps as separate entries.
-- Match completion by `requestId`, not array position. An old completion must not replace or clear another request's pending work.
+- Each existing owner has at most one pending provider action. Keep its identity, sender state, and necessary frozen inputs in native fields. Retain retry origin for actions that recover request execution; verification-only cleanup uses the narrower checkpoint below.
+- Derive the method, route, constants, and correlation metadata from the action and frozen bindings. Same-key retries must reconstruct the original parameters; current profile, return URLs, and provider phase observations are not substitutes.
+- Match completion by original request identity. An old completion must not replace, clear, or restore its successor's pending work.
 - Accept retained-request changes atomically with related local state under [[storage#Jazz transaction acceptance|Jazz acceptance]].
-- Retain exact original parameters while a request is unfinished or an SDK sender remains active, including after business acceptance. Keep negative-closure facts while dependent work needs them.
+- Retain sufficient original input while an action is unfinished or an SDK sender remains active, including after business acceptance. Accept required native result and clearance facts before retiring a stopped, verified prerequisite.
 - Promote verified fixed subscription correlation to [[stripeSchema#Stripe tables#Subscription linkage|native operation groups]] atomically with the related checkpoint. Accepted readers use those groups, not permanent compact transport JSON.
-- Delete subscription request JSON only after required native facts are durable, the sender has stopped, dependent work has closed, and no reader needs the body or closure evidence. Missing JSON is not independent sender-stop proof.
+- Clear pending action state only after required native facts are durable and its sender has stopped. Retire a prerequisite before admitting its next dependent mutation. Absence alone is not sender-stop proof; the admission and retirement invariants must establish it.
 - Provider request-step retention is separate from [[purchases#Retention and closure|purchase-key replay retention]]. Compaction must preserve stable purchase identity, exact target and source correlation, and terminal replay evidence.
 - A timeout or expired retry window does not resolve an outcome or permit removal of needed evidence. No fixed entry cap or expiry is selected.
 - Missing local mapping or lost request context does not establish noncreation. Publication may remain blocked pending manual reconciliation.
@@ -45,7 +45,13 @@ Current-state-only verification requires proof that the original sender cannot s
 
 Causal verification can permit business acceptance before the SDK sender stops. It does not permit deleting that sender's retained request. Absence can imply completed transport only where enforced write and deletion invariants establish that fact.
 
-Accepted upgrade and cross-currency readers use native correlation rather than frozen wire bodies. Keep paid schedule phases until activation or retirement. Enforce JSON deletion conditions at the owning acceptance boundary, not through a generic pruner, history table, expiry policy, or new public API.
+Restart does not distinguish a dead sender from a suspended sender. Synza adds no automatic takeover or elapsed-time proof. Missing sender-stop evidence keeps unsafe continuation blocked; this is a recovery limit, not proof of provider failure.
+
+Customer Checkout expiry and schedule cancellation use the [[stripeSchema#Stripe tables#Customer association|cleanup checkpoint]]. Only the invocation that admits the action sends it. That invocation keeps the original retry key and cutoff. Later calls verify terminal state without resending. Match sender-completion writes and checkpoint retirement to the original attempt identity. Retain targets found only through discovery until verified retirement. Customer DELETE keeps its separate admission and deletion-verification barrier.
+
+**Open review:** retain current cross-call resend limits and stranded-sender recovery boundaries? Sender-stop requirements and no automatic takeover remain unchanged. [Retained-request recovery work](../../todo.md/stripeExecution.md#remote-mutation-recovery) owns the review.
+
+Accepted upgrade and cross-currency readers use native correlation rather than frozen wire bodies. Keep a schedule's temporary source-phase snapshot only while its update remains retryable. Enforce action retirement at its owning acceptance boundary, not through a generic pruner, history table, expiry policy, or new public API.
 
 Bind all subscription request steps to one immutable account and mode pair. Preserve the verified original upgrade invoice, original schedule, and source-cancellation checkpoint separately from mutable observations. A later `latest_invoice` or observed schedule association cannot replace these bindings.
 
@@ -107,7 +113,7 @@ Only after verified cleanup can final local removal delete the full Customer bil
 
 Block cleanup while a resource creator remains unknown or a sender can still create or change required cleanup resources. An elapsed retry window is not sender-stop proof. Use the causal-execution and current-state rules under [[stripeExecution#Completion and recovery|Completion and recovery]], not a result label alone.
 
-Before admitting Customer DELETE, complete the current attempt's discovery and all pages. Close known open Checkout Sessions and active or not-started schedules. Retained cleanup steps own targets and outcomes; operation links retain ownership. Do not add a separate inventory, discovery flag, or Subscription-ID pipeline.
+Before admitting Customer DELETE, complete the current attempt's discovery and all pages. Close open Checkout Sessions and active or not-started schedules one target at a time. Retire stopped terminal targets; keep verified closures in that attempt only. An interruption before DELETE admission requires rediscovery.
 
 Admit the original Customer DELETE request only after its prerequisites are verified. That durable request is the restart barrier. Later attempts verify or resend the same idempotent DELETE without rediscovery or reconstruction of commercial history. A sufficient scoped deletion result needs no universal post-DELETE Subscription GET.
 

@@ -7,6 +7,8 @@ Complete Customer identity, setup, provider synchronization, and removal. The ho
   - Contracts: [Removal coordination](../lat.md/architecture/stripeExecution.md#customer-removal-coordination), [Stripe removal](../lat.md/interfaces/stripe.md#customer-removal), and [local acceptance](../lat.md/architecture/storage.md#customer-removal-acceptance).
   - Outcome: disablement precedes cleanup; known open Checkouts and active/not-started schedules close with no final invoice or proration. Unknown creators and unsafe senders block admission.
   - Outcome: retained cleanup targets and owner links replace cleanup JSON, discovery flags, and Subscription-ID discovery. Complete current-attempt discovery and pagination precede durable DELETE admission. Cleanup ownership readers exclude commercial-term checks on every path; purchase verification retains them.
+  - Outcome: Checkout expiry and schedule cancellation use [cleanup checkpoints](../lat.md/architecture/stripeSchema.md#customer-association) rather than retained retry context.
+  - Recovery: a stopped, confirmed-failed profile sync releases its action before cleanup. Active, unknown, or replaced actions remain blocked; profile checkpoints stay unchanged.
   - Recovery: after admission, verify or resend the original idempotent DELETE without rediscovery or commercial-history reconstruction. Final local deletion requires verified scoped Customer deletion and unchanged native Customer identity and `removalId`.
   - Evidence: [DELETE admission](../packages/stripe/test/customer/removalAdmission.test.ts), [paid removal](../packages/stripe/test/customer/paidRemoval.test.ts), and [sender ownership](../packages/stripe/test/subscription/senderOwnership.test.ts) cover local state, cleanup progress, and forbidden effects with Stripe transport doubles. No universal post-DELETE Subscription GET remains.
   - Limits: local evidence only; prior inventory evidence below describes the replaced model. Live Stripe, crash-loss, remote authority, separate-process sender recovery, and existing-store migration remain unverified or outside scope.
@@ -14,6 +16,7 @@ Complete Customer identity, setup, provider synchronization, and removal. The ho
 
 - [ ] [ready] Implement the agreed Customer lifecycle.
   - Next action: verify the Customer adapter in an approved Stripe sandbox and verify overlapping clients against a shared authority.
+  - Ownership review: complete when the [open question](../lat.md/interfaces/stripe.md#customer-removal) has an approved decision supported by resource-discovery and deletion evidence.
   - Steps:
     - [x] [done] Implement exact public-ID validation, profile replacement and clearing, and serializable identity acceptance.
     - [x] [done] Accept Customer, profile, and eligible Free defaults atomically. Preserve existing billing work, reject setup during removal, and reconcile uncertain local acceptance.

@@ -37,6 +37,7 @@ Connect existing operations without rebuilding selection or reconciliation.
 Keep verification separate from missing modules.
 
 - [ ] [ready] Verify remaining selection cases, concurrent admission, captured-intent replay, delayed/stale evidence, payment failures, cross-currency closure, and uncertain acceptance as their executors become available.
+  - Replay review: complete when the [open question](../lat.md/domain/purchases.md#retention-and-closure) has an approved decision supported by same-key replay and removal evidence.
 
 Complete when: existing Customers can select or resume Plans and receive the agreed accepted, scheduled, interaction-required, or pending results without bypassing verified acceptance.
 

@@ -1,11 +1,6 @@
-import { Schema } from "effect";
 import { schema as s } from "jazz-tools";
 
-import { RetainedRequestsSchema } from "./stripe.payloads.ts";
-
-const retainedRequests = () =>
-  s.json(Schema.toStandardJSONSchemaV1(RetainedRequestsSchema)).optional();
-
+import { pendingActionColumns } from "#internal/pendingAction.ts";
 // Lookup indexes and relationships do not enforce uniqueness or ownership.
 // Provider observations do not grant Core access or prove qualifying settlement.
 // Missing request context prevents safe retry. Frozen parameters must exclude secrets
@@ -41,8 +36,30 @@ export const stripeTables = {
         testClockId: s.string().optional(),
         /** Last observed simulated Stripe time. */
         frozenTime: s.timestamp().optional(),
-        /** Recovery-needed creation and synchronization requests with frozen parameters. */
-        retainedRequests: retainedRequests(),
+        /** One pending sender on this association; no historical request bodies. */
+        ...pendingActionColumns(),
+        pendingActionKind: s
+          .enum(
+            "createCustomer",
+            "syncCustomer",
+            "expireCheckout",
+            "cancelSchedule",
+            "deleteCustomer",
+          )
+          .optional(),
+        pendingAccountId: s.string().optional(),
+        pendingLivemode: s.boolean().optional(),
+        pendingTargetId: s.string().optional(),
+        pendingResultId: s.string().optional(),
+        pendingSyncEmail: s.string().optional(),
+        pendingSyncName: s.string().optional(),
+        pendingSyncMetadata: s
+          .json({
+            type: ["object", "null"],
+            additionalProperties: { type: "string" },
+          })
+          .optional(),
+        pendingRemovedMetadataKeys: s.array(s.string()).optional(),
         /** First accepted local creation. */
         recordedAt: s.timestamp(),
         /** Most recent accepted local write. */
@@ -151,8 +168,28 @@ export const stripeTables = {
         preparedSourcePeriodStartsAt: s.timestamp().optional(),
         preparedSourcePeriodEndsAt: s.timestamp().optional(),
         preparedSourceBillingCycleAnchorAt: s.timestamp().optional(),
-        /** Recovery-needed Checkout, update, cancellation, and reconciliation requests. */
-        retainedRequests: retainedRequests(),
+        /** One pending action; stable intent and verified resource bindings remain above. */
+        ...pendingActionColumns(),
+        pendingActionKind: s
+          .enum(
+            "checkout",
+            "releaseSchedule",
+            "clearCancellation",
+            "configureCardCollection",
+            "upgrade",
+            "createSchedule",
+            "updateSchedule",
+            "cancelAtPeriodEnd",
+          )
+          .optional(),
+        pendingTargetId: s.string().optional(),
+        pendingPriceId: s.string().optional(),
+        pendingProductId: s.string().optional(),
+        pendingSuccessUrl: s.string().optional(),
+        pendingCancelUrl: s.string().optional(),
+        pendingProrationSecond: s.int().optional(),
+        /** Temporary supported source-phase snapshot, not the schedule request envelope. */
+        pendingSourcePhase: s.json().optional(),
         /** First accepted local creation. */
         recordedAt: s.timestamp(),
         /** Most recent accepted local write. */
@@ -348,8 +385,11 @@ export const stripeTables = {
         publicationClaim: s.uuid().optional(),
         /** Verified destination scope for the publication claim and mapping. */
         publicationScope: s.string().optional(),
-        /** Recovery-needed Product and Price requests; capture remains best-effort. */
-        retainedRequests: retainedRequests(),
+        /** One best-effort publication action under the non-expiring claim. */
+        ...pendingActionColumns(),
+        pendingActionKind: s.enum("createProduct", "updateProduct", "createPrice").optional(),
+        pendingProductName: s.string().optional(),
+        pendingResultId: s.string().optional(),
         /** First accepted local creation. */
         recordedAt: s.timestamp(),
         /** Most recent accepted local write. */

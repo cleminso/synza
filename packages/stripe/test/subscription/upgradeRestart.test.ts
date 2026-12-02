@@ -135,9 +135,7 @@ describe("Assembled upgrade recovery", () => {
       const operation = retained.before.stripeSubscriptions.find(
         (row) => row.id === retained.seed.operationId,
       )!;
-      const request = operation.retainedRequests!.find(
-        (value) => value.parameters?.payment_behavior === "pending_if_incomplete",
-      )!;
+      const request = operation.action!;
       const metadata = yield* Schema.decodeUnknownEffect(
         Schema.Record(Schema.String, Schema.String),
       )(request.parameters?.metadata);
@@ -184,7 +182,7 @@ describe("Assembled upgrade recovery", () => {
         (row) => row.id === retained.seed.operationId,
       )!;
       assert.strictEqual(completed.outcome, "accepted");
-      assert.deepStrictEqual(completed.retainedRequests, []);
+      assert.isNull(completed.pendingRequestId);
       assert.strictEqual(completed.upgradeRequestId, request.requestId);
       assert.strictEqual(completed.upgradeInvoiceId, retained.invoice.id);
       assert.strictEqual(completed.accountId, request.accountId);

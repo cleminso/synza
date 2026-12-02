@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Schema, Stream } from "effect";
+import { Deferred, Effect, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { createJazz, sqlite } from "jazz-tools/backend";
 import { Jazz, JazzError, JazzWriteRejected, type JazzDb } from "jazz-tools/effect";
@@ -21,8 +21,8 @@ import {
 } from "synza/effect";
 
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
-import { RetainedRequestsReadSchema } from "#jazz/stripe.payloads.ts";
 import { consumeScheduleNotification } from "#subscription/consumeScheduleNotification.ts";
+import { clearPurchaseAction } from "#subscription/purchaseAction.model.ts";
 import { claimWebhookEvent } from "#webhook/attempts.ts";
 import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
@@ -76,24 +76,10 @@ const seedSchedule = Effect.fnUntraced(function* (db: JazzDb) {
       metadata,
       proration_behavior: "none",
       billing_cycle_anchor: "phase_start",
+      collection_method: "charge_automatically",
     },
   ];
   const createRequestId = "10000000-0000-4000-8000-000000000001";
-  const request = (requestId: string, route: string, parameters: Record<string, unknown>) => ({
-    requestId,
-    outcome: "verifiedResult" as const,
-    step: requestId === createRequestId ? ("createSchedule" as const) : ("updateSchedule" as const),
-    accountId: "acct_local",
-    livemode: false,
-    method: "POST" as const,
-    route,
-    parameters,
-    apiVersion: stripeApiVersion,
-    firstAttemptAt: new Date(scheduledAt).toISOString(),
-    senderFinishedAt: new Date(scheduledAt).toISOString(),
-    observedResourceId: "sched_local",
-    ...(requestId === seed.requestId ? { targetResourceId: "sched_local" } : {}),
-  });
   yield* db.serializableTransaction((tx) =>
     Effect.gen(function* () {
       yield* tx.insert(app.synza_stripe_product, {
@@ -117,27 +103,7 @@ const seedSchedule = Effect.fnUntraced(function* (db: JazzDb) {
         scheduleUpdateRequestId: seed.requestId,
         sourceCancellationRequestId: null,
         requestedPlanId: "lower",
-        retainedRequests: [
-          request(createRequestId, "/v1/subscription_schedules", {
-            from_subscription: seed.subscriptionId,
-          }),
-          request(seed.requestId, "/v1/subscription_schedules/sched_local", {
-            metadata,
-            end_behavior: "release",
-            proration_behavior: "none",
-            phases: [
-              phases[0],
-              {
-                start_date: boundary / 1000,
-                items: [{ price: "price_lower", quantity: 1 }],
-                metadata,
-                duration: { interval: "month", interval_count: 1 },
-                proration_behavior: "none",
-                billing_cycle_anchor: "phase_start",
-              },
-            ],
-          }),
-        ],
+        ...clearPurchaseAction,
       });
     }),
   );
@@ -510,30 +476,15 @@ describe("Schedule notification acceptance", () => {
       Effect.gen(function* () {
         const db = yield* openWebhookStore();
         const fixture = yield* seedSchedule(db);
-        const operations = yield* db.all(
-          app.synza_stripe_subscription.where({ id: fixture.seed.operationId }),
-        );
-        const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-          operations[0]!.retainedRequests,
-        );
-        const original = requests[0];
-        assert.isDefined(original);
-        const {
-          observedResourceId: _resourceId,
-          ownedEmptyMetadataKeys,
-          ...createRequest
-        } = original!;
         yield* db.serializableTransaction((tx) =>
           tx.update(app.synza_stripe_subscription, fixture.seed.operationId, {
-            retainedRequests: [
-              {
-                ...createRequest,
-                outcome: "unresolved",
-                ...(ownedEmptyMetadataKeys
-                  ? { ownedEmptyMetadataKeys: [...ownedEmptyMetadataKeys] }
-                  : {}),
-              },
-            ],
+            pendingRequestId: fixture.createRequestId,
+            pendingActionKind: "createSchedule",
+            pendingOutcome: "unresolved",
+            pendingApiVersion: stripeApiVersion,
+            pendingRecipeVersion: 1,
+            pendingFirstAttemptAt: new Date(scheduledAt),
+            pendingSenderFinishedAt: new Date(scheduledAt),
             subscriptionScheduleId: null,
             originalScheduleId: null,
             scheduleCreateRequestId: null,
@@ -575,11 +526,9 @@ describe("Schedule notification acceptance", () => {
           (row) => row.id === fixture.seed.operationId,
         )!;
         assert.strictEqual(operation.outcome, "unresolved");
-        const retained = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-          operation.retainedRequests,
-        );
-        assert.strictEqual(retained[0]?.outcome, "verifiedResult");
-        assert.strictEqual(retained[0]?.observedResourceId, "sched_local");
+        assert.isNull(operation.pendingRequestId);
+        assert.strictEqual(operation.originalScheduleId, "sched_local");
+        assert.strictEqual(operation.scheduleCreateRequestId, fixture.createRequestId);
       }),
   );
 
@@ -1012,7 +961,7 @@ describe("Schedule notification acceptance", () => {
   );
 
   // @lat: [[stripeExecution#Processing and recovery decisions]]
-  it.effect.each(["request", "linkedSource", "reorderedJson"] as const)(
+  it.effect.each(["request", "linkedSource", "retiredAction"] as const)(
     "rechecks %s evidence while provider verification is in flight",
     (evidence) =>
       Effect.gen(function* () {
@@ -1053,15 +1002,9 @@ describe("Schedule notification acceptance", () => {
         yield* Deferred.await(entered);
         yield* db.serializableTransaction((tx) =>
           Effect.gen(function* () {
-            if (evidence === "reorderedJson") {
-              const rows = yield* tx.all(
-                app.synza_stripe_subscription.where({ id: fixture.seed.operationId }),
-              );
+            if (evidence === "retiredAction") {
               yield* tx.update(app.synza_stripe_subscription, fixture.seed.operationId, {
-                retainedRequests: rows[0]!.retainedRequests!.map((request) => ({
-                  ...request,
-                  parameters: Object.fromEntries(Object.entries(request.parameters!).reverse()),
-                })),
+                ...clearPurchaseAction,
               });
               return;
             }
@@ -1080,29 +1023,15 @@ describe("Schedule notification acceptance", () => {
               });
               return;
             }
-            const rows = yield* tx.all(
-              app.synza_stripe_subscription.where({ id: fixture.seed.operationId }),
-            );
-            const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-              rows[0]!.retainedRequests,
-            );
             yield* tx.update(app.synza_stripe_subscription, fixture.seed.operationId, {
-              retainedRequests: requests.map(({ ownedEmptyMetadataKeys, ...request }) => ({
-                ...request,
-                ...(request.requestId === fixture.seed.requestId
-                  ? { parameters: { ...request.parameters, end_behavior: "cancel" } }
-                  : {}),
-                ...(ownedEmptyMetadataKeys
-                  ? { ownedEmptyMetadataKeys: [...ownedEmptyMetadataKeys] }
-                  : {}),
-              })),
+              scheduleUpdateRequestId: crypto.randomUUID(),
             });
           }),
         );
         const changed = yield* billingState(db);
         yield* Deferred.succeed(release, undefined);
         const result = yield* Fiber.join(worker);
-        if (evidence === "reorderedJson") {
+        if (evidence === "retiredAction") {
           assert.deepStrictEqual(result, { changed: false });
           const { webhookEvents: _events, ...changedFacts } = changed;
           assert.deepStrictEqual(yield* billingFacts(db), changedFacts);
@@ -1408,44 +1337,7 @@ describe("Schedule notification acceptance", () => {
               synza_transition_step: "updateSchedule",
             };
             yield* tx.update(app.synza_stripe_subscription, operation.id, {
-              retainedRequests: [
-                {
-                  requestId: metadata.synza_request_id,
-                  outcome: "verifiedResult",
-                  step: "updateSchedule",
-                  accountId: "acct_local",
-                  livemode: false,
-                  method: "POST",
-                  route: "/v1/subscription_schedules/sched_local",
-                  targetResourceId: "sched_local",
-                  observedResourceId: "sched_local",
-                  apiVersion: stripeApiVersion,
-                  firstAttemptAt: new Date(scheduledAt).toISOString(),
-                  senderFinishedAt: new Date(scheduledAt).toISOString(),
-                  parameters: {
-                    end_behavior: "release",
-                    proration_behavior: "none",
-                    metadata,
-                    phases: [
-                      {
-                        start_date: sourceStartsAt / 1000,
-                        end_date: boundary / 1000,
-                        items: [{ price: fixture.seed.stripePriceId, quantity: 1 }],
-                        metadata: {},
-                        proration_behavior: "none",
-                      },
-                      {
-                        start_date: boundary / 1000,
-                        duration: { interval: "month", interval_count: 1 },
-                        items: [{ price: "price_lower", quantity: 1 }],
-                        metadata,
-                        proration_behavior: "none",
-                        billing_cycle_anchor: "phase_start",
-                      },
-                    ],
-                  },
-                },
-              ],
+              ...clearPurchaseAction,
             });
             return { assignmentId, metadata, operationId: operation.id };
           }),

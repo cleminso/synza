@@ -22,7 +22,6 @@ import {
   versionMetadataKey,
 } from "#checkout/purchase.storage.ts";
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
-import { transitionStepMetadataKey } from "#subscription/paidTransition.storage.ts";
 import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
 
 import { app } from "./generatedHost/jazz.generated.ts";
@@ -192,31 +191,6 @@ export const seedScheduledFree = Effect.fnUntraced(function* (db: JazzDb) {
         preparedSourceBillingCycleAnchorAt: new Date(sourceStartsAt),
         recordedAt: scheduled,
         updatedAt: scheduled,
-      });
-      const metadata = {
-        [operationMetadataKey]: operation.id,
-        [versionMetadataKey]: freeVersionId,
-        [requestMetadataKey]: requestId,
-        [transitionStepMetadataKey]: "cancelAtPeriodEnd",
-      };
-      yield* tx.update(app.synza_stripe_subscription, operation.id, {
-        retainedRequests: [
-          {
-            requestId,
-            step: "cancelAtPeriodEnd",
-            outcome: "verifiedResult",
-            accountId: "acct_local",
-            livemode: false,
-            method: "POST",
-            route: `/v1/subscriptions/${subscriptionId}`,
-            apiVersion: stripeApiVersion,
-            parameters: { cancel_at_period_end: true, metadata },
-            firstAttemptAt: scheduled.toISOString(),
-            senderFinishedAt: scheduled.toISOString(),
-            targetResourceId: subscriptionId,
-            observedResourceId: subscriptionId,
-          },
-        ],
       });
       return { targetAssignmentId, operationId: operation.id };
     }),

@@ -57,7 +57,7 @@ it.effect(
           "syncedEmail",
           "syncedMetadata",
           "profileSyncedAt",
-          "retainedRequests",
+          "pendingRequestId",
         ] as const) {
           assert.deepStrictEqual(stored[key], before.stripeCustomers[0]![key]);
         }

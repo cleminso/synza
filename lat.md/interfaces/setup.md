@@ -258,7 +258,7 @@ Identical output is unchanged; replacing different output requires `--yes`.
 
 The output imports only Jazz schema builders. It exports `tables` containing Core and configured plugin definitions, then explicit deny `permissions` for every collected table. The host imports this local module, not package schema entry points. Generation creates neither a second app nor a migration history.
 
-Generation preserves scalar, string-enum, and JSON columns, optionality, literal defaults, references, relations, indexes, branching, and retention. Unsupported declarations fail before output replacement. Array columns, payload enums, merge strategies, computed fields, and transforms are not supported.
+Generation preserves scalar, string-enum, JSON, and native string-array columns, optionality, literal defaults, references, relations, indexes, branching, and retention. Other arrays, payload enums, merge strategies, computed fields, and transforms fail before output replacement.
 
 The CLI imports shared options, validates declarations and plugin contributions, and collects their tables. It does not invoke `createSynza` or provider preparation. Configuration imports execute trusted host code; the host keeps runtime dependencies out of the generation input.
 
@@ -396,6 +396,8 @@ Host-managed Synza must not close the supplied instance. Initialization does not
 [[setup#Integration configuration and lifecycle#Synza lifecycle|Synza lifecycle]] manages internal processing independently of Jazz instance ownership; the host does not manage a queue or consumer.
 
 Before incompatible upgrades, the host stops all old billing execution, including processors. Verify schema and [[stripeExecution#Processing and recovery decisions|processing-input compatibility]] before restarting. Roll back only where compatibility is verified.
+
+**Open review:** how must upgrades handle pending request recipes, pinned API semantics, and stored schemas? Recovery of pending work across incompatible upgrades remains unverified. The shutdown and rollback requirements above still apply. See [[stripeSchema#Stripe tables#Retained request context|schema context]]. [Setup work](../../todo.md/setup.md) owns the review.
 
 ## Interface completion
 

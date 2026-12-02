@@ -1,20 +1,24 @@
-import { Effect, Option, Schema, Struct } from "effect";
+import { Effect, Option, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import { billingOperationError, SynzaError } from "synza/error";
 import { billingTransaction } from "synza/jazz";
 
+import type { StripeCustomerTables } from "#customer/customer.storage.ts";
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
 import {
-  RetainedRequestsReadSchema,
-  RequestStepSchema,
-  type RequestStep,
-} from "#jazz/stripe.payloads.ts";
-import {
   checkOperationCorrelation,
-  compactAcceptedRequests,
+  retireAcceptedAction,
 } from "#subscription/acceptedRequestEvidence.ts";
-import type { PurchaseOperation, PurchaseTables } from "#subscription/purchase.storage.ts";
+import {
+  readPurchaseRequest,
+  type PurchaseOperation,
+  type PurchaseTables,
+} from "#subscription/purchase.storage.ts";
+import {
+  samePurchaseRequest,
+  type PurchaseRequest as RequestStep,
+} from "#subscription/purchaseAction.model.ts";
 import type {
   PurchaseExecutionConfig,
   PurchaseExecutionTables,
@@ -27,7 +31,8 @@ export type CheckoutOptions = PurchaseExecutionConfig & {
 export type CheckoutReadTables = Pick<
   PurchaseTables,
   "synza_customers" | "synza_products" | "synza_subscriptions" | "synza_stripe_subscription"
->;
+> &
+  Pick<StripeCustomerTables, "synza_stripe_customer">;
 export type CheckoutRecoveryOptions = PurchaseExecutionConfig & {
   readonly tables: CheckoutReadTables;
 };
@@ -42,21 +47,7 @@ export const checkoutError = (message: string) =>
   new SynzaError({ code: "OUTCOME_UNKNOWN", message });
 export const uncertainCheckout = (message: string) => Effect.fail(checkoutError(message));
 
-export const sameCheckoutRequest = Schema.toEquivalence(
-  RequestStepSchema.mapFields(
-    Struct.pick([
-      "requestId",
-      "accountId",
-      "livemode",
-      "method",
-      "route",
-      "apiVersion",
-      "firstAttemptAt",
-      "parameters",
-      "ownedEmptyMetadataKeys",
-    ]),
-  ),
-);
+export const sameCheckoutRequest = samePurchaseRequest;
 
 // @lat: [[stripeExecution#Customer removal coordination]]
 // Request acceptance precedes provider work. No request or target resource can remain
@@ -69,8 +60,7 @@ export function isUnsentCheckout(operation: PurchaseOperation) {
     operation.subscriptionId === null &&
     operation.subscriptionScheduleId === null &&
     operation.resultAssignmentId === null &&
-    (operation.retainedRequests === null ||
-      (Array.isArray(operation.retainedRequests) && operation.retainedRequests.length === 0))
+    operation.pendingRequestId === null
   );
 }
 
@@ -98,17 +88,20 @@ export const readCheckoutOwnership = Effect.fnUntraced(function* (
   const customer = customers[0];
   if (customers.length !== 1 || !customer || operation.requestedTransition !== "selectPlan")
     return yield* uncertainCheckout("The original purchase linkage is invalid.");
-  const requests =
-    operation.retainedRequests === null
-      ? []
-      : yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-          operation.retainedRequests,
-        ).pipe(Effect.mapError(() => checkoutError("Checkout request evidence is invalid.")));
-  const checkoutRequests = requests.filter((request) => request.route === checkoutRoute);
-  yield* checkOperationCorrelation(operation, requests);
-  if (checkoutRequests.length > 1)
-    return yield* uncertainCheckout("The purchase has conflicting Checkout requests.");
-  return { operation, customer, requests, request: checkoutRequests[0] };
+  const action = yield* readPurchaseRequest(tx, tables, operation);
+  yield* checkOperationCorrelation(operation, action);
+  const associations = yield* tx.all(
+    tables.synza_stripe_customer.where({ customerId: customer.id }),
+  );
+  if (associations.length > 1)
+    return yield* uncertainCheckout("The Customer association is ambiguous.");
+  return {
+    operation,
+    customer,
+    action,
+    stripeCustomerId: associations[0]?.stripeCustomerId ?? null,
+    request: action?.step === undefined ? action : undefined,
+  };
 });
 
 export const readCheckoutPurchase = Effect.fnUntraced(function* (
@@ -241,49 +234,21 @@ export const decodeCheckoutRequest = Effect.fnUntraced(function* (
   return parameters;
 });
 
-export const changeCheckoutRequest = Effect.fnUntraced(function* (
+export const finishCheckoutSender = Effect.fnUntraced(function* (
   options: CheckoutRecoveryOptions,
   operationId: string,
   requestId: string,
-  changes: Partial<RequestStep>,
+  finishedAt: Date,
 ) {
   yield* checkoutTransaction(options, (tx) =>
     Effect.gen(function* () {
       const state = yield* readCheckoutOwnership(tx, options.tables, operationId);
-      const current = state.requests.find((request) => request.requestId === requestId);
-      if (!current) return yield* uncertainCheckout("The original Checkout request is missing.");
-      if (state.operation.outcome !== "unresolved") {
-        if (!changes.senderFinishedAt)
-          return yield* uncertainCheckout("Completed Checkout work cannot change its request.");
-        yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
-          retainedRequests: compactAcceptedRequests(
-            state.operation,
-            state.requests.map((request) =>
-              request.requestId === requestId
-                ? {
-                    ...request,
-                    senderFinishedAt: changes.senderFinishedAt,
-                    ...(state.operation.checkoutSessionId
-                      ? {
-                          observedResourceId: state.operation.checkoutSessionId,
-                        }
-                      : {}),
-                  }
-                : request,
-            ),
-          ),
-        });
-        return;
-      }
-      const next = { ...current, ...changes };
-      // A delayed sender cannot turn a verified result back into uncertainty.
-      if (current.outcome === "verifiedResult") {
-        next.outcome = current.outcome;
-      }
+      const current = state.request;
+      if (!current || current.requestId !== requestId) return;
+      const completed = { ...state.operation, pendingSenderFinishedAt: finishedAt };
       yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
-        retainedRequests: state.requests.map((request) =>
-          request.requestId === requestId ? next : request,
-        ),
+        pendingSenderFinishedAt: finishedAt,
+        ...retireAcceptedAction(completed),
       });
     }),
   );

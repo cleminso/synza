@@ -12,6 +12,7 @@ import { SynzaError } from "synza/error";
 
 import { previewCatalog } from "#catalog/preview.query.ts";
 import { CatalogPublicationError, claimPublication } from "#catalog/publication.storage.ts";
+import { readPublicationAction } from "#catalog/publicationAction.model.ts";
 import { publishCatalog } from "#catalog/publish.command.ts";
 import { reconcileCatalogRequest } from "#catalog/reconcileRequest.command.ts";
 import { stripe as stripePlugin } from "#setup/stripe.plugin.ts";
@@ -153,15 +154,8 @@ it.effect("reuses a matching Price from a later native SDK page", () =>
     assert.lengthOf(mappings, 1);
     assert.strictEqual(mappings[0]!.stripePriceId, "price_paid");
     const [stored] = yield* Effect.promise(() => jazz.db.all(app.synza_stripe_product));
-    assert.lengthOf(stored!.retainedRequests!, 1);
-    assert.notProperty(stored!.retainedRequests![0], "parameters");
-    assert.include(stored!.retainedRequests![0], {
-      outcome: "verifiedResult",
-      observedResourceId: "prod_paid",
-      accountId: "acct_local",
-      livemode: false,
-      route: "/v1/products",
-    });
+    assert.isUndefined(readPublicationAction(stored!));
+    assert.notProperty(stored!, "retainedRequests");
     assert.deepStrictEqual(
       transport.requests
         .filter((entry) => entry.method === "GET" && entry.path.startsWith("/v1/prices"))
@@ -197,20 +191,8 @@ it.effect("omits verified Price parameters from native catalog storage", () =>
     assert.isNull(stored!.publicationClaim);
     assert.strictEqual(stored!.stripeProductId, "prod_paid");
     assert.strictEqual(stored!.stripePriceId, "price_paid");
-    assert.lengthOf(stored!.retainedRequests!, 1);
-    const [step] = stored!.retainedRequests!;
-    assert.notProperty(step, "parameters");
-    assert.include(step, {
-      outcome: "verifiedResult",
-      observedResourceId: "price_paid",
-      accountId: "acct_local",
-      livemode: false,
-      route: "/v1/prices",
-      method: "POST",
-    });
-    assert.isString(step!.requestId);
-    assert.isString(step!.apiVersion);
-    assert.isString(step!.firstAttemptAt);
+    assert.isUndefined(readPublicationAction(stored!));
+    assert.notProperty(stored!, "retainedRequests");
   }),
 );
 
@@ -232,21 +214,14 @@ for (const kind of ["product", "price"] as const) {
       assert(error instanceof CatalogPublicationError);
       assert.strictEqual(error.code, "INVALID_EVIDENCE");
       const [before] = yield* Effect.promise(() => jazz.db.all(app.synza_stripe_product));
-      const [step] = before!.retainedRequests!;
+      const step = readPublicationAction(before!)!;
       assert.strictEqual(step!.outcome, "unresolved");
-      assert.strictEqual(step!.observedResourceId, resource.id);
-      assert.deepStrictEqual(step!.parameters, {
-        ...(kind === "product"
-          ? { name: "Paid" }
-          : {
-              product: "prod_paid",
-              currency: "usd",
-              unit_amount: 2000,
-              recurring: { interval: "month" },
-              tax_behavior: "exclusive",
-            }),
-        metadata: { synza_catalog_request: step!.requestId, synza_plan: "paid" },
-      });
+      assert.strictEqual(step.resultId, resource.id);
+      assert.strictEqual(step.kind, kind === "product" ? "createProduct" : "createPrice");
+      assert.strictEqual(step.productName, kind === "product" ? "Paid" : null);
+      assert.instanceOf(step.firstAttemptAt, Date);
+      assert.instanceOf(step.senderFinishedAt, Date);
+      assert.notProperty(before!, "retainedRequests");
       assert.isString(before!.publicationClaim);
       const requestCount = transport.requests.length;
       resource.active = true;
@@ -260,13 +235,7 @@ for (const kind of ["product", "price"] as const) {
       });
       const [after] = yield* Effect.promise(() => jazz.db.all(app.synza_stripe_product));
       assert.isNull(after!.publicationClaim);
-      const { parameters: _parameters, ...context } = step!;
-      assert.deepStrictEqual(after!.retainedRequests, [
-        {
-          ...context,
-          outcome: "verifiedResult",
-        },
-      ]);
+      assert.isUndefined(readPublicationAction(after!));
       assert.strictEqual(
         kind === "product" ? after!.stripeProductId : after!.stripePriceId,
         resource.id,

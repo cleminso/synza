@@ -5,7 +5,7 @@ import type { JazzTransaction } from "jazz-tools/effect";
 import type { InvoiceSummary, PaymentMethodSummary, BillingReads } from "synza/billing";
 import { SynzaError, billingOperationError } from "synza/error";
 
-import { CardSummarySchema } from "#jazz/stripe.payloads.ts";
+import { CardSummarySchema } from "#payment-method/paymentMethod.model.ts";
 import {
   makeSubscriptionRead,
   type SubscriptionReadTables,

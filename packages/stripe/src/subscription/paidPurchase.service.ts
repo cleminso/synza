@@ -1,4 +1,4 @@
-import { DateTime, Effect, Schema } from "effect";
+import { DateTime, Effect } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import { billingOperationError, SynzaError } from "synza/error";
@@ -15,9 +15,8 @@ import { continueCheckoutPurchase } from "#checkout/purchase.service.ts";
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
-import { RetainedRequestsReadSchema } from "#jazz/stripe.payloads.ts";
 
-import { compactAcceptedRequests } from "./acceptedRequestEvidence.ts";
+import { retireAcceptedAction } from "./acceptedRequestEvidence.ts";
 import { acceptAssignmentObservation, readAssignmentObservation } from "./observation.storage.ts";
 import {
   makeObservedPaidTransitionStore,
@@ -151,11 +150,8 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
             futureAssignmentId: row.resultAssignmentId,
             now,
           });
-          const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-            row.retainedRequests ?? [],
-          ).pipe(Effect.mapError(() => paidTransitionError("Future request evidence is invalid.")));
           yield* tx.update(options.tables.synza_stripe_subscription, row.id, {
-            retainedRequests: compactAcceptedRequests(row, requests),
+            ...retireAcceptedAction(row),
           });
         }
         resultAssignmentId = yield* scheduleAssignment(tx, options.tables, {
@@ -169,18 +165,7 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
       } else return yield* Effect.fail(paidTransitionError("Financial acceptance is unavailable."));
       yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
         outcome: status,
-        ...(status === "accepted"
-          ? {
-              retainedRequests: compactAcceptedRequests(
-                current.operation,
-                yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-                  current.operation.retainedRequests ?? [],
-                ).pipe(
-                  Effect.mapError(() => paidTransitionError("Paid request evidence is invalid.")),
-                ),
-              ),
-            }
-          : {}),
+        ...retireAcceptedAction({ ...current.operation, outcome: status }),
         resultAssignmentId,
         outcomeRecordedAt: now,
         updatedAt: now,

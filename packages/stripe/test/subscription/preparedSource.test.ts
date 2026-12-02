@@ -498,7 +498,6 @@ describe("paid source preparation", () => {
           sourceSubscriptionId: transport.subscription.id,
           upgradeRequestId: crypto.randomUUID(),
           upgradeInvoiceId: "in_source",
-          retainedRequests: [],
         }),
       );
       const stripe = yield* makeStripeClient("local", { httpClient: transport.httpClient });

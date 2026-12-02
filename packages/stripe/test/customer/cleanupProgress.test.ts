@@ -1,8 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
+import { TestClock } from "effect/testing";
 import { JazzError, type JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
+import { readCustomerAction } from "#customer/customerAction.model.ts";
 import { prepareStripeCustomerRemoval } from "#customer/removeStripeCustomer.command.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 
@@ -13,9 +15,18 @@ import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 // @lat: [[stripeExecution#Customer removal coordination]]
 // Native Jazz acceptance and an SDK HTTP double; no live provider evidence.
 describe("Customer cleanup progress", () => {
-  it.effect(
-    "retains resource proof without parameters or observation timestamps across a lost checkpoint",
-    () =>
+  it.effect.each([
+    { kind: "expireCheckout", failure: "retirement" },
+    { kind: "cancelSchedule", failure: "retirement" },
+    { kind: "cancelSchedule", failure: "stopWrite" },
+    { kind: "expireCheckout", failure: "staleCompletion" },
+    { kind: "expireCheckout", failure: "delayedSender" },
+    { kind: "cancelSchedule", failure: "retryCutoff" },
+    { kind: "cancelSchedule", failure: "staleVerification" },
+    { kind: "cancelSchedule", failure: "senderProofLost" },
+  ] as const)(
+    "keeps compact $kind safe across $failure",
+    ({ kind, failure }) =>
       Effect.gen(function* () {
         const db = yield* openWebhookStore();
         const removalId = crypto.randomUUID();
@@ -49,6 +60,50 @@ describe("Customer cleanup progress", () => {
         let expired = false;
         let canceled = false;
         let deleted = false;
+        let checkedDelayedSender = false;
+        let delayedReentryResult: "Success" | "Failure" | undefined;
+        const delayedReentryStates: Array<Effect.Success<ReturnType<typeof billingState>>> = [];
+        const delayedReentryTargetReads: number[] = [];
+        let changedGeneration = false;
+        let beforeTargetRead: (() => Promise<void>) | undefined;
+        const run = Effect.runPromiseWith(yield* Effect.context<never>());
+        const originalTarget = kind === "expireCheckout" ? checkoutId : scheduleId;
+        const afterMutation = async () => {
+          if (failure === "delayedSender" && !checkedDelayedSender) {
+            checkedDelayedSender = true;
+            delayedReentryStates.push(await run(billingState(db)));
+            delayedReentryTargetReads.push(
+              requests.filter(
+                (request) => request.method === "GET" && request.route.endsWith(originalTarget),
+              ).length,
+            );
+            const result = await run(
+              Effect.result(prepareStripeCustomerRemoval(options, customerRowId, removalId)),
+            );
+            delayedReentryResult = result._tag;
+            delayedReentryStates.push(await run(billingState(db)));
+            delayedReentryTargetReads.push(
+              requests.filter(
+                (request) => request.method === "GET" && request.route.endsWith(originalTarget),
+              ).length,
+            );
+          }
+          if (failure === "staleCompletion" && !changedGeneration) {
+            changedGeneration = true;
+            const association = (await run(billingState(db))).stripeCustomers[0]!;
+            await run(
+              db.serializableTransaction((tx) =>
+                tx.update(app.synza_stripe_customer, association.id, {
+                  pendingRequestId: crypto.randomUUID(),
+                }),
+              ),
+            );
+          }
+          if (failure === "retryCutoff") {
+            await run(TestClock.adjust("24 hours"));
+            throw new Error("Lost cleanup response.");
+          }
+        };
         const requests: Array<{
           method: string;
           route: string;
@@ -106,17 +161,20 @@ describe("Customer cleanup progress", () => {
               url.pathname === `/v1/checkout/sessions/${checkoutId}/expire`
             ) {
               expired = true;
+              if (kind === "expireCheckout") await afterMutation();
               data = checkout();
             } else if (
               method === "GET" &&
               url.pathname === `/v1/subscription_schedules/${scheduleId}`
             ) {
+              await beforeTargetRead?.();
               data = schedule();
             } else if (
               method === "POST" &&
               url.pathname === `/v1/subscription_schedules/${scheduleId}/cancel`
             ) {
               canceled = true;
+              if (kind === "cancelSchedule") await afterMutation();
               data = schedule();
             } else if (method === "GET" && url.pathname === `/v1/subscriptions/${subscriptionId}`) {
               throw new Error("Subscription GET is unavailable after confirmed Customer DELETE.");
@@ -138,7 +196,7 @@ describe("Customer cleanup progress", () => {
           db,
           tables: app,
           apiKey: "unused-local-key",
-          stripeConfig: { httpClient, maxNetworkRetries: 0 },
+          stripeConfig: { httpClient, maxNetworkRetries: failure === "retryCutoff" ? 2 : 0 },
         };
         let rejectedCheckpoint = false;
         const failing: JazzDb = {
@@ -154,11 +212,10 @@ describe("Customer cleanup progress", () => {
                     app.synza_stripe_customer.where({ customerId: customerRowId }),
                   );
                   if (
-                    rows[0]?.retainedRequests?.some(
-                      (entry) =>
-                        entry.route === `/v1/subscription_schedules/${scheduleId}/cancel` &&
-                        entry.outcome === "verifiedResult",
-                    )
+                    (failure === "stopWrite"
+                      ? rows[0]?.pendingActionKind === kind && !!rows[0].pendingSenderFinishedAt
+                      : rows[0]?.pendingActionKind === null) &&
+                    (kind === "expireCheckout" ? expired : canceled)
                   ) {
                     rejectedCheckpoint = true;
                     return yield* new JazzError({
@@ -173,40 +230,106 @@ describe("Customer cleanup progress", () => {
         const interrupted = yield* Effect.result(
           prepareStripeCustomerRemoval({ ...options, db: failing }, customerRowId, removalId),
         );
-        assert.isTrue(rejectedCheckpoint);
+        assert.strictEqual(rejectedCheckpoint, failure !== "staleCompletion");
         assert.strictEqual(interrupted._tag, "Failure");
         assert.isFalse(deleted);
-        const pending = (yield* billingState(db)).stripeCustomers[0]!.retainedRequests!;
-        const original = pending.find((entry) => entry.targetResourceId === scheduleId)!;
-        assert.strictEqual(original.outcome, "unresolved");
-        assert.isString(original.firstAttemptAt);
+        const pending = (yield* billingState(db)).stripeCustomers[0]!;
+        const original = readCustomerAction(pending)!;
+        assert.strictEqual(original.kind, kind);
+        assert.strictEqual(original.targetId, kind === "expireCheckout" ? checkoutId : scheduleId);
+        if (failure === "stopWrite" || failure === "staleCompletion")
+          assert.isNull(original.senderFinishedAt);
+        else assert.instanceOf(original.senderFinishedAt, Date);
+        for (const field of [
+          "pendingOutcome",
+          "pendingResultId",
+          "pendingApiVersion",
+          "pendingRecipeVersion",
+          "pendingFirstAttemptAt",
+        ] as const)
+          assert.isNull(pending[field]);
+        assert.notProperty(original, "outcome");
+        assert.notProperty(original, "firstAttemptAt");
 
+        if (failure === "stopWrite" || failure === "staleCompletion") {
+          const targetReads = requests.filter(
+            (request) => request.method === "GET" && request.route.endsWith(originalTarget),
+          ).length;
+          const mutations = requests.filter((request) => request.method !== "GET");
+          const result = yield* Effect.result(
+            prepareStripeCustomerRemoval(options, customerRowId, removalId),
+          );
+          assert.strictEqual(result._tag, "Failure");
+          assert.deepStrictEqual((yield* billingState(db)).stripeCustomers[0], pending);
+          assert.deepStrictEqual(
+            requests.filter((request) => request.method !== "GET"),
+            mutations,
+          );
+          assert.strictEqual(
+            requests.filter(
+              (request) => request.method === "GET" && request.route.endsWith(originalTarget),
+            ).length,
+            targetReads,
+          );
+          assert.isFalse(deleted);
+          return;
+        }
+        if (failure === "delayedSender") {
+          assert.isTrue(checkedDelayedSender);
+          assert.strictEqual(delayedReentryResult, "Failure");
+          assert.lengthOf(delayedReentryStates, 2);
+          assert.deepStrictEqual(delayedReentryStates[1], delayedReentryStates[0]);
+          assert.lengthOf(delayedReentryTargetReads, 2);
+          assert.strictEqual(delayedReentryTargetReads[1], delayedReentryTargetReads[0]);
+        }
+        if (failure === "staleVerification" || failure === "senderProofLost") {
+          const successorId = crypto.randomUUID();
+          const changedEvidence =
+            failure === "staleVerification"
+              ? { pendingRequestId: successorId }
+              : { pendingSenderFinishedAt: null };
+          beforeTargetRead = async () => {
+            beforeTargetRead = undefined;
+            await run(
+              db.serializableTransaction((tx) =>
+                tx.update(app.synza_stripe_customer, pending.id, changedEvidence),
+              ),
+            );
+          };
+          const mutations = requests.filter((request) => request.method !== "GET");
+          const result = yield* Effect.result(
+            prepareStripeCustomerRemoval(options, customerRowId, removalId),
+          );
+          assert.strictEqual(result._tag, "Failure");
+          const successor = (yield* billingState(db)).stripeCustomers[0]!;
+          assert.deepStrictEqual(successor, { ...pending, ...changedEvidence });
+          assert.deepStrictEqual(
+            requests.filter((request) => request.method !== "GET"),
+            mutations,
+          );
+          assert.isFalse(deleted);
+          return;
+        }
         const accept = yield* prepareStripeCustomerRemoval(options, customerRowId, removalId);
         yield* db.serializableTransaction(accept);
         const after = yield* billingState(db);
         const association = after.stripeCustomers[0]!;
-        const retained = association.retainedRequests!;
-        assert.strictEqual(
-          retained.find((entry) => entry.targetResourceId === scheduleId)!.requestId,
-          original.requestId,
-        );
+        const action = readCustomerAction(association)!;
         const expectedSteps = [
           ["POST", `/v1/checkout/sessions/${checkoutId}/expire`, checkoutId],
           ["POST", `/v1/subscription_schedules/${scheduleId}/cancel`, scheduleId],
           ["DELETE", `/v1/customers/${stripeCustomerId}`, stripeCustomerId],
         ];
-        assert.deepStrictEqual(
-          retained.map((entry) => [entry.method, entry.route, entry.targetResourceId]),
-          expectedSteps,
-        );
+        assert.strictEqual(action.kind, "deleteCustomer");
+        assert(action.kind === "deleteCustomer");
         assert.isFalse(requests.some((request) => request.route.startsWith("/v1/subscriptions")));
-        for (const entry of retained) {
+        for (const entry of [action]) {
           assert.isString(entry.requestId);
           assert.strictEqual(entry.accountId, "acct_local");
           assert.strictEqual(entry.livemode, false);
           assert.strictEqual(entry.apiVersion, stripeRequestOptions.apiVersion);
           assert.strictEqual(entry.outcome, "verifiedResult");
-          assert.strictEqual(entry.observedResourceId, entry.targetResourceId);
+          assert.strictEqual(entry.resultId, entry.targetId);
         }
         const mutations = requests.filter((request) => request.method !== "GET");
         assert.deepStrictEqual(
@@ -223,10 +346,9 @@ describe("Customer cleanup progress", () => {
             ([name]) => name.toLowerCase() === "idempotency-key",
           )?.[1];
           if (request.method === "POST") {
-            assert.strictEqual(
-              key,
-              retained.find((entry) => entry.route === request.route)!.requestId,
-            );
+            assert.isString(key);
+            if (request.route.endsWith(kind === "expireCheckout" ? "/expire" : "/cancel"))
+              assert.strictEqual(key, original.requestId);
           } else {
             assert.isUndefined(key);
           }
@@ -244,9 +366,9 @@ describe("Customer cleanup progress", () => {
         assert.deepStrictEqual(replayed.entitlements, before.entitlements);
 
         // Inspect raw stored JSON, not a decoder that can discard excess fields.
-        for (const entry of [...pending, ...retained]) {
-          assert.notProperty(entry, "parameters");
-        }
+        assert.notProperty(pending, "retainedRequests");
+        assert.notProperty(association, "retainedRequests");
       }),
+    15000,
   );
 });

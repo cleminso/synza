@@ -1,4 +1,4 @@
-import { Data, DateTime, Effect, Schema } from "effect";
+import { Data, DateTime, Effect } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { Jazz } from "jazz-tools/backend";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
@@ -10,9 +10,10 @@ import { billingTransaction } from "synza/jazz";
 
 import { stripeDestination, type StripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
-import { RetainedRequestsReadSchema, type RequestStep } from "#jazz/stripe.payloads.ts";
 
-type Mapping = {
+import { readPublicationAction, type PublicationActionColumns } from "./publicationAction.model.ts";
+
+type Mapping = PublicationActionColumns & {
   id: string;
   planId: string;
   planVersionId: string;
@@ -21,7 +22,6 @@ type Mapping = {
   mappingVerifiedAt: Date | null;
   publicationClaim: string | null;
   publicationScope: string | null;
-  retainedRequests: readonly RequestStep[] | null;
 };
 
 export type MappingInsert = Pick<Mapping, "planId" | "planVersionId"> &
@@ -31,21 +31,12 @@ export type MappingInsert = Pick<Mapping, "planId" | "planVersionId"> &
     syncedAt?: Date | null;
   };
 
-// Generated Jazz handles represent open JSON values as unknown. Narrow reads with
-// the payload schema; MappingInsert checks local writes at compile time.
-type StoredMapping = Omit<Mapping, "retainedRequests"> & {
-  retainedRequests: readonly unknown[] | null;
-};
-type StoredMappingInsert = Omit<MappingInsert, "retainedRequests"> & {
-  retainedRequests?: readonly unknown[] | null;
-};
-
 export type PublicationTables = CatalogTables & {
-  synza_stripe_product: TableProxy<StoredMapping, StoredMappingInsert> &
-    QueryBuilder<StoredMapping> & {
+  synza_stripe_product: TableProxy<Mapping, MappingInsert> &
+    QueryBuilder<Mapping> & {
       where(
         filter: { planId: string } | { id: string } | { planVersionId: string },
-      ): QueryBuilder<StoredMapping>;
+      ): QueryBuilder<Mapping>;
     };
 };
 
@@ -54,22 +45,6 @@ export class CatalogPublicationError extends Data.TaggedError("CatalogPublicatio
   readonly message: string;
   readonly cause?: unknown;
 }> {}
-
-export function decodeRetainedRequests(
-  requests: readonly unknown[] | null,
-): Effect.Effect<readonly RequestStep[] | null, CatalogPublicationError> {
-  if (requests === null) return Effect.succeed(null);
-  return Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(requests).pipe(
-    Effect.mapError(
-      (cause) =>
-        new CatalogPublicationError({
-          code: "INVALID_EVIDENCE",
-          message: "Retained Stripe request evidence is invalid.",
-          cause,
-        }),
-    ),
-  );
-}
 
 export function stripeRead<A>(message: string, call: () => Promise<A>) {
   return Effect.tryPromise({
@@ -104,7 +79,7 @@ export const catalogDestination = Effect.fnUntraced(function* (stripe: Stripe) {
 
 // Shared admission rules. Preview can call these without claiming or accepting state.
 export function publicationConflict(
-  rows: readonly StoredMapping[],
+  rows: readonly Mapping[],
   planId: string,
   versionId: string | null,
   scope: string,
@@ -161,6 +136,7 @@ export function claimPublication(
       const fields = {
         publicationClaim: claim,
         publicationScope: scope,
+        ...(productId ? { stripeProductId: productId } : {}),
         updatedAt: now,
       } satisfies Partial<MappingInsert>;
       if (current) yield* tx.update(mappings, current.id, fields);
@@ -191,7 +167,7 @@ export function ownedMapping(
   return tx.all(tables.synza_stripe_product.where({ id })).pipe(
     Effect.map((rows) => rows[0]),
     Effect.filterOrFail(
-      (row): row is StoredMapping => row?.publicationClaim === claim,
+      (row): row is Mapping => row?.publicationClaim === claim,
       () =>
         new CatalogPublicationError({
           code: "BLOCKED",
@@ -199,9 +175,15 @@ export function ownedMapping(
         }),
     ),
     Effect.flatMap((row) =>
-      decodeRetainedRequests(row.retainedRequests).pipe(
-        Effect.map((retainedRequests) => ({ ...row, retainedRequests })),
-      ),
+      Effect.try({
+        try: () => ({ ...row, action: readPublicationAction(row) }),
+        catch: (cause) =>
+          new CatalogPublicationError({
+            code: "INVALID_EVIDENCE",
+            message: "Publication action evidence is invalid.",
+            cause,
+          }),
+      }),
     ),
   );
 }

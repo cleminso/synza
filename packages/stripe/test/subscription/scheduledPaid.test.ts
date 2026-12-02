@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Schema, Stream } from "effect";
+import { Deferred, Effect, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { createJazz, sqlite } from "jazz-tools/backend";
 import { Jazz, JazzError, type JazzDb } from "jazz-tools/effect";
@@ -13,8 +13,8 @@ import { feature, plan, SynzaError } from "synza";
 import { acceptReadyVersions, retainCatalogVersions } from "synza/effect";
 
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
-import { RetainedRequestsReadSchema } from "#jazz/stripe.payloads.ts";
 import { consumeSubscriptionUpdate } from "#subscription/consumeLifecycleNotification.ts";
+import { clearPurchaseAction } from "#subscription/purchaseAction.model.ts";
 import { claimWebhookEvent } from "#webhook/attempts.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 import { makeStripeWebhookIngress } from "#webhook/webhook.ingress.ts";
@@ -63,12 +63,6 @@ const seedScheduledPaid = Effect.fnUntraced(function* (db: JazzDb) {
   const stripePriceId = "price_equalpaid";
   const stripeProductId = "prod_equalpaid";
   const scheduleId = "sub_sched_equalpaid";
-  const metadata = {
-    synza_operation_id: original.operationId,
-    synza_plan_version_id: version.id,
-    synza_request_id: original.requestId,
-    synza_transition_step: "updateSchedule",
-  };
   yield* db.serializableTransaction((tx) =>
     Effect.gen(function* () {
       yield* tx.insert(app.synza_stripe_product, {
@@ -91,44 +85,7 @@ const seedScheduledPaid = Effect.fnUntraced(function* (db: JazzDb) {
         originalScheduleId: scheduleId,
         scheduleUpdateRequestId: original.requestId,
         sourceCancellationRequestId: null,
-        retainedRequests: [
-          {
-            requestId: original.requestId,
-            outcome: "verifiedResult",
-            step: "updateSchedule",
-            accountId: "acct_local",
-            livemode: false,
-            method: "POST",
-            route: `/v1/subscription_schedules/${scheduleId}`,
-            apiVersion: stripeApiVersion,
-            parameters: {
-              end_behavior: "release",
-              proration_behavior: "none",
-              metadata,
-              phases: [
-                {
-                  start_date: sourceStartsAt / 1000,
-                  end_date: boundary / 1000,
-                  items: [{ price: original.stripePriceId, quantity: 1 }],
-                  proration_behavior: "none",
-                },
-                {
-                  start_date: boundary / 1000,
-                  duration: { interval: "month", interval_count: 1 },
-                  items: [{ price: stripePriceId, quantity: 1 }],
-                  metadata,
-                  proration_behavior: "none",
-                  billing_cycle_anchor: "phase_start",
-                  collection_method: "charge_automatically",
-                },
-              ],
-            },
-            firstAttemptAt: new Date(scheduledAt).toISOString(),
-            senderFinishedAt: new Date(scheduledAt).toISOString(),
-            targetResourceId: scheduleId,
-            observedResourceId: scheduleId,
-          },
-        ],
+        ...clearPurchaseAction,
       });
     }),
   );
@@ -392,45 +349,49 @@ describe("Signed scheduled paid updates", () => {
   );
 
   // @lat: [[stripeNotifications#Notifications and reconciliation]]
-  it.effect(
-    "blocks an older signed identity when current metadata has advanced without changing billing",
-    () =>
-      Effect.gen(function* () {
-        const db = yield* openWebhookStore();
-        const seed = yield* seedScheduledPaid(db);
-        const transport = makeScheduledPaidTransport(seed);
-        transport.settlement.subscription.metadata.synza_operation_id = "operation_later";
-        yield* TestClock.setTime(boundary);
-        const before = yield* billingState(db);
-        const runtime = yield* startStripeBilling({
-          db,
-          tables: app,
-          apiKey: "unused_test_key",
-          signingSecret,
-          stripeConfig: { httpClient: transport.httpClient },
-          returnUrlBase: "https://app.example",
-          approvedReturnOrigins: ["https://app.example"],
-        });
-        assert.strictEqual((yield* runtime.effects.handler(signedUpdate(seed))).status, 200);
-        yield* TestClock.adjust("1 second");
-        yield* Stream.runHead(
-          db
-            .stream(
-              app.synza_stripe_webhook_event.where({
-                eventId: seed.input.eventId,
-              }),
-            )
-            .pipe(Stream.filter((rows) => rows[0]?.status === "blocked")),
-        );
-        const blocked = yield* billingState(db);
-        assert.deepStrictEqual({ ...blocked, webhookEvents: [] }, before);
-        assert.deepInclude(blocked.webhookEvents[0]!, seed.input);
-        assert.strictEqual(blocked.webhookEvents[0]!.blockedReason, "evidence_unavailable");
-        assert.isNull(blocked.webhookEvents[0]!.processedAt);
-        assert.strictEqual((yield* runtime.effects.handler(signedUpdate(seed))).status, 200);
-        assert.deepStrictEqual(yield* billingState(db), blocked);
-        assert(transport.requests.every((request) => request.method === "GET"));
-      }),
+  it.effect("activates the bound schedule when current Subscription metadata has advanced", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const seed = yield* seedScheduledPaid(db);
+      const transport = makeScheduledPaidTransport(seed);
+      transport.settlement.subscription.metadata.synza_operation_id = "operation_later";
+      yield* TestClock.setTime(boundary);
+      const before = yield* billingState(db);
+      const runtime = yield* startStripeBilling({
+        db,
+        tables: app,
+        apiKey: "unused_test_key",
+        signingSecret,
+        stripeConfig: { httpClient: transport.httpClient },
+        returnUrlBase: "https://app.example",
+        approvedReturnOrigins: ["https://app.example"],
+      });
+      assert.strictEqual((yield* runtime.effects.handler(signedUpdate(seed))).status, 200);
+      yield* TestClock.adjust("1 second");
+      yield* Stream.runHead(
+        db
+          .stream(
+            app.synza_stripe_webhook_event.where({
+              eventId: seed.input.eventId,
+            }),
+          )
+          .pipe(Stream.filter((rows) => rows[0]?.status === "processed")),
+      );
+      const accepted = yield* billingState(db);
+      assert.strictEqual(
+        before.subscriptions.find((row) => row.id === seed.targetAssignmentId)!.phase,
+        "scheduled",
+      );
+      assert.strictEqual(
+        accepted.subscriptions.find((row) => row.id === seed.targetAssignmentId)!.phase,
+        "assigned",
+      );
+      assert.strictEqual(accepted.webhookEvents[0]!.eventId, seed.input.eventId);
+      assert.isNotNull(accepted.webhookEvents[0]!.processedAt);
+      assert.strictEqual((yield* runtime.effects.handler(signedUpdate(seed))).status, 200);
+      assert.deepStrictEqual(yield* billingState(db), accepted);
+      assert(transport.requests.every((request) => request.method === "GET"));
+    }),
   );
 });
 
@@ -626,7 +587,7 @@ describe("Scheduled paid lifecycle activation", () => {
     "invoice operation",
     "unpaid invoice",
     "schedule",
-  ] as const)("rejects conflicting %s evidence without activation or completion", (changed) =>
+  ] as const)("checks %s evidence against native schedule ownership", (changed) =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
       const seed = yield* seedScheduledPaid(db);
@@ -648,7 +609,7 @@ describe("Scheduled paid lifecycle activation", () => {
       const claim = yield* admit(db, seed.input);
       const before = yield* billingState(db);
       let callbacks = 0;
-      const error = yield* Effect.flip(
+      const result = yield* Effect.result(
         consumeSubscriptionUpdate(
           {
             db,
@@ -664,10 +625,21 @@ describe("Scheduled paid lifecycle activation", () => {
           claim,
         ),
       );
-      assert(error instanceof SynzaError);
-      assert.strictEqual(error.code, "OUTCOME_UNKNOWN");
-      assert.deepStrictEqual(yield* billingState(db), before);
-      assert.strictEqual(callbacks, 0);
+      if (changed === "applied operation" || changed === "invoice operation") {
+        assert.strictEqual(result._tag, "Success");
+        const accepted = yield* billingState(db);
+        assert.strictEqual(
+          accepted.subscriptions.find((row) => row.id === seed.targetAssignmentId)!.phase,
+          "assigned",
+        );
+        assert.strictEqual(accepted.stripeInvoices[0]!.invoiceId, "in_renewal");
+        assert.strictEqual(callbacks, 1);
+      } else {
+        assert.strictEqual(result._tag, "Failure");
+        if (result._tag === "Failure") assert.strictEqual(result.failure.code, "OUTCOME_UNKNOWN");
+        assert.deepStrictEqual(yield* billingState(db), before);
+        assert.strictEqual(callbacks, 0);
+      }
       assert(transport.requests.every((request) => request.method === "GET"));
     }),
   );
@@ -708,22 +680,9 @@ describe("Scheduled paid lifecycle activation", () => {
       yield* Deferred.await(entered);
       yield* db.serializableTransaction((tx) =>
         Effect.gen(function* () {
-          const operations = yield* tx.all(
-            app.synza_stripe_subscription.where({ id: seed.operationId }),
-          );
-          const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-            operations[0]!.retainedRequests,
-          );
-          // Keep updatedAt unchanged: retained original parameters themselves must
-          // fence acceptance, not merely the operation timestamp.
+          // Keep updatedAt unchanged: native correlation must fence acceptance.
           yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
-            retainedRequests: requests.map((request) => ({
-              ...request,
-              parameters: { ...request.parameters, end_behavior: "cancel" },
-              ownedEmptyMetadataKeys: request.ownedEmptyMetadataKeys
-                ? [...request.ownedEmptyMetadataKeys]
-                : undefined,
-            })),
+            scheduleUpdateRequestId: crypto.randomUUID(),
           });
         }),
       );

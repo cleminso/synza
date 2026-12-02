@@ -3,9 +3,9 @@ import type Stripe from "stripe";
 
 import { CustomerError, isCustomerMetadata } from "synza/customer";
 
+import { pendingActionChanges } from "#internal/pendingAction.ts";
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
-import type { RequestStep } from "#jazz/stripe.payloads.ts";
 
 import {
   connectStripeCustomer,
@@ -13,56 +13,72 @@ import {
   customerTransaction,
   readAssociation,
   requireCustomer,
-  sameDestination,
   unknownOutcome,
   type AssociationInsert,
   type CustomerConnection,
   type StripeCustomerOptions,
 } from "./customer.storage.ts";
-
-const customerReference = "synza_customer_id";
-const requestReference = "synza_customer_request_id";
-const createRoute = "/v1/customers";
+import {
+  clearCustomerAction,
+  customerSyncParameters,
+  type CustomerAction,
+  type RetainedCustomerAction,
+} from "./customerAction.model.ts";
 
 const sameMetadata = Equivalence.Record(Equivalence.String);
+const effectiveMetadata = (metadata: Readonly<Record<string, string>>) =>
+  Object.fromEntries(Object.entries(metadata).filter(([, value]) => value !== ""));
+export const destinationFields = (connection: CustomerConnection) => ({
+  accountId: connection.accountId,
+  livemode: connection.livemode,
+});
+export const sameCustomerDestination = (
+  action: { readonly accountId: string | null; readonly livemode: boolean | null },
+  connection: { readonly accountId: string; readonly livemode: boolean },
+) => action.accountId === connection.accountId && action.livemode === connection.livemode;
 
+// @lat: [[stripe#Customer lifecycle]]
 export const synchronizeCustomer = Effect.fnUntraced(function* (
   options: StripeCustomerOptions,
   customerId: string,
 ): Effect.fn.Return<void, CustomerError> {
   const connection = yield* connectStripeCustomer(options);
-  // @lat: [[stripeExecution#Customer removal coordination]]
-  // Once admitted, finish the sender before honoring cooperative interruption.
-  // This does not establish sender completion after a process crash.
   return yield* Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
       const admission = yield* admitSync(options, connection, customerId);
       if (admission.pending) {
         yield* restore(reconcileSync(options, connection, customerId, admission.pending));
-        // Another host upsert may have changed the accepted profile while this request was pending.
         return yield* restore(synchronizeCustomer(options, customerId));
       }
-      if (!admission.request) return;
-
-      const { request } = admission;
-      const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig, request);
+      const action = admission.action;
+      if (!action) return;
+      const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig, {
+        firstAttemptAt: action.firstAttemptAt,
+      });
       const result = yield* Effect.result(
         Effect.tryPromise({
           try: () => {
-            const params = request.parameters;
-            const settings = { ...stripeRequestOptions, idempotencyKey: request.requestId };
-            return request.targetResourceId
-              ? stripe.customers.update(request.targetResourceId, params, settings)
+            const params = customerSyncParameters(action, customerId);
+            const settings = { ...stripeRequestOptions, idempotencyKey: action.requestId };
+            return action.targetId
+              ? stripe.customers.update(action.targetId, params, settings)
               : stripe.customers.create(params, settings);
           },
           catch: (cause) => ({ confirmedFailure: isValidationRejection(cause) }),
         }),
       );
-      if (result._tag === "Failure" || !verifiesSync(result.success, request, connection)) {
-        const confirmedFailure = result._tag === "Failure" && result.failure.confirmedFailure;
-        yield* recordFinishedSender(options, customerId, request, {
-          outcome: confirmedFailure ? "confirmedFailure" : "unresolved",
-        });
+      const verified =
+        result._tag === "Success" && verifiesSync(result.success, action, customerId, connection);
+      const confirmedFailure = result._tag === "Failure" && result.failure.confirmedFailure;
+      // Sender proof is independent of verification and profile acceptance.
+      yield* finishSync(
+        options,
+        customerId,
+        action,
+        verified ? "verifiedResult" : confirmedFailure ? "confirmedFailure" : "unresolved",
+        verified && result._tag === "Success" ? result.success.id : null,
+      );
+      if (!verified) {
         return yield* confirmedFailure
           ? new CustomerError({
               code: "INVALID_INPUT",
@@ -70,7 +86,8 @@ export const synchronizeCustomer = Effect.fnUntraced(function* (
             })
           : unknownOutcome("Stripe Customer synchronization is unconfirmed.");
       }
-      yield* acceptSync(options, customerId, request, result.success.id);
+      if (result._tag === "Success")
+        yield* acceptSync(options, customerId, action, result.success.id);
     }),
   );
 });
@@ -82,120 +99,117 @@ const admitSync = Effect.fnUntraced(function* (
 ) {
   return yield* customerTransaction(db, (tx) =>
     Effect.gen(function* () {
-      // @lat: [[storage#Customer removal acceptance]]
-      // Removal and this new request cannot both pass the active-Customer read.
       const customer = yield* requireCustomer(tx, tables, customerId, null);
       const association = yield* readAssociation(tx, tables, customerId);
-      const current = association?.retainedRequests ?? [];
-      if (current.length > 1) {
-        return yield* unknownOutcome(
-          "Customer has multiple retained Stripe synchronization requests.",
-        );
-      }
-      if (current[0] && current[0].outcome !== "confirmedFailure") {
-        return { pending: current[0] } as const;
-      }
+      const previous = association?.action;
+      if (
+        previous &&
+        (previous.kind === "expireCheckout" ||
+          previous.kind === "cancelSchedule" ||
+          previous.outcome !== "confirmedFailure" ||
+          !previous.senderFinishedAt)
+      )
+        return { pending: previous } as const;
       const metadata = customer.metadata ?? {};
       const previousMetadata = association?.syncedMetadata ?? {};
-      if (!isCustomerMetadata(metadata) || !isCustomerMetadata(previousMetadata)) {
+      if (!isCustomerMetadata(metadata) || !isCustomerMetadata(previousMetadata))
         return yield* unknownOutcome("Customer metadata evidence is invalid.");
-      }
-      if (Object.keys(metadata).some((key) => key.startsWith("synza_"))) {
+      if (Object.keys(metadata).some((key) => key.startsWith("synza_")))
         return yield* new CustomerError({
           code: "INVALID_INPUT",
           message: "Stripe metadata keys beginning with synza_ are reserved.",
         });
-      }
       if (
         Object.keys(metadata).some(
           (key) => key.length === 0 || key.includes("[") || key.includes("]"),
         )
-      ) {
+      )
         return yield* new CustomerError({
           code: "INVALID_INPUT",
           message: "Stripe metadata keys cannot be empty or contain brackets.",
         });
-      }
-      if (Object.keys(previousMetadata).some((key) => key.startsWith("synza_"))) {
+      if (Object.keys(previousMetadata).some((key) => key.startsWith("synza_")))
         return yield* unknownOutcome("Stored Stripe metadata ownership is invalid.");
-      }
-      const email = customer.email;
-      const name = customer.name;
-      const target = association?.stripeCustomerId;
+      const normalizedMetadata = effectiveMetadata(metadata);
       if (
-        target &&
-        association?.profileSyncedAt &&
-        email === association.syncedEmail &&
-        name === association.syncedName &&
-        sameMetadata(metadata, previousMetadata)
+        association?.stripeCustomerId &&
+        association.profileSyncedAt &&
+        customer.email === association.syncedEmail &&
+        customer.name === association.syncedName &&
+        !Object.values(metadata).some((value) => value === "") &&
+        sameMetadata(normalizedMetadata, effectiveMetadata(previousMetadata))
       )
         return {};
-
       const now = yield* DateTime.nowAsDate;
-      const requestId = crypto.randomUUID();
-      const removedKeys = Object.keys(previousMetadata).filter(
-        (key) => !Object.hasOwn(metadata, key),
-      );
-      const request = {
-        requestId,
+      const action: RetainedCustomerAction = {
+        requestId: crypto.randomUUID(),
+        kind: association?.stripeCustomerId ? "syncCustomer" : "createCustomer",
         outcome: "unresolved",
-        ...destinationFields(connection),
-        method: "POST",
-        route: target ? `${createRoute}/${target}` : createRoute,
-        ...(target ? { targetResourceId: target } : {}),
         apiVersion: stripeRequestOptions.apiVersion,
-        firstAttemptAt: now.toISOString(),
-        ownedEmptyMetadataKeys: Object.keys(metadata).filter((key) => metadata[key] === ""),
-        parameters: {
-          ...(target || email !== null ? { email: email ?? "" } : {}),
-          ...(target || name !== null ? { name: name ?? "" } : {}),
-          metadata: {
-            ...Object.fromEntries(removedKeys.map((key) => [key, ""])),
-            ...metadata,
-            [customerReference]: customerId,
-            [requestReference]: requestId,
-          },
-        },
-      } satisfies RequestStep;
+        recipeVersion: 1,
+        firstAttemptAt: now,
+        senderFinishedAt: null,
+        ...destinationFields(connection),
+        targetId: association?.stripeCustomerId ?? null,
+        resultId: null,
+        email: customer.email,
+        name: customer.name,
+        metadata: normalizedMetadata,
+        removedMetadataKeys: [
+          ...new Set([
+            ...Object.keys(previousMetadata).filter(
+              (key) => !Object.hasOwn(normalizedMetadata, key),
+            ),
+            ...Object.keys(metadata).filter((key) => metadata[key] === ""),
+          ]),
+        ],
+      };
       const changes = {
-        retainedRequests: [request],
+        ...pendingActionChanges(action),
+        pendingActionKind: action.kind,
+        pendingAccountId: action.accountId,
+        pendingLivemode: action.livemode,
+        pendingTargetId: action.targetId,
+        pendingResultId: null,
+        pendingSyncEmail: action.email,
+        pendingSyncName: action.name,
+        pendingSyncMetadata: action.metadata,
+        pendingRemovedMetadataKeys: action.removedMetadataKeys,
         updatedAt: now,
       } satisfies Partial<AssociationInsert>;
       if (association) yield* tx.update(tables.synza_stripe_customer, association.id, changes);
       else
-        yield* tx.insert(tables.synza_stripe_customer, {
-          customerId,
-          ...changes,
-          recordedAt: now,
-        } satisfies AssociationInsert);
-      return { request } as const;
+        yield* tx.insert(tables.synza_stripe_customer, { customerId, ...changes, recordedAt: now });
+      return { action } as const;
     }),
   );
 });
 
-const recordFinishedSender = Effect.fnUntraced(function* (
+const finishSync = Effect.fnUntraced(function* (
   { db, tables }: StripeCustomerOptions,
   customerId: string,
-  request: RequestStep,
-  conclusion: Pick<RequestStep, "outcome" | "observedResourceId">,
+  action: RetainedCustomerAction,
+  outcome: RetainedCustomerAction["outcome"],
+  resultId: string | null,
 ) {
   yield* customerTransaction(db, (tx) =>
     Effect.gen(function* () {
       const association = yield* readAssociation(tx, tables, customerId);
-      // Do not rewrite an already accepted checkpoint or another request.
-      const current = association?.retainedRequests[0];
-      if (!association || current?.requestId !== request.requestId) return;
+      if (
+        !association ||
+        association.action?.requestId !== action.requestId ||
+        association.action.kind === "expireCheckout" ||
+        association.action.kind === "cancelSchedule"
+      )
+        return;
       const now = yield* DateTime.nowAsDate;
       yield* tx.update(tables.synza_stripe_customer, association.id, {
-        retainedRequests: [
-          {
-            ...current,
-            senderFinishedAt: now.toISOString(),
-            ...(current.outcome === "verifiedResult" ? {} : conclusion),
-          },
-        ],
+        pendingSenderFinishedAt: now,
+        ...(association.action.outcome === "verifiedResult"
+          ? {}
+          : { pendingOutcome: outcome, pendingResultId: resultId }),
         updatedAt: now,
-      } satisfies Partial<AssociationInsert>);
+      });
     }),
   );
 });
@@ -213,24 +227,20 @@ function isValidationRejection(cause: unknown) {
   );
 }
 
-export function destinationFields(connection: CustomerConnection) {
-  return { accountId: connection.accountId, livemode: connection.livemode };
-}
-
 function verifiesSync(
   customer: Stripe.Customer | Stripe.DeletedCustomer,
-  request: RequestStep,
+  action: RetainedCustomerAction,
+  customerId: string,
   connection: CustomerConnection,
 ) {
   if (
     customer.deleted ||
     !customer.id ||
     customer.livemode !== connection.livemode ||
-    (request.targetResourceId !== undefined && request.targetResourceId !== customer.id)
+    (action.targetId !== null && action.targetId !== customer.id)
   )
     return false;
-  const params = request.parameters;
-  if (!params || !isCustomerMetadata(params.metadata)) return false;
+  const params = customerSyncParameters(action, customerId);
   return (
     (params.email === undefined || (customer.email ?? "") === params.email) &&
     (params.name === undefined || (customer.name ?? "") === params.name) &&
@@ -238,69 +248,45 @@ function verifiesSync(
     Object.entries(params.metadata).every(([key, expected]) =>
       expected === ""
         ? !Object.hasOwn(customer.metadata, key)
-        : Object.hasOwn(customer.metadata, key) && customer.metadata[key] === expected,
+        : customer.metadata[key] === expected,
     )
   );
 }
 
 const acceptSync = Effect.fnUntraced(function* (
-  options: StripeCustomerOptions,
+  { db, tables }: StripeCustomerOptions,
   customerId: string,
-  request: RequestStep,
+  action: RetainedCustomerAction,
   stripeCustomerId: string,
 ) {
-  const { db, tables } = options;
   yield* customerTransaction(db, (tx) =>
     Effect.gen(function* () {
       const association = yield* readAssociation(tx, tables, customerId);
       if (
         !association ||
         (association.stripeCustomerId !== null && association.stripeCustomerId !== stripeCustomerId)
-      ) {
+      )
         return yield* unknownOutcome("The original Stripe Customer association changed.");
-      }
-      if (association.retainedRequests[0]?.requestId !== request.requestId) {
-        // Another reconciliation can establish the same association without owning subsequent requests.
+      if (association.action?.requestId !== action.requestId) {
         if (association.stripeCustomerId === stripeCustomerId) return;
-        return yield* unknownOutcome("The original Stripe synchronization request is missing.");
+        return yield* unknownOutcome("The original Stripe synchronization action is missing.");
       }
+      if (!association.action.senderFinishedAt)
+        return yield* unknownOutcome("The original Stripe synchronization sender is active.");
       const owners = yield* tx.all(tables.synza_stripe_customer.where({ stripeCustomerId }));
-      if (owners.some((owner) => owner.id !== association.id)) {
+      if (owners.some((owner) => owner.id !== association.id))
         return yield* unknownOutcome("The Stripe Customer already belongs to another Customer.");
-      }
-      const params = request.parameters;
-      if (!params || !isCustomerMetadata(params.metadata)) {
-        return yield* unknownOutcome("The original Stripe Customer request is invalid.");
-      }
-      // Removed keys and empty owned values have the same wire representation. Recover ownership
-      // from the frozen host map, not the provider response or the newest accepted local profile.
       const now = yield* DateTime.nowAsDate;
       yield* tx.update(tables.synza_stripe_customer, association.id, {
         stripeCustomerId,
-        syncedEmail: typeof params.email === "string" && params.email !== "" ? params.email : null,
-        syncedName: typeof params.name === "string" && params.name !== "" ? params.name : null,
-        syncedMetadata: Object.fromEntries(
-          Object.entries(params.metadata).filter(
-            ([key, value]) =>
-              !key.startsWith("synza_") &&
-              (value !== "" || request.ownedEmptyMetadataKeys?.includes(key)),
-          ),
-        ),
+        syncedEmail: action.email || null,
+        syncedName: action.name || null,
+        syncedMetadata: action.metadata,
         profileSyncedAt: now,
-        retainedRequests: [],
+        ...clearCustomerAction,
         updatedAt: now,
-      } satisfies Partial<AssociationInsert>);
+      });
     }),
-  ).pipe(
-    // Both SDK completion and reconciliation must retain a verified result if checkpointing fails.
-    Effect.tapError(() =>
-      Effect.ignore(
-        recordFinishedSender(options, customerId, request, {
-          outcome: "verifiedResult",
-          observedResourceId: stripeCustomerId,
-        }),
-      ),
-    ),
   );
 });
 
@@ -308,64 +294,34 @@ export const reconcileSync = Effect.fnUntraced(function* (
   options: StripeCustomerOptions,
   connection: CustomerConnection,
   customerId: string,
-  request: RequestStep,
+  action: CustomerAction,
 ) {
   if (
-    // Recovery clears the retained request. Keep independent stop proof until then:
-    // a paused SDK retry must not outlive the association's removal barrier.
-    !request.senderFinishedAt ||
-    !sameDestination(request, connection) ||
-    (request.outcome !== "unresolved" && request.outcome !== "verifiedResult") ||
-    request.method !== "POST" ||
-    request.apiVersion !== stripeRequestOptions.apiVersion ||
-    request.route !==
-      (request.targetResourceId ? `${createRoute}/${request.targetResourceId}` : createRoute)
-  ) {
+    !action.senderFinishedAt ||
+    !sameCustomerDestination(action, connection) ||
+    (action.kind !== "createCustomer" && action.kind !== "syncCustomer") ||
+    (action.outcome !== "unresolved" && action.outcome !== "verifiedResult")
+  )
     return yield* unknownOutcome(
       "The original Stripe synchronization sender or destination is unconfirmed.",
     );
-  }
-  const params = request.parameters;
-  if (
-    !params ||
-    !isCustomerMetadata(params.metadata) ||
-    params.metadata[customerReference] !== customerId ||
-    params.metadata[requestReference] !== request.requestId ||
-    (params.email !== undefined && typeof params.email !== "string") ||
-    (params.name !== undefined && typeof params.name !== "string")
-  ) {
-    return yield* unknownOutcome("The original Stripe Customer request is invalid.");
-  }
   let stripeCustomerId: string;
-  if (request.outcome === "verifiedResult") {
-    // @lat: [[stripeExecution#Completion and recovery]]
-    // Retained verification proves the original result, not the current remote profile.
-    if (
-      !request.observedResourceId ||
-      (request.targetResourceId !== undefined &&
-        request.targetResourceId !== request.observedResourceId)
-    ) {
+  if (action.outcome === "verifiedResult") {
+    if (!action.resultId || (action.targetId !== null && action.targetId !== action.resultId))
       return yield* unknownOutcome("The retained Stripe Customer result is invalid.");
-    }
-    stripeCustomerId = request.observedResourceId;
+    stripeCustomerId = action.resultId;
   } else {
     const matches = yield* Effect.tryPromise({
       try: async () => {
-        if (request.targetResourceId) {
+        if (action.targetId)
           return [
-            await connection.stripe.customers.retrieve(
-              request.targetResourceId,
-              {},
-              stripeRequestOptions,
-            ),
+            await connection.stripe.customers.retrieve(action.targetId, {}, stripeRequestOptions),
           ];
-        }
-        // Use a complete list, not Stripe Search: Search can lag a successful creation.
         const rows: Stripe.Customer[] = [];
         for await (const row of customerPages((starting_after) =>
           connection.stripe.customers.list({ limit: 100, starting_after }, stripeRequestOptions),
         )) {
-          if (row.metadata?.[customerReference] === customerId) rows.push(row);
+          if (row.metadata?.synza_customer_id === customerId) rows.push(row);
           if (rows.length > 1) break;
         }
         return rows;
@@ -373,10 +329,13 @@ export const reconcileSync = Effect.fnUntraced(function* (
       catch: () => unknownOutcome("The original Stripe Customer result could not be read."),
     });
     const observed = matches[0];
-    if (matches.length !== 1 || !observed || !verifiesSync(observed, request, connection)) {
+    if (
+      matches.length !== 1 ||
+      !observed ||
+      !verifiesSync(observed, action, customerId, connection)
+    )
       return yield* unknownOutcome("The original Stripe Customer result is unconfirmed.");
-    }
     stripeCustomerId = observed.id;
   }
-  yield* acceptSync(options, customerId, request, stripeCustomerId);
+  yield* acceptSync(options, customerId, action, stripeCustomerId);
 });

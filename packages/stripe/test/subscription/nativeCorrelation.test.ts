@@ -12,10 +12,7 @@ import { makeStripeClient } from "#internal/stripeClient.ts";
 import { consumeSubscriptionUpdate } from "#subscription/consumeLifecycleNotification.ts";
 import { consumeUpgradeNotification } from "#subscription/consumeUpgradeNotification.ts";
 import { preparePaidPurchase } from "#subscription/paidPurchase.storage.ts";
-import {
-  continuePaidTransition,
-  paidTransitionMetadata,
-} from "#subscription/paidTransition.provider.ts";
+import { continuePaidTransition } from "#subscription/paidTransition.provider.ts";
 import { makePaidTransitionStore } from "#subscription/paidTransition.storage.ts";
 import { prepareScheduleReconciliation } from "#subscription/scheduleReconciliation.service.ts";
 import { subscribe } from "#subscription/subscribe.command.ts";
@@ -107,12 +104,12 @@ function scheduledParameters(
   operationId: string,
   requestId: string,
 ) {
-  const metadata = paidTransitionMetadata(
-    operationId,
-    seed.targetVersionId,
-    requestId,
-    "updateSchedule",
-  );
+  const metadata = {
+    synza_operation_id: operationId,
+    synza_plan_version_id: seed.targetVersionId,
+    synza_request_id: requestId,
+    synza_transition_step: "updateSchedule",
+  };
   return {
     end_behavior: "release",
     proration_behavior: "none",
@@ -132,6 +129,7 @@ function scheduledParameters(
         metadata,
         proration_behavior: "none",
         billing_cycle_anchor: "phase_start",
+        collection_method: "charge_automatically",
       },
     ],
   };
@@ -143,13 +141,26 @@ describe("native operation correlation", () => {
     Effect.gen(function* () {
       const { db, seed, store } = yield* preparedStore(true);
       const originalScheduleId = "sub_sched_reused";
-      const update = yield* store.prepare(
-        "updateSchedule",
-        `/v1/subscription_schedules/${originalScheduleId}`,
-        originalScheduleId,
-        (requestId) => scheduledParameters(seed, seed.operationId, requestId),
-      );
+      const update = yield* store.prepare({
+        kind: "updateSchedule",
+        scheduleId: originalScheduleId,
+        priceId: "price_scheduledpaid",
+        sourcePhase: () => scheduledParameters(seed, seed.operationId, "").phases[0],
+      });
       yield* store.finish(update.request);
+      const sourcePhase = scheduledParameters(seed, seed.operationId, update.request.requestId)
+        .phases[0]!;
+      yield* billingTransaction(db, (tx) =>
+        tx.update(app.synza_stripe_subscription, seed.operationId, {
+          pendingSourcePhase: Object.fromEntries(Object.entries(sourcePhase).reverse()),
+        }),
+      );
+      const retry = yield* store.claimRetry(update.request);
+      assert.isDefined(retry);
+      assert.strictEqual(retry!.requestId, update.request.requestId);
+      assert.deepStrictEqual(retry!.firstAttemptAt, update.request.firstAttemptAt);
+      assert.deepStrictEqual(retry!.parameters, update.request.parameters);
+      yield* store.finish(retry!);
       yield* store.confirm(update.request, originalScheduleId);
       const parameters = scheduledParameters(seed, seed.operationId, update.request.requestId);
       const schedule = {
@@ -220,21 +231,19 @@ describe("native operation correlation", () => {
       );
       assert.strictEqual(creates, 0);
       assert.strictEqual(result._tag, "Success");
-      const after = (yield* db.all(
-        app.synza_stripe_subscription.where({ id: seed.operationId }),
-      ))[0]!;
+      const after = (yield* billingState(db)).stripeSubscriptions.find(
+        (row) => row.id === seed.operationId,
+      )!;
       assert.strictEqual(after.originalScheduleId, originalScheduleId);
       assert.strictEqual(after.scheduleUpdateRequestId, update.request.requestId);
       assert.isNull(after.scheduleCreateRequestId);
-      assert.lengthOf(after.retainedRequests!, 1);
+      assert.isNull(after.pendingRequestId);
       const forbidden = yield* Effect.result(
-        store.prepare("createSchedule", "/v1/subscription_schedules", undefined, () => ({
-          from_subscription: seed.subscriptionId,
-        })),
+        store.prepare({ kind: "createSchedule", sourceSubscriptionId: seed.subscriptionId }),
       );
       assert.strictEqual(forbidden._tag, "Failure");
       assert.deepStrictEqual(
-        (yield* db.all(app.synza_stripe_subscription.where({ id: seed.operationId })))[0]!,
+        (yield* billingState(db)).stripeSubscriptions.find((row) => row.id === seed.operationId)!,
         after,
       );
     }),
@@ -276,7 +285,6 @@ describe("native operation correlation", () => {
               scheduleCreateRequestId: creationRequestId,
               scheduleUpdateRequestId: crypto.randomUUID(),
               resultAssignmentId: assignmentId,
-              retainedRequests: [],
             });
             const successor = yield* tx.insert(app.synza_stripe_subscription, {
               customerId: seed.customerRowId,
@@ -299,12 +307,12 @@ describe("native operation correlation", () => {
             return successor.id;
           }),
         );
-        yield* makePaidTransitionStore({ ...options, operationId: successorId }).prepare(
-          "updateSchedule",
-          `/v1/subscription_schedules/${originalScheduleId}`,
-          originalScheduleId,
-          (requestId) => scheduledParameters(seed, successorId, requestId),
-        );
+        yield* makePaidTransitionStore({ ...options, operationId: successorId }).prepare({
+          kind: "updateSchedule",
+          scheduleId: originalScheduleId,
+          priceId: "price_scheduledpaid",
+          sourcePhase: () => scheduledParameters(seed, successorId, "").phases[0],
+        });
         const before = yield* billingState(db);
         const transport = makeUpgradeTransport(seed);
         const execution = {
@@ -364,20 +372,10 @@ describe("native operation correlation", () => {
           requestedPlanId: "eurotarget",
         }),
       );
-      const cancellation = yield* store.prepare(
-        "cancelAtPeriodEnd",
-        `/v1/subscriptions/${seed.subscriptionId}`,
-        seed.subscriptionId,
-        (requestId) => ({
-          cancel_at_period_end: true,
-          metadata: {
-            synza_operation_id: seed.operationId,
-            synza_plan_version_id: targetVersionId,
-            synza_request_id: requestId,
-            synza_transition_step: "cancelAtPeriodEnd",
-          },
-        }),
-      );
+      const cancellation = yield* store.prepare({
+        kind: "cancelAtPeriodEnd",
+        targetResourceId: seed.subscriptionId,
+      });
       yield* store.finish(cancellation.request);
       const transport = makeUpgradeTransport(seed);
       Object.assign(transport.subscription.metadata, {
@@ -409,8 +407,14 @@ describe("native operation correlation", () => {
       const claim = (yield* claimWebhookEvent(execution, receipt))!;
       const before = yield* billingState(db);
       const result = yield* Effect.result(consumeSubscriptionUpdate(execution, claim));
-      assert.strictEqual(result._tag, "Failure");
-      assert.deepStrictEqual(yield* billingState(db), before);
+      assert.strictEqual(result._tag, "Success");
+      const after = yield* billingState(db);
+      const pending = after.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
+      assert.isNull(pending.sourceCancellationRequestId);
+      assert.strictEqual(pending.pendingRequestId, cancellation.request.requestId);
+      assert.strictEqual(pending.pendingOutcome, "unresolved");
+      assert.isNull(pending.resultAssignmentId);
+      assert.deepStrictEqual(after.entitlements, before.entitlements);
       assert.isEmpty(transport.mutations);
     }),
   );
@@ -420,21 +424,10 @@ describe("native operation correlation", () => {
     (corruption) =>
       Effect.gen(function* () {
         const { db, seed, store } = yield* preparedStore();
-        const prepared = yield* store.prepare(
-          "cancelAtPeriodEnd",
-          `/v1/subscriptions/${seed.subscriptionId}`,
-          seed.subscriptionId,
-          (requestId) => ({
-            cancel_at_period_end: true,
-            metadata: {
-              synza_operation_id: seed.operationId,
-              synza_plan_version_id: seed.targetVersionId,
-              synza_request_id: requestId,
-              synza_transition_step: "cancelAtPeriodEnd",
-            },
-          }),
-        );
-        yield* store.finish(prepared.request);
+        const prepared = yield* store.prepare({
+          kind: "cancelAtPeriodEnd",
+          targetResourceId: seed.subscriptionId,
+        });
         yield* store.confirm(prepared.request, seed.subscriptionId);
         yield* billingTransaction(db, (tx) =>
           tx.update(app.synza_stripe_subscription, seed.operationId, {
@@ -477,12 +470,12 @@ describe("native operation correlation", () => {
       const receipt = yield* receiveWebhookEvent(options, input);
       const claim = (yield* claimWebhookEvent(options, receipt))!;
       yield* consumeUpgradeNotification(options, claim);
-      const operation = (yield* db.all(
-        app.synza_stripe_subscription.where({ id: seed.operationId }),
-      ))[0]!;
+      const operation = (yield* billingState(db)).stripeSubscriptions.find(
+        (row) => row.id === seed.operationId,
+      )!;
       assert.propertyVal(operation, "upgradeInvoiceId", transport.invoice.id);
       assert.propertyVal(operation, "accountId", "acct_local");
-      assert.deepStrictEqual(operation.retainedRequests, []);
+      assert.isNull(operation.pendingRequestId);
       // The mutable provider pointer must not replace the original invoice.
       transport.subscription.latest_invoice = "in_unrelated_latest";
       const binding = yield* billingTransaction(db, (tx) =>
@@ -517,21 +510,35 @@ describe("native operation correlation", () => {
 
   it.effect("checkpoints immutable schedule identity and retains unfinished phase context", () =>
     Effect.gen(function* () {
+      const retiredFields = [
+        "pendingRequestId",
+        "pendingOutcome",
+        "pendingApiVersion",
+        "pendingRecipeVersion",
+        "pendingFirstAttemptAt",
+        "pendingSenderFinishedAt",
+        "pendingActionKind",
+        "pendingTargetId",
+        "pendingPriceId",
+        "pendingProductId",
+        "pendingSuccessUrl",
+        "pendingCancelUrl",
+        "pendingProrationSecond",
+        "pendingSourcePhase",
+      ] as const;
       const { db, seed, store } = yield* preparedStore(true);
-      const create = yield* store.prepare(
-        "createSchedule",
-        "/v1/subscription_schedules",
-        undefined,
-        () => ({ from_subscription: seed.subscriptionId }),
-      );
+      const create = yield* store.prepare({
+        kind: "createSchedule",
+        sourceSubscriptionId: seed.subscriptionId,
+      });
       yield* store.finish(create.request);
       yield* store.confirm(create.request, "sub_sched_original");
-      const update = yield* store.prepare(
-        "updateSchedule",
-        "/v1/subscription_schedules/sub_sched_original",
-        "sub_sched_original",
-        (requestId) => scheduledParameters(seed, seed.operationId, requestId),
-      );
+      const update = yield* store.prepare({
+        kind: "updateSchedule",
+        scheduleId: "sub_sched_original",
+        priceId: "price_scheduledpaid",
+        sourcePhase: () => scheduledParameters(seed, seed.operationId, "").phases[0],
+      });
       yield* store.finish(update.request);
       yield* store.confirm(update.request, "sub_sched_original");
       const operation = (yield* db.all(
@@ -540,27 +547,11 @@ describe("native operation correlation", () => {
       assert.propertyVal(operation, "originalScheduleId", "sub_sched_original");
       assert.propertyVal(operation, "scheduleCreateRequestId", create.request.requestId);
       assert.propertyVal(operation, "scheduleUpdateRequestId", update.request.requestId);
-      const expectedRequest = {
-        ...update.request,
-        outcome: "verifiedResult" as const,
-        observedResourceId: "sub_sched_original",
-        senderFinishedAt: new Date(scheduledAt).toISOString(),
-      };
-      assert.deepStrictEqual<unknown>(
-        operation.retainedRequests!.find(
-          (request) => request.requestId === update.request.requestId,
-        ),
-        expectedRequest,
-      );
+      for (const field of retiredFields) assert.isNull(operation[field], field);
       yield* billingTransaction(db, (tx) =>
         tx.update(app.synza_stripe_subscription, seed.operationId, {
           subscriptionScheduleId: null,
         }),
-      );
-      assert.propertyVal(
-        (yield* db.all(app.synza_stripe_subscription.where({ id: seed.operationId })))[0]!,
-        "originalScheduleId",
-        "sub_sched_original",
       );
       const assignmentId = yield* billingTransaction(db, (tx) =>
         Effect.gen(function* () {
@@ -587,23 +578,13 @@ describe("native operation correlation", () => {
       const acceptedSchedule = (yield* db.all(
         app.synza_stripe_subscription.where({ id: seed.operationId }),
       ))[0]!;
-      assert.deepStrictEqual<unknown>(
-        acceptedSchedule.retainedRequests!.find(
-          (request) => request.requestId === update.request.requestId,
-        ),
-        expectedRequest,
-      );
+      for (const field of retiredFields) assert.isNull(acceptedSchedule[field], field);
       yield* TestClock.setTime(scheduledAt + 1000);
       yield* store.finish(update.request);
       const scheduled = (yield* db.all(
         app.synza_stripe_subscription.where({ id: seed.operationId }),
       ))[0]!;
-      assert.deepStrictEqual<unknown>(
-        scheduled.retainedRequests!.find(
-          (request) => request.requestId === update.request.requestId,
-        ),
-        { ...expectedRequest, senderFinishedAt: new Date(scheduledAt + 1000).toISOString() },
-      );
+      for (const field of retiredFields) assert.isNull(scheduled[field], field);
       yield* billingTransaction(db, (tx) =>
         clearFutureAssignment(tx, app, {
           customerRowId: seed.customerRowId,
@@ -613,10 +594,9 @@ describe("native operation correlation", () => {
         }),
       );
       yield* store.finish(update.request);
-      assert.deepStrictEqual(
+      assert.isNull(
         (yield* db.all(app.synza_stripe_subscription.where({ id: seed.operationId })))[0]!
-          .retainedRequests,
-        [],
+          .pendingRequestId,
       );
       const replay = yield* prepareScheduleReconciliation(
         {

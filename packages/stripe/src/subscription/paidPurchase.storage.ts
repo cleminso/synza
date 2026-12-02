@@ -1,4 +1,4 @@
-import { DateTime, Effect, Schema } from "effect";
+import { DateTime, Effect } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
@@ -13,11 +13,10 @@ import {
 import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { completeListEffect, resourceId } from "#internal/stripeResource.ts";
-import { RetainedRequestsReadSchema } from "#jazz/stripe.payloads.ts";
 
 import {
   checkOperationCorrelation,
-  compactAcceptedRequests,
+  retireAcceptedAction,
   prepareOperationScope,
 } from "./acceptedRequestEvidence.ts";
 import {
@@ -221,10 +220,7 @@ export const preparePaidPurchase = Effect.fnUntraced(function* (
     }),
   );
   if (captured.prepared) return { ...captured, fact: captured.prepared };
-  const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-    captured.operation.retainedRequests ?? [],
-  ).pipe(Effect.mapError(() => paidTransitionError("Source requests are invalid.")));
-  if (requests.length !== 0)
+  if (captured.operation.pendingRequestId !== null)
     return yield* Effect.fail(paidTransitionError("Provider work has no prepared source."));
   const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
     Effect.mapError(() => paidTransitionError("Stripe destination is unavailable.")),
@@ -280,10 +276,7 @@ export const preparePaidPurchase = Effect.fnUntraced(function* (
   // Only upgrades need an invoice obligation. Resume and future changes need no payment gate.
   let prepared = fact;
   if (captured.kind === "upgrade") {
-    const ownerRequests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-      captured.owner.retainedRequests ?? [],
-    ).pipe(Effect.mapError(() => paidTransitionError("The source owner requests are invalid.")));
-    yield* checkOperationCorrelation(captured.owner, ownerRequests);
+    yield* checkOperationCorrelation(captured.owner);
     const ownerInvoiceId = captured.owner.upgradeInvoiceId;
     if (
       ownerInvoiceId &&
@@ -355,11 +348,8 @@ export const preparePaidPurchase = Effect.fnUntraced(function* (
       const current = yield* readPaidPurchaseSource(tx, options.tables, operationId);
       if (current.prepared) return { ...current, fact: current.prepared };
       yield* checkAssignmentObservation(tx, options.tables, captured.observation);
-      const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-        current.operation.retainedRequests ?? [],
-      ).pipe(Effect.mapError(() => paidTransitionError("Source requests are invalid.")));
       if (
-        requests.length !== 0 ||
+        current.operation.pendingRequestId !== null ||
         current.target.id !== captured.target.id ||
         current.targetPriceId !== captured.targetPriceId ||
         current.kind !== captured.kind ||
@@ -447,11 +437,8 @@ export const clearLocalFuture = Effect.fnUntraced(function* (
       futureAssignmentId: future.resultAssignmentId,
       now,
     });
-    const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-      future.retainedRequests ?? [],
-    ).pipe(Effect.mapError(() => paidTransitionError("Future request evidence is invalid.")));
     yield* tx.update(tables.synza_stripe_subscription, future.id, {
-      retainedRequests: compactAcceptedRequests(future, requests),
+      ...retireAcceptedAction(future),
     });
   }
   yield* acceptAssignmentObservation(

@@ -95,7 +95,13 @@ const readBinding = Effect.fnUntraced(function* (
       if (parameters.customer !== identity.stripeCustomerId)
         return yield* Effect.fail(unknownEvidence());
     }
-  } else if (state.operation.outcome !== "accepted") {
+  } else if (
+    state.operation.outcome !== "accepted" &&
+    (state.operation.checkoutSessionId !== input.checkoutSessionId ||
+      state.operation.subscriptionId !== identity.subscriptionId ||
+      !state.operation.appliedPriceId ||
+      !state.operation.appliedSubscriptionItemId)
+  ) {
     return yield* Effect.fail(unknownEvidence());
   } else {
     // Accepted replay can outlive pruned request steps. Its exact resources
@@ -170,7 +176,7 @@ export const consumeCheckoutCompleted = Effect.fnUntraced(function* (
       const prepared = yield* prepareCheckoutActivation(
         options,
         binding.operation.id,
-        binding.request!,
+        binding.request,
         session,
         connection,
       );
@@ -191,9 +197,10 @@ export const consumeCheckoutCompleted = Effect.fnUntraced(function* (
         current.customer.id !== binding.customer.id ||
         current.customer.removalId !== removalId ||
         (current.operation.outcome !== "accepted" &&
-          (!current.request ||
-            !binding.request ||
-            !sameCheckoutRequest(current.request, binding.request)))
+          current.request &&
+          (!binding.request || !sameCheckoutRequest(current.request, binding.request))) ||
+        (binding.operation.checkoutSessionId !== null &&
+          current.operation.checkoutSessionId !== binding.operation.checkoutSessionId)
       )
         return yield* Effect.fail(unknownEvidence());
       const result = accept

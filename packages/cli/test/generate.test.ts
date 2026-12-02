@@ -170,7 +170,7 @@ describe("trusted config import", () => {
       export const billingOptions = {
         ...${configuration},
         plugins: [...${configuration}.plugins, {
-          id: "extension", tables: { extension: s.table({ value: s.array(s.string()) }) }
+          id: "extension", tables: { extension: s.table({ value: s.array(s.int()) }) }
         }]
       };
     `,

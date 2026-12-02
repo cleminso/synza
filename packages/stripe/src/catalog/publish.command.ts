@@ -7,13 +7,13 @@ import type Stripe from "stripe";
 import { retainCatalogVersions, type RetainedPlanVersion } from "synza/catalog";
 import { billingTransaction } from "synza/jazz";
 
+import { pendingActionChanges } from "#internal/pendingAction.ts";
 import {
   stripeRequestOptions,
   isWithinStripeRetryWindow,
   stripeApiVersion,
 } from "#internal/stripeRequest.ts";
 import { completeListEffect } from "#internal/stripeResource.ts";
-import type { RequestStep } from "#jazz/stripe.payloads.ts";
 
 import { prepareCatalog, type CatalogInputs } from "./prepare.ts";
 import {
@@ -26,6 +26,7 @@ import {
   type MappingInsert,
   type PublicationTables,
 } from "./publication.storage.ts";
+import { clearPublicationAction, type PublicationAction } from "./publicationAction.model.ts";
 import { matchesStripePrice, type PriceTerms } from "./stripePriceTerms.provider.ts";
 
 // @lat: [[stripe#Catalog publication]]
@@ -97,23 +98,33 @@ const publishPaidVersion = Effect.fnUntraced(function* (
 });
 
 // @lat: [[stripeExecution#Completion and recovery]]
-// Keep other unresolved requests; replacing one step must not erase their recovery evidence.
-function checkpoint(publication: Publication, update: MappingUpdate, request?: RequestStep) {
+// A pending action occupies the only slot; another request cannot replace its recovery evidence.
+function checkpoint(
+  publication: Publication,
+  update: MappingUpdate,
+  action?: PublicationAction | null,
+) {
   const { db, app, mappingId, claim } = publication;
   return billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const row = yield* ownedMapping(tx, app, mappingId, claim);
-      const retained = request
-        ? [
-            ...(row.retainedRequests ?? []).filter(
-              (step) => step.requestId !== request.requestId && step.outcome === "unresolved",
-            ),
-            request,
-          ]
-        : row.retainedRequests;
+      if (action && row.action && row.action.requestId !== action.requestId)
+        return yield* new CatalogPublicationError({
+          code: "BLOCKED",
+          message: "An earlier publication action remains unresolved.",
+        });
       yield* tx.update(app.synza_stripe_product, mappingId, {
         ...update,
-        retainedRequests: retained,
+        ...(action === null
+          ? clearPublicationAction
+          : action
+            ? {
+                ...pendingActionChanges(action),
+                pendingActionKind: action.kind,
+                pendingProductName: action.productName,
+                pendingResultId: action.resultId,
+              }
+            : {}),
         updatedAt: yield* DateTime.nowAsDate,
       } satisfies Partial<MappingInsert>);
     }),
@@ -121,24 +132,28 @@ function checkpoint(publication: Publication, update: MappingUpdate, request?: R
 }
 
 function releaseClaim(publication: Publication) {
-  return checkpoint(publication, { publicationClaim: null });
+  return checkpoint(publication, { publicationClaim: null }, null);
 }
 
 const acceptVerifiedMapping = Effect.fnUntraced(function* (
   publication: Publication,
   priceId: string,
 ) {
-  return yield* checkpoint(publication, {
-    stripePriceId: priceId,
-    mappingVerifiedAt: yield* DateTime.nowAsDate,
-    syncedAt: yield* DateTime.nowAsDate,
-    publicationClaim: null,
-  });
+  return yield* checkpoint(
+    publication,
+    {
+      stripePriceId: priceId,
+      mappingVerifiedAt: yield* DateTime.nowAsDate,
+      syncedAt: yield* DateTime.nowAsDate,
+      publicationClaim: null,
+    },
+    null,
+  );
 });
 
 const writeStripeCatalog = Effect.fnUntraced(function* <
   Resource extends { id: string; livemode: boolean },
-  Params extends NonNullable<RequestStep["parameters"]>,
+  Params extends Record<string, unknown>,
   VerificationError,
 >(
   publication: Publication,
@@ -157,19 +172,24 @@ const writeStripeCatalog = Effect.fnUntraced(function* <
     ...operation.params,
     metadata: { synza_catalog_request: requestId, synza_plan: planId },
   };
-  const step: RequestStep = {
+  const step: PublicationAction = {
     requestId,
     outcome: "unresolved",
-    accountId: destination.accountId,
-    livemode: destination.livemode,
-    method: "POST",
-    route: operation.route,
+    kind:
+      operation.route === "/v1/prices"
+        ? "createPrice"
+        : operation.targetResourceId
+          ? "updateProduct"
+          : "createProduct",
+    productName:
+      "name" in operation.params && typeof operation.params.name === "string"
+        ? operation.params.name
+        : null,
+    resultId: null,
     apiVersion: stripeApiVersion,
-    parameters: requestParameters,
-    firstAttemptAt: (yield* DateTime.nowAsDate).toISOString(),
-    ...(operation.targetResourceId === undefined
-      ? {}
-      : { targetResourceId: operation.targetResourceId }),
+    recipeVersion: 1,
+    firstAttemptAt: yield* DateTime.nowAsDate,
+    senderFinishedAt: null,
   };
   // @lat: [[stripeExecution#Completion and recovery#Catalog recovery limits]]
   // Ownership is mandatory; request context capture is best-effort.
@@ -184,18 +204,23 @@ const writeStripeCatalog = Effect.fnUntraced(function* <
         "Stripe request is outside its original retry window. Reconcile before publishing again.",
     });
   }
-  const resource = yield* Effect.tryPromise({
-    try: () =>
-      operation.send(requestParameters, { ...stripeRequestOptions, idempotencyKey: requestId }),
-    // A final response cannot rule out effects from an earlier SDK attempt.
-    catch: (cause) =>
-      new CatalogPublicationError({
-        code: "BLOCKED",
-        message: `Unknown Stripe outcome for request ${requestId}. Reconcile before publishing again.`,
-        cause,
-      }),
-  });
-  yield* checkpoint(publication, {}, { ...step, observedResourceId: resource.id });
+  const sent = yield* Effect.result(
+    Effect.tryPromise({
+      try: () =>
+        operation.send(requestParameters, { ...stripeRequestOptions, idempotencyKey: requestId }),
+      // A final response cannot rule out effects from an earlier SDK attempt.
+      catch: (cause) =>
+        new CatalogPublicationError({
+          code: "BLOCKED",
+          message: `Unknown Stripe outcome for request ${requestId}. Reconcile before publishing again.`,
+          cause,
+        }),
+    }),
+  );
+  const stopped = { ...step, senderFinishedAt: yield* DateTime.nowAsDate };
+  yield* Effect.ignore(checkpoint(publication, {}, stopped));
+  const resource = yield* Effect.fromResult(sent);
+  yield* checkpoint(publication, {}, { ...stopped, resultId: resource.id });
   if (
     typeof resource.id !== "string" ||
     resource.id.length === 0 ||
@@ -207,15 +232,10 @@ const writeStripeCatalog = Effect.fnUntraced(function* <
       message: "Stripe returned unexpected catalog terms.",
     });
   }
-  const { parameters: _parameters, ...verifiedStep } = step;
   yield* checkpoint(
     publication,
     { ...operation.record(resource), syncedAt: yield* DateTime.nowAsDate },
-    {
-      ...verifiedStep,
-      outcome: "verifiedResult",
-      observedResourceId: resource.id,
-    },
+    null,
   );
   return resource;
 });

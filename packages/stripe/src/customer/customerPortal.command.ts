@@ -66,7 +66,7 @@ export const createStripeCustomerPortalSession = Effect.fnUntraced(function* (
     return yield* Effect.fail(unconfirmedSession());
   }
   const requestId = crypto.randomUUID();
-  const firstAttemptAt = (yield* DateTime.nowAsDate).toISOString();
+  const firstAttemptAt = yield* DateTime.nowAsDate;
   const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig, { firstAttemptAt });
   const session = yield* Effect.tryPromise({
     try: () =>

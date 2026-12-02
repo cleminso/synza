@@ -59,6 +59,8 @@ After [[subscriptions#Cross-currency replacement|verified closure]] releases an 
 
 [[customers#Removal|Completed Customer removal]] deletes Customer-owned purchase replay evidence. A later Customer with the same public ID does not inherit it. Provider-step retention and shared webhook evidence follow their separate [[stripeExecution#Completion and recovery|execution contracts]].
 
+**Open review:** retain replay evidence for the Customer's lifetime? The current no-automatic-expiry rule remains unchanged. [Subscription verification work](../../todo.md/subscriptions.md#verification) owns the review.
+
 ## Related contracts
 
 Keep public shape, persistence, provider execution, and business identity distinct.

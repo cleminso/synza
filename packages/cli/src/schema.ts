@@ -84,6 +84,8 @@ function columnSource(builder: s.Table["columns"][string], name: string, locatio
     source = `s.enum(${type.variants.map((value) => literal(value, location)).join(", ")})`;
   } else if (type.kind === "JSON") {
     source = type.schema === undefined ? "s.json()" : `s.json(${literal(type.schema, location)})`;
+  } else if (type.kind === "ARRAY" && type.element === "TEXT") {
+    source = "s.array(s.string())";
   } else {
     return unsupported(location);
   }

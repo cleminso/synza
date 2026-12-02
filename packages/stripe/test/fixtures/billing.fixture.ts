@@ -5,6 +5,7 @@ import { Jazz, type JazzDb } from "jazz-tools/effect";
 
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
 import { prepareStripeBilling, type StripeBillingOptions } from "#setup/stripe.runtime.ts";
+import { buildPurchaseRequest } from "#subscription/purchaseAction.model.ts";
 import { startSynzaOperations } from "#test/synza/createSynza.ts";
 import type { SynzaContext } from "#test/synza/synza.binding.ts";
 import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
@@ -84,17 +85,32 @@ export const openWebhookStore = Effect.fnUntraced(function* () {
   return Jazz.fromDb(backend.db);
 });
 
-export const billingState = Effect.fnUntraced(function* (db: JazzDb) {
+export const billingState = Effect.fnUntraced(function* (db: Pick<JazzDb, "all">) {
+  const products = yield* db.all(app.synza_products.orderBy("id"));
+  const stripeCustomers = yield* db.all(app.synza_stripe_customer.orderBy("id"));
+  const operations = yield* db.all(app.synza_stripe_subscription.orderBy("id"));
+  const stripeSubscriptions = yield* Effect.forEach(operations, (operation) =>
+    buildPurchaseRequest(
+      operation,
+      products.find((version) => version.id === operation.planVersionId),
+      stripeCustomers.find((row) => row.customerId === operation.customerId)?.stripeCustomerId ??
+        undefined,
+    ).pipe(
+      // Invalid-fixture tests still inspect the unchanged raw native columns.
+      Effect.orElseSucceed(() => undefined),
+      Effect.map((action) => ({ ...operation, action })),
+    ),
+  );
   return {
     customers: yield* db.all(app.synza_customers.orderBy("id")),
     features: yield* db.all(app.synza_features.orderBy("id")),
-    products: yield* db.all(app.synza_products.orderBy("id")),
+    products,
     productFeatures: yield* db.all(app.synza_product_features.orderBy("id")),
     subscriptions: yield* db.all(app.synza_subscriptions.orderBy("id")),
     entitlements: yield* db.all(app.synza_entitlements.orderBy("id")),
     reportReceipts: yield* db.all(app.synza_report_receipts.orderBy("id")),
-    stripeCustomers: yield* db.all(app.synza_stripe_customer.orderBy("id")),
-    stripeSubscriptions: yield* db.all(app.synza_stripe_subscription.orderBy("id")),
+    stripeCustomers,
+    stripeSubscriptions,
     stripeInvoices: yield* db.all(
       app.synza_stripe_invoice.includeDeleted().select("*", "$deletedAt").orderBy("id"),
     ),

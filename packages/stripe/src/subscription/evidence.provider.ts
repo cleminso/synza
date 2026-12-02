@@ -63,6 +63,8 @@ type SubscriptionEvidenceOptions = {
         readonly invoiceId: string;
         readonly subscriptionItemId: string;
         readonly livemode: boolean;
+        /** Only the bound scheduled-activation reader supplies this native identity. */
+        readonly boundScheduleId?: string | undefined;
         /** Scheduled activation also verifies the already observed applied-item period. */
         readonly expectedPeriod?:
           | { readonly startsAt: number; readonly endsAt: number }
@@ -306,15 +308,18 @@ const verifySubscriptionInvoice = Effect.fnUntraced(function* (
           invoice.currency === terms.currency &&
           invoice.parent?.type === "subscription_details" &&
           resourceId(parent?.subscription) === subscriptionId &&
-          matchesOperation(
-            parent?.metadata ?? null,
-            intent.kind === "coverage"
-              ? (intent.invoiceCorrelation?.operationId ?? operationId)
-              : operationId,
-            intent.kind === "coverage"
-              ? (intent.invoiceCorrelation?.planVersionId ?? planVersionId)
-              : planVersionId,
-          ) &&
+          ((intent.kind === "coverage" &&
+            intent.boundScheduleId &&
+            invoice.billing_reason === "subscription_cycle") ||
+            matchesOperation(
+              parent?.metadata ?? null,
+              intent.kind === "coverage"
+                ? (intent.invoiceCorrelation?.operationId ?? operationId)
+                : operationId,
+              intent.kind === "coverage"
+                ? (intent.invoiceCorrelation?.planVersionId ?? planVersionId)
+                : planVersionId,
+            )) &&
           (!(intent.kind === "coverage" && intent.invoiceCorrelation) ||
             invoice.billing_reason === "subscription_cycle") &&
           (invoice.billing_reason === "subscription_create" ||

@@ -161,20 +161,12 @@ describe("provider-free purchase acceptance", () => {
         tx.update(app.synza_stripe_subscription, operation.id, {
           accountId: "acct_local",
           livemode: false,
-          retainedRequests: [
-            {
-              requestId: crypto.randomUUID(),
-              outcome: "unresolved",
-              step: "clearCancellation",
-              accountId: "acct_local",
-              livemode: false,
-              method: "POST",
-              route: "/v1/subscriptions/sub_unresolved",
-              apiVersion: stripeApiVersion,
-              parameters: { cancel_at_period_end: false },
-              firstAttemptAt: operation.recordedAt.toISOString(),
-            },
-          ],
+          pendingRequestId: crypto.randomUUID(),
+          pendingOutcome: "unresolved",
+          pendingActionKind: "clearCancellation",
+          pendingApiVersion: stripeApiVersion,
+          pendingRecipeVersion: 1,
+          pendingFirstAttemptAt: operation.recordedAt,
         }),
       );
       const before = yield* billingState(options.db);

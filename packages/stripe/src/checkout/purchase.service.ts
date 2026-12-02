@@ -16,13 +16,13 @@ import {
   readAssociation,
 } from "#customer/customer.storage.ts";
 import { synchronizeCustomer } from "#customer/syncStripeCustomer.command.ts";
+import { pendingActionChanges } from "#internal/pendingAction.ts";
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { isWithinStripeRetryWindow, stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { resourceId } from "#internal/stripeResource.ts";
 import { readInvoiceRevision } from "#invoice/projection.storage.ts";
-import type { RequestStep } from "#jazz/stripe.payloads.ts";
 import {
-  compactAcceptedRequests,
+  retireAcceptedAction,
   prepareOperationScope,
 } from "#subscription/acceptedRequestEvidence.ts";
 import { recordVerifiedInvoice } from "#subscription/invoiceEvidence.storage.ts";
@@ -36,11 +36,12 @@ import {
   continuePaidTransition,
   type PaidTransitionContext,
 } from "#subscription/paidTransition.provider.ts";
+import { makePaidTransitionStore } from "#subscription/paidTransition.storage.ts";
+import { readPurchaseRequest, resolveCapturedSelection } from "#subscription/purchase.storage.ts";
 import {
-  makePaidTransitionStore,
-  sameOriginalPaidRequest,
-} from "#subscription/paidTransition.storage.ts";
-import { resolveCapturedSelection } from "#subscription/purchase.storage.ts";
+  clearPurchaseAction,
+  type PurchaseRequest as RequestStep,
+} from "#subscription/purchaseAction.model.ts";
 import type {
   PurchaseExecutionConfig,
   PaidPurchaseExecutionTables as PaidPurchaseTables,
@@ -48,10 +49,9 @@ import type {
 
 import { verifyCheckoutActivation } from "./evidence.provider.ts";
 import {
-  changeCheckoutRequest,
+  finishCheckoutSender,
   checkoutError,
   checkoutPageUrl,
-  checkoutRoute,
   checkoutTransaction,
   isUnsentCheckout,
   decodeCheckoutRequest,
@@ -143,23 +143,30 @@ export const continueCheckoutPurchase = Effect.fnUntraced(function* (
     connection,
     invocation,
   );
-  const admittedParameters = yield* decodeCheckoutRequest(initial, admission.request);
+  const admittedParameters = admission.request
+    ? yield* decodeCheckoutRequest(initial, admission.request)
+    : undefined;
   // Recheck the admitted request, which can belong to a concurrent invocation.
   // Frozen URL approval gates navigation and sends, not completed payment recovery.
-  const authorizeNavigation = Effect.try({
-    try: () =>
-      resolveDestinations(
-        { successUrl: admittedParameters.success_url, cancelUrl: admittedParameters.cancel_url },
-        undefined,
-        invocation.approvedReturnOrigins,
-      ),
-    catch: billingOperationError,
-  });
+  const authorizeNavigation = admittedParameters
+    ? Effect.try({
+        try: () =>
+          resolveDestinations(
+            {
+              successUrl: admittedParameters.success_url,
+              cancelUrl: admittedParameters.cancel_url,
+            },
+            undefined,
+            invocation.approvedReturnOrigins,
+          ),
+        catch: billingOperationError,
+      })
+    : uncertainCheckout("Retired Checkout has no navigation action.");
   let session: Stripe.Checkout.Session | undefined;
-  if (admission.send) {
+  if (admission.send && admission.request) {
     yield* authorizeNavigation;
     session = yield* sendCheckout(options, operationId, admission.request);
-  } else {
+  } else if (admission.request) {
     session = yield* recoverCheckout(options, operationId, admission.request, connection.stripe);
     if (!session) {
       yield* authorizeNavigation;
@@ -167,6 +174,14 @@ export const continueCheckoutPurchase = Effect.fnUntraced(function* (
       const retry = yield* claimCheckoutRetry(options, operationId, admission.request, now);
       if (retry) session = yield* sendCheckout(options, operationId, retry);
     }
+  } else if (initial.operation.checkoutSessionId) {
+    session = yield* stripeRead(() =>
+      connection.stripe.checkout.sessions.retrieve(
+        initial.operation.checkoutSessionId!,
+        {},
+        stripeRequestOptions,
+      ),
+    );
   }
   if (!session) {
     return yield* uncertainCheckout(
@@ -175,12 +190,14 @@ export const continueCheckoutPurchase = Effect.fnUntraced(function* (
   }
   const state = yield* loadPurchase(options, operationId);
   if (state.operation.outcome === "accepted") return { changed: false, result: acceptedResult };
-  const parameters = yield* decodeCheckoutRequest(state, admission.request);
+  const parameters = admission.request
+    ? yield* decodeCheckoutRequest(state, admission.request)
+    : undefined;
   if (
     !matchesSession(session, state, admission.request) ||
-    parameters.customer !== stripeCustomerId ||
-    admission.request.accountId !== connection.accountId ||
-    admission.request.livemode !== connection.livemode
+    (parameters && parameters.customer !== stripeCustomerId) ||
+    state.operation.accountId !== connection.accountId ||
+    state.operation.livemode !== connection.livemode
   )
     return yield* uncertainCheckout("Checkout does not match its captured operation.");
   if (state.customer.removalId !== null) {
@@ -193,6 +210,8 @@ export const continueCheckoutPurchase = Effect.fnUntraced(function* (
     session.subscription === null &&
     session.payment_status === "unpaid"
   ) {
+    if (!admission.request)
+      return yield* uncertainCheckout("Bound paid Checkout cannot close unpaid.");
     yield* closeUnpaidCheckout(options, operationId, admission.request, session);
     return yield* Effect.fail(
       new SynzaError({ code: "CONFLICT", message: "The original Checkout expired unpaid." }),
@@ -238,20 +257,24 @@ export const continueCheckoutPurchase = Effect.fnUntraced(function* (
 export const prepareCheckoutActivation = Effect.fnUntraced(function* (
   options: PurchaseExecutionConfig & { readonly tables: PaidPurchaseTables },
   operationId: string,
-  request: RequestStep,
+  request: RequestStep | undefined,
   session: Stripe.Checkout.Session,
   connection: Effect.Success<ReturnType<typeof connectStripeCustomer>>,
 ) {
   const state = yield* loadPurchase(options, operationId);
-  const parameters = yield* decodeCheckoutRequest(state, request);
-  const stripeCustomerId = parameters.customer;
+  const parameters = request ? yield* decodeCheckoutRequest(state, request) : undefined;
+  const stripeCustomerId = parameters?.customer ?? state.stripeCustomerId;
+  if (!stripeCustomerId) return yield* uncertainCheckout("The Checkout Customer is unavailable.");
   if (
-    !state.request ||
-    !sameCheckoutRequest(state.request, request) ||
+    (request && (!state.request || !sameCheckoutRequest(state.request, request))) ||
+    (!request &&
+      (!state.operation.checkoutSessionId ||
+        !state.operation.appliedPriceId ||
+        !state.operation.appliedSubscriptionItemId)) ||
     !matchesSession(session, state, request) ||
     session.status !== "complete" ||
-    request.accountId !== connection.accountId ||
-    request.livemode !== connection.livemode ||
+    state.operation.accountId !== connection.accountId ||
+    state.operation.livemode !== connection.livemode ||
     (state.operation.checkoutSessionId !== null &&
       state.operation.checkoutSessionId !== session.id) ||
     (state.operation.subscriptionId !== null &&
@@ -263,8 +286,14 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
       new SynzaError({ code: "CONFLICT", message: "Customer removal is in progress." }),
     );
   const { amountMinor, currency, billingInterval, taxTreatment } = state.target;
-  const productId = parameters.metadata[productMetadataKey];
-  const priceId = parameters.line_items[0]?.price;
+  const priceId = parameters?.line_items[0]?.price ?? state.operation.appliedPriceId;
+  let productId = parameters?.metadata[productMetadataKey];
+  if (!productId && priceId) {
+    const price = yield* stripeRead(() =>
+      connection.stripe.prices.retrieve(priceId, {}, stripeRequestOptions),
+    );
+    productId = resourceId(price.product);
+  }
   if (
     amountMinor === null ||
     !currency ||
@@ -299,8 +328,30 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
   // @lat: [[stripeExecution#Completion and recovery]]
   // A recovered paid Checkout must close its original request before a dependent
   // source mutation can be admitted. This checkpoint is not target activation.
-  if (state.sourceVersion?.amountMinor != null)
+  if (state.sourceVersion?.amountMinor != null && request) {
     yield* checkpointSession(options, operationId, request, session);
+    yield* checkoutTransaction(options, (tx) =>
+      Effect.gen(function* () {
+        const current = yield* readCheckoutPurchase(tx, options.tables, operationId);
+        if (
+          !current.request ||
+          !sameCheckoutRequest(current.request, request) ||
+          !current.request.senderFinishedAt ||
+          current.customer.removalId !== null ||
+          current.operation.outcome !== "unresolved"
+        )
+          return yield* uncertainCheckout("Checkout sender progress changed before source work.");
+        yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
+          appliedSubscriptionItemId: evidence.appliedTerms.subscriptionItemId,
+          appliedPriceId: evidence.appliedTerms.priceId,
+          currentPeriodStartAt: new Date(evidence.periodStartsAt),
+          currentPeriodEndAt: new Date(evidence.periodEndsAt),
+          ...clearPurchaseAction,
+          updatedAt: yield* DateTime.nowAsDate,
+        });
+      }),
+    );
+  }
   // @lat: [[provider#Cross-currency verification]]
   // Synza continues this retained cancellation without host reentry. Unknown
   // execution grants no target access and is not proof of eventual completion.
@@ -338,8 +389,10 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
         current.operation.checkoutSessionId !== session.id) ||
       (current.operation.subscriptionId !== null &&
         current.operation.subscriptionId !== resourceId(session.subscription)) ||
-      !current.request ||
-      !sameCheckoutRequest(current.request, request) ||
+      (current.request && (!request || !sameCheckoutRequest(current.request, request))) ||
+      (!current.request &&
+        (current.operation.checkoutSessionId !== session.id ||
+          current.operation.appliedPriceId !== priceId)) ||
       !matchesSession(session, current, current.request) ||
       current.operation.sourceAssignmentId !== state.operation.sourceAssignmentId ||
       current.target.amountMinor !== state.target.amountMinor ||
@@ -366,15 +419,11 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
       yield* checkAssignmentObservation(tx, options.tables, sourceCancellation.observation);
       const paid = yield* readPaidPurchase(tx, options.tables, operationId);
       const original = sourceCancellation.captured;
-      const cancellations = current.requests.filter(
-        (request) => request.step === "cancelAtPeriodEnd",
-      );
       if (
-        cancellations.length !== 1 ||
-        !cancellations[0] ||
-        !sameOriginalPaidRequest(cancellations[0], sourceCancellation.request) ||
-        cancellations[0].outcome !== "verifiedResult" ||
-        cancellations[0].observedResourceId !== original.operation.sourceSubscriptionId ||
+        current.operation.sourceCancellationRequestId === null ||
+        (sourceCancellation.request &&
+          current.operation.sourceCancellationRequestId !== sourceCancellation.request.requestId) ||
+        current.operation.pendingRequestId !== null ||
         paid.kind !== "crossCurrency" ||
         paid.operation.sourceSubscriptionId !== original.operation.sourceSubscriptionId ||
         paid.source.id !== original.source.id ||
@@ -418,18 +467,7 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
     yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
       checkoutSessionId: session.id,
       subscriptionId: resourceId(session.subscription)!,
-      retainedRequests: compactAcceptedRequests(
-        { ...current.operation, checkoutSessionId: session.id },
-        current.requests.map((step) =>
-          step.requestId === request.requestId
-            ? {
-                ...step,
-                outcome: "verifiedResult" as const,
-                observedResourceId: session.id,
-              }
-            : step,
-        ),
-      ),
+      ...retireAcceptedAction({ ...current.operation, outcome: "accepted" }),
       outcome: "accepted",
       resultAssignmentId: assignmentId,
       outcomeRecordedAt: activationAt,
@@ -553,6 +591,14 @@ const prepareCheckout = Effect.fnUntraced(function* (
           return yield* uncertainCheckout("Checkout belongs to another Stripe destination.");
         return { request: state.request, send: false };
       }
+      if (
+        state.operation.checkoutSessionId &&
+        state.operation.appliedPriceId &&
+        state.operation.appliedSubscriptionItemId
+      )
+        return { request: undefined, send: false };
+      if (state.action || state.operation.checkoutSessionId)
+        return yield* uncertainCheckout("The original Checkout action is unavailable.");
       if (state.customer.removalId !== null || state.operation.outcome !== "unresolved") {
         return yield* Effect.fail(
           new SynzaError({ code: "CONFLICT", message: "Checkout admission is closed." }),
@@ -572,41 +618,35 @@ const prepareCheckout = Effect.fnUntraced(function* (
         return yield* uncertainCheckout("The captured Plan has no matching Stripe mapping.");
       const now = yield* DateTime.nowAsDate;
       const requestId = crypto.randomUUID();
-      const metadata = {
-        [operationMetadataKey]: operationId,
-        [versionMetadataKey]: state.target.id,
-        [requestMetadataKey]: requestId,
-        [productMetadataKey]: mapping.stripeProductId,
-      };
-      const request = {
-        requestId,
-        outcome: "unresolved",
-        accountId: connection.accountId,
-        livemode: connection.livemode,
-        method: "POST",
-        route: checkoutRoute,
-        apiVersion: stripeRequestOptions.apiVersion,
-        firstAttemptAt: now.toISOString(),
-        parameters: {
-          mode: "subscription",
-          customer: stripeCustomerId,
-          currency: state.target.currency,
-          allowed_payment_method_types: ["card"],
-          adaptive_pricing: { enabled: false },
-          allow_promotion_codes: false,
-          client_reference_id: operationId,
-          line_items: [{ price: mapping.stripePriceId, quantity: 1 }],
-          success_url: invocation.successUrl,
-          cancel_url: invocation.cancelUrl,
-          metadata,
-          subscription_data: { metadata },
-        },
-      } satisfies RequestStep;
-      yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
+      const fields = {
+        ...clearPurchaseAction,
         ...scope,
-        retainedRequests: [...state.requests, request],
+        ...pendingActionChanges({
+          requestId,
+          outcome: "unresolved",
+          apiVersion: stripeRequestOptions.apiVersion,
+          recipeVersion: 1,
+          firstAttemptAt: now,
+          senderFinishedAt: null,
+        }),
+        pendingActionKind: "checkout" as const,
+        pendingPriceId: mapping.stripePriceId,
+        pendingProductId: mapping.stripeProductId,
+        pendingSuccessUrl: invocation.successUrl,
+        pendingCancelUrl: invocation.cancelUrl,
         updatedAt: now,
-      });
+      };
+      const request = yield* readPurchaseRequest(
+        tx,
+        options.tables,
+        {
+          ...state.operation,
+          ...fields,
+        },
+        stripeCustomerId,
+      );
+      if (!request) return yield* uncertainCheckout("Checkout inputs cannot be prepared.");
+      yield* tx.update(options.tables.synza_stripe_subscription, operationId, fields);
       return { request, send: true };
     }),
   );
@@ -632,12 +672,10 @@ const claimCheckoutRetry = Effect.fnUntraced(function* (
       )
         return undefined;
       yield* decodeCheckoutRequest(state, request);
-      const claimed = { ...request };
-      delete claimed.senderFinishedAt;
+      if (!sameCheckoutRequest(request, original)) return undefined;
+      const claimed = { ...request, senderFinishedAt: undefined };
       yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
-        retainedRequests: state.requests.map((step) =>
-          step.requestId === claimed.requestId ? claimed : step,
-        ),
+        pendingSenderFinishedAt: null,
         updatedAt: now,
       });
       return claimed;
@@ -667,10 +705,8 @@ const sendCheckout = Effect.fnUntraced(function* (
           catch: () => checkoutError("Checkout creation is unconfirmed."),
         }),
       );
-      const finishedAt = (yield* DateTime.nowAsDate).toISOString();
-      yield* changeCheckoutRequest(options, operationId, request.requestId, {
-        senderFinishedAt: finishedAt,
-      });
+      const finishedAt = yield* DateTime.nowAsDate;
+      yield* finishCheckoutSender(options, operationId, request.requestId, finishedAt);
       const session = yield* Effect.fromResult(sent);
       if (!matchesSession(session, state, request)) {
         return yield* uncertainCheckout("Stripe returned an inconsistent Checkout.");
@@ -684,18 +720,18 @@ const sendCheckout = Effect.fnUntraced(function* (
 function matchesSession(
   session: Stripe.Checkout.Session,
   state: Effect.Success<ReturnType<typeof readCheckoutPurchase>>,
-  request: RequestStep,
+  request: RequestStep | undefined,
 ) {
-  const parameters = request.parameters;
+  const parameters = request?.parameters;
   return Boolean(
     matchesSessionOwnership(session, state, request) &&
-    parameters &&
-    session.metadata?.[productMetadataKey] ===
-      (Predicate.isObjectOrArray(parameters.metadata) && productMetadataKey in parameters.metadata
-        ? parameters.metadata[productMetadataKey]
-        : undefined) &&
-    session.success_url === parameters.success_url &&
-    session.cancel_url === parameters.cancel_url &&
+    (!parameters ||
+      (session.metadata?.[productMetadataKey] ===
+        (Predicate.isObjectOrArray(parameters.metadata) && productMetadataKey in parameters.metadata
+          ? parameters.metadata[productMetadataKey]
+          : undefined) &&
+        session.success_url === parameters.success_url &&
+        session.cancel_url === parameters.cancel_url)) &&
     session.currency === state.target.currency &&
     session.payment_method_types?.length === 1 &&
     session.payment_method_types[0] === "card",
@@ -705,20 +741,21 @@ function matchesSession(
 function matchesSessionOwnership(
   session: Stripe.Checkout.Session,
   state: Effect.Success<ReturnType<typeof readCheckoutOwnership>>,
-  request: RequestStep,
+  request: RequestStep | undefined,
 ) {
-  const parameters = request.parameters;
+  const parameters = request?.parameters;
   return Boolean(
-    parameters &&
     session.id &&
     session.object === "checkout.session" &&
     session.mode === "subscription" &&
-    session.livemode === request.livemode &&
-    resourceId(session.customer) === parameters.customer &&
-    session.client_reference_id === state.operation.id &&
-    session.metadata?.[operationMetadataKey] === state.operation.id &&
-    session.metadata?.[versionMetadataKey] === state.operation.planVersionId &&
-    session.metadata?.[requestMetadataKey] === request.requestId &&
+    session.livemode === state.operation.livemode &&
+    resourceId(session.customer) === (parameters?.customer ?? state.stripeCustomerId) &&
+    (request
+      ? session.client_reference_id === state.operation.id &&
+        session.metadata?.[operationMetadataKey] === state.operation.id &&
+        session.metadata?.[versionMetadataKey] === state.operation.planVersionId &&
+        session.metadata?.[requestMetadataKey] === request.requestId
+      : state.operation.checkoutSessionId === session.id) &&
     (state.operation.checkoutSessionId === null ||
       state.operation.checkoutSessionId === session.id) &&
     (state.operation.subscriptionId === null ||
@@ -771,14 +808,7 @@ const checkpointSession = Effect.fnUntraced(function* (
       yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
         checkoutSessionId: session.id,
         subscriptionId,
-        retainedRequests: state.requests.map((step) =>
-          step.requestId === current.requestId
-            ? {
-                ...step,
-                outcome: "verifiedResult",
-              }
-            : step,
-        ),
+        pendingOutcome: "verifiedResult",
         updatedAt: now,
       });
     }),
@@ -877,25 +907,14 @@ const closeUnpaidCheckout = Effect.fnUntraced(function* (
         session.status !== "expired" ||
         session.subscription !== null ||
         session.payment_status !== "unpaid" ||
-        state.requests.some(
-          (request) =>
-            request.requestId !== original.requestId &&
-            (request.outcome === "unresolved" || !request.senderFinishedAt),
-        )
+        !state.request.senderFinishedAt
       )
         return yield* uncertainCheckout("Unpaid Checkout closure is unconfirmed.");
       const now = yield* DateTime.nowAsDate;
       yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
         outcome: "terminalUnpaid",
         outcomeReason: "EXPIRED_UNPAID_CHECKOUT",
-        retainedRequests: compactAcceptedRequests(
-          state.operation,
-          state.requests.map((request) =>
-            request.requestId === original.requestId
-              ? { ...request, observedResourceId: session.id }
-              : request,
-          ),
-        ),
+        ...clearPurchaseAction,
         outcomeRecordedAt: now,
         updatedAt: now,
       });

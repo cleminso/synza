@@ -7,6 +7,7 @@ import { billingTransaction } from "synza/effect";
 
 import { consumeSubscriptionUpdate } from "#subscription/consumeLifecycleNotification.ts";
 import { consumeUpgradeNotification } from "#subscription/consumeUpgradeNotification.ts";
+import { clearPurchaseAction } from "#subscription/purchaseAction.model.ts";
 import { subscribe } from "#subscription/subscribe.command.ts";
 import { claimWebhookEvent } from "#webhook/attempts.ts";
 import { consumeInvoicePaid } from "#webhook/consumeInvoicePaid.ts";
@@ -188,13 +189,7 @@ describe("source renewal after an unpaid upgrade", () => {
       const pending = yield* billingState(db);
       const observed = pending.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
       const owner = pending.stripeSubscriptions.find((row) => row.id === seed.sourceOperationId)!;
-      const retained = observed.retainedRequests!;
       assert.isNotNull(observed.preparedSourceOperationId);
-      const preparation = retained.filter(
-        (request) =>
-          request.step === "clearCancellation" || request.step === "configureCardCollection",
-      );
-      assert.isAbove(preparation.length, 0);
       yield* billingTransaction(db, (tx) =>
         Effect.gen(function* () {
           yield* tx.update(app.synza_stripe_subscription, observed.id, {
@@ -202,7 +197,7 @@ describe("source renewal after an unpaid upgrade", () => {
               scenario === "wrongFrozenOwner"
                 ? seed.futureOperationId
                 : observed.preparedSourceOperationId,
-            retainedRequests: scenario === "wrongFrozenOwner" ? retained : preparation,
+            ...(scenario === "wrongFrozenOwner" ? {} : clearPurchaseAction),
             upgradeRequestId: scenario === "wrongFrozenOwner" ? observed.upgradeRequestId : null,
             upgradeInvoiceId: scenario === "wrongFrozenOwner" ? observed.upgradeInvoiceId : null,
           });

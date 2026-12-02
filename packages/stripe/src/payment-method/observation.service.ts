@@ -10,7 +10,6 @@ import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { resourceId } from "#internal/stripeResource.ts";
-import { CardSummarySchema } from "#jazz/stripe.payloads.ts";
 import {
   decodeWebhookEventInput,
   hasValidWebhookState,
@@ -23,6 +22,7 @@ import {
   samePaymentObservationCustomer,
   type PaymentObservationCustomerTables,
 } from "./customerOwnership.storage.ts";
+import { CardSummarySchema } from "./paymentMethod.model.ts";
 
 type PaymentMethodRow = {
   id: string;

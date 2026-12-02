@@ -135,6 +135,8 @@ The host owns keys supplied in its metadata map. Replacing that local map does n
 
 External writers must avoid owned keys. An empty string clears a Stripe key; the local host value remains unchanged. Set required correlation metadata explicitly on each relevant object rather than assuming inheritance.
 
+Synchronization checkpoints describe values applied at Stripe. Treat empty host metadata values as absent Stripe keys for comparison and clearing. Preserve the authoritative host map in Synza.
+
 Merchant-enabled billing-profile edits remain provider-side. They do not overwrite the host's authoritative Synza Customer profile. Later outbound host synchronization can replace overlapping provider fields; this is not bidirectional profile synchronization.
 
 ### Stripe behavior
@@ -153,6 +155,8 @@ Use profile changes and concurrent setup to test the association contract.
 
 [[customers#Removal|Customer removal]] owns local disablement and deletion. This mapping defines the Stripe cleanup required before local removal can complete.
 
+The associated Stripe Customer is dedicated to Synza billing. Do not share it with another billing owner. Removal covers its scoped resources, including resources without Synza metadata. This ownership rule does not promise support for competing billing writers.
+
 - After accepted local disablement, expire known open Checkout Sessions. Reconcile sessions that complete before expiration without reactivating local access.
 - Cancel active or not-started Subscription Schedules with final invoicing and proration explicitly disabled.
 - Complete current-attempt discovery and every page before admitting Customer DELETE. Retained cleanup steps and operation links identify targets and owners; no separate inventory or Subscription-ID discovery pipeline is required.
@@ -167,6 +171,8 @@ Cleanup requires resource identity, ownership, closure, and sender safety, not c
 Retain correlation and recovery evidence until all required cleanup is verified. [[stripeExecution#Customer removal coordination|Removal coordination]] owns partial completion and retries. Stripe Customer deletion does not establish physical erasure of Stripe or Jazz storage.
 
 Stripe's [Customer deletion contract](https://docs.stripe.com/api/customers/delete) cancels active subscriptions. It does not establish complete financial-record erasure or replace Synza's scoped deletion and local acceptance checks.
+
+**Open review:** retain dedicated Stripe Customer ownership and its removal scope? Both current rules remain unchanged. [Customer lifecycle work](../../todo.md/customers.md) owns the review.
 
 ## Subscription operations
 
@@ -223,6 +229,10 @@ Accept verified period-end cancellation. Accept its reversal when no conflicting
 
 External Plan replacements and externally authored schedule phases are unsupported by Synza's Stripe integration. Do not promise exact-version import or automatic correction back to local terms. Continue verification of Synza-initiated operations and their captured scheduled targets.
 
+For supported existing-resource changes, verify the intended state on the correct owned resource. Matching card configuration, schedule terms, or source cancellation needs no proof that Synza caused that state. Preserve sender safety and current local intent.
+
+Request metadata can locate work. It does not replace resource ownership, terms, payment, or the final transaction's successor and removal checks. Creation recovery and original upgrade-invoice identity retain their separate correlation requirements.
+
 ### Stripe behavior
 
 Stripe supports [pending updates](https://docs.stripe.com/billing/subscriptions/pending-updates) with `payment_behavior: "pending_if_incomplete"` for supported collection and payment methods. Updates that produce no invoice do not necessarily create a pending update.
@@ -231,7 +241,7 @@ Stripe supports [pending updates](https://docs.stripe.com/billing/subscriptions/
 
 [Subscription schedules](https://docs.stripe.com/billing/subscriptions/subscription-schedules) apply future phases. When a schedule is attached, Stripe recommends modifying it through the schedule API rather than making competing direct subscription updates.
 
-Schedule updates need the applicable current and future phase parameters. A native schedule identity or verified request checkpoint cannot reconstruct those parameters. Keep the retained phases until activation or retirement under [[stripeSchema#Stripe tables#Retained request context|request retention]].
+Schedule retries require the original source-phase inputs and frozen target. [[stripeExecution#Completion and recovery|Completion and recovery]] owns snapshot retention and retirement. Activation uses native intent and independent provider verification.
 
 For [[provider#Cross-currency verification|source cancellation verification]], establish the resulting `cancel_at_period_end: true` state. Stripe's [cancellation contract](https://docs.stripe.com/billing/subscriptions/cancel) distinguishes stopping a pending cancellation from reactivating an already canceled subscription.
 

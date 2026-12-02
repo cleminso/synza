@@ -6,7 +6,6 @@ import { SynzaError } from "synza/error";
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { resourceId } from "#internal/stripeResource.ts";
-import type { RequestStep } from "#jazz/stripe.payloads.ts";
 
 import {
   paidTransitionError,
@@ -18,6 +17,7 @@ import {
   type PaidTransitionStep,
   type PaidTransitionStore,
 } from "./paidTransition.storage.ts";
+import type { PurchaseRequest as RequestStep } from "./purchaseAction.model.ts";
 
 /** The caller resolves these values from the admitted operation and its source. */
 export type PaidTransitionContext = {
@@ -49,13 +49,13 @@ export type PaidTransitionResult =
       readonly kind: "free";
       readonly subscription: Stripe.Subscription;
       readonly boundary: number;
-      readonly request: RequestStep;
+      readonly request: RequestStep | undefined;
     }
   | {
       readonly kind: "crossCurrencyCancellation";
       readonly subscription: Stripe.Subscription;
       readonly boundary: number;
-      readonly request: RequestStep;
+      readonly request: RequestStep | undefined;
       readonly sourceCancellation:
         | { readonly kind: "scheduled"; readonly boundary: number }
         | { readonly kind: "ended"; readonly boundary: number; readonly endedAt: number };
@@ -80,20 +80,6 @@ function readStripe<A>(read: () => Promise<A>) {
         ? error
         : paidTransitionError("Stripe did not confirm the original paid transition."),
   });
-}
-
-export function paidTransitionMetadata(
-  operationId: string,
-  planVersionId: string,
-  requestId: string,
-  step: PaidTransitionStep,
-) {
-  return {
-    [transitionOperationMetadataKey]: operationId,
-    [transitionVersionMetadataKey]: planVersionId,
-    [transitionRequestMetadataKey]: requestId,
-    [transitionStepMetadataKey]: step,
-  };
 }
 
 function verifySubscription(subscription: Stripe.Subscription, context: PaidTransitionContext) {
@@ -149,30 +135,14 @@ export const continuePaidTransition = Effect.fnUntraced(function* (
   const retained = yield* options.store.read();
   // No provider observation can establish sender-stop proof retroactively.
   // Reentry must not read state-only cleanup results while their sender is active.
-  if (
-    retained.requests.some(
-      (request) =>
-        (request.step === "releaseSchedule" ||
-          request.step === "clearCancellation" ||
-          request.step === "cancelAtPeriodEnd") &&
-        !request.senderFinishedAt,
-    )
-  )
+  if (retained.request && !retained.request.senderFinishedAt)
     return yield* Effect.fail(
       paidTransitionError("The original paid transition sender is active."),
     );
   let observedSource: Stripe.Subscription | undefined;
   if (context.kind === "crossCurrencyCancellation") {
-    const cancellations = retained.requests.filter(
-      (request) => request.step === "cancelAtPeriodEnd",
-    );
-    if (cancellations.length > 1) {
-      return yield* Effect.fail(
-        paidTransitionError("Multiple source cancellation requests are retained."),
-      );
-    }
-    const original = cancellations[0];
-    if (original) {
+    const original = retained.request?.step === "cancelAtPeriodEnd" ? retained.request : undefined;
+    if (original || retained.operation.sourceCancellationRequestId) {
       observedSource = yield* readStripe(() =>
         options.stripe.subscriptions.retrieve(
           context.sourceSubscriptionId,
@@ -189,11 +159,13 @@ export const continuePaidTransition = Effect.fnUntraced(function* (
   // A later cycle or external Plan edit must not hide already confirmed cleanup.
   // Reconcile only the original step here; no provider write is allowed before
   // the fresh source prerequisites below have passed.
-  const retainedRelease = retained.requests.find((request) => request.step === "releaseSchedule");
+  const retainedRelease =
+    retained.request?.step === "releaseSchedule" ? retained.request : undefined;
   if (retainedRelease?.outcome === "unresolved" && retainedRelease.targetResourceId) {
     yield* releaseSchedule(options, context, retainedRelease.targetResourceId, true);
   }
-  const retainedClear = retained.requests.find((request) => request.step === "clearCancellation");
+  const retainedClear =
+    retained.request?.step === "clearCancellation" ? retained.request : undefined;
   if (retainedClear?.outcome === "unresolved") {
     yield* clearCancellation(options, context, true);
   }
@@ -216,7 +188,8 @@ export const continuePaidTransition = Effect.fnUntraced(function* (
     }
     if (
       (subscription.cancel_at_period_end || subscription.cancel_at !== null) &&
-      !retained.requests.some((request) => request.step === "cancelAtPeriodEnd")
+      retained.request?.step !== "cancelAtPeriodEnd" &&
+      !retained.operation.sourceCancellationRequestId
     )
       return yield* Effect.fail(
         new SynzaError({
@@ -239,7 +212,8 @@ export const continuePaidTransition = Effect.fnUntraced(function* (
     }
     return yield* scheduleChange(options, context, subscription);
   }
-  const release = retained.requests.find((request) => request.step === "releaseSchedule");
+  const currentAction = (yield* options.store.read()).request;
+  const release = currentAction?.step === "releaseSchedule" ? currentAction : undefined;
   const scheduleId = release?.targetResourceId ?? resourceId(subscription.schedule);
   if (scheduleId) {
     yield* releaseSchedule(options, context, scheduleId);
@@ -252,7 +226,7 @@ export const continuePaidTransition = Effect.fnUntraced(function* (
   }
   if (context.kind === "free")
     return yield* setPeriodEndCancellation(options, context, subscription);
-  const clear = retained.requests.find((request) => request.step === "clearCancellation");
+  const clear = currentAction?.step === "clearCancellation" ? currentAction : undefined;
   if (clear || subscription.cancel_at_period_end || subscription.cancel_at !== null) {
     subscription = yield* clearCancellation(options, context);
   }
@@ -372,12 +346,10 @@ const releaseSchedule = Effect.fnUntraced(function* (
   scheduleId: string,
   reconcileOnly = false,
 ) {
-  const prepared = yield* options.store.prepare(
-    "releaseSchedule",
-    `/v1/subscription_schedules/${scheduleId}/release`,
-    scheduleId,
-    () => ({ preserve_cancel_date: true }) satisfies Stripe.SubscriptionScheduleReleaseParams,
-  );
+  const prepared = yield* options.store.prepare({
+    kind: "releaseSchedule",
+    targetResourceId: scheduleId,
+  });
   const request = prepared.request;
   yield* validateRequest(request, context, "releaseSchedule");
   if (
@@ -447,21 +419,10 @@ const clearCancellation = Effect.fnUntraced(function* (
   context: PaidTransitionContext,
   reconcileOnly = false,
 ) {
-  const prepared = yield* options.store.prepare(
-    "clearCancellation",
-    `/v1/subscriptions/${context.sourceSubscriptionId}`,
-    context.sourceSubscriptionId,
-    (requestId) =>
-      ({
-        cancel_at_period_end: false,
-        metadata: paidTransitionMetadata(
-          context.operationId,
-          context.planVersionId,
-          requestId,
-          "clearCancellation",
-        ),
-      }) satisfies Stripe.SubscriptionUpdateParams,
-  );
+  const prepared = yield* options.store.prepare({
+    kind: "clearCancellation",
+    targetResourceId: context.sourceSubscriptionId,
+  });
   const subscription = yield* cancellationStep(options, context, prepared, false, reconcileOnly);
   return subscription;
 });
@@ -473,21 +434,26 @@ const setPeriodEndCancellation = Effect.fnUntraced(function* (
 ) {
   if (subscription.schedule !== null)
     return yield* Effect.fail(paidTransitionError("Cancellation still has an attached schedule."));
-  const prepared = yield* options.store.prepare(
-    "cancelAtPeriodEnd",
-    `/v1/subscriptions/${context.sourceSubscriptionId}`,
-    context.sourceSubscriptionId,
-    (requestId) =>
-      ({
-        cancel_at_period_end: true,
-        metadata: paidTransitionMetadata(
-          context.operationId,
-          context.planVersionId,
-          requestId,
-          "cancelAtPeriodEnd",
-        ),
-      }) satisfies Stripe.SubscriptionUpdateParams,
-  );
+  const checkpoint = yield* options.store.read();
+  if (!checkpoint.request && checkpoint.operation.sourceCancellationRequestId) {
+    if (!subscription.cancel_at_period_end || subscription.cancel_at !== context.boundary)
+      return yield* Effect.fail(
+        paidTransitionError("The accepted source cancellation no longer matches."),
+      );
+    return context.kind === "free"
+      ? { kind: "free" as const, subscription, boundary: context.boundary, request: undefined }
+      : {
+          kind: "crossCurrencyCancellation" as const,
+          subscription,
+          boundary: context.boundary,
+          request: undefined,
+          sourceCancellation: { kind: "scheduled" as const, boundary: context.boundary },
+        };
+  }
+  const prepared = yield* options.store.prepare({
+    kind: "cancelAtPeriodEnd",
+    targetResourceId: context.sourceSubscriptionId,
+  });
   const confirmed = yield* cancellationStep(options, context, prepared, true);
   if (context.kind === "free") {
     return {
@@ -512,32 +478,30 @@ const setPeriodEndCancellation = Effect.fnUntraced(function* (
 const recoverClosedCrossCurrencySource = Effect.fnUntraced(function* (
   options: Options,
   context: PaidTransitionContext,
-  request: RequestStep,
+  request: RequestStep | undefined,
   subscription: Stripe.Subscription,
 ): Effect.fn.Return<
   Extract<PaidTransitionResult, { kind: "crossCurrencyCancellation" }>,
   SynzaError
 > {
-  yield* validateRequest(request, context, "cancelAtPeriodEnd");
-  const parameters = yield* Schema.decodeUnknownEffect(cancellationParameters)(
-    request.parameters,
-  ).pipe(
-    Effect.mapError(() =>
-      paidTransitionError("The original source cancellation parameters are invalid."),
-    ),
-  );
+  if (request) yield* validateRequest(request, context, "cancelAtPeriodEnd");
+  const checkpoint = yield* options.store.read();
+  if (!request && !checkpoint.operation.sourceCancellationRequestId)
+    return yield* Effect.fail(
+      paidTransitionError("The original source cancellation is unavailable."),
+    );
   yield* Effect.try({
     try: () => {
       const item = subscription.items.data[0];
-      const originalMetadata = parameters.metadata;
       requireEvidence(
         context.kind === "crossCurrencyCancellation" &&
-          request.route === `/v1/subscriptions/${context.sourceSubscriptionId}` &&
-          request.targetResourceId === context.sourceSubscriptionId &&
-          parameters.cancel_at_period_end === true &&
-          (request.outcome === "verifiedResult" || request.outcome === "unresolved") &&
-          (request.observedResourceId === undefined ||
-            request.observedResourceId === context.sourceSubscriptionId) &&
+          (!request ||
+            (request.route === `/v1/subscriptions/${context.sourceSubscriptionId}` &&
+              request.targetResourceId === context.sourceSubscriptionId &&
+              request.parameters.cancel_at_period_end === true &&
+              (request.outcome === "verifiedResult" || request.outcome === "unresolved") &&
+              (request.observedResourceId === undefined ||
+                request.observedResourceId === context.sourceSubscriptionId))) &&
           subscription.id === context.sourceSubscriptionId &&
           resourceId(subscription.customer) === context.stripeCustomerId &&
           subscription.livemode === context.livemode &&
@@ -563,13 +527,7 @@ const recoverClosedCrossCurrencySource = Effect.fnUntraced(function* (
           subscription.canceled_at >= item.current_period_start &&
           subscription.canceled_at < context.boundary &&
           subscription.cancellation_details?.reason === "cancellation_requested" &&
-          (subscription.cancel_at === null || subscription.cancel_at === context.boundary) &&
-          [
-            transitionOperationMetadataKey,
-            transitionVersionMetadataKey,
-            transitionRequestMetadataKey,
-            transitionStepMetadataKey,
-          ].every((key) => subscription.metadata?.[key] === originalMetadata[key]),
+          (subscription.cancel_at === null || subscription.cancel_at === context.boundary),
         "The original source did not establish exact paid-period closure.",
       );
     },
@@ -578,7 +536,8 @@ const recoverClosedCrossCurrencySource = Effect.fnUntraced(function* (
         ? error
         : paidTransitionError("Source closure evidence is invalid."),
   });
-  yield* options.store.confirm(request, subscription.id);
+  if (request)
+    yield* options.store.confirm(request, subscription.id, undefined, request.senderFinishedAt);
   return {
     kind: "crossCurrencyCancellation",
     subscription,
@@ -625,14 +584,10 @@ const cancellationStep = Effect.fnUntraced(function* (
   const matches = (value: Stripe.Subscription) =>
     value.schedule === null &&
     value.cancel_at_period_end === cancel &&
-    (cancel ? value.cancel_at === context.boundary : value.cancel_at === null) &&
-    (context.kind !== "crossCurrencyCancellation" ||
-      Object.entries(parameters.metadata).every(
-        ([key, expected]) => value.metadata?.[key] === expected,
-      ));
+    (cancel ? value.cancel_at === context.boundary : value.cancel_at === null);
   // @lat: [[subscriptions#Cross-currency replacement]]
-  // A matching schedule from another request cannot prove this operation's
-  // cancellation or authorize overwriting external future work.
+  // A different cancellation boundary must not authorize overwriting external
+  // future work. Matching owned state does not require historical causation.
   if (
     context.kind === "crossCurrencyCancellation" &&
     (subscription.cancel_at_period_end || subscription.cancel_at !== null) &&
@@ -657,6 +612,7 @@ const cancellationStep = Effect.fnUntraced(function* (
   yield* Effect.try({
     try: () => {
       verifySubscription(subscription, context);
+      if (cancel) sourceItem(subscription, context);
       requireEvidence(matches(subscription), "The original cancellation setting is not confirmed.");
     },
     catch: (error) =>
@@ -667,16 +623,11 @@ const cancellationStep = Effect.fnUntraced(function* (
   const clearance: PaidTransitionClearance | undefined = cancel
     ? undefined
     : { kind: "cancellationCleared", subscriptionId: context.sourceSubscriptionId };
-  const originalExecution =
-    executed ||
-    Object.entries(parameters.metadata).every(
-      ([key, expected]) => subscription.metadata?.[key] === expected,
-    );
   yield* options.store.confirm(
     request,
     subscription.id,
     clearance,
-    originalExecution ? undefined : stoppedAt,
+    executed ? undefined : stoppedAt,
   );
   return subscription;
 });
@@ -715,19 +666,20 @@ const scheduleChange = Effect.fnUntraced(function* (
   if (!context.targetPriceId || !context.targetInterval)
     return yield* Effect.fail(paidTransitionError("The scheduled target mapping is missing."));
   const retained = yield* options.store.read();
-  const create = retained.requests.find((request) => request.step === "createSchedule");
+  const update = retained.request?.step === "updateSchedule" ? retained.request : undefined;
+  const stoppedAt = update?.senderFinishedAt;
+  if (update && !stoppedAt)
+    return yield* Effect.fail(
+      paidTransitionError("The original schedule update sender is active."),
+    );
+  const create = retained.request?.step === "createSchedule" ? retained.request : undefined;
   let scheduleId =
     retained.originalScheduleId ?? create?.observedResourceId ?? resourceId(subscription.schedule);
   if (!scheduleId || (create && create.outcome !== "verifiedResult")) {
-    const prepared = yield* options.store.prepare(
-      "createSchedule",
-      "/v1/subscription_schedules",
-      undefined,
-      () =>
-        ({
-          from_subscription: context.sourceSubscriptionId,
-        }) satisfies Stripe.SubscriptionScheduleCreateParams,
-    );
+    const prepared = yield* options.store.prepare({
+      kind: "createSchedule",
+      sourceSubscriptionId: context.sourceSubscriptionId,
+    });
     const request = prepared.request;
     yield* validateRequest(request, context, "createSchedule");
     if (
@@ -774,14 +726,23 @@ const scheduleChange = Effect.fnUntraced(function* (
   const schedule = yield* readStripe(() =>
     options.stripe.subscriptionSchedules.retrieve(scheduleId, {}, stripeRequestOptions),
   );
-  const prepared = yield* options.store.prepare(
-    "updateSchedule",
-    `/v1/subscription_schedules/${scheduleId}`,
+  if (!update && retained.operation.scheduleUpdateRequestId) {
+    if (!matchesSchedule(schedule, context, { targetResourceId: scheduleId }))
+      return yield* Effect.fail(
+        paidTransitionError("The accepted scheduled target no longer matches."),
+      );
+    return { kind: "schedule", subscription, schedule, boundary: context.boundary };
+  }
+  const prepared = yield* options.store.prepare({
+    kind: "updateSchedule",
     scheduleId,
-    (requestId) => scheduleParameters(schedule, context, requestId),
-  );
+    priceId: context.targetPriceId,
+    sourcePhase: () => captureScheduleSourcePhase(schedule, context),
+  });
   const { request } = prepared;
   yield* validateRequest(request, context, "updateSchedule");
+  if (!prepared.send && (!stoppedAt || request.senderFinishedAt?.getTime() !== stoppedAt.getTime()))
+    return yield* Effect.fail(paidTransitionError("The original schedule update sender changed."));
   const parameters = request.parameters;
   if (!parameters)
     return yield* Effect.fail(paidTransitionError("The frozen schedule update is missing."));
@@ -800,10 +761,7 @@ const scheduleChange = Effect.fnUntraced(function* (
     target.items.length !== 1 ||
     target.items[0]?.price !== context.targetPriceId ||
     target.duration?.interval !== context.targetInterval ||
-    target.billing_cycle_anchor !== "phase_start" ||
-    target.metadata[transitionOperationMetadataKey] !== context.operationId ||
-    target.metadata[transitionVersionMetadataKey] !== context.planVersionId ||
-    target.metadata[transitionRequestMetadataKey] !== request.requestId
+    target.billing_cycle_anchor !== "phase_start"
   )
     return yield* Effect.fail(
       paidTransitionError("The original schedule differs from the captured target."),
@@ -814,6 +772,7 @@ const scheduleChange = Effect.fnUntraced(function* (
       parameters as Stripe.SubscriptionScheduleUpdateParams,
       { ...stripeRequestOptions, idempotencyKey: request.requestId },
     );
+  let executed = prepared.send;
   let confirmed = prepared.send
     ? yield* sendOriginal(options, context, "updateSchedule", request, send)
     : schedule;
@@ -825,22 +784,30 @@ const scheduleChange = Effect.fnUntraced(function* (
     request.outcome !== "verifiedResult" &&
     confirmed.metadata?.[transitionRequestMetadataKey] !== request.requestId
   ) {
+    // An incompatible future phase is competing work, not permission to replay
+    // a cached update over the state that was just observed.
+    if (confirmed.phases.some((phase) => phase.start_date >= context.boundary))
+      return yield* Effect.fail(
+        paidTransitionError("The observed schedule has conflicting future work."),
+      );
     const retry = yield* options.store.claimRetry(request);
-    if (retry) confirmed = yield* sendOriginal(options, context, "updateSchedule", retry, send);
+    if (retry) {
+      confirmed = yield* sendOriginal(options, context, "updateSchedule", retry, send);
+      executed = true;
+    }
   }
   if (!matchesSchedule(confirmed, context, request))
     return yield* Effect.fail(
       paidTransitionError("The original scheduled target is not confirmed."),
     );
-  yield* options.store.confirm(request, confirmed.id);
+  yield* options.store.confirm(request, confirmed.id, undefined, executed ? undefined : stoppedAt);
   return { kind: "schedule", subscription, schedule: confirmed, boundary: context.boundary };
 });
 
-function scheduleParameters(
+function captureScheduleSourcePhase(
   schedule: Stripe.SubscriptionSchedule,
   context: PaidTransitionContext,
-  requestId: string,
-): Stripe.SubscriptionScheduleUpdateParams {
+): Stripe.SubscriptionScheduleUpdateParams.Phase {
   const phase = schedule.phases.find(
     (candidate) => candidate.start_date === schedule.current_phase?.start_date,
   );
@@ -880,7 +847,7 @@ function scheduleParameters(
     requireEvidence(coupon, "A current phase discount cannot be preserved.");
     return { coupon };
   };
-  const current: Stripe.SubscriptionScheduleUpdateParams.Phase = {
+  return {
     start_date: phase.start_date,
     end_date: context.boundary,
     items: [
@@ -925,39 +892,12 @@ function scheduleParameters(
           },
         }),
   };
-  return {
-    end_behavior: "release",
-    proration_behavior: "none",
-    metadata: paidTransitionMetadata(
-      context.operationId,
-      context.planVersionId,
-      requestId,
-      "updateSchedule",
-    ),
-    phases: [
-      current,
-      {
-        start_date: context.boundary,
-        duration: { interval: context.targetInterval!, interval_count: 1 },
-        items: [{ price: context.targetPriceId!, quantity: 1 }],
-        metadata: paidTransitionMetadata(
-          context.operationId,
-          context.planVersionId,
-          requestId,
-          "updateSchedule",
-        ),
-        proration_behavior: "none",
-        billing_cycle_anchor: "phase_start",
-        collection_method: "charge_automatically",
-      },
-    ],
-  };
 }
 
 function matchesSchedule(
   schedule: Stripe.SubscriptionSchedule,
   context: PaidTransitionContext,
-  request: RequestStep,
+  request: Pick<RequestStep, "targetResourceId">,
 ) {
   const start = DateTime.make(context.boundary * 1000);
   if (Option.isNone(start) || !context.targetInterval) return false;
@@ -980,9 +920,6 @@ function matchesSchedule(
     resourceId(schedule.customer) === context.stripeCustomerId &&
     resourceId(schedule.subscription) === context.sourceSubscriptionId &&
     schedule.end_behavior === "release" &&
-    schedule.metadata?.[transitionRequestMetadataKey] === request.requestId &&
-    schedule.metadata?.[transitionOperationMetadataKey] === context.operationId &&
-    schedule.metadata?.[transitionVersionMetadataKey] === context.planVersionId &&
     current?.end_date === context.boundary &&
     current.items.length === 1 &&
     resourceId(current.items[0]?.price) === context.sourcePriceId &&
@@ -993,7 +930,8 @@ function matchesSchedule(
     target.items.length === 1 &&
     resourceId(target.items[0]?.price) === context.targetPriceId &&
     target.items[0]?.quantity === 1 &&
-    target.metadata?.[transitionVersionMetadataKey] === context.planVersionId &&
+    (target.collection_method ?? schedule.default_settings?.collection_method) ===
+      "charge_automatically" &&
     target.proration_behavior === "none" &&
     target.billing_cycle_anchor === "phase_start"
   );

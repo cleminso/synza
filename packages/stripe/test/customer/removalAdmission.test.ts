@@ -3,7 +3,10 @@ import { Effect } from "effect";
 import type Stripe from "stripe";
 
 import { consumeCheckoutCompleted } from "#checkout/consumeCompletedNotification.ts";
+import { readCustomerAction } from "#customer/customerAction.model.ts";
 import { prepareStripeCustomerRemoval } from "#customer/removeStripeCustomer.command.ts";
+import { synchronizeCustomer } from "#customer/syncStripeCustomer.command.ts";
+import { clearPurchaseAction } from "#subscription/purchaseAction.model.ts";
 import { claimWebhookEvent } from "#webhook/attempts.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 
@@ -17,6 +20,112 @@ import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 // @lat: [[stripeExecution#Customer removal coordination]]
 // Real Jazz storage and an SDK HTTP double; no live provider evidence.
 describe("Customer DELETE admission", () => {
+  it.effect("allows removal after a stopped, rejected Customer sync", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const customer = yield* db.serializableTransaction((tx) =>
+        Effect.gen(function* () {
+          const row = yield* tx.insert(app.synza_customers, {
+            customerId: "rejected-sync",
+            email: "rejected@example.test",
+            billingSequence: 0n,
+            recordedAt: new Date(0),
+            updatedAt: new Date(0),
+          });
+          yield* tx.insert(app.synza_stripe_customer, {
+            customerId: row.id,
+            stripeCustomerId: "cus_rejected",
+            syncedEmail: "accepted@example.test",
+            syncedName: "Accepted",
+            syncedMetadata: { accepted: "yes" },
+            profileSyncedAt: new Date(0),
+            recordedAt: new Date(0),
+            updatedAt: new Date(0),
+          });
+          return row;
+        }),
+      );
+      let deleted = false;
+      const mutations: string[] = [];
+      const httpClient: Stripe.HttpClient = {
+        getClientName: () => "rejected-customer-sync",
+        makeRequest: async (_host, _port, path, method) => {
+          const url = new URL(path, "https://stripe.invalid");
+          let data: unknown;
+          let status = 200;
+          if (method !== "GET") mutations.push(`${method} ${url.pathname}`);
+          if (url.pathname === "/v1/account") data = { id: "acct_local" };
+          else if (url.pathname === "/v1/balance") data = { livemode: false };
+          else if (url.pathname === "/v1/customers/cus_rejected") {
+            if (method === "POST") {
+              status = 400;
+              data = {
+                error: {
+                  type: "invalid_request_error",
+                  code: "parameter_invalid_empty",
+                  message: "Rejected profile.",
+                },
+              };
+            } else {
+              if (method === "DELETE") deleted = true;
+              data = {
+                id: "cus_rejected",
+                livemode: false,
+                email: "accepted@example.test",
+                ...(deleted ? { deleted: true } : {}),
+              };
+            }
+          } else if (["/v1/checkout/sessions", "/v1/subscription_schedules"].includes(url.pathname))
+            data = { object: "list", data: [], has_more: false };
+          else throw new Error(`Unexpected request: ${method} ${path}`);
+          return {
+            getStatusCode: () => status,
+            getHeaders: () => ({}),
+            getRawResponse: () => data,
+            toJSON: async () => data,
+            toStream: () => {
+              throw new Error("Unexpected stream.");
+            },
+          };
+        },
+      };
+      const options = {
+        db,
+        tables: app,
+        apiKey: "unused-local-key",
+        stripeConfig: { httpClient, maxNetworkRetries: 0 },
+      };
+      const sync = yield* Effect.result(synchronizeCustomer(options, customer.id));
+      assert.strictEqual(sync._tag, "Failure");
+      if (sync._tag === "Failure") assert.strictEqual(sync.failure.code, "INVALID_INPUT");
+      const before = (yield* billingState(db)).stripeCustomers[0]!;
+      const original = readCustomerAction(before)!;
+      assert.strictEqual(original.kind, "syncCustomer");
+      assert.strictEqual(before.pendingOutcome, "confirmedFailure");
+      assert.instanceOf(original.senderFinishedAt, Date);
+      const removalId = crypto.randomUUID();
+      yield* db.serializableTransaction((tx) =>
+        tx.update(app.synza_customers, customer.id, { removalId }),
+      );
+      const accept = yield* prepareStripeCustomerRemoval(options, customer.id, removalId);
+      yield* db.serializableTransaction(accept);
+      const after = (yield* billingState(db)).stripeCustomers[0]!;
+      assert.strictEqual(after.stripeCustomerId, before.stripeCustomerId);
+      assert.strictEqual(after.syncedEmail, before.syncedEmail);
+      assert.strictEqual(after.syncedName, before.syncedName);
+      assert.deepStrictEqual(after.syncedMetadata, before.syncedMetadata);
+      assert.deepStrictEqual(after.profileSyncedAt, before.profileSyncedAt);
+      assert.isTrue(deleted);
+      assert.deepStrictEqual(mutations, [
+        "POST /v1/customers/cus_rejected",
+        "DELETE /v1/customers/cus_rejected",
+      ]);
+      assert.strictEqual(after.pendingActionKind, "deleteCustomer");
+      assert.notStrictEqual(after.pendingRequestId, original.requestId);
+      assert.strictEqual(after.pendingOutcome, "verifiedResult");
+    }),
+  );
+
   it.effect.each(["unpublished", "missing term", "changed logical Plan"] as const)(
     "closes a never-sent Checkout despite %s",
     (corruption) =>
@@ -28,7 +137,7 @@ describe("Customer DELETE admission", () => {
           Effect.gen(function* () {
             yield* tx.update(app.synza_customers, seed.customerRowId, { removalId });
             yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
-              retainedRequests: [],
+              ...clearPurchaseAction,
               ...(corruption === "changed logical Plan" ? { requestedPlanId: "unrelated" } : {}),
             });
             if (corruption !== "changed logical Plan")
@@ -225,18 +334,11 @@ describe("Customer DELETE admission", () => {
         ...[...scheduleIds].sort().map((id) => ["POST", `/v1/subscription_schedules/${id}/cancel`]),
         ["DELETE", "/v1/customers/cus_pages"],
       ]);
-      const requests = (yield* billingState(db)).stripeCustomers[0]!.retainedRequests!;
-      assert.sameMembers(
-        requests.map((request) => request.targetResourceId),
-        [...checkoutIds, ...scheduleIds, "cus_pages"],
-      );
-      assert.isTrue(
-        requests.every(
-          (request) =>
-            request.outcome === "verifiedResult" &&
-            request.observedResourceId === request.targetResourceId,
-        ),
-      );
+      const action = readCustomerAction((yield* billingState(db)).stripeCustomers[0]!)!;
+      assert.strictEqual(action.kind, "deleteCustomer");
+      assert(action.kind === "deleteCustomer");
+      assert.strictEqual(action.outcome, "verifiedResult");
+      assert.strictEqual(action.resultId, "cus_pages");
     }),
   );
 
@@ -263,13 +365,8 @@ describe("Customer DELETE admission", () => {
           checkoutSessionId: seed.checkoutSessionId,
           subscriptionId: seed.subscriptionId,
           ...(corruption === "changed logical Plan" ? { requestedPlanId: "unrelated" } : {}),
-          retainedRequests: [
-            {
-              ...seed.request,
-              outcome: "verifiedResult",
-              ...(corruption === "wrong scope" ? { accountId: "acct_other" } : {}),
-            },
-          ],
+          pendingOutcome: "verifiedResult",
+          ...(corruption === "wrong scope" ? { accountId: "acct_other" } : {}),
         });
         if (corruption === "unpublished" || corruption === "missing term")
           yield* tx.update(
@@ -368,14 +465,13 @@ describe("Customer DELETE admission", () => {
         const db = yield* openWebhookStore();
         const seed = yield* seedCheckoutCompleted(db);
         const removalId = crypto.randomUUID();
-        const { senderFinishedAt: _, ...request } = seed.request;
         yield* db.serializableTransaction((tx) =>
           Effect.gen(function* () {
             yield* tx.update(app.synza_customers, seed.customerRowId, { removalId });
             yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
               checkoutSessionId: seed.checkoutSessionId,
               subscriptionId: seed.subscriptionId,
-              retainedRequests: [{ ...request, outcome: "verifiedResult" }],
+              pendingOutcome: "verifiedResult",
             });
           }),
         );
@@ -417,6 +513,7 @@ describe("Customer DELETE admission", () => {
     "changedRemoval",
     "changedScope",
     "changedCustomer",
+    "overlapping",
   ] as const) {
     it.effect(`uses the retained DELETE barrier for ${mode}`, () =>
       Effect.gen(function* () {
@@ -442,6 +539,11 @@ describe("Customer DELETE admission", () => {
         );
         let deleted = false;
         let restarted = false;
+        let customerReads = 0;
+        let overlappingResult: "Success" | "Failure" | undefined;
+        let overlappingRequestId: string | undefined;
+        let actionBeforeOverlap: string | null | undefined;
+        const run = Effect.runPromiseWith(yield* Effect.context<never>());
         const mutations: string[] = [];
         const httpClient: Stripe.HttpClient = {
           getClientName: () => "delete-barrier",
@@ -451,6 +553,17 @@ describe("Customer DELETE admission", () => {
             if (url.pathname === "/v1/account") data = { id: "acct_local" };
             else if (url.pathname === "/v1/balance") data = { livemode: false };
             else if (url.pathname === "/v1/customers/cus_barrier") {
+              if (mode === "overlapping" && method === "GET" && ++customerReads === 2) {
+                actionBeforeOverlap = (await run(billingState(db))).stripeCustomers[0]!
+                  .pendingRequestId;
+                const result = await run(
+                  Effect.result(prepareStripeCustomerRemoval(options, customerId, removalId)),
+                );
+                overlappingResult = result._tag;
+                overlappingRequestId = readCustomerAction(
+                  (await run(billingState(db))).stripeCustomers[0]!,
+                )?.requestId;
+              }
               if (method === "DELETE") {
                 mutations.push(method);
                 if (mode === "retry" && !restarted) throw new Error("DELETE did not reach Stripe.");
@@ -484,17 +597,20 @@ describe("Customer DELETE admission", () => {
           prepareStripeCustomerRemoval(options, customerId, removalId),
         );
         assert.strictEqual(first._tag, mode === "retry" ? "Failure" : "Success");
-        const pending = (yield* billingState(db)).stripeCustomers[0]!.retainedRequests!;
-        const original = pending.find((request) => request.method === "DELETE")!;
+        const original = readCustomerAction((yield* billingState(db)).stripeCustomers[0]!)!;
+        assert.strictEqual(original.kind, "deleteCustomer");
         assert.isString(original.requestId);
+        if (mode === "overlapping") {
+          assert.isNull(actionBeforeOverlap);
+          assert.strictEqual(overlappingResult, "Success");
+          assert.strictEqual(overlappingRequestId, original.requestId);
+          assert.deepStrictEqual(mutations, ["DELETE"]);
+        }
         const originalAttempts = mutations.length;
         restarted = true;
         const accept = yield* prepareStripeCustomerRemoval(options, customerId, removalId);
-        const recovered = (yield* billingState(db)).stripeCustomers[0]!.retainedRequests!;
-        assert.strictEqual(
-          recovered.find((request) => request.method === "DELETE")!.requestId,
-          original.requestId,
-        );
+        const recovered = readCustomerAction((yield* billingState(db)).stripeCustomers[0]!)!;
+        assert.strictEqual(recovered.requestId, original.requestId);
         assert.isTrue(mutations.every((method) => method === "DELETE"));
         assert.strictEqual(mutations.length, originalAttempts + (mode === "retry" ? 1 : 0));
         if (mode === "changedRemoval") {
@@ -507,10 +623,7 @@ describe("Customer DELETE admission", () => {
           const association = (yield* billingState(db)).stripeCustomers[0]!;
           yield* db.serializableTransaction((tx) =>
             tx.update(app.synza_stripe_customer, association.id, {
-              retainedRequests: recovered.map((request) => ({
-                ...request,
-                accountId: "acct_other",
-              })),
+              pendingAccountId: "acct_other",
             }),
           );
         } else if (mode === "changedCustomer") {
@@ -615,9 +728,7 @@ describe("Customer DELETE admission", () => {
       assert.strictEqual(result._tag, "Failure");
       assert.isEmpty(mutations);
       assert.isFalse(
-        (yield* billingState(db)).stripeCustomers[0]!.retainedRequests?.some(
-          (request) => request.method === "DELETE",
-        ) ?? false,
+        (yield* billingState(db)).stripeCustomers[0]!.pendingActionKind === "deleteCustomer",
       );
     }),
   );

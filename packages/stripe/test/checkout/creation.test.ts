@@ -127,8 +127,7 @@ it.effect(
             const operation = operations[0]!;
             assert.strictEqual(operation.requestKey, input.requestKey);
             assert.strictEqual(operation.outcome, "unresolved");
-            assert.lengthOf(operation.retainedRequests!, 1);
-            const request = operation.retainedRequests![0]!;
+            const request = operation.action!;
             const parameters = new URLSearchParams(body);
             assert.deepStrictEqual(
               [...parameters].filter(([key]) => key.startsWith("allowed_payment_method_types")),
@@ -225,9 +224,8 @@ it.effect(
       assert.strictEqual(operation.checkoutSessionId, checkoutSessionId);
       assert.isNull(operation.subscriptionId);
       assert.isNull(operation.resultAssignmentId);
-      assert.lengthOf(operation.retainedRequests!, 1);
-      const request = operation.retainedRequests![0]!;
-      assert.notProperty(request, "observedResourceId");
+      const request = operation.action!;
+      assert.strictEqual(request.observedResourceId, checkoutSessionId);
       assert.strictEqual(operation.accountId, "acct_local");
       assert.strictEqual(operation.livemode, false);
       assert.include(request, {
@@ -239,7 +237,7 @@ it.effect(
         outcome: "verifiedResult",
       });
       assert.notStrictEqual(request.requestId, input.requestKey);
-      assert.deepStrictEqual(request.parameters, {
+      assert.deepStrictEqual<unknown>(request.parameters, {
         mode: "subscription",
         customer: stripeCustomerId,
         currency: "usd",

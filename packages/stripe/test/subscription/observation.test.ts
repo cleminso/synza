@@ -425,11 +425,14 @@ for (const transition of ["resume", "upgrade"] as const) {
                       id: seed.operationId,
                     }),
                   );
-                  const confirmed = operations[0]?.retainedRequests?.some(
-                    (request) =>
-                      request.outcome === "verifiedResult" &&
-                      request.route === `/v1/subscriptions/${seed.subscriptionId}`,
+                  const owners = yield* tx.all(
+                    app.synza_stripe_subscription.where({
+                      id: seed.sourceOperationId,
+                    }),
                   );
+                  const confirmed =
+                    operations[0]?.pendingRequestId === null &&
+                    owners[0]?.cancelAtPeriodEnd === false;
                   if (!injected && confirmed) {
                     injected = true;
                     clearanceStaged = true;
@@ -481,15 +484,13 @@ for (const transition of ["resume", "upgrade"] as const) {
           const state = yield* billingState(db);
           const operation = state.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
           assert.strictEqual(operation.requestKey, seed.requestKey);
-          const clearance = operation.retainedRequests!.find(
-            (request) => request.step === "clearCancellation",
-          );
+          const clearance = operation.action;
           if (transition === "resume") {
             assert.strictEqual(operation.outcome, "accepted");
             assert.isUndefined(clearance);
           } else {
             assert.strictEqual(clearance!.outcome, "verifiedResult");
-            assert.strictEqual(clearance!.observedResourceId, seed.subscriptionId);
+            assert.strictEqual(clearance!.step, "upgrade");
           }
           assert.strictEqual(
             state.subscriptions.find((row) => row.id === seed.targetAssignmentId)!.phase,
@@ -506,7 +507,7 @@ for (const transition of ["resume", "upgrade"] as const) {
           );
           assert.lengthOf(writes, 1, "A database conflict must not repeat provider clearance.");
           if (transition === "upgrade")
-            assert.strictEqual(writes[0]!.idempotencyKey, clearance!.requestId);
+            assert.notStrictEqual(writes[0]!.idempotencyKey, clearance!.requestId);
           if (transition === "resume") {
             const aliases = state.stripeSubscriptions.filter(
               (row) =>
@@ -535,17 +536,8 @@ for (const transition of ["resume", "upgrade"] as const) {
           (row) => row.id === seed.operationId,
         )!;
         assert.strictEqual(operation.outcome, "unresolved");
-        const retained = operation.retainedRequests!.find(
-          (request) => request.route === `/v1/subscriptions/${seed.subscriptionId}`,
-        )!;
-        assert.strictEqual(
-          retained.outcome,
-          verdict === "rejected" ? "unresolved" : "verifiedResult",
-        );
-        assert.strictEqual(
-          retained.observedResourceId,
-          verdict === "rejected" ? undefined : seed.subscriptionId,
-        );
+        if (verdict === "rejected") assert.strictEqual(operation.action?.outcome, "unresolved");
+        else assert.isNull(operation.pendingRequestId);
         if (verdict === "rejected") {
           assert.deepStrictEqual(interrupted.subscriptions, before.subscriptions);
           assert.deepStrictEqual(
@@ -580,15 +572,13 @@ for (const transition of ["resume", "upgrade"] as const) {
         const accepted = yield* billingState(db);
         const replayed = accepted.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
         assert.strictEqual(replayed.requestKey, seed.requestKey);
-        const clearance = replayed.retainedRequests!.find(
-          (request) => request.requestId === retained.requestId,
-        );
+        const clearance = replayed.action;
         if (transition === "resume") {
           assert.strictEqual(replayed.outcome, "accepted");
           assert.isUndefined(clearance);
         } else {
           assert.strictEqual(clearance!.outcome, "verifiedResult");
-          assert.strictEqual(clearance!.observedResourceId, seed.subscriptionId);
+          assert.strictEqual(clearance!.step, "upgrade");
         }
         assert.lengthOf(
           writes().filter((request) => request.body.get("cancel_at_period_end") === "false"),

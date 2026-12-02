@@ -5,11 +5,9 @@ import type Stripe from "stripe";
 import { billingTransaction } from "synza/jazz";
 
 import { stripeRequestOptions, stripeApiVersion } from "#internal/stripeRequest.ts";
-import type { RequestStep } from "#jazz/stripe.payloads.ts";
 
 import {
   CatalogPublicationError,
-  decodeRetainedRequests,
   ownedMapping,
   publicationDatabase,
   catalogDestination,
@@ -17,6 +15,11 @@ import {
   type PublicationTables,
   type MappingInsert,
 } from "./publication.storage.ts";
+import {
+  clearPublicationAction,
+  readPublicationAction,
+  type PublicationAction,
+} from "./publicationAction.model.ts";
 import { matchesStripePrice, type PriceTerms } from "./stripePriceTerms.provider.ts";
 
 // @lat: [[stripeExecution#Completion and recovery#Catalog recovery limits]]
@@ -34,17 +37,20 @@ export const reconcileCatalogRequest = Effect.fnUntraced(function* (options: {
   const destination = yield* catalogDestination(stripe);
   const mappings = app.synza_stripe_product;
   const [mapping] = yield* db.all(mappings.where({ planVersionId }));
-  const requests = yield* decodeRetainedRequests(mapping?.retainedRequests ?? null);
-  const step = requests && findRecoverableStep(requests, requestId);
+  const step = mapping
+    ? yield* Effect.try({
+        try: () => readPublicationAction(mapping),
+        catch: invalidRecoveryEvidence,
+      })
+    : undefined;
   if (
     !mapping?.publicationClaim ||
     mapping.publicationScope !== destination.scope ||
     !step ||
-    step.accountId !== destination.accountId ||
-    step.livemode !== destination.livemode ||
-    step.method !== "POST" ||
+    step.requestId !== requestId ||
+    step.outcome !== "unresolved" ||
     step.apiVersion !== stripeApiVersion ||
-    (step.observedResourceId !== undefined && step.observedResourceId !== resourceId)
+    (step.resultId !== null && step.resultId !== resourceId)
   ) {
     return yield* new CatalogPublicationError({
       code: "BLOCKED",
@@ -66,8 +72,7 @@ export const reconcileCatalogRequest = Effect.fnUntraced(function* (options: {
   yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const row = yield* ownedMapping(tx, app, mapping.id, claim);
-      const retained = row.retainedRequests ?? [];
-      const current = findRecoverableStep(retained, requestId);
+      const current = row.action;
       if (!Equal.equals(current, step)) {
         return yield* new CatalogPublicationError({
           code: "BLOCKED",
@@ -76,53 +81,28 @@ export const reconcileCatalogRequest = Effect.fnUntraced(function* (options: {
       }
       const updatedAt = yield* DateTime.nowAsDate;
       const syncedAt = yield* DateTime.nowAsDate;
-      const { parameters: _parameters, ...verifiedStep } = step;
       yield* tx.update(mappings, row.id, {
         ...checkpoint,
         publicationClaim: null,
         updatedAt,
         syncedAt,
-        retainedRequests: retained.map((candidate) =>
-          candidate.requestId === requestId
-            ? {
-                ...verifiedStep,
-                outcome: "verifiedResult",
-                observedResourceId: resourceId,
-              }
-            : candidate,
-        ),
+        ...clearPublicationAction,
       } satisfies Partial<MappingInsert>);
     }),
   );
 });
-
-function findRecoverableStep(requests: readonly RequestStep[], requestId: string) {
-  const matching = requests.filter((candidate) => candidate.requestId === requestId);
-  const [step] = matching;
-  // Best-effort capture can omit a later write. An older verified result
-  // cannot prove that releasing the claim is safe.
-  if (
-    matching.length !== 1 ||
-    step.outcome !== "unresolved" ||
-    requests.some(
-      (candidate) => candidate.requestId !== requestId && candidate.outcome === "unresolved",
-    )
-  )
-    return;
-  return step;
-}
 
 type RecoveryRequest =
   | { readonly kind: "product"; readonly name: string | undefined }
   | { readonly kind: "price"; readonly terms: PriceTerms };
 
 function recoveryRequest(
-  step: RequestStep,
+  step: PublicationAction,
   resourceId: string,
   version: PublicationTables["synza_products"]["_rowType"] | undefined,
   productId: string | null,
 ): RecoveryRequest | undefined {
-  if (step.route === "/v1/prices") {
+  if (step.kind === "createPrice") {
     if (
       !version ||
       version.amountMinor === null ||
@@ -144,11 +124,10 @@ function recoveryRequest(
     };
   }
   if (
-    step.route === "/v1/products" ||
-    (step.targetResourceId === resourceId && step.route === `/v1/products/${resourceId}`)
+    step.kind === "createProduct" ||
+    (step.kind === "updateProduct" && productId === resourceId)
   ) {
-    const name = step.parameters?.name;
-    return { kind: "product", name: typeof name === "string" ? name : undefined };
+    return { kind: "product", name: step.productName ?? undefined };
   }
 }
 

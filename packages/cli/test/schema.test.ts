@@ -149,6 +149,7 @@ it("generates native billing definitions and denies every direct client operatio
   expect(source).not.toMatch(/from ["'](?:synza|@synza\/stripe)/);
   expect(source).toContain('from "jazz-tools"');
   expect(source).toContain("s.table(");
+  expect(source).toContain("pendingRemovedMetadataKeys: s.array(s.string()).optional()");
   expect(source).toContain(`      ["__proto__"]: s.json().default({
         ["__proto__"]: {
           safe: true,
@@ -201,7 +202,7 @@ it("preserves an own __proto__ table and its deny permissions when rendering", a
 
 it.each([
   s.string().transform("privateTransform", s.string()),
-  s.array(s.string()),
+  s.array(s.int()),
   s.int().merge("counter"),
   s.computed(s.string(), []),
   s.json().default({ invalid: Number.NaN }),

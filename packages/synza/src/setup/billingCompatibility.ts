@@ -101,6 +101,7 @@ function nativeType(type: s.SqlType): ColumnType {
       return { type: "Enum", variants: [...type.variants] };
     if (type.kind === "JSON")
       return { type: "Json", ...(type.schema ? { schema: type.schema } : {}) };
+    if (type.kind === "ARRAY") return { type: "Array", element: nativeType(type.element) };
     throw incompatible("unsupported billing column type");
   }
   switch (type) {

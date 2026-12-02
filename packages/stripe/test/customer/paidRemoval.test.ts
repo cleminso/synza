@@ -4,14 +4,16 @@ import { TestClock } from "effect/testing";
 import { JazzError, type JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
+import { readCustomerAction } from "#customer/customerAction.model.ts";
 import {
   deleteStripeOwnedRecords,
   prepareStripeCustomerRemoval,
 } from "#customer/removeStripeCustomer.command.ts";
+import { pendingActionChanges } from "#internal/pendingAction.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
-import type { RequestStep } from "#jazz/stripe.payloads.ts";
 import { consumeSubscriptionUpdate } from "#subscription/consumeLifecycleNotification.ts";
 import { continuePaidPurchase } from "#subscription/paidPurchase.service.ts";
+import { clearPurchaseAction, type PurchaseRequest } from "#subscription/purchaseAction.model.ts";
 import { claimWebhookEvent } from "#webhook/attempts.ts";
 import { consumeInvoicePaid } from "#webhook/consumeInvoicePaid.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
@@ -114,14 +116,8 @@ describe("interrupted paid removal", () => {
         assert.isTrue(failedSourceRead);
         const released = yield* billingState(db);
         const operation = released.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
-        const release = operation.retainedRequests!.find(
-          (request) => request.step === "releaseSchedule",
-        )!;
         assert.strictEqual(operation.outcome, "unresolved");
-        assert.strictEqual(release.outcome, "verifiedResult");
-        assert.strictEqual(release.targetResourceId, transport.schedule.id);
-        assert.strictEqual(release.observedResourceId, transport.schedule.id);
-        assert.isString(release.senderFinishedAt);
+        assert.isNull(operation.pendingRequestId);
         assert.isTrue(
           released.stripeSubscriptions.every((row) => row.subscriptionScheduleId === null),
         );
@@ -141,10 +137,7 @@ describe("interrupted paid removal", () => {
             yield* tx.update(app.synza_customers, seed.customerRowId, { removalId });
             if (ownership === "wrongRequestScope")
               yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
-                retainedRequests: operation.retainedRequests!.map((request) => ({
-                  ...request,
-                  accountId: "acct_other",
-                })),
+                accountId: "acct_other",
               });
           }),
         );
@@ -157,26 +150,26 @@ describe("interrupted paid removal", () => {
           prepareStripeCustomerRemoval(options, seed.customerRowId, removalId),
         );
         const cleanupRequests = requests.slice(startsAt);
-        assert.strictEqual(result._tag, ownership === "owned" ? "Success" : "Failure");
-        assert.strictEqual(deleted, ownership === "owned");
+        assert.strictEqual(result._tag, ownership === "wrongRequestScope" ? "Failure" : "Success");
+        assert.strictEqual(deleted, ownership !== "wrongRequestScope");
         assert.deepStrictEqual(
           cleanupRequests.filter(([method]) => method !== "GET"),
-          ownership === "owned" ? [["DELETE", `/v1/customers/${seed.stripeCustomerId}`]] : [],
+          ownership !== "wrongRequestScope"
+            ? [["DELETE", `/v1/customers/${seed.stripeCustomerId}`]]
+            : [],
         );
-        if (ownership !== "wrongRequestScope")
-          assert.isTrue(
-            cleanupRequests.some(
-              ([method, path]) =>
-                method === "GET" && path === `/v1/subscription_schedules/${transport.schedule.id}`,
-            ),
-          );
+        assert.isFalse(
+          cleanupRequests.some(
+            ([, path]) => path === `/v1/subscription_schedules/${transport.schedule.id}`,
+          ),
+        );
         if (result._tag === "Success") yield* db.serializableTransaction(result.success);
         const after = yield* billingState(db);
         assert.deepStrictEqual(after.subscriptions, beforeRemoval.subscriptions);
         assert.deepStrictEqual(after.entitlements, beforeRemoval.entitlements);
         assert.strictEqual(
           after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
-          ownership === "owned" ? "confirmedFailure" : "unresolved",
+          ownership === "wrongRequestScope" ? "unresolved" : "confirmedFailure",
         );
       }),
   );
@@ -195,15 +188,13 @@ describe("interrupted paid removal", () => {
     "unfinished",
     "wrongOwner",
     "wrongTarget",
-    "extraParameter",
     "duplicateStep",
     "lateMutation",
     "lateNonterminal",
     "lostCheckpoint",
     "wrongMode",
-    "wrongMethod",
+    "unsupportedRecipe",
     "wrongVersion",
-    "wrongMetadata",
     "unsafeSchedule",
     "scheduleNonterminal",
     "createWrongOwner",
@@ -215,7 +206,7 @@ describe("interrupted paid removal", () => {
     "createMissingMarkerLost",
     "badCurrentMetadata",
     "changedBeforeAcceptance",
-    "unownedSchedule",
+    "customerOwnedSchedule",
     "scheduleCreated",
     "scheduleRenewedEnded",
     "scheduleMissingPreparation",
@@ -259,7 +250,7 @@ describe("interrupted paid removal", () => {
           "unsafeSchedule",
           "scheduleNonterminal",
           "badCurrentMetadata",
-          "unownedSchedule",
+          "customerOwnedSchedule",
           "scheduleCreated",
           "scheduleRenewedEnded",
           "scheduleMissingPreparation",
@@ -267,7 +258,7 @@ describe("interrupted paid removal", () => {
         ].includes(mode);
         const release = mode === "resumeRelease";
         const step = free ? "cancelAtPeriodEnd" : "clearCancellation";
-        let request: RequestStep = {
+        let request: PurchaseRequest = {
           requestId,
           step: create
             ? "createSchedule"
@@ -281,10 +272,12 @@ describe("interrupted paid removal", () => {
           livemode: false,
           method: "POST",
           apiVersion: stripeRequestOptions.apiVersion,
-          firstAttemptAt: new Date(scheduledAt).toISOString(),
-          ...(mode === "unfinished" || mode.endsWith("MarkerLost")
-            ? {}
-            : { senderFinishedAt: new Date(scheduledAt).toISOString() }),
+          firstAttemptAt: new Date(scheduledAt),
+          senderFinishedAt:
+            mode === "unfinished" || mode.endsWith("MarkerLost")
+              ? undefined
+              : new Date(scheduledAt),
+          observedResourceId: undefined,
           ...(mode === "createVerifiedMarkerLost"
             ? { outcome: "verifiedResult", observedResourceId: scheduleId }
             : {}),
@@ -295,9 +288,11 @@ describe("interrupted paid removal", () => {
               : update
                 ? `/v1/subscription_schedules/${scheduleId}`
                 : `/v1/subscriptions/${seed.subscriptionId}`,
-          ...(create
-            ? {}
-            : { targetResourceId: release || update ? scheduleId : seed.subscriptionId }),
+          targetResourceId: create
+            ? undefined
+            : release || update
+              ? scheduleId
+              : seed.subscriptionId,
           parameters: create
             ? { from_subscription: seed.subscriptionId }
             : release
@@ -334,46 +329,11 @@ describe("interrupted paid removal", () => {
         if (mode === "wrongOwner") request = { ...request, accountId: "acct_other" };
         if (mode === "wrongTarget") request = { ...request, targetResourceId: "sub_other" };
         if (mode === "wrongMode") request = { ...request, livemode: true };
-        if (mode === "wrongMethod") request = { ...request, method: "DELETE" };
         if (mode === "wrongVersion") request = { ...request, apiVersion: "wrong" };
-        if (mode === "wrongMetadata")
-          request = {
-            ...request,
-            parameters: {
-              ...request.parameters,
-              metadata: { ...metadata(step), synza_operation_id: crypto.randomUUID() },
-            },
-          };
-        if (mode === "extraParameter")
-          request = { ...request, parameters: { ...request.parameters, trial_end: "now" } };
         const unsent = mode.endsWith("Unsent");
-        const { ownedEmptyMetadataKeys: _, ...storedRequest } = request;
-        const retainedRequests = unsent ? [] : [storedRequest];
         let scheduleCreateRequestId = mode === "createVerifiedMarkerLost" ? requestId : null;
-        if (mode === "duplicateStep") {
-          const duplicateId = crypto.randomUUID();
-          retainedRequests.push({
-            ...storedRequest,
-            requestId: duplicateId,
-            parameters: {
-              ...request.parameters,
-              metadata: { ...metadata(step), synza_request_id: duplicateId },
-            },
-          });
-        }
         if (mode === "scheduleCreated") {
-          const createId = crypto.randomUUID();
-          scheduleCreateRequestId = createId;
-          const { targetResourceId: _, ...creation } = storedRequest;
-          retainedRequests.unshift({
-            ...creation,
-            requestId: createId,
-            route: "/v1/subscription_schedules",
-            step: "createSchedule",
-            outcome: "verifiedResult",
-            observedResourceId: scheduleId,
-            parameters: { from_subscription: seed.subscriptionId },
-          });
+          scheduleCreateRequestId = crypto.randomUUID();
         }
         yield* db.serializableTransaction((tx) =>
           Effect.gen(function* () {
@@ -389,13 +349,13 @@ describe("interrupted paid removal", () => {
               yield* tx.update(app.synza_customers, seed.customerRowId, { removalId });
             // Updates use the immutable binding; release cleanup uses its frozen
             // request target after clearance has removed the mutable attachment.
-            if (update && mode !== "unownedSchedule" && mode !== "scheduleCreated")
+            if (update && mode !== "customerOwnedSchedule" && mode !== "scheduleCreated")
               yield* tx.update(app.synza_stripe_subscription, seed.futureOperationId, {
                 originalScheduleId: scheduleId,
               });
             yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
-              accountId: "acct_local",
-              livemode: false,
+              accountId: request.accountId,
+              livemode: request.livemode,
               ...(scheduleCreateRequestId
                 ? {
                     originalScheduleId: scheduleId,
@@ -405,7 +365,32 @@ describe("interrupted paid removal", () => {
               requestedTransition: resume ? "resume" : "selectPlan",
               planVersionId: targetVersionId,
               requestedPlanId: planId,
-              retainedRequests,
+              ...(unsent
+                ? clearPurchaseAction
+                : {
+                    ...pendingActionChanges({
+                      ...request,
+                      recipeVersion: 1,
+                      senderFinishedAt: request.senderFinishedAt ?? null,
+                    }),
+                    pendingActionKind: request.step,
+                    pendingTargetId: release || update ? scheduleId : null,
+                    pendingPriceId: update ? "price_higher" : null,
+                    pendingSourcePhase: update
+                      ? {
+                          start_date: sourceStartsAt / 1000,
+                          end_date: boundary / 1000,
+                          items: [{ price: seed.stripePriceId, quantity: 1 }],
+                          metadata: mode === "badCurrentMetadata" ? { malformed: 1 } : {},
+                          proration_behavior: "none",
+                        }
+                      : null,
+                    ...(mode === "wrongTarget"
+                      ? { pendingActionKind: "releaseSchedule", pendingTargetId: "sub_other" }
+                      : {}),
+                    ...(mode === "unsupportedRecipe" ? { pendingRecipeVersion: 2 } : {}),
+                    ...(mode === "duplicateStep" ? { pendingActionKind: null } : {}),
+                  }),
               preparedSourceOperationId:
                 mode === "scheduleMissingPreparation" ? null : seed.sourceOperationId,
               preparedSourceItemId:
@@ -588,6 +573,8 @@ describe("interrupted paid removal", () => {
             }
             if (url.pathname === `/v1/subscriptions/${lateSubscription.id}`)
               return reply(lateSubscription);
+            if (url.pathname === "/v1/subscription_schedules" && mode === "customerOwnedSchedule")
+              return reply({ object: "list", data: [schedule()], has_more: false });
             if (["/v1/checkout/sessions", "/v1/subscription_schedules"].includes(url.pathname))
               return reply({ object: "list", data: [], has_more: false });
             if (url.pathname === "/v1/subscriptions")
@@ -622,11 +609,8 @@ describe("interrupted paid removal", () => {
                       app.synza_stripe_subscription.where({ id: seed.operationId }),
                     );
                     if (
-                      rows[0]?.retainedRequests?.some(
-                        (entry) =>
-                          entry.route === "/v1/subscription_schedules" &&
-                          entry.outcome === "verifiedResult",
-                      )
+                      rows[0]?.scheduleCreateRequestId !== null &&
+                      rows[0]?.originalScheduleId === scheduleId
                     ) {
                       rejectedCreationCheckpoint = true;
                       return yield* new JazzError({
@@ -640,11 +624,8 @@ describe("interrupted paid removal", () => {
                     app.synza_stripe_customer.where({ customerId: seed.customerRowId }),
                   );
                   if (
-                    rows[0]?.retainedRequests?.some(
-                      (entry) =>
-                        entry.route === `/v1/subscription_schedules/${scheduleId}/cancel` &&
-                        entry.outcome === "verifiedResult",
-                    )
+                    rows[0]?.pendingActionKind === null &&
+                    mutations.includes(`POST /v1/subscription_schedules/${scheduleId}/cancel`)
                   ) {
                     rejectedCheckpoint = true;
                     return yield* new JazzError({
@@ -669,6 +650,8 @@ describe("interrupted paid removal", () => {
           [
             "createMissing",
             "createMissingMarkerLost",
+            "createMarkerLost",
+            "createVerifiedMarkerLost",
             "createWrongOwner",
             "createDuplicate",
             "unfinished",
@@ -676,9 +659,8 @@ describe("interrupted paid removal", () => {
             "wrongTarget",
             "duplicateStep",
             "wrongMode",
-            "wrongMethod",
+            "unsupportedRecipe",
             "wrongVersion",
-            "unownedSchedule",
           ].includes(mode)
         ) {
           assert.strictEqual(result._tag, "Failure");
@@ -710,16 +692,15 @@ describe("interrupted paid removal", () => {
         if (mode === "lostCheckpoint") {
           assert.isTrue(rejectedCheckpoint);
           assert.strictEqual(result._tag, "Failure");
-          const pending = (yield* billingState(db)).stripeCustomers[0]!.retainedRequests!;
-          const original = pending.find((entry) => entry.route?.endsWith("/cancel"))!;
-          assert.strictEqual(original.outcome, "unresolved");
+          const original = readCustomerAction((yield* billingState(db)).stripeCustomers[0]!)!;
+          assert.strictEqual(original.kind, "cancelSchedule");
+          assert.instanceOf(original.senderFinishedAt, Date);
           result = yield* Effect.result(
             prepareStripeCustomerRemoval(options, seed.customerRowId, removalId),
           );
-          const recovered = (yield* billingState(db)).stripeCustomers[0]!.retainedRequests!;
           assert.strictEqual(
-            recovered.find((entry) => entry.route === original.route)!.requestId,
-            original.requestId,
+            mutations.filter((mutation) => mutation.endsWith(`/${scheduleId}/cancel`)).length,
+            1,
           );
         }
         assert.strictEqual(result._tag, "Success");
@@ -733,14 +714,7 @@ describe("interrupted paid removal", () => {
           assert.strictEqual(operation.livemode, false);
           assert.strictEqual(operation.originalScheduleId, scheduleId);
           assert.strictEqual(operation.scheduleCreateRequestId, requestId);
-          const original = operation.retainedRequests!.find(
-            (entry) => entry.requestId === requestId,
-          )!;
-          assert.deepStrictEqual(original, {
-            ...storedRequest,
-            outcome: "verifiedResult",
-            observedResourceId: scheduleId,
-          });
+          assert.isNull(operation.pendingRequestId);
         }
         assert.strictEqual(
           prepared.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
@@ -751,7 +725,7 @@ describe("interrupted paid removal", () => {
         if (mode === "changedBeforeAcceptance") {
           yield* db.serializableTransaction((tx) =>
             tx.update(app.synza_stripe_subscription, seed.operationId, {
-              retainedRequests: [{ ...storedRequest, targetResourceId: "sub_other" }],
+              pendingTargetId: "sub_other",
             }),
           );
           const acceptance = yield* Effect.result(db.serializableTransaction(result.success));
@@ -780,10 +754,8 @@ describe("interrupted paid removal", () => {
         assert.deepStrictEqual(after.entitlements, before.entitlements);
         if (!create && !unsent)
           assert.strictEqual(
-            after.stripeSubscriptions
-              .find((row) => row.id === seed.operationId)!
-              .retainedRequests!.find((entry) => entry.requestId === requestId)!.outcome,
-            "unresolved",
+            after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.pendingRequestId,
+            requestId,
           );
         assert.deepStrictEqual(mutations, [
           ...((create || update || release) && !late
@@ -794,15 +766,15 @@ describe("interrupted paid removal", () => {
         if (mode === "lateMutation") {
           const association = after.stripeCustomers[0]!;
           assert.strictEqual(lateSubscription.status, "canceled");
-          assert.isFalse(association.retainedRequests!.some((entry) => entry.method === "GET"));
+          assert.strictEqual(association.pendingActionKind, "deleteCustomer");
         }
-        const retained = after.stripeCustomers[0]!.retainedRequests;
+        const retained = readCustomerAction(after.stripeCustomers[0]!);
         const completedMutations = [...mutations];
         const retry = yield* prepareStripeCustomerRemoval(options, seed.customerRowId, removalId);
         yield* db.serializableTransaction(retry);
         assert.deepStrictEqual(mutations, completedMutations);
         assert.deepStrictEqual(
-          (yield* billingState(db)).stripeCustomers[0]!.retainedRequests,
+          readCustomerAction((yield* billingState(db)).stripeCustomers[0]!),
           retained,
         );
         yield* db.serializableTransaction((tx) =>

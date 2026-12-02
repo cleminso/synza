@@ -1,8 +1,6 @@
 import { Clock, Effect } from "effect";
 import Stripe from "stripe";
 
-import type { RequestStep } from "#jazz/stripe.payloads.ts";
-
 import { isWithinStripeRetryWindow } from "./stripeRequest.ts";
 
 // @lat: [[stripe#Remote execution and local acceptance]]
@@ -11,7 +9,7 @@ import { isWithinStripeRetryWindow } from "./stripeRequest.ts";
 export const makeStripeClient = Effect.fnUntraced(function* (
   key: string,
   config: Stripe.StripeConfig | undefined,
-  request?: Pick<RequestStep, "firstAttemptAt">,
+  request?: { readonly firstAttemptAt: Date | undefined },
 ) {
   const clock = yield* Clock.Clock;
   const firstAttemptAt = request?.firstAttemptAt;

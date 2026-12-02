@@ -11,7 +11,7 @@ export const stripeRequestOptions = {
 
 // @lat: [[stripe#Remote execution and local acceptance]]
 // Keep the original window across retries; an invalid or future origin is not safe to resend.
-export function isWithinStripeRetryWindow(firstAttemptAt: string | undefined, now: number) {
-  const origin = Date.parse(firstAttemptAt ?? "");
+export function isWithinStripeRetryWindow(firstAttemptAt: Date | undefined, now: number) {
+  const origin = firstAttemptAt?.getTime() ?? NaN;
   return Number.isFinite(origin) && now >= origin && now < origin + 24 * 60 * 60 * 1000;
 }

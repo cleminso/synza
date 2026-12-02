@@ -5,8 +5,8 @@ import { billingTransaction } from "synza/effect";
 import { SynzaError } from "synza/error";
 
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
-import type { RequestStep } from "#jazz/stripe.payloads.ts";
-import { compactAcceptedRequests } from "#subscription/acceptedRequestEvidence.ts";
+import { retireAcceptedAction } from "#subscription/acceptedRequestEvidence.ts";
+import { clearPurchaseAction } from "#subscription/purchaseAction.model.ts";
 import { readUpgradeNotificationBinding } from "#subscription/upgradeNotificationBinding.ts";
 
 import { openWebhookStore } from "../fixtures/billing.fixture.ts";
@@ -30,7 +30,7 @@ const seedNativeUpgrade = Effect.fnUntraced(function* (
     apiVersion: stripeApiVersion,
     firstAttemptAt: new Date(0).toISOString(),
     parameters: { payment_behavior: "pending_if_incomplete" },
-  } as const satisfies RequestStep;
+  } as const;
   yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       yield* tx.update(app.synza_stripe_subscription, seed.futureOperationId, {
@@ -44,7 +44,7 @@ const seedNativeUpgrade = Effect.fnUntraced(function* (
         livemode: request.livemode,
         upgradeRequestId: request.requestId,
         upgradeInvoiceId: request.observedResourceId,
-        retainedRequests: [],
+        ...clearPurchaseAction,
       });
     }),
   );
@@ -115,15 +115,13 @@ describe("accepted upgrade correlation", () => {
     }),
   );
 
-  it.effect.each([
-    { name: "step", duplicate: { requestId: "49f6943b-e852-4d6c-975e-3b022c877f4a" } },
-    { name: "request", duplicate: { step: "clearCancellation" as const } },
-  ])("rejects duplicate $name evidence", ({ duplicate }) =>
+  it.effect("rejects incomplete native action evidence", () =>
     Effect.gen(function* () {
       const { db, seed, request, input } = yield* seedNativeUpgrade();
       yield* billingTransaction(db, (tx) =>
         tx.update(app.synza_stripe_subscription, seed.operationId, {
-          retainedRequests: [request, { ...request, ...duplicate }],
+          pendingRequestId: request.requestId,
+          pendingActionKind: "upgrade",
         }),
       );
       const error = yield* Effect.flip(
@@ -147,61 +145,33 @@ describe("accepted upgrade correlation", () => {
 });
 
 describe("accepted request compaction", () => {
-  const finished = {
-    requestId: "8a96b8d6-41f4-4bd8-8cbb-8ab025a3b5e8",
-    step: "upgrade",
-    outcome: "verifiedResult",
+  const operation = {
     accountId: "acct_local",
     livemode: false,
-    method: "POST",
-    route: "/v1/subscriptions/sub_original",
-    apiVersion: "original-version",
-    parameters: { payment_behavior: "pending_if_incomplete" },
-    firstAttemptAt: "2026-01-01T00:00:00.000Z",
-    senderFinishedAt: "2026-01-01T00:00:01.000Z",
-    targetResourceId: "sub_original",
-    observedResourceId: "in_original_upgrade",
-  } as const satisfies RequestStep;
-  const operation = {
-    accountId: finished.accountId,
-    livemode: finished.livemode,
-    upgradeRequestId: finished.requestId,
-    upgradeInvoiceId: finished.observedResourceId,
+    upgradeRequestId: "8a96b8d6-41f4-4bd8-8cbb-8ab025a3b5e8",
+    upgradeInvoiceId: "in_original_upgrade",
     originalScheduleId: null,
     scheduleCreateRequestId: null,
     scheduleUpdateRequestId: null,
     sourceCancellationRequestId: null,
     sourceSubscriptionId: "sub_original",
-    checkoutSessionId: "in_original_upgrade",
+    pendingRequestId: "8a96b8d6-41f4-4bd8-8cbb-8ab025a3b5e8",
+    pendingSenderFinishedAt: new Date(1000),
+    outcome: "accepted" as const,
   };
 
-  it("removes completed resume and payment-configuration prerequisites", () => {
-    const requests = (
-      ["releaseSchedule", "clearCancellation", "configureCardCollection"] as const
-    ).map((step) => ({ ...finished, step, requestId: crypto.randomUUID() }));
-    assert.deepStrictEqual(compactAcceptedRequests(operation, requests), []);
+  it("retires the stopped action after accepted business completion", () => {
+    assert.deepStrictEqual(retireAcceptedAction(operation), clearPurchaseAction);
   });
 
-  it.each(["unresolved", "confirmedFailure"] as const)(
-    "preserves %s recovery and negative-closure evidence",
-    (outcome) => {
-      const request = { ...finished, outcome };
-      assert.deepStrictEqual(
-        compactAcceptedRequests(
-          {
-            ...operation,
-            upgradeRequestId: null,
-            upgradeInvoiceId: null,
-          },
-          [request],
-        ),
-        [request],
-      );
-    },
-  );
+  it.each(["unresolved", "confirmedFailure"] as const)("preserves %s action inputs", (outcome) => {
+    assert.deepStrictEqual(retireAcceptedAction({ ...operation, outcome }), {});
+  });
 
   it("preserves an active SDK sender even after a verified result", () => {
-    const { senderFinishedAt: _, ...request } = finished;
-    assert.deepStrictEqual(compactAcceptedRequests(operation, [request]), [request]);
+    assert.deepStrictEqual(
+      retireAcceptedAction({ ...operation, pendingSenderFinishedAt: null }),
+      {},
+    );
   });
 });

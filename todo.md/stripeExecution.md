@@ -12,7 +12,19 @@ Complete durable webhook processing and recovery for selected Stripe operations.
 
 Recover retained paid mutations without activating disabled Customers.
 
+- [x] [done] Replace retained transport arrays with bounded native pending actions.
+  - Contracts: [Completion and recovery](../lat.md/architecture/stripeExecution.md#completion-and-recovery) and [Stripe verification](../lat.md/interfaces/stripe.md#subscription-operations).
+  - Outcome: existing owners use at most one pending action. Stopped, verified prerequisites retire before dependent mutations.
+  - Verification: card configuration, schedule terms, and source cancellation can accept matching owned state without proving Synza caused it. Sender safety and current local intent remain required.
+  - Representation: native fields replace request envelopes. Structured inputs are limited to synchronization metadata and temporary schedule source-phase input. `stripe.payloads.ts` is removed; card validation belongs to payment methods.
+  - Action inputs: paid transitions accept native intent. One owner-specific recipe builds request parameters. Schedule reentry reuses its frozen source phase without recapture.
+  - Upgrade recovery: paid acceptance retains verified action inputs until the original sender stops. Sender completion then clears the action without changing accepted access.
+  - Integration: Checkout, paid transitions, notifications, Customer cleanup, and Catalog recovery use native pending-action fields. Generated baselines match the schema. CLI generation supports native string arrays.
+  - Evidence: [native purchase actions](../packages/stripe/test/subscription/nativeAction.test.ts), [sender ownership](../packages/stripe/test/subscription/senderOwnership.test.ts), [upgrade invoice correlation](../packages/stripe/test/subscription/upgradePending.test.ts), [owned schedule state](../packages/stripe/test/subscription/scheduleState.test.ts), [Customer synchronization](../packages/stripe/test/customer/portal.test.ts), and [DELETE admission](../packages/stripe/test/customer/removalAdmission.test.ts) use native Jazz with Stripe transport doubles.
+  - Limits: local evidence only. Live Stripe and recovery after abrupt process termination remain unverified. Automatic sender takeover, a new request table, and legacy data conversion are excluded.
+
 - [x] [done] Promote verified operation correlation to native columns and remove unneeded transport JSON.
+  - Superseding representation: the native-action item above replaces the request-body representation described here. Correlation guarantees and evidence limits still apply.
   - Contracts: [Completion and recovery](../lat.md/architecture/stripeExecution.md#completion-and-recovery) and [request context](../lat.md/architecture/stripeSchema.md#retained-request-context).
   - Outcome: accepted readers use the [native operation groups](../lat.md/architecture/stripeSchema.md#subscription-linkage). Verified correlation and checkpoints are atomic; all steps share immutable account/mode scope. Writers, readers, and fresh-store baselines use the same representation. `requestedPlanId` is unchanged.
   - Outcome: original invoice and schedule bindings do not follow mutable observations. Bound schedule reentry creates no replacement; delayed creation uses its exact original key. Unresolved cancellation fences the frozen request ID before accepting native verified correlation.
@@ -25,7 +37,8 @@ Recover retained paid mutations without activating disabled Customers.
 - [ ] [ready] Verify retained-request recovery.
   - Contracts: [retained request context](../lat.md/architecture/stripeSchema.md#retained-request-context) and [completion and recovery](../lat.md/architecture/stripeExecution.md#completion-and-recovery).
   - Complete when: affected runtime checks verify request identity, recovery, and safe blocking under these contracts.
-  - Evidence: [request schemas](../packages/stripe/src/jazz/stripe.payloads.ts), [Customer synchronization](../packages/stripe/src/customer/syncStripeCustomer.command.ts), [removal recovery](../packages/stripe/src/customer/removeStripeCustomer.command.ts), and [paid removal checks](../packages/stripe/test/customer/paidRemoval.test.ts).
+  - Recovery review: complete when the [open question](../lat.md/architecture/stripeExecution.md#completion-and-recovery) has an approved decision identifying resendable paths, blocked paths, required sender-stop proof, and operator actions.
+  - Evidence: [native action state](../packages/stripe/src/internal/pendingAction.ts), [Customer synchronization](../packages/stripe/src/customer/syncStripeCustomer.command.ts), [removal recovery](../packages/stripe/src/customer/removeStripeCustomer.command.ts), and [paid removal checks](../packages/stripe/test/customer/paidRemoval.test.ts).
   - Outcome: storage and callers use the [retained request model](../lat.md/architecture/stripeSchema.md#retained-request-context).
   - Evidence: [Checkout creation](../packages/stripe/test/checkout/creation.test.ts), [cleanup progress](../packages/stripe/test/customer/cleanupProgress.test.ts), and [Catalog publication](../packages/stripe/test/catalog/publication.test.ts) cover request identity and recovery facts.
   - Limits: the native-correlation slice above has local evidence; broader recovery validation remains incomplete. Live-provider behavior is unverified. The [fresh-store baseline policy](../lat.md/architecture/schema.md#embedded-json-encoding) applies.
@@ -51,6 +64,11 @@ Recover retained paid mutations without activating disabled Customers.
 ## Runtime integration
 
 Configured startup connects the scoped runtime. Setup owns remaining host-integration verification.
+
+- [ ] [ready] Investigate replay-record and mutable-observation ownership.
+  - Owner: [Subscription linkage](../lat.md/architecture/stripeSchema.md#subscription-linkage).
+  - Complete when: an approved decision compares representations and preserves replay, observation fences, and removal.
+  - Scope: investigation only. The completed alias-consistency item below records the current implementation.
 
 - [x] [done] Reduce retained request and webhook facts; verify renewal from the original paid invoice.
   - Contracts: [request context](../lat.md/architecture/stripeSchema.md#retained-request-context), [webhook state](../lat.md/architecture/stripeSchema.md#webhook-event), [renewal verification](../lat.md/interfaces/stripe.md#payment-coverage-evidence), and [signed admission](../lat.md/interfaces/stripeNotifications.md#notifications-and-reconciliation).

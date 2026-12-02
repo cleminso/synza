@@ -146,6 +146,8 @@ export const verifyAppliedSubscriptionTerms = Effect.fnUntraced(function* (optio
   readonly priceId: string;
   readonly terms: PriceTerms;
   readonly billingCycleAnchor: number;
+  /** Native schedule acceptance already binds this owned Subscription and target. */
+  readonly boundSchedule?: { readonly scheduleId: string } | undefined;
   readonly now: Date;
 }): Effect.fn.Return<
   | {
@@ -187,8 +189,12 @@ export const verifyAppliedSubscriptionTerms = Effect.fnUntraced(function* (optio
           subscription.currency === options.terms.currency &&
           subscription.livemode === options.livemode &&
           subscription.billing_cycle_anchor === options.billingCycleAnchor &&
-          subscription.metadata?.[operationMetadataKey] === options.operationId &&
-          subscription.metadata[versionMetadataKey] === options.planVersionId,
+          (options.boundSchedule
+            ? options.boundSchedule.scheduleId.length > 0 &&
+              (subscription.schedule === null ||
+                resourceId(subscription.schedule) === options.boundSchedule.scheduleId)
+            : subscription.metadata?.[operationMetadataKey] === options.operationId &&
+              subscription.metadata[versionMetadataKey] === options.planVersionId),
       ),
     catch: unknownOutcome,
   });

@@ -3,8 +3,9 @@ import { Effect } from "effect";
 import type Stripe from "stripe";
 
 import { prepareStripeCustomerRemoval } from "#customer/removeStripeCustomer.command.ts";
+import { pendingActionChanges } from "#internal/pendingAction.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
-import type { RequestStep } from "#jazz/stripe.payloads.ts";
+import { clearPurchaseAction, type PurchaseRequest } from "#subscription/purchaseAction.model.ts";
 
 import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
@@ -40,7 +41,7 @@ describe("upgrade removal", () => {
           synza_request_id: requestId,
           synza_transition_step: "upgrade",
         };
-        let request: RequestStep = {
+        let request: PurchaseRequest = {
           requestId,
           step: "upgrade",
           outcome: "unresolved",
@@ -50,10 +51,8 @@ describe("upgrade removal", () => {
           route: `/v1/subscriptions/${seed.subscriptionId}`,
           targetResourceId: seed.subscriptionId,
           apiVersion: stripeRequestOptions.apiVersion,
-          firstAttemptAt: new Date(scheduledAt).toISOString(),
-          ...(mode === "unfinished"
-            ? {}
-            : { senderFinishedAt: new Date(scheduledAt).toISOString() }),
+          firstAttemptAt: new Date(scheduledAt),
+          senderFinishedAt: mode === "unfinished" ? undefined : new Date(scheduledAt),
           observedResourceId: "in_upgrade",
           parameters: {
             payment_behavior: "pending_if_incomplete",
@@ -77,26 +76,6 @@ describe("upgrade removal", () => {
         }
         if (mode === "unknown") request = { ...request, route: "/v1/subscriptions" };
         const removalId = crypto.randomUUID();
-        const { ownedEmptyMetadataKeys, ...storedRequest } = request;
-        const retained = [storedRequest];
-        if (mode === "multiStep") {
-          retained.unshift(
-            {
-              ...storedRequest,
-              requestId: crypto.randomUUID(),
-              step: "clearCancellation",
-              observedResourceId: seed.subscriptionId,
-              parameters: { cancel_at_period_end: false },
-            },
-            {
-              ...storedRequest,
-              requestId: crypto.randomUUID(),
-              step: "configureCardCollection",
-              observedResourceId: seed.subscriptionId,
-              parameters: { payment_settings: { payment_method_types: ["card"] } },
-            },
-          );
-        }
         yield* db.serializableTransaction((tx) =>
           Effect.gen(function* () {
             if (mode === "acceptedNative") {
@@ -106,7 +85,7 @@ describe("upgrade removal", () => {
                 sourceSubscriptionId: seed.subscriptionId,
                 upgradeRequestId: crypto.randomUUID(),
                 upgradeInvoiceId: "in_accepted",
-                retainedRequests: [],
+                ...clearPurchaseAction,
               });
             }
             if (mode.startsWith("resumed")) {
@@ -120,7 +99,7 @@ describe("upgrade removal", () => {
                 requestKey: crypto.randomUUID(),
                 sourceAssignmentId: seed.sourceAssignmentId,
                 sourceSubscriptionId: seed.subscriptionId,
-                retainedRequests: [],
+                ...clearPurchaseAction,
               });
             }
             yield* tx.update(app.synza_customers, seed.customerRowId, { removalId });
@@ -135,15 +114,24 @@ describe("upgrade removal", () => {
               preparedSourcePeriodStartsAt: new Date(sourceStartsAt),
               preparedSourcePeriodEndsAt: new Date(boundary),
               preparedSourceBillingCycleAnchorAt: new Date(sourceStartsAt),
-              retainedRequests:
-                mode === "unsent" || mode === "resumedUnsent"
-                  ? []
-                  : retained.map((entry) => ({
-                      ...entry,
-                      ...(ownedEmptyMetadataKeys
-                        ? { ownedEmptyMetadataKeys: [...ownedEmptyMetadataKeys] }
-                        : {}),
-                    })),
+              ...(mode === "unsent" || mode === "resumedUnsent"
+                ? clearPurchaseAction
+                : {
+                    ...pendingActionChanges({
+                      ...request,
+                      recipeVersion: 1,
+                      senderFinishedAt: request.senderFinishedAt ?? null,
+                    }),
+                    pendingActionKind: mode === "unknown" ? null : request.step,
+                    pendingPriceId: request.step === "upgrade" ? "price_higher" : null,
+                    pendingProrationSecond: request.step === "upgrade" ? scheduledAt / 1000 : null,
+                    ...(request.step === "upgrade"
+                      ? {
+                          upgradeRequestId: requestId,
+                          upgradeInvoiceId: "in_upgrade",
+                        }
+                      : {}),
+                  }),
             });
           }),
         );

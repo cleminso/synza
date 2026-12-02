@@ -11,8 +11,9 @@ import {
   requestMetadataKey,
   versionMetadataKey,
 } from "#checkout/purchase.storage.ts";
+import { pendingActionChanges } from "#internal/pendingAction.ts";
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
-import type { RequestStep } from "#jazz/stripe.payloads.ts";
+import type { PurchaseRequest as RequestStep } from "#subscription/purchaseAction.model.ts";
 
 import { app } from "./generatedHost/jazz.generated.ts";
 import { makeInvoicePaidTransport, seedInvoicePaid } from "./invoicePaid.fixture.ts";
@@ -71,8 +72,11 @@ export const seedCheckoutCompleted = Effect.fnUntraced(function* (db: JazzDb) {
         method: "POST",
         route: checkoutRoute,
         apiVersion: stripeApiVersion,
-        firstAttemptAt: now.toISOString(),
-        senderFinishedAt: now.toISOString(),
+        firstAttemptAt: now,
+        senderFinishedAt: now,
+        step: undefined,
+        targetResourceId: undefined,
+        observedResourceId: undefined,
         parameters: {
           mode: "subscription",
           customer: stripeCustomerId,
@@ -89,7 +93,16 @@ export const seedCheckoutCompleted = Effect.fnUntraced(function* (db: JazzDb) {
         },
       } satisfies RequestStep;
       yield* tx.update(app.synza_stripe_subscription, operation.id, {
-        retainedRequests: [request],
+        ...pendingActionChanges({
+          ...request,
+          recipeVersion: 1,
+          senderFinishedAt: now,
+        }),
+        pendingActionKind: "checkout",
+        pendingPriceId: history.stripePriceId,
+        pendingProductId: history.stripeProductId,
+        pendingSuccessUrl: "https://example.test/success",
+        pendingCancelUrl: "https://example.test/cancel",
       });
       return { id: operation.id, metadata, request };
     }),

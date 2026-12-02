@@ -1,13 +1,12 @@
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import { SynzaError } from "synza/error";
 
-import { RetainedRequestsReadSchema } from "#jazz/stripe.payloads.ts";
-
 import { checkOperationCorrelation } from "./acceptedRequestEvidence.ts";
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import { decodeUpgradeRequest } from "./paidTransition.storage.ts";
+import { buildPurchaseRequest } from "./purchaseAction.model.ts";
 
 export type UpgradeBindingTables = Pick<
   PaidPurchaseTables,
@@ -56,13 +55,12 @@ export const readUpgradeNotificationBinding = Effect.fnUntraced(function* (
   let unboundUpgrade = false;
   for (const operation of operations) {
     if (operation.sourceSubscriptionId !== identity.subscriptionId) continue;
-    const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-      operation.retainedRequests ?? [],
-    ).pipe(Effect.mapError(unknown));
-    yield* checkOperationCorrelation(operation, requests).pipe(Effect.mapError(unknown));
-    const upgrades = requests.filter((request) => request.step === "upgrade");
-    if (upgrades.length > 1) return yield* Effect.fail(unknown());
-    const request = upgrades[0];
+    const action =
+      operation.pendingActionKind === "upgrade"
+        ? yield* buildPurchaseRequest(operation, undefined).pipe(Effect.mapError(unknown))
+        : undefined;
+    yield* checkOperationCorrelation(operation, action).pipe(Effect.mapError(unknown));
+    const request = action;
     const requestId = operation.upgradeRequestId ?? request?.requestId;
     const invoiceId = operation.upgradeInvoiceId ?? request?.observedResourceId;
     if (!requestId) {

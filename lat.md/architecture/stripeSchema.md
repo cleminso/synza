@@ -83,26 +83,26 @@ Do not assume zero amounts, provider statuses, or cancellation settings before v
 
 ### Retained request context
 
-Customer associations, subscription operations, and version mappings each use one nullable typed JSON `retainedRequests` array for recovery-needed requests, not permanent history.
+Customer associations, subscription operations, and version mappings each use one bounded native pending action for unfinished provider work. These fields are not request history.
 
-- A stable `requestId` identifies one request step, not the owning billing operation or Stripe's diagnostic Request ID.
-- Paid requests retain an explicit `step`. Local routing does not infer it from Stripe wire metadata. Provider metadata must agree with it before execution.
-- Each entry groups the destination, method, route, API version, target, original parameters, attempt origin, and known result needed by its request kind and recovery state. Keep parameters while the step is unfinished.
-- Encode retained attempt and sender-completion instants as canonical UTC ISO strings. Outcomes are `unresolved`, `verifiedResult`, or `confirmedFailure`.
-- Do not retain `outcomeObservedAt`. Preserve verified result facts, destination, request context, and resource identity needed for recovery. `senderFinishedAt` records independent sender-stop proof; a `verifiedResult` label alone does not prove the sender stopped.
-- Preserve original Stripe wire parameter types and values. Exclude credentials and client secrets. Keep monetary verification evidence in dedicated exact [[schema#Quantity fields|quantity fields]], not arbitrary retained request parameters.
+- A stable request identity identifies one action, not the owning billing operation or Stripe's diagnostic Request ID.
+- The native action kind selects routing and fixed parameters. Do not infer it from mutable provider metadata.
+- For retained request execution, keep original API semantics, retry origin, sender completion, and necessary frozen inputs or results. Reuse immutable owner scope and resource bindings instead of copying them into a transport envelope.
+- Use native timestamps for retained retry origin and sender completion. Preserve unknown execution separately from verified results and confirmed failure where recovery needs that distinction.
+- Preserve result facts, destination, original execution input, and resource identity needed for recovery.
+- Reconstruct identical Stripe parameters from frozen action inputs. Keep only genuinely variable structured values: provider-effective synchronization metadata and the retryable schedule update's source-phase input. Exclude credentials and client secrets.
 
-Write paths validate entry shape, timestamps, and parameter values before acceptance. Missing facts remain absent; they do not establish failure or permit retry.
+Write paths validate complete action groups and action-specific inputs before acceptance. Missing facts remain absent; they do not establish failure or permit retry.
 
 Subscription operations retain the [[stripeExecution#Subscription change coordination|prepared source binding]] separately from transport requests. It contains source identities, the first verified period, and execution facts required by the action.
 
-Verified fixed correlation uses native operation columns, not permanent compact transport JSON. Retained Checkout parameters contain request-owned frozen URLs.
+Verified fixed correlation uses native operation columns. Pending Checkout inputs contain request-owned frozen URLs; purchase identity contains no lifetime navigation policy.
 
-[[stripeExecution#Completion and recovery|Completion and recovery]] owns retention and deletion conditions. This representation adds no table, single-slot request record, history, engine, generic pruner, expiry, or public API.
+[[stripeExecution#Completion and recovery|Completion and recovery]] owns matching, retention, sender-stop proof, and action retirement. Pending fields stay on existing owners; add no request table, history, engine, generic pruner, expiry, or public API.
 
-Checkout creation stores the verified Session identity in the operation's `checkoutSessionId`. Customer-removal cleanup retains request identity, destination, target, and outcome. Unresolved Catalog requests retain original parameters; verified Catalog results retain resource identity and observation facts.
+Checkout creation stores the verified Session identity in `checkoutSessionId`. Removal retains one unfinished target and its DELETE admission barrier. Catalog retains unfinished execution input; accepted native mapping facts replace successful transport context.
 
-[[stripeExecution#Completion and recovery|Completion and recovery]] owns matching, retention, and accepted updates. [[stripe#Remote execution and local acceptance|Stripe retries]] owns retry eligibility. [[stripeExecution#Completion and recovery#Catalog recovery limits|Catalog recovery limits]] apply to publication.
+[[stripe#Remote execution and local acceptance|Stripe retries]] owns retry eligibility. [[stripeExecution#Completion and recovery#Catalog recovery limits|Catalog recovery limits]] apply to publication.
 
 The declarations select a representation. They do not establish implemented capture, retry, reconciliation, or persistence across restart.
 
@@ -129,9 +129,11 @@ Optional provider synchronization sends accepted core profile values to Stripe. 
 
 Advance checkpoints only after confirmed provider success. For uncertain requests, preserve the previous checkpoint, original request identity, and frozen parameters until reconciliation.
 
-Retained cleanup request steps own resource targets and verified outcomes. Existing operation links identify owned resources. Do not store a separate cleanup inventory, discovery-completed flag, or Subscription-ID discovery pipeline.
+One pending cleanup action owns its unfinished target. Existing operation links identify owned resources. Successful target closure needs no retained request history. Do not store a separate cleanup inventory, discovery-completed flag, or Subscription-ID discovery pipeline.
 
-Checkout and schedule cleanup targets use retained request steps. The accepted Customer DELETE request represents the prerequisite barrier under [[stripeExecution#Customer removal coordination|Customer removal coordination]].
+`expireCheckout` and `cancelSchedule` store only kind, target, account, mode, attempt identity, and sender completion. Their retry-origin, API-version, recipe-version, outcome, result, and synchronization columns remain null. These columns remain in the schema for other Customer actions. [[stripeExecution#Completion and recovery|Completion and recovery]] owns sending and verification.
+
+The admitted Customer DELETE action retains its existing prerequisite barrier and deletion-verification evidence under [[stripeExecution#Customer removal coordination|Customer removal coordination]].
 
 [[stripe#Customer lifecycle|Customer synchronization]] defines owned metadata updates and clearing. Checkpoints do not detect later provider-side edits. TestClock fields apply only to testing.
 
@@ -205,6 +207,8 @@ An absent prepared-source group means unprepared. Otherwise all required identit
 Accepted operations that share the exact Customer, result assignment, Plan version, and provider Subscription share mutable assignment observations. Accept observed status, cancellation, and item periods atomically across those records. Preserve unobserved fields and keep period endpoints together. Do not propagate facts to scheduled targets or other assignments that share the provider Subscription.
 
 Before provider verification, capture the affected observation facts and accepted-operation membership. Recheck both before acceptance. Changed facts or membership invalidate the prepared observation; database conflict retries must not reuse stale provider evidence. Generic `updatedAt` and `syncedAt` timestamps do not order these facts. Historical settlement does not refresh them.
+
+**Open review:** keep replay records and mutable observations on the same owner? Current ownership and alias-consistency rules remain unchanged. [Stripe execution work](../../todo.md/stripeExecution.md#runtime-integration) owns the review.
 
 Provider dates are inspection data. In particular, `canceled_at` can identify a cancellation update request rather than the eventual termination instant. They do not replace applied-terms, payment, or source-cancellation verification.
 

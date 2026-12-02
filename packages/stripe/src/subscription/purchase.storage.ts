@@ -1,4 +1,4 @@
-import { Effect, Predicate, Schema } from "effect";
+import { Effect } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
@@ -11,13 +11,15 @@ import {
 } from "synza/subscription";
 import type { PurchaseStore, PurchaseAssignmentFacts } from "synza/subscription";
 
-import { stripeRequestOptions } from "#internal/stripeRequest.ts";
-import { RetainedRequestsReadSchema } from "#jazz/stripe.payloads.ts";
+import type { StripeCustomerTables } from "#customer/customer.storage.ts";
+import { readPendingAction } from "#internal/pendingAction.ts";
 
 import { checkOperationCorrelation, type OperationCorrelation } from "./acceptedRequestEvidence.ts";
+import { buildPurchaseRequest, type PurchaseActionColumns } from "./purchaseAction.model.ts";
 import type { AppliedColumns, PeriodColumns, PreparedSourceColumns } from "./subscriptionFacts.ts";
 
 export type PurchaseOperation = AppliedColumns &
+  PurchaseActionColumns &
   PeriodColumns &
   PreparedSourceColumns &
   OperationCorrelation & {
@@ -36,14 +38,17 @@ export type PurchaseOperation = AppliedColumns &
     checkoutSessionId: string | null;
     subscriptionScheduleId: string | null;
     cancelAtPeriodEnd: boolean | null;
-    retainedRequests: unknown;
     status: Stripe.Subscription.Status | null;
     updatedAt: Date;
     recordedAt: Date;
   };
 
 type OperationInsert = Partial<
-  AppliedColumns & PeriodColumns & PreparedSourceColumns & OperationCorrelation
+  AppliedColumns &
+    PeriodColumns &
+    PreparedSourceColumns &
+    OperationCorrelation &
+    PurchaseActionColumns
 > & {
   customerId: string;
   planVersionId: string;
@@ -62,7 +67,6 @@ type OperationInsert = Partial<
   checkoutSessionId?: string | null;
   subscriptionId?: string | null;
   sourceSubscriptionId?: string | null;
-  retainedRequests?: unknown;
   recordedAt: Date;
   updatedAt: Date;
 };
@@ -98,6 +102,33 @@ export const incompletePurchaseEvidenceError = () =>
     message: "Purchase evidence is incomplete.",
   });
 
+export const readPurchaseRequest = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: Pick<PurchaseTables, "synza_products"> &
+    Partial<Pick<StripeCustomerTables, "synza_stripe_customer">>,
+  operation: PurchaseOperation,
+  stripeCustomerId?: string,
+) {
+  if (operation.pendingRequestId === null)
+    return yield* buildPurchaseRequest(operation, undefined, stripeCustomerId);
+  const versions = yield* tx.all(tables.synza_products.where({ id: operation.planVersionId }));
+  if (versions.length !== 1) return yield* Effect.fail(incompletePurchaseEvidenceError());
+  if (
+    operation.pendingActionKind === "checkout" &&
+    !stripeCustomerId &&
+    tables.synza_stripe_customer
+  ) {
+    const associations = yield* tx.all(
+      tables.synza_stripe_customer.where({
+        customerId: operation.customerId,
+      }),
+    );
+    if (associations.length !== 1) return yield* Effect.fail(incompletePurchaseEvidenceError());
+    stripeCustomerId = associations[0]?.stripeCustomerId ?? undefined;
+  }
+  return yield* buildPurchaseRequest(operation, versions[0], stripeCustomerId);
+});
+
 function operationIdentityFacts(operation: PurchaseOperation) {
   return {
     id: operation.id,
@@ -117,8 +148,7 @@ function operationIdentityFacts(operation: PurchaseOperation) {
       operation.sourceSubscriptionId === null &&
       operation.checkoutSessionId === null &&
       operation.subscriptionScheduleId === null &&
-      (operation.retainedRequests === null ||
-        (Array.isArray(operation.retainedRequests) && operation.retainedRequests.length === 0)),
+      operation.pendingRequestId === null,
   };
 }
 
@@ -128,16 +158,14 @@ export const purchaseOperationFacts = Effect.fnUntraced(function* (operation: Pu
 });
 
 const openOperationFacts = Effect.fnUntraced(function* (operation: PurchaseOperation) {
-  const requests =
-    operation.retainedRequests === null
-      ? []
-      : yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-          operation.retainedRequests,
-        ).pipe(Effect.mapError(incompletePurchaseEvidenceError));
-  yield* checkOperationCorrelation(operation, requests);
+  const action = yield* Effect.try({
+    try: () => readPendingAction(operation),
+    catch: incompletePurchaseEvidenceError,
+  });
+  yield* checkOperationCorrelation(operation);
   return {
     ...operationIdentityFacts(operation),
-    hasUnresolvedRequests: requests.some((step) => step.outcome === "unresolved"),
+    hasUnresolvedRequests: action !== undefined,
   };
 });
 
@@ -156,10 +184,11 @@ export const readSourceOperation = Effect.fnUntraced(function* (
   if (new Set(operations.map((row) => row.subscriptionId)).size > 1)
     return yield* Effect.fail(incompletePurchaseEvidenceError());
   for (const operation of operations) {
-    const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-      operation.retainedRequests ?? [],
-    ).pipe(Effect.mapError(incompletePurchaseEvidenceError));
-    yield* checkOperationCorrelation(operation, requests);
+    yield* Effect.try({
+      try: () => readPendingAction(operation),
+      catch: incompletePurchaseEvidenceError,
+    });
+    yield* checkOperationCorrelation(operation);
   }
   return operations.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0];
 });
@@ -193,14 +222,13 @@ export function makePurchaseStore(tables: PurchaseTables): PurchaseStore<SynzaEr
           tables.synza_stripe_subscription.where({ id: reentryOperationId }),
         );
         const original = rows[0];
-        const requests = yield* Schema.decodeUnknownEffect(RetainedRequestsReadSchema)(
-          original?.retainedRequests ?? [],
-        ).pipe(Effect.mapError(incompletePurchaseEvidenceError));
-        if (original) yield* checkOperationCorrelation(original, requests);
-        const cancellations = requests.filter((request) => request.step === "cancelAtPeriodEnd");
-        const request = cancellations[0];
-        const parameters = request?.parameters;
-        const metadata = parameters?.metadata;
+        if (original) {
+          yield* checkOperationCorrelation(original);
+          yield* Effect.try({
+            try: () => readPendingAction(original),
+            catch: incompletePurchaseEvidenceError,
+          });
+        }
         const mappings = yield* tx.all(
           tables.synza_stripe_product.where({ planVersionId: source.planVersionId }),
         );
@@ -214,27 +242,12 @@ export function makePurchaseStore(tables: PurchaseTables): PurchaseStore<SynzaEr
           original.customerId === customerId &&
           original.sourceAssignmentId === source.id &&
           original.sourceSubscriptionId === operation.subscriptionId &&
-          cancellations.length === 1 &&
-          (request?.outcome === "verifiedResult" || request?.outcome === "unresolved") &&
-          request.senderFinishedAt &&
-          request.firstAttemptAt &&
-          request.method === "POST" &&
-          request.route === `/v1/subscriptions/${operation.subscriptionId}` &&
-          request.targetResourceId === operation.subscriptionId &&
-          (request.observedResourceId === undefined ||
-            request.observedResourceId === operation.subscriptionId) &&
-          request.apiVersion === stripeRequestOptions.apiVersion &&
+          ((original.pendingActionKind === "cancelAtPeriodEnd" &&
+            original.pendingSenderFinishedAt !== null) ||
+            (original.pendingRequestId === null &&
+              original.sourceCancellationRequestId !== null)) &&
           mappings.length === 1 &&
-          mappings[0]?.publicationScope === `${request.accountId}:${request.livemode}` &&
-          parameters &&
-          Object.keys(parameters).length === 2 &&
-          parameters.cancel_at_period_end === true &&
-          Predicate.isObject(metadata) &&
-          Object.keys(metadata).length === 4 &&
-          metadata.synza_operation_id === original.id &&
-          metadata.synza_plan_version_id === original.planVersionId &&
-          metadata.synza_request_id === request.requestId &&
-          metadata.synza_transition_step === "cancelAtPeriodEnd"
+          mappings[0]?.publicationScope === `${original.accountId}:${original.livemode}`
         )
           futureIntentOwnerId = original.id;
       }

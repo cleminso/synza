@@ -2,6 +2,12 @@
 
 Complete host integration for the selected long-running backend, with supplied or Synza-managed Jazz and strict startup.
 
+- [ ] [deferred] Review the upgrade procedure for pending request recipes, API semantics, and schemas.
+  - Trigger: an incompatible upgrade is proposed.
+  - Owner: [Jazz lifecycle](../lat.md/interfaces/setup.md#jazz-lifecycle).
+  - Complete when: an approved procedure defines how to stop old senders, handle pending work, and verify compatibility and rollback limits.
+  - Scope: decision and supporting upgrade evidence; implementation is excluded.
+
 - [ ] [ready] Implement configuration, generation, and lifecycle integration.
   - Steps:
     - [x] [done] Share declarations between the host-written server instance and CLI generation under [Setup](../lat.md/interfaces/setup.md#plugin-configuration).

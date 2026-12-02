@@ -2,7 +2,7 @@
   "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "7ac87c57989e0956392699e40942597cc99f073f05598341b43bbecfa59e2762"
+    "sha256": "74dede12031a5b7e27d3712e457eed5881e85c6f08d2d9d6cf8b5c01cfa58302"
   },
   "tables": {
     "synza_customers": {
@@ -131,60 +131,36 @@
         "paymentDefaultRevision": "uuid?",
         "testClockId": "string?",
         "frozenTime": "timestamp?",
-        "retainedRequests": {
-          "json": {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "items": {
-              "additionalProperties": true,
-              "properties": {
-                "accountId": { "type": "string" },
-                "apiVersion": { "type": "string" },
-                "firstAttemptAt": {
-                  "format": "date-time",
-                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
-                  "type": "string"
-                },
-                "livemode": { "type": "boolean" },
-                "method": { "type": "string" },
-                "observedResourceId": { "type": "string" },
-                "outcome": {
-                  "enum": ["unresolved", "verifiedResult", "confirmedFailure"],
-                  "type": "string"
-                },
-                "ownedEmptyMetadataKeys": { "items": { "type": "string" }, "type": "array" },
-                "parameters": { "type": "object" },
-                "requestId": {
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-                  "type": "string"
-                },
-                "route": { "type": "string" },
-                "senderFinishedAt": {
-                  "format": "date-time",
-                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
-                  "type": "string"
-                },
-                "step": {
-                  "enum": [
-                    "releaseSchedule",
-                    "clearCancellation",
-                    "configureCardCollection",
-                    "upgrade",
-                    "createSchedule",
-                    "updateSchedule",
-                    "cancelAtPeriodEnd"
-                  ],
-                  "type": "string"
-                },
-                "targetResourceId": { "type": "string" }
-              },
-              "required": ["requestId", "outcome"],
-              "type": "object"
-            },
-            "type": "array"
-          },
+        "pendingRequestId": "uuid?",
+        "pendingOutcome": {
+          "enum": ["unresolved", "verifiedResult", "confirmedFailure"],
           "optional": true
         },
+        "pendingApiVersion": "string?",
+        "pendingRecipeVersion": "int?",
+        "pendingFirstAttemptAt": "timestamp?",
+        "pendingSenderFinishedAt": "timestamp?",
+        "pendingActionKind": {
+          "enum": [
+            "createCustomer",
+            "syncCustomer",
+            "expireCheckout",
+            "cancelSchedule",
+            "deleteCustomer"
+          ],
+          "optional": true
+        },
+        "pendingAccountId": "string?",
+        "pendingLivemode": "boolean?",
+        "pendingTargetId": "string?",
+        "pendingResultId": "string?",
+        "pendingSyncEmail": "string?",
+        "pendingSyncName": "string?",
+        "pendingSyncMetadata": {
+          "json": { "additionalProperties": { "type": "string" }, "type": ["object", "null"] },
+          "optional": true
+        },
+        "pendingRemovedMetadataKeys": { "array": "string", "optional": true },
         "recordedAt": "timestamp",
         "updatedAt": "timestamp",
         "syncedAt": "timestamp?"
@@ -242,60 +218,21 @@
         "mappingVerifiedAt": "timestamp?",
         "publicationClaim": "uuid?",
         "publicationScope": "string?",
-        "retainedRequests": {
-          "json": {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "items": {
-              "additionalProperties": true,
-              "properties": {
-                "accountId": { "type": "string" },
-                "apiVersion": { "type": "string" },
-                "firstAttemptAt": {
-                  "format": "date-time",
-                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
-                  "type": "string"
-                },
-                "livemode": { "type": "boolean" },
-                "method": { "type": "string" },
-                "observedResourceId": { "type": "string" },
-                "outcome": {
-                  "enum": ["unresolved", "verifiedResult", "confirmedFailure"],
-                  "type": "string"
-                },
-                "ownedEmptyMetadataKeys": { "items": { "type": "string" }, "type": "array" },
-                "parameters": { "type": "object" },
-                "requestId": {
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-                  "type": "string"
-                },
-                "route": { "type": "string" },
-                "senderFinishedAt": {
-                  "format": "date-time",
-                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
-                  "type": "string"
-                },
-                "step": {
-                  "enum": [
-                    "releaseSchedule",
-                    "clearCancellation",
-                    "configureCardCollection",
-                    "upgrade",
-                    "createSchedule",
-                    "updateSchedule",
-                    "cancelAtPeriodEnd"
-                  ],
-                  "type": "string"
-                },
-                "targetResourceId": { "type": "string" }
-              },
-              "required": ["requestId", "outcome"],
-              "type": "object"
-            },
-            "type": "array"
-          },
+        "pendingRequestId": "uuid?",
+        "pendingOutcome": {
+          "enum": ["unresolved", "verifiedResult", "confirmedFailure"],
           "optional": true
         },
+        "pendingApiVersion": "string?",
+        "pendingRecipeVersion": "int?",
+        "pendingFirstAttemptAt": "timestamp?",
+        "pendingSenderFinishedAt": "timestamp?",
+        "pendingActionKind": {
+          "enum": ["createProduct", "updateProduct", "createPrice"],
+          "optional": true
+        },
+        "pendingProductName": "string?",
+        "pendingResultId": "string?",
         "recordedAt": "timestamp",
         "updatedAt": "timestamp",
         "syncedAt": "timestamp?"
@@ -360,60 +297,35 @@
         "preparedSourcePeriodStartsAt": "timestamp?",
         "preparedSourcePeriodEndsAt": "timestamp?",
         "preparedSourceBillingCycleAnchorAt": "timestamp?",
-        "retainedRequests": {
-          "json": {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "items": {
-              "additionalProperties": true,
-              "properties": {
-                "accountId": { "type": "string" },
-                "apiVersion": { "type": "string" },
-                "firstAttemptAt": {
-                  "format": "date-time",
-                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
-                  "type": "string"
-                },
-                "livemode": { "type": "boolean" },
-                "method": { "type": "string" },
-                "observedResourceId": { "type": "string" },
-                "outcome": {
-                  "enum": ["unresolved", "verifiedResult", "confirmedFailure"],
-                  "type": "string"
-                },
-                "ownedEmptyMetadataKeys": { "items": { "type": "string" }, "type": "array" },
-                "parameters": { "type": "object" },
-                "requestId": {
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
-                  "type": "string"
-                },
-                "route": { "type": "string" },
-                "senderFinishedAt": {
-                  "format": "date-time",
-                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
-                  "type": "string"
-                },
-                "step": {
-                  "enum": [
-                    "releaseSchedule",
-                    "clearCancellation",
-                    "configureCardCollection",
-                    "upgrade",
-                    "createSchedule",
-                    "updateSchedule",
-                    "cancelAtPeriodEnd"
-                  ],
-                  "type": "string"
-                },
-                "targetResourceId": { "type": "string" }
-              },
-              "required": ["requestId", "outcome"],
-              "type": "object"
-            },
-            "type": "array"
-          },
+        "pendingRequestId": "uuid?",
+        "pendingOutcome": {
+          "enum": ["unresolved", "verifiedResult", "confirmedFailure"],
           "optional": true
         },
+        "pendingApiVersion": "string?",
+        "pendingRecipeVersion": "int?",
+        "pendingFirstAttemptAt": "timestamp?",
+        "pendingSenderFinishedAt": "timestamp?",
+        "pendingActionKind": {
+          "enum": [
+            "checkout",
+            "releaseSchedule",
+            "clearCancellation",
+            "configureCardCollection",
+            "upgrade",
+            "createSchedule",
+            "updateSchedule",
+            "cancelAtPeriodEnd"
+          ],
+          "optional": true
+        },
+        "pendingTargetId": "string?",
+        "pendingPriceId": "string?",
+        "pendingProductId": "string?",
+        "pendingSuccessUrl": "string?",
+        "pendingCancelUrl": "string?",
+        "pendingProrationSecond": "int?",
+        "pendingSourcePhase": { "json": true, "optional": true },
         "recordedAt": "timestamp",
         "updatedAt": "timestamp",
         "syncedAt": "timestamp?"
