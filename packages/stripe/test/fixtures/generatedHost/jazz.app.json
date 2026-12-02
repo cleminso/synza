@@ -2,7 +2,7 @@
   "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "74dede12031a5b7e27d3712e457eed5881e85c6f08d2d9d6cf8b5c01cfa58302"
+    "sha256": "a75560207fda6713b3458aa45248461be4ef687114d5d43750e250aaa80e873f"
   },
   "tables": {
     "synza_customers": {
@@ -120,47 +120,25 @@
       "columns": {
         "customerId": "uuid",
         "stripeCustomerId": "string?",
-        "syncedEmail": "string?",
-        "syncedName": "string?",
-        "syncedMetadata": {
-          "json": { "additionalProperties": { "type": "string" }, "type": "object" },
-          "optional": true
-        },
-        "profileSyncedAt": "timestamp?",
+        "ownedMetadataKeys": { "array": "string", "default": [] },
         "defaultPaymentMethodId": "string?",
         "paymentDefaultRevision": "uuid?",
-        "testClockId": "string?",
-        "frozenTime": "timestamp?",
         "pendingRequestId": "uuid?",
-        "pendingOutcome": {
-          "enum": ["unresolved", "verifiedResult", "confirmedFailure"],
-          "optional": true
-        },
-        "pendingApiVersion": "string?",
-        "pendingRecipeVersion": "int?",
-        "pendingFirstAttemptAt": "timestamp?",
-        "pendingSenderFinishedAt": "timestamp?",
-        "pendingActionKind": {
+        "pendingSenderStopped": "boolean?",
+        "pendingPhase": {
           "enum": [
             "createCustomer",
             "syncCustomer",
             "expireCheckout",
             "cancelSchedule",
-            "deleteCustomer"
+            "deleteCustomer",
+            "customerDeleted"
           ],
           "optional": true
         },
         "pendingAccountId": "string?",
         "pendingLivemode": "boolean?",
         "pendingTargetId": "string?",
-        "pendingResultId": "string?",
-        "pendingSyncEmail": "string?",
-        "pendingSyncName": "string?",
-        "pendingSyncMetadata": {
-          "json": { "additionalProperties": { "type": "string" }, "type": ["object", "null"] },
-          "optional": true
-        },
-        "pendingRemovedMetadataKeys": { "array": "string", "optional": true },
         "recordedAt": "timestamp",
         "updatedAt": "timestamp",
         "syncedAt": "timestamp?"
@@ -218,21 +196,8 @@
         "mappingVerifiedAt": "timestamp?",
         "publicationClaim": "uuid?",
         "publicationScope": "string?",
-        "pendingRequestId": "uuid?",
-        "pendingOutcome": {
-          "enum": ["unresolved", "verifiedResult", "confirmedFailure"],
-          "optional": true
-        },
-        "pendingApiVersion": "string?",
-        "pendingRecipeVersion": "int?",
-        "pendingFirstAttemptAt": "timestamp?",
-        "pendingSenderFinishedAt": "timestamp?",
-        "pendingActionKind": {
-          "enum": ["createProduct", "updateProduct", "createPrice"],
-          "optional": true
-        },
+        "pendingPhase": { "enum": ["product", "price"], "optional": true },
         "pendingProductName": "string?",
-        "pendingResultId": "string?",
         "recordedAt": "timestamp",
         "updatedAt": "timestamp",
         "syncedAt": "timestamp?"
@@ -256,7 +221,13 @@
         "scheduleUpdateRequestId": "uuid?",
         "sourceCancellationRequestId": "uuid?",
         "outcome": {
-          "enum": ["unresolved", "scheduled", "accepted", "confirmedFailure", "terminalUnpaid"]
+          "enum": [
+            "unresolved",
+            "scheduled",
+            "accepted",
+            "confirmedFailure",
+            "closedWithoutActivation"
+          ]
         },
         "outcomeRecordedAt": "timestamp?",
         "outcomeReason": "string?",
@@ -279,10 +250,6 @@
         "sourceAssignmentId": "uuid?",
         "resultAssignmentId": "uuid?",
         "checkoutSessionId": "string?",
-        "startedAt": "timestamp?",
-        "cancelAt": "timestamp?",
-        "canceledAt": "timestamp?",
-        "endedAt": "timestamp?",
         "currentPeriodStartAt": "timestamp?",
         "currentPeriodEndAt": "timestamp?",
         "appliedSubscriptionItemId": "string?",
@@ -290,22 +257,17 @@
         "defaultPaymentMethodId": "string?",
         "paymentDefaultRevision": "uuid?",
         "sourceSubscriptionId": "string?",
-        "preparedSourceOperationId": "uuid?",
-        "preparedSourceItemId": "string?",
-        "preparedSourcePriceId": "string?",
         "preparedSourceInvoiceId": "string?",
         "preparedSourcePeriodStartsAt": "timestamp?",
         "preparedSourcePeriodEndsAt": "timestamp?",
         "preparedSourceBillingCycleAnchorAt": "timestamp?",
-        "pendingRequestId": "uuid?",
-        "pendingOutcome": {
-          "enum": ["unresolved", "verifiedResult", "confirmedFailure"],
+        "clearancePhase": {
+          "enum": ["scheduleReleased", "cancellationCleared", "cardCollectionConfigured"],
           "optional": true
         },
-        "pendingApiVersion": "string?",
-        "pendingRecipeVersion": "int?",
+        "pendingRequestId": "uuid?",
         "pendingFirstAttemptAt": "timestamp?",
-        "pendingSenderFinishedAt": "timestamp?",
+        "pendingSenderRevision": "uuid?",
         "pendingActionKind": {
           "enum": [
             "checkout",
@@ -320,8 +282,6 @@
           "optional": true
         },
         "pendingTargetId": "string?",
-        "pendingPriceId": "string?",
-        "pendingProductId": "string?",
         "pendingSuccessUrl": "string?",
         "pendingCancelUrl": "string?",
         "pendingProrationSecond": "int?",
@@ -377,7 +337,6 @@
         "releasedSubscriptionId": "string?",
         "paymentMethodId": "string?",
         "status": { "enum": ["pending", "processing", "processed", "blocked"] },
-        "nextAttemptAt": "timestamp?",
         "claimId": "string?",
         "claimedAt": "timestamp?",
         "attemptCount": { "type": "int", "default": 0 },
@@ -390,7 +349,7 @@
         "eventId",
         ["paymentMethodId", "type"],
         ["invoiceId", "type"],
-        ["status", "nextAttemptAt"],
+        ["status", "receivedAt"],
         ["status", "claimedAt"]
       ]
     },

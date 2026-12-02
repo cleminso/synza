@@ -16,7 +16,6 @@ import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 
-import { retireAcceptedAction } from "./acceptedRequestEvidence.ts";
 import { acceptAssignmentObservation, readAssignmentObservation } from "./observation.storage.ts";
 import {
   makeObservedPaidTransitionStore,
@@ -27,6 +26,7 @@ import {
 } from "./paidPurchase.storage.ts";
 import { continuePaidTransition, type PaidTransitionContext } from "./paidTransition.provider.ts";
 import { paidTransitionError } from "./paidTransition.storage.ts";
+import { retireAcceptedAction } from "./purchase.storage.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import { continueUpgradePurchase } from "./upgradePurchase.service.ts";
 
@@ -66,7 +66,7 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
     sourceSubscriptionId: captured.operation.sourceSubscriptionId!,
     sourceItemId: captured.fact.itemId,
     sourcePriceId: captured.fact.priceId,
-    boundary: captured.fact.boundary,
+    boundary: captured.kind === "resume" ? undefined : captured.fact.boundary,
     targetPriceId: captured.targetPriceId,
     targetInterval: captured.target.billingInterval ?? undefined,
   };
@@ -94,7 +94,7 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
     item?.id !== context.sourceItemId ||
     item.price.id !== context.sourcePriceId ||
     item.quantity !== 1 ||
-    item.current_period_end !== context.boundary
+    (facts.kind !== "resume" && item.current_period_end !== context.boundary)
   ) {
     return yield* Effect.fail(
       paidTransitionError("Confirmed source terms differ from the captured purchase."),
@@ -105,7 +105,8 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
       const current = yield* readPaidPurchase(tx, options.tables, operationId);
       yield* checkObservation(tx);
       if (
-        current.fact.boundary !== context.boundary ||
+        (current.kind !== "resume" && current.fact.boundary !== context.boundary) ||
+        current.fact.operationId !== captured.fact.operationId ||
         current.fact.itemId !== context.sourceItemId ||
         current.fact.priceId !== context.sourcePriceId ||
         current.operation.sourceSubscriptionId !== context.sourceSubscriptionId ||
@@ -158,12 +159,14 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
           customerRowId: current.operation.customerId,
           planVersionId: current.target.id,
           sourceAssignmentId: current.source.id,
-          scheduledFor: new Date(context.boundary * 1000),
+          scheduledFor: new Date(facts.boundary * 1000),
           now,
         });
         status = "scheduled";
       } else return yield* Effect.fail(paidTransitionError("Financial acceptance is unavailable."));
       yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
+        accountId: destination.accountId,
+        livemode: destination.livemode,
         outcome: status,
         ...retireAcceptedAction({ ...current.operation, outcome: status }),
         resultAssignmentId,
@@ -185,7 +188,7 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
                 {
                   subscriptionItemId: context.sourceItemId,
                   periodStartAt: new Date(item!.current_period_start * 1000).toISOString(),
-                  periodEndAt: new Date(context.boundary * 1000).toISOString(),
+                  periodEndAt: new Date(item!.current_period_end * 1000).toISOString(),
                 },
               ],
             }

@@ -7,7 +7,6 @@ import { plan } from "synza";
 import { acceptReadyVersions, retainCatalogVersions, upsertCustomer } from "synza/effect";
 
 import {
-  checkoutRoute,
   operationMetadataKey,
   productMetadataKey,
   requestMetadataKey,
@@ -23,6 +22,8 @@ import {
 } from "../fixtures/checkoutCompleted.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { boundary } from "../fixtures/scheduledFree.fixture.ts";
+
+const checkoutRoute = "/v1/checkout/sessions";
 
 // @lat: [[storage#Purchase admission]]
 // @lat: [[purchases#Identity and captured intent]]
@@ -231,10 +232,7 @@ it.effect(
       assert.include(request, {
         accountId: "acct_local",
         livemode: false,
-        method: "POST",
-        route: checkoutRoute,
-        apiVersion: stripeApiVersion,
-        outcome: "verifiedResult",
+        observedResourceId: checkoutSessionId,
       });
       assert.notStrictEqual(request.requestId, input.requestKey);
       assert.deepStrictEqual<unknown>(request.parameters, {

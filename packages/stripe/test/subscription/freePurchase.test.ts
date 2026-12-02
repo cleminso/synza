@@ -13,7 +13,6 @@ import {
 } from "synza/effect";
 import { selectSubscription } from "synza/subscription";
 
-import { stripeApiVersion } from "#internal/stripeRequest.ts";
 import { makePurchaseIntegration } from "#subscription/purchase.binding.ts";
 import { subscribe } from "#subscription/subscribe.command.ts";
 
@@ -162,10 +161,7 @@ describe("provider-free purchase acceptance", () => {
           accountId: "acct_local",
           livemode: false,
           pendingRequestId: crypto.randomUUID(),
-          pendingOutcome: "unresolved",
           pendingActionKind: "clearCancellation",
-          pendingApiVersion: stripeApiVersion,
-          pendingRecipeVersion: 1,
           pendingFirstAttemptAt: operation.recordedAt,
         }),
       );

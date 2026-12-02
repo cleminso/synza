@@ -28,11 +28,11 @@ Accept a non-expiring ownership claim on the version mapping before sending Prod
 
 Match each completion to its original request. Distinguish confirmed failure from missing evidence and unknown execution.
 
-- Each existing owner has at most one pending provider action. Keep its identity, sender state, and necessary frozen inputs in native fields. Retain retry origin for actions that recover request execution; verification-only cleanup uses the narrower checkpoint below.
-- Derive the method, route, constants, and correlation metadata from the action and frozen bindings. Same-key retries must reconstruct the original parameters; current profile, return URLs, and provider phase observations are not substitutes.
+- Each existing owner has at most one pending provider action. Keep only facts that cannot be derived from immutable bindings or accepted progress. Subscription actions retain retry origin, not persisted API/recipe guards. Customer and Catalog actions use the narrower rules below.
+- Derive the method, route, constants, and correlation metadata from the action and frozen bindings. Safe same-key retries across calls reconstruct identical parameters. Current return URLs or provider phase observations cannot replace frozen subscription inputs.
 - Match completion by original request identity. An old completion must not replace, clear, or restore its successor's pending work.
 - Accept retained-request changes atomically with related local state under [[storage#Jazz transaction acceptance|Jazz acceptance]].
-- Retain sufficient original input while an action is unfinished or an SDK sender remains active, including after business acceptance. Accept required native result and clearance facts before retiring a stopped, verified prerequisite.
+- Retain sufficient original input while an action is unfinished or an SDK sender remains active, including after business acceptance. Retire verified, stopped subscription prerequisites atomically with monotonic accepted progress. Do not keep their wire inputs as completion records.
 - Promote verified fixed subscription correlation to [[stripeSchema#Stripe tables#Subscription linkage|native operation groups]] atomically with the related checkpoint. Accepted readers use those groups, not permanent compact transport JSON.
 - Clear pending action state only after required native facts are durable and its sender has stopped. Retire a prerequisite before admitting its next dependent mutation. Absence alone is not sender-stop proof; the admission and retirement invariants must establish it.
 - Provider request-step retention is separate from [[purchases#Retention and closure|purchase-key replay retention]]. Compaction must preserve stable purchase identity, exact target and source correlation, and terminal replay evidence.
@@ -41,19 +41,23 @@ Match each completion to its original request. Distinguish confirmed failure fro
 
 [[stripeSchema#Stripe tables#Retained request context|Stripe schema]] owns request encoding. [[storage#Jazz transaction acceptance|Jazz acceptance]] owns local conflict handling. [[stripe#Remote execution and local acceptance|Stripe]] owns provider retry semantics and uncertainty examples. [[allowances#Report identity and replay|Usage replay]] remains separate from delivery deduplication.
 
-Current-state-only verification requires proof that the original sender cannot still change the observed state. Check this proof before provider reads and recheck it at local acceptance. A causally verified original execution can waive a redundant SDK-stop gate; a `verifiedResult` label alone cannot.
+Current-state-only verification requires proof that the original sender cannot still change the observed state. Check this proof before provider reads and recheck it at local acceptance. Causally verified original execution can waive a redundant SDK-stop gate; a result binding alone cannot.
 
 Causal verification can permit business acceptance before the SDK sender stops. It does not permit deleting that sender's retained request. Absence can imply completed transport only where enforced write and deletion invariants establish that fact.
 
 Restart does not distinguish a dead sender from a suspended sender. Synza adds no automatic takeover or elapsed-time proof. Missing sender-stop evidence keeps unsafe continuation blocked; this is a recovery limit, not proof of provider failure.
 
+Subscription sender state uses one nullable UUID revision. Each sender-state change changes the revision, so an active/stopped/active cycle cannot pass an old read fence. Customer actions use a stopped Boolean fenced by a fresh attempt token for each action. Neither needs a sender-stop timestamp.
+
 Customer Checkout expiry and schedule cancellation use the [[stripeSchema#Stripe tables#Customer association|cleanup checkpoint]]. Only the invocation that admits the action sends it. That invocation keeps the original retry key and cutoff. Later calls verify terminal state without resending. Match sender-completion writes and checkpoint retirement to the original attempt identity. Retain targets found only through discovery until verified retirement. Customer DELETE keeps its separate admission and deletion-verification barrier.
 
-**Open review:** retain current cross-call resend limits and stranded-sender recovery boundaries? Sender-stop requirements and no automatic takeover remain unchanged. [Retained-request recovery work](../../todo.md/stripeExecution.md#remote-mutation-recovery) owns the review.
+Customer profile UPDATE recovery can retire a stopped unknown action and converge the current accepted core snapshot with a new key. It does not verify or resend the obsolete profile. Creation and DELETE retain their separate evidence requirements.
 
 Accepted upgrade and cross-currency readers use native correlation rather than frozen wire bodies. Keep a schedule's temporary source-phase snapshot only while its update remains retryable. Enforce action retirement at its owning acceptance boundary, not through a generic pruner, history table, expiry policy, or new public API.
 
 Bind all subscription request steps to one immutable account and mode pair. Preserve the verified original upgrade invoice, original schedule, and source-cancellation checkpoint separately from mutable observations. A later `latest_invoice` or observed schedule association cannot replace these bindings.
+
+Derive pending verification from native result bindings and accepted progress, not a stored action outcome. Derive Product and Price from the verified exact-version mapping. Resolve source operation, item, and Price from the unique accepted source owner and its immutable applied terms.
 
 ### Catalog recovery limits
 
@@ -65,17 +69,19 @@ This exception does not change shared Product coordination, accepted verified ma
 
 A crash can lose context that was not retained. Automatic recovery across restart is not guaranteed. Manual reconciliation may be inconclusive and leave publication blocked. Missing evidence establishes neither noncreation nor confirmed failure.
 
-Stop the former publisher before reconciling its claim. Verify the original request identity, destination, and expected terms on the observed Stripe resource before accepting its mapping checkpoint and releasing the claim. Reconciliation does not send a replacement request or mark the version ready. If evidence is missing, the claim stays blocked.
+Stop the former publisher before reconciling its claim. Derive the original request identity from the claim and Product or Price phase. Verify destination and expected terms on the observed Stripe resource before accepting its mapping checkpoint and releasing the claim. Reconciliation sends no Stripe write and does not mark the version ready. Missing evidence keeps the claim blocked.
 
 For an unknown Product or Price creation outcome, establish the original result before starting a new create operation.
 
+Successful Product acceptance clears that pending phase and retains the native Product mapping. No separate pending result or outcome is needed.
+
 This recovery example starts with a paid Plan version that is not purchase-ready:
 
-1. Accept the Product result and retain its `verifiedResult` request entry.
-2. Fail to capture the dependent Price request. Send that request and lose its response.
-3. Stop the publisher, then reconcile the older verified Product request.
+1. Accept the Product mapping and clear its pending phase.
+2. Send the dependent Price request and lose its response.
+3. Stop the publisher and reconcile the observed Price against the claim-derived Price request identity and captured terms.
 
-Reconciliation fails with `BLOCKED`. Keep the claim and leave the version unready. A later attempt to publish this logical Plan remains blocked and sends no Product or Price write.
+Accept the Price mapping only if the evidence establishes that original result. The Product mapping alone proves neither Price creation nor noncreation. Otherwise keep the claim blocked and the version unready. Later publication sends no replacement create.
 
 Retain available facts until no longer needed to classify or recover the outcome. [[stripeSchema#Stripe tables#Publication recovery data|Stripe schema]] inventories their representation; it does not impose another persistence gate.
 
@@ -87,13 +93,24 @@ Retain available facts until no longer needed to classify or recover the outcome
 
 [[storage#Purchase admission|Purchase admission]] confirms local identity and occupancy before provider creation. Different keys cannot bypass logical-Plan occupancy or unresolved Group conflicts.
 
-Admission fixes the source assignment and exact target. First verified preparation fixes the source period and execution facts required by the action.
+Admission fixes the source assignment and exact target. First verified preparation fixes only the source facts required by the action.
 
-Accept preparation before any provider mutation, including cleanup, card configuration, cancellation, schedule work, or Checkout creation. First preparation after renewal may use the new period. Reentry and removal recovery cannot change the saved binding.
+Accept preparation before any provider mutation, including cleanup, card configuration, cancellation, schedule work, or Checkout creation. Reentry and removal recovery preserve the original action-specific binding.
+
+- Resume keeps its original source assignment and derives item and Price from the unique accepted source owner. It verifies current clearance without old-period equality.
+- Scheduling and paid-to-Free retain the original boundary.
+- Upgrade retains the original monetary context, period, proration instant, and invoice.
+- Cross-currency replacement retains the source boundary and separately verifies target payment.
+
+First preparation after renewal may use the new period where the action needs one. Keep prepared invoice, period, and anchor facts where required; do not copy immutable source-owner identities. Read-only consumers validate relevant native facts, not an entire retry body. Retryable schedule updates keep their frozen source phase until safe retirement.
 
 Missing or conflicting preparation blocks dependent mutations. Do not reconstruct the admission-period history from invoices or completed receipts. Delayed coverage verification uses the [[stripe#Payment coverage evidence|original paid invoice and complete provider lines]], not signed periods.
 
 For ordinary same-currency, same-interval upgrades, retain confirmed schedule-release and cancellation-clearing progress separately from payment. Accept local future-intent changes only after provider cleanup is confirmed. Interrupted work must not restore cleared intent or blindly repeat cleanup.
+
+Completed prerequisite progress never moves backward. On reentry, verify the completed prerequisite's current state or report a conflict. An old operation must not clear a later external cancellation, configuration change, or schedule by sending that prerequisite again.
+
+Retire each verified, stopped prerequisite and its wire inputs atomically with this progress. Do not replace supported automatic recovery elsewhere with an operator-only blocked path.
 
 No transaction spans provider cleanup, payment, and local acceptance. A failed prerequisite blocks the dependent upgrade; an unknown prerequisite requires reconciliation. Match delayed completions to their original step, including when cleanup succeeded but payment or local acceptance did not.
 
@@ -116,6 +133,8 @@ Block cleanup while a resource creator remains unknown or a sender can still cre
 Before admitting Customer DELETE, complete the current attempt's discovery and all pages. Close open Checkout Sessions and active or not-started schedules one target at a time. Retire stopped terminal targets; keep verified closures in that attempt only. An interruption before DELETE admission requires rediscovery.
 
 Admit the original Customer DELETE request only after its prerequisites are verified. That durable request is the restart barrier. Later attempts verify or resend the same idempotent DELETE without rediscovery or reconstruction of commercial history. A sufficient scoped deletion result needs no universal post-DELETE Subscription GET.
+
+Customer DELETE derives its target from the bound Customer. Verified deletion advances to a durable deleted-Customer phase instead of storing a separate pending outcome or result. Cleanup actions keep explicit targets only for Checkout Sessions and schedules.
 
 Removal verifies resource identity, ownership, closure, and sender safety, not purchase commercial terms. Purchase acceptance still requires full terms and payment verification. Final local deletion requires verified scoped Customer deletion and unchanged native Customer identity and `removalId`.
 
@@ -143,17 +162,17 @@ Lago illustrates [durable receipt](https://github.com/getlago/lago-api/blob/2355
 
 Each processing claim uses a fresh ownership token and claim time. Expiry derives from that time plus one uniform internal lease duration; changing the duration changes expiry for outstanding claims. Expiry permits replacement; it does not prove the previous worker stopped. Every completion or failure write checks current ownership. Claim replacement preserves the original receipt identity and `receivedAt`; it cannot authorize duplicate remote effects.
 
-Each accepted claim or reclaim moves eligible work to `processing` and increments `attemptCount` once. A successful attempt accepts local effects and `processed` together. A confirmed failed attempt returns to `pending` only when retry is safe and within budget; otherwise it becomes `blocked`. Leaving `processing` clears ownership. [[stripeSchema#Stripe tables#Webhook event|Webhook schema]] owns required and absent fields for each state.
+Each accepted claim or reclaim moves eligible work to `processing` and increments `attemptCount` once. A successful attempt accepts local effects and `processed` together. Normal processing failure becomes `blocked`; no transient-read failure branch returns it to pending. Leaving `processing` clears ownership. [[stripeSchema#Stripe tables#Webhook event|Webhook schema]] owns state fields.
 
 Processing retries, Stripe SDK retries, and Stripe redelivery are separate. Retry confirmed transient failures only where doing so preserves the original operation. Stripe mutations retain the original request identity and parameters under [[stripe#Remote execution and local acceptance|the retry-window rules]]. Lease expiry, interruption, and retry exhaustion prove neither remote failure nor permission to replace an operation. Reconcile uncertain remote outcomes and uncertain local acceptance rather than blindly repeating effects.
 
 Claim duration, processing-attempt budgets, concurrency, and cleanup bounds stay internal. Select finite bounds and verify their interaction against supported operation paths, indexed due-work discovery, and crash tests. Processing-attempt exhaustion stops automatic attempts and preserves blocked work and recovery evidence; it does not authorize deletion.
 
-The current database-only attempt helpers use a uniform 60-second lease, five accepted attempts, and a five-second retry delay. Eligible exhausted work becomes `blocked` without another claim or count increment. Unexpired ownership remains valid.
+The database-only attempt helpers use a uniform 60-second lease and five accepted attempts. Pending work is immediately eligible. Eligible exhausted work becomes `blocked` without another claim or count increment. Unexpired ownership remains valid.
 
-Only a trusted `transient_read_failure` classification permits another pending attempt within budget. Missing evidence, unknown processing outcomes, and other failures block. Current consumer errors do not prove this retry classification. Uncertain attempt persistence propagates without automatic retry or compensation.
+Missing evidence, unknown processing outcomes, and normal failures block. Uncertain attempt persistence propagates without automatic retry or compensation. Read-only discovery recovery below is separate from processing attempts.
 
-The processor discovers due work and expired claims in separate bounded, indexed batches, then processes claims sequentially. Uncertain completion preserves the claim for original-event reconciliation. Claim, processing-input, or failure-persistence errors outside item handling stop the loop; recovery never blindly repeats these operations.
+The processor discovers immediate pending work by status and first receipt time, and expired claims in a separate bounded, indexed batch. It processes claims sequentially. Uncertain completion preserves the claim for original-event reconciliation. Claim, input, or failure-persistence errors outside item handling stop the loop.
 
 Synza can reattempt the read-only discovery scan when native Jazz reports an `all` failure. Discard partial scan results and rebuild both queries. Before the first successful scan, stop after five failed scans, with waits of one, two, four, and eight seconds.
 

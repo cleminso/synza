@@ -9,16 +9,20 @@ import {
   reconcileCheckoutForRemoval,
 } from "#checkout/purchase.service.ts";
 import { isUnsentCheckout } from "#checkout/purchase.storage.ts";
-import { pendingActionChanges, readPendingAction } from "#internal/pendingAction.ts";
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeRequestOptions as settings } from "#internal/stripeRequest.ts";
 import { resourceId } from "#internal/stripeResource.ts";
-import { checkOperationCorrelation } from "#subscription/acceptedRequestEvidence.ts";
 import { recoverScheduleCreation } from "#subscription/paidTransition.provider.ts";
-import type { PurchaseOperation } from "#subscription/purchase.storage.ts";
-import { clearPurchaseAction } from "#subscription/purchaseAction.model.ts";
+import {
+  checkOperationCorrelation,
+  clearanceReached,
+  clearPurchaseAction,
+  readPurchaseSender,
+  type PurchaseOperation,
+} from "#subscription/purchase.storage.ts";
 
 import {
+  clearCustomerAction,
   connectStripeCustomer,
   customerPages,
   customerTransaction,
@@ -27,9 +31,9 @@ import {
   requireCustomer,
   unknownOutcome,
   type CustomerConnection,
+  type CustomerAction,
   type StripeCustomerOptions,
 } from "./customer.storage.ts";
-import { clearCustomerAction, type CustomerAction } from "./customerAction.model.ts";
 import { reconcileSync, sameCustomerDestination } from "./syncStripeCustomer.command.ts";
 
 type Targets = { checkoutSessionIds: string[]; scheduleIds: string[] };
@@ -61,19 +65,6 @@ const isMissing = (error: unknown) =>
   "code" in error &&
   error.code === "resource_missing";
 
-function deletionVerified(
-  association: NonNullable<Effect.Success<ReturnType<typeof readAssociation>>>,
-) {
-  const action = association.action;
-  return (
-    action?.kind === "deleteCustomer" &&
-    action.targetId === association.stripeCustomerId &&
-    action.resultId === association.stripeCustomerId &&
-    action.outcome === "verifiedResult" &&
-    !!action.senderFinishedAt
-  );
-}
-
 // @lat: [[stripeExecution#Customer removal coordination]]
 // Cleanup verifies resource ownership and sender safety, not commercial history.
 const readRemoval = Effect.fnUntraced(function* (
@@ -86,8 +77,6 @@ const readRemoval = Effect.fnUntraced(function* (
   if (operation.stripeCustomerId && association?.stripeCustomerId !== operation.stripeCustomerId)
     return yield* unknownOutcome("Stripe Customer changed during cleanup.");
   const action = association?.action;
-  if (action?.kind === "deleteCustomer" && action.targetId !== association?.stripeCustomerId)
-    return yield* unknownOutcome("The admitted Stripe Customer deletion target changed.");
   if (action && operation.scope && !sameCustomerDestination(action, operation.scope))
     return yield* unknownOutcome("Stripe cleanup destination changed.");
   const rows = yield* tx.all(
@@ -95,7 +84,8 @@ const readRemoval = Effect.fnUntraced(function* (
   );
   // DELETE is the durable prerequisite barrier. Do not rediscover or reconstruct
   // commercial history after its admission.
-  if (action?.kind === "deleteCustomer") return { association, rows };
+  if (action?.phase === "deleteCustomer" || action?.phase === "customerDeleted")
+    return { association, rows };
   for (const row of rows) {
     yield* checkOperationCorrelation(row).pipe(
       Effect.mapError(() => unknownOutcome("Original purchase correlation is invalid.")),
@@ -103,16 +93,14 @@ const readRemoval = Effect.fnUntraced(function* (
     if (operation.scope && row.accountId !== null && !sameCustomerDestination(row, operation.scope))
       return yield* unknownOutcome("Original purchase destination changed.");
     const sender = yield* Effect.try({
-      try: () => readPendingAction(row),
+      try: () => readPurchaseSender(row),
       catch: () => unknownOutcome("Original purchase sender evidence is invalid."),
     });
     if (sender) {
       if (
         !operation.scope ||
         !sameCustomerDestination(row, operation.scope) ||
-        sender.apiVersion !== settings.apiVersion ||
-        !sender.senderFinishedAt ||
-        sender.senderFinishedAt.getTime() < sender.firstAttemptAt.getTime()
+        !sender.senderRevision
       )
         return yield* unknownOutcome("Stripe purchase sender safety is unconfirmed.");
       if (!row.pendingActionKind)
@@ -137,7 +125,9 @@ const readRemoval = Effect.fnUntraced(function* (
     if (
       !association?.stripeCustomerId &&
       !isUnsentCheckout(row) &&
-      !(row.outcome === "terminalUnpaid" && row.outcomeReason === "REMOVAL_BEFORE_CHECKOUT") &&
+      !(
+        row.outcome === "closedWithoutActivation" && row.outcomeReason === "REMOVAL_BEFORE_CHECKOUT"
+      ) &&
       (row.checkoutSessionId || row.subscriptionId || row.sourceSubscriptionId || sender)
     )
       return yield* unknownOutcome("Stripe records have no verified Customer association.");
@@ -158,15 +148,19 @@ function linkedTargets(rows: readonly PurchaseOperation[], action?: CustomerActi
   return {
     checkoutSessionIds: unique([
       ...rows.map((row) => row.checkoutSessionId),
-      action?.kind === "expireCheckout" ? action.targetId : null,
+      action?.phase === "expireCheckout" ? action.targetId : null,
     ]),
     scheduleIds: unique([
       ...rows.flatMap((row) => [
         row.subscriptionScheduleId,
         row.originalScheduleId,
-        row.pendingActionKind === "releaseSchedule" ? row.pendingTargetId : null,
+        // readRemoval validates scope and sender stop. Retained clearance is
+        // not unfinished cleanup and must not rediscover an external schedule.
+        row.pendingActionKind === "releaseSchedule" && !clearanceReached(row, "scheduleReleased")
+          ? row.pendingTargetId
+          : null,
       ]),
-      action?.kind === "cancelSchedule" ? action.targetId : null,
+      action?.phase === "cancelSchedule" ? action.targetId : null,
     ]),
   };
 }
@@ -201,15 +195,12 @@ export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
   if (association?.stripeCustomerId) operation.stripeCustomerId = association.stripeCustomerId;
   const accept = Effect.fnUntraced(function* (tx: JazzTransaction) {
     const current = yield* readRemoval(tx, tables, operation);
-    if (current.association?.stripeCustomerId && !deletionVerified(current.association))
-      return yield* unknownOutcome("Required Stripe cleanup evidence is incomplete.");
     if (
-      !current.association?.stripeCustomerId &&
-      current.association?.action &&
-      (current.association.action.kind === "expireCheckout" ||
-        current.association.action.kind === "cancelSchedule" ||
-        current.association.action.outcome !== "confirmedFailure")
+      current.association?.stripeCustomerId &&
+      current.association.action?.phase !== "customerDeleted"
     )
+      return yield* unknownOutcome("Required Stripe cleanup evidence is incomplete.");
+    if (!current.association?.stripeCustomerId && current.association?.action)
       return yield* unknownOutcome("Stripe Customer creation is unconfirmed.");
     const now = yield* DateTime.nowAsDate;
     for (const row of current.rows) {
@@ -258,47 +249,28 @@ export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
       prerequisites,
     );
   });
-  if (association?.action?.kind === "deleteCustomer" && association.stripeCustomerId) {
+  if (
+    (association?.action?.phase === "deleteCustomer" ||
+      association?.action?.phase === "customerDeleted") &&
+    association.stripeCustomerId
+  ) {
     yield* deleteCustomer(association.stripeCustomerId);
     return accept;
   }
   if (
-    association?.action?.kind === "createCustomer" ||
-    association?.action?.kind === "syncCustomer"
+    association?.action?.phase === "createCustomer" ||
+    association?.action?.phase === "syncCustomer"
   ) {
-    if (association.action.outcome !== "confirmedFailure") {
-      if (!connection) return yield* unknownOutcome("Stripe destination is unavailable.");
-      yield* reconcileSync(options, connection, customerId, association.action);
-      association = yield* customerTransaction(db, (tx) => readAssociation(tx, tables, customerId));
-    } else if (association.action.kind === "syncCustomer") {
-      const original = association.action;
-      // @lat: [[stripeExecution#Completion and recovery]]
-      // A stopped rejection needs no profile acceptance, but must free the cleanup slot.
-      yield* customerTransaction(db, (tx) =>
-        Effect.gen(function* () {
-          yield* requireCustomer(tx, tables, customerId, removalId);
-          const current = yield* readAssociation(tx, tables, customerId);
-          const action = current?.action;
-          if (
-            !current ||
-            current.stripeCustomerId !== operation.stripeCustomerId ||
-            action?.requestId !== original.requestId ||
-            action.kind !== "syncCustomer" ||
-            !operation.scope ||
-            !sameCustomerDestination(action, operation.scope) ||
-            action.targetId !== current.stripeCustomerId ||
-            action.outcome !== "confirmedFailure" ||
-            !action.senderFinishedAt ||
-            action.senderFinishedAt.getTime() < action.firstAttemptAt.getTime()
-          )
-            return yield* unknownOutcome("The original rejected Stripe synchronization changed.");
-          yield* tx.update(tables.synza_stripe_customer, current.id, {
-            ...clearCustomerAction,
-            updatedAt: yield* DateTime.nowAsDate,
-          });
-        }),
+    if (
+      !association.action.senderStopped ||
+      !connection ||
+      !sameCustomerDestination(association.action, connection)
+    )
+      return yield* unknownOutcome(
+        "The original Stripe synchronization sender or destination is unconfirmed.",
       );
-    }
+    yield* reconcileSync(options, connection, customerId, association.action);
+    association = yield* customerTransaction(db, (tx) => readAssociation(tx, tables, customerId));
   }
   const purchases = yield* customerTransaction(db, (tx) =>
     tx.all(tables.synza_stripe_subscription.where({ customerId })),
@@ -310,7 +282,7 @@ export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
         !connection ||
         !association?.stripeCustomerId ||
         !purchase.pendingRequestId ||
-        !purchase.pendingSenderFinishedAt ||
+        !purchase.pendingSenderRevision ||
         !sameCustomerDestination(purchase, connection)
       )
         return yield* unknownOutcome("Original schedule creation sender is unconfirmed.");
@@ -334,8 +306,7 @@ export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
             rows.length !== 1 ||
             !current ||
             current.pendingRequestId !== purchase.pendingRequestId ||
-            current.pendingSenderFinishedAt?.getTime() !==
-              purchase.pendingSenderFinishedAt?.getTime() ||
+            current.pendingSenderRevision !== purchase.pendingSenderRevision ||
             current.sourceSubscriptionId !== purchase.sourceSubscriptionId ||
             current.sourceAssignmentId !== purchase.sourceAssignmentId ||
             (current.originalScheduleId !== null && current.originalScheduleId !== created.id)
@@ -472,7 +443,8 @@ const cleanupStep = Effect.fnUntraced(function* (
     if (
       action &&
       (!sameCustomerDestination(action, connection) ||
-        action.kind !== step.kind ||
+        (action.phase !== step.kind &&
+          !(step.kind === "deleteCustomer" && action.phase === "customerDeleted")) ||
         action.targetId !== step.target)
     )
       return yield* unknownOutcome("Another Customer action requires reconciliation.");
@@ -489,7 +461,8 @@ const cleanupStep = Effect.fnUntraced(function* (
     return { association, action };
   });
   const existing = (yield* customerTransaction(db, read)).action;
-  if (existing && step.kind !== "deleteCustomer" && !existing.senderFinishedAt)
+  if (existing?.phase === "customerDeleted") return;
+  if (existing && step.kind !== "deleteCustomer" && !existing.senderStopped)
     return yield* unknownOutcome("The original Stripe cleanup sender is active.");
   const observed = yield* Effect.tryPromise({ try: step.verify, catch: loadError });
   yield* Effect.uninterruptible(
@@ -508,39 +481,20 @@ const cleanupStep = Effect.fnUntraced(function* (
               firstAttemptAt: undefined,
             };
           const now = yield* DateTime.nowAsDate;
-          const identity = {
+          const action: CustomerAction = {
             requestId: crypto.randomUUID(),
+            phase: step.kind,
             targetId: step.target,
             accountId: connection.accountId,
             livemode: connection.livemode,
-            senderFinishedAt: observed ? now : null,
+            senderStopped: observed,
           };
-          const action: CustomerAction =
-            step.kind === "deleteCustomer"
-              ? {
-                  ...identity,
-                  kind: step.kind,
-                  outcome: observed ? "verifiedResult" : "unresolved",
-                  apiVersion: settings.apiVersion,
-                  recipeVersion: 1,
-                  firstAttemptAt: now,
-                  resultId: observed ? step.target : null,
-                  email: null,
-                  name: null,
-                  metadata: null,
-                  removedMetadataKeys: [],
-                }
-              : { ...identity, kind: step.kind };
           yield* tx.update(tables.synza_stripe_customer, current.association.id, {
             ...clearCustomerAction,
-            ...(action.kind === "deleteCustomer"
-              ? { ...pendingActionChanges(action), pendingResultId: action.resultId }
-              : {
-                  pendingRequestId: action.requestId,
-                  pendingSenderFinishedAt: action.senderFinishedAt,
-                }),
-            pendingActionKind: action.kind,
-            pendingTargetId: action.targetId,
+            pendingRequestId: action.requestId,
+            pendingSenderStopped: action.senderStopped,
+            pendingPhase: action.phase,
+            pendingTargetId: step.kind === "deleteCustomer" ? null : action.targetId,
             pendingAccountId: action.accountId,
             pendingLivemode: action.livemode,
             updatedAt: now,
@@ -572,7 +526,7 @@ const cleanupStep = Effect.fnUntraced(function* (
             if (current.action?.requestId !== admitted.action.requestId)
               return yield* unknownOutcome("The original cleanup action changed.");
             yield* tx.update(tables.synza_stripe_customer, current.association.id, {
-              pendingSenderFinishedAt: yield* DateTime.nowAsDate,
+              pendingSenderStopped: true,
             });
           }),
         );
@@ -585,12 +539,12 @@ const cleanupStep = Effect.fnUntraced(function* (
           const current = yield* read(tx);
           if (
             current.action?.requestId !== admitted.action.requestId ||
-            !current.action.senderFinishedAt
+            !current.action.senderStopped
           )
             return yield* unknownOutcome("The original cleanup action changed.");
           yield* tx.update(tables.synza_stripe_customer, current.association.id, {
             ...(step.kind === "deleteCustomer"
-              ? { pendingOutcome: "verifiedResult" as const, pendingResultId: step.target }
+              ? { pendingPhase: "customerDeleted" as const }
               : clearCustomerAction),
             updatedAt: yield* DateTime.nowAsDate,
           });
@@ -609,12 +563,8 @@ export const deleteStripeOwnedRecords = Effect.fnUntraced(function* (
   const { association, rows } = yield* readRemoval(tx, tables, { customerId, removalId });
   if (
     rows.some((row) => row.outcome === "unresolved") ||
-    (association?.stripeCustomerId && !deletionVerified(association)) ||
-    (!association?.stripeCustomerId &&
-      association?.action &&
-      (association.action.kind === "expireCheckout" ||
-        association.action.kind === "cancelSchedule" ||
-        association.action.outcome !== "confirmedFailure"))
+    (association?.stripeCustomerId && association.action?.phase !== "customerDeleted") ||
+    (!association?.stripeCustomerId && association?.action)
   )
     return yield* unknownOutcome("Required Stripe cleanup evidence is incomplete.");
   for (const row of yield* tx.all(tables.synza_stripe_invoice.where({ customerId })))

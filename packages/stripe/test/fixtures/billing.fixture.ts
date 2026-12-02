@@ -5,7 +5,7 @@ import { Jazz, type JazzDb } from "jazz-tools/effect";
 
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
 import { prepareStripeBilling, type StripeBillingOptions } from "#setup/stripe.runtime.ts";
-import { buildPurchaseRequest } from "#subscription/purchaseAction.model.ts";
+import { readPurchaseRequest } from "#subscription/paidTransition.storage.ts";
 import { startSynzaOperations } from "#test/synza/createSynza.ts";
 import type { SynzaContext } from "#test/synza/synza.binding.ts";
 import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
@@ -85,21 +85,20 @@ export const openWebhookStore = Effect.fnUntraced(function* () {
   return Jazz.fromDb(backend.db);
 });
 
-export const billingState = Effect.fnUntraced(function* (db: Pick<JazzDb, "all">) {
+export const billingState = Effect.fnUntraced(function* (
+  db: Pick<JazzDb, "all" | "serializableTransaction">,
+) {
   const products = yield* db.all(app.synza_products.orderBy("id"));
   const stripeCustomers = yield* db.all(app.synza_stripe_customer.orderBy("id"));
   const operations = yield* db.all(app.synza_stripe_subscription.orderBy("id"));
   const stripeSubscriptions = yield* Effect.forEach(operations, (operation) =>
-    buildPurchaseRequest(
-      operation,
-      products.find((version) => version.id === operation.planVersionId),
-      stripeCustomers.find((row) => row.customerId === operation.customerId)?.stripeCustomerId ??
-        undefined,
-    ).pipe(
-      // Invalid-fixture tests still inspect the unchanged raw native columns.
-      Effect.orElseSucceed(() => undefined),
-      Effect.map((action) => ({ ...operation, action })),
-    ),
+    db
+      .serializableTransaction((tx) => readPurchaseRequest(tx, app, operation))
+      .pipe(
+        // Invalid-fixture tests still inspect the unchanged raw native columns.
+        Effect.orElseSucceed(() => undefined),
+        Effect.map((action) => ({ ...operation, action })),
+      ),
   );
   return {
     customers: yield* db.all(app.synza_customers.orderBy("id")),

@@ -29,6 +29,10 @@ A nonempty `planIds` filter matches Customers with a current Subscription to any
 
 Get and list read local Customer state and summaries. They do not perform Customer setup or provider synchronization. Financial observations remain separate from Customer get/list results.
 
+Read-only consumers validate the native facts needed for their result. They do not require a complete pending transport body, obsolete profile snapshot, or unrelated action evidence.
+
+Where source attribution is needed, derive it from the unique accepted source owner and immutable applied terms. Pending request copies or outcome labels do not establish accepted billing facts.
+
 Backend-only queries trust the calling application. Pagination and Plan filters are not access controls. [[authorization#Native data access|Authorization]] owns responsibility for exposing results to untrusted clients.
 
 ## Customer summaries

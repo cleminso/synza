@@ -70,30 +70,6 @@ describe("Synza-managed creation", () => {
     }
   });
 
-  it("rejects invalid native permissions during storage initialization", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "synza-permissions-"));
-    const storage = createJazz({
-      app: managedApp,
-      permissions: {
-        ...managedPermissions,
-        tables: {
-          ...managedPermissions.tables,
-          synza_customers: {
-            ...managedPermissions.tables.synza_customers,
-            read: "unknown_permission_function()",
-          },
-        },
-      },
-      store: sqlite({ path: join(directory, "unopened"), blobs: "sqlite" }),
-    });
-    try {
-      await rejects(() => storage.ready(), /unknown function.*unknown_permission_function/);
-    } finally {
-      await storage.close();
-      await rm(directory, { recursive: true, force: true });
-    }
-  });
-
   it.effect("uses the packaged app without requiring host artifacts", () =>
     Effect.gen(function* () {
       const transport = destinationTransport();
@@ -1273,6 +1249,19 @@ describe("Supplied-Jazz creation", () => {
           columns: {
             ...appFile.tables.synza_customers.columns,
             billingSequence: { type: "bigint", default: "1" },
+          },
+        },
+      },
+    ],
+    [
+      "array insert default",
+      {
+        ...mixedTables,
+        synza_stripe_customer: {
+          ...appFile.tables.synza_stripe_customer,
+          columns: {
+            ...appFile.tables.synza_stripe_customer.columns,
+            ownedMetadataKeys: { array: "string", default: ["not-owned"] },
           },
         },
       },

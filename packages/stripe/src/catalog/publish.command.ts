@@ -7,12 +7,7 @@ import type Stripe from "stripe";
 import { retainCatalogVersions, type RetainedPlanVersion } from "synza/catalog";
 import { billingTransaction } from "synza/jazz";
 
-import { pendingActionChanges } from "#internal/pendingAction.ts";
-import {
-  stripeRequestOptions,
-  isWithinStripeRetryWindow,
-  stripeApiVersion,
-} from "#internal/stripeRequest.ts";
+import { stripeRequestOptions, isWithinStripeRetryWindow } from "#internal/stripeRequest.ts";
 import { completeListEffect } from "#internal/stripeResource.ts";
 
 import { prepareCatalog, type CatalogInputs } from "./prepare.ts";
@@ -21,12 +16,14 @@ import {
   CatalogPublicationError,
   claimPublication,
   ownedMapping,
+  clearPublicationAction,
+  publicationRequestId,
   stripeRead,
   type Destination,
   type MappingInsert,
   type PublicationTables,
+  type PublicationAction,
 } from "./publication.storage.ts";
-import { clearPublicationAction, type PublicationAction } from "./publicationAction.model.ts";
 import { matchesStripePrice, type PriceTerms } from "./stripePriceTerms.provider.ts";
 
 // @lat: [[stripe#Catalog publication]]
@@ -119,10 +116,8 @@ function checkpoint(
           ? clearPublicationAction
           : action
             ? {
-                ...pendingActionChanges(action),
-                pendingActionKind: action.kind,
+                pendingPhase: action.phase,
                 pendingProductName: action.productName,
-                pendingResultId: action.resultId,
               }
             : {}),
         updatedAt: yield* DateTime.nowAsDate,
@@ -158,38 +153,28 @@ const writeStripeCatalog = Effect.fnUntraced(function* <
 >(
   publication: Publication,
   operation: {
-    readonly route: string;
+    readonly phase: PublicationAction["phase"];
     readonly params: Params;
     readonly send: (params: Params, options: Stripe.RequestOptions) => Promise<Resource>;
     readonly verify: (resource: Resource) => Effect.Effect<boolean, VerificationError>;
     readonly record: (resource: Resource) => MappingUpdate;
-    readonly targetResourceId?: string | undefined;
   },
 ) {
   const { db, app, destination, planId, mappingId, claim } = publication;
-  const requestId = randomUUID();
+  // Each claim runs Product then Price once; SDK retries reuse that phase's key.
+  const requestId = publicationRequestId(claim, operation.phase);
+  const firstAttemptAt = yield* DateTime.nowAsDate;
   const requestParameters = {
     ...operation.params,
     metadata: { synza_catalog_request: requestId, synza_plan: planId },
   };
   const step: PublicationAction = {
     requestId,
-    outcome: "unresolved",
-    kind:
-      operation.route === "/v1/prices"
-        ? "createPrice"
-        : operation.targetResourceId
-          ? "updateProduct"
-          : "createProduct",
+    phase: operation.phase,
     productName:
       "name" in operation.params && typeof operation.params.name === "string"
         ? operation.params.name
         : null,
-    resultId: null,
-    apiVersion: stripeApiVersion,
-    recipeVersion: 1,
-    firstAttemptAt: yield* DateTime.nowAsDate,
-    senderFinishedAt: null,
   };
   // @lat: [[stripeExecution#Completion and recovery#Catalog recovery limits]]
   // Ownership is mandatory; request context capture is best-effort.
@@ -197,30 +182,24 @@ const writeStripeCatalog = Effect.fnUntraced(function* <
   yield* billingTransaction(db, (tx) => ownedMapping(tx, app, mappingId, claim));
   // Jazz waits can exhaust the window. Supplied-client SDK retries are an
   // accepted limitation: this boundary check cannot constrain those attempts.
-  if (!isWithinStripeRetryWindow(step.firstAttemptAt, yield* Clock.currentTimeMillis)) {
+  if (!isWithinStripeRetryWindow(firstAttemptAt, yield* Clock.currentTimeMillis)) {
     return yield* new CatalogPublicationError({
       code: "BLOCKED",
       message:
         "Stripe request is outside its original retry window. Reconcile before publishing again.",
     });
   }
-  const sent = yield* Effect.result(
-    Effect.tryPromise({
-      try: () =>
-        operation.send(requestParameters, { ...stripeRequestOptions, idempotencyKey: requestId }),
-      // A final response cannot rule out effects from an earlier SDK attempt.
-      catch: (cause) =>
-        new CatalogPublicationError({
-          code: "BLOCKED",
-          message: `Unknown Stripe outcome for request ${requestId}. Reconcile before publishing again.`,
-          cause,
-        }),
-    }),
-  );
-  const stopped = { ...step, senderFinishedAt: yield* DateTime.nowAsDate };
-  yield* Effect.ignore(checkpoint(publication, {}, stopped));
-  const resource = yield* Effect.fromResult(sent);
-  yield* checkpoint(publication, {}, { ...stopped, resultId: resource.id });
+  const resource = yield* Effect.tryPromise({
+    try: () =>
+      operation.send(requestParameters, { ...stripeRequestOptions, idempotencyKey: requestId }),
+    // A final response cannot rule out effects from an earlier SDK attempt.
+    catch: (cause) =>
+      new CatalogPublicationError({
+        code: "BLOCKED",
+        message: `Unknown Stripe outcome for request ${requestId}. Reconcile before publishing again.`,
+        cause,
+      }),
+  });
   if (
     typeof resource.id !== "string" ||
     resource.id.length === 0 ||
@@ -271,7 +250,7 @@ const ensureProduct = Effect.fnUntraced(function* (publication: Publication, nam
     return existing;
   }
   return yield* writeStripeCatalog(publication, {
-    route: productId ? `/v1/products/${productId}` : "/v1/products",
+    phase: "product",
     params: { name },
     send: (params, request) =>
       productId
@@ -280,7 +259,6 @@ const ensureProduct = Effect.fnUntraced(function* (publication: Publication, nam
     verify: (value) =>
       Effect.succeed(value.active && value.name === name && (!productId || value.id === productId)),
     record: (value) => ({ stripeProductId: value.id }),
-    targetResourceId: productId,
   });
 });
 
@@ -345,7 +323,7 @@ const ensurePrice = Effect.fnUntraced(function* (
   );
   if (matching) return matching;
   return yield* writeStripeCatalog(publication, {
-    route: "/v1/prices",
+    phase: "price",
     params: {
       product: productId,
       currency: terms.currency,

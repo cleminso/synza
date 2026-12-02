@@ -4,9 +4,8 @@ import { TestClock } from "effect/testing";
 import { JazzError, type JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
-import { readCustomerAction } from "#customer/customerAction.model.ts";
+import { readCustomerAction } from "#customer/customer.storage.ts";
 import { prepareStripeCustomerRemoval } from "#customer/removeStripeCustomer.command.ts";
-import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 
 import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
@@ -213,8 +212,8 @@ describe("Customer cleanup progress", () => {
                   );
                   if (
                     (failure === "stopWrite"
-                      ? rows[0]?.pendingActionKind === kind && !!rows[0].pendingSenderFinishedAt
-                      : rows[0]?.pendingActionKind === null) &&
+                      ? rows[0]?.pendingPhase === kind && rows[0].pendingSenderStopped
+                      : rows[0]?.pendingPhase === null) &&
                     (kind === "expireCheckout" ? expired : canceled)
                   ) {
                     rejectedCheckpoint = true;
@@ -235,20 +234,11 @@ describe("Customer cleanup progress", () => {
         assert.isFalse(deleted);
         const pending = (yield* billingState(db)).stripeCustomers[0]!;
         const original = readCustomerAction(pending)!;
-        assert.strictEqual(original.kind, kind);
+        assert.strictEqual(original.phase, kind);
         assert.strictEqual(original.targetId, kind === "expireCheckout" ? checkoutId : scheduleId);
         if (failure === "stopWrite" || failure === "staleCompletion")
-          assert.isNull(original.senderFinishedAt);
-        else assert.instanceOf(original.senderFinishedAt, Date);
-        for (const field of [
-          "pendingOutcome",
-          "pendingResultId",
-          "pendingApiVersion",
-          "pendingRecipeVersion",
-          "pendingFirstAttemptAt",
-        ] as const)
-          assert.isNull(pending[field]);
-        assert.notProperty(original, "outcome");
+          assert.isFalse(original.senderStopped);
+        else assert.isTrue(original.senderStopped);
         assert.notProperty(original, "firstAttemptAt");
 
         if (failure === "stopWrite" || failure === "staleCompletion") {
@@ -287,7 +277,7 @@ describe("Customer cleanup progress", () => {
           const changedEvidence =
             failure === "staleVerification"
               ? { pendingRequestId: successorId }
-              : { pendingSenderFinishedAt: null };
+              : { pendingSenderStopped: false };
           beforeTargetRead = async () => {
             beforeTargetRead = undefined;
             await run(
@@ -316,25 +306,21 @@ describe("Customer cleanup progress", () => {
         const association = after.stripeCustomers[0]!;
         const action = readCustomerAction(association)!;
         const expectedSteps = [
-          ["POST", `/v1/checkout/sessions/${checkoutId}/expire`, checkoutId],
-          ["POST", `/v1/subscription_schedules/${scheduleId}/cancel`, scheduleId],
-          ["DELETE", `/v1/customers/${stripeCustomerId}`, stripeCustomerId],
+          ["POST", `/v1/checkout/sessions/${checkoutId}/expire`],
+          ["POST", `/v1/subscription_schedules/${scheduleId}/cancel`],
+          ["DELETE", `/v1/customers/${stripeCustomerId}`],
         ];
-        assert.strictEqual(action.kind, "deleteCustomer");
-        assert(action.kind === "deleteCustomer");
+        assert.strictEqual(action.phase, "customerDeleted");
         assert.isFalse(requests.some((request) => request.route.startsWith("/v1/subscriptions")));
-        for (const entry of [action]) {
-          assert.isString(entry.requestId);
-          assert.strictEqual(entry.accountId, "acct_local");
-          assert.strictEqual(entry.livemode, false);
-          assert.strictEqual(entry.apiVersion, stripeRequestOptions.apiVersion);
-          assert.strictEqual(entry.outcome, "verifiedResult");
-          assert.strictEqual(entry.resultId, entry.targetId);
-        }
+        assert.isString(action.requestId);
+        assert.strictEqual(action.accountId, "acct_local");
+        assert.strictEqual(action.livemode, false);
+        assert.notProperty(action, "apiVersion");
+        assert.strictEqual(action.targetId, stripeCustomerId);
         const mutations = requests.filter((request) => request.method !== "GET");
         assert.deepStrictEqual(
           mutations.map((request) => [request.method, request.route]),
-          expectedSteps.slice(0, 3).map(([method, route]) => [method, route]),
+          expectedSteps,
         );
         const cancellation = mutations.find((request) => request.route.endsWith("/cancel"))!;
         assert.deepStrictEqual(Object.fromEntries(new URLSearchParams(cancellation.body)), {
@@ -365,7 +351,7 @@ describe("Customer cleanup progress", () => {
         assert.deepStrictEqual(replayed.subscriptions, before.subscriptions);
         assert.deepStrictEqual(replayed.entitlements, before.entitlements);
 
-        // Inspect raw stored JSON, not a decoder that can discard excess fields.
+        // Inspect stored rows, not decoded actions that can discard excess fields.
         assert.notProperty(pending, "retainedRequests");
         assert.notProperty(association, "retainedRequests");
       }),

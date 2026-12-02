@@ -16,7 +16,12 @@ export type PurchaseOperationFacts = {
   readonly requestKey: string | null;
   readonly requestedTransition: "selectPlan" | "resume";
   readonly requestedPlanId: string | null;
-  readonly outcome: "unresolved" | "scheduled" | "accepted" | "confirmedFailure" | "terminalUnpaid";
+  readonly outcome:
+    | "unresolved"
+    | "scheduled"
+    | "accepted"
+    | "confirmedFailure"
+    | "closedWithoutActivation";
   readonly sourceAssignmentId: string | null;
   readonly resultAssignmentId: string | null;
   readonly recordedAt: Date;

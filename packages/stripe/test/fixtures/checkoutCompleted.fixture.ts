@@ -5,15 +5,13 @@ import type Stripe from "stripe";
 import { upsertCustomer } from "synza/effect";
 
 import {
-  checkoutRoute,
   operationMetadataKey,
   productMetadataKey,
   requestMetadataKey,
   versionMetadataKey,
 } from "#checkout/purchase.storage.ts";
-import { pendingActionChanges } from "#internal/pendingAction.ts";
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
-import type { PurchaseRequest as RequestStep } from "#subscription/purchaseAction.model.ts";
+import type { PurchaseRequest as RequestStep } from "#subscription/paidTransition.storage.ts";
 
 import { app } from "./generatedHost/jazz.generated.ts";
 import { makeInvoicePaidTransport, seedInvoicePaid } from "./invoicePaid.fixture.ts";
@@ -66,14 +64,10 @@ export const seedCheckoutCompleted = Effect.fnUntraced(function* (db: JazzDb) {
       };
       const request = {
         requestId,
-        outcome: "unresolved",
         accountId: "acct_local",
         livemode: false,
-        method: "POST",
-        route: checkoutRoute,
-        apiVersion: stripeApiVersion,
         firstAttemptAt: now,
-        senderFinishedAt: now,
+        senderRevision: crypto.randomUUID(),
         step: undefined,
         targetResourceId: undefined,
         observedResourceId: undefined,
@@ -93,14 +87,10 @@ export const seedCheckoutCompleted = Effect.fnUntraced(function* (db: JazzDb) {
         },
       } satisfies RequestStep;
       yield* tx.update(app.synza_stripe_subscription, operation.id, {
-        ...pendingActionChanges({
-          ...request,
-          recipeVersion: 1,
-          senderFinishedAt: now,
-        }),
+        pendingRequestId: request.requestId,
+        pendingFirstAttemptAt: request.firstAttemptAt,
+        pendingSenderRevision: request.senderRevision,
         pendingActionKind: "checkout",
-        pendingPriceId: history.stripePriceId,
-        pendingProductId: history.stripeProductId,
         pendingSuccessUrl: "https://example.test/success",
         pendingCancelUrl: "https://example.test/cancel",
       });

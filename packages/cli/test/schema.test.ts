@@ -149,7 +149,7 @@ it("generates native billing definitions and denies every direct client operatio
   expect(source).not.toMatch(/from ["'](?:synza|@synza\/stripe)/);
   expect(source).toContain('from "jazz-tools"');
   expect(source).toContain("s.table(");
-  expect(source).toContain("pendingRemovedMetadataKeys: s.array(s.string()).optional()");
+  expect(source).toContain("ownedMetadataKeys: s.array(s.string()).default([])");
   expect(source).toContain(`      ["__proto__"]: s.json().default({
         ["__proto__"]: {
           safe: true,

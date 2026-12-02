@@ -88,7 +88,7 @@ const openStore = Effect.fnUntraced(function* () {
 });
 
 describe("automatic HTTP Customer setup", () => {
-  it.live.each(["accepted", "scheduled", "confirmedFailure", "terminalUnpaid"] as const)(
+  it.live.each(["accepted", "scheduled", "confirmedFailure", "closedWithoutActivation"] as const)(
     "replays core $outcome without navigation or provider execution",
     (outcome) =>
       Effect.gen(function* () {
@@ -230,8 +230,8 @@ describe("automatic HTTP Customer setup", () => {
 
   // @lat: [[purchases#Reentry and replay]]
   it.live.each(
-    (["accepted", "scheduled", "confirmedFailure", "terminalUnpaid"] as const).flatMap((outcome) =>
-      [false, true].map((removing) => ({ outcome, removing })),
+    (["accepted", "scheduled", "confirmedFailure", "closedWithoutActivation"] as const).flatMap(
+      (outcome) => [false, true].map((removing) => ({ outcome, removing })),
     ),
   )("replays $outcome intent without setup when removing=$removing", ({ outcome, removing }) =>
     Effect.gen(function* () {

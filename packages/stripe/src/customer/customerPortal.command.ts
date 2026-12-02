@@ -43,7 +43,9 @@ const readPortalAssociation = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       yield* requireCustomer(tx, options.tables, customerRowId, null);
       const association = yield* readAssociation(tx, options.tables, customerRowId);
-      return association?.stripeCustomerId;
+      return association?.action?.phase === "createCustomer"
+        ? undefined
+        : association?.stripeCustomerId;
     }),
   ).pipe(Effect.mapError((error) => new SynzaError(error)));
 });

@@ -8,7 +8,7 @@ import type Stripe from "stripe";
 
 import { upsertCustomer } from "synza/effect";
 
-import { readCustomerAction, customerSyncParameters } from "#customer/customerAction.model.ts";
+import { readCustomerAction } from "#customer/customer.storage.ts";
 import { synchronizeCustomer } from "#customer/syncStripeCustomer.command.ts";
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
 
@@ -72,8 +72,11 @@ function makePortalTransport() {
         data = { id: "acct_local", object: "account" };
       } else if (method === "GET" && url.pathname === "/v1/balance") {
         data = { object: "balance", livemode: false };
-      } else if (method === "POST" && url.pathname === "/v1/customers") {
-        await transport.beforeCustomerCreate?.();
+      } else if (
+        method === "POST" &&
+        ["/v1/customers", "/v1/customers/cus_portal"].includes(url.pathname)
+      ) {
+        if (url.pathname === "/v1/customers") await transport.beforeCustomerCreate?.();
         const parameters = new URLSearchParams(body);
         data = {
           id: "cus_portal",
@@ -136,7 +139,7 @@ const associateCustomer = Effect.fnUntraced(function* (db: JazzDb, rowId: string
 // Real Jazz acceptance and Stripe SDK transport doubles, not live portal evidence.
 describe("trusted configured Customer portal", () => {
   // @lat: [[stripe#Customer lifecycle]]
-  it.effect("clears an explicit empty metadata key despite an empty effective checkpoint", () =>
+  it.effect("clears an explicit empty metadata key without previous ownership", () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
       const customer = yield* seedCustomer(db);
@@ -146,10 +149,6 @@ describe("trusted configured Customer portal", () => {
           yield* tx.insert(app.synza_stripe_customer, {
             customerId: customer.id,
             stripeCustomerId: "cus_portal",
-            syncedEmail: customer.email,
-            syncedName: customer.name,
-            syncedMetadata: {},
-            profileSyncedAt: new Date(0),
             recordedAt: new Date(0),
             updatedAt: new Date(0),
           });
@@ -200,7 +199,7 @@ describe("trusted configured Customer portal", () => {
       assert.strictEqual(remoteMetadata.unrelated, "preserve");
       const state = yield* billingState(db);
       assert.deepStrictEqual(state.customers[0]!.metadata, { clear: "" });
-      assert.deepStrictEqual(state.stripeCustomers[0]!.syncedMetadata, {});
+      assert.deepStrictEqual(state.stripeCustomers[0]!.ownedMetadataKeys, ["clear"]);
       assert.isNull(state.stripeCustomers[0]!.pendingRequestId);
     }),
   );
@@ -267,20 +266,14 @@ describe("trusted configured Customer portal", () => {
           ok(typeof key === "string");
           assert.deepInclude(action, {
             requestId: key,
-            outcome: "unresolved",
-            kind: "createCustomer",
+            phase: "createCustomer",
+            senderStopped: false,
             accountId: "acct_local",
             livemode: false,
           });
-          assert.deepStrictEqual(customerSyncParameters(action, customer.id), {
-            email: customer.email ?? undefined,
-            name: customer.name ?? undefined,
-            metadata: {
-              organization: "local",
-              synza_customer_id: customer.id,
-              synza_customer_request_id: key,
-            },
-          });
+          assert.deepStrictEqual(association.ownedMetadataKeys, ["organization"]);
+          assert.notProperty(action, "email");
+          assert.notProperty(action, "metadata");
         };
         transport.beforePortal = async () => {
           const state = await run(billingState(db));
@@ -288,14 +281,9 @@ describe("trusted configured Customer portal", () => {
           assert.include(state.stripeCustomers[0], {
             customerId: customer.id,
             stripeCustomerId: "cus_portal",
-            syncedEmail: customer.email,
-            syncedName: customer.name,
           });
-          assert.deepStrictEqual(state.stripeCustomers[0]!.syncedMetadata, {
-            organization: "local",
-          });
+          assert.deepStrictEqual(state.stripeCustomers[0]!.ownedMetadataKeys, ["organization"]);
           assert.isUndefined(readCustomerAction(state.stripeCustomers[0]!));
-          assert.isNotNull(state.stripeCustomers[0]!.profileSyncedAt);
         };
         const callbacks: unknown[] = [];
         const billing = yield* startStripeBilling({
@@ -325,7 +313,7 @@ describe("trusted configured Customer portal", () => {
   );
 
   // @lat: [[provider#Customer synchronization]]
-  it.effect.each(["stopped", "verifiedWithoutStop", "metadataWithoutStop"] as const)(
+  it.effect.each(["stopped", "active"] as const)(
     "requires stopped synchronization before retiring %s evidence",
     (scenario) =>
       Effect.gen(function* () {
@@ -344,7 +332,7 @@ describe("trusted configured Customer portal", () => {
                   const rows = yield* tx.all(
                     app.synza_stripe_customer.where({ customerId: customer.id }),
                   );
-                  if (rows[0]?.stripeCustomerId === "cus_portal") {
+                  if (rows[0]?.stripeCustomerId === "cus_portal" && rows[0].pendingPhase === null) {
                     rejectedCheckpoint = true;
                     return yield* new JazzError({
                       operation: "update",
@@ -367,7 +355,7 @@ describe("trusted configured Customer portal", () => {
         assert.isTrue(rejectedCheckpoint);
         const interrupted = yield* billingState(db);
         assert.lengthOf(interrupted.stripeCustomers, 1);
-        assert.isNull(interrupted.stripeCustomers[0]!.stripeCustomerId);
+        assert.strictEqual(interrupted.stripeCustomers[0]!.stripeCustomerId, "cus_portal");
         const action = readCustomerAction(interrupted.stripeCustomers[0]!)!;
         const key = transport.requests.find((request) => request.path === "/v1/customers")!.headers[
           "Idempotency-Key"
@@ -375,22 +363,17 @@ describe("trusted configured Customer portal", () => {
         ok(typeof key === "string");
         assert.deepInclude(action, {
           requestId: key,
-          outcome: "verifiedResult",
-          resultId: "cus_portal",
+          phase: "createCustomer",
+          targetId: "cus_portal",
+          senderStopped: true,
         });
-        assert.instanceOf(action.senderFinishedAt, Date);
         assert.isEmpty(transport.requests.filter((request) => request.path === portalRoute));
         assert.deepStrictEqual({ ...interrupted, stripeCustomers: before.stripeCustomers }, before);
 
-        // @lat: [[stripeSchema#Stripe tables#Retained request context]]
-        assert.notProperty(interrupted.stripeCustomers[0]!, "retainedRequests");
         if (scenario !== "stopped") {
           yield* db.serializableTransaction((tx) =>
             tx.update(app.synza_stripe_customer, interrupted.stripeCustomers[0]!.id, {
-              pendingSenderFinishedAt: null,
-              ...(scenario === "metadataWithoutStop"
-                ? { pendingOutcome: "unresolved", pendingResultId: null }
-                : {}),
+              pendingSenderStopped: false,
             }),
           );
           const beforeRecovery = yield* billingState(db);

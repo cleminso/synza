@@ -34,7 +34,7 @@ The snapshot registration subscribes to exactly these events for the selected op
 | `invoice.created`, `invoice.updated`, `invoice.finalized`, `invoice.deleted` | Refresh basic invoice history, including draft deletion. Preserve deletion evidence against stale deliveries. |
 | `invoice.paid`, `invoice.payment_failed`, `invoice.voided`, `invoice.marked_uncollectible` | Verify payment outcome or failure facts and refresh basic invoice state. |
 | `payment_method.attached`, `payment_method.updated`, `payment_method.automatically_updated`, `payment_method.detached` | Maintain saved-method associations and summaries without changing assignments. |
-| `customer.updated` | Refresh Customer invoice payment defaults, not authoritative core profile values or outbound synchronization checkpoints. |
+| `customer.updated` | Refresh Customer invoice payment defaults, not authoritative core profile values or outbound metadata ownership. |
 | `subscription_schedule.created`, `subscription_schedule.updated`, `subscription_schedule.released`, `subscription_schedule.completed`, `subscription_schedule.canceled`, `subscription_schedule.aborted` | Reconcile schedule identity, future phases, release, completion, cancellation, and interruption. These events do not themselves accept target activation. |
 
 Invoice lifecycle events refresh basic summaries. [[stripe#Subscription operations|Unpaid upgrade closure]] can read payment allocations separately.
@@ -55,7 +55,9 @@ Do not subscribe to all events. Async Checkout payment events, `subscription_sch
 
 Upgrade and schedule notifications identify the original operation and trigger independent outcome verification. They do not require historical terms to match the captured request. Retain resource and request correlation before acknowledgment under [[stripeExecution#Processing and recovery decisions|durable recovery]].
 
-Verify the original invoice, payment outcome, applied terms, and service period separately. Schedule verification uses current provider terms and the captured operation; retain source, closure, outstanding-invoice, and successor checks. A delayed event must not overwrite newer accepted intent. [[stripe#Subscription operations|Invoice identification]] still permits exact metadata correlation without an original event request key.
+Verify the original invoice, payment outcome, applied terms, and service period separately. Schedule verification uses current provider terms and captured intent. Apply the exact [[stripe#Subscription operations|pre-boundary closure rules]], not a blanket any-invoice veto. A delayed event must not overwrite newer accepted intent. Exact metadata correlation can still identify the original invoice without an event request key.
+
+Use [[stripeSchema#Stripe tables#Subscription linkage|native source identity and progress]] and [[stripeExecution#Subscription change coordination|coordination rules]] for prerequisite retirement and sender fencing.
 
 Renewal notifications identify the original invoice and operation. [[stripe#Payment coverage evidence|Renewal verification]] uses those identities.
 
@@ -65,7 +67,7 @@ Resolve a detached PaymentMethod's existing local associations by scoped Payment
 
 Retain terminal detachment through native method identity, event type, and destination on the shared receipt. Every saved-method acceptance checks this evidence, including pending and blocked receipts. Detachment without an owner creates no Customer or saved-method row. Customer removal does not remove this shared evidence.
 
-Refresh Customer invoice defaults separately from Subscription defaults. For a verified Subscription, update every correctly Customer-bound operation whose target `subscriptionId` matches. A `sourceSubscriptionId` match alone does not select a target projection. Preserve captured intent, terminal outcomes, assignments, and outbound profile checkpoints.
+Refresh Customer invoice defaults separately from Subscription defaults. For a verified Subscription, update every correctly Customer-bound operation whose target `subscriptionId` matches. A `sourceSubscriptionId` match alone does not select a target projection. Preserve captured intent, terminal outcomes, assignments, and owned metadata keys.
 
 Capture the saved-method or default owner's local revision before provider reads. Acceptance checks the revision, ownership, and complete target-operation membership. Advance revisions with accepted observations. Changed preparation requires fresh provider reads outside database-only retries. Receipt claim ownership and event timestamps do not establish cross-event freshness.
 
@@ -73,7 +75,7 @@ Retain signed draft-deletion identity before acknowledgment, without the draft s
 
 Complete deletion and any existing draft's soft deletion atomically. If no invoice row exists, create none. Every invoice writer checks scoped completed-deletion receipts during acceptance. Keep revision fencing for competing observations; stale work must not restore a deleted invoice.
 
-Checkout expiration, abandonment, and timeouts do not prove terminal unpaid closure under [[provider#Verification and uncertain outcomes|verification rules]].
+Checkout expiration, abandonment, and timeouts alone do not prove closure without activation under [[provider#Verification and uncertain outcomes|verification rules]]. Read-only consumers use relevant native action facts, not complete retry bodies. Source termination can be accepted independently while target closure remains blocked.
 
 ### Stripe behavior
 

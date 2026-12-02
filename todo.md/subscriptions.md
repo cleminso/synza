@@ -12,6 +12,14 @@ Complete Plan selection, accepted assignments, and reconciliation for existing C
 
 Agreed transition executors preserve captured intent through continuation and removal.
 
+- [x] [done] Simplify subscription recovery state while preserving closure and retry safety.
+  - Contracts: [source preparation](../lat.md/architecture/stripeExecution.md#subscription-change-coordination), [Stripe closure](../lat.md/interfaces/stripe.md#subscription-operations), and [purchase closure](../lat.md/domain/purchases.md#retention-and-closure).
+  - Outcome: derived identities, native progress, and sender revisions reduce retained state under [Subscription linkage](../lat.md/architecture/stripeSchema.md#subscription-linkage). Required retry inputs remain; completed-step reentry preserves later intent.
+  - Resume outcome: current clearance replaces old-period equality, and retired prerequisites preserve progress through acceptance under [source preparation](../lat.md/architecture/stripeExecution.md#subscription-change-coordination).
+  - Closure outcome: reasoned `closedWithoutActivation` replaces `terminalUnpaid`. [Stripe closure](../lat.md/interfaces/stripe.md#subscription-operations) removes the blanket invoice veto and permits historical paid allocations without weakening positive acceptance.
+  - Evidence: [source preparation](../packages/stripe/test/subscription/preparedSource.test.ts), [old-intent protection](../packages/stripe/test/subscription/scheduleState.test.ts), [schedule closure](../packages/stripe/test/subscription/scheduleNotification.test.ts), [upgrade closure](../packages/stripe/test/subscription/upgradePurchase.test.ts), and [sender ownership](../packages/stripe/test/subscription/senderOwnership.test.ts).
+  - Limits: native Jazz and Stripe doubles establish local behavior only. Incompatible-upgrade recovery, live Stripe, abrupt crash, and existing-store migration remain unverified or excluded. Refunds remain host-managed; no financial mutation, automatic takeover, or public recovery API is added.
+
 - [x] [done] Replace saved purchase input with retained native identity and request-owned Checkout destinations.
   - Contracts: [Purchases](../lat.md/domain/purchases.md) and [Return destinations](../lat.md/interfaces/billingApi.md#return-destinations).
   - Outcome: same-key replay matches native `requestedPlanId` without a new Catalog read; exact target, source, and outcome remain stable. No saved purchase-input JSON, base, or operation-level URLs remain.

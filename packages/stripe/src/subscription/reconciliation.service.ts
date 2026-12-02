@@ -1,4 +1,4 @@
-import { DateTime, Effect, Predicate, Schema } from "effect";
+import { DateTime, Effect, Equal, Predicate } from "effect";
 import type { JazzError, JazzTransaction } from "jazz-tools/effect";
 
 import { billingOperationError, SynzaError } from "synza/error";
@@ -21,7 +21,6 @@ import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { completeListEffect, resourceId } from "#internal/stripeResource.ts";
 import { readInvoiceRevision } from "#invoice/projection.storage.ts";
 
-import { checkOperationCorrelation, retireAcceptedAction } from "./acceptedRequestEvidence.ts";
 import { verifySubscriptionEvidence } from "./evidence.provider.ts";
 import { recordVerifiedInvoice } from "./invoiceEvidence.storage.ts";
 import {
@@ -30,9 +29,12 @@ import {
   readAssignmentObservation,
 } from "./observation.storage.ts";
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
-import { UpgradeParametersSchema } from "./paidTransition.storage.ts";
-import { readPurchaseRequest } from "./purchase.storage.ts";
-import { samePurchaseRequest, type PurchaseRequest } from "./purchaseAction.model.ts";
+import { checkOperationCorrelation, retireAcceptedAction } from "./purchase.storage.ts";
+import {
+  incompletePurchaseEvidenceError,
+  readPurchaseActionIdentity,
+  readPurchaseSource,
+} from "./purchase.storage.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import { readAppliedTerms, readPreparedSource } from "./subscriptionFacts.ts";
 import { verifyAppliedSubscriptionTerms, verifyPrice } from "./terms.provider.ts";
@@ -95,19 +97,11 @@ const readOperation = Effect.fnUntraced(function* (
   return rows[0];
 });
 
-const sameRequests = (left: PurchaseRequest | undefined, right: PurchaseRequest | undefined) =>
-  left && right
-    ? samePurchaseRequest(left, right) &&
-      left.senderFinishedAt?.getTime() === right.senderFinishedAt?.getTime() &&
-      left.outcome === right.outcome &&
-      left.observedResourceId === right.observedResourceId
-    : left === right;
-
 // @lat: [[subscriptions#Conflicting and future changes]]
 // Pending updates can leave target metadata on a Subscription that still bills
 // the source. A cross-currency cancellation also carries replacement metadata.
 // Follow exact retained request and assignment ownership, never the newest operation.
-export const resolveSourceObservationOwner = Effect.fnUntraced(function* (
+const resolveSourceObservationOwner = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: PaidPurchaseTables,
   requested: ReconciliationInput,
@@ -134,7 +128,7 @@ export const resolveSourceObservationOwner = Effect.fnUntraced(function* (
     return undefined;
   if (
     (observed.outcome !== "unresolved" &&
-      observed.outcome !== "terminalUnpaid" &&
+      observed.outcome !== "closedWithoutActivation" &&
       !(observed.outcome === "accepted" && observesReplacementSource)) ||
     observed.requestedTransition !== "selectPlan" ||
     !observed.sourceAssignmentId ||
@@ -169,21 +163,24 @@ export const resolveSourceObservationOwner = Effect.fnUntraced(function* (
         expected.planVersionId !== target.id))
   )
     return yield* Effect.fail(unknownEvidence());
-  const request = yield* readPurchaseRequest(tx, tables, observed);
+  const request = yield* readPurchaseActionIdentity(observed).pipe(
+    Effect.mapError(unknownEvidence),
+  );
   yield* checkOperationCorrelation(observed, request).pipe(Effect.mapError(unknownEvidence));
   const upgrade = request?.step === "upgrade" ? request : undefined;
+  const { owner } = yield* readPurchaseSource(tx, tables, observed);
   const context = yield* Effect.try({
-    try: () => readPreparedSource(observed),
-    catch: unknownEvidence,
+    try: () => readPreparedSource(observed, true),
+    catch: incompletePurchaseEvidenceError,
   });
-  if (!context) return yield* Effect.fail(unknownEvidence());
   const mutation =
     request &&
     (crossCurrency
       ? ["cancelAtPeriodEnd"]
       : ["upgrade", "clearCancellation", "configureCardCollection"]
     ).includes(request.step ?? "");
-  const completed = observed.outcome === "accepted" || observed.outcome === "terminalUnpaid";
+  const completed =
+    observed.outcome === "accepted" || observed.outcome === "closedWithoutActivation";
   if (completed) {
     if (
       (crossCurrency ? !observed.sourceCancellationRequestId : !observed.upgradeRequestId) ||
@@ -197,83 +194,36 @@ export const resolveSourceObservationOwner = Effect.fnUntraced(function* (
   // @lat: [[stripeExecution#Completion and recovery]]
   // Source lifecycle reads use current cancellation state, not causal execution
   // evidence. Retained senders must stop even when their result is verified.
-  if (crossCurrency && request && !request.senderFinishedAt)
+  if (crossCurrency && request && !request.senderRevision)
     return yield* Effect.fail(unknownEvidence());
   if (!completed && mutation && request) {
-    const metadata = request.parameters?.metadata;
     const step = request.step;
     // A verified label on unresolved business work does not replace original
     // execution evidence or authorize a current-state-only observation.
-    if (!request.parameters) return yield* Effect.fail(unknownEvidence());
     if (
       step === "cancelAtPeriodEnd" &&
-      (Object.keys(request.parameters!).length !== 2 ||
-        request.parameters!.cancel_at_period_end !== true ||
-        request.outcome === "confirmedFailure" ||
-        (request.observedResourceId !== undefined &&
-          request.observedResourceId !== observed.sourceSubscriptionId))
+      request.observedResourceId !== undefined &&
+      request.observedResourceId !== observed.sourceSubscriptionId
     )
       return yield* Effect.fail(unknownEvidence());
     if (
       !request.firstAttemptAt ||
-      request.method !== "POST" ||
-      request.route !== `/v1/subscriptions/${observed.sourceSubscriptionId}` ||
       request.targetResourceId !== observed.sourceSubscriptionId ||
-      request.apiVersion !== stripeRequestOptions.apiVersion ||
-      !Predicate.isObject(metadata) ||
-      Object.keys(metadata).length !== 4 ||
-      metadata.synza_operation_id !== observed.id ||
-      metadata.synza_plan_version_id !== target.id ||
-      metadata.synza_request_id !== request.requestId ||
       (expected &&
         (request.accountId !== expected.accountId || request.livemode !== expected.livemode))
     )
       return yield* Effect.fail(unknownEvidence());
-    if (
-      step === "clearCancellation" &&
-      (Object.keys(request.parameters!).length !== 2 ||
-        request.parameters!.cancel_at_period_end !== false)
-    )
-      return yield* Effect.fail(unknownEvidence());
-    if (step === "configureCardCollection") {
-      const payment = request.parameters!.payment_settings;
-      if (
-        Object.keys(request.parameters!).length !== 2 ||
-        !Predicate.isObject(payment) ||
-        Object.keys(payment).length !== 1 ||
-        !Array.isArray(payment.payment_method_types) ||
-        payment.payment_method_types.length !== 1 ||
-        payment.payment_method_types[0] !== "card"
-      )
-        return yield* Effect.fail(unknownEvidence());
-    }
   }
-  const operations = yield* tx.all(
-    tables.synza_stripe_subscription.where({ customerId: observed.customerId }),
-  );
-  const owners = operations.filter(
-    (row) =>
-      row.outcome === "accepted" &&
-      row.resultAssignmentId === source.id &&
-      row.planVersionId === sourceVersion.id &&
-      row.subscriptionId === observed.sourceSubscriptionId &&
-      row.requestedTransition === "selectPlan" &&
-      row.sourceAssignmentId !== source.id,
-  );
-  if (owners.length !== 1 || !owners[0] || owners[0].id !== context.operationId)
+  if (
+    upgrade &&
+    !completed &&
+    (!context.invoiceId ||
+      observed.pendingProrationSecond === null ||
+      !Number.isSafeInteger(observed.pendingProrationSecond) ||
+      observed.pendingProrationSecond < context.periodStartsAt ||
+      observed.pendingProrationSecond >= context.boundary)
+  )
     return yield* Effect.fail(unknownEvidence());
-  const owner = owners[0];
-  const applied = yield* Effect.try({
-    try: () => readAppliedTerms(owner, true),
-    catch: unknownEvidence,
-  });
-  if (upgrade && !completed) {
-    const parameters = yield* Schema.decodeUnknownEffect(UpgradeParametersSchema, {
-      onExcessProperty: "error",
-    })(upgrade.parameters).pipe(Effect.mapError(unknownEvidence));
-    if (parameters.items[0].id !== applied.subscriptionItemId)
-      return yield* Effect.fail(unknownEvidence());
-  }
   return { observed, request, owner, sourceVersion, boundary: context.boundary, crossCurrency };
 });
 
@@ -502,7 +452,9 @@ const readReconciliation = Effect.fnUntraced(function* (
     sourceTerms.priceId !== sourceMapping.stripePriceId
   )
     return yield* Effect.fail(unknownEvidence());
-  const request = yield* readPurchaseRequest(tx, tables, operation);
+  const request = yield* readPurchaseActionIdentity(operation).pipe(
+    Effect.mapError(unknownEvidence),
+  );
   yield* checkOperationCorrelation(operation, request).pipe(Effect.mapError(unknownEvidence));
   const targetMappings =
     input.kind === "scheduled" && target.amountMinor !== null
@@ -698,7 +650,13 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
         owner.observed.upgradeRequestId !== original.observed.upgradeRequestId ||
         owner.observed.upgradeInvoiceId !== original.observed.upgradeInvoiceId ||
         owner.boundary !== original.boundary ||
-        !sameRequests(owner.request, original.request)
+        !Equal.equals(owner.request, original.request) ||
+        owner.observed.pendingProrationSecond !== original.observed.pendingProrationSecond ||
+        owner.observed.preparedSourceInvoiceId !== original.observed.preparedSourceInvoiceId ||
+        owner.observed.preparedSourcePeriodStartsAt?.getTime() !==
+          original.observed.preparedSourcePeriodStartsAt?.getTime() ||
+        owner.observed.preparedSourceBillingCycleAnchorAt?.getTime() !==
+          original.observed.preparedSourceBillingCycleAnchorAt?.getTime()
       )
         return yield* Effect.fail(conflict());
     });
@@ -1181,14 +1139,6 @@ export const prepareSubscriptionReconciliation = Effect.fnUntraced(function* (
 ) {
   const prepare = yield* bindSubscriptionReconciliation(options, requested, expected);
   return yield* prepare;
-});
-
-export const reconcileSubscription = Effect.fnUntraced(function* (
-  options: PurchaseExecutionConfig & { readonly tables: PaidPurchaseTables },
-  input: ReconciliationInput,
-): Effect.fn.Return<ReconciliationResult, SynzaError> {
-  const accept = yield* prepareSubscriptionReconciliation(options, input);
-  return yield* billingTransaction(options.db, accept).pipe(Effect.mapError(billingOperationError));
 });
 
 const unchanged = Effect.fnUntraced(function* (

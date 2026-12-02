@@ -66,12 +66,10 @@ describe("same-currency paid upgrade", () => {
   it.effect.each([
     "kind",
     "requestId",
-    "apiVersion",
     "accountId",
     "livemode",
     "missing preparedSource",
     "missing target Price",
-    "recipe",
     "proration",
   ] as const)("rejects native upgrade corruption: %s", (corruption) =>
     Effect.gen(function* () {
@@ -87,26 +85,28 @@ describe("same-currency paid upgrade", () => {
         (row) => row.id === seed.operationId,
       )!;
       yield* billingTransaction(db, (tx) =>
-        tx.update(app.synza_stripe_subscription, seed.operationId, {
-          ...(corruption === "missing preparedSource"
-            ? {
-                preparedSourceOperationId: null,
-                preparedSourceItemId: null,
-                preparedSourcePriceId: null,
-                preparedSourceInvoiceId: null,
-                preparedSourcePeriodStartsAt: null,
-                preparedSourcePeriodEndsAt: null,
-                preparedSourceBillingCycleAnchorAt: null,
-              }
-            : {}),
-          ...(corruption === "kind" ? { pendingActionKind: null } : {}),
-          ...(corruption === "requestId" ? { pendingRequestId: crypto.randomUUID() } : {}),
-          ...(corruption === "apiVersion" ? { pendingApiVersion: "unsupported-version" } : {}),
-          ...(corruption === "accountId" ? { accountId: "acct_unrelated" } : {}),
-          ...(corruption === "livemode" ? { livemode: !operation.livemode } : {}),
-          ...(corruption === "missing target Price" ? { pendingPriceId: null } : {}),
-          ...(corruption === "recipe" ? { pendingRecipeVersion: 2 } : {}),
-          ...(corruption === "proration" ? { pendingProrationSecond: boundary / 1000 } : {}),
+        Effect.gen(function* () {
+          if (corruption === "missing target Price") {
+            const [mapping] = yield* tx.all(
+              app.synza_stripe_product.where({ planVersionId: seed.targetVersionId }),
+            );
+            yield* tx.update(app.synza_stripe_product, mapping!.id, { stripePriceId: null });
+          }
+          yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
+            ...(corruption === "missing preparedSource"
+              ? {
+                  preparedSourceInvoiceId: null,
+                  preparedSourcePeriodStartsAt: null,
+                  preparedSourcePeriodEndsAt: null,
+                  preparedSourceBillingCycleAnchorAt: null,
+                }
+              : {}),
+            ...(corruption === "kind" ? { pendingActionKind: null } : {}),
+            ...(corruption === "requestId" ? { pendingRequestId: crypto.randomUUID() } : {}),
+            ...(corruption === "accountId" ? { accountId: "acct_unrelated" } : {}),
+            ...(corruption === "livemode" ? { livemode: !operation.livemode } : {}),
+            ...(corruption === "proration" ? { pendingProrationSecond: boundary / 1000 } : {}),
+          });
         }),
       );
       const before = yield* billingState(db);
@@ -207,19 +207,18 @@ describe("same-currency paid upgrade", () => {
         (row) => row.id === seed.operationId,
       )!;
       const configuration = operation.action!;
-      assert.isDefined(configuration.senderFinishedAt);
-      assert.strictEqual(configuration.outcome, "unresolved");
+      assert.isNotNull(configuration.senderRevision);
+      assert.strictEqual(configuration.step, "configureCardCollection");
       transport.subscription.metadata.synza_request_id = "later-metadata";
       loseResponse = false;
       const before = yield* billingState(db);
       if (scenario === "active sender")
         yield* billingTransaction(db, (tx) =>
           tx.update(app.synza_stripe_subscription, seed.operationId, {
-            pendingSenderFinishedAt: null,
+            pendingSenderRevision: null,
           }),
         );
       const run = Effect.runPromiseWith(yield* Effect.context<never>());
-      let revision = 0;
       const recoveringRequest = transport.httpClient.makeRequest;
       transport.httpClient.makeRequest = async (...args) => {
         const response = await recoveringRequest(...args);
@@ -233,7 +232,7 @@ describe("same-currency paid upgrade", () => {
           await run(
             billingTransaction(db, (tx) =>
               tx.update(app.synza_stripe_subscription, seed.operationId, {
-                pendingSenderFinishedAt: new Date(scheduledAt + ++revision),
+                pendingSenderRevision: crypto.randomUUID(),
               }),
             ),
           );
@@ -258,8 +257,8 @@ describe("same-currency paid upgrade", () => {
         const after = yield* billingState(db);
         assertSourceRetained(before, after, seed);
         assert.strictEqual(
-          after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.action!.outcome,
-          "unresolved",
+          after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.pendingRequestId,
+          configuration.requestId,
         );
         return;
       }
@@ -566,8 +565,8 @@ describe("same-currency paid upgrade", () => {
         (row) => row.id === seed.operationId,
       )!;
       const request = operation.action;
-      assert.isDefined(request?.senderFinishedAt);
-      assert.strictEqual(request?.outcome, "unresolved");
+      assert.isNotNull(request?.senderRevision);
+      assert.strictEqual(request?.step, "clearCancellation");
       assert.strictEqual(request?.requestId, transport.mutations.at(-1)!.idempotencyKey);
     }),
   );
@@ -598,7 +597,7 @@ describe("same-currency paid upgrade", () => {
         )!;
         const unfinished = inFlight.action;
         assert.isDefined(unfinished);
-        assert.isUndefined(unfinished!.senderFinishedAt);
+        assert.isNull(unfinished!.senderRevision);
         assert.strictEqual(unfinished!.requestId, transport.mutations.at(-1)!.idempotencyKey);
         const interrupted = yield* Fiber.interrupt(sender).pipe(
           Effect.forkChild({ startImmediately: true }),
@@ -613,8 +612,8 @@ describe("same-currency paid upgrade", () => {
         (row) => row.id === seed.operationId,
       )!;
       const request = operation.action;
-      assert.isDefined(request?.senderFinishedAt);
-      assert.strictEqual(request?.outcome, "unresolved");
+      assert.isNotNull(request?.senderRevision);
+      assert.strictEqual(request?.step, "clearCancellation");
       assert.strictEqual(request?.requestId, transport.mutations.at(-1)!.idempotencyKey);
       assert.lengthOf(transport.upgrades, 0);
       assertSourceRetained(before, yield* billingState(db), seed);
@@ -1008,7 +1007,7 @@ describe("same-currency paid upgrade", () => {
         const after = yield* billingState(db);
         assert.strictEqual(
           after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
-          "terminalUnpaid",
+          "closedWithoutActivation",
         );
         assert.strictEqual(
           after.webhookEvents.find((row) => row.id === receipt.eventRowId)!.status,
@@ -1033,7 +1032,7 @@ describe("same-currency paid upgrade", () => {
     "pendingUpdate",
     "differentSource",
     "quantity",
-    "changedPeriod",
+    "invalidPeriod",
     "unfinishedSender",
   ] as const)("does not close a void invoice with %s evidence still unresolved", (remaining) =>
     Effect.gen(function* () {
@@ -1048,12 +1047,13 @@ describe("same-currency paid upgrade", () => {
       if (remaining !== "pendingUpdate") transport.subscription.pending_update = null;
       if (remaining === "differentSource") transport.apply();
       if (remaining === "quantity") transport.subscription.items.data[0]!.quantity = 2;
-      if (remaining === "changedPeriod")
-        transport.subscription.items.data[0]!.current_period_start += 1;
+      if (remaining === "invalidPeriod")
+        transport.subscription.items.data[0]!.current_period_start =
+          transport.subscription.items.data[0]!.current_period_end;
       if (remaining === "unfinishedSender") {
         yield* db.serializableTransaction((tx) =>
           tx.update(app.synza_stripe_subscription, seed.operationId, {
-            pendingSenderFinishedAt: null,
+            pendingSenderRevision: null,
           }),
         );
         yield* TestClock.setTime(scheduledAt + 25 * 60 * 60 * 1000);
@@ -1073,6 +1073,45 @@ describe("same-currency paid upgrade", () => {
   );
 
   // @lat: [[stripe#Subscription operations]]
+  it.effect.each(["paid", "canceled", "open"] as const)(
+    "closes a renewed source with historical money only without a live allocation: %s",
+    (allocationStatus) =>
+      Effect.gen(function* () {
+        const db = yield* openWebhookStore();
+        const seed = yield* seedUpgradePurchase(db);
+        const transport = makeUpgradeTransport(seed);
+        const options = optionsFor(db, transport);
+        yield* subscribe(options, inputFor(seed));
+        transport.invoice.status = "void";
+        transport.invoice.status_transitions.voided_at = scheduledAt / 1000;
+        transport.invoice.amount_paid = 100;
+        transport.invoice.post_payment_credit_notes_amount = 100;
+        transport.payment.status = allocationStatus;
+        transport.payment.amount_paid = 100;
+        transport.subscription.pending_update = null;
+        const item = transport.subscription.items.data[0]!;
+        item.current_period_start = item.current_period_end;
+        item.current_period_end += 28 * 24 * 60 * 60;
+        const before = yield* billingState(db);
+        const receipt = yield* receiveWebhookEvent(options, upgradeInput(seed, transport));
+        const claim = (yield* claimWebhookEvent(options, receipt))!;
+        const result = yield* Effect.result(consumeUpgradeNotification(options, claim));
+        const after = yield* billingState(db);
+        const operation = after.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
+        if (allocationStatus === "open") {
+          assert.strictEqual(result._tag, "Failure");
+          assert.strictEqual(operation.outcome, "unresolved");
+        } else {
+          assert.strictEqual(result._tag, "Success");
+          assert.strictEqual(operation.outcome, "closedWithoutActivation");
+          assert.strictEqual(operation.outcomeReason, "UPGRADE_CLOSED_WITHOUT_ACTIVATION");
+        }
+        assert.deepStrictEqual(after.subscriptions, before.subscriptions);
+        assert.deepStrictEqual(after.entitlements, before.entitlements);
+        assert.lengthOf(transport.upgrades, 1);
+      }),
+  );
+
   it.effect("does not close a void invoice with duplicate allocation IDs across pages", () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
@@ -1195,7 +1234,7 @@ describe("same-currency paid upgrade", () => {
         (row) => row.id === seed.operationId,
       )!;
       const request = interrupted.action!;
-      assert.isDefined(request.senderFinishedAt);
+      assert.isNotNull(request.senderRevision);
       assert.isUndefined(request.observedResourceId);
       transport.pay();
       transport.apply();
@@ -1248,7 +1287,10 @@ describe("same-currency paid upgrade", () => {
       assert.strictEqual(second.sourceAssignmentId, firstOperation.resultAssignmentId);
       assert.strictEqual(second.subscriptionId, seed.subscriptionId);
       assert.strictEqual(second.preparedSourceInvoiceId, "in_upgrade");
-      assert.strictEqual(second.preparedSourceOperationId, seed.operationId);
+      assert.strictEqual(
+        second.sourceAssignmentId,
+        first.stripeSubscriptions.find((row) => row.id === seed.operationId)!.resultAssignmentId,
+      );
       assert.strictEqual(transport.subscription.billing_cycle_anchor, sourceStartsAt / 1000);
       assert.deepStrictEqual(after.reportReceipts, first.reportReceipts);
       assert.lengthOf(transport.upgrades, 2);
@@ -1299,7 +1341,7 @@ describe("same-currency paid upgrade", () => {
         )!;
         const request = interrupted.action!;
         assert.isUndefined(request.observedResourceId);
-        assert.isDefined(request.senderFinishedAt);
+        assert.isNotNull(request.senderRevision);
         // Stripe may freeze the source metadata on the invoice before updating
         // the Subscription. Economic line matching does not prove request identity.
         assert.notStrictEqual(
@@ -1380,7 +1422,7 @@ describe("same-currency paid upgrade", () => {
         const after = yield* billingState(db);
         const operation = after.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
         const request = operation.action!;
-        assert.isDefined(request.senderFinishedAt);
+        assert.isNotNull(request.senderRevision);
         assert.strictEqual(operation.outcome, "unresolved");
         assert.isNull(operation.resultAssignmentId);
         assert.deepStrictEqual(after.entitlements, before.entitlements);

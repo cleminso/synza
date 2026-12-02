@@ -4,9 +4,7 @@ import { Effect } from "effect";
 import { billingTransaction } from "synza/effect";
 import { SynzaError } from "synza/error";
 
-import { stripeApiVersion } from "#internal/stripeRequest.ts";
-import { retireAcceptedAction } from "#subscription/acceptedRequestEvidence.ts";
-import { clearPurchaseAction } from "#subscription/purchaseAction.model.ts";
+import { retireAcceptedAction, clearPurchaseAction } from "#subscription/purchase.storage.ts";
 import { readUpgradeNotificationBinding } from "#subscription/upgradeNotificationBinding.ts";
 
 import { openWebhookStore } from "../fixtures/billing.fixture.ts";
@@ -14,22 +12,15 @@ import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { seedUpgradePurchase } from "../fixtures/upgradePurchase.fixture.ts";
 
 const seedNativeUpgrade = Effect.fnUntraced(function* (
-  outcome: "accepted" | "terminalUnpaid" | "unresolved" = "accepted",
+  outcome: "accepted" | "closedWithoutActivation" | "unresolved" = "accepted",
 ) {
   const db = yield* openWebhookStore();
   const seed = yield* seedUpgradePurchase(db);
   const request = {
     requestId: crypto.randomUUID(),
-    step: "upgrade",
-    outcome: "verifiedResult",
     accountId: "acct_local",
     livemode: false,
     observedResourceId: "in_original_upgrade",
-    method: "POST",
-    route: `/v1/subscriptions/${seed.subscriptionId}`,
-    apiVersion: stripeApiVersion,
-    firstAttemptAt: new Date(0).toISOString(),
-    parameters: { payment_behavior: "pending_if_incomplete" },
   } as const;
   yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
@@ -65,7 +56,7 @@ const seedNativeUpgrade = Effect.fnUntraced(function* (
 
 // @lat: [[stripeExecution#Completion and recovery]]
 describe("accepted upgrade correlation", () => {
-  it.effect.each(["accepted", "terminalUnpaid"] as const)(
+  it.effect.each(["accepted", "closedWithoutActivation"] as const)(
     "binds %s from native original request evidence without JSON",
     (outcome) =>
       Effect.gen(function* () {
@@ -156,12 +147,15 @@ describe("accepted request compaction", () => {
     sourceCancellationRequestId: null,
     sourceSubscriptionId: "sub_original",
     pendingRequestId: "8a96b8d6-41f4-4bd8-8cbb-8ab025a3b5e8",
-    pendingSenderFinishedAt: new Date(1000),
+    pendingSenderRevision: crypto.randomUUID(),
     outcome: "accepted" as const,
   };
 
   it("retires the stopped action after accepted business completion", () => {
-    assert.deepStrictEqual(retireAcceptedAction(operation), clearPurchaseAction);
+    assert.deepStrictEqual(retireAcceptedAction(operation), {
+      ...clearPurchaseAction,
+      clearancePhase: null,
+    });
   });
 
   it.each(["unresolved", "confirmedFailure"] as const)("preserves %s action inputs", (outcome) => {
@@ -169,9 +163,6 @@ describe("accepted request compaction", () => {
   });
 
   it("preserves an active SDK sender even after a verified result", () => {
-    assert.deepStrictEqual(
-      retireAcceptedAction({ ...operation, pendingSenderFinishedAt: null }),
-      {},
-    );
+    assert.deepStrictEqual(retireAcceptedAction({ ...operation, pendingSenderRevision: null }), {});
   });
 });

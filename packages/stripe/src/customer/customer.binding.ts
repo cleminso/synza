@@ -2,7 +2,7 @@ import { Effect } from "effect";
 
 import { customerStorageError, type upsertCustomer } from "synza/customer";
 
-import { readPendingAction } from "#internal/pendingAction.ts";
+import { readPurchaseSender } from "#subscription/purchase.storage.ts";
 
 import { unknownOutcome, type StripeCustomerOptions } from "./customer.storage.ts";
 import { deleteStripeOwnedRecords, removeStripeCustomer } from "./removeStripeCustomer.command.ts";
@@ -21,7 +21,7 @@ export function stripeCustomerProvider(
       const versions: string[] = [];
       for (const row of rows) {
         const action = yield* Effect.try({
-          try: () => readPendingAction(row),
+          try: () => readPurchaseSender(row),
           catch: () => unknownOutcome("Original purchase action evidence is invalid."),
         });
         if (row.outcome === "unresolved" || row.outcome === "scheduled" || action !== undefined)

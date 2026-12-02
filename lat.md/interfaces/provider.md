@@ -43,9 +43,15 @@ The bound integration creates or updates its provider Customer from accepted loc
 
 Reuse an existing association when present. Otherwise, create and retain the provider association under the integration's mapping rules. This does not create a new Synza Customer or establish [[subscriptions#Accepted access|subscription acceptance or payment]].
 
+Verify the scoped original creation request and Customer correlation, or an independently verified original result. Accept one exclusive association separately from profile synchronization. Changed profile values do not invalidate that binding. Removal recovery binds only the association.
+
+The native association owns the verified provider identity. Pending state retains the sender barrier, not a duplicate creation result or generic outcome.
+
 [[setupCustomer#Execution flow|Customer setup]] owns the local-then-remote sequence for explicit synchronization and its [[setupCustomer#Failure boundaries|failure boundaries]].
 
 If provider creation or association acceptance is uncertain, do not blindly create another provider Customer on retry. Reconcile the intended association using provider facts. The exact idempotency and recovery mechanism remains integration-specific.
+
+Explicit synchronization sends the current accepted profile, even when unchanged. A stopped unknown UPDATE can converge the current snapshot under a new action without verifying obsolete profile values. Preserve provider-specific metadata ownership and sender-safety rules.
 
 ## Dedicated integrations
 

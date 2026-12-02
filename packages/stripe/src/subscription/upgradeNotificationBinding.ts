@@ -3,10 +3,11 @@ import type { JazzTransaction } from "jazz-tools/effect";
 
 import { SynzaError } from "synza/error";
 
-import { checkOperationCorrelation } from "./acceptedRequestEvidence.ts";
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
-import { decodeUpgradeRequest } from "./paidTransition.storage.ts";
-import { buildPurchaseRequest } from "./purchaseAction.model.ts";
+import { checkOperationCorrelation } from "./purchase.storage.ts";
+import type { PurchaseOperation } from "./purchase.storage.ts";
+import { readPurchaseActionIdentity } from "./purchase.storage.ts";
+import { readPreparedSource } from "./subscriptionFacts.ts";
 
 export type UpgradeBindingTables = Pick<
   PaidPurchaseTables,
@@ -17,6 +18,30 @@ const unknown = () =>
     code: "OUTCOME_UNKNOWN",
     message: "The original upgrade notification cannot be established.",
   });
+
+// Read-only evidence needs original native identity and charge terms, not a wire body.
+export const readUpgradeAction = Effect.fnUntraced(function* (operation: PurchaseOperation) {
+  const base = yield* readPurchaseActionIdentity(operation);
+  if (!base || operation.pendingActionKind !== "upgrade") return undefined;
+  return yield* Effect.try({
+    try: () => {
+      const source = readPreparedSource(operation, true);
+      const prorationDate = operation.pendingProrationSecond;
+      if (
+        !operation.accountId ||
+        operation.livemode === null ||
+        !source.invoiceId ||
+        !Number.isSafeInteger(prorationDate) ||
+        prorationDate === null ||
+        prorationDate < source.periodStartsAt ||
+        prorationDate >= source.boundary
+      )
+        throw unknown();
+      return { ...base, step: "upgrade" as const };
+    },
+    catch: unknown,
+  });
+});
 
 // @lat: [[stripe#Subscription operations]]
 // Notification correlation selects the original operation. The shared provider
@@ -55,10 +80,7 @@ export const readUpgradeNotificationBinding = Effect.fnUntraced(function* (
   let unboundUpgrade = false;
   for (const operation of operations) {
     if (operation.sourceSubscriptionId !== identity.subscriptionId) continue;
-    const action =
-      operation.pendingActionKind === "upgrade"
-        ? yield* buildPurchaseRequest(operation, undefined).pipe(Effect.mapError(unknown))
-        : undefined;
+    const action = yield* readUpgradeAction(operation);
     yield* checkOperationCorrelation(operation, action).pipe(Effect.mapError(unknown));
     const request = action;
     const requestId = operation.upgradeRequestId ?? request?.requestId;
@@ -85,12 +107,11 @@ export const readUpgradeNotificationBinding = Effect.fnUntraced(function* (
       // Copied target metadata cannot replace the frozen original invoice.
       continue;
     }
-    if (operation.outcome === "accepted" || operation.outcome === "terminalUnpaid") {
+    if (operation.outcome === "accepted" || operation.outcome === "closedWithoutActivation") {
       if (!operation.upgradeRequestId || !operation.upgradeInvoiceId)
         return yield* Effect.fail(unknown());
     } else {
       if (!request) return yield* Effect.fail(unknown());
-      yield* decodeUpgradeRequest(request, operation).pipe(Effect.mapError(unknown));
     }
     if (operation.accountId !== identity.accountId || operation.livemode !== identity.livemode)
       return yield* Effect.fail(unknown());

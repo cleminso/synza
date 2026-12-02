@@ -14,7 +14,7 @@ import { acceptReadyVersions, retainCatalogVersions } from "synza/effect";
 
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
 import { consumeSubscriptionUpdate } from "#subscription/consumeLifecycleNotification.ts";
-import { clearPurchaseAction } from "#subscription/purchaseAction.model.ts";
+import { clearPurchaseAction } from "#subscription/purchase.storage.ts";
 import { claimWebhookEvent } from "#webhook/attempts.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 import { makeStripeWebhookIngress } from "#webhook/webhook.ingress.ts";

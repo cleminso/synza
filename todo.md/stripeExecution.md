@@ -12,11 +12,24 @@ Complete durable webhook processing and recovery for selected Stripe operations.
 
 Recover retained paid mutations without activating disabled Customers.
 
+- [x] [done] Simplify recovery state and validate the approved local paths.
+  - Contracts: [completion and recovery](../lat.md/architecture/stripeExecution.md#completion-and-recovery), [source preparation](../lat.md/architecture/stripeExecution.md#subscription-change-coordination), and [native fields](../lat.md/architecture/stripeSchema.md#retained-request-context).
+  - Outcome: owning schemas replace duplicate action declarations and derivable request state under [native fields](../lat.md/architecture/stripeSchema.md#retained-request-context).
+  - Subscription outcome: native bindings, prerequisite progress, derived source identity, and sender revisions replace redundant recovery state under [Subscription linkage](../lat.md/architecture/stripeSchema.md#subscription-linkage). Retry inputs and acceptance fences remain; reentry preserves later intent.
+  - Reader outcome: native facts replace wire-body decoding and unused wrappers and scans without weakening acceptance fences.
+  - Queue outcome: [immediate pending discovery](../lat.md/architecture/stripeSchema.md#lookup-and-uniqueness-constraints) replaces delayed processing retries. Lease, attempt budget, failure blocking, and read-only discovery recovery remain.
+  - Schema outcome: unused Customer TestClock and Stripe Subscription inspection fields are removed from both fresh-store baselines under [Stripe schema](../lat.md/architecture/stripeSchema.md). Core assignment `endedAt` remains.
+  - Integration outcome: [billing compatibility](../packages/synza/src/setup/billingCompatibility.ts) decodes Text-array defaults before exact comparison, so native generated defaults retain their meaning.
+  - Evidence: [native request readers](../packages/stripe/test/subscription/acceptedRequestEvidence.test.ts), [discovery](../packages/stripe/test/webhook/discovery.test.ts), [attempts](../packages/stripe/test/webhook/attempts.test.ts), and [configured startup](../packages/stripe/test/setup/creation.test.ts).
+  - Dependencies: [Customers](customers.md), [Catalog](catalog.md), and [Subscriptions](subscriptions.md) own their operation-specific outcomes.
+  - Limits: local validation uses native Jazz and Stripe doubles, not live Stripe. Incompatible-upgrade recovery, abrupt crash recovery, and existing-store migration remain unverified or excluded. No automatic sender takeover, new public recovery API, framework, dependency, or table.
+
 - [x] [done] Replace retained transport arrays with bounded native pending actions.
+  - Superseding work: the completed recovery-state simplification above owns the replacement of duplicated declarations, persisted guards/outcomes, sender timestamps, and completed-step wire retention.
   - Contracts: [Completion and recovery](../lat.md/architecture/stripeExecution.md#completion-and-recovery) and [Stripe verification](../lat.md/interfaces/stripe.md#subscription-operations).
   - Outcome: existing owners use at most one pending action. Stopped, verified prerequisites retire before dependent mutations.
   - Verification: card configuration, schedule terms, and source cancellation can accept matching owned state without proving Synza caused it. Sender safety and current local intent remain required.
-  - Representation: native fields replace request envelopes. Structured inputs are limited to synchronization metadata and temporary schedule source-phase input. `stripe.payloads.ts` is removed; card validation belongs to payment methods.
+  - Superseded: synchronization metadata is removed by the [recovery-state simplification above](#remote-mutation-recovery). `stripe.payloads.ts` remains removed; card validation belongs to payment methods.
   - Action inputs: paid transitions accept native intent. One owner-specific recipe builds request parameters. Schedule reentry reuses its frozen source phase without recapture.
   - Upgrade recovery: paid acceptance retains verified action inputs until the original sender stops. Sender completion then clears the action without changing accepted access.
   - Integration: Checkout, paid transitions, notifications, Customer cleanup, and Catalog recovery use native pending-action fields. Generated baselines match the schema. CLI generation supports native string arrays.
@@ -28,17 +41,17 @@ Recover retained paid mutations without activating disabled Customers.
   - Contracts: [Completion and recovery](../lat.md/architecture/stripeExecution.md#completion-and-recovery) and [request context](../lat.md/architecture/stripeSchema.md#retained-request-context).
   - Outcome: accepted readers use the [native operation groups](../lat.md/architecture/stripeSchema.md#subscription-linkage). Verified correlation and checkpoints are atomic; all steps share immutable account/mode scope. Writers, readers, and fresh-store baselines use the same representation. `requestedPlanId` is unchanged.
   - Outcome: original invoice and schedule bindings do not follow mutable observations. Bound schedule reentry creates no replacement; delayed creation uses its exact original key. Unresolved cancellation fences the frozen request ID before accepting native verified correlation.
-  - Retention: exact unfinished parameters, active SDK sender entries after business acceptance, negative-closure evidence, and schedule phases remain until no longer needed. JSON deletion requires durable native facts, sender stop, closed dependent work, and no remaining body reader.
+  - Superseded: completed-step wire retention is replaced by progress in the [simplification above](#remote-mutation-recovery); unresolved inputs and sender safety remain.
   - Evidence: [native correlation](../packages/stripe/test/subscription/nativeCorrelation.test.ts), [accepted request evidence](../packages/stripe/test/subscription/acceptedRequestEvidence.test.ts), and [sender ownership](../packages/stripe/test/subscription/senderOwnership.test.ts) cover native Jazz state with Stripe transport doubles.
-  - Sender safety: check proof before current-state-only reads and again at acceptance. Causal execution can waive a redundant verification gate, not active-sender retention. Missing JSON or a `verifiedResult` label alone proves no stop.
+  - Sender safety: check proof before current-state-only reads and again at acceptance. Causal execution can waive a redundant verification gate, not active-sender retention. Missing JSON or a result binding alone proves no stop.
   - Limits: local evidence only. Live-provider, crash-loss, remote-authority, and existing-store migration guarantees remain unverified or outside scope. No permanent compact accepted transport JSON, new table, single-slot record, engine, generic pruner, history, expiry, or new API.
   - Related work: [Customers](customers.md) owns DELETE admission and removal; [Subscriptions](subscriptions.md) owns retained purchase identity and Checkout URL behavior.
 
-- [ ] [ready] Verify retained-request recovery.
+- [ ] [ready] Verify retained-request recovery after the approved redesign.
   - Contracts: [retained request context](../lat.md/architecture/stripeSchema.md#retained-request-context) and [completion and recovery](../lat.md/architecture/stripeExecution.md#completion-and-recovery).
   - Complete when: affected runtime checks verify request identity, recovery, and safe blocking under these contracts.
-  - Recovery review: complete when the [open question](../lat.md/architecture/stripeExecution.md#completion-and-recovery) has an approved decision identifying resendable paths, blocked paths, required sender-stop proof, and operator actions.
-  - Evidence: [native action state](../packages/stripe/src/internal/pendingAction.ts), [Customer synchronization](../packages/stripe/src/customer/syncStripeCustomer.command.ts), [removal recovery](../packages/stripe/src/customer/removeStripeCustomer.command.ts), and [paid removal checks](../packages/stripe/test/customer/paidRemoval.test.ts).
+  - Recovery review: the approved [action-specific rules](../lat.md/architecture/stripeExecution.md#completion-and-recovery) replace the resend-limit question. Verify safe cross-call retry, blocked unknown creation, current-profile convergence, and unchanged sender-stop boundaries.
+  - Evidence: [native request readers](../packages/stripe/test/subscription/acceptedRequestEvidence.test.ts), [Customer synchronization](../packages/stripe/src/customer/syncStripeCustomer.command.ts), [removal recovery](../packages/stripe/src/customer/removeStripeCustomer.command.ts), and [paid removal checks](../packages/stripe/test/customer/paidRemoval.test.ts).
   - Outcome: storage and callers use the [retained request model](../lat.md/architecture/stripeSchema.md#retained-request-context).
   - Evidence: [Checkout creation](../packages/stripe/test/checkout/creation.test.ts), [cleanup progress](../packages/stripe/test/customer/cleanupProgress.test.ts), and [Catalog publication](../packages/stripe/test/catalog/publication.test.ts) cover request identity and recovery facts.
   - Limits: the native-correlation slice above has local evidence; broader recovery validation remains incomplete. Live-provider behavior is unverified. The [fresh-store baseline policy](../lat.md/architecture/schema.md#embedded-json-encoding) applies.
@@ -59,7 +72,7 @@ Recover retained paid mutations without activating disabled Customers.
   - Reuse: ordinary continuation and removal share schedule-creation lookup and [prepared source binding](../lat.md/architecture/stripeExecution.md#subscription-change-coordination). The redesign item above owns remaining acceptance.
   - Evidence: [paid removal checks](../packages/stripe/test/customer/paidRemoval.test.ts) cover grouped and ungrouped resume, interrupted scheduling, creation-checkpoint recovery, late resources, terminal cleanup, and removal after source renewal and termination.
   - Limits: native Jazz and Stripe HTTP doubles. Unfinished senders and unknown creation remain blocked. Live Stripe and separate-process recovery remain unverified.
-  - Superseding work: [Customers](customers.md) replaces cleanup inventory and discovery flags with retained cleanup steps and the durable DELETE barrier. The prior evidence does not validate that replacement.
+  - Superseding work: [Customer cleanup](customers.md) owns the replacement of inventory and discovery flags with retained cleanup steps and the durable DELETE barrier, with its local evidence and limits.
 
 ## Runtime integration
 
@@ -142,7 +155,7 @@ Retained [receipt checks](../packages/stripe/test/webhook/receipt.test.ts) cover
 
 - [x] [done] Process Subscription lifecycle and schedule notifications.
   - Evidence: [lifecycle checks](../packages/stripe/test/subscription/scheduledFree.test.ts), [schedule checks](../packages/stripe/test/subscription/scheduleNotification.test.ts), and [runtime checks](../packages/stripe/test/setup/billingLifecycle.test.ts) cover routing, verified closure, atomic completion, and SQLite restart.
-  - Limits: Stripe HTTP doubles; newer invoice evidence blocks retirement. Fresh fixture baseline only; no store-upgrade or live-provider verification.
+  - Limits: Stripe HTTP doubles and a fresh fixture baseline only; no store-upgrade or live-provider verification. The completed [Subscription closure redesign](subscriptions.md#transition-implementation) owns removal of the former newer-invoice retirement veto, with its local evidence and limits.
 
 - [x] [done] Connect signed renewal notifications to automatic scoped processing.
   - Evidence: [signed ingress](../packages/stripe/src/webhook/webhook.ingress.ts) accepts supported `invoice.paid` snapshots before acknowledgment. [Indexed discovery](../packages/stripe/src/webhook/discoverWebhookWork.ts), the [processor](../packages/stripe/src/setup/stripe.processor.ts), and [scoped assembly](../packages/stripe/src/setup/stripe.runtime.ts) process receipts without manual dispatch. The [invoice consumer](../packages/stripe/src/webhook/consumeInvoicePaid.ts) accepts verified coverage, Allowances, invoice evidence, and webhook completion atomically.

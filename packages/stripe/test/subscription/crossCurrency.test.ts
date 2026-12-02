@@ -7,7 +7,6 @@ import Stripe from "stripe";
 import { billingTransaction, check } from "synza/effect";
 
 import { consumeCheckoutCompleted } from "#checkout/consumeCompletedNotification.ts";
-import { checkoutRoute } from "#checkout/purchase.storage.ts";
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
 import { consumeSubscriptionUpdate } from "#subscription/consumeLifecycleNotification.ts";
 import { subscribe } from "#subscription/subscribe.command.ts";
@@ -20,6 +19,8 @@ import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 import { renewalEndsAt } from "../fixtures/invoicePaid.fixture.ts";
 import { boundary, scheduledAt } from "../fixtures/scheduledFree.fixture.ts";
 import { seedUpgradePurchase, makeUpgradeTransport } from "../fixtures/upgradePurchase.fixture.ts";
+
+const checkoutRoute = "/v1/checkout/sessions";
 
 const seedCrossCurrency = Effect.fnUntraced(function* (db: JazzDb) {
   const seed = yield* seedUpgradePurchase(db);
@@ -312,8 +313,8 @@ describe("cross-currency Checkout", () => {
         assert.isTrue(lostCheckpoint);
         const retained = yield* readStripeOperation(db, seed.operationId);
         const checkout = retained.action!;
-        assert.strictEqual(checkout.outcome, "unresolved");
-        assert.isDefined(checkout.senderFinishedAt);
+        assert.isUndefined(checkout.observedResourceId);
+        assert.isNotNull(checkout.senderRevision);
         assert.isNull(retained.checkoutSessionId);
         transport.paid();
         const eventId = "evt_cross_currency_signed";
@@ -759,7 +760,7 @@ describe("cross-currency Checkout", () => {
         const after = yield* billingState(db);
         assert.strictEqual(
           after.stripeSubscriptions.find((row) => row.id === seed.operationId)!.outcome,
-          "terminalUnpaid",
+          "closedWithoutActivation",
         );
         assert.deepStrictEqual(after.subscriptions, before.subscriptions);
         assert.deepStrictEqual(after.entitlements, before.entitlements);
@@ -887,15 +888,11 @@ describe("cross-currency Checkout", () => {
                 scenario === "verified active sender"
                   ? operation.action!.requestId
                   : operation.sourceCancellationRequestId,
-              pendingSenderFinishedAt: null,
-              ...(scenario === "verified active sender"
-                ? { pendingOutcome: "verifiedResult" }
-                : {}),
+              pendingSenderRevision: null,
             }),
           );
         const run = Effect.runPromiseWith(yield* Effect.context<never>());
         const makeRequest = transport.httpClient.makeRequest;
-        let revision = 0;
         let sourceReads = 0;
         transport.httpClient.makeRequest = async (...args) => {
           const response = await makeRequest(...args);
@@ -921,7 +918,7 @@ describe("cross-currency Checkout", () => {
             await run(
               billingTransaction(db, (tx) =>
                 tx.update(app.synza_stripe_subscription, seed.operationId, {
-                  pendingSenderFinishedAt: new Date(scheduledAt + ++revision),
+                  pendingSenderRevision: crypto.randomUUID(),
                 }),
               ),
             );
@@ -1033,8 +1030,8 @@ describe("cross-currency Checkout", () => {
       const cancellation = interrupted.stripeSubscriptions.find(
         (row) => row.id === seed.operationId,
       )!.action!;
-      assert.isDefined(cancellation.senderFinishedAt);
-      assert.strictEqual(cancellation.outcome, "unresolved");
+      assert.isNotNull(cancellation.senderRevision);
+      assert.isUndefined(cancellation.observedResourceId);
       assert.deepStrictEqual(yield* consumeCheckoutCompleted(options, claim), { changed: true });
       assert.lengthOf(
         transport.requests.filter((request) => request.method !== "GET"),
@@ -1086,8 +1083,8 @@ describe("cross-currency Checkout", () => {
         assert.isTrue(rejected);
         const pending = yield* readStripeOperation(db, seed.operationId);
         const cancellation = pending.action!;
-        assert.strictEqual(cancellation.outcome, "unresolved");
-        assert.isDefined(cancellation.senderFinishedAt);
+        assert.isUndefined(cancellation.observedResourceId);
+        assert.isNotNull(cancellation.senderRevision);
         const lifecycle = yield* admit(db, lifecycleInput(seed, "evt_source_before_confirmation"));
         yield* consumeSubscriptionUpdate(options, lifecycle);
         const observed = yield* billingState(db);

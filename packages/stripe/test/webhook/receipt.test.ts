@@ -24,7 +24,6 @@ const states = [
   {
     status: "pending",
     attemptCount: 2,
-    nextAttemptAt: new Date(5_000),
     claimId: null,
     claimedAt: null,
     processedAt: null,
@@ -33,7 +32,6 @@ const states = [
   {
     status: "processing",
     attemptCount: 2,
-    nextAttemptAt: null,
     claimId: "active-claim",
     claimedAt: new Date(2_000),
     processedAt: null,
@@ -42,7 +40,6 @@ const states = [
   {
     status: "processed",
     attemptCount: 2,
-    nextAttemptAt: null,
     claimId: null,
     claimedAt: null,
     processedAt: new Date(2_000),
@@ -51,7 +48,6 @@ const states = [
   {
     status: "blocked",
     attemptCount: 2,
-    nextAttemptAt: null,
     claimId: null,
     claimedAt: null,
     processedAt: null,
@@ -155,7 +151,7 @@ describe("Durable webhook receipt", () => {
       assert.isFalse(Object.hasOwn(row, "error"));
       assert.isFalse(Object.hasOwn(row, "invoiceLines"));
       assert.deepStrictEqual(row.receivedAt, new Date(1_000));
-      assert.deepStrictEqual(row.nextAttemptAt, new Date(1_000));
+      assert.isFalse(Object.hasOwn(row, "nextAttemptAt"));
       assert.deepStrictEqual(stored, { ...empty, webhookEvents: [row] });
     }),
   );

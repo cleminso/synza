@@ -4,7 +4,7 @@ import type Stripe from "stripe";
 
 import { billingTransaction } from "synza/jazz";
 
-import { stripeRequestOptions, stripeApiVersion } from "#internal/stripeRequest.ts";
+import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 
 import {
   CatalogPublicationError,
@@ -14,12 +14,10 @@ import {
   stripeRead,
   type PublicationTables,
   type MappingInsert,
-} from "./publication.storage.ts";
-import {
   clearPublicationAction,
   readPublicationAction,
   type PublicationAction,
-} from "./publicationAction.model.ts";
+} from "./publication.storage.ts";
 import { matchesStripePrice, type PriceTerms } from "./stripePriceTerms.provider.ts";
 
 // @lat: [[stripeExecution#Completion and recovery#Catalog recovery limits]]
@@ -36,7 +34,8 @@ export const reconcileCatalogRequest = Effect.fnUntraced(function* (options: {
   const db = yield* publicationDatabase(jazz);
   const destination = yield* catalogDestination(stripe);
   const mappings = app.synza_stripe_product;
-  const [mapping] = yield* db.all(mappings.where({ planVersionId }));
+  const found = yield* db.all(mappings.where({ planVersionId }));
+  const [mapping] = found;
   const step = mapping
     ? yield* Effect.try({
         try: () => readPublicationAction(mapping),
@@ -44,22 +43,19 @@ export const reconcileCatalogRequest = Effect.fnUntraced(function* (options: {
       })
     : undefined;
   if (
+    found.length !== 1 ||
     !mapping?.publicationClaim ||
     mapping.publicationScope !== destination.scope ||
     !step ||
-    step.requestId !== requestId ||
-    step.outcome !== "unresolved" ||
-    step.apiVersion !== stripeApiVersion ||
-    (step.resultId !== null && step.resultId !== resourceId)
+    step.requestId !== requestId
   ) {
     return yield* new CatalogPublicationError({
       code: "BLOCKED",
       message: "Original request evidence is missing or does not match.",
     });
   }
-  const [version] = yield* db.all(
-    app.synza_products.where({ id: planVersionId }).orderBy("version", "desc"),
-  );
+  const [version] = yield* db.all(app.synza_products.where({ id: planVersionId }));
+  if (!version || version.planId !== mapping.planId) return yield* invalidRecoveryEvidence();
   const request = recoveryRequest(step, resourceId, version, mapping.stripeProductId);
   if (!request) return yield* invalidRecoveryEvidence();
   const checkpoint = yield* verifyRecoveredResource(stripe, request, {
@@ -73,7 +69,13 @@ export const reconcileCatalogRequest = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       const row = yield* ownedMapping(tx, app, mapping.id, claim);
       const current = row.action;
-      if (!Equal.equals(current, step)) {
+      if (
+        !Equal.equals(current, step) ||
+        row.publicationScope !== mapping.publicationScope ||
+        row.planId !== mapping.planId ||
+        row.planVersionId !== mapping.planVersionId ||
+        row.stripeProductId !== mapping.stripeProductId
+      ) {
         return yield* new CatalogPublicationError({
           code: "BLOCKED",
           message: "The outstanding request changed during reconciliation.",
@@ -102,7 +104,7 @@ function recoveryRequest(
   version: PublicationTables["synza_products"]["_rowType"] | undefined,
   productId: string | null,
 ): RecoveryRequest | undefined {
-  if (step.kind === "createPrice") {
+  if (step.phase === "price") {
     if (
       !version ||
       version.amountMinor === null ||
@@ -123,10 +125,7 @@ function recoveryRequest(
       },
     };
   }
-  if (
-    step.kind === "createProduct" ||
-    (step.kind === "updateProduct" && productId === resourceId)
-  ) {
+  if (productId === null || productId === resourceId) {
     return { kind: "product", name: step.productName ?? undefined };
   }
 }

@@ -10,19 +10,56 @@ import { billingTransaction } from "synza/jazz";
 
 import { stripeDestination, type StripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
+import type { SynzaStripeProduct } from "#jazz/managed-app/jazz.generated.ts";
 
-import { readPublicationAction, type PublicationActionColumns } from "./publicationAction.model.ts";
+type Mapping = Pick<
+  SynzaStripeProduct,
+  | "id"
+  | "planId"
+  | "planVersionId"
+  | "stripeProductId"
+  | "stripePriceId"
+  | "mappingVerifiedAt"
+  | "publicationClaim"
+  | "publicationScope"
+  | "pendingPhase"
+  | "pendingProductName"
+>;
 
-type Mapping = PublicationActionColumns & {
-  id: string;
-  planId: string;
-  planVersionId: string;
-  stripeProductId: string | null;
-  stripePriceId: string | null;
-  mappingVerifiedAt: Date | null;
-  publicationClaim: string | null;
-  publicationScope: string | null;
+export type PublicationAction = {
+  readonly requestId: string;
+  readonly phase: NonNullable<Mapping["pendingPhase"]>;
+  readonly productName: Mapping["pendingProductName"];
 };
+
+export const clearPublicationAction = {
+  pendingPhase: null,
+  pendingProductName: null,
+} as const;
+
+export function publicationRequestId(claim: string, phase: PublicationAction["phase"]): string {
+  return `${claim}:${phase}`;
+}
+
+export function readPublicationAction(row: Mapping): PublicationAction | undefined {
+  if (row.pendingPhase === null) {
+    if (row.pendingProductName !== null)
+      throw new Error("An empty publication action has partial inputs.");
+    return;
+  }
+  if (
+    !row.publicationClaim ||
+    (row.pendingPhase !== "product" && row.pendingPhase !== "price") ||
+    (row.pendingPhase === "product" && row.pendingProductName === null) ||
+    (row.pendingPhase === "price" && row.pendingProductName !== null)
+  )
+    throw new Error("Publication action inputs are incomplete.");
+  return {
+    requestId: publicationRequestId(row.publicationClaim, row.pendingPhase),
+    phase: row.pendingPhase,
+    productName: row.pendingProductName,
+  };
+}
 
 export type MappingInsert = Pick<Mapping, "planId" | "planVersionId"> &
   Partial<Omit<Mapping, "id" | "planId" | "planVersionId">> & {

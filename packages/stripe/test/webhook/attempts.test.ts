@@ -10,7 +10,6 @@ import {
   recordWebhookFailure,
   webhookAttemptLimit,
   webhookClaimLeaseMilliseconds,
-  webhookRetryDelayMilliseconds,
 } from "#webhook/attempts.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 
@@ -52,27 +51,18 @@ describe("Webhook attempt acceptance", () => {
             claimId: claim.claimId,
             claimedAt: new Date(1_000),
             attemptCount: 1,
-            nextAttemptAt: null,
           },
         ],
       });
     }),
   );
 
-  it.effect("rechecks inclusive due and lease cutoffs and fences the replaced worker", () =>
+  it.effect("claims pending work immediately and fences the replaced worker at lease expiry", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(1_000);
       const db = yield* openWebhookStore();
       const options = { db, tables: app };
       const receipt = yield* receiveWebhookEvent(options, processingInput);
-      yield* db.serializableTransaction((tx) =>
-        tx.update(app.synza_stripe_webhook_event, receipt.eventRowId, {
-          nextAttemptAt: new Date(2_000),
-        }),
-      );
-      const future = yield* billingState(db);
-      assert.isNull(yield* claimWebhookEvent(options, receipt));
-      assert.deepStrictEqual(yield* billingState(db), future);
       yield* TestClock.setTime(2_000);
       const original = yield* claimWebhookEvent(options, receipt);
       assert.isNotNull(original);
@@ -100,7 +90,7 @@ describe("Webhook attempt acceptance", () => {
       const error = yield* Effect.flip(
         recordWebhookFailure(options, {
           ...original!,
-          failure: "transient_read_failure",
+          failure: "evidence_unavailable",
         }),
       );
       assert(error instanceof SynzaError);
@@ -109,63 +99,7 @@ describe("Webhook attempt acceptance", () => {
     }),
   );
 
-  it.effect("retries safe failed reads within budget, then retains blocked work", () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(1_000);
-      const db = yield* openWebhookStore();
-      const options = { db, tables: app };
-      const receipt = yield* receiveWebhookEvent(options, processingInput);
-      const original = yield* billingState(db);
-      let now = 1_000;
-      for (let attempt = 1; attempt <= webhookAttemptLimit; attempt++) {
-        const claim = yield* claimWebhookEvent(options, receipt);
-        assert.isNotNull(claim);
-        const active = (yield* billingState(db)).webhookEvents[0]!;
-        assert.strictEqual(active.attemptCount, attempt);
-        assert.isFalse(Object.hasOwn(active, "error"));
-        assert.isFalse(Object.hasOwn(active, "recordedAt"));
-        const result = yield* recordWebhookFailure(options, {
-          ...claim!,
-          failure: "transient_read_failure",
-        });
-        const state = yield* billingState(db);
-        const row = state.webhookEvents[0]!;
-        assert.deepStrictEqual(state, { ...original, webhookEvents: [row] });
-        assert.strictEqual(row.id, receipt.eventRowId);
-        assert.strictEqual(row.eventId, original.webhookEvents[0]!.eventId);
-        assert.deepInclude(row, processingInput);
-        assert.deepStrictEqual(row.receivedAt, new Date(1_000));
-        assert.deepStrictEqual(row.updatedAt, new Date(now));
-        assert.isNull(row.claimId);
-        assert.isNull(row.claimedAt);
-        assert.isNull(row.processedAt);
-        assert.strictEqual(row.attemptCount, attempt);
-        assert.isFalse(Object.hasOwn(row, "error"));
-        assert.isFalse(Object.hasOwn(row, "recordedAt"));
-        if (attempt < webhookAttemptLimit) {
-          assert.strictEqual(result.status, "pending");
-          assert.strictEqual(row.status, "pending");
-          assert.isNull(row.blockedReason);
-          assert.deepStrictEqual(row.nextAttemptAt, new Date(now + webhookRetryDelayMilliseconds));
-          assert.isNull(yield* claimWebhookEvent(options, receipt));
-          assert.deepStrictEqual(yield* billingState(db), state);
-          now += webhookRetryDelayMilliseconds;
-          yield* TestClock.setTime(now);
-        } else {
-          assert.strictEqual(result.status, "blocked");
-          assert.isNull(row.nextAttemptAt);
-          yield* TestClock.setTime(now + webhookClaimLeaseMilliseconds);
-          assert.isNull(yield* claimWebhookEvent(options, receipt));
-          assert.deepStrictEqual(yield* billingState(db), state);
-        }
-      }
-      const exhausted = (yield* billingState(db)).webhookEvents[0]!;
-      assert.strictEqual(exhausted.status, "blocked");
-      assert.strictEqual(exhausted.blockedReason, "retry_exhausted");
-    }),
-  );
-
-  it.effect.each(["evidence_unavailable", "outcome_unknown", "processing_failed"] as const)(
+  it.effect.each(["evidence_unavailable", "processing_failed"] as const)(
     "blocks $0 without treating it as safe retry",
     (failure) =>
       Effect.gen(function* () {
@@ -257,7 +191,6 @@ describe("Webhook attempt acceptance", () => {
           livemode: processingInput.livemode,
           kind: processingInput.kind,
           status: "pending",
-          nextAttemptAt: new Date(1_000),
           receivedAt: new Date(1_000),
           updatedAt: new Date(1_000),
         }),
@@ -293,7 +226,6 @@ describe("Webhook attempt acceptance", () => {
           yield* tx.insert(app.synza_stripe_webhook_event, {
             ...processingInput,
             status: "pending",
-            nextAttemptAt: new Date(1_000),
             receivedAt: new Date(1_000),
             updatedAt: new Date(1_000),
           });
@@ -354,7 +286,7 @@ describe("Webhook attempt acceptance", () => {
       const error = yield* Effect.flip(
         recordWebhookFailure(options, {
           ...claim!,
-          failure: "transient_read_failure",
+          failure: "evidence_unavailable",
         }),
       );
       assert(error instanceof SynzaError);

@@ -6,7 +6,6 @@ import {
   claimWebhookEvent,
   recordWebhookFailure,
   webhookClaimLeaseMilliseconds,
-  webhookRetryDelayMilliseconds,
 } from "#webhook/attempts.ts";
 import { discoverWebhookWork } from "#webhook/discoverWebhookWork.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
@@ -16,38 +15,36 @@ import { app } from "../fixtures/generatedHost/jazz.generated.ts";
 
 describe("Indexed webhook discovery", () => {
   // @lat: [[stripeExecution#Processing and recovery decisions]]
-  it.effect("discovers a safe pending retry only when due without consuming an attempt", () =>
+  it.effect("discovers pending work immediately and excludes blocked failures", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(1_000);
       const db = yield* openWebhookStore();
       const options = { db, tables: app };
       const receipt = yield* receiveWebhookEvent(options, processingInput);
-      const claim = yield* claimWebhookEvent(options, receipt);
-      assert.isNotNull(claim);
-      yield* recordWebhookFailure(options, { ...claim!, failure: "transient_read_failure" });
       const pending = yield* billingState(db);
       const row = pending.webhookEvents[0]!;
       assert.strictEqual(row.status, "pending");
-      assert.strictEqual(row.attemptCount, 1);
+      assert.strictEqual(row.attemptCount, 0);
       assert.isNull(row.blockedReason);
       assert.isFalse(Object.hasOwn(row, "error"));
-      assert.deepStrictEqual(row.nextAttemptAt, new Date(1_000 + webhookRetryDelayMilliseconds));
-      yield* TestClock.setTime(1_000 + webhookRetryDelayMilliseconds - 1);
-      assert.isEmpty(yield* discoverWebhookWork(options));
-      assert.isNull(yield* claimWebhookEvent(options, receipt));
-      assert.deepStrictEqual(yield* billingState(db), pending);
-      yield* TestClock.setTime(1_000 + webhookRetryDelayMilliseconds);
       assert.deepStrictEqual(
         (yield* discoverWebhookWork(options)).map((candidate) => candidate.id),
         [receipt.eventRowId],
       );
       assert.deepStrictEqual(yield* billingState(db), pending);
+      const claim = yield* claimWebhookEvent(options, receipt);
+      assert.isNotNull(claim);
+      yield* recordWebhookFailure(options, { ...claim!, failure: "evidence_unavailable" });
+      const blocked = yield* billingState(db);
+      assert.isEmpty(yield* discoverWebhookWork(options));
+      assert.isNull(yield* claimWebhookEvent(options, receipt));
+      assert.deepStrictEqual(yield* billingState(db), blocked);
     }),
   );
 
   // @lat: [[stripeExecution#Processing and recovery decisions]]
   it.effect(
-    "includes due and expired work at equality, but excludes future and terminal work",
+    "includes pending and expired work at equality, but excludes live claims and terminal work",
     () =>
       Effect.gen(function* () {
         yield* TestClock.setTime(1_000);
@@ -70,15 +67,12 @@ describe("Indexed webhook discovery", () => {
             yield* tx.update(app.synza_stripe_webhook_event, receipts[1]!.eventRowId, {
               claimedAt: new Date(1_001),
             });
-            yield* tx.update(app.synza_stripe_webhook_event, receipts[2]!.eventRowId, {
-              nextAttemptAt: new Date(now),
-            });
             yield* tx.update(app.synza_stripe_webhook_event, receipts[3]!.eventRowId, {
-              nextAttemptAt: new Date(now + 1),
+              status: "blocked",
+              blockedReason: "evidence_unavailable",
             });
             yield* tx.update(app.synza_stripe_webhook_event, receipts[4]!.eventRowId, {
               status: "blocked",
-              nextAttemptAt: null,
               blockedReason: "processing_failed",
             });
           }),

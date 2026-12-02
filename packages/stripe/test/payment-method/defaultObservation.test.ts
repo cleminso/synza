@@ -18,7 +18,7 @@ import {
 
 // @lat: [[stripeSchema#Stripe tables#Customer association]]
 it.effect(
-  "sets and clears Customer defaults without replacing profile values or outbound checkpoints",
+  "sets and clears Customer defaults without replacing profile values or metadata ownership",
   () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
@@ -32,10 +32,7 @@ it.effect(
             metadata: { host: "authoritative" },
           });
           yield* tx.update(app.synza_stripe_customer, association.id, {
-            syncedName: "Confirmed name",
-            syncedEmail: "confirmed@example.test",
-            syncedMetadata: { host: "confirmed" },
-            profileSyncedAt: association.recordedAt,
+            ownedMetadataKeys: ["host"],
           });
         }),
       );
@@ -52,13 +49,7 @@ it.effect(
         assert.strictEqual(stored.defaultPaymentMethodId, defaultPaymentMethod?.id ?? null);
         assert.isString(stored.paymentDefaultRevision);
         assert.instanceOf(stored.syncedAt, Date);
-        for (const key of [
-          "syncedName",
-          "syncedEmail",
-          "syncedMetadata",
-          "profileSyncedAt",
-          "pendingRequestId",
-        ] as const) {
+        for (const key of ["ownedMetadataKeys", "pendingRequestId"] as const) {
           assert.deepStrictEqual(stored[key], before.stripeCustomers[0]![key]);
         }
         assert.deepStrictEqual(after.customers, before.customers);

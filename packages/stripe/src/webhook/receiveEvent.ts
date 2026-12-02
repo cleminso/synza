@@ -136,7 +136,6 @@ export const receiveWebhookEvent = Effect.fnUntraced(function* (
       const row = yield* tx.insert(options.tables.synza_stripe_webhook_event, {
         ...processingInput,
         status: "pending",
-        nextAttemptAt: now,
         attemptCount: 0,
         claimId: null,
         claimedAt: null,

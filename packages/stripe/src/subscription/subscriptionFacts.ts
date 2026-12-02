@@ -1,5 +1,7 @@
 import { Schema } from "effect";
 
+import type { SynzaStripeSubscription } from "#jazz/managed-app/jazz.generated.ts";
+
 /** Provider verification uses Stripe seconds; storage uses native timestamps. */
 export type PreparedSource = {
   readonly operationId: string;
@@ -29,19 +31,17 @@ export type PeriodColumns = {
   readonly currentPeriodStartAt: Date | null;
   readonly currentPeriodEndAt: Date | null;
 };
-export type PreparedSourceColumns = {
-  readonly preparedSourceOperationId: string | null;
-  readonly preparedSourceItemId: string | null;
-  readonly preparedSourcePriceId: string | null;
-  readonly preparedSourceInvoiceId: string | null;
-  readonly preparedSourcePeriodStartsAt: Date | null;
-  readonly preparedSourcePeriodEndsAt: Date | null;
-  readonly preparedSourceBillingCycleAnchorAt: Date | null;
-};
+export type PreparedSourceColumns = Pick<
+  SynzaStripeSubscription,
+  | "preparedSourceInvoiceId"
+  | "preparedSourcePeriodStartsAt"
+  | "preparedSourcePeriodEndsAt"
+  | "preparedSourceBillingCycleAnchorAt"
+>;
+type PreparedPeriod = Omit<PreparedSource, "operationId" | "itemId" | "priceId">;
 
 const invalid = () => new Error("Subscription facts are incomplete or invalid.");
 const nonempty = Schema.is(Schema.NonEmptyString);
-const isUuid = Schema.is(Schema.String.check(Schema.isUUID()));
 
 /** Stripe seconds must survive Date conversion without rounding or truncation. */
 export function stripeSeconds(date: Date): number {
@@ -82,19 +82,16 @@ export function readObservedPeriod(row: AppliedColumns & PeriodColumns) {
 
 // @lat: [[stripeSchema#Stripe tables#Retained request context]]
 // The numeric semantic value is used by existing provider verification, never stored as JSON.
-export function readPreparedSource(row: PreparedSourceColumns, required: true): PreparedSource;
+export function readPreparedSource(row: PreparedSourceColumns, required: true): PreparedPeriod;
 export function readPreparedSource(
   row: PreparedSourceColumns,
   required?: false,
-): PreparedSource | undefined;
+): PreparedPeriod | undefined;
 export function readPreparedSource(
   row: PreparedSourceColumns,
   required = false,
-): PreparedSource | undefined {
+): PreparedPeriod | undefined {
   const fields = [
-    row.preparedSourceOperationId,
-    row.preparedSourceItemId,
-    row.preparedSourcePriceId,
     row.preparedSourceInvoiceId,
     row.preparedSourcePeriodStartsAt,
     row.preparedSourcePeriodEndsAt,
@@ -105,10 +102,6 @@ export function readPreparedSource(
     return undefined;
   }
   if (
-    !nonempty(row.preparedSourceOperationId) ||
-    !isUuid(row.preparedSourceOperationId) ||
-    !nonempty(row.preparedSourceItemId) ||
-    !nonempty(row.preparedSourcePriceId) ||
     (row.preparedSourceInvoiceId !== null && !nonempty(row.preparedSourceInvoiceId)) ||
     !(row.preparedSourcePeriodStartsAt instanceof Date) ||
     !(row.preparedSourcePeriodEndsAt instanceof Date) ||
@@ -120,9 +113,6 @@ export function readPreparedSource(
   const billingCycleAnchor = stripeSeconds(row.preparedSourceBillingCycleAnchorAt);
   if (periodStartsAt >= boundary || billingCycleAnchor > periodStartsAt) throw invalid();
   return {
-    operationId: row.preparedSourceOperationId,
-    itemId: row.preparedSourceItemId,
-    priceId: row.preparedSourcePriceId,
     ...(row.preparedSourceInvoiceId === null ? {} : { invoiceId: row.preparedSourceInvoiceId }),
     periodStartsAt,
     boundary,

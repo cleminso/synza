@@ -17,9 +17,9 @@ import { acceptReadyVersions, retainCatalogVersions } from "synza/effect";
 import { consumeCheckoutCompleted } from "#checkout/consumeCompletedNotification.ts";
 import { verifyCheckoutActivation } from "#checkout/evidence.provider.ts";
 import { continueCheckoutPurchase } from "#checkout/purchase.service.ts";
-import { readCustomerAction } from "#customer/customerAction.model.ts";
+import { readCustomerAction } from "#customer/customer.storage.ts";
 import { removeStripeCustomer } from "#customer/removeStripeCustomer.command.ts";
-import { clearPurchaseAction } from "#subscription/purchaseAction.model.ts";
+import { clearPurchaseAction } from "#subscription/purchase.storage.ts";
 import { WebhookAcceptanceUnknown } from "#webhook/acceptance.ts";
 import { claimWebhookEvent, webhookClaimLeaseMilliseconds } from "#webhook/attempts.ts";
 import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
@@ -214,7 +214,7 @@ const seedUnsentCheckout = Effect.fnUntraced(function* (
 describe("checkout.session.completed acceptance", () => {
   // @lat: [[purchases#Reentry and replay]]
   // @lat: [[stripe#Integration scope and API version]]
-  it.effect.each(["top-level", "nested"] as const)(
+  it.effect.each(["Product", "Price"] as const)(
     "rejects incomplete %s Checkout inputs without a POST or access",
     (location) =>
       Effect.gen(function* () {
@@ -222,9 +222,15 @@ describe("checkout.session.completed acceptance", () => {
         const seed = yield* seedCheckoutCompleted(db);
         yield* TestClock.setTime(boundary);
         yield* db.serializableTransaction((tx) =>
-          tx.update(app.synza_stripe_subscription, seed.operationId, {
-            pendingProductId: location === "top-level" ? null : "prod_local",
-            pendingPriceId: location === "nested" ? null : "price_local",
+          Effect.gen(function* () {
+            const [mapping] = yield* tx.all(
+              app.synza_stripe_product.where({ planVersionId: seed.planVersionId }),
+            );
+            yield* tx.update(
+              app.synza_stripe_product,
+              mapping!.id,
+              location === "Product" ? { stripeProductId: null } : { stripePriceId: null },
+            );
           }),
         );
         const before = yield* billingState(db);
@@ -857,7 +863,7 @@ describe("checkout.session.completed acceptance", () => {
       );
       const after = yield* billingState(db);
       const operation = after.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
-      assert.strictEqual(operation.outcome, "terminalUnpaid");
+      assert.strictEqual(operation.outcome, "closedWithoutActivation");
       assert.strictEqual(operation.outcomeReason, "REMOVAL_BEFORE_CHECKOUT");
       assert.deepStrictEqual(after.customers, before.customers);
       assert.deepStrictEqual(after.subscriptions, before.subscriptions);
@@ -880,7 +886,7 @@ describe("checkout.session.completed acceptance", () => {
           Effect.gen(function* () {
             yield* tx.update(app.synza_customers, seed.customerRowId, { removalId });
             yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
-              pendingSenderFinishedAt: null,
+              pendingSenderRevision: null,
             });
           }),
         );
@@ -903,12 +909,12 @@ describe("checkout.session.completed acceptance", () => {
         assert.deepStrictEqual(blocked.stripeInvoices, before.stripeInvoices);
         assert.isNull(
           blocked.stripeSubscriptions.find((row) => row.id === seed.operationId)!
-            .pendingSenderFinishedAt,
+            .pendingSenderRevision,
         );
         assert.isEmpty(transport.requests.filter((request) => request.method !== "GET"));
         yield* db.serializableTransaction((tx) =>
           tx.update(app.synza_stripe_subscription, seed.operationId, {
-            pendingSenderFinishedAt: new Date(boundary),
+            pendingSenderRevision: crypto.randomUUID(),
           }),
         );
         assert.deepStrictEqual(
@@ -1033,9 +1039,9 @@ describe("checkout.session.completed acceptance", () => {
           (row) => row.customerId === seed.customerRowId,
         )!;
         assert.deepInclude(readCustomerAction(association), {
-          outcome: "verifiedResult",
-          kind: "deleteCustomer",
-          resultId: seed.stripeCustomerId,
+          phase: "customerDeleted",
+          senderStopped: true,
+          targetId: seed.stripeCustomerId,
         });
         assert.strictEqual(transport.settlement.subscription.status, "canceled");
         const operation = after.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
@@ -1046,7 +1052,7 @@ describe("checkout.session.completed acceptance", () => {
           assert.strictEqual(after.webhookEvents[0]!.status, "processed");
           assert.strictEqual(
             after.stripeSubscriptions.find((row) => row.id === unsent.id)!.outcome,
-            "terminalUnpaid",
+            "closedWithoutActivation",
           );
           assert.strictEqual(
             after.stripeSubscriptions.find((row) => row.id === unsent.id)!.outcomeReason,
@@ -1083,7 +1089,7 @@ describe("checkout.session.completed acceptance", () => {
             "confirmedFailure",
           );
           const closedUnsent = recovered.stripeSubscriptions.find((row) => row.id === unsent.id)!;
-          assert.strictEqual(closedUnsent.outcome, "terminalUnpaid");
+          assert.strictEqual(closedUnsent.outcome, "closedWithoutActivation");
           assert.strictEqual(closedUnsent.outcomeReason, "REMOVAL_BEFORE_CHECKOUT");
           assert.strictEqual(recovered.webhookEvents[0]!.status, "processed");
           assert.deepStrictEqual(recovered.subscriptions, before.subscriptions);
@@ -1120,7 +1126,6 @@ describe("checkout.session.completed acceptance", () => {
             yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
               checkoutSessionId: seed.checkoutSessionId,
               subscriptionId: seed.subscriptionId,
-              pendingOutcome: "verifiedResult",
             });
           }),
         );
@@ -1140,10 +1145,7 @@ describe("checkout.session.completed acceptance", () => {
                   const rows = yield* tx.all(
                     app.synza_stripe_customer.where({ customerId: seed.customerRowId }),
                   );
-                  if (
-                    rows[0]?.pendingActionKind === "deleteCustomer" &&
-                    rows[0]?.pendingOutcome === "verifiedResult"
-                  ) {
+                  if (rows[0]?.pendingPhase === "customerDeleted") {
                     rejected = true;
                     return yield* new JazzError({
                       operation: "update",
@@ -1181,11 +1183,9 @@ describe("checkout.session.completed acceptance", () => {
           removalId,
         );
         const deletion = readCustomerAction(association)!;
-        assert.strictEqual(deletion.kind, "deleteCustomer");
-        assert(deletion.kind === "deleteCustomer");
-        assert.strictEqual(deletion.outcome, "unresolved");
+        assert.strictEqual(deletion.phase, "deleteCustomer");
+        assert.isTrue(deletion.senderStopped);
         assert.strictEqual(deletion.targetId, seed.stripeCustomerId);
-        assert.isNull(deletion.resultId);
         assert.deepStrictEqual(
           transport.requests.filter((request) => request.method !== "GET"),
           [{ method: "DELETE", path: `/v1/customers/${seed.stripeCustomerId}` }],
@@ -1198,8 +1198,9 @@ describe("checkout.session.completed acceptance", () => {
         )!;
         assert.deepInclude(readCustomerAction(recoveredAssociation), {
           requestId: deletion.requestId,
-          outcome: "verifiedResult",
-          resultId: seed.stripeCustomerId,
+          phase: "customerDeleted",
+          senderStopped: true,
+          targetId: seed.stripeCustomerId,
         });
         assert.strictEqual(
           recovered.customers.find((row) => row.id === seed.customerRowId)!.removalId,

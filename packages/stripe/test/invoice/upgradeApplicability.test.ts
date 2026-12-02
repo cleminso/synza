@@ -4,7 +4,6 @@ import type Stripe from "stripe";
 
 import { billingTransaction } from "synza/effect";
 
-import { pendingActionChanges } from "#internal/pendingAction.ts";
 import { consumeUpgradeNotification } from "#subscription/consumeUpgradeNotification.ts";
 import { subscribe } from "#subscription/subscribe.command.ts";
 import { claimWebhookEvent } from "#webhook/attempts.ts";
@@ -110,14 +109,10 @@ describe("external invoice after an accepted upgrade", () => {
                   resultAssignmentId: null,
                   upgradeRequestId: null,
                   upgradeInvoiceId: null,
-                  ...pendingActionChanges({
-                    ...unboundRequest,
-                    outcome: "unresolved",
-                    recipeVersion: 1,
-                    senderFinishedAt: unboundRequest.senderFinishedAt ?? null,
-                  }),
+                  pendingRequestId: unboundRequest.requestId,
+                  pendingFirstAttemptAt: unboundRequest.firstAttemptAt,
+                  pendingSenderRevision: unboundRequest.senderRevision,
                   pendingActionKind: "upgrade",
-                  pendingPriceId: pendingOperation.pendingPriceId,
                   pendingProrationSecond: pendingOperation.pendingProrationSecond,
                 });
               }),
@@ -174,7 +169,6 @@ describe("external invoice after an accepted upgrade", () => {
           assert.deepStrictEqual(retained, {
             ...originalRequest,
             observedResourceId: undefined,
-            outcome: "unresolved",
           });
           assert.isNull(changedOperation.upgradeRequestId);
           assert.isNull(changedOperation.upgradeInvoiceId);

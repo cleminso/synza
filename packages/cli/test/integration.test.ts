@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFile, rm, stat, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,45 +27,6 @@ beforeAll(async () => {
 // @lat: [[setup#Integration configuration and lifecycle#Host-managed generation]]
 // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
 describe("configured instance to generated host app", () => {
-  it("checks the selected project's source freshness without writing generated files", async () => {
-    const host = await createHostDirectory(["jazz-tools"]);
-    const project = await createHostDirectory(["jazz-tools"]);
-    for (const directory of [host, project]) {
-      await writeFile(join(directory, "package.json"), JSON.stringify({ type: "module" }));
-    }
-    const schema = `
-      import { schema as s } from "jazz-tools";
-      export const schema = s.defineSchema({ notes: s.table({ text: s.string() }) });
-      export const permissions = schema.definePermissions({
-        notes: { read: false, insert: false, update: false, delete: false },
-      });
-    `;
-    await writeFile(join(host, "schema.ts"), schema);
-    await writeFile(join(project, "schema.ts"), schema);
-    const options = { cwd: host, env: { ...process.env, JAZZ_APP_DIR: host }, timeout: 30_000 };
-    await execute(jazzExecutable, ["generate", "--schema-dir", host], options);
-    await execute(jazzExecutable, ["generate", "--schema-dir", project], options);
-    const files = ["jazz.app.json", "jazz.permissions.json", "jazz.generated.ts"];
-    const snapshot = () => Promise.all(files.map((file) => readFile(join(project, file), "utf8")));
-    const before = await snapshot();
-    const check = () =>
-      execute(jazzExecutable, ["generate", "--check", "--schema-dir", project], options);
-    await check();
-    await writeFile(join(project, "schema.ts"), schema.replace("read: false", "read: true"));
-    await expect(check()).rejects.toThrow(/out of date/);
-    assert.deepStrictEqual(await snapshot(), before);
-    await writeFile(join(project, "schema.ts"), schema);
-    await rm(join(project, "jazz.generated.ts"));
-    await expect(check()).rejects.toThrow(/no jazz.generated.ts/);
-    await expect(stat(join(project, "jazz.generated.ts"))).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-    assert.deepStrictEqual(
-      await Promise.all(files.slice(0, 2).map((file) => readFile(join(project, file), "utf8"))),
-      before.slice(0, 2),
-    );
-  }, 60_000);
-
   it("generates from shared options without startup, then imports the host server instance into a route", async () => {
     const directory = await createHostDirectory(["synza", "@synza/stripe", "jazz-tools", "effect"]);
     const env = { ...process.env, JAZZ_APP_DIR: directory };

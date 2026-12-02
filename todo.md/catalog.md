@@ -24,6 +24,14 @@ Existing assignments must keep their exact versions. Incomplete publication must
 
 Core retention, shared preview, and `synza publish` are implemented. Sandbox and cross-process verification remain open.
 
+- [x] [done] Simplify Catalog recovery to claim-derived request identity.
+  - Contracts: [Catalog recovery](../lat.md/architecture/stripeExecution.md#catalog-recovery-limits) and [pending phase](../lat.md/architecture/stripeSchema.md#publication-recovery-data).
+  - Outcome: claim-derived identity reduces pending state to phase and Product name under [publication recovery data](../lat.md/architecture/stripeSchema.md#publication-recovery-data).
+  - Recovery: read-only reconciliation preserves blocked claims when evidence is missing under [Catalog recovery limits](../lat.md/architecture/stripeExecution.md#catalog-recovery-limits).
+  - Supersedes: the prior four-field pending representation; older evidence below does not verify this [replacement](../lat.md/architecture/stripeSchema.md#publication-recovery-data).
+  - Evidence: [publication and recovery](../packages/stripe/test/catalog/publication.test.ts).
+  - Limits: native Jazz and Stripe doubles establish local behavior only. Invocation-local cutoff and the accepted SDK-internal cutoff limitation remain unchanged. No persisted outcome, API/recipe versions, retry origin, sender timestamp, or new public API. Incompatible-upgrade recovery, live Stripe, abrupt crash, separate-process recovery, and existing-store migration remain unverified or excluded.
+
 - [ ] [ready] Implement the complete Catalog capability.
   - Next action: complete configured-host validation. [Allowances](allowances.md) owns accounting acceptance verification; sandbox and cross-process checks remain separate.
   - Complete when: a host can use `synza publish` to preview and publish Free and paid versions; repeat, concurrent, incomplete, and uncertain publication satisfy the owning contracts, with explicit verification evidence.
@@ -36,7 +44,8 @@ Core retention, shared preview, and `synza publish` are implemented. Sandbox and
       - Remaining: record the tax-source, override, missing-setting, and exact-match rejection cases. Assert no Product or Price write or paid readiness when intended tax is unresolved. Verify consumed request and response fields for the pinned API, then confirm provider behavior in an approved sandbox. CLI and separate-process checks have separate completion criteria.
     - [x] [done] Implement [shared Product coordination](../lat.md/architecture/stripeExecution.md#publication-coordination) with a non-expiring claim. Separate-process verification remains open.
     - [x] [done] [Publish Product and Price mappings](../packages/stripe/src/catalog/publish.command.ts) through the Stripe library. Reuse matching Prices and continue incomplete versions.
-    - [x] [done] Preserve remote progress and support read-only reconciliation of an unresolved request. Missing evidence or only verified results leave the claim blocked.
+    - [x] [done] Preserve remote progress and support read-only reconciliation of an unresolved request. Missing evidence leaves the claim blocked.
+      - Superseding work: completed claim-derived phase recovery above owns the replacement of retained request/result fields and the obsolete retained-verified-Product example.
     - [x] [superseded] Per-attempt Catalog transport guarding is replaced by the approved [Catalog retry limitation](../lat.md/interfaces/stripe.md#agreed-rule).
     - [x] [done] [Accept readiness](../packages/synza/src/catalog/catalog.service.ts) with Jazz transactions and Group/default checks; [pure selection](../packages/synza/src/catalog/catalog.model.ts) selects the highest ready version. Stripe rereads retained mapping evidence in the same transaction.
     - [x] [done] Implement [catalog preview and publication through `synza publish`](../lat.md/journeys/publishCatalog.md#goal-and-invocation).

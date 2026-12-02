@@ -80,9 +80,6 @@ const preparedStore = Effect.fnUntraced(function* (scheduled = false) {
   }
   yield* billingTransaction(db, (tx) =>
     tx.update(app.synza_stripe_subscription, seed.operationId, {
-      preparedSourceOperationId: seed.sourceOperationId,
-      preparedSourceItemId: seed.subscriptionItemId,
-      preparedSourcePriceId: seed.stripePriceId,
       preparedSourcePeriodStartsAt: new Date(sourceStartsAt),
       preparedSourcePeriodEndsAt: new Date(boundary),
       preparedSourceBillingCycleAnchorAt: new Date(sourceStartsAt),
@@ -155,7 +152,9 @@ describe("native operation correlation", () => {
           pendingSourcePhase: Object.fromEntries(Object.entries(sourcePhase).reverse()),
         }),
       );
-      const retry = yield* store.claimRetry(update.request);
+      assert.isUndefined(yield* store.claimRetry(update.request));
+      const stopped = (yield* store.read()).request!;
+      const retry = yield* store.claimRetry(stopped);
       assert.isDefined(retry);
       assert.strictEqual(retry!.requestId, update.request.requestId);
       assert.deepStrictEqual(retry!.firstAttemptAt, update.request.firstAttemptAt);
@@ -295,9 +294,6 @@ describe("native operation correlation", () => {
               requestedPlanId: "scheduledpaid",
               requestKey: crypto.randomUUID(),
               outcome: "unresolved",
-              preparedSourceOperationId: seed.sourceOperationId,
-              preparedSourceItemId: seed.subscriptionItemId,
-              preparedSourcePriceId: seed.stripePriceId,
               preparedSourcePeriodStartsAt: new Date(sourceStartsAt),
               preparedSourcePeriodEndsAt: new Date(boundary),
               preparedSourceBillingCycleAnchorAt: new Date(sourceStartsAt),
@@ -412,7 +408,6 @@ describe("native operation correlation", () => {
       const pending = after.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
       assert.isNull(pending.sourceCancellationRequestId);
       assert.strictEqual(pending.pendingRequestId, cancellation.request.requestId);
-      assert.strictEqual(pending.pendingOutcome, "unresolved");
       assert.isNull(pending.resultAssignmentId);
       assert.deepStrictEqual(after.entitlements, before.entitlements);
       assert.isEmpty(transport.mutations);
@@ -445,7 +440,7 @@ describe("native operation correlation", () => {
       }),
   );
 
-  it.effect("binds an accepted upgrade after finished JSON is removed", () =>
+  it.effect("binds an accepted upgrade after its pending action is retired", () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
       const seed = yield* seedNativeUpgrade(db);
@@ -512,15 +507,10 @@ describe("native operation correlation", () => {
     Effect.gen(function* () {
       const retiredFields = [
         "pendingRequestId",
-        "pendingOutcome",
-        "pendingApiVersion",
-        "pendingRecipeVersion",
         "pendingFirstAttemptAt",
-        "pendingSenderFinishedAt",
+        "pendingSenderRevision",
         "pendingActionKind",
         "pendingTargetId",
-        "pendingPriceId",
-        "pendingProductId",
         "pendingSuccessUrl",
         "pendingCancelUrl",
         "pendingProrationSecond",

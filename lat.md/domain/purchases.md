@@ -21,7 +21,7 @@ These actions belong to subscription selection, not a separate public recovery s
 | Admit an attempt | Bind request identity and captured intent before provider work. | [[purchases#Identity and captured intent]], [[storage#Purchase admission]] |
 | Continue an attempt | Reuse the original source, target, and any frozen provider request. | [[purchases#Reentry and replay]] |
 | Replay an outcome | Return retained results without repeating accepted effects. | [[purchases#Reentry and replay]] |
-| Close an unpaid attempt | Release unresolved work only after verified terminal closure. | [[purchases#Retention and closure]], [[subscriptions#Cross-currency replacement]] |
+| Close without activation | Release unresolved work only after verified terminal closure. This does not assert that money was never paid. | [[purchases#Retention and closure]], [[subscriptions#Cross-currency replacement]] |
 | Retain replay evidence | Preserve identity and outcome while the same Customer exists. | [[purchases#Retention and closure]] |
 
 ## Identity and captured intent
@@ -42,7 +42,8 @@ Resolve the retained operation before choosing a source or target from current s
 
 - Resolve the retained key and requested logical Plan ID before choosing a source or target. Terminal replay uses retained identity and outcome without a new Catalog read.
 - Validate the request and authorize every call. Resolve and authorize invocation destinations before effects under [[billingApi#Return destinations|Return destinations]].
-- Reuse the source, exact target, saved source preparation, and any existing frozen provider request. Changed invocation URLs neither conflict with purchase identity nor replace an existing Checkout Session.
+- Reuse the source, exact target, action-specific source preparation, and any existing frozen provider request. Resume uses current clearance without requiring old-period equality. Changed invocation URLs neither conflict with purchase identity nor replace an existing Checkout Session.
+- Preserve completed prerequisite progress after its wire inputs retire. Reentry verifies current state or conflicts. An old operation does not authorize clearing a later external cancellation, configuration change, or schedule.
 - The first durable Checkout request owns its absolute return URLs. Reauthorize those URLs before resending that request or returning its Checkout continuation.
 - Terminal replay and payment processing require no navigation-policy gate. An unprepared Checkout needs authorized caller context before its first request is created; no autonomous first-creation path is added.
 - Return the operation's verified outcome or usable payment continuation. Unknown execution requires reconciliation; it is not permission to create another Checkout.
@@ -56,6 +57,8 @@ Resolve the retained operation before choosing a source or target from current s
 Retain the stable key, requested logical Plan ID, exact target, source correlation, and terminal outcome without automatic expiry while the same Customer exists.
 
 After [[subscriptions#Cross-currency replacement|verified closure]] releases an attempt, another eligible attempt uses a new identity. Abandonment, timeouts, or a lost response do not establish closure.
+
+Record terminal closure as `closedWithoutActivation` with its verified reason. This means the target did not activate, not that money was never paid. [[stripe#Subscription operations|Stripe closure rules]] distinguish pre-boundary abandoned scheduling from original-invoice upgrade closure. Refunds remain host-managed.
 
 [[customers#Removal|Completed Customer removal]] deletes Customer-owned purchase replay evidence. A later Customer with the same public ID does not inherit it. Provider-step retention and shared webhook evidence follow their separate [[stripeExecution#Completion and recovery|execution contracts]].
 

@@ -7,7 +7,7 @@ import { billingTransaction } from "synza/effect";
 
 import { consumeSubscriptionUpdate } from "#subscription/consumeLifecycleNotification.ts";
 import { consumeUpgradeNotification } from "#subscription/consumeUpgradeNotification.ts";
-import { clearPurchaseAction } from "#subscription/purchaseAction.model.ts";
+import { clearPurchaseAction } from "#subscription/purchase.storage.ts";
 import { subscribe } from "#subscription/subscribe.command.ts";
 import { claimWebhookEvent } from "#webhook/attempts.ts";
 import { consumeInvoicePaid } from "#webhook/consumeInvoicePaid.ts";
@@ -61,7 +61,7 @@ describe("source renewal after an unpaid upgrade", () => {
       yield* consumeUpgradeNotification(options, upgradeClaim);
       const closed = yield* billingState(db);
       const closedUpgrade = closed.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
-      assert.strictEqual(closedUpgrade.outcome, "terminalUnpaid");
+      assert.strictEqual(closedUpgrade.outcome, "closedWithoutActivation");
       assert.isNull(closedUpgrade.resultAssignmentId);
 
       const endedAt = scheduledAt + 3000;
@@ -163,7 +163,6 @@ describe("source renewal after an unpaid upgrade", () => {
   it.effect.each([
     "preparationWithResume",
     "preparationWithTwoOwners",
-    "wrongFrozenOwner",
     "ownerAddedDuringVerification",
   ] as const)("resolves source ownership safely with %s", (scenario) =>
     Effect.gen(function* () {
@@ -189,17 +188,13 @@ describe("source renewal after an unpaid upgrade", () => {
       const pending = yield* billingState(db);
       const observed = pending.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
       const owner = pending.stripeSubscriptions.find((row) => row.id === seed.sourceOperationId)!;
-      assert.isNotNull(observed.preparedSourceOperationId);
+      assert.isNotNull(observed.preparedSourceInvoiceId);
       yield* billingTransaction(db, (tx) =>
         Effect.gen(function* () {
           yield* tx.update(app.synza_stripe_subscription, observed.id, {
-            preparedSourceOperationId:
-              scenario === "wrongFrozenOwner"
-                ? seed.futureOperationId
-                : observed.preparedSourceOperationId,
-            ...(scenario === "wrongFrozenOwner" ? {} : clearPurchaseAction),
-            upgradeRequestId: scenario === "wrongFrozenOwner" ? observed.upgradeRequestId : null,
-            upgradeInvoiceId: scenario === "wrongFrozenOwner" ? observed.upgradeInvoiceId : null,
+            ...clearPurchaseAction,
+            upgradeRequestId: null,
+            upgradeInvoiceId: null,
           });
           if (scenario === "preparationWithResume" || scenario === "preparationWithTwoOwners") {
             // Resume retains an assignment; it does not become its creating owner.
@@ -366,7 +361,7 @@ describe("source renewal after an unpaid upgrade", () => {
         const closedUpgrade = closed.stripeSubscriptions.find(
           (row) => row.id === seed.operationId,
         )!;
-        assert.strictEqual(closedUpgrade.outcome, "terminalUnpaid");
+        assert.strictEqual(closedUpgrade.outcome, "closedWithoutActivation");
         assert.isNull(closedUpgrade.resultAssignmentId);
         assert.deepStrictEqual(closed.subscriptions, pending.subscriptions);
         assert.deepStrictEqual(closed.entitlements, pending.entitlements);

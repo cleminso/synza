@@ -76,7 +76,7 @@ export const consumeUpgradeNotification = Effect.fnUntraced(function* (
   const prepare =
     removalId !== null ||
     binding.operation.outcome === "accepted" ||
-    binding.operation.outcome === "terminalUnpaid"
+    binding.operation.outcome === "closedWithoutActivation"
       ? undefined
       : yield* bindUpgradeReconciliation(options, binding.operation.id, input);
   const observation =

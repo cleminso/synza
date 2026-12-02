@@ -7,7 +7,7 @@ import { SynzaError } from "synza";
 import { check, terminateAssignment } from "synza/effect";
 
 import { consumeSubscriptionUpdate } from "#subscription/consumeLifecycleNotification.ts";
-import { clearPurchaseAction } from "#subscription/purchaseAction.model.ts";
+import { clearPurchaseAction } from "#subscription/purchase.storage.ts";
 import { claimWebhookEvent, webhookClaimLeaseMilliseconds } from "#webhook/attempts.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 

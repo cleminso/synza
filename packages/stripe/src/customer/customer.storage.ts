@@ -1,4 +1,4 @@
-import { Effect, Option } from "effect";
+import { Effect, Option, Schema } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzDb, JazzError, JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
@@ -9,39 +9,87 @@ import { billingTransaction } from "synza/jazz";
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
+import type {
+  SynzaStripeCustomer,
+  SynzaStripeCustomerInsert,
+} from "#jazz/managed-app/jazz.generated.ts";
 import type { PurchaseTables } from "#subscription/purchase.storage.ts";
-
-import { readCustomerAction, type CustomerActionColumns } from "./customerAction.model.ts";
 
 type Row = { id: string };
 type CustomerScoped<RowType extends Row, Init = unknown> = TableProxy<RowType, Init> & {
   where(filter: { customerId: string }): QueryBuilder<RowType>;
 };
-type Association = Row &
-  CustomerActionColumns & {
-    customerId: string;
-    stripeCustomerId: string | null;
-    syncedEmail: string | null;
-    syncedName: string | null;
-    syncedMetadata: unknown;
-    profileSyncedAt: Date | null;
+type CustomerActionFields =
+  | "pendingRequestId"
+  | "pendingPhase"
+  | "pendingSenderStopped"
+  | "pendingAccountId"
+  | "pendingLivemode"
+  | "pendingTargetId";
+type Association = Pick<
+  SynzaStripeCustomer,
+  CustomerActionFields | "id" | "customerId" | "stripeCustomerId" | "ownedMetadataKeys"
+>;
+export type AssociationInsert = Pick<
+  SynzaStripeCustomerInsert,
+  | CustomerActionFields
+  | "customerId"
+  | "stripeCustomerId"
+  | "ownedMetadataKeys"
+  | "recordedAt"
+  | "updatedAt"
+>;
+
+export const clearCustomerAction = {
+  pendingRequestId: null,
+  pendingPhase: null,
+  pendingSenderStopped: null,
+  pendingAccountId: null,
+  pendingLivemode: null,
+  pendingTargetId: null,
+} as const satisfies Partial<AssociationInsert>;
+
+const requestIdSchema = Schema.String.check(Schema.isUUID());
+export function readCustomerAction(
+  row: Pick<Association, CustomerActionFields | "stripeCustomerId">,
+) {
+  if (row.pendingPhase === null) {
+    if (Object.keys(clearCustomerAction).some((key) => row[key as CustomerActionFields] !== null))
+      throw new Error("An empty Customer action has partial identity.");
+    return;
+  }
+  const cleanup = row.pendingPhase === "expireCheckout" || row.pendingPhase === "cancelSchedule";
+  if (
+    ![
+      "createCustomer",
+      "syncCustomer",
+      "expireCheckout",
+      "cancelSchedule",
+      "deleteCustomer",
+      "customerDeleted",
+    ].includes(row.pendingPhase) ||
+    !row.pendingAccountId ||
+    typeof row.pendingLivemode !== "boolean" ||
+    typeof row.pendingSenderStopped !== "boolean" ||
+    (row.pendingPhase !== "createCustomer" && !row.stripeCustomerId) ||
+    (cleanup ? !row.pendingTargetId : row.pendingTargetId !== null) ||
+    (row.pendingPhase === "customerDeleted" && !row.pendingSenderStopped)
+  )
+    throw new Error("Customer action identity is incomplete.");
+  return {
+    requestId: Schema.decodeUnknownSync(requestIdSchema)(row.pendingRequestId),
+    phase: row.pendingPhase,
+    accountId: row.pendingAccountId,
+    livemode: row.pendingLivemode,
+    senderStopped: row.pendingSenderStopped,
+    // Only cleanup targets are independent of the verified Customer binding.
+    targetId: cleanup ? row.pendingTargetId : row.stripeCustomerId,
   };
-type StoredAssociationInsert = Partial<CustomerActionColumns> & {
-  customerId: string;
-  recordedAt: Date;
-  updatedAt: Date;
-  stripeCustomerId?: string | null;
-  syncedEmail?: string | null;
-  syncedName?: string | null;
-  syncedMetadata?: unknown;
-  profileSyncedAt?: Date | null;
-};
-export type AssociationInsert = Omit<StoredAssociationInsert, "syncedMetadata"> & {
-  syncedMetadata?: Readonly<Record<string, string>> | null;
-};
+}
+export type CustomerAction = NonNullable<ReturnType<typeof readCustomerAction>>;
 export type StripeCustomerTables = CustomerTables &
   Pick<PurchaseTables, "synza_subscriptions" | "synza_stripe_product"> & {
-    synza_stripe_customer: TableProxy<Association, StoredAssociationInsert> & {
+    synza_stripe_customer: TableProxy<Association, AssociationInsert> & {
       where(
         filter: { customerId: string } | { stripeCustomerId: string },
       ): QueryBuilder<Association>;

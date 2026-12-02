@@ -434,7 +434,6 @@ it.effect.each(["pending", "blocked", "ordinary", "otherAccount", "otherMode"] a
             invoiceId: input.invoiceId,
             status: "processed",
             attemptCount: 1,
-            nextAttemptAt: null,
             processedAt: new Date(2_000),
           }),
         );

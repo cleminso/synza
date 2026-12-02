@@ -15,11 +15,6 @@ import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { completeListEffect, resourceId } from "#internal/stripeResource.ts";
 
 import {
-  checkOperationCorrelation,
-  retireAcceptedAction,
-  prepareOperationScope,
-} from "./acceptedRequestEvidence.ts";
-import {
   acceptAssignmentObservation,
   checkAssignmentObservation,
   readAssignmentObservation,
@@ -29,15 +24,15 @@ import {
   paidTransitionError,
   type PaidTransitionClearance,
 } from "./paidTransition.storage.ts";
-import { resolveCapturedSelection } from "./purchase.storage.ts";
+import {
+  checkOperationCorrelation,
+  retireAcceptedAction,
+  prepareOperationScope,
+} from "./purchase.storage.ts";
+import { resolveCapturedSelection, readPurchaseSource } from "./purchase.storage.ts";
 import type { PurchaseOperation } from "./purchase.storage.ts";
 import type { PaidPurchaseExecutionTables } from "./purchaseExecution.model.ts";
-import {
-  readAppliedTerms,
-  readPreparedSource,
-  stripeDate,
-  type PreparedSource,
-} from "./subscriptionFacts.ts";
+import { readPreparedSource, stripeDate, type PreparedSource } from "./subscriptionFacts.ts";
 
 export type PaidPurchaseTables = PaidPurchaseExecutionTables;
 
@@ -92,42 +87,37 @@ export const readPaidPurchaseSource = Effect.fnUntraced(function* (
       }),
     );
   }
-  const linked = (yield* tx.all(
-    tables.synza_stripe_subscription.where({ customerId: operation.customerId }),
-  )).filter(
-    (row) =>
-      row.outcome === "accepted" &&
-      row.resultAssignmentId === source.id &&
-      row.planVersionId === source.planVersionId &&
-      row.subscriptionId === operation.sourceSubscriptionId &&
-      row.appliedSubscriptionItemId !== null,
-  );
-  const owners = linked.filter(
-    (row) => row.requestedTransition === "selectPlan" && row.sourceAssignmentId !== source.id,
-  );
-  const owner = owners[0];
-  if (owners.length !== 1 || !owner)
-    return yield* Effect.fail(paidTransitionError("The source assignment owner is ambiguous."));
-  const applied = yield* Effect.try({
-    try: () => readAppliedTerms(owner),
-    catch: () => paidTransitionError("Source applied terms are invalid."),
-  });
-  if (!applied) return yield* Effect.fail(paidTransitionError("Source applied terms are missing."));
+  const { owner, applied } = yield* readPurchaseSource(tx, tables, operation);
   const prepared = yield* Effect.try({
-    try: () => readPreparedSource(operation),
+    try: () => {
+      const period = kind === "resume" ? undefined : readPreparedSource(operation);
+      return period
+        ? {
+            ...period,
+            operationId: owner.id,
+            itemId: applied.subscriptionItemId,
+            priceId: applied.priceId,
+          }
+        : undefined;
+    },
     catch: () => paidTransitionError("The prepared source is invalid."),
   });
+  const resumeSource =
+    kind === "resume"
+      ? {
+          operationId: owner.id,
+          itemId: applied.subscriptionItemId,
+          priceId: applied.priceId,
+          invoiceId: undefined,
+          periodStartsAt: undefined,
+          boundary: undefined,
+          billingCycleAnchor: undefined,
+        }
+      : undefined;
   if (prepared && kind === "upgrade" && !prepared.invoiceId)
     return yield* Effect.fail(
       paidTransitionError("The prepared upgrade source invoice is missing."),
     );
-  if (
-    prepared &&
-    (prepared.operationId !== owner.id ||
-      prepared.itemId !== applied.subscriptionItemId ||
-      prepared.priceId !== applied.priceId)
-  )
-    return yield* Effect.fail(paidTransitionError("The prepared source owner or terms changed."));
   if (source.phase === "ended" && source.endedAt?.getTime() !== (prepared?.boundary ?? 0) * 1000) {
     return yield* Effect.fail(
       paidTransitionError("The captured source termination differs from its original boundary."),
@@ -180,6 +170,7 @@ export const readPaidPurchaseSource = Effect.fnUntraced(function* (
     owner,
     applied,
     prepared,
+    resumeSource,
     stripeCustomerId: association.stripeCustomerId,
     scope: sourceMapping.publicationScope,
     targetPriceId: mapping?.stripePriceId ?? undefined,
@@ -192,9 +183,14 @@ export const readPaidPurchase = Effect.fnUntraced(function* (
   operationId: string,
 ) {
   const captured = yield* readPaidPurchaseSource(tx, tables, operationId);
+  if (captured.kind === "resume") {
+    if (!captured.resumeSource)
+      return yield* Effect.fail(paidTransitionError("The resume source has not been prepared."));
+    return { ...captured, kind: "resume" as const, fact: captured.resumeSource };
+  }
   if (!captured.prepared)
     return yield* Effect.fail(paidTransitionError("The paid source has not been prepared."));
-  return { ...captured, fact: captured.prepared };
+  return { ...captured, kind: captured.kind, fact: captured.prepared };
 });
 
 // @lat: [[purchases#Reentry and replay]]
@@ -219,7 +215,10 @@ export const preparePaidPurchase = Effect.fnUntraced(function* (
       return { ...source, observation };
     }),
   );
-  if (captured.prepared) return { ...captured, fact: captured.prepared };
+  if (captured.kind === "resume") {
+    return yield* transaction((tx) => readPaidPurchase(tx, options.tables, operationId));
+  }
+  if (captured.prepared) return { ...captured, kind: captured.kind, fact: captured.prepared };
   if (captured.operation.pendingRequestId !== null)
     return yield* Effect.fail(paidTransitionError("Provider work has no prepared source."));
   const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
@@ -346,7 +345,7 @@ export const preparePaidPurchase = Effect.fnUntraced(function* (
   return yield* transaction((tx) =>
     Effect.gen(function* () {
       const current = yield* readPaidPurchaseSource(tx, options.tables, operationId);
-      if (current.prepared) return { ...current, fact: current.prepared };
+      if (current.prepared) return yield* readPaidPurchase(tx, options.tables, operationId);
       yield* checkAssignmentObservation(tx, options.tables, captured.observation);
       if (
         current.operation.pendingRequestId !== null ||
@@ -370,16 +369,13 @@ export const preparePaidPurchase = Effect.fnUntraced(function* (
       });
       yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
         ...scope,
-        preparedSourceOperationId: prepared.operationId,
-        preparedSourceItemId: prepared.itemId,
-        preparedSourcePriceId: prepared.priceId,
         preparedSourceInvoiceId: prepared.invoiceId ?? null,
         preparedSourcePeriodStartsAt: stripeDate(prepared.periodStartsAt),
         preparedSourcePeriodEndsAt: stripeDate(prepared.boundary),
         preparedSourceBillingCycleAnchorAt: stripeDate(prepared.billingCycleAnchor),
         updatedAt: now,
       });
-      return { ...current, prepared, fact: prepared };
+      return yield* readPaidPurchase(tx, options.tables, operationId);
     }),
   );
 });

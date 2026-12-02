@@ -518,37 +518,17 @@
       },
       {
         "column_type": {
-          "type": "Text"
-        },
-        "name": "syncedEmail",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "syncedName",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "schema": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
+          "element": {
+            "type": "Text"
           },
-          "type": "Json"
+          "type": "Array"
         },
-        "name": "syncedMetadata",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
+        "default": {
+          "type": "Array",
+          "value": []
         },
-        "name": "profileSyncedAt",
-        "nullable": true
+        "name": "ownedMetadataKeys",
+        "nullable": false
       },
       {
         "column_type": {
@@ -566,20 +546,6 @@
       },
       {
         "column_type": {
-          "type": "Text"
-        },
-        "name": "testClockId",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "frozenTime",
-        "nullable": true
-      },
-      {
-        "column_type": {
           "type": "Uuid"
         },
         "name": "pendingRequestId",
@@ -587,38 +553,9 @@
       },
       {
         "column_type": {
-          "type": "Enum",
-          "variants": ["unresolved", "verifiedResult", "confirmedFailure"]
+          "type": "Boolean"
         },
-        "name": "pendingOutcome",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "pendingApiVersion",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Integer"
-        },
-        "name": "pendingRecipeVersion",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "pendingFirstAttemptAt",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "pendingSenderFinishedAt",
+        "name": "pendingSenderStopped",
         "nullable": true
       },
       {
@@ -629,10 +566,11 @@
             "syncCustomer",
             "expireCheckout",
             "cancelSchedule",
-            "deleteCustomer"
+            "deleteCustomer",
+            "customerDeleted"
           ]
         },
-        "name": "pendingActionKind",
+        "name": "pendingPhase",
         "nullable": true
       },
       {
@@ -654,50 +592,6 @@
           "type": "Text"
         },
         "name": "pendingTargetId",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "pendingResultId",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "pendingSyncEmail",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "pendingSyncName",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "schema": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": ["object", "null"]
-          },
-          "type": "Json"
-        },
-        "name": "pendingSyncMetadata",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "element": {
-            "type": "Text"
-          },
-          "type": "Array"
-        },
-        "name": "pendingRemovedMetadataKeys",
         "nullable": true
       },
       {
@@ -1017,53 +911,10 @@
       },
       {
         "column_type": {
-          "type": "Uuid"
-        },
-        "name": "pendingRequestId",
-        "nullable": true
-      },
-      {
-        "column_type": {
           "type": "Enum",
-          "variants": ["unresolved", "verifiedResult", "confirmedFailure"]
+          "variants": ["product", "price"]
         },
-        "name": "pendingOutcome",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "pendingApiVersion",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Integer"
-        },
-        "name": "pendingRecipeVersion",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "pendingFirstAttemptAt",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "pendingSenderFinishedAt",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Enum",
-          "variants": ["createProduct", "updateProduct", "createPrice"]
-        },
-        "name": "pendingActionKind",
+        "name": "pendingPhase",
         "nullable": true
       },
       {
@@ -1071,13 +922,6 @@
           "type": "Text"
         },
         "name": "pendingProductName",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "pendingResultId",
         "nullable": true
       },
       {
@@ -1210,7 +1054,13 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": ["unresolved", "scheduled", "accepted", "confirmedFailure", "terminalUnpaid"]
+          "variants": [
+            "unresolved",
+            "scheduled",
+            "accepted",
+            "confirmedFailure",
+            "closedWithoutActivation"
+          ]
         },
         "name": "outcome",
         "nullable": false
@@ -1294,34 +1144,6 @@
         "column_type": {
           "type": "Timestamp"
         },
-        "name": "startedAt",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "cancelAt",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "canceledAt",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "endedAt",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
         "name": "currentPeriodStartAt",
         "nullable": true
       },
@@ -1369,27 +1191,6 @@
       },
       {
         "column_type": {
-          "type": "Uuid"
-        },
-        "name": "preparedSourceOperationId",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "preparedSourceItemId",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "preparedSourcePriceId",
-        "nullable": true
-      },
-      {
-        "column_type": {
           "type": "Text"
         },
         "name": "preparedSourceInvoiceId",
@@ -1418,31 +1219,17 @@
       },
       {
         "column_type": {
+          "type": "Enum",
+          "variants": ["scheduleReleased", "cancellationCleared", "cardCollectionConfigured"]
+        },
+        "name": "clearancePhase",
+        "nullable": true
+      },
+      {
+        "column_type": {
           "type": "Uuid"
         },
         "name": "pendingRequestId",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Enum",
-          "variants": ["unresolved", "verifiedResult", "confirmedFailure"]
-        },
-        "name": "pendingOutcome",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "pendingApiVersion",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Integer"
-        },
-        "name": "pendingRecipeVersion",
         "nullable": true
       },
       {
@@ -1454,9 +1241,9 @@
       },
       {
         "column_type": {
-          "type": "Timestamp"
+          "type": "Uuid"
         },
-        "name": "pendingSenderFinishedAt",
+        "name": "pendingSenderRevision",
         "nullable": true
       },
       {
@@ -1481,20 +1268,6 @@
           "type": "Text"
         },
         "name": "pendingTargetId",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "pendingPriceId",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "pendingProductId",
         "nullable": true
       },
       {
@@ -1726,13 +1499,6 @@
       },
       {
         "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "nextAttemptAt",
-        "nullable": true
-      },
-      {
-        "column_type": {
           "type": "Text"
         },
         "name": "claimId",
@@ -1789,7 +1555,7 @@
       ["invoiceId", "type"],
       ["paymentMethodId", "type"],
       ["status", "claimedAt"],
-      ["status", "nextAttemptAt"]
+      ["status", "receivedAt"]
     ],
     "indexed_columns": ["eventId"]
   },

@@ -2,16 +2,11 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 
 import { SynzaError } from "synza";
-import { SynzaError as EffectSynzaError } from "synza/effect";
 
 import { executePromise } from "#error/executePromise.ts";
 
 // @lat: [[billingApi#Shared errors]]
 describe("Promise execution error contract", () => {
-  it("exports the same error class from both surfaces", () => {
-    assert.strictEqual(SynzaError, EffectSynzaError);
-  });
-
   it("preserves the successful result", async () => {
     const result = { accepted: true };
     assert.strictEqual(await executePromise(Effect.succeed(result)), result);

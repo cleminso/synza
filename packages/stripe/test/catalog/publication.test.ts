@@ -2,17 +2,22 @@ import { randomUUID } from "node:crypto";
 
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
+import { TestClock } from "effect/testing";
 import { createJazz, memory } from "jazz-tools/backend";
 import { Jazz } from "jazz-tools/effect";
 import Stripe from "stripe";
+import { vi } from "vitest";
 
 import { plan } from "synza";
 import { retainCatalogVersions } from "synza/catalog";
 import { SynzaError } from "synza/error";
 
 import { previewCatalog } from "#catalog/preview.query.ts";
-import { CatalogPublicationError, claimPublication } from "#catalog/publication.storage.ts";
-import { readPublicationAction } from "#catalog/publicationAction.model.ts";
+import {
+  CatalogPublicationError,
+  claimPublication,
+  readPublicationAction,
+} from "#catalog/publication.storage.ts";
 import { publishCatalog } from "#catalog/publish.command.ts";
 import { reconcileCatalogRequest } from "#catalog/reconcileRequest.command.ts";
 import { stripe as stripePlugin } from "#setup/stripe.plugin.ts";
@@ -49,7 +54,7 @@ function response(data: unknown): Stripe.HttpClientResponse {
 }
 
 function makeTransport() {
-  const requests: Array<{ path: string; method: string }> = [];
+  const requests: Array<{ path: string; method: string; idempotencyKey: unknown }> = [];
   const product = {
     id: "prod_paid",
     active: true,
@@ -77,6 +82,8 @@ function makeTransport() {
     requests,
     product,
     price,
+    beforeResourceRead: undefined as (() => Promise<void>) | undefined,
+    beforeWrite: undefined as (() => Promise<void>) | undefined,
     pages: undefined as unknown[][] | undefined,
     httpClient: {
       getClientName: () => "catalog-local",
@@ -85,10 +92,11 @@ function makeTransport() {
         _port,
         path,
         method,
-        _headers,
+        headers,
         body,
       ): Promise<Stripe.HttpClientResponse> => {
-        requests.push({ path, method });
+        requests.push({ path, method, idempotencyKey: headers["Idempotency-Key"] });
+        if (method === "POST") await transport.beforeWrite?.();
         const url = new URL(path, "https://stripe.invalid");
         if (url.pathname === "/v1/account") return response({ id: "acct_local" });
         if (url.pathname === "/v1/balance") return response({ livemode: false });
@@ -96,9 +104,11 @@ function makeTransport() {
           return response({ defaults: { tax_behavior: "inferred_by_currency" } });
         }
         if (url.pathname.startsWith("/v1/products")) {
+          if (method === "GET") await transport.beforeResourceRead?.();
           if (method === "POST") {
             const params = new URLSearchParams(body);
             assert.strictEqual(params.get("name"), "Paid");
+            product.name = params.get("name")!;
             product.metadata = {
               synza_catalog_request: params.get("metadata[synza_catalog_request]")!,
               synza_plan: params.get("metadata[synza_plan]")!,
@@ -117,6 +127,7 @@ function makeTransport() {
           });
         }
         if (url.pathname.startsWith("/v1/prices")) {
+          if (method === "GET") await transport.beforeResourceRead?.();
           if (method === "POST") {
             const params = new URLSearchParams(body);
             price.metadata = {
@@ -131,6 +142,78 @@ function makeTransport() {
     } satisfies Stripe.HttpClient,
   };
   return transport;
+}
+
+// @lat: [[stripeExecution#Publication coordination]]
+for (const productExists of [false, true]) {
+  it.effect(
+    `uses one claim-derived key per phase with Product ${productExists ? "update" : "create"}`,
+    () =>
+      Effect.gen(function* () {
+        const { jazz, db } = yield* openStore();
+        const transport = makeTransport();
+        if (productExists) {
+          const [version] = yield* retainCatalogVersions(db, app, {
+            plans: [declaration],
+            taxTreatment: "exclusive",
+          });
+          const now = new Date();
+          yield* db.insert(app.synza_stripe_product, {
+            planId: "paid",
+            planVersionId: version!.id,
+            stripeProductId: transport.product.id,
+            publicationScope: "acct_local:false",
+            recordedAt: now,
+            updatedAt: now,
+          });
+          transport.product.name = "Old name";
+        }
+        const run = Effect.runPromiseWith(yield* Effect.context<never>());
+        const claims: Array<string | null> = [];
+        const phases: Array<string | null> = [];
+        transport.beforeWrite = async () => {
+          const [mapping] = await run(db.all(app.synza_stripe_product));
+          claims.push(mapping!.publicationClaim);
+          phases.push(mapping!.pendingPhase);
+          if (mapping!.pendingPhase === "price") {
+            assert.strictEqual(mapping!.stripeProductId, transport.product.id);
+            assert.isNull(mapping!.stripePriceId);
+          }
+        };
+        const stripe = new Stripe("unused-local-key", { httpClient: transport.httpClient });
+        yield* publishCatalog({
+          jazz,
+          app,
+          stripe,
+          plans: [declaration],
+          taxTreatment: "exclusive",
+        });
+        const writes = transport.requests.filter(({ method }) => method === "POST");
+        assert.lengthOf(writes, 2);
+        const claim = claims[0]!;
+        assert.deepStrictEqual(claims, [claim, claim]);
+        assert.deepStrictEqual(phases, ["product", "price"]);
+        assert.strictEqual(transport.product.metadata.synza_catalog_request, `${claim}:product`);
+        assert.strictEqual(transport.price.metadata.synza_catalog_request, `${claim}:price`);
+        assert.deepStrictEqual(
+          writes.map(({ idempotencyKey }) => idempotencyKey),
+          [`${claim}:product`, `${claim}:price`],
+        );
+        assert.isAtMost(transport.product.metadata.synza_catalog_request!.length, 255);
+        assert.isAtMost(transport.price.metadata.synza_catalog_request!.length, 255);
+        assert.deepStrictEqual(
+          writes.map(({ path }) => path),
+          [productExists ? "/v1/products/prod_paid" : "/v1/products", "/v1/prices"],
+        );
+        // @lat: [[stripeExecution#Completion and recovery#Catalog recovery limits]]
+        const [stored] = yield* db.all(app.synza_stripe_product);
+        assert.isNull(stored!.publicationClaim);
+        assert.strictEqual(stored!.stripeProductId, "prod_paid");
+        assert.strictEqual(stored!.stripePriceId, "price_paid");
+        assert.isUndefined(readPublicationAction(stored!));
+        assert.notProperty(stored!, "retainedRequests");
+      }),
+  );
 }
 
 // @lat: [[stripe#Catalog publication]]
@@ -174,28 +257,6 @@ it.effect("reuses a matching Price from a later native SDK page", () =>
   }),
 );
 
-// @lat: [[stripeExecution#Completion and recovery#Catalog recovery limits]]
-it.effect("omits verified Price parameters from native catalog storage", () =>
-  Effect.gen(function* () {
-    const { jazz } = yield* openStore();
-    const transport = makeTransport();
-    const stripe = new Stripe("unused-local-key", { httpClient: transport.httpClient });
-    yield* publishCatalog({
-      jazz,
-      app,
-      stripe,
-      plans: [declaration],
-      taxTreatment: "exclusive",
-    });
-    const [stored] = yield* Effect.promise(() => jazz.db.all(app.synza_stripe_product));
-    assert.isNull(stored!.publicationClaim);
-    assert.strictEqual(stored!.stripeProductId, "prod_paid");
-    assert.strictEqual(stored!.stripePriceId, "price_paid");
-    assert.isUndefined(readPublicationAction(stored!));
-    assert.notProperty(stored!, "retainedRequests");
-  }),
-);
-
 for (const kind of ["product", "price"] as const) {
   // @lat: [[stripeExecution#Completion and recovery#Catalog recovery limits]]
   it.effect(`retains unresolved ${kind} parameters until operator verification`, () =>
@@ -215,12 +276,13 @@ for (const kind of ["product", "price"] as const) {
       assert.strictEqual(error.code, "INVALID_EVIDENCE");
       const [before] = yield* Effect.promise(() => jazz.db.all(app.synza_stripe_product));
       const step = readPublicationAction(before!)!;
-      assert.strictEqual(step!.outcome, "unresolved");
-      assert.strictEqual(step.resultId, resource.id);
-      assert.strictEqual(step.kind, kind === "product" ? "createProduct" : "createPrice");
+      assert.notProperty(step, "outcome");
+      assert.strictEqual(step.phase, kind);
+      assert.strictEqual(step.requestId, `${before!.publicationClaim}:${kind}`);
+      assert.isNull(kind === "product" ? before!.stripeProductId : before!.stripePriceId);
       assert.strictEqual(step.productName, kind === "product" ? "Paid" : null);
-      assert.instanceOf(step.firstAttemptAt, Date);
-      assert.instanceOf(step.senderFinishedAt, Date);
+      assert.notProperty(step, "firstAttemptAt");
+      assert.notProperty(step, "senderFinishedAt");
       assert.notProperty(before!, "retainedRequests");
       assert.isString(before!.publicationClaim);
       const requestCount = transport.requests.length;
@@ -246,6 +308,149 @@ for (const kind of ["product", "price"] as const) {
     }),
   );
 }
+
+// @lat: [[stripeExecution#Completion and recovery#Catalog recovery limits]]
+for (const kind of ["product", "price"] as const) {
+  for (const evidence of [
+    "wrongRequest",
+    "wrongPlan",
+    "wrongTerms",
+    "wrongInputRequest",
+    "wrongScope",
+    "changedClaim",
+    "changedScope",
+    "changedProduct",
+  ] as const) {
+    it.effect(`checks ${evidence} on original ${kind} minimal publication evidence`, () =>
+      Effect.gen(function* () {
+        const { jazz, db } = yield* openStore();
+        const [version] = yield* retainCatalogVersions(db, app, {
+          plans: [declaration],
+          taxTreatment: "exclusive",
+        });
+        const transport = makeTransport();
+        const claim = randomUUID();
+        const requestId = `${claim}:${kind}`;
+        transport[kind].metadata = { synza_catalog_request: requestId, synza_plan: "paid" };
+        const now = new Date();
+        const mapping = yield* db.insert(app.synza_stripe_product, {
+          planId: "paid",
+          planVersionId: version!.id,
+          publicationClaim: claim,
+          publicationScope: "acct_local:false",
+          stripeProductId: kind === "price" ? transport.product.id : null,
+          pendingPhase: kind,
+          pendingProductName: kind === "product" ? "Paid" : null,
+          recordedAt: now,
+          updatedAt: now,
+        });
+        if (evidence === "wrongRequest")
+          transport[kind].metadata.synza_catalog_request = randomUUID();
+        if (evidence === "wrongPlan") transport[kind].metadata.synza_plan = "another-plan";
+        if (evidence === "wrongTerms") {
+          if (kind === "product") transport.product.name = "Another name";
+          else transport.price.unit_amount = 3000;
+        }
+        if (evidence === "wrongScope") {
+          yield* db.update(app.synza_stripe_product, mapping.id, {
+            publicationScope: "acct_other:false",
+          });
+        }
+        const run = Effect.runPromiseWith(yield* Effect.context<never>());
+        const concurrentUpdate =
+          evidence === "changedClaim"
+            ? { publicationClaim: randomUUID() }
+            : evidence === "changedScope"
+              ? { publicationScope: "acct_other:false" }
+              : evidence === "changedProduct"
+                ? { stripeProductId: "prod_other" }
+                : {};
+        const [beforeReconcile] = yield* db.all(app.synza_stripe_product.where({ id: mapping.id }));
+        const versionsBeforeReconcile = yield* db.all(app.synza_products);
+        if (evidence.startsWith("changed")) {
+          transport.beforeResourceRead = async () => {
+            await run(db.update(app.synza_stripe_product, mapping.id, concurrentUpdate));
+          };
+        }
+        const stripe = new Stripe("unused-local-key", { httpClient: transport.httpClient });
+        const reconcile = reconcileCatalogRequest({
+          jazz,
+          app,
+          stripe,
+          planVersionId: version!.id,
+          requestId: evidence === "wrongInputRequest" ? `${randomUUID()}:${kind}` : requestId,
+          resourceId: transport[kind].id,
+        });
+        const error = yield* Effect.flip(reconcile);
+        assert(error instanceof CatalogPublicationError);
+        assert.strictEqual(
+          error.code,
+          evidence === "wrongRequest" || evidence === "wrongPlan" || evidence === "wrongTerms"
+            ? "INVALID_EVIDENCE"
+            : "BLOCKED",
+        );
+        assert.deepStrictEqual(yield* db.all(app.synza_stripe_product), [
+          { ...beforeReconcile, ...concurrentUpdate },
+        ]);
+        assert.deepStrictEqual(yield* db.all(app.synza_products), versionsBeforeReconcile);
+        assert.isTrue(transport.requests.every(({ method }) => method === "GET"));
+      }),
+    );
+  }
+}
+
+// @lat: [[stripe#Remote execution and local acceptance]]
+it.effect("blocks catalog sending when action persistence exhausts the original cutoff", () =>
+  Effect.gen(function* () {
+    const { jazz, db } = yield* openStore();
+    const transport = makeTransport();
+    const stripe = new Stripe("unused-local-key", { httpClient: transport.httpClient });
+    const fromDb = Jazz.fromDb;
+    let retained: typeof app.synza_stripe_product._rowType | undefined;
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        vi.spyOn(Jazz, "fromDb").mockImplementation((nativeDb) => {
+          const executionDb = fromDb(nativeDb);
+          return {
+            ...executionDb,
+            serializableTransaction: (body) =>
+              executionDb.serializableTransaction(body).pipe(
+                Effect.tap(() =>
+                  Effect.gen(function* () {
+                    const [mapping] = yield* db.all(app.synza_stripe_product);
+                    if (!retained && mapping?.pendingPhase) {
+                      retained = mapping;
+                      yield* TestClock.adjust("24 hours");
+                    }
+                  }),
+                ),
+              ),
+          };
+        }),
+      ),
+      (spy) => Effect.sync(() => spy.mockRestore()),
+    );
+    const error = yield* Effect.flip(
+      publishCatalog({ jazz, app, stripe, plans: [declaration], taxTreatment: "exclusive" }),
+    );
+    assert(error instanceof CatalogPublicationError);
+    assert.strictEqual(error.code, "BLOCKED");
+    assert.strictEqual(
+      error.message,
+      "Stripe request is outside its original retry window. Reconcile before publishing again.",
+    );
+    assert.isDefined(retained);
+    assert.isString(retained!.publicationClaim);
+    assert.strictEqual(retained!.pendingPhase, "product");
+    assert.strictEqual(retained!.pendingProductName, "Paid");
+    assert.isNull(retained!.stripeProductId);
+    assert.isNull(retained!.stripePriceId);
+    assert.isNull(retained!.mappingVerifiedAt);
+    assert.deepStrictEqual(yield* db.all(app.synza_stripe_product), [retained]);
+    assert.isNull((yield* db.all(app.synza_products))[0]!.publishedAt);
+    assert.isTrue(transport.requests.every(({ method }) => method === "GET"));
+  }),
+);
 
 // @lat: [[stripe#Catalog publication]]
 it.effect("duplicate Price evidence fails publication without creating a Price", () =>

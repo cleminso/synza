@@ -31,6 +31,7 @@ function requireEvidence(condition: unknown): asserts condition {
 export const verifyUpgradeInvoice = Effect.fnUntraced(function* (options: {
   readonly stripe: Stripe;
   readonly invoiceId: string;
+  readonly invoice?: Stripe.Invoice | undefined;
   readonly livemode: boolean;
   readonly operationId: string;
   readonly stripeCustomerId: string;
@@ -68,10 +69,12 @@ export const verifyUpgradeInvoice = Effect.fnUntraced(function* (options: {
     },
     catch: unknownOutcome,
   });
-  const invoice = yield* Effect.tryPromise({
-    try: () => stripe.invoices.retrieve(invoiceId, {}, stripeRequestOptions),
-    catch: unknownOutcome,
-  });
+  const invoice =
+    options.invoice ??
+    (yield* Effect.tryPromise({
+      try: () => stripe.invoices.retrieve(invoiceId, {}, stripeRequestOptions),
+      catch: unknownOutcome,
+    }));
   const paid = yield* Effect.try({
     try: () => {
       requireEvidence(

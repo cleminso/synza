@@ -162,6 +162,14 @@ function readDefault(column: ColumnDescriptor): unknown {
     case "Double":
     case "Boolean":
       return value.value;
+    case "Array":
+      if (column.column_type.type !== "Array" || column.column_type.element.type !== "Text")
+        throw incompatible(`${column.name} default`);
+      return value.value.map((element) => {
+        if (element.type !== "Text" || typeof element.value !== "string")
+          throw incompatible(`${column.name} default`);
+        return element.value;
+      });
     default:
       throw incompatible(`${column.name} default`);
   }

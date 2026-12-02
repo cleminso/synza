@@ -5,20 +5,14 @@ import { billingOperationError, SynzaError } from "synza/error";
 import { billingTransaction } from "synza/jazz";
 
 import type { StripeCustomerTables } from "#customer/customer.storage.ts";
-import { stripeApiVersion } from "#internal/stripeRequest.ts";
+import { type PurchaseRequest as RequestStep } from "#subscription/paidTransition.storage.ts";
+import { checkOperationCorrelation, retireAcceptedAction } from "#subscription/purchase.storage.ts";
 import {
-  checkOperationCorrelation,
-  retireAcceptedAction,
-} from "#subscription/acceptedRequestEvidence.ts";
-import {
-  readPurchaseRequest,
   type PurchaseOperation,
   type PurchaseTables,
+  readPurchaseActionIdentity,
+  type PurchaseActionIdentity,
 } from "#subscription/purchase.storage.ts";
-import {
-  samePurchaseRequest,
-  type PurchaseRequest as RequestStep,
-} from "#subscription/purchaseAction.model.ts";
 import type {
   PurchaseExecutionConfig,
   PurchaseExecutionTables,
@@ -30,14 +24,17 @@ export type CheckoutOptions = PurchaseExecutionConfig & {
 };
 export type CheckoutReadTables = Pick<
   PurchaseTables,
-  "synza_customers" | "synza_products" | "synza_subscriptions" | "synza_stripe_subscription"
+  | "synza_customers"
+  | "synza_products"
+  | "synza_subscriptions"
+  | "synza_stripe_subscription"
+  | "synza_stripe_product"
 > &
   Pick<StripeCustomerTables, "synza_stripe_customer">;
 export type CheckoutRecoveryOptions = PurchaseExecutionConfig & {
   readonly tables: CheckoutReadTables;
 };
 
-export const checkoutRoute = "/v1/checkout/sessions";
 export const operationMetadataKey = "synza_operation_id";
 export const versionMetadataKey = "synza_plan_version_id";
 export const requestMetadataKey = "synza_request_id";
@@ -47,7 +44,12 @@ export const checkoutError = (message: string) =>
   new SynzaError({ code: "OUTCOME_UNKNOWN", message });
 export const uncertainCheckout = (message: string) => Effect.fail(checkoutError(message));
 
-export const sameCheckoutRequest = samePurchaseRequest;
+export const sameCheckoutRequest = (left: PurchaseActionIdentity, right: PurchaseActionIdentity) =>
+  left.requestId === right.requestId &&
+  left.accountId === right.accountId &&
+  left.livemode === right.livemode &&
+  left.step === right.step &&
+  left.firstAttemptAt.getTime() === right.firstAttemptAt.getTime();
 
 // @lat: [[stripeExecution#Customer removal coordination]]
 // Request acceptance precedes provider work. No request or target resource can remain
@@ -88,7 +90,7 @@ export const readCheckoutOwnership = Effect.fnUntraced(function* (
   const customer = customers[0];
   if (customers.length !== 1 || !customer || operation.requestedTransition !== "selectPlan")
     return yield* uncertainCheckout("The original purchase linkage is invalid.");
-  const action = yield* readPurchaseRequest(tx, tables, operation);
+  const action = yield* readPurchaseActionIdentity(operation);
   yield* checkOperationCorrelation(operation, action);
   const associations = yield* tx.all(
     tables.synza_stripe_customer.where({ customerId: customer.id }),
@@ -111,6 +113,19 @@ export const readCheckoutPurchase = Effect.fnUntraced(function* (
 ) {
   const ownership = yield* readCheckoutOwnership(tx, tables, operationId);
   const { operation } = ownership;
+  const mappings = yield* tx.all(
+    tables.synza_stripe_product.where({ planVersionId: operation.planVersionId }),
+  );
+  const mapping = mappings[0];
+  if (
+    mappings.length !== 1 ||
+    !mapping?.mappingVerifiedAt ||
+    !mapping.stripePriceId ||
+    !mapping.stripeProductId ||
+    (operation.accountId !== null &&
+      mapping.publicationScope !== `${operation.accountId}:${operation.livemode}`)
+  )
+    return yield* uncertainCheckout("The exact version mapping is unavailable.");
   const versions = yield* tx.all(tables.synza_products);
   const target = versions.find((row) => row.id === operation.planVersionId);
   if (!target) {
@@ -150,6 +165,7 @@ export const readCheckoutPurchase = Effect.fnUntraced(function* (
     target,
     source,
     sourceVersion,
+    mapping,
   };
 });
 
@@ -192,9 +208,6 @@ export const decodeCheckoutOwnershipRequest = Effect.fnUntraced(function* (
   const metadata = parameters.metadata;
   const subscriptionMetadata = parameters.subscription_data.metadata;
   if (
-    request.method !== "POST" ||
-    request.route !== checkoutRoute ||
-    request.apiVersion !== stripeApiVersion ||
     !request.accountId ||
     typeof request.livemode !== "boolean" ||
     !request.firstAttemptAt ||
@@ -238,16 +251,17 @@ export const finishCheckoutSender = Effect.fnUntraced(function* (
   options: CheckoutRecoveryOptions,
   operationId: string,
   requestId: string,
-  finishedAt: Date,
+  senderRevision: string,
 ) {
   yield* checkoutTransaction(options, (tx) =>
     Effect.gen(function* () {
       const state = yield* readCheckoutOwnership(tx, options.tables, operationId);
       const current = state.request;
       if (!current || current.requestId !== requestId) return;
-      const completed = { ...state.operation, pendingSenderFinishedAt: finishedAt };
+      if (current.senderRevision !== null) return;
+      const completed = { ...state.operation, pendingSenderRevision: senderRevision };
       yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
-        pendingSenderFinishedAt: finishedAt,
+        pendingSenderRevision: senderRevision,
         ...retireAcceptedAction(completed),
       });
     }),

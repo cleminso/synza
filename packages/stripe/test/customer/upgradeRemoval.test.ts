@@ -3,9 +3,7 @@ import { Effect } from "effect";
 import type Stripe from "stripe";
 
 import { prepareStripeCustomerRemoval } from "#customer/removeStripeCustomer.command.ts";
-import { pendingActionChanges } from "#internal/pendingAction.ts";
-import { stripeRequestOptions } from "#internal/stripeRequest.ts";
-import { clearPurchaseAction, type PurchaseRequest } from "#subscription/purchaseAction.model.ts";
+import { clearPurchaseAction } from "#subscription/purchase.storage.ts";
 
 import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
@@ -35,46 +33,8 @@ describe("upgrade removal", () => {
         const seed = yield* seedUpgradePurchase(db);
         const transport = makeUpgradeTransport(seed);
         const requestId = crypto.randomUUID();
-        const metadata = {
-          synza_operation_id: seed.operationId,
-          synza_plan_version_id: seed.targetVersionId,
-          synza_request_id: requestId,
-          synza_transition_step: "upgrade",
-        };
-        let request: PurchaseRequest = {
-          requestId,
-          step: "upgrade",
-          outcome: "unresolved",
-          accountId: "acct_local",
-          livemode: false,
-          method: "POST",
-          route: `/v1/subscriptions/${seed.subscriptionId}`,
-          targetResourceId: seed.subscriptionId,
-          apiVersion: stripeRequestOptions.apiVersion,
-          firstAttemptAt: new Date(scheduledAt),
-          senderFinishedAt: mode === "unfinished" ? undefined : new Date(scheduledAt),
-          observedResourceId: "in_upgrade",
-          parameters: {
-            payment_behavior: "pending_if_incomplete",
-            proration_behavior: "always_invoice",
-            billing_cycle_anchor: { type: "unchanged" },
-            proration_date: scheduledAt / 1000,
-            items: [{ id: seed.subscriptionItemId, price: "price_higher", quantity: 1 }],
-            metadata,
-          },
-        };
-        if (mode === "preparation" || mode === "resumedPreparation") {
-          request = {
-            ...request,
-            step: "clearCancellation",
-            parameters: {
-              cancel_at_period_end: false,
-              metadata: { ...metadata, synza_transition_step: "clearCancellation" },
-            },
-            observedResourceId: seed.subscriptionId,
-          };
-        }
-        if (mode === "unknown") request = { ...request, route: "/v1/subscriptions" };
+        const step =
+          mode === "preparation" || mode === "resumedPreparation" ? "clearCancellation" : "upgrade";
         const removalId = crypto.randomUUID();
         yield* db.serializableTransaction((tx) =>
           Effect.gen(function* () {
@@ -106,10 +66,8 @@ describe("upgrade removal", () => {
             yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
               accountId: "acct_local",
               livemode: false,
-              preparedSourceOperationId:
-                mode === "resumedWrongOwner" ? crypto.randomUUID() : seed.sourceOperationId,
-              preparedSourceItemId: seed.subscriptionItemId,
-              preparedSourcePriceId: seed.stripePriceId,
+              sourceAssignmentId:
+                mode === "resumedWrongOwner" ? crypto.randomUUID() : seed.sourceAssignmentId,
               preparedSourceInvoiceId: "in_source",
               preparedSourcePeriodStartsAt: new Date(sourceStartsAt),
               preparedSourcePeriodEndsAt: new Date(boundary),
@@ -117,15 +75,12 @@ describe("upgrade removal", () => {
               ...(mode === "unsent" || mode === "resumedUnsent"
                 ? clearPurchaseAction
                 : {
-                    ...pendingActionChanges({
-                      ...request,
-                      recipeVersion: 1,
-                      senderFinishedAt: request.senderFinishedAt ?? null,
-                    }),
-                    pendingActionKind: mode === "unknown" ? null : request.step,
-                    pendingPriceId: request.step === "upgrade" ? "price_higher" : null,
-                    pendingProrationSecond: request.step === "upgrade" ? scheduledAt / 1000 : null,
-                    ...(request.step === "upgrade"
+                    pendingRequestId: requestId,
+                    pendingFirstAttemptAt: new Date(scheduledAt),
+                    pendingSenderRevision: mode === "unfinished" ? null : crypto.randomUUID(),
+                    pendingActionKind: mode === "unknown" ? null : step,
+                    pendingProrationSecond: step === "upgrade" ? scheduledAt / 1000 : null,
+                    ...(step === "upgrade"
                       ? {
                           upgradeRequestId: requestId,
                           upgradeInvoiceId: "in_upgrade",

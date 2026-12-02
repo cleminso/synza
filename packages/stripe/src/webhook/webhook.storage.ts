@@ -52,7 +52,6 @@ export type WebhookEvent = NativeWork & {
   readonly claimId: string | null;
   readonly claimedAt: Date | null;
   readonly attemptCount: number;
-  readonly nextAttemptAt: Date | null;
   readonly processedAt: Date | null;
   readonly blockedReason: string | null;
   readonly receivedAt: Date;
@@ -72,7 +71,6 @@ type WebhookEventInsert = Partial<NativeWork> & {
   readonly claimId?: string | null;
   readonly claimedAt?: Date | null;
   readonly attemptCount?: number;
-  readonly nextAttemptAt?: Date | null;
   readonly processedAt?: Date | null;
   readonly blockedReason?: string | null;
   readonly receivedAt: Date;
@@ -120,27 +118,19 @@ export function hasValidWebhookState(row: WebhookEvent) {
           row.paymentMethodId.length > 0)) &&
       row.attemptCount > 0 &&
       noClaim &&
-      row.nextAttemptAt === null &&
       row.blockedReason === null &&
       validInstant(row.processedAt)
     );
   if (row.processedAt !== null) return false;
-  if (row.status === "pending")
-    return noClaim && validInstant(row.nextAttemptAt) && row.blockedReason === null;
+  if (row.status === "pending") return noClaim && row.blockedReason === null;
   if (row.status === "blocked")
-    return (
-      noClaim &&
-      row.nextAttemptAt === null &&
-      typeof row.blockedReason === "string" &&
-      row.blockedReason.length > 0
-    );
+    return noClaim && typeof row.blockedReason === "string" && row.blockedReason.length > 0;
   return (
     row.status === "processing" &&
     row.attemptCount > 0 &&
     typeof row.claimId === "string" &&
     row.claimId.length > 0 &&
     validInstant(row.claimedAt) &&
-    row.nextAttemptAt === null &&
     row.blockedReason === null
   );
 }
@@ -238,7 +228,6 @@ export const markWebhookProcessed = Effect.fnUntraced(function* (
     processedAt: now,
     claimId: null,
     claimedAt: null,
-    nextAttemptAt: null,
     blockedReason: null,
     updatedAt: now,
   });

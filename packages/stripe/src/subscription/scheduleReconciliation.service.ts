@@ -1,4 +1,4 @@
-import { DateTime, Effect, Equal, Option, Schema } from "effect";
+import { DateTime, Effect, Equal, Option } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
@@ -18,11 +18,6 @@ import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
 import { webhookStorageError } from "#webhook/webhook.storage.ts";
 
 import {
-  checkOperationCorrelation,
-  retireAcceptedAction,
-  verifiedPaidRequestCorrelation,
-} from "./acceptedRequestEvidence.ts";
-import {
   acceptAssignmentObservation,
   checkAssignmentObservation,
   readAssignmentObservation,
@@ -33,11 +28,16 @@ import {
   transitionRequestMetadataKey,
   transitionVersionMetadataKey,
 } from "./paidTransition.storage.ts";
-import { readPurchaseRequest } from "./purchase.storage.ts";
+import {
+  checkOperationCorrelation,
+  retireAcceptedAction,
+  verifiedPaidRequestCorrelation,
+} from "./purchase.storage.ts";
 import {
   clearPurchaseAction,
-  type PurchaseRequest as RequestStep,
-} from "./purchaseAction.model.ts";
+  readPurchaseActionIdentity,
+  readPreparedPurchaseSource,
+} from "./purchase.storage.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import { readAppliedTerms } from "./subscriptionFacts.ts";
 
@@ -56,28 +56,6 @@ function requireEvidence(condition: unknown): asserts condition {
 }
 const readStripe = <A>(read: () => Promise<A>) =>
   Effect.tryPromise({ try: read, catch: unknownEvidence });
-const metadataSchema = Schema.Record(Schema.String, Schema.String);
-const frozenPhasesSchema = Schema.Struct({
-  end_behavior: Schema.Literal("release"),
-  proration_behavior: Schema.Literal("none"),
-  metadata: metadataSchema,
-  phases: Schema.Array(
-    Schema.Struct({
-      start_date: Schema.Int,
-      end_date: Schema.optionalKey(Schema.Int),
-      duration: Schema.optionalKey(
-        Schema.Struct({
-          interval: Schema.Literals(["month", "year"]),
-          interval_count: Schema.Literal(1),
-        }),
-      ),
-      metadata: metadataSchema,
-      items: Schema.Array(Schema.Struct({ price: Schema.String, quantity: Schema.Literal(1) })),
-      proration_behavior: Schema.Literal("none"),
-      billing_cycle_anchor: Schema.optionalKey(Schema.NullOr(Schema.String)),
-    }),
-  ),
-});
 
 const observedMetadata = (value: Record<string, string> | null | undefined) => ({
   operationId: value?.[transitionOperationMetadataKey] ?? null,
@@ -85,10 +63,6 @@ const observedMetadata = (value: Record<string, string> | null | undefined) => (
   requestId: value?.[transitionRequestMetadataKey] ?? null,
 });
 type ScheduleTerms = ReturnType<typeof observedTerms>;
-const sameMetadata = (left: ScheduleTerms["metadata"], right: ScheduleTerms["metadata"]) =>
-  left.operationId === right.operationId &&
-  left.planVersionId === right.planVersionId &&
-  left.requestId === right.requestId;
 
 // @lat: [[stripe#Operation identity and correlation]]
 // A creation event can precede metadata. Its original request key, not a newest
@@ -120,7 +94,9 @@ const readBinding = Effect.fnUntraced(function* (
       : operations.filter((operation) => operation.id === input.operationId);
   const decoded = yield* Effect.forEach(candidatesByIdentity, (operation) =>
     Effect.gen(function* () {
-      const request = yield* readPurchaseRequest(tx, tables, operation);
+      const request = yield* readPurchaseActionIdentity(operation).pipe(
+        Effect.mapError(unknownEvidence),
+      );
       yield* checkOperationCorrelation(operation, request).pipe(Effect.mapError(unknownEvidence));
       return { operation, request };
     }),
@@ -148,7 +124,7 @@ const readBinding = Effect.fnUntraced(function* (
   const binding = candidates[0];
   if (candidates.length !== 1 || !binding) return yield* Effect.fail(unknownEvidence());
   const { operation, request } = binding;
-  if (request && !request.senderFinishedAt) return yield* Effect.fail(unknownEvidence());
+  if (request && !request.senderRevision) return yield* Effect.fail(unknownEvidence());
   const targetVersions = yield* tx.all(
     tables.synza_products.where({ id: operation.planVersionId }).orderBy("version", "desc"),
   );
@@ -228,12 +204,9 @@ const readBinding = Effect.fnUntraced(function* (
     return yield* Effect.fail(unknownEvidence());
   if (request) {
     if (
-      request.method !== "POST" ||
       request.accountId !== identity.accountId ||
       request.livemode !== identity.livemode ||
-      request.apiVersion !== stripeRequestOptions.apiVersion ||
-      !request.firstAttemptAt ||
-      !request.parameters
+      !request.firstAttemptAt
     )
       return yield* Effect.fail(unknownEvidence());
   }
@@ -241,23 +214,15 @@ const readBinding = Effect.fnUntraced(function* (
   const update = request?.step === "updateSchedule" ? request : undefined;
   if (
     (create &&
-      create.parameters !== undefined &&
-      (create.parameters?.from_subscription !== operation.sourceSubscriptionId ||
-        Object.keys(create.parameters).length !== 1 ||
-        (create.observedResourceId !== undefined &&
-          create.observedResourceId !== input.scheduleId))) ||
+      create.observedResourceId !== undefined &&
+      create.observedResourceId !== input.scheduleId) ||
     (input.operationId === null &&
       operation.originalScheduleId !== input.scheduleId &&
       create?.observedResourceId !== input.scheduleId &&
       (input.requestKey === null ||
         (operation.scheduleCreateRequestId !== input.requestKey &&
           create?.requestId !== input.requestKey))) ||
-    (update &&
-      update.parameters !== undefined &&
-      (update.targetResourceId !== input.scheduleId ||
-        update.route !== `/v1/subscription_schedules/${input.scheduleId}` ||
-        (update.observedResourceId !== undefined &&
-          update.observedResourceId !== input.scheduleId)))
+    (update && operation.originalScheduleId !== input.scheduleId)
   )
     return yield* Effect.fail(unknownEvidence());
   const capture = Effect.gen(function* () {
@@ -311,41 +276,26 @@ const readBinding = Effect.fnUntraced(function* (
       if (!create) return yield* Effect.fail(unknownEvidence());
       return { kind: "creation" as const, create };
     }
-    const frozen = yield* Schema.decodeUnknownEffect(frozenPhasesSchema)(update.parameters).pipe(
-      Effect.mapError(unknownEvidence),
-    );
-    const sourcePhase = frozen.phases[0];
-    const targetPhase = frozen.phases[1];
-    const start = targetPhase ? DateTime.make(targetPhase.start_date * 1000) : Option.none();
+    const source = yield* readPreparedPurchaseSource(tx, tables, operation);
+    const start = DateTime.make(source.boundary * 1000);
     const metadata = {
       operationId: operation.id,
       planVersionId: operation.planVersionId,
       requestId: update.requestId,
     };
     if (
-      frozen.phases.length !== 2 ||
-      !sourcePhase ||
-      !targetPhase ||
       Option.isNone(start) ||
-      sourcePhase.start_date >= targetPhase.start_date ||
-      sourcePhase.end_date !== targetPhase.start_date ||
-      sourcePhase.items.length !== 1 ||
-      sourcePhase.items[0]?.price !== sourcePriceId ||
-      targetPhase.items.length !== 1 ||
-      targetPhase.items[0]?.price !== targetPriceId ||
-      !targetPhase.duration ||
-      targetPhase.duration.interval !== targetVersion.billingInterval ||
-      targetPhase.billing_cycle_anchor !== "phase_start" ||
-      !sameMetadata(observedMetadata(frozen.metadata), metadata) ||
-      !sameMetadata(observedMetadata(targetPhase.metadata), metadata) ||
-      (target && target.scheduledFor?.getTime() !== targetPhase.start_date * 1000)
+      source.priceId !== sourcePriceId ||
+      source.itemId !== sourceTerms.subscriptionItemId ||
+      !targetVersion.billingInterval ||
+      (target && target.scheduledFor?.getTime() !== source.boundary * 1000)
     )
       return yield* Effect.fail(unknownEvidence());
     const expectedEnd =
       DateTime.toEpochMillis(
         DateTime.add(
           start.value,
-          targetPhase.duration.interval === "month" ? { months: 1 } : { years: 1 },
+          targetVersion.billingInterval === "month" ? { months: 1 } : { years: 1 },
         ),
       ) / 1000;
     return {
@@ -354,8 +304,8 @@ const readBinding = Effect.fnUntraced(function* (
       update,
       metadata,
       expectedEnd,
-      boundary: targetPhase.start_date,
-      sourceStartsAt: sourcePhase.start_date,
+      boundary: source.boundary,
+      sourceStartsAt: source.periodStartsAt,
       sourcePriceId,
       targetPriceId,
     };
@@ -460,8 +410,8 @@ function canRetireTarget(
     closedAt < captured.boundary &&
     closedAt * 1000 <= now.getTime() &&
     (!binding.request ||
-      (binding.request.outcome === "verifiedResult" &&
-        !!binding.request.senderFinishedAt &&
+      (binding.request.observedResourceId !== undefined &&
+        !!binding.request.senderRevision &&
         binding.request.firstAttemptAt.getTime() <= closedAt * 1000))
   );
 }
@@ -525,7 +475,6 @@ const readProviderFacts = Effect.fnUntraced(function* (
   stripe: Stripe,
   binding: Binding,
   event: ScheduleInput,
-  readSuccessor: (input: ScheduleInput) => Effect.Effect<Binding, SynzaError>,
 ) {
   const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
     Effect.mapError(unknownEvidence),
@@ -560,40 +509,9 @@ const readProviderFacts = Effect.fnUntraced(function* (
   )
     return yield* Effect.fail(unknownEvidence());
   const { captured } = binding;
-  let superseding:
-    | { readonly input: ScheduleInput; readonly snapshot: Binding["snapshot"] }
-    | undefined;
-  const superseded =
-    binding.target?.phase === "ended" &&
-    terms.metadata.operationId !== null &&
-    terms.metadata.operationId !== binding.operation.id;
-  let providerBinding = binding;
-  if (superseded) {
-    // A delayed receipt can describe a retired operation while the same remote
-    // schedule now holds a different, exactly captured Synza target.
+  if (captured.kind === "configured") {
     if (
-      binding.target?.phase !== "ended" ||
-      captured.kind !== "configured" ||
-      (binding.request && binding.request.outcome !== "verifiedResult")
-    )
-      return yield* Effect.fail(unknownEvidence());
-    const supersedingInput: ScheduleInput = {
-      ...event,
-      requestKey: null,
-      operationId: terms.metadata.operationId,
-      planVersionId: terms.metadata.planVersionId,
-      metadataRequestId: terms.metadata.requestId,
-      subscriptionId: resourceId(schedule.subscription) ?? null,
-      releasedSubscriptionId: resourceId(schedule.released_subscription) ?? null,
-    };
-    providerBinding = yield* readSuccessor(supersedingInput);
-    superseding = { input: supersedingInput, snapshot: providerBinding.snapshot };
-    if (schedule.status !== "active" || providerBinding.captured.kind !== "configured")
-      return yield* Effect.fail(unknownEvidence());
-  }
-  if (providerBinding.captured.kind === "configured") {
-    if (
-      !matchesConfigured(terms, providerBinding.captured) ||
+      !matchesConfigured(terms, captured) ||
       schedule.phases.some(
         (phase, index) =>
           phase.proration_behavior !== "none" ||
@@ -606,18 +524,16 @@ const readProviderFacts = Effect.fnUntraced(function* (
       return yield* Effect.fail(unknownEvidence());
     // Creation correlation is independent of historical phase conformity.
     if (
-      !superseded &&
-      captured.kind === "configured" &&
       event.type === "subscription_schedule.created" &&
       event.requestKey !== (binding.operation.scheduleCreateRequestId ?? captured.create?.requestId)
     )
       return yield* Effect.fail(unknownEvidence());
-  } else if (providerBinding.captured.kind === "creation") {
+  } else if (captured.kind === "creation") {
     // Only the from_subscription creation is supported before configuration.
     // No target metadata is required at that provider step.
     if (
       event.type !== "subscription_schedule.created" ||
-      event.requestKey !== providerBinding.captured.create.requestId ||
+      event.requestKey !== captured.create.requestId ||
       schedule.status !== "active" ||
       resourceId(schedule.subscription) !== binding.operation.sourceSubscriptionId ||
       schedule.phases.length !== 1 ||
@@ -631,8 +547,7 @@ const readProviderFacts = Effect.fnUntraced(function* (
     readonly subscription: Stripe.Subscription;
     readonly endedAt: number;
   } | null = null;
-  let noNewInvoices = false;
-  if (!superseded && captured.kind === "configured" && isTerminal(schedule)) {
+  if (captured.kind === "configured" && isTerminal(schedule)) {
     if (!binding.target) return yield* Effect.fail(unknownEvidence());
     if (
       schedule.status === "canceled" &&
@@ -652,32 +567,14 @@ const readProviderFacts = Effect.fnUntraced(function* (
     if (canRetireTarget(binding, schedule, sourceTermination?.endedAt ?? null, verifiedAt)) {
       if (sourceTermination === null)
         yield* readSourceSubscription(stripe, binding, event, "active", verifiedAt);
-      noNewInvoices = yield* readStripe(async () => {
-        const firstAttempt = binding.operation.recordedAt.getTime() / 1000;
-        for await (const _invoice of stripe.invoices.list(
-          {
-            customer: event.stripeCustomerId,
-            subscription: binding.operation.sourceSubscriptionId!,
-            created: { gte: Math.floor(firstAttempt) },
-            limit: 100,
-          },
-          stripeRequestOptions,
-        ))
-          return false;
-        return true;
-      }).pipe(
-        Effect.catch((error) =>
-          sourceTermination === null ? Effect.fail(error) : Effect.succeed(false),
-        ),
-      );
     }
   }
-  return { schedule, verifiedAt, superseding, sourceTermination, noNewInvoices };
+  return { schedule, verifiedAt, sourceTermination };
 });
 
 type ProviderFacts = Effect.Success<ReturnType<typeof readProviderFacts>>;
 type Decision = {
-  readonly confirmedRequest: RequestStep | undefined;
+  readonly confirmedRequest: Binding["request"];
   readonly sourceTermination: ProviderFacts["sourceTermination"];
   readonly targetClosure: "unchanged" | "retire" | "unverified";
 };
@@ -685,8 +582,6 @@ function decideSchedule(binding: Binding, facts: ProviderFacts): Decision | null
   const { captured, target } = binding;
   if (captured.kind === "completed") return null;
   const { schedule, sourceTermination } = facts;
-  if (facts.superseding)
-    return { confirmedRequest: undefined, sourceTermination: null, targetClosure: "unchanged" };
   const confirmedRequest = captured.kind === "creation" ? captured.create : captured.update;
   if (captured.kind === "creation" || !isTerminal(schedule)) {
     if (schedule.status !== "active" && schedule.status !== "not_started") return null;
@@ -695,10 +590,7 @@ function decideSchedule(binding: Binding, facts: ProviderFacts): Decision | null
   if (!target) return null;
   if (target.activationAcceptedAt !== null || target.phase === "ended")
     return { confirmedRequest, sourceTermination, targetClosure: "unchanged" };
-  if (
-    facts.noNewInvoices &&
-    canRetireTarget(binding, schedule, sourceTermination?.endedAt ?? null, facts.verifiedAt)
-  )
+  if (canRetireTarget(binding, schedule, sourceTermination?.endedAt ?? null, facts.verifiedAt))
     return { confirmedRequest, sourceTermination, targetClosure: "retire" };
   // Uncertain payment preserves target intent, not a separately verified source.
   return sourceTermination === null
@@ -718,16 +610,11 @@ const acceptScheduleReconciliation = Effect.fnUntraced(function* (
   facts: ProviderFacts,
   decision: Decision,
 ) {
-  const { schedule, verifiedAt, superseding } = facts;
+  const { schedule, verifiedAt } = facts;
   const { confirmedRequest, sourceTermination, targetClosure } = decision;
   const current = yield* readBinding(tx, tables, event);
   if (!Equal.equals(current.snapshot, binding.snapshot))
     return yield* Effect.fail(unknownEvidence());
-  if (superseding) {
-    const successor = yield* readBinding(tx, tables, superseding.input);
-    if (!Equal.equals(successor.snapshot, superseding.snapshot))
-      return yield* Effect.fail(unknownEvidence());
-  }
   const now = yield* DateTime.nowAsDate;
   if (targetClosure === "retire") {
     // Source termination and target retirement are separate local changes.
@@ -782,9 +669,8 @@ const acceptScheduleReconciliation = Effect.fnUntraced(function* (
       },
     );
   }
-  const unresolved = confirmedRequest?.outcome === "unresolved" ? confirmedRequest : undefined;
-  if (confirmedRequest?.outcome === "confirmedFailure")
-    return yield* Effect.fail(unknownEvidence());
+  const unresolved =
+    confirmedRequest?.observedResourceId === undefined ? confirmedRequest : undefined;
   if (unresolved || targetClosure !== "unchanged") {
     let correlatedOperation = current.operation;
     if (confirmedRequest) {
@@ -800,9 +686,9 @@ const acceptScheduleReconciliation = Effect.fnUntraced(function* (
       scheduleCreateRequestId: correlatedOperation.scheduleCreateRequestId,
       scheduleUpdateRequestId: correlatedOperation.scheduleUpdateRequestId,
       ...(confirmedRequest
-        ? confirmedRequest.senderFinishedAt
+        ? confirmedRequest.senderRevision
           ? clearPurchaseAction
-          : { pendingOutcome: "verifiedResult" as const }
+          : {}
         : retireAcceptedAction(correlatedOperation)),
       ...(targetClosure === "unverified"
         ? { outcomeReason: "schedule_closure_unverified" }
@@ -849,9 +735,7 @@ export const prepareScheduleReconciliation = Effect.fnUntraced(function* (
     };
   }
   const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
-  const facts = yield* readProviderFacts(stripe, binding, event, (successor) =>
-    transaction((tx) => readBinding(tx, options.tables, successor)),
-  );
+  const facts = yield* readProviderFacts(stripe, binding, event);
   const decision = decideSchedule(binding, facts);
   if (decision === null) return yield* Effect.fail(unknownEvidence());
   return {

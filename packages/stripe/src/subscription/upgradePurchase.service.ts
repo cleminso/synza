@@ -1,4 +1,4 @@
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Equal } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
@@ -13,11 +13,6 @@ import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { completeListEffect, resourceId } from "#internal/stripeResource.ts";
 import { readInvoiceRevision } from "#invoice/projection.storage.ts";
 
-import {
-  checkOperationCorrelation,
-  retireAcceptedAction,
-  verifiedPaidRequestCorrelation,
-} from "./acceptedRequestEvidence.ts";
 import { recordVerifiedInvoice } from "./invoiceEvidence.storage.ts";
 import { readAssignmentObservation } from "./observation.storage.ts";
 import {
@@ -28,15 +23,24 @@ import {
 } from "./paidPurchase.storage.ts";
 import { continuePaidTransition, sendPaidTransitionRequest } from "./paidTransition.provider.ts";
 import { decodeUpgradeRequest, type PaidTransitionStore } from "./paidTransition.storage.ts";
-import { readPurchaseRequest, resolveCapturedSelection } from "./purchase.storage.ts";
+import { type PurchaseRequest as RequestStep } from "./paidTransition.storage.ts";
 import {
-  samePurchaseRequest,
-  type PurchaseRequest as RequestStep,
-} from "./purchaseAction.model.ts";
+  checkOperationCorrelation,
+  retireAcceptedAction,
+  verifiedPaidRequestCorrelation,
+} from "./purchase.storage.ts";
+import {
+  resolveCapturedSelection,
+  readPurchaseSource,
+  readPreparedPurchaseSource,
+  clearanceReached,
+  type PurchaseOperation,
+} from "./purchase.storage.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import { readPreparedSource, type PreparedSource } from "./subscriptionFacts.ts";
 import { verifyAppliedSubscriptionTerms } from "./terms.provider.ts";
 import { verifyUpgradeInvoice } from "./upgradeEvidence.provider.ts";
+import { readUpgradeAction } from "./upgradeNotificationBinding.ts";
 
 type Options = PurchaseExecutionConfig & { readonly tables: PaidPurchaseTables };
 export type UpgradeObservation = {
@@ -57,7 +61,6 @@ const conflict = () =>
   new SynzaError({ code: "CONFLICT", message: "Upgrade ownership or eligibility changed." });
 const transaction = <A, E>(options: Options, body: (tx: JazzTransaction) => Effect.Effect<A, E>) =>
   billingTransaction(options.db, body).pipe(Effect.mapError(billingOperationError));
-const sameRequest = samePurchaseRequest;
 const samePreparedSource = (left: PreparedSource, right: PreparedSource) =>
   left.operationId === right.operationId &&
   left.itemId === right.itemId &&
@@ -128,7 +131,8 @@ const readUpgrade = Effect.fnUntraced(function* (
     sourceMapping.publicationScope !== targetMapping.publicationScope
   )
     return yield* Effect.fail(unknown());
-  const action = yield* readPurchaseRequest(tx, tables, operation);
+  const action = yield* readUpgradeAction(operation);
+  const sourceBinding = yield* readPurchaseSource(tx, tables, operation);
   yield* checkOperationCorrelation(operation, action).pipe(Effect.mapError(unknown));
   return {
     operation,
@@ -140,6 +144,7 @@ const readUpgrade = Effect.fnUntraced(function* (
     sourceMapping,
     targetMapping,
     request: action?.step === "upgrade" ? action : undefined,
+    sourceBinding,
   };
 });
 type State = Effect.Success<ReturnType<typeof readUpgrade>>;
@@ -151,22 +156,22 @@ const decodeUpgrade = Effect.fnUntraced(function* (state: State) {
     typeof request.livemode !== "boolean" ||
     typeof request.accountId !== "string" ||
     !request.firstAttemptAt ||
-    request.outcome === "confirmedFailure" ||
     `${request.accountId}:${request.livemode}` !== state.sourceMapping.publicationScope
   )
     return yield* Effect.fail(unknown());
-  const { context, parameters } = yield* decodeUpgradeRequest(request, state.operation).pipe(
-    Effect.mapError(unknown),
-  );
-  const item = parameters.items[0];
-  if (
-    item.price !== state.targetMapping.stripePriceId ||
-    context.periodStartsAt > parameters.proration_date ||
-    parameters.proration_date >= context.boundary ||
-    context.billingCycleAnchor > context.periodStartsAt
-  )
-    return yield* Effect.fail(unknown());
-  return { request, context, parameters, item };
+  const period = yield* Effect.try({
+    try: () => readPreparedSource(state.operation, true),
+    catch: unknown,
+  });
+  const context = {
+    ...period,
+    operationId: state.sourceBinding.owner.id,
+    itemId: state.sourceBinding.applied.subscriptionItemId,
+    priceId: state.sourceBinding.applied.priceId,
+  };
+  const item = { id: context.itemId, price: state.targetMapping.stripePriceId! };
+  const prorationDate = state.operation.pendingProrationSecond!;
+  return { request, context, prorationDate, item };
 });
 
 const invoiceEvidence = Effect.fnUntraced(function* (
@@ -174,13 +179,15 @@ const invoiceEvidence = Effect.fnUntraced(function* (
   state: State,
   original: Effect.Success<ReturnType<typeof decodeUpgrade>>,
   invoiceId: string,
+  invoice: Stripe.Invoice,
 ) {
-  const { context, parameters, item } = original;
+  const { context, prorationDate, item } = original;
   const currency = state.target.currency;
   if (!currency) return yield* Effect.fail(unknown());
   return yield* verifyUpgradeInvoice({
     stripe,
     invoiceId,
+    invoice,
     operationId: state.operation.id,
     stripeCustomerId: state.association.stripeCustomerId!,
     subscriptionId: state.operation.sourceSubscriptionId!,
@@ -189,7 +196,7 @@ const invoiceEvidence = Effect.fnUntraced(function* (
     targetPriceId: item.price,
     targetProductId: state.targetMapping.stripeProductId!,
     currency,
-    prorationDate: parameters.proration_date,
+    prorationDate,
     periodStartsAt: context.periodStartsAt,
     periodEndsAt: context.boundary,
     now: yield* DateTime.nowAsDate,
@@ -204,6 +211,7 @@ const verifySourcePayment = Effect.fnUntraced(function* (
   captured: Effect.Success<ReturnType<typeof readPaidPurchase>>,
   destination: { readonly accountId: string; readonly livemode: boolean },
 ) {
+  if (captured.kind !== "upgrade") return yield* Effect.fail(unknown());
   if (!captured.fact.invoiceId) return yield* Effect.fail(unknown());
   const invoice = yield* Effect.tryPromise({
     try: () => stripe.invoices.retrieve(captured.fact.invoiceId!, {}, stripeRequestOptions),
@@ -220,13 +228,17 @@ const verifySourcePayment = Effect.fnUntraced(function* (
     return yield* Effect.fail(unknown());
 });
 
-const sendStep = (
+const sendStep = Effect.fnUntraced(function* (
   options: Options,
   store: PaidTransitionStore,
   request: RequestStep,
   subscriptionId: string,
-) =>
-  sendPaidTransitionRequest(options, store, request, (stripe) =>
+  operation: PurchaseOperation,
+) {
+  if (request.step === "upgrade") {
+    yield* decodeUpgradeRequest(request, operation);
+  }
+  return yield* sendPaidTransitionRequest(options, store, request, (stripe) =>
     Effect.tryPromise({
       try: () =>
         stripe.subscriptions.update(subscriptionId, request.parameters, {
@@ -236,6 +248,7 @@ const sendStep = (
       catch: unknown,
     }),
   );
+});
 
 const configureCardCollection = Effect.fnUntraced(function* (
   options: Options,
@@ -244,20 +257,26 @@ const configureCardCollection = Effect.fnUntraced(function* (
   store: PaidTransitionStore,
   subscription: Stripe.Subscription,
 ) {
-  const action = (yield* store.read()).request;
+  const checkpoint = yield* store.read();
+  const action = checkpoint.request;
   const retained = action?.step === "configureCardCollection" ? action : undefined;
   const methods = subscription.payment_settings?.payment_method_types;
-  if (!retained && methods?.length === 1 && methods[0] === "card") return subscription;
+  if (!retained && methods?.length === 1 && methods[0] === "card") {
+    yield* store.advanceClearance("cardCollectionConfigured");
+    return subscription;
+  }
+  if (clearanceReached(checkpoint.operation, "cardCollectionConfigured"))
+    return yield* Effect.fail(unknown());
   const prepared = yield* store.prepare({
     kind: "configureCardCollection",
     targetResourceId: subscription.id,
   });
   // @lat: [[stripeExecution#Completion and recovery]]
   // State-only recovery cannot race a sender that can still change collection.
-  const stoppedAt = prepared.request.senderFinishedAt;
+  const stoppedAt = prepared.request.senderRevision;
   if (!prepared.send && !stoppedAt) return yield* Effect.fail(unknown());
   const observed = prepared.send
-    ? yield* sendStep(options, store, prepared.request, subscription.id)
+    ? yield* sendStep(options, store, prepared.request, subscription.id, state.operation)
     : yield* Effect.tryPromise({
         try: () => stripe.subscriptions.retrieve(subscription.id, {}, stripeRequestOptions),
         catch: unknown,
@@ -282,7 +301,7 @@ const configureCardCollection = Effect.fnUntraced(function* (
     prepared.request,
     observed.id,
     undefined,
-    prepared.send ? undefined : stoppedAt,
+    prepared.send ? undefined : (stoppedAt ?? undefined),
   );
   return observed;
 });
@@ -323,6 +342,7 @@ export const continueUpgradePurchase = Effect.fnUntraced(function* (
   );
   if (!state.request) {
     const captured = yield* preparePaidPurchase(options, stripe, operationId);
+    if (captured.kind !== "upgrade") return yield* Effect.fail(unknown());
     yield* verifySourcePayment(stripe, captured, destination);
     const cleaned = yield* continuePaidTransition(
       { ...options, stripe, store: transitionStore },
@@ -368,7 +388,13 @@ export const continueUpgradePurchase = Effect.fnUntraced(function* (
       prorationSecond: Math.floor(now.getTime() / 1000),
     });
     if (prepared.send) {
-      const result = yield* sendStep(options, store, prepared.request, subscription.id);
+      const result = yield* sendStep(
+        options,
+        store,
+        prepared.request,
+        subscription.id,
+        captured.operation,
+      );
       const invoiceId = resourceId(result.latest_invoice);
       if (
         result.id !== subscription.id ||
@@ -467,6 +493,8 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
   observation?: UpgradeObservation,
 ) {
   const state = yield* transaction(options, (tx) => readUpgrade(tx, options, operationId));
+  if (state.operation.outcome !== "unresolved" || state.operation.resultAssignmentId !== null)
+    return yield* Effect.fail(unknown());
   const original = yield* decodeUpgrade(state);
   return Effect.gen(function* () {
     const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
@@ -487,19 +515,16 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
       readInvoiceRevision(tx, options.tables, invoiceId, destination),
     );
     const invoice = yield* Effect.tryPromise({
-      try: () =>
-        stripe.invoices.retrieve(
-          invoiceId,
-          { expand: ["amount_paid_off_stripe"] },
-          stripeRequestOptions,
-        ),
+      try: () => stripe.invoices.retrieve(invoiceId, {}, stripeRequestOptions),
       catch: unknown,
     });
     if (
       invoice.id !== invoiceId ||
       resourceId(invoice.customer) !== state.association.stripeCustomerId ||
       invoice.livemode !== destination.livemode ||
+      invoice.currency !== state.target.currency ||
       invoice.billing_reason !== "subscription_update" ||
+      invoice.parent?.type !== "subscription_details" ||
       resourceId(invoice.parent?.subscription_details?.subscription) !==
         state.operation.sourceSubscriptionId
     )
@@ -543,42 +568,40 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
       subscription.trial_end !== null
     )
       return yield* Effect.fail(unknown());
-    let terminalUnpaid = false;
+    let closedWithoutActivation = false;
     if (
       invoice.status === "void" &&
-      original.request.senderFinishedAt &&
+      original.request.senderRevision &&
       subscription.pending_update === null &&
       subscription.items.has_more === false &&
       subscription.items.data.length === 1 &&
       sourceItem?.id === original.item.id &&
       sourceItem.quantity === 1 &&
-      sourceItem.current_period_start === context.periodStartsAt &&
-      sourceItem.current_period_end === context.boundary &&
+      Number.isSafeInteger(sourceItem.current_period_start) &&
+      sourceItem.current_period_start >= 0 &&
+      Number.isSafeInteger(sourceItem.current_period_end) &&
+      sourceItem.current_period_end > sourceItem.current_period_start &&
       sourceItem.price.id === state.sourceMapping.stripePriceId &&
       subscription.billing_cycle_anchor === context.billingCycleAnchor
     ) {
       const allocations = yield* completeListEffect(() =>
         stripe.invoicePayments.list({ invoice: invoiceId, limit: 100 }, stripeRequestOptions),
       ).pipe(Effect.mapError(unknown));
-      terminalUnpaid =
-        invoice.amount_paid === 0 &&
-        invoice.amount_paid_off_stripe === 0 &&
-        invoice.pre_payment_credit_notes_amount === 0 &&
-        invoice.post_payment_credit_notes_amount === 0 &&
+      closedWithoutActivation =
         Number.isSafeInteger(invoice.status_transitions.voided_at) &&
+        invoice.status_transitions.voided_at! >= 0 &&
         invoice.status_transitions.voided_at! * 1000 <= now.getTime() &&
         allocations.every(
           (value) =>
             resourceId(value.invoice) === invoiceId &&
             value.livemode === destination.livemode &&
             value.currency === state.target.currency &&
-            value.status === "canceled" &&
-            (value.amount_paid === null || value.amount_paid === 0),
+            (value.status === "canceled" || value.status === "paid"),
         );
     }
-    const verified = terminalUnpaid
+    const verified = closedWithoutActivation
       ? undefined
-      : yield* invoiceEvidence(stripe, state, original, invoiceId);
+      : yield* invoiceEvidence(stripe, state, original, invoiceId, invoice);
     const terms = state.target;
     if (
       terms.amountMinor === null ||
@@ -609,7 +632,7 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
         })
       : undefined;
     let pendingResult: SubscribeResult | undefined;
-    if (!terminalUnpaid && (!verified || !applied)) {
+    if (!closedWithoutActivation && (!verified || !applied)) {
       if (invoice.status === "open" && invoice.amount_remaining > 0) {
         const hostedUrl = checkoutPageUrl(invoice.hosted_invoice_url);
         if (!hostedUrl || !Number.isSafeInteger(invoice.total))
@@ -640,18 +663,22 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
       const current = yield* readUpgrade(tx, options, operationId);
       if (current.operation.outcome === "accepted")
         return { changed: false, result: acceptedResult };
-      if (current.operation.outcome === "terminalUnpaid")
+      if (current.operation.outcome === "closedWithoutActivation")
         return { changed: false, result: undefined };
-      const currentSource = yield* Effect.try({
-        try: () => readPreparedSource(current.operation, true),
-        catch: unknown,
-      });
+      const currentSource = yield* readPreparedPurchaseSource(
+        tx,
+        options.tables,
+        current.operation,
+      );
       if (
         !samePreparedSource(currentSource, original.context) ||
         current.customer.removalId !== null ||
         current.operation.outcome !== "unresolved" ||
+        current.operation.resultAssignmentId !== null ||
         !current.request ||
-        !sameRequest(current.request, original.request) ||
+        !Equal.equals(current.request, original.request) ||
+        current.targetMapping.stripePriceId !== state.targetMapping.stripePriceId ||
+        current.operation.pendingProrationSecond !== state.operation.pendingProrationSecond ||
         current.source.id !== state.source.id ||
         current.target.id !== state.target.id
       )
@@ -666,26 +693,21 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
       if (pendingResult) {
         // Accept correlation, not access. Only the SDK sender can establish that
         // it finished; recording a proven invoice must not invent that evidence.
-        if (
-          current.request.observedResourceId !== invoiceId ||
-          current.request.outcome !== "verifiedResult"
-        )
+        if (current.request.observedResourceId !== invoiceId)
           yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
             ...correlation,
-            pendingOutcome: "verifiedResult",
             updatedAt: at,
           });
         return { changed: false, result: pendingResult };
       }
-      if (terminalUnpaid) {
+      if (closedWithoutActivation) {
         yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
           ...correlation,
-          pendingOutcome: "verifiedResult",
-          outcome: "terminalUnpaid",
-          outcomeReason: "UPGRADE_EXPIRED_UNPAID",
+          outcome: "closedWithoutActivation",
+          outcomeReason: "UPGRADE_CLOSED_WITHOUT_ACTIVATION",
           outcomeRecordedAt: at,
           updatedAt: at,
-          ...retireAcceptedAction({ ...completedOperation, outcome: "terminalUnpaid" }),
+          ...retireAcceptedAction({ ...completedOperation, outcome: "closedWithoutActivation" }),
         });
         return { changed: false, result: undefined };
       }
@@ -716,7 +738,6 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
       });
       yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
         ...correlation,
-        pendingOutcome: "verifiedResult",
         outcome: "accepted",
         resultAssignmentId: assignmentId,
         subscriptionId: current.operation.sourceSubscriptionId,

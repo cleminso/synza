@@ -1,4 +1,4 @@
-import { DateTime, Effect, Predicate } from "effect";
+import { DateTime, Effect } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
@@ -16,15 +16,10 @@ import {
   readAssociation,
 } from "#customer/customer.storage.ts";
 import { synchronizeCustomer } from "#customer/syncStripeCustomer.command.ts";
-import { pendingActionChanges } from "#internal/pendingAction.ts";
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { isWithinStripeRetryWindow, stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { resourceId } from "#internal/stripeResource.ts";
 import { readInvoiceRevision } from "#invoice/projection.storage.ts";
-import {
-  retireAcceptedAction,
-  prepareOperationScope,
-} from "#subscription/acceptedRequestEvidence.ts";
 import { recordVerifiedInvoice } from "#subscription/invoiceEvidence.storage.ts";
 import {
   acceptAssignmentObservation,
@@ -37,11 +32,16 @@ import {
   type PaidTransitionContext,
 } from "#subscription/paidTransition.provider.ts";
 import { makePaidTransitionStore } from "#subscription/paidTransition.storage.ts";
-import { readPurchaseRequest, resolveCapturedSelection } from "#subscription/purchase.storage.ts";
 import {
-  clearPurchaseAction,
   type PurchaseRequest as RequestStep,
-} from "#subscription/purchaseAction.model.ts";
+  readPurchaseRequest,
+} from "#subscription/paidTransition.storage.ts";
+import { retireAcceptedAction, prepareOperationScope } from "#subscription/purchase.storage.ts";
+import {
+  resolveCapturedSelection,
+  clearPurchaseAction,
+  type PurchaseActionIdentity,
+} from "#subscription/purchase.storage.ts";
 import type {
   PurchaseExecutionConfig,
   PaidPurchaseExecutionTables as PaidPurchaseTables,
@@ -55,7 +55,6 @@ import {
   checkoutTransaction,
   isUnsentCheckout,
   decodeCheckoutRequest,
-  decodeCheckoutOwnershipRequest,
   operationMetadataKey,
   productMetadataKey,
   readCheckoutPurchase,
@@ -257,13 +256,12 @@ export const continueCheckoutPurchase = Effect.fnUntraced(function* (
 export const prepareCheckoutActivation = Effect.fnUntraced(function* (
   options: PurchaseExecutionConfig & { readonly tables: PaidPurchaseTables },
   operationId: string,
-  request: RequestStep | undefined,
+  request: PurchaseActionIdentity | undefined,
   session: Stripe.Checkout.Session,
   connection: Effect.Success<ReturnType<typeof connectStripeCustomer>>,
 ) {
   const state = yield* loadPurchase(options, operationId);
-  const parameters = request ? yield* decodeCheckoutRequest(state, request) : undefined;
-  const stripeCustomerId = parameters?.customer ?? state.stripeCustomerId;
+  const stripeCustomerId = state.stripeCustomerId;
   if (!stripeCustomerId) return yield* uncertainCheckout("The Checkout Customer is unavailable.");
   if (
     (request && (!state.request || !sameCheckoutRequest(state.request, request))) ||
@@ -286,14 +284,8 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
       new SynzaError({ code: "CONFLICT", message: "Customer removal is in progress." }),
     );
   const { amountMinor, currency, billingInterval, taxTreatment } = state.target;
-  const priceId = parameters?.line_items[0]?.price ?? state.operation.appliedPriceId;
-  let productId = parameters?.metadata[productMetadataKey];
-  if (!productId && priceId) {
-    const price = yield* stripeRead(() =>
-      connection.stripe.prices.retrieve(priceId, {}, stripeRequestOptions),
-    );
-    productId = resourceId(price.product);
-  }
+  const priceId = state.mapping.stripePriceId;
+  const productId = state.mapping.stripeProductId;
   if (
     amountMinor === null ||
     !currency ||
@@ -320,11 +312,12 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
         readInvoiceRevision(tx, options.tables, invoiceId, connection),
       ),
   });
-  if (!evidence)
+  if (!evidence) {
     return {
       kind: "pending" as const,
       result: yield* unfinishedPayment(connection.stripe, session),
     };
+  }
   // @lat: [[stripeExecution#Completion and recovery]]
   // A recovered paid Checkout must close its original request before a dependent
   // source mutation can be admitted. This checkpoint is not target activation.
@@ -336,7 +329,7 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
         if (
           !current.request ||
           !sameCheckoutRequest(current.request, request) ||
-          !current.request.senderFinishedAt ||
+          !current.request.senderRevision ||
           current.customer.removalId !== null ||
           current.operation.outcome !== "unresolved"
         )
@@ -582,14 +575,21 @@ const prepareCheckout = Effect.fnUntraced(function* (
         catch: () => checkoutError("The original operation scope differs."),
       });
       if (state.request) {
-        const parameters = yield* decodeCheckoutRequest(state, state.request);
+        const request = yield* readPurchaseRequest(
+          tx,
+          options.tables,
+          state.operation,
+          stripeCustomerId,
+        );
+        if (!request) return yield* uncertainCheckout("Checkout inputs are unavailable.");
+        const parameters = yield* decodeCheckoutRequest(state, request);
         if (
           parameters.customer !== stripeCustomerId ||
           state.request.accountId !== connection.accountId ||
           state.request.livemode !== connection.livemode
         )
           return yield* uncertainCheckout("Checkout belongs to another Stripe destination.");
-        return { request: state.request, send: false };
+        return { request, send: false };
       }
       if (
         state.operation.checkoutSessionId &&
@@ -621,17 +621,10 @@ const prepareCheckout = Effect.fnUntraced(function* (
       const fields = {
         ...clearPurchaseAction,
         ...scope,
-        ...pendingActionChanges({
-          requestId,
-          outcome: "unresolved",
-          apiVersion: stripeRequestOptions.apiVersion,
-          recipeVersion: 1,
-          firstAttemptAt: now,
-          senderFinishedAt: null,
-        }),
+        pendingRequestId: requestId,
+        pendingFirstAttemptAt: now,
+        pendingSenderRevision: null,
         pendingActionKind: "checkout" as const,
-        pendingPriceId: mapping.stripePriceId,
-        pendingProductId: mapping.stripeProductId,
         pendingSuccessUrl: invocation.successUrl,
         pendingCancelUrl: invocation.cancelUrl,
         updatedAt: now,
@@ -661,21 +654,22 @@ const claimCheckoutRetry = Effect.fnUntraced(function* (
   return yield* checkoutTransaction(options, (tx) =>
     Effect.gen(function* () {
       const state = yield* readCheckoutPurchase(tx, options.tables, operationId);
-      const request = state.request;
+      const request = yield* readPurchaseRequest(tx, options.tables, state.operation);
       if (
         !request ||
         request.requestId !== original.requestId ||
-        request.outcome !== "unresolved" ||
-        !request.senderFinishedAt ||
+        request.observedResourceId !== undefined ||
+        !request.senderRevision ||
+        request.senderRevision !== original.senderRevision ||
         state.customer.removalId !== null ||
         !isWithinStripeRetryWindow(request.firstAttemptAt, now.getTime())
       )
         return undefined;
       yield* decodeCheckoutRequest(state, request);
       if (!sameCheckoutRequest(request, original)) return undefined;
-      const claimed = { ...request, senderFinishedAt: undefined };
+      const claimed = { ...request, senderRevision: null };
       yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
-        pendingSenderFinishedAt: null,
+        pendingSenderRevision: null,
         updatedAt: now,
       });
       return claimed;
@@ -689,49 +683,40 @@ const sendCheckout = Effect.fnUntraced(function* (
   operationId: string,
   request: RequestStep,
 ) {
-  return yield* Effect.uninterruptibleMask(() =>
-    Effect.gen(function* () {
-      const state = yield* loadPurchase(options, operationId);
-      yield* decodeCheckoutRequest(state, request);
-      const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig, request);
-      const sent = yield* Effect.result(
-        Effect.tryPromise({
-          // Pass the exact frozen JSON, not a reconstruction from today's options.
-          try: () =>
-            stripe.checkout.sessions.create(request.parameters, {
-              ...stripeRequestOptions,
-              idempotencyKey: request.requestId,
-            }),
-          catch: () => checkoutError("Checkout creation is unconfirmed."),
+  const state = yield* loadPurchase(options, operationId);
+  yield* decodeCheckoutRequest(state, request);
+  const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig, request);
+  const sent = yield* Effect.result(
+    Effect.tryPromise({
+      // Pass the exact frozen JSON, not a reconstruction from today's options.
+      try: () =>
+        stripe.checkout.sessions.create(request.parameters, {
+          ...stripeRequestOptions,
+          idempotencyKey: request.requestId,
         }),
-      );
-      const finishedAt = yield* DateTime.nowAsDate;
-      yield* finishCheckoutSender(options, operationId, request.requestId, finishedAt);
-      const session = yield* Effect.fromResult(sent);
-      if (!matchesSession(session, state, request)) {
-        return yield* uncertainCheckout("Stripe returned an inconsistent Checkout.");
-      }
-      yield* checkpointSession(options, operationId, request, session);
-      return session;
+      catch: () => checkoutError("Checkout creation is unconfirmed."),
     }),
   );
-});
+  yield* finishCheckoutSender(options, operationId, request.requestId, crypto.randomUUID());
+  const session = yield* Effect.fromResult(sent);
+  if (!matchesSession(session, state, request)) {
+    return yield* uncertainCheckout("Stripe returned an inconsistent Checkout.");
+  }
+  yield* checkpointSession(options, operationId, request, session);
+  return session;
+}, Effect.uninterruptible);
 
 function matchesSession(
   session: Stripe.Checkout.Session,
   state: Effect.Success<ReturnType<typeof readCheckoutPurchase>>,
-  request: RequestStep | undefined,
+  request: PurchaseActionIdentity | undefined,
 ) {
-  const parameters = request?.parameters;
   return Boolean(
     matchesSessionOwnership(session, state, request) &&
-    (!parameters ||
-      (session.metadata?.[productMetadataKey] ===
-        (Predicate.isObjectOrArray(parameters.metadata) && productMetadataKey in parameters.metadata
-          ? parameters.metadata[productMetadataKey]
-          : undefined) &&
-        session.success_url === parameters.success_url &&
-        session.cancel_url === parameters.cancel_url)) &&
+    session.metadata?.[productMetadataKey] === state.mapping.stripeProductId &&
+    (!request ||
+      (session.success_url === state.operation.pendingSuccessUrl &&
+        session.cancel_url === state.operation.pendingCancelUrl)) &&
     session.currency === state.target.currency &&
     session.payment_method_types?.length === 1 &&
     session.payment_method_types[0] === "card",
@@ -741,15 +726,14 @@ function matchesSession(
 function matchesSessionOwnership(
   session: Stripe.Checkout.Session,
   state: Effect.Success<ReturnType<typeof readCheckoutOwnership>>,
-  request: RequestStep | undefined,
+  request: PurchaseActionIdentity | undefined,
 ) {
-  const parameters = request?.parameters;
   return Boolean(
     session.id &&
     session.object === "checkout.session" &&
     session.mode === "subscription" &&
     session.livemode === state.operation.livemode &&
-    resourceId(session.customer) === (parameters?.customer ?? state.stripeCustomerId) &&
+    resourceId(session.customer) === state.stripeCustomerId &&
     (request
       ? session.client_reference_id === state.operation.id &&
         session.metadata?.[operationMetadataKey] === state.operation.id &&
@@ -766,7 +750,7 @@ function matchesSessionOwnership(
 const checkpointSession = Effect.fnUntraced(function* (
   options: CheckoutRecoveryOptions,
   operationId: string,
-  request: RequestStep,
+  request: PurchaseActionIdentity,
   session: Stripe.Checkout.Session,
 ) {
   yield* checkoutTransaction(options, (tx) =>
@@ -782,11 +766,9 @@ const checkpointSession = Effect.fnUntraced(function* (
           return yield* uncertainCheckout("The accepted Checkout result differs.");
         return;
       }
-      if (current) yield* decodeCheckoutOwnershipRequest(state, current);
       if (
         !current ||
         !sameCheckoutRequest(current, request) ||
-        current.outcome === "confirmedFailure" ||
         !matchesSessionOwnership(session, state, current)
       ) {
         return yield* uncertainCheckout("Checkout completion does not match its original request.");
@@ -808,7 +790,6 @@ const checkpointSession = Effect.fnUntraced(function* (
       yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
         checkoutSessionId: session.id,
         subscriptionId,
-        pendingOutcome: "verifiedResult",
         updatedAt: now,
       });
     }),
@@ -818,7 +799,7 @@ const checkpointSession = Effect.fnUntraced(function* (
 const recoverCheckout = Effect.fnUntraced(function* (
   options: CheckoutRecoveryOptions,
   operationId: string,
-  request: RequestStep,
+  request: PurchaseActionIdentity,
   stripe: Stripe,
 ) {
   const state = yield* checkoutTransaction(options, (tx) =>
@@ -826,9 +807,8 @@ const recoverCheckout = Effect.fnUntraced(function* (
   );
   const purchase =
     state.customer.removalId === null ? yield* loadPurchase(options, operationId) : undefined;
-  const parameters = purchase
-    ? yield* decodeCheckoutRequest(purchase, request)
-    : yield* decodeCheckoutOwnershipRequest(state, request);
+  if (!state.stripeCustomerId)
+    return yield* uncertainCheckout("The original Customer is unavailable.");
   const sessionId = state.operation.checkoutSessionId;
   let session: Stripe.Checkout.Session | undefined;
   if (sessionId) {
@@ -843,7 +823,7 @@ const recoverCheckout = Effect.fnUntraced(function* (
       for await (const candidate of customerPages((starting_after) =>
         stripe.checkout.sessions.list(
           {
-            customer: parameters.customer,
+            customer: state.stripeCustomerId!,
             limit: 100,
             starting_after,
           },
@@ -882,8 +862,9 @@ export const acceptUnsentCheckoutRemoval = Effect.fnUntraced(function* (
     return yield* uncertainCheckout("Checkout removal requires reconciliation.");
   const now = yield* DateTime.nowAsDate;
   yield* tx.update(tables.synza_stripe_subscription, operationId, {
-    outcome: "terminalUnpaid",
+    outcome: "closedWithoutActivation",
     outcomeReason: "REMOVAL_BEFORE_CHECKOUT",
+    clearancePhase: null,
     outcomeRecordedAt: now,
     updatedAt: now,
   });
@@ -892,7 +873,7 @@ export const acceptUnsentCheckoutRemoval = Effect.fnUntraced(function* (
 const closeUnpaidCheckout = Effect.fnUntraced(function* (
   options: CheckoutOptions,
   operationId: string,
-  original: RequestStep,
+  original: PurchaseActionIdentity,
   session: Stripe.Checkout.Session,
 ) {
   yield* checkoutTransaction(options, (tx) =>
@@ -907,14 +888,15 @@ const closeUnpaidCheckout = Effect.fnUntraced(function* (
         session.status !== "expired" ||
         session.subscription !== null ||
         session.payment_status !== "unpaid" ||
-        !state.request.senderFinishedAt
+        !state.request.senderRevision
       )
         return yield* uncertainCheckout("Unpaid Checkout closure is unconfirmed.");
       const now = yield* DateTime.nowAsDate;
       yield* tx.update(options.tables.synza_stripe_subscription, operationId, {
-        outcome: "terminalUnpaid",
+        outcome: "closedWithoutActivation",
         outcomeReason: "EXPIRED_UNPAID_CHECKOUT",
         ...clearPurchaseAction,
+        clearancePhase: null,
         outcomeRecordedAt: now,
         updatedAt: now,
       });

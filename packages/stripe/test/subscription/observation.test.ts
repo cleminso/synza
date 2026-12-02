@@ -8,10 +8,7 @@ import { billingTransaction, clearFutureAssignment, SynzaError } from "synza/eff
 import { makeBillingReads } from "#billing/billing.read.ts";
 import { acceptAssignmentObservation } from "#subscription/observation.storage.ts";
 import { continuePaidPurchase } from "#subscription/paidPurchase.service.ts";
-import {
-  prepareSubscriptionReconciliation,
-  reconcileSubscription,
-} from "#subscription/reconciliation.service.ts";
+import { prepareSubscriptionReconciliation } from "#subscription/reconciliation.service.ts";
 
 import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { app } from "../fixtures/generatedHost/jazz.generated.ts";
@@ -359,7 +356,7 @@ it.effect("historical settlement preserves all current alias observations", () =
     yield* TestClock.setTime(boundary);
     const transport = makeInvoicePaidTransport(seed);
     const before = yield* billingState(db);
-    yield* reconcileSubscription(
+    const accept = yield* prepareSubscriptionReconciliation(
       {
         db,
         tables: app,
@@ -372,6 +369,7 @@ it.effect("historical settlement preserves all current alias observations", () =
         invoiceId: seed.input.invoiceId,
       },
     );
+    yield* billingTransaction(db, accept);
     const after = yield* billingState(db);
     assert.deepStrictEqual(after.stripeSubscriptions, before.stripeSubscriptions);
     assert.deepStrictEqual(
@@ -384,6 +382,111 @@ it.effect("historical settlement preserves all current alias observations", () =
       "paid",
     );
     assert.isTrue(transport.requests.every((request) => request.method === "GET"));
+  }),
+);
+
+// @lat: [[storage#Jazz transaction acceptance]]
+it.effect("old resume progress cannot clear a later external cancellation", () =>
+  Effect.gen(function* () {
+    const db = yield* openWebhookStore();
+    const seed = yield* seedUpgradePurchase(db);
+    yield* billingTransaction(db, (tx) =>
+      tx.update(app.synza_stripe_subscription, seed.operationId, {
+        requestedTransition: "resume",
+        requestedPlanId: "paid",
+        planVersionId: seed.paidVersionId,
+      }),
+    );
+    const transport = makeUpgradeTransport(seed);
+    let stopped = false;
+    const interrupted: JazzDb = {
+      ...db,
+      serializableTransaction: (body) =>
+        db.serializableTransaction(body).pipe(
+          Effect.flatMap((result) =>
+            Effect.gen(function* () {
+              const [operation] = yield* db.all(
+                app.synza_stripe_subscription.where({ id: seed.operationId }),
+              );
+              if (!stopped && operation?.clearancePhase === "cancellationCleared") {
+                stopped = true;
+                return yield* new JazzError({
+                  operation: "serializableTransaction",
+                  cause: "Lost verified clearance verdict.",
+                });
+              }
+              return result;
+            }),
+          ),
+        ),
+    };
+    const options = {
+      db,
+      tables: app,
+      apiKey: "unused-local-key",
+      stripeConfig: { httpClient: transport.httpClient },
+    };
+    yield* Effect.flip(
+      continuePaidPurchase({ ...options, db: interrupted }, seed.operationId, purchaseDestinations),
+    );
+    assert.isTrue(stopped);
+    const [operation] = yield* db.all(
+      app.synza_stripe_subscription.where({ id: seed.operationId }),
+    );
+    assert.isNull(operation!.pendingRequestId);
+    transport.subscription.cancel_at_period_end = true;
+    transport.subscription.cancel_at = boundary / 1000;
+    const before = yield* billingState(db);
+    const writes = transport.mutations.length;
+    yield* Effect.flip(continuePaidPurchase(options, seed.operationId, purchaseDestinations));
+    assert.deepStrictEqual(yield* billingState(db), before);
+    assert.strictEqual(transport.mutations.length, writes);
+  }),
+);
+
+// @lat: [[storage#Jazz transaction acceptance]]
+it.effect("resumes after schedule release and cancellation clearance under one operation", () =>
+  Effect.gen(function* () {
+    const db = yield* openWebhookStore();
+    const seed = yield* seedUpgradePurchase(db);
+    yield* billingTransaction(db, (tx) =>
+      tx.update(app.synza_stripe_subscription, seed.operationId, {
+        planVersionId: seed.paidVersionId,
+        requestedTransition: "resume",
+        requestedPlanId: "paid",
+      }),
+    );
+    const transport = makeUpgradeTransport(seed);
+    transport.subscription.schedule = transport.schedule.id;
+    const before = yield* billingState(db);
+    const result = yield* continuePaidPurchase(
+      {
+        db,
+        tables: app,
+        apiKey: "unused-local-key",
+        stripeConfig: { httpClient: transport.httpClient },
+      },
+      seed.operationId,
+      purchaseDestinations,
+    );
+    assert.strictEqual(result.result.status, "accepted");
+    const after = yield* billingState(db);
+    assert.strictEqual(
+      after.subscriptions.find((row) => row.id === seed.sourceAssignmentId)!.phase,
+      "assigned",
+    );
+    assert.deepStrictEqual(
+      after.subscriptions.find((row) => row.id === seed.sourceAssignmentId),
+      before.subscriptions.find((row) => row.id === seed.sourceAssignmentId),
+    );
+    assert.deepStrictEqual(after.entitlements, before.entitlements);
+    const operation = after.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
+    assert.strictEqual(operation.outcome, "accepted");
+    assert.isNull(operation.pendingRequestId);
+    assert.lengthOf(transport.upgrades, 0);
+    assert.strictEqual(transport.schedule.status, "released");
+    assert.isFalse(transport.subscription.cancel_at_period_end);
+    assert.isNull(transport.subscription.cancel_at);
   }),
 );
 
@@ -431,6 +534,7 @@ for (const transition of ["resume", "upgrade"] as const) {
                     }),
                   );
                   const confirmed =
+                    operations[0]?.clearancePhase === "cancellationCleared" &&
                     operations[0]?.pendingRequestId === null &&
                     owners[0]?.cancelAtPeriodEnd === false;
                   if (!injected && confirmed) {
@@ -467,7 +571,12 @@ for (const transition of ["resume", "upgrade"] as const) {
         const firstAttempt = yield* Effect.result(
           continuePaidPurchase({ ...options, db: faulty }, seed.operationId, purchaseDestinations),
         );
-        assert.isTrue(injected);
+        assert.isTrue(
+          injected,
+          firstAttempt._tag === "Failure"
+            ? `${firstAttempt.failure.code}: ${firstAttempt.failure.message}`
+            : "No clearance failure.",
+        );
         if (verdict === "serializationConflict") {
           assert.strictEqual(firstAttempt._tag, "Success");
           if (firstAttempt._tag === "Success") {
@@ -489,7 +598,7 @@ for (const transition of ["resume", "upgrade"] as const) {
             assert.strictEqual(operation.outcome, "accepted");
             assert.isUndefined(clearance);
           } else {
-            assert.strictEqual(clearance!.outcome, "verifiedResult");
+            assert.strictEqual(clearance!.observedResourceId, transport.invoice.id);
             assert.strictEqual(clearance!.step, "upgrade");
           }
           assert.strictEqual(
@@ -536,8 +645,11 @@ for (const transition of ["resume", "upgrade"] as const) {
           (row) => row.id === seed.operationId,
         )!;
         assert.strictEqual(operation.outcome, "unresolved");
-        if (verdict === "rejected") assert.strictEqual(operation.action?.outcome, "unresolved");
-        else assert.isNull(operation.pendingRequestId);
+        if (verdict === "rejected") assert.strictEqual(operation.action?.step, "clearCancellation");
+        else {
+          assert.isNull(operation.pendingRequestId);
+          assert.strictEqual(operation.clearancePhase, "cancellationCleared");
+        }
         if (verdict === "rejected") {
           assert.deepStrictEqual(interrupted.subscriptions, before.subscriptions);
           assert.deepStrictEqual(
@@ -577,7 +689,7 @@ for (const transition of ["resume", "upgrade"] as const) {
           assert.strictEqual(replayed.outcome, "accepted");
           assert.isUndefined(clearance);
         } else {
-          assert.strictEqual(clearance!.outcome, "verifiedResult");
+          assert.strictEqual(clearance!.observedResourceId, transport.invoice.id);
           assert.strictEqual(clearance!.step, "upgrade");
         }
         assert.lengthOf(

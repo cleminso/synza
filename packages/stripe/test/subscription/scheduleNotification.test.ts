@@ -22,7 +22,7 @@ import {
 
 import { stripeApiVersion } from "#internal/stripeRequest.ts";
 import { consumeScheduleNotification } from "#subscription/consumeScheduleNotification.ts";
-import { clearPurchaseAction } from "#subscription/purchaseAction.model.ts";
+import { clearPurchaseAction } from "#subscription/purchase.storage.ts";
 import { claimWebhookEvent } from "#webhook/attempts.ts";
 import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
@@ -454,7 +454,7 @@ describe("Schedule notification acceptance", () => {
       }),
   );
 
-  it.effect("preserves blocked intent when an invoice remains unresolved", () =>
+  it.effect("retires a pre-boundary target despite an unrelated open invoice", () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
       const fixture = yield* seedSchedule(db);
@@ -464,9 +464,17 @@ describe("Schedule notification acceptance", () => {
       fixture.schedule.released_at = scheduledAt / 1000;
       fixture.source.subscription.schedule = null;
       fixture.invoices.push({ id: "in_unresolved", status: "open" });
-      const before = yield* billingFacts(db);
-      assert.strictEqual((yield* Effect.flip(consume(db, fixture))).code, "OUTCOME_UNKNOWN");
-      assert.deepStrictEqual(yield* billingFacts(db), before);
+      assert.deepStrictEqual(yield* consume(db, fixture), { changed: true });
+      assert.strictEqual(
+        (yield* db.all(app.synza_subscriptions.where({ id: fixture.seed.targetAssignmentId })))[0]!
+          .phase,
+        "ended",
+      );
+      assert.isFalse(
+        fixture.source.requests.some(
+          (request) => new URL(request.path, "https://stripe.invalid").pathname === "/v1/invoices",
+        ),
+      );
     }),
   );
 
@@ -480,11 +488,8 @@ describe("Schedule notification acceptance", () => {
           tx.update(app.synza_stripe_subscription, fixture.seed.operationId, {
             pendingRequestId: fixture.createRequestId,
             pendingActionKind: "createSchedule",
-            pendingOutcome: "unresolved",
-            pendingApiVersion: stripeApiVersion,
-            pendingRecipeVersion: 1,
             pendingFirstAttemptAt: new Date(scheduledAt),
-            pendingSenderFinishedAt: new Date(scheduledAt),
+            pendingSenderRevision: crypto.randomUUID(),
             subscriptionScheduleId: null,
             originalScheduleId: null,
             scheduleCreateRequestId: null,
@@ -1087,42 +1092,41 @@ describe("Schedule notification acceptance", () => {
       }),
   );
 
-  it.effect(
-    "accepts source termination but preserves target intent when abort payment evidence is unresolved",
-    () =>
-      Effect.gen(function* () {
-        const db = yield* openWebhookStore();
-        const fixture = yield* seedSchedule(db);
-        fixture.schedule.status = "canceled";
-        fixture.schedule.subscription = null;
-        fixture.schedule.canceled_at = scheduledAt / 1000;
-        fixture.source.subscription.status = "canceled";
-        fixture.source.subscription.schedule = null;
-        fixture.source.subscription.ended_at = scheduledAt / 1000;
-        fixture.invoices.push({ id: "in_unresolved", status: "open" });
-        assert.deepStrictEqual(
-          yield* consume(db, fixture, {
-            ...fixture.input,
-            type: "subscription_schedule.aborted",
-            subscriptionId: null,
-          }),
-          { changed: true },
-        );
-        const target = (yield* db.all(
-          app.synza_subscriptions.where({ id: fixture.seed.targetAssignmentId }),
-        ))[0]!;
-        const source = (yield* db.all(
-          app.synza_subscriptions.where({ id: fixture.seed.sourceAssignmentId }),
-        ))[0]!;
-        assert.strictEqual(target.phase, "scheduled");
-        assert.isNull(target.activationAcceptedAt);
-        assert.strictEqual(source.phase, "ended");
-        assert.strictEqual(
-          (yield* db.all(app.synza_stripe_subscription.where({ id: fixture.seed.operationId })))[0]!
-            .outcomeReason,
-          "schedule_closure_unverified",
-        );
-      }),
+  it.effect("accepts source termination but preserves a post-boundary target", () =>
+    Effect.gen(function* () {
+      const db = yield* openWebhookStore();
+      const fixture = yield* seedSchedule(db);
+      fixture.schedule.status = "canceled";
+      fixture.schedule.subscription = null;
+      fixture.schedule.canceled_at = boundary / 1000;
+      fixture.source.subscription.status = "canceled";
+      fixture.source.subscription.schedule = null;
+      fixture.source.subscription.ended_at = scheduledAt / 1000;
+      fixture.invoices.push({ id: "in_unresolved", status: "open" });
+      yield* TestClock.setTime(boundary);
+      assert.deepStrictEqual(
+        yield* consume(db, fixture, {
+          ...fixture.input,
+          type: "subscription_schedule.aborted",
+          subscriptionId: null,
+        }),
+        { changed: true },
+      );
+      const target = (yield* db.all(
+        app.synza_subscriptions.where({ id: fixture.seed.targetAssignmentId }),
+      ))[0]!;
+      const source = (yield* db.all(
+        app.synza_subscriptions.where({ id: fixture.seed.sourceAssignmentId }),
+      ))[0]!;
+      assert.strictEqual(target.phase, "scheduled");
+      assert.isNull(target.activationAcceptedAt);
+      assert.strictEqual(source.phase, "ended");
+      assert.strictEqual(
+        (yield* db.all(app.synza_stripe_subscription.where({ id: fixture.seed.operationId })))[0]!
+          .outcomeReason,
+        "schedule_closure_unverified",
+      );
+    }),
   );
 
   it.effect("does not infer source termination from a canceled schedule alone", () =>
@@ -1149,7 +1153,7 @@ describe("Schedule notification acceptance", () => {
   );
 
   // @lat: [[subscriptions#External schedule closure]]
-  it.effect("accepts verified termination when target invoice verification fails", () =>
+  it.effect("accepts verified pre-boundary termination without invoice discovery", () =>
     Effect.gen(function* () {
       const db = yield* openWebhookStore();
       const fixture = yield* seedSchedule(db);
@@ -1196,11 +1200,11 @@ describe("Schedule notification acceptance", () => {
       );
       assert.strictEqual(
         after.subscriptions.find((row) => row.id === fixture.seed.targetAssignmentId)!.phase,
-        "scheduled",
+        "ended",
       );
       assert.strictEqual(
         after.stripeSubscriptions.find((row) => row.id === fixture.seed.operationId)!.outcomeReason,
-        "schedule_closure_unverified",
+        null,
       );
       assert.strictEqual(after.webhookEvents[0]!.status, "processed");
     }),
@@ -1348,6 +1352,7 @@ describe("Schedule notification acceptance", () => {
         if (evidence === "unchanged") {
           assert.deepStrictEqual(yield* consume(db, fixture), { changed: false });
           assert.deepStrictEqual(yield* billingFacts(db), before);
+          assert.lengthOf(fixture.source.requests, 0);
         } else {
           const receipt = yield* receiveWebhookEvent({ db, tables: app }, fixture.input);
           const claim = yield* claimWebhookEvent({ db, tables: app }, receipt);

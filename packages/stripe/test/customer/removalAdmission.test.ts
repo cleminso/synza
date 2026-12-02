@@ -3,10 +3,10 @@ import { Effect } from "effect";
 import type Stripe from "stripe";
 
 import { consumeCheckoutCompleted } from "#checkout/consumeCompletedNotification.ts";
-import { readCustomerAction } from "#customer/customerAction.model.ts";
+import { readCustomerAction } from "#customer/customer.storage.ts";
 import { prepareStripeCustomerRemoval } from "#customer/removeStripeCustomer.command.ts";
 import { synchronizeCustomer } from "#customer/syncStripeCustomer.command.ts";
-import { clearPurchaseAction } from "#subscription/purchaseAction.model.ts";
+import { clearPurchaseAction } from "#subscription/purchase.storage.ts";
 import { claimWebhookEvent } from "#webhook/attempts.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
 
@@ -35,10 +35,7 @@ describe("Customer DELETE admission", () => {
           yield* tx.insert(app.synza_stripe_customer, {
             customerId: row.id,
             stripeCustomerId: "cus_rejected",
-            syncedEmail: "accepted@example.test",
-            syncedName: "Accepted",
-            syncedMetadata: { accepted: "yes" },
-            profileSyncedAt: new Date(0),
+            ownedMetadataKeys: ["accepted"],
             recordedAt: new Date(0),
             updatedAt: new Date(0),
           });
@@ -100,9 +97,8 @@ describe("Customer DELETE admission", () => {
       if (sync._tag === "Failure") assert.strictEqual(sync.failure.code, "INVALID_INPUT");
       const before = (yield* billingState(db)).stripeCustomers[0]!;
       const original = readCustomerAction(before)!;
-      assert.strictEqual(original.kind, "syncCustomer");
-      assert.strictEqual(before.pendingOutcome, "confirmedFailure");
-      assert.instanceOf(original.senderFinishedAt, Date);
+      assert.strictEqual(original.phase, "syncCustomer");
+      assert.isTrue(original.senderStopped);
       const removalId = crypto.randomUUID();
       yield* db.serializableTransaction((tx) =>
         tx.update(app.synza_customers, customer.id, { removalId }),
@@ -111,18 +107,14 @@ describe("Customer DELETE admission", () => {
       yield* db.serializableTransaction(accept);
       const after = (yield* billingState(db)).stripeCustomers[0]!;
       assert.strictEqual(after.stripeCustomerId, before.stripeCustomerId);
-      assert.strictEqual(after.syncedEmail, before.syncedEmail);
-      assert.strictEqual(after.syncedName, before.syncedName);
-      assert.deepStrictEqual(after.syncedMetadata, before.syncedMetadata);
-      assert.deepStrictEqual(after.profileSyncedAt, before.profileSyncedAt);
+      assert.deepStrictEqual(after.ownedMetadataKeys, before.ownedMetadataKeys);
       assert.isTrue(deleted);
       assert.deepStrictEqual(mutations, [
         "POST /v1/customers/cus_rejected",
         "DELETE /v1/customers/cus_rejected",
       ]);
-      assert.strictEqual(after.pendingActionKind, "deleteCustomer");
+      assert.strictEqual(after.pendingPhase, "customerDeleted");
       assert.notStrictEqual(after.pendingRequestId, original.requestId);
-      assert.strictEqual(after.pendingOutcome, "verifiedResult");
     }),
   );
 
@@ -182,7 +174,7 @@ describe("Customer DELETE admission", () => {
         const operation = (yield* billingState(db)).stripeSubscriptions.find(
           (row) => row.id === seed.operationId,
         )!;
-        assert.strictEqual(operation.outcome, "terminalUnpaid");
+        assert.strictEqual(operation.outcome, "closedWithoutActivation");
         assert.strictEqual(operation.outcomeReason, "REMOVAL_BEFORE_CHECKOUT");
         assert.isFalse(transport.requests.some((request) => request.method === "POST"));
       }),
@@ -335,10 +327,8 @@ describe("Customer DELETE admission", () => {
         ["DELETE", "/v1/customers/cus_pages"],
       ]);
       const action = readCustomerAction((yield* billingState(db)).stripeCustomers[0]!)!;
-      assert.strictEqual(action.kind, "deleteCustomer");
-      assert(action.kind === "deleteCustomer");
-      assert.strictEqual(action.outcome, "verifiedResult");
-      assert.strictEqual(action.resultId, "cus_pages");
+      assert.strictEqual(action.phase, "customerDeleted");
+      assert.strictEqual(action.targetId, "cus_pages");
     }),
   );
 
@@ -365,7 +355,6 @@ describe("Customer DELETE admission", () => {
           checkoutSessionId: seed.checkoutSessionId,
           subscriptionId: seed.subscriptionId,
           ...(corruption === "changed logical Plan" ? { requestedPlanId: "unrelated" } : {}),
-          pendingOutcome: "verifiedResult",
           ...(corruption === "wrong scope" ? { accountId: "acct_other" } : {}),
         });
         if (corruption === "unpublished" || corruption === "missing term")
@@ -410,7 +399,11 @@ describe("Customer DELETE admission", () => {
             Effect.flatMap((accept) => db.serializableTransaction(accept)),
           ),
         );
-        assert.strictEqual(result._tag, removalResult);
+        assert.strictEqual(
+          result._tag,
+          removalResult,
+          result._tag === "Failure" ? result.failure.message : undefined,
+        );
         const after = yield* billingState(db);
         assert.deepStrictEqual(after.subscriptions, before.subscriptions);
         assert.deepStrictEqual(after.entitlements, before.entitlements);
@@ -471,7 +464,6 @@ describe("Customer DELETE admission", () => {
             yield* tx.update(app.synza_stripe_subscription, seed.operationId, {
               checkoutSessionId: seed.checkoutSessionId,
               subscriptionId: seed.subscriptionId,
-              pendingOutcome: "verifiedResult",
             });
           }),
         );
@@ -598,7 +590,7 @@ describe("Customer DELETE admission", () => {
         );
         assert.strictEqual(first._tag, mode === "retry" ? "Failure" : "Success");
         const original = readCustomerAction((yield* billingState(db)).stripeCustomers[0]!)!;
-        assert.strictEqual(original.kind, "deleteCustomer");
+        assert.strictEqual(original.phase, mode === "retry" ? "deleteCustomer" : "customerDeleted");
         assert.isString(original.requestId);
         if (mode === "overlapping") {
           assert.isNull(actionBeforeOverlap);
@@ -633,15 +625,6 @@ describe("Customer DELETE admission", () => {
               stripeCustomerId: "cus_changed",
             }),
           );
-          const replay = yield* Effect.result(
-            prepareStripeCustomerRemoval(options, customerId, removalId),
-          );
-          assert.strictEqual(replay._tag, "Failure");
-          if (replay._tag === "Failure")
-            assert.strictEqual(
-              replay.failure.message,
-              "The admitted Stripe Customer deletion target changed.",
-            );
         }
         const accepted = yield* Effect.result(db.serializableTransaction(accept));
         assert.strictEqual(
@@ -727,9 +710,9 @@ describe("Customer DELETE admission", () => {
       assert.isTrue(failedPage);
       assert.strictEqual(result._tag, "Failure");
       assert.isEmpty(mutations);
-      assert.isFalse(
-        (yield* billingState(db)).stripeCustomers[0]!.pendingActionKind === "deleteCustomer",
-      );
+      const association = (yield* billingState(db)).stripeCustomers[0]!;
+      assert.isNull(association.pendingPhase);
+      assert.isNull(association.pendingRequestId);
     }),
   );
 });

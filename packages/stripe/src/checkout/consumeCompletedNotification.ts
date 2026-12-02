@@ -33,10 +33,7 @@ import {
 import { prepareCheckoutActivation } from "./purchase.service.ts";
 import {
   checkoutTransaction,
-  decodeCheckoutRequest,
-  decodeCheckoutOwnershipRequest,
   readCheckoutOwnership,
-  readCheckoutPurchase,
   sameCheckoutRequest,
 } from "./purchase.storage.ts";
 
@@ -79,22 +76,10 @@ const readBinding = Effect.fnUntraced(function* (
   if (state.request) {
     if (
       state.request.requestId !== input.metadataRequestId ||
-      state.request.outcome === "confirmedFailure" ||
       state.request.accountId !== identity.accountId ||
       state.request.livemode !== identity.livemode
     )
       return yield* Effect.fail(unknownEvidence());
-    if (state.operation.outcome !== "accepted") {
-      const parameters =
-        state.customer.removalId !== null
-          ? yield* decodeCheckoutOwnershipRequest(state, state.request)
-          : yield* decodeCheckoutRequest(
-              yield* readCheckoutPurchase(tx, options.tables, identity.operationId),
-              state.request,
-            );
-      if (parameters.customer !== identity.stripeCustomerId)
-        return yield* Effect.fail(unknownEvidence());
-    }
   } else if (
     state.operation.outcome !== "accepted" &&
     (state.operation.checkoutSessionId !== input.checkoutSessionId ||

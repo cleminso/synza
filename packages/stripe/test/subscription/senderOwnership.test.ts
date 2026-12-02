@@ -4,10 +4,9 @@ import Stripe from "stripe";
 
 import { billingTransaction } from "synza/effect";
 
-import { pendingActionChanges } from "#internal/pendingAction.ts";
 import { continuePaidTransition } from "#subscription/paidTransition.provider.ts";
 import { makePaidTransitionStore } from "#subscription/paidTransition.storage.ts";
-import { clearPurchaseAction } from "#subscription/purchaseAction.model.ts";
+import { clearPurchaseAction } from "#subscription/purchase.storage.ts";
 
 import { billingState, openWebhookStore } from "../fixtures/billing.fixture.ts";
 import { seedCheckoutCompleted } from "../fixtures/checkoutCompleted.fixture.ts";
@@ -22,7 +21,7 @@ import {
 // @lat: [[stripeExecution#Subscription change coordination]]
 // Native Jazz checks acceptance; the transport supplies only provider observations.
 describe("paid transition sender ownership", () => {
-  it.effect.each(["accepted", "terminalUnpaid", "scheduled"] as const)(
+  it.effect.each(["accepted", "closedWithoutActivation", "scheduled"] as const)(
     "retires a late stopped sender body only after %s business completion",
     (outcome) =>
       Effect.gen(function* () {
@@ -32,16 +31,14 @@ describe("paid transition sender ownership", () => {
         const request = {
           requestId,
           step: "cancelAtPeriodEnd" as const,
-          outcome: "verifiedResult" as const,
           method: "POST" as const,
           route: `/v1/subscriptions/${seed.subscriptionId}`,
           targetResourceId: seed.subscriptionId,
           observedResourceId: seed.subscriptionId,
           accountId: "acct_local",
           livemode: false,
-          apiVersion: seed.input.apiVersion,
           firstAttemptAt: new Date(scheduledAt),
-          senderFinishedAt: undefined,
+          senderRevision: null,
           parameters: {
             cancel_at_period_end: true,
             metadata: {
@@ -58,7 +55,9 @@ describe("paid transition sender ownership", () => {
             accountId: request.accountId,
             livemode: request.livemode,
             sourceCancellationRequestId: requestId,
-            ...pendingActionChanges({ ...request, recipeVersion: 1, senderFinishedAt: null }),
+            pendingRequestId: request.requestId,
+            pendingFirstAttemptAt: request.firstAttemptAt,
+            pendingSenderRevision: null,
             pendingActionKind: "cancelAtPeriodEnd",
           }),
         );
@@ -90,12 +89,10 @@ describe("paid transition sender ownership", () => {
       const seed = yield* seedCheckoutCompleted(db);
       const request = {
         requestId: crypto.randomUUID(),
-        outcome: "unresolved" as const,
         method: "POST",
         route: "/v1/checkout/sessions",
         accountId: "acct_local",
         livemode: false,
-        apiVersion: seed.input.apiVersion,
         firstAttemptAt: new Date(scheduledAt),
         parameters: { mode: "subscription", client_reference_id: seed.operationId },
       };
@@ -105,10 +102,10 @@ describe("paid transition sender ownership", () => {
           accountId: request.accountId,
           livemode: request.livemode,
           sourceCancellationRequestId: null,
-          ...pendingActionChanges({ ...request, recipeVersion: 1, senderFinishedAt: null }),
+          pendingRequestId: request.requestId,
+          pendingFirstAttemptAt: request.firstAttemptAt,
+          pendingSenderRevision: null,
           pendingActionKind: "checkout",
-          pendingPriceId: "price_checkout",
-          pendingProductId: "prod_checkout",
           pendingSuccessUrl: "https://example.test/success",
           pendingCancelUrl: "https://example.test/cancel",
         }),
@@ -129,7 +126,7 @@ describe("paid transition sender ownership", () => {
     }),
   );
 
-  it.effect.each(["missingStep", "differentMetadataStep"] as const)(
+  it.effect.each(["missingStep", "differentRetainedStep"] as const)(
     "rejects %s before new paid request admission",
     (scenario) =>
       Effect.gen(function* () {
@@ -143,12 +140,9 @@ describe("paid transition sender ownership", () => {
             livemode: false,
             sourceCancellationRequestId: requestId,
             pendingRequestId: requestId,
-            pendingOutcome: "verifiedResult",
-            pendingActionKind: scenario === "missingStep" ? null : "upgrade",
-            pendingApiVersion: seed.input.apiVersion,
-            pendingRecipeVersion: 1,
+            pendingActionKind: scenario === "missingStep" ? null : "cancelAtPeriodEnd",
             pendingFirstAttemptAt: new Date(scheduledAt),
-            pendingSenderFinishedAt: new Date(scheduledAt),
+            pendingSenderRevision: crypto.randomUUID(),
           }),
         );
         const store = makePaidTransitionStore({
@@ -160,17 +154,30 @@ describe("paid transition sender ownership", () => {
           acceptClearance: () => Effect.void,
         });
         const before = yield* billingState(db);
-        const preparation = yield* Effect.result(
+        if (scenario === "differentRetainedStep") {
+          const restored = (yield* store.read()).request;
+          assert.strictEqual(restored?.step, "cancelAtPeriodEnd");
+          assert.strictEqual(restored?.targetResourceId, seed.subscriptionId);
+        }
+        const preparation = yield* Effect.flip(
           store.prepare({
             kind: "clearCancellation",
             targetResourceId: seed.subscriptionId,
           }),
         );
-        assert.strictEqual(preparation._tag, "Failure");
+        assert.strictEqual(preparation.code, "OUTCOME_UNKNOWN");
+        if (scenario === "differentRetainedStep")
+          assert.strictEqual(
+            preparation.message,
+            "An earlier provider action requires reconciliation.",
+          );
         assert.deepStrictEqual(yield* billingState(db), before);
         const transport = makeScheduledFreeTransport(seed);
+        Object.assign(transport.subscription, {
+          items: { data: [transport.item], has_more: false },
+        });
         const stripe = new Stripe("unused-local-key", { httpClient: transport.httpClient });
-        const result = yield* Effect.result(
+        const result = yield* Effect.flip(
           continuePaidTransition(
             { stripe, apiKey: "unused-local-key", store },
             {
@@ -187,16 +194,16 @@ describe("paid transition sender ownership", () => {
             },
           ),
         );
-        assert.strictEqual(result._tag, "Failure");
-        assert.isEmpty(transport.requests);
+        assert.strictEqual(result.code, "OUTCOME_UNKNOWN");
+        if (scenario === "differentRetainedStep")
+          assert.strictEqual(result.message, "An active action blocks clearance progress.");
+        if (scenario === "missingStep") assert.isEmpty(transport.requests);
+        assert(transport.requests.every((request) => request.method === "GET"));
         assert.deepStrictEqual(yield* billingState(db), before);
       }),
   );
 
-  const prepareClearance = Effect.fnUntraced(function* (
-    outcome: "unresolved" | "verifiedResult",
-    senderStopped: boolean,
-  ) {
+  const prepareClearance = Effect.fnUntraced(function* (senderStopped: boolean) {
     const db = yield* openWebhookStore();
     const seed = yield* seedScheduledFree(db);
     const requestId = crypto.randomUUID();
@@ -209,17 +216,15 @@ describe("paid transition sender ownership", () => {
     const request = {
       requestId,
       step: "clearCancellation" as const,
-      outcome,
       method: "POST" as const,
       route: `/v1/subscriptions/${seed.subscriptionId}`,
       targetResourceId: seed.subscriptionId,
       accountId: "acct_local",
       livemode: false,
-      apiVersion: seed.input.apiVersion,
       firstAttemptAt: new Date(scheduledAt),
-      observedResourceId: outcome === "verifiedResult" ? seed.subscriptionId : undefined,
+      observedResourceId: undefined,
       parameters: { cancel_at_period_end: false, metadata },
-      senderFinishedAt: senderStopped ? new Date(scheduledAt) : undefined,
+      senderRevision: senderStopped ? crypto.randomUUID() : null,
     };
     yield* billingTransaction(db, (tx) =>
       tx.update(app.synza_stripe_subscription, seed.operationId, {
@@ -227,11 +232,9 @@ describe("paid transition sender ownership", () => {
         accountId: request.accountId,
         livemode: request.livemode,
         sourceCancellationRequestId: null,
-        ...pendingActionChanges({
-          ...request,
-          recipeVersion: 1,
-          senderFinishedAt: request.senderFinishedAt ?? null,
-        }),
+        pendingRequestId: request.requestId,
+        pendingFirstAttemptAt: request.firstAttemptAt,
+        pendingSenderRevision: request.senderRevision,
         pendingActionKind: "clearCancellation",
       }),
     );
@@ -281,16 +284,11 @@ describe("paid transition sender ownership", () => {
     "finishes original cancellation clearance with $scenario sender evidence",
     ({ scenario, outcome, retainVerified, expectedResult }) =>
       Effect.gen(function* () {
-        const { db, seed, metadata, request, store } = yield* prepareClearance("unresolved", false);
-        const verified = {
-          ...request,
-          outcome: "verifiedResult" as const,
-          observedResourceId: seed.subscriptionId,
-        };
+        const { db, seed, metadata, request, store } = yield* prepareClearance(false);
         yield* billingTransaction(db, (tx) =>
           tx.update(app.synza_stripe_subscription, seed.operationId, {
             outcome,
-            ...(retainVerified ? { pendingOutcome: verified.outcome } : clearPurchaseAction),
+            ...(retainVerified ? {} : clearPurchaseAction),
           }),
         );
         const beforeFinish = yield* billingState(db);
@@ -327,13 +325,6 @@ describe("paid transition sender ownership", () => {
       expectNoReads: true,
     },
     {
-      scenario: "verifiedRunning",
-      outcome: "verifiedResult",
-      senderStopped: false,
-      expectedResult: "Failure",
-      expectNoReads: true,
-    },
-    {
       scenario: "retryClaimed",
       outcome: "unresolved",
       senderStopped: true,
@@ -363,12 +354,9 @@ describe("paid transition sender ownership", () => {
     },
   ] as const)(
     "checks original cancellation clearance with $scenario sender evidence",
-    ({ scenario, outcome, senderStopped, expectedResult, expectNoReads }) =>
+    ({ scenario, senderStopped, expectedResult, expectNoReads }) =>
       Effect.gen(function* () {
-        const { db, seed, metadata, request, store } = yield* prepareClearance(
-          outcome,
-          senderStopped,
-        );
+        const { db, seed, metadata, request, store } = yield* prepareClearance(senderStopped);
         const transport = makeScheduledFreeTransport(seed);
         Object.assign(transport.subscription, {
           items: { data: [transport.item], has_more: false },
@@ -422,7 +410,7 @@ describe("paid transition sender ownership", () => {
         assert.strictEqual(result._tag, expectedResult);
         if (expectedResult === "Failure") {
           assert.strictEqual(retained.pendingActionKind, "clearCancellation");
-          if (scenario === "retryClaimed") assert.isNull(retained.pendingSenderFinishedAt);
+          if (scenario === "retryClaimed") assert.isNull(retained.pendingSenderRevision);
           else if (scenario === "identityChanged")
             assert.deepStrictEqual(retained, successorAction);
           else assert.strictEqual(retained.pendingRequestId, request.requestId);

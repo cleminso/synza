@@ -370,7 +370,6 @@ it.effect("rolls back a summary on completion failure and reenters with the same
       status: "processed",
       claimId: null,
       claimedAt: null,
-      nextAttemptAt: null,
       blockedReason: null,
     });
     assert.instanceOf(receipt.processedAt, Date);

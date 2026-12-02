@@ -4,16 +4,15 @@ import { TestClock } from "effect/testing";
 import { JazzError, type JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
-import { readCustomerAction } from "#customer/customerAction.model.ts";
+import { readCustomerAction } from "#customer/customer.storage.ts";
 import {
   deleteStripeOwnedRecords,
   prepareStripeCustomerRemoval,
 } from "#customer/removeStripeCustomer.command.ts";
-import { pendingActionChanges } from "#internal/pendingAction.ts";
-import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { consumeSubscriptionUpdate } from "#subscription/consumeLifecycleNotification.ts";
 import { continuePaidPurchase } from "#subscription/paidPurchase.service.ts";
-import { clearPurchaseAction, type PurchaseRequest } from "#subscription/purchaseAction.model.ts";
+import type { PurchaseRequest } from "#subscription/paidTransition.storage.ts";
+import { clearPurchaseAction } from "#subscription/purchase.storage.ts";
 import { claimWebhookEvent } from "#webhook/attempts.ts";
 import { consumeInvoicePaid } from "#webhook/consumeInvoicePaid.ts";
 import { receiveWebhookEvent } from "#webhook/receiveEvent.ts";
@@ -118,6 +117,7 @@ describe("interrupted paid removal", () => {
         const operation = released.stripeSubscriptions.find((row) => row.id === seed.operationId)!;
         assert.strictEqual(operation.outcome, "unresolved");
         assert.isNull(operation.pendingRequestId);
+        assert.strictEqual(operation.clearancePhase, "scheduleReleased");
         assert.isTrue(
           released.stripeSubscriptions.every((row) => row.subscriptionScheduleId === null),
         );
@@ -193,8 +193,6 @@ describe("interrupted paid removal", () => {
     "lateNonterminal",
     "lostCheckpoint",
     "wrongMode",
-    "unsupportedRecipe",
-    "wrongVersion",
     "unsafeSchedule",
     "scheduleNonterminal",
     "createWrongOwner",
@@ -267,27 +265,13 @@ describe("interrupted paid removal", () => {
               : update
                 ? "updateSchedule"
                 : step,
-          outcome: "unresolved",
           accountId: "acct_local",
           livemode: false,
-          method: "POST",
-          apiVersion: stripeRequestOptions.apiVersion,
           firstAttemptAt: new Date(scheduledAt),
-          senderFinishedAt:
-            mode === "unfinished" || mode.endsWith("MarkerLost")
-              ? undefined
-              : new Date(scheduledAt),
+          senderRevision:
+            mode === "unfinished" || mode.endsWith("MarkerLost") ? null : crypto.randomUUID(),
           observedResourceId: undefined,
-          ...(mode === "createVerifiedMarkerLost"
-            ? { outcome: "verifiedResult", observedResourceId: scheduleId }
-            : {}),
-          route: create
-            ? "/v1/subscription_schedules"
-            : release
-              ? `/v1/subscription_schedules/${scheduleId}/release`
-              : update
-                ? `/v1/subscription_schedules/${scheduleId}`
-                : `/v1/subscriptions/${seed.subscriptionId}`,
+          ...(mode === "createVerifiedMarkerLost" ? { observedResourceId: scheduleId } : {}),
           targetResourceId: create
             ? undefined
             : release || update
@@ -329,7 +313,6 @@ describe("interrupted paid removal", () => {
         if (mode === "wrongOwner") request = { ...request, accountId: "acct_other" };
         if (mode === "wrongTarget") request = { ...request, targetResourceId: "sub_other" };
         if (mode === "wrongMode") request = { ...request, livemode: true };
-        if (mode === "wrongVersion") request = { ...request, apiVersion: "wrong" };
         const unsent = mode.endsWith("Unsent");
         let scheduleCreateRequestId = mode === "createVerifiedMarkerLost" ? requestId : null;
         if (mode === "scheduleCreated") {
@@ -368,14 +351,11 @@ describe("interrupted paid removal", () => {
               ...(unsent
                 ? clearPurchaseAction
                 : {
-                    ...pendingActionChanges({
-                      ...request,
-                      recipeVersion: 1,
-                      senderFinishedAt: request.senderFinishedAt ?? null,
-                    }),
+                    pendingRequestId: request.requestId,
+                    pendingFirstAttemptAt: request.firstAttemptAt,
+                    pendingSenderRevision: request.senderRevision,
                     pendingActionKind: request.step,
                     pendingTargetId: release || update ? scheduleId : null,
-                    pendingPriceId: update ? "price_higher" : null,
                     pendingSourcePhase: update
                       ? {
                           start_date: sourceStartsAt / 1000,
@@ -388,15 +368,8 @@ describe("interrupted paid removal", () => {
                     ...(mode === "wrongTarget"
                       ? { pendingActionKind: "releaseSchedule", pendingTargetId: "sub_other" }
                       : {}),
-                    ...(mode === "unsupportedRecipe" ? { pendingRecipeVersion: 2 } : {}),
                     ...(mode === "duplicateStep" ? { pendingActionKind: null } : {}),
                   }),
-              preparedSourceOperationId:
-                mode === "scheduleMissingPreparation" ? null : seed.sourceOperationId,
-              preparedSourceItemId:
-                mode === "scheduleMissingPreparation" ? null : seed.subscriptionItemId,
-              preparedSourcePriceId:
-                mode === "scheduleMissingPreparation" ? null : seed.stripePriceId,
               preparedSourcePeriodStartsAt:
                 mode === "scheduleMissingPreparation" ? null : new Date(sourceStartsAt),
               preparedSourcePeriodEndsAt:
@@ -624,7 +597,7 @@ describe("interrupted paid removal", () => {
                     app.synza_stripe_customer.where({ customerId: seed.customerRowId }),
                   );
                   if (
-                    rows[0]?.pendingActionKind === null &&
+                    rows[0]?.pendingPhase === null &&
                     mutations.includes(`POST /v1/subscription_schedules/${scheduleId}/cancel`)
                   ) {
                     rejectedCheckpoint = true;
@@ -659,8 +632,6 @@ describe("interrupted paid removal", () => {
             "wrongTarget",
             "duplicateStep",
             "wrongMode",
-            "unsupportedRecipe",
-            "wrongVersion",
           ].includes(mode)
         ) {
           assert.strictEqual(result._tag, "Failure");
@@ -693,8 +664,8 @@ describe("interrupted paid removal", () => {
           assert.isTrue(rejectedCheckpoint);
           assert.strictEqual(result._tag, "Failure");
           const original = readCustomerAction((yield* billingState(db)).stripeCustomers[0]!)!;
-          assert.strictEqual(original.kind, "cancelSchedule");
-          assert.instanceOf(original.senderFinishedAt, Date);
+          assert.strictEqual(original.phase, "cancelSchedule");
+          assert.isTrue(original.senderStopped);
           result = yield* Effect.result(
             prepareStripeCustomerRemoval(options, seed.customerRowId, removalId),
           );
@@ -766,7 +737,7 @@ describe("interrupted paid removal", () => {
         if (mode === "lateMutation") {
           const association = after.stripeCustomers[0]!;
           assert.strictEqual(lateSubscription.status, "canceled");
-          assert.strictEqual(association.pendingActionKind, "deleteCustomer");
+          assert.strictEqual(association.pendingPhase, "customerDeleted");
         }
         const retained = readCustomerAction(after.stripeCustomers[0]!);
         const completedMutations = [...mutations];
