@@ -296,7 +296,7 @@ Shared receipts retain ownerless terminal evidence under [[stripeNotifications#N
 | `status` | `pending`, `processing`, `processed`, or `blocked` | Stripe integration processing state | Separate durable pending work, active claims, accepted completion, and stopped automatic attempts. |
 | `claimId` | String or null | Stripe integration processing ownership | Prevent a superseded worker from committing; absent before claiming. |
 | `claimedAt` | Timestamp or null | Stripe integration claim acceptance | Record the current accepted claim time for the execution owner's lease calculation. |
-| `attemptCount` | Integer, default `0` | Stripe integration accepted claims | Count accepted initial claims and reclaims, not Stripe SDK retries or redeliveries. |
+| `attemptCount` | Integer, default `0` | Stripe integration accepted claims | Count accepted automatic and explicit maintenance claims, not Stripe SDK retries or redeliveries. Never reset the count. |
 | `blockedReason` | String or null | Stripe integration classification | Stable machine reason required for `blocked` work; derive blocked diagnostics from this value. |
 | `receivedAt` | Timestamp | Synza verified receipt | First verified local receipt recorded for this event; inspect receipt-to-processing delay. |
 

@@ -56,6 +56,83 @@ export const claimWebhookEvent = Effect.fnUntraced(function* (
   ).pipe(Effect.mapError(webhookStorageError));
 });
 
+// @lat: [[stripeExecution#Operator reconciliation]]
+// Explicit maintenance adds one attempt. It never resets automatic history or
+// replaces a processing claim, even when that claim has expired.
+export const claimWebhookEventForMaintenance = Effect.fnUntraced(function* (
+  options: {
+    readonly db: JazzDb;
+    readonly tables: WebhookTables;
+  },
+  input: {
+    readonly eventRowId: string;
+    readonly eventId: string;
+    readonly accountId: string;
+    readonly livemode: boolean;
+    readonly expectedAttemptCount: number;
+  },
+): Effect.fn.Return<{ readonly eventRowId: string; readonly claimId: string } | null, SynzaError> {
+  if (
+    !input.eventRowId ||
+    !input.eventId ||
+    !input.accountId ||
+    typeof input.livemode !== "boolean" ||
+    !Number.isSafeInteger(input.expectedAttemptCount) ||
+    input.expectedAttemptCount < 0 ||
+    input.expectedAttemptCount >= Number.MAX_SAFE_INTEGER
+  )
+    return yield* Effect.fail(
+      new SynzaError({ code: "INVALID_INPUT", message: "Invalid receipt maintenance identity." }),
+    );
+  const claimId = crypto.randomUUID();
+  return yield* billingTransaction(options.db, (tx) =>
+    Effect.gen(function* () {
+      const current = yield* readWebhookEvent(tx, options.tables, input.eventRowId);
+      const { row } = current;
+      if (
+        row.eventId !== input.eventId ||
+        row.accountId !== input.accountId ||
+        row.livemode !== input.livemode
+      )
+        return yield* Effect.fail(unavailableClaim());
+      if (current.status === "processed") return null;
+      // Jazz integer columns cannot accept another claim at the signed-32-bit bound.
+      if (
+        row.status !== "blocked" ||
+        row.attemptCount !== input.expectedAttemptCount ||
+        row.attemptCount >= 2_147_483_647
+      )
+        return yield* Effect.fail(unavailableClaim());
+      // Checkout completion can send the original source cancellation. Keep it
+      // outside read-only maintenance without changing normal processor behavior.
+      switch (current.processingInput.kind) {
+        case "invoice":
+        case "paymentMethod":
+        case "invoicePaid":
+        case "upgrade":
+        case "schedule":
+        case "lifecycle":
+          break;
+        default:
+          return yield* Effect.fail(
+            new SynzaError({
+              code: "CONFLICT",
+              message: "This receipt requires purchase continuation, not read-only maintenance.",
+            }),
+          );
+      }
+      yield* tx.update(options.tables.synza_stripe_webhook_event, row.id, {
+        status: "processing",
+        claimId,
+        claimedAt: yield* DateTime.nowAsDate,
+        attemptCount: row.attemptCount + 1,
+        blockedReason: null,
+      });
+      return { eventRowId: row.id, claimId };
+    }),
+  ).pipe(Effect.mapError(webhookStorageError));
+});
+
 // @lat: [[stripeExecution#Processing and recovery decisions]]
 // Failed verification blocks this receipt. Lease recovery is separate and does
 // not authorize resending provider mutations.

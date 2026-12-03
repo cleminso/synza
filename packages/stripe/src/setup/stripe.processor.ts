@@ -112,7 +112,7 @@ export const makeStripeProcessor = Effect.fnUntraced(function* (
         for (const candidate of scan.value) {
           if (stopping) return;
           const claim = yield* claimWebhookEvent(options, { eventRowId: candidate.id });
-          if (claim) yield* processClaim(options, claim);
+          if (claim) yield* processWebhookClaim(options, claim);
         }
         if (scan.value.length === 0)
           yield* Effect.raceFirst(Effect.sleep("1 second"), Deferred.await(stopped));
@@ -137,7 +137,10 @@ export const makeStripeProcessor = Effect.fnUntraced(function* (
   };
 });
 
-const processClaim = Effect.fnUntraced(function* (options: ProcessorOptions, claim: Claim) {
+export const processWebhookClaim = Effect.fnUntraced(function* (
+  options: ProcessorOptions,
+  claim: Claim,
+) {
   const stillOwnsClaim = Effect.gen(function* () {
     const rows = yield* options.db
       .all(options.tables.synza_stripe_webhook_event.where({ id: claim.eventRowId }))

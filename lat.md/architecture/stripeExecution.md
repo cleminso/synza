@@ -137,7 +137,7 @@ No transaction spans provider cleanup, payment, and local acceptance. A failed p
 
 An authorized operator uses retained facts to establish permitted outcomes. Reconciliation can remain blocked when evidence or an acceptance path is missing.
 
-This workflow adds no public recovery API, force-complete command, or generic retry framework. Operator authority does not replace Customer consent, original execution evidence, or billing acceptance rules.
+Trusted maintenance can reconcile one retained receipt. It adds no Customer-facing recovery route, force-complete command, or generic retry framework. Operator authority does not replace consent, execution evidence, or billing acceptance rules.
 
 1. Identify the logical store, internal Customer, Stripe account and mode, purchase and public key, exact source and target, and result assignments. Inspect original action identities, frozen inputs, retry origin, resource bindings, accepted progress, and sender revision. For queued work, also inspect the receipt, blocked reason, attempt budget, and current claim.
 2. Establish sender safety where the action requires it. Use retained sender-stop proof or verified termination of the relevant execution. Restart, lease expiry, elapsed time, or a manual marker edit is not proof. A stopped sender does not establish the provider outcome. Prevent competing receipt workers from accepting stale local effects as well.
@@ -163,7 +163,17 @@ Reuse existing tools within their actual scope:
 - Reuse authorized `jazz-tools inspect schema`, `get`, `query`, and `history` for retained-record inspection. The Inspector's raw write commands do not run Synza's billing verification or acceptance rules; do not use them to repair outcomes, sender markers, or processing status.
 - Stripe redelivery and processor restart do not reset blocked receipt status or an exhausted budget. The development delivery-retry command is not implemented and is not a production recovery tool.
 
-No subscription reconciliation or blocked-receipt reset command is currently exposed. An internal verifier alone does not establish an available maintenance path. A trusted maintenance invocation must reuse the owning verification and acceptance rules; until that path is available and verified, the result remains blocked.
+`@synza/stripe` and its `/effect` surface expose `reconcileWebhookEvent(options, input)` for one retained receipt. The trusted host supplies Jazz, generated tables, and Stripe credentials. It does not start a processor or expose an HTTP billing route.
+
+Input identifies the receipt row, original event, Stripe account and mode, and expected attempt count. The command checks receipt identity atomically. Before claiming blocked work, it also checks the expected attempt count. A completed matching receipt returns `processed` without decoding cleared work. Pending or processing work conflicts; this invocation does not take over an active or expired worker.
+
+Each explicit invocation can accept one maintenance claim, including after automatic exhaustion. Increment the retained attempt count; never reset it. The expected count fences repeated or competing invocations. A maintenance claim uses a fresh token and the existing read-only consumers. It sends no Stripe mutation and changes no captured purchase intent.
+
+Maintenance admits only invoice, saved-method, paid-invoice, upgrade, schedule, and lifecycle verification. It dispatches no host callbacks. Unfinished Checkout-completion receipts conflict before claiming: their normal consumer can continue source cancellation. Preserve their blocked state, input, and attempt count. Normal processor and original purchase reentry keep their existing capabilities.
+
+Return `processed` only after confirmed atomic completion. Return `blocked` with its retained reason after confirmed processing failure. Uncertain claim or completion acceptance fails as an unknown outcome; do not compensate or automatically repeat it. Existing evidence and sender rules still apply.
+
+This is partial receipt recovery, not general purchase reconciliation. Purchases without usable receipt evidence can remain blocked. Missing evidence, unsupported original outcomes, and unavailable acceptance paths remain blockers.
 
 Purchase resolution and receipt completion are separate claims. Resolving one does not automatically establish the other. Retained unfinished upgrades and currency replacements require original evidence. Restored execution does not permit changed capture, blind repetition, or erasure of effects.
 

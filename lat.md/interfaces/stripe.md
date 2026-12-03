@@ -69,6 +69,8 @@ Set explicit `tax_behavior` on new Prices and capture it in the exact Plan versi
 
 Do not override merchant configuration with a universal exclusive default. Selecting tax behavior does not enable automatic tax calculation or authorize changes to existing Prices.
 
+Automatic tax also requires [active merchant registrations](https://docs.stripe.com/tax/registering) in the jurisdictions where collection is required, configured Tax settings, and a usable Customer location. Enabling `automatic_tax` alone does not establish collection. Synza does not provision tax registrations or enable automatic tax.
+
 Publication readiness does not establish [[provider#Verification and uncertain outcomes|payment or accepted access]].
 
 Check publication completeness separately from declaration changes. Repeating unchanged declarations must not skip incomplete publication.
@@ -437,6 +439,8 @@ Hosts can read basic invoice history and saved-payment-method summaries from Syn
 [[stripeNotifications#Notifications and reconciliation|Notifications]] owns invoice lifecycle refresh. Local inspection shows the last accepted observation, not guaranteed current Stripe state. [[subscriptions#Qualifying settlement|Payment policy]] owns refund and dispute limits.
 
 Use the merchant's default Stripe portal configuration. The host controls enabled portal features and payment-method settings within the selected card-only scope. Synza does not require a portal configuration ID, inspect feature settings at runtime, reject a configuration because of its feature choices, or rewrite merchant settings. This requires merchant portal setup, not automatic provisioning or new host infrastructure.
+
+Enable only actions covered by Synza's external-change policy. Keep unsupported direct Plan edits disabled. Merchant configuration is an integration prerequisite, not permission to bypass verified local acceptance.
 
 Provider-enabled subscription actions do not establish support for every resulting local transition. [[stripe#Subscription operations#External subscription changes|External-change mapping]] defines the supported observations. Warn that direct Plan edits can cause a billing/access mismatch. Observe provider changes through normal webhook processing; do not infer accepted assignments or access solely from portal navigation. The host does not implement provider-webhook synchronization or its business logic in application callbacks.
 

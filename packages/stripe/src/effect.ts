@@ -1,6 +1,8 @@
 export { publishCatalog } from "./catalog/publish.command.ts";
 export { previewCatalog } from "./catalog/preview.query.ts";
 export { reconcileCatalogRequest } from "./catalog/reconcileRequest.command.ts";
+export { reconcileWebhookEvent } from "./webhook/reconcileEvent.command.ts";
+export type { StripeProcessorTables as WebhookReconciliationTables } from "./setup/stripe.processor.ts";
 export { currentReadyVersions } from "synza/catalog";
 export type { PublicationTables } from "./catalog/publication.storage.ts";
 export type { StripeCustomerTables } from "./customer/customer.storage.ts";
