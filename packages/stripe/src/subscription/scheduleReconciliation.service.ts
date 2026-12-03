@@ -7,6 +7,7 @@ import { billingTransaction } from "synza/jazz";
 import {
   retireScheduledAssignment,
   terminateAssignment,
+  selectPaidPurchaseTransition,
   type SubscriptionTables,
 } from "synza/subscription";
 
@@ -182,6 +183,20 @@ const readBinding = Effect.fnUntraced(function* (
   const completed =
     operation.outcome === "accepted" ||
     (target?.phase === "ended" && target.activationSequence === null);
+  if (
+    !completed &&
+    (selectPaidPurchaseTransition(
+      sourceVersions[0]!,
+      targetVersion,
+      false,
+      operation.replacementTiming,
+    ) !== "schedule" ||
+      operation.upgradeInvoiceId !== null ||
+      operation.preparedSourceInvoiceId !== null ||
+      request?.step === "upgrade" ||
+      request?.step === "configureCardCollection")
+  )
+    return yield* Effect.fail(unknownEvidence());
   // The assignment creator owns applied terms. Resume receipts do not attest
   // provider observations and cannot become competing source owners.
   const sourceTerms = yield* Effect.try({

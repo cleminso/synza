@@ -386,6 +386,14 @@
       },
       {
         "column_type": {
+          "type": "Enum",
+          "variants": ["immediate", "periodEnd"]
+        },
+        "name": "replacementTiming",
+        "nullable": true
+      },
+      {
+        "column_type": {
           "type": "Text"
         },
         "name": "terminalReason",

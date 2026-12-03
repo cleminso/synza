@@ -28,8 +28,8 @@ Request completion is not always target activation. Navigation, pending work, an
 
 Plan selection supports different allowance promises through the target version's [[allowances#Replacement policies|replacement policy]], independently of the provider's monetary treatment.
 
-- Increase a current-period allowance while retaining its schedule and prior base consumption, rather than issuing a full replacement grant.
-- Begin a new allowance period with a full target allocation after verified acceptance. Fresh policy does not select financial treatment; immediate upgrades follow [[subscriptions#Immediate upgrade charges|the charging rule]].
+- At accepted activation, retain the inherited allowance schedule and prior base consumption under Continue, rather than issuing a full replacement grant.
+- Begin a new allowance period with a full target allocation after verified acceptance under Fresh. Neither policy selects monetary treatment; immediate upgrades follow [[subscriptions#Immediate upgrade charges|the charging rule]].
 - Make the selected policy's allowance, consumption, and schedule effects explicit before the Customer commits to the change. This requires predictable terms, not a simulation service or a fixed preview API.
 
 These scenarios establish required outcomes, not implemented journeys or provider capabilities. [[subscriptions#Accepted access|Subscriptions]] owns verified acceptance and the effective activation instant.
@@ -64,15 +64,27 @@ Return the [[billingApi#Billing interaction results|agreed interaction result]] 
 
 ## Future changes and resume
 
-Use [[subscriptions#Conflicting and future changes|the future-intent policy]] for upgrades and [[subscriptions#Same-Plan resume|the resume policy]] for current-Plan selection.
+Use [[subscriptions#Conflicting and future changes|the future-intent policy]] before changing an existing schedule or cancellation. Higher amounts in the same currency use immediate payment-gated upgrades, regardless of interval. Captured `periodEnd` targets remain scheduled.
 
-For that upgrade with future work: authorize → accept first verified source preparation → release the future schedule and clear cancellation → confirm clearance → submit the payment-gated upgrade → verify and accept replacement. Do not require a separate host resume call. Reconcile unknown results before advancing. Cross-currency replacement rejects conflicting future work; it does not use this cleanup path.
+To replace one paid scheduled target with another: authorize → capture the new target and original boundary → update and verify the same provider schedule → retire the old local target and accept the new target atomically. Scheduling grants no target access.
 
-If upgrade payment fails after clearance, the old Plan remains and renews normally. Do not restore the former future change automatically. Explain this consequence to the Customer. A pending ordinary same-currency upgrade blocks different-Plan changes; retries continue that operation and return its current result.
+To change between cancellation, including a Free target, and a paid schedule, use one selection call:
 
-To change a scheduled target, verify the replacement future intent under the conflict rules before accepting it.
+1. Authorize and capture the selected target under one stable request key.
+2. Accept required source preparation and the original boundary.
+3. Clear cancellation for a paid schedule, or release the paid schedule for a Free target.
+4. Verify cleanup, then establish and verify the new schedule or period-end cancellation.
+5. Accept the related local intent atomically. Unknown cleanup blocks dependent work.
 
-For same-Plan resume: accept required source preparation → request withdrawal of the relevant future intent → confirm the result → accept resume under the linked policy. Reconcile missing, conflicting, or unknown evidence. [[stripe#Subscription operations#Same-Plan resume|Stripe]] owns provider response verification and any additional reads.
+For an eligible immediate upgrade: authorize → accept source preparation → release the future schedule and clear cancellation → confirm clearance → submit the payment-gated upgrade → verify payment and applied terms → accept replacement. No separate host resume is required.
+
+Apply [[subscriptions#Immediate upgrade charges|the charging rule]] for matching or differing intervals. Verify the exact intended invoice's paid outcome and applied target terms before access. [[stripe#Payment coverage evidence|Stripe evidence]] owns the new target period; allowance clocks follow Fresh or Continue independently.
+
+Explain before consent that confirmed cleanup remains cleared if upgrade payment fails. The source renews normally; do not restore former intent automatically. An old key replays its old result, even after its scheduled target was cleared.
+
+For same-Plan resume: accept required source preparation → withdraw the relevant future intent → verify the result → accept resume. Before the boundary, clear an early-accepted future target and restore its still-effective source without resetting allowances or clocks.
+
+[[stripe#Subscription operations#Same-Plan resume|Stripe]] owns response verification and additional reads. [[stripeExecution#Operator reconciliation|Operator reconciliation]] owns evidence-based handling when safe automatic continuation is unavailable.
 
 ## External changes and late coverage
 
@@ -84,13 +96,13 @@ Follow its [[reconcileSubscription#External cancellation, reversal, and terminat
 
 Follow the [[subscriptions#Cross-currency replacement|currency policy]] and [[provider#Cross-currency verification|provider evidence contract]].
 
-Authorize and capture intent → reject conflicts → obtain Jazz acceptance of admission → accept first verified source preparation → continue/create Checkout for a new Stripe Subscription → verify target payment and terms → schedule and confirm source period-end cancellation → recheck operation, source authority, and target eligibility → accept replacement in Jazz → return outcome.
+Authorize and capture intent → reject conflicts → obtain Jazz acceptance of admission → accept source preparation → continue or create target Checkout → verify target payment and terms → schedule and confirm source period-end cancellation → recheck operation, source authority, and target eligibility → accept local replacement → return outcome.
 
-Select a different logical Plan through `subscribe`; Synza detects the currency change. Same-Plan currency migration is unsupported. Follow [[purchases#Reentry and replay|the shared retry contract]]: resolve the retained binding before choosing a source or target, reject a changed requested Plan, and continue or replay the existing operation without creating another Checkout. A new key does not bypass unresolved conflicts.
+Select a different logical Plan through `subscribe`; Synza detects the currency change. Same-Plan currency migration is unsupported. Reentry resolves retained capture before choosing a source or target and does not create another Checkout. No second host call is required after payment.
 
-Confirm source period-end cancellation before local replacement; do not wait for termination. [[subscriptions#Cross-currency replacement|The currency policy]] owns overlap and compensation.
+Confirm source period-end cancellation before local replacement; do not wait for termination. Unknown cancellation blocks activation. Paid periods can overlap without automatic FX credit, refund, or compensation. The linked currency policy owns these consequences.
 
-If acceptance is uncertain, reconcile whether it already succeeded before advancing. Never repeat activation or provider work because the response was lost.
+If acceptance is uncertain, reconcile whether it already succeeded. Do not repeat activation or provider work because the response was lost. [[stripeExecution#Operator reconciliation|Operator reconciliation]] applies when normal continuation cannot establish a safe result.
 
 ## Scheduled activation
 

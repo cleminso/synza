@@ -93,7 +93,11 @@ These working physical names represent the responsibilities in [[storage#Billing
 | `synza_report_receipts` | Lasting report decisions while the Customer is retained, including successes and refusals. See [[allowances#Report identity and replay]]. |
 | `synza_purchases` | Core-owned purchase admission, occupancy, and retained replay. See [[purchases#Identity and captured intent]]. |
 
-The purchase record retains `id`, `customerId`, `requestKey`, `planVersionId`, `sourceAssignmentId`, `outcome`, `resultAssignmentId`, `admittedAt`, and `terminalReason`. Source, result, and terminal reason are nullable until applicable. No extra refusal-receipt table is selected.
+The purchase record retains `id`, `customerId`, `requestKey`, `planVersionId`, `sourceAssignmentId`, `outcome`, `resultAssignmentId`, `admittedAt`, `replacementTiming`, and `terminalReason`. Source, result, and terminal reason are nullable until applicable. No extra refusal-receipt table is selected.
+
+`replacementTiming` is a nullable native `immediate | periodEnd` enum. Capture it for new same-currency paid replacements under [[purchases#Identity and captured intent|purchase capture]]. Cross-currency replacements leave it null. This retains accepted timing, not a provider recipe version.
+
+Terminal replay and Customer-removal reads do not require `replacementTiming`.
 
 Derive the requested logical Plan from the retained exact version. Follow [[purchases#Reentry and replay]] for terminal reads. Derive selection versus resume from immutable capture only for unfinished work.
 

@@ -14,14 +14,14 @@ Read identity and capture before replay and closure.
 
 ## Actions
 
-These actions belong to subscription selection, not a separate public recovery surface. The [Subscription ledger](../../todo.md/subscriptions.md) tracks implementation.
+These actions belong to subscription selection, not a separate public recovery surface.
 
 | Action | Business result | Owning contract |
 | --- | --- | --- |
 | Admit an attempt | Bind request identity and captured intent before provider work. | [[purchases#Identity and captured intent]], [[storage#Purchase admission]] |
 | Continue an attempt | Reuse the original source, target, and any frozen provider request. | [[purchases#Reentry and replay]] |
 | Replay an outcome | Return retained results without repeating accepted effects. | [[purchases#Reentry and replay]] |
-| Close without activation | Release unresolved work only after verified terminal closure. This does not assert that money was never paid. | [[purchases#Retention and closure]], [[subscriptions#Cross-currency replacement]] |
+| Close without activation | Release unresolved work only after verified terminal closure. This does not assert that money was never paid. | [[purchases#Retention and closure]], [[stripeExecution#Operator reconciliation]] |
 | Retain replay evidence | Preserve identity and outcome while the same Customer exists. | [[purchases#Retention and closure]] |
 
 ## Identity and captured intent
@@ -32,6 +32,8 @@ Scope a purchase identity to one Customer within one logical billing store, acro
 - Before provider work, bind the identity and captured intent under [[storage#Purchase admission|Jazz purchase admission]]. Identical requests resolve one operation, not independent Checkouts.
 - Match the requested logical Plan ID exactly. A different logical Plan conflicts before new billing effects. Return destinations follow [[billingApi#Return destinations|invocation authorization and frozen-request rules]], not lifetime intent comparison.
 - At admission, retain the source assignment and exact target version. Derive the requested logical Plan ID from that retained version. The version owns terms and currency. Do not copy the logical Plan ID, transition, frontend base, or return URLs.
+- For a new same-currency paid replacement, capture `replacementTiming` with admission: `immediate` for a higher normalized target amount; `periodEnd` for a lower or equal amount, regardless of billing interval. Leave it null for other selections, including cross-currency replacements. This is captured internal intent, not a public timing input.
+- Reentry preserves captured timing. An existing `periodEnd` target remains scheduled even if a new request would qualify for immediate upgrade. Do not reinterpret an old null marker as an immediate upgrade without original execution evidence. Missing evidence can require [[stripeExecution#Operator reconciliation|operator reconciliation]].
 - Before provider mutations, accept [[stripeExecution#Subscription change coordination|source preparation]]. Admission does not fix a billing period.
 
 [[billingApi#Purchase request identity and reentry|Billing API]] defines the optional `requestKey`, caller obligations, and generated-key behavior. [[subscriptions#Purchase occupancy|Subscriptions]] owns occupancy and conflicts independently of request identity.
@@ -49,6 +51,7 @@ Resolve the retained operation before choosing a source or target from current s
 - Return the operation's verified outcome or usable payment continuation. Unknown execution requires reconciliation; it is not permission to create another Checkout.
 - Replay a terminal outcome from retained identity, outcome, and the target version's logical Plan identity. Do not validate the old source or repeat provider work or allocations.
 - A new identity names a separate attempt, still subject to occupancy and conflict rules. It cannot bypass unresolved work.
+- One-call future-intent conversion or upgrade keeps one purchase identity through cleanup and the dependent change. An independently requested resume uses its own identity. Reusing a cleared target's old key replays its original result; it does not schedule that target again.
 
 [[selectPlan|Select a plan]] owns the request journey. [[reconcileSubscription|Reconcile a subscription]] covers independent lifecycle observations; it does not reinterpret captured purchase intent.
 
@@ -56,11 +59,13 @@ Resolve the retained operation before choosing a source or target from current s
 
 Retain the stable key, exact target, source correlation, and terminal outcome without automatic expiry while the same Customer exists. The retained version supplies logical Plan identity.
 
-After [[subscriptions#Cross-currency replacement|verified closure]] releases an attempt, another eligible attempt uses a new identity. Abandonment, timeouts, or a lost response do not establish closure.
+After verified terminal closure releases an attempt, another eligible attempt uses a new identity. Abandonment, timeouts, or a lost response do not establish closure.
 
 Record terminal closure as `closedWithoutActivation` with its reason. `CUSTOMER_REMOVED` prevents local target activation for the removed Customer. It does not prove that Stripe never activated the target or charged money.
 
 Other closure reasons require [[stripe#Subscription operations|verified provider evidence]]. Retain unfinished requests as required by the closure reason. Route late removal completions to cleanup, not activation. A terminal outcome alone permits neither request deletion nor new provider effects. The host manages refunds.
+
+[[stripeExecution#Operator reconciliation|Operator reconciliation]] can establish completion, verified closure, or continued uncertainty from retained evidence. It must not change captured intent, reopen an accepted result, or release occupancy merely to unblock a new purchase.
 
 [[customers#Removal|Completed Customer removal]] deletes Customer-owned purchase replay evidence. A later Customer with the same public ID does not inherit it. Provider-step retention and shared webhook evidence follow their separate [[stripeExecution#Completion and recovery|execution contracts]].
 

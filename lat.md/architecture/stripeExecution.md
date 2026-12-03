@@ -10,6 +10,7 @@ Read the execution boundaries before choosing mechanisms.
 - [Completion and recovery](#completion-and-recovery)
   - [Catalog recovery limits](#catalog-recovery-limits)
 - [Subscription change coordination](#subscription-change-coordination)
+- [Operator reconciliation](#operator-reconciliation)
 - [Customer removal coordination](#customer-removal-coordination)
 - [Processing and recovery decisions](#processing-and-recovery-decisions)
 - [Implementation work](#implementation-work)
@@ -96,7 +97,7 @@ Retain available facts until no longer needed to classify or recover the outcome
 
 ## Subscription change coordination
 
-[[stripe#Subscription operations#Future intent and upgrade conflicts|Stripe change mappings]] own provider sequencing. Synza coordinates each dependent step under the original operation, not as separate host resume and upgrade calls.
+[[stripe#Subscription operations#Future intent and upgrade conflicts|Stripe change mappings]] own provider sequencing. Synza coordinates cleanup and the dependent change under one purchase. Conversions and eligible upgrades require no separate host resume call.
 
 [[storage#Purchase admission|Purchase admission]] confirms local identity and occupancy before provider creation. Different keys cannot bypass logical-Plan occupancy or unresolved Group conflicts.
 
@@ -105,8 +106,9 @@ Admission fixes the source assignment and exact target. First verified preparati
 Accept preparation before any provider mutation, including cleanup, card configuration, cancellation, schedule work, or Checkout creation. Reentry and removal recovery preserve the original action-specific binding.
 
 - Resume keeps its original source assignment and derives item and Price from the unique accepted source owner. It verifies current clearance without old-period equality.
-- Scheduling and paid-to-Free retain the original boundary.
-- Upgrade retains the original monetary context, period, and invoice. Derive its proration second as `floor(firstAttemptAt / 1000)` when admitting the upgrade action after cleanup. Validate that instant within the prepared source period. Do not use purchase admission.
+- Scheduling and paid-to-Free retain the original verified boundary.
+- Direct paid-target replacement retains the existing schedule and boundary, with a new captured target and purchase identity.
+- Upgrade retains the original source monetary context, period, and invoice. Derive its proration second as `floor(firstAttemptAt / 1000)` when admitting the upgrade action after cleanup. Validate that instant within the prepared source period. An interval change establishes a separate target period under [[stripe#Payment coverage evidence|invoice verification]].
 - Cross-currency replacement retains the source boundary and separately verifies target payment.
 
 First preparation after renewal may use the new period where the action needs one. Keep prepared invoice, period, and anchor facts where required; do not copy immutable source-owner identities. Read-only consumers validate relevant native facts, not an entire retry body. Retryable schedule updates keep their frozen source phase until safe retirement.
@@ -115,17 +117,55 @@ Do not revalidate constants built from the action and immutable bindings. Keep o
 
 Missing or conflicting preparation blocks dependent mutations. Do not reconstruct the admission-period history from invoices or completed receipts. Delayed coverage verification uses the [[stripe#Payment coverage evidence|original paid invoice and complete provider lines]], not signed periods.
 
-For ordinary same-currency, same-interval upgrades, retain confirmed schedule-release and cancellation-clearing progress separately from payment. Accept local future-intent changes only after provider cleanup is confirmed. Interrupted work must not restore cleared intent or blindly repeat cleanup.
+Resume, one-call conversions, and eligible upgrades confirm withdrawal of future intent before dependent work. Retain confirmed release and cancellation-clearance progress separately from payment until local acceptance and sender-safe retirement. An early-accepted future target must not prevent resume while its source is still effective before the boundary.
+
+Accept local future-intent changes only after provider cleanup is confirmed. Interrupted work must not restore cleared intent or blindly repeat cleanup. Failed upgrade payment leaves the source renewing normally.
 
 Completed prerequisite progress never moves backward. On reentry, verify the completed prerequisite's current state or report a conflict. An old operation must not clear a later external cancellation, configuration change, or schedule by sending that prerequisite again.
 
-Retire each verified, stopped prerequisite and its wire inputs atomically with this progress. Do not replace supported automatic recovery elsewhere with an operator-only blocked path.
+Retire each verified, stopped prerequisite and its wire inputs atomically with this progress. Do not replace supported automatic recovery with an operator-only blocked path. Exceptional uncertainty can require operator reconciliation; eventual completion is not promised.
 
-No transaction spans provider cleanup, payment, and local acceptance. A failed prerequisite blocks the dependent upgrade; an unknown prerequisite requires reconciliation. Match delayed completions to their original step, including when cleanup succeeded but payment or local acceptance did not.
+No transaction spans provider cleanup, payment, and local acceptance. A failed prerequisite blocks the dependent change; an unknown prerequisite requires reconciliation. Match delayed completions to their original step, including when cleanup succeeded but payment or local acceptance did not.
 
-[[stripe#Subscription operations#Same-Plan resume|Resume verification]] can use sufficient returned Stripe state. Additional provider reads serve missing, conflicting, or unknown evidence, not a mandatory post-mutation fetch. Preserve pending-operation identity when continuing or reconciling an upgrade; a different Plan request cannot replace unresolved work.
+[[stripe#Subscription operations#Same-Plan resume|Resume verification]] can use sufficient returned Stripe state. Additional provider reads serve missing, conflicting, or unknown evidence, not a mandatory post-mutation fetch. Preserve pending-operation identity; a new key cannot replace unresolved work.
 
 [[subscriptions#Cross-currency replacement|Cross-currency replacement]] rejects conflicting future work instead of clearing it. Retain the new target subscription, verified terms and settlement, and confirmed source period-end cancellation separately. Payment alone does not permit local replacement; unknown cancellation remains pending under the original operation.
+
+## Operator reconciliation
+
+An authorized operator uses retained facts to establish permitted outcomes. Reconciliation can remain blocked when evidence or an acceptance path is missing.
+
+This workflow adds no public recovery API, force-complete command, or generic retry framework. Operator authority does not replace Customer consent, original execution evidence, or billing acceptance rules.
+
+1. Identify the logical store, internal Customer, Stripe account and mode, purchase and public key, exact source and target, and result assignments. Inspect original action identities, frozen inputs, retry origin, resource bindings, accepted progress, and sender revision. For queued work, also inspect the receipt, blocked reason, attempt budget, and current claim.
+2. Establish sender safety where the action requires it. Use retained sender-stop proof or verified termination of the relevant execution. Restart, lease expiry, elapsed time, or a manual marker edit is not proof. A stopped sender does not establish the provider outcome. Prevent competing receipt workers from accepting stale local effects as well.
+3. Obtain scoped provider evidence through existing Stripe Dashboard or CLI inspection. Resolve exact retained Checkout, Subscription, schedule, and invoice identities; retrieve complete relevant collections. Preserve original request correlation. Missing events or empty searches do not establish failure.
+4. Classify the operation using the table below. Check accepted local state first, including an uncertain prior commit. Verify payment, terms, and current local eligibility separately from original execution.
+5. Use an available acceptance path. Recheck Customer/removal identity, source and successor, retained action, sender revision, and receipt ownership. Accept related billing effects atomically. For queued work, complete the receipt in that transaction only after its own work is resolved.
+6. If evidence or tooling is insufficient, preserve the blocked state and record the specific missing proof or unavailable path. Do not reset budgets, delete retained input, change captured intent, or clear occupancy to permit another purchase.
+
+| Classification | Permitted result |
+| --- | --- |
+| Already accepted | Replay the retained outcome. Do not repeat provider work, activation, or allocations. |
+| Safely continuable | Continue the original supported operation with unchanged capture and authorization. Provider resends require original key, identical parameters, sender safety, and an eligible retry window. |
+| Verified terminal closure | Apply the owning closure rule and retain its reason and replay evidence. Release occupancy only through accepted closure. Closure does not assert that no charge occurred. |
+| Superseded or conflicting | Prevent stale effects and preserve the successor. This classification alone permits neither completion nor occupancy release. |
+| Unknown | Keep work blocked. Matching reversible GET state, mutable metadata, or a timeout does not prove original execution. |
+
+A correlated successful response or verified original event can establish execution under [[stripeExecution#Completion and recovery|the evidence rules]]. Current resource observations establish only the claims their provider verification permits. Neither replaces payment verification or local fences.
+
+Reuse existing tools within their actual scope:
+
+- Existing `subscribe` reentry can continue an eligible supported purchase with its original key. It is not a force-reconcile command and does not resolve arbitrary blocked receipts.
+- `reconcileCatalogRequest` verifies a stopped publication's original result and accepts a fenced mapping checkpoint. It performs no Stripe mutation and cannot resolve subscriptions.
+- Reuse authorized `jazz-tools inspect schema`, `get`, `query`, and `history` for retained-record inspection. The Inspector's raw write commands do not run Synza's billing verification or acceptance rules; do not use them to repair outcomes, sender markers, or processing status.
+- Stripe redelivery and processor restart do not reset blocked receipt status or an exhausted budget. The development delivery-retry command is not implemented and is not a production recovery tool.
+
+No subscription reconciliation or blocked-receipt reset command is currently exposed. An internal verifier alone does not establish an available maintenance path. A trusted maintenance invocation must reuse the owning verification and acceptance rules; until that path is available and verified, the result remains blocked.
+
+Purchase resolution and receipt completion are separate claims. Resolving one does not automatically establish the other. Retained unfinished upgrades and currency replacements require original evidence. Restored execution does not permit changed capture, blind repetition, or erasure of effects.
+
+Do not backdate new target activation, grant twice, rewrite accepted reports, or change an accepted outcome. Refunds and other financial compensation remain host-managed. Any provider-side corrective mutation needs its own authorization and must be reverified locally; a Dashboard edit alone is not Synza acceptance.
 
 ## Customer removal coordination
 
@@ -205,7 +245,7 @@ Persist native event identity, destination, and unfinished work columns before a
 
 Signed ingress verifies the pinned API version. Valid default-only events are acknowledged without storage or queue work. Other unsupported types return HTTP 422 without receipt. [[stripeNotifications#Notifications and reconciliation|Notification rules]] define selected events.
 
-[[stripeSchema#Stripe tables#Webhook event|Webhook schema]] defines native recovery facts, scheduling, and claims. Demonstrate recovery coverage for each supported event. [Stripe execution work](../../todo.md/stripeExecution.md) tracks incomplete support and verification.
+[[stripeSchema#Stripe tables#Webhook event|Webhook schema]] defines native recovery facts, scheduling, and claims. Demonstrate recovery coverage for each supported event. [[stripeExecution#Operator reconciliation|Operator reconciliation]] defines exceptional evidence-led resolution and current tooling limits.
 
 Persist unresolved or blocked work with the required [[stripeSchema#Stripe tables#Webhook event|webhook state]]. Logs supplement the durable record; they are not its replacement. Exclude credentials, raw signed bodies, and unfiltered provider errors. Operator intervention remains available when automatic reconciliation cannot establish an outcome; this requires visibility, not public queue, retry, or recovery controls. Development replay follows [[stripeNotifications#Development delivery retry|the CLI contract]].
 
@@ -218,7 +258,9 @@ Demonstrate the agreed guarantees without treating every representation choice a
 - Enforce shared Product coordination across overlapping publishers.
 - Accept current-version selection while preserving Group/default constraints.
 - Correlate repeated processing, retained request facts, and completions.
-- Preserve partial subscription-cleanup progress and verify prerequisite results before upgrades. Reconcile resume from sufficient returned state without mandatory extra reads.
+- Align production selection with captured timing, price-based immediate upgrades, boundary changes, one-call future-intent conversions, and cross-currency replacement.
+- Preserve partial cleanup progress. Verify prerequisites before dependent mutations and resume from sufficient returned state without mandatory extra reads.
+- Establish authorized operator resolution through available verification and acceptance paths. Report missing tooling without claiming recovery support.
 - Coordinate disabled-Customer cleanup, late purchase completions, and the verified gate before final local deletion.
 - Verify the implemented [[stripe#Remote execution and local acceptance|SDK retry bound]], [[stripeSchema#Stripe tables#Retained request context|request encoding]], and operation-specific recovery. Remaining reconciliation bounds and error encodings depend on the selected operation.
 

@@ -13,6 +13,7 @@ Follow existing-assignment verification before accepting lifecycle changes or re
 - [External cancellation, reversal, and termination](#external-cancellation-reversal-and-termination)
 - [Late confirmation of existing coverage](#late-confirmation-of-existing-coverage)
 - [Partial and unknown outcomes](#partial-and-unknown-outcomes)
+- [Resolve blocked work](#resolve-blocked-work)
 - [Scope and evidence limits](#scope-and-evidence-limits)
 
 ## Goal and triggers
@@ -91,6 +92,12 @@ Missing evidence, confirmed failure, and uncertain execution remain distinct. A 
 - Preserve blocked work and recovery evidence under [[stripeExecution#Processing and recovery decisions|internal recovery]]. Operator intervention can be needed; completion is not guaranteed.
 
 Incoming-work recovery does not guarantee outgoing callback delivery. Never repeat billing effects to repair a lost callback.
+
+## Resolve blocked work
+
+An operator follows [[stripeExecution#Operator reconciliation|the operator workflow]] when normal processing cannot establish a safe result.
+
+Inspect retained identity and pending inputs → establish sender and worker safety → obtain exact scoped provider evidence → classify the result → use an available fenced acceptance path, or retain the block.
 
 ## Scope and evidence limits
 

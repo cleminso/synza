@@ -161,6 +161,7 @@ export const continuePaidPurchase = Effect.fnUntraced(function* (
           planVersionId: current.target.id,
           sourceAssignmentId: current.source.id,
           scheduledFor: new Date(facts.boundary * 1000),
+          replacementTiming: current.operation.replacementTiming,
           now,
         });
         status = "scheduled";

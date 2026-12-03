@@ -28,7 +28,6 @@ import { continuePaidTransition, sendPaidTransitionRequest } from "./paidTransit
 import { decodeUpgradeRequest, type PaidTransitionStore } from "./paidTransition.storage.ts";
 import { type PurchaseRequest as RequestStep } from "./paidTransition.storage.ts";
 import {
-  checkOperationCorrelation,
   samePendingInputs,
   retireAcceptedAction,
   verifiedPaidRequestCorrelation,
@@ -45,7 +44,7 @@ import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import { readPreparedSource, type PreparedSource } from "./subscriptionFacts.ts";
 import { verifyAppliedSubscriptionTerms } from "./terms.provider.ts";
 import { verifyUpgradeInvoice } from "./upgradeEvidence.provider.ts";
-import { readUpgradeAction } from "./upgradeNotificationBinding.ts";
+import { readPaidPurchaseTransition } from "./upgradeNotificationBinding.ts";
 
 type Options = PurchaseExecutionConfig & { readonly tables: PaidPurchaseTables };
 export type UpgradeObservation = {
@@ -119,7 +118,7 @@ const readUpgrade = Effect.fnUntraced(function* (
     sourceVersion.amountMinor === null ||
     target.amountMinor === null ||
     sourceVersion.currency !== target.currency ||
-    sourceVersion.billingInterval !== target.billingInterval ||
+    (sourceVersion.billingInterval !== "month" && sourceVersion.billingInterval !== "year") ||
     sourceVersion.amountMinor >= target.amountMinor ||
     sourceVersion.groupId === null ||
     sourceVersion.groupId !== target.groupId ||
@@ -136,9 +135,10 @@ const readUpgrade = Effect.fnUntraced(function* (
     sourceMapping.publicationScope !== targetMapping.publicationScope
   )
     return yield* Effect.fail(unknown());
-  const action = yield* readUpgradeAction(operation);
+  const { kind, action } = yield* readPaidPurchaseTransition(operation, sourceVersion, target);
+  if (operation.outcome === "unresolved" && kind !== "upgrade")
+    return yield* Effect.fail(unknown());
   const sourceBinding = yield* readPurchaseSource(tx, tables, operation);
-  yield* checkOperationCorrelation(operation, action).pipe(Effect.mapError(unknown));
   return {
     operation,
     customer,
@@ -208,6 +208,7 @@ const invoiceEvidence = Effect.fnUntraced(function* (
     prorationDate,
     periodStartsAt: context.periodStartsAt,
     periodEndsAt: context.boundary,
+    resetBillingPeriod: state.sourceVersion.billingInterval !== state.target.billingInterval,
     now: yield* DateTime.nowAsDate,
   });
 });
@@ -638,7 +639,10 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
             interval: terms.billingInterval,
             taxTreatment: terms.taxTreatment,
           },
-          billingCycleAnchor: context.billingCycleAnchor,
+          billingCycleAnchor:
+            state.sourceVersion.billingInterval === state.target.billingInterval
+              ? context.billingCycleAnchor
+              : verified.periodStartsAt,
           now,
         })
       : undefined;
@@ -666,8 +670,8 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
     }
     if (
       applied &&
-      (Date.parse(applied.periodStartsAt) / 1000 !== context.periodStartsAt ||
-        Date.parse(applied.periodEndsAt) / 1000 !== context.boundary)
+      (Date.parse(applied.periodStartsAt) / 1000 !== verified!.periodStartsAt ||
+        Date.parse(applied.periodEndsAt) / 1000 !== verified!.periodEndsAt)
     )
       return yield* Effect.fail(unknown());
     const accept = Effect.fnUntraced(function* (tx: JazzTransaction) {
@@ -734,6 +738,9 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
         customerRowId: current.customer.id,
         planVersionId: current.target.id,
         sourceAssignmentId: current.source.id,
+        // Original invoice and applied terms establish the upgrade without
+        // rewriting a legacy purchase's captured timing.
+        replacementTiming: "immediate",
         now: at,
         verifiedCoverage: {
           startsAt: new Date(applied!.periodStartsAt),
@@ -743,7 +750,7 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
       });
       yield* writeInvoiceProjection(tx, options.tables, {
         customerRowId: current.customer.id,
-        invoice: verified!,
+        invoice: verified!.invoice,
         expectedRevision: expectedInvoiceRevision,
         scope: destination,
       });

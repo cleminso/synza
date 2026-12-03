@@ -1,6 +1,6 @@
 # Stripe schema
 
-This view describes Stripe tables, fields, relationships, and recovery evidence. Working names and incomplete field lists are not an implemented schema.
+This view records Stripe representation and recovery evidence. Physical fields and residual implementation do not establish approved behavior or verified support.
 
 Use [[schema#Writing rules|schema authoring guidance]], [[schema#Representation status#Embedded JSON encoding|shared JSON encoding]], and [[schema#Quantity fields|shared quantity rules]]. [[storage#Billing state|Storage]] owns billing state and atomic acceptance.
 
@@ -25,7 +25,9 @@ Read the governing contracts before selecting fields or indexes.
 
 ## Representation status
 
-Keep fixed billing and recovery facts in inline columns on their existing owners. Use JSON only for variable structured inputs under [[schema#Writing rules|host-readable schema rules]].
+The field inventory describes existing representation and retained design choices. It is not a new schema target or proof that each field remains necessary. [[schema#Writing rules|Host-readable schema rules]] govern representation.
+
+See [[subscriptions#Plan selection|selection rules]], [[purchases#Identity and captured intent|captured timing]], and [[stripe#Subscription operations|Stripe subscription operations]] for the behavior these fields support.
 
 | Stored facts | Status and direction |
 | --- | --- |
@@ -37,7 +39,7 @@ Keep fixed billing and recovery facts in inline columns on their existing owners
 | Webhook recovery | Inline identity, scope, kind, correlation, and terminal resource keys; no retained renewal line collection. |
 | Terminal resource facts | Native shared receipt keys preserve detachment and completed draft deletion without full historical input. |
 
-These are approved representation targets, not validation claims. Core purchase persistence replaces copied purchase facts. Serializable acceptance groups related fields. Validate complete groups, ordered periods, and exact Stripe seconds.
+These facts do not establish a field-retention or removal plan. Core purchase persistence owns purchase facts. Serializable acceptance groups related fields. Preserve complete groups, ordered periods, and exact Stripe seconds. No storage redesign or migration is selected here.
 
 ## Stripe tables
 
@@ -53,7 +55,7 @@ Core records own purchase identity, access, and accounting. Stripe records retai
 | `synza_stripe_product` | Exact-version Product and Price mappings, with publication recovery facts. |
 | `synza_stripe_catalog_deployment` | Provisional coordination resource; not selected by the current agreement. |
 
-These resources cover recurring billing and its financial records. Field lists below describe required facts, not a fixed column-count acceptance target.
+These resources cover recurring billing and its financial records. The inventory is not a fixed column-count acceptance target. Common ownership, sender safety, provenance, payment evidence, and variable schedule-phase invariants still apply.
 
 ### Shared representation
 
@@ -159,7 +161,7 @@ The admitted Customer DELETE action retains its existing prerequisite barrier an
 
 Derive the [[stripeExecution#Completion and recovery|Stripe retry key]] from the internal purchase ID and action kind. Store no separate request identity. Several local assignments can share one Stripe Subscription ID.
 
-Derive upgrade proration from `pendingFirstAttemptAt` under [[stripeExecution#Subscription change coordination]].
+Derive upgrade proration from `pendingFirstAttemptAt` under [[stripeExecution#Subscription change coordination]]. The core purchase owns nullable `replacementTiming: immediate | periodEnd` for new same-currency paid replacements. This is not a Stripe recipe or currency-migration marker.
 
 [[storage#Purchase admission|Core admission]] accepts key, source, and exact target together before provider work. Derive logical Plan identity from the retained version and transition from immutable capture. Terminal replay can read that exact version; it never chooses the current version.
 
@@ -183,7 +185,7 @@ Accept native verified correlation and its related local checkpoint together. Re
 
 Reentry with an original schedule binding must not create a replacement when the mutable association clears. Delayed creation correlation gives the exact original creation key priority over later schedule-reuse metadata.
 
-Source-cancellation recovery uses `sourceCancellationConfirmed` only after verified checkpoint acceptance. Reuse the prepared source and boundary; add no duplicate source-period snapshot. While unresolved, retain the original request inputs and necessary result evidence. Missing inputs do not establish cancellation.
+Source-cancellation recovery uses `sourceCancellationConfirmed` only after verified checkpoint acceptance. Reuse the prepared source and boundary; add no duplicate source-period snapshot. While unresolved, retain original request inputs and necessary result evidence. Missing inputs do not establish cancellation.
 
 Before the verified cancellation checkpoint exists, fence continuation and acceptance against the exact frozen request ID. Another request's matching cancellation state cannot establish the original result.
 
@@ -296,7 +298,7 @@ Shared receipts retain ownerless terminal evidence under [[stripeNotifications#N
 
 Processing input belongs to the Stripe integration, not Synza core.
 
-These 24 fields include native `id` and both scope columns. Ten inline work columns retain verified snapshot facts for each [[stripeNotifications#Notifications and reconciliation|selected event]]. Clear their kind and inputs at completion. Store no default-observation flag, `processedAt`, or `updatedAt`. Exclude credentials and raw signed bodies.
+The current inventory includes native `id` and both scope columns. Inline work columns retain verified snapshot facts. Clear kind and inputs only at accepted completion, not because the selected contract changed. Store no default-observation flag, `processedAt`, or `updatedAt`. Exclude credentials and raw signed bodies.
 
 The generated app schema owns the stored shape. The Stripe API version remains a separate provider boundary. The fresh-store policy adds no legacy envelope decoder or existing-store migration.
 
@@ -415,6 +417,6 @@ Stripe defines provider field semantics. Synza contracts require exact assignmen
 
 ## Remaining representation work
 
-[Stripe execution work](../../todo.md/stripeExecution.md) tracks remaining representation, provider-read, and recovery verification.
+Representation, provider reads, and recovery require verification against the approved contract. The physical inventory does not prove support or authorize removal of retained work.
 
 Use [[setupCustomer|Customer setup]], [[reportUsage|Usage reporting]], and [[selectPlan|Plan selection]] to identify reads and writes. [[storage|Storage]] owns atomic acceptance; [[stripeExecution|Stripe execution]] owns provider coordination and recovery.

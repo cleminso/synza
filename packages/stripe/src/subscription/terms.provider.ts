@@ -188,7 +188,6 @@ export const verifyAppliedSubscriptionTerms = Effect.fnUntraced(function* (optio
           resourceId(subscription.customer) === options.stripeCustomerId &&
           subscription.currency === options.terms.currency &&
           subscription.livemode === options.livemode &&
-          subscription.billing_cycle_anchor === options.billingCycleAnchor &&
           (options.boundSchedule
             ? options.boundSchedule.scheduleId.length > 0 &&
               (subscription.schedule === null ||
@@ -204,6 +203,7 @@ export const verifyAppliedSubscriptionTerms = Effect.fnUntraced(function* (optio
     try: () => {
       requireEvidence(
         item.id === options.subscriptionItemId &&
+          subscription.billing_cycle_anchor === options.billingCycleAnchor &&
           typeof subscription.cancel_at_period_end === "boolean",
       );
       return {

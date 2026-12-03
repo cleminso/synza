@@ -26,7 +26,7 @@ Read assignment identity and selection rules, then follow scheduled activation a
 
 ## Actions
 
-These are agreed actions, not a claim of complete execution support. The [Subscription ledger](../../todo.md/subscriptions.md) tracks implementation.
+These are agreed actions, not a claim of verified runtime support. Retained attempts follow captured intent and evidence-based reconciliation.
 
 | Action | Business result | Owning contract |
 | --- | --- | --- |
@@ -63,14 +63,16 @@ For a grouped target without same-Plan occupancy, Synza finds the source automat
 | [Same logical Plan](#same-logical-plan) | Clear pending cancellation or scheduled Plan replacement; otherwise no-op. Keep the assignment, captured version, currency, allowances, and clocks. Same-Plan currency migration is unsupported. |
 | [Free to a different Free Plan](#free-to-a-different-free-plan) | Replace immediately. |
 | [Free to paid](#free-to-paid) | Activate after verified target acceptance and required payment. The dedicated integration determines whether checkout or direct creation is used. |
-| [Higher-priced paid Plan, same currency and billing interval](#higher-priced-paid-plan-same-currency-and-billing-interval) | Replace immediately after verified acceptance and required payment. |
-| [Lower- or equal-priced different paid Plan, same currency and billing interval](#lower--or-equal-priced-different-paid-plan-same-currency-and-billing-interval) | Schedule at the current billing-period end. |
+| [Higher-priced paid Plan, same currency](#higher-priced-paid-plan-same-currency-and-billing-interval) | Replace immediately after verified acceptance and required payment, even when the billing interval differs. |
+| [Lower- or equal-priced different paid Plan, same currency](#lower--or-equal-priced-different-paid-plan-same-currency-and-billing-interval) | Schedule at the current billing-period end, even when the billing interval differs. |
 | [Paid to Free](#paid-to-free) | Schedule at the current billing-period end. |
-| [Monthly paid Plan to yearly paid Plan, same currency](#monthly-paid-plan-to-yearly-paid-plan-same-currency) | Schedule at the current monthly billing-period end. |
-| [Yearly paid Plan to monthly paid Plan, same currency](#yearly-paid-plan-to-monthly-paid-plan-same-currency) | Schedule at the current yearly billing-period end. |
+| [Monthly paid Plan to yearly paid Plan, same currency](#monthly-paid-plan-to-yearly-paid-plan-same-currency) | Compare normalized amounts: higher is immediate; lower or equal is scheduled. |
+| [Yearly paid Plan to monthly paid Plan, same currency](#yearly-paid-plan-to-monthly-paid-plan-same-currency) | Compare normalized amounts: higher is immediate; lower or equal is scheduled. |
 | [Different paid Plan in another currency](#cross-currency-replacement) | Use a new provider subscription. Replace only after verified target payment and confirmed period-end cancellation of the source provider subscription. |
 
-Compare normalized price amounts only when currency and billing interval match. A higher price does not imply a higher allowance for every Feature. Monthly-to-yearly and yearly-to-monthly changes follow their interval-change rules, not a comparison of raw or monthly-equivalent amounts.
+Compare normalized price amounts in the same currency without adjusting for billing interval. Do not rank monthly-equivalent amounts or benefits. A higher amount does not imply a higher allowance for every Feature.
+
+These rules select timing for new requests. [[purchases#Identity and captured intent|Captured timing]] governs retained same-currency replacements. An accepted `periodEnd` target remains scheduled even when the new-request rule would select immediate replacement.
 
 Equal-priced Plans can provide different benefits. The scheduled rule preserves the current Plan's terms for its paid period; Synza does not infer that the target's benefits are better. This is a Synza selection policy, not a provider requirement or a claim that both Plans are equivalent.
 
@@ -78,7 +80,7 @@ Same-Plan selection retains its assigned version and currency even if a newer ve
 
 Separately selectable monthly and yearly offers use different logical Plans in the same Group. Publishing a new interval for the same logical Plan does not migrate its existing assignments. The same-Plan rule still keeps their captured version.
 
-At accepted replacement, apply the target inclusion's [[allowances#Replacement policies|replacement policy]]. A price-based upgrade does not itself promise a full fresh allowance. The billing-period end above is not an allowance reset boundary unless their schedules actually align.
+At accepted replacement, apply the target inclusion's [[allowances#Replacement policies|replacement policy]]. A higher target price does not promise a full fresh allowance. The billing-period end is not an allowance reset boundary unless their schedules align.
 
 Scheduling does not grant target access. At the scheduled boundary, activation still requires verified target terms and required payment. An annual billing Plan can continue to renew its allowance monthly; billing-interval selection does not itself change allowance-reset terms.
 
@@ -90,23 +92,25 @@ Current or scheduled assignments and unresolved purchases occupy the logical Pla
 
 Current same-Plan reselection creates no charge, assignment, allowance, or clock reset. It follows [[subscriptions#Same-Plan resume|resume rules]] when cancellation or scheduled Plan replacement is pending. Scheduled targets and unresolved purchases block another purchase; continue their existing operation without clearing unresolved payment work.
 
-A new or omitted key cannot bypass occupancy. Payment problems, lost access, abandonment, browser cancellation, and timeouts do not release it. Ended history does not block repurchase; unresolved work needs [[subscriptions#Cross-currency replacement|verified terminal closure]]. Old keys replay their original outcome.
+A new or omitted key cannot bypass occupancy. Payment problems, lost access, abandonment, browser cancellation, and timeouts do not release it. Ended history does not block repurchase; unresolved work needs [[purchases#Retention and closure|verified terminal closure]]. Old keys replay their original outcome.
 
 [[storage#Purchase admission|Storage]] owns concurrent admission before provider work. Seats, quantity, and prepaid top-ups are separate requirements, not duplicate assignments.
 
 ## Conflicting and future changes
 
-Changing future intent does not activate a target. Unresolved payment-gated upgrades block different-Plan changes to the affected assignment or Group.
+Changing future intent does not activate a target. Unresolved provider work blocks competing changes to the affected assignment or Group.
 
-A scheduled lower-paid target can be replaced by another lower-paid target or by Free at the original boundary. Replacing that target does not restart the current paid period or move the boundary.
+A verified scheduled paid target can be replaced directly by another scheduled paid target in the source currency. Retain the original boundary. Confirm the provider update before retiring the old local target. Do not release and recreate a schedule merely to replace its paid target.
 
-An immediate paid upgrade in the same currency and billing interval supersedes a future downgrade or period-end cancellation. One call must release the future schedule and clear cancellation, confirming both before the payment-gated upgrade. The host need not resume first.
+An eligible immediate paid upgrade in the same currency supersedes a future paid target or period-end cancellation, even when its interval differs. One call releases the future schedule and clears cancellation, confirming both before the payment-gated upgrade. No separate host resume is required.
 
-Clearing future intent is not conditional on upgrade payment. If payment fails, the old Plan remains assigned and renews normally; do not automatically restore the removed downgrade or cancellation. This is a consequence of the request, not an automatic rollback. Reconcile an unknown outcome before further work.
+Conversions between period-end cancellation, including a Free target, and a paid schedule also use one selection call. Clear cancellation before accepting the paid schedule. Release the paid schedule before accepting cancellation for Free. Retain the source boundary and confirm each prerequisite before the dependent change.
 
-While an ordinary same-currency upgrade remains pending, reject different-Plan changes until it resolves. Reentry with its request key returns the current result rather than submitting another upgrade. [[subscriptions#Cross-currency replacement|Cross-currency work]] keeps its separate conflict rules.
+Clearing future intent is not conditional on upgrade payment. Explain this consequence before Customer consent: if payment fails after clearance, the source remains assigned and renews normally. Do not automatically restore the removed schedule or cancellation. Reconcile unknown results before advancing.
 
-For example, Team scheduled to downgrade to Pro can instead schedule Free at the same boundary. A Business upgrade in the same currency and billing interval removes that future change first. Failed Business payment leaves Team renewing, not Free scheduled again.
+While an ordinary same-currency upgrade remains pending, reject competing Plan changes. Reentry continues its original operation. Cross-currency work keeps its separate conflict rules.
+
+For example, Team scheduled to change to Pro can instead schedule Free at the same boundary in one call. An eligible Business upgrade removes that future change first. Failed Business payment leaves Team renewing, not Free scheduled again.
 
 ## Same-Plan resume
 
@@ -114,7 +118,9 @@ Selecting the current logical Plan clears its pending cancellation or scheduled 
 
 Retain the assignment identity, captured Plan version, allowance balances, and allowance clocks. Resume requires verified clearance of the relevant future intent. Reconcile missing, conflicting, or unknown confirmation before accepting resume.
 
-[[stripe#Subscription operations|Stripe subscription operations]] owns provider mechanics. No resume flag or separate command is added. Preserve unresolved payment operations; same-Plan selection does not authorize clearing them. An upgrade handles future intent through [[subscriptions#Conflicting and future changes|its single-call rule]].
+[[stripe#Subscription operations|Stripe subscription operations]] owns provider mechanics. No resume flag or separate command is added. Preserve unresolved provider operations; same-Plan selection does not authorize clearing them.
+
+Before the boundary, resume also clears a target whose future activation was already accepted. Restore the still-effective source without resetting its identity, balances, or clocks. This is not resumption across an uncovered gap.
 
 ## External changes
 
@@ -134,11 +140,16 @@ Accept retirement and occupancy changes atomically. Preserve purchase replay and
 
 ## Immediate upgrade charges
 
-An immediate upgrade between paid Plans in the same currency and billing interval charges the prorated difference and retains the billing anchor.
+An immediate upgrade between paid Plans in the same currency uses different charging rules for matching and differing billing intervals.
 
-Invoice the difference immediately. Resolve an unpaid invoice for the prepared source period before applying the upgrade; do not credit unpaid service time. Local replacement still requires the accepted provider payment outcome and applied target terms.
+- With the same billing interval, invoice the prorated difference immediately and retain the billing anchor.
+- With a different billing interval, credit unused paid source time and invoice a full new target period. Reset the billing anchor at the change.
 
-[[subscriptions#Plan selection|Scheduled changes]] and [[subscriptions#Cross-currency replacement|cross-currency replacement]] keep their existing rules. Financial proration does not select allowance replacement.
+Resolve an unpaid invoice for the prepared source period before applying either upgrade; do not credit unpaid service time. Keep that original source period and anchor frozen for credit and correlation. Local replacement requires the exact intended invoice's paid outcome and applied target terms under [[subscriptions#Qualifying settlement|qualifying settlement]].
+
+[[stripe#Payment coverage evidence|Stripe payment evidence]] owns target-period verification. The old source end does not define the new target period. A billing-anchor reset does not select or reset allowance clocks; apply [[allowances#Replacement policies|Fresh or Continue]] independently.
+
+[[subscriptions#Plan selection|Scheduled changes]] and [[subscriptions#Cross-currency replacement|cross-currency replacement]] keep their separate rules. Financial proration does not select allowance replacement.
 
 ## Cross-currency replacement
 
@@ -264,21 +275,21 @@ Selecting Free does not end the current paid Plan before its billing-period end.
 
 ### Monthly paid Plan to yearly paid Plan, same currency
 
-Annual billing starts after the current paid monthly period, not immediately when the Customer requests it.
+A higher annual amount starts an immediate payment-gated replacement. Compare the raw normalized amounts, not their monthly equivalents.
 
 **Request:** Change from Pro Monthly at USD 20/month to Pro Annual at USD 200/year.
 
 **Example flow:**
 - Current monthly period: June 10–July 10.
 - The Customer requests annual billing on June 20.
-- Pro Monthly remains current until July 10; scheduling grants no annual access.
-- Assume target acceptance and required payment are verified for activation on July 10.
+- Stripe credits unused paid monthly time and invoices a full annual target period starting June 20.
+- Assume the exact invoice's paid outcome and applied target terms are verified for activation on June 20.
 
-**Result:** Pro Annual becomes current and annual billing starts on July 10. Changing billing frequency does not itself change allowance-reset frequency.
+**Result:** Pro Annual becomes current on June 20. Its billing anchor resets to June 20, not July 10. Apply Fresh or Continue independently of that billing anchor.
 
 ### Yearly paid Plan to monthly paid Plan, same currency
 
-Monthly billing starts after the current paid annual period, even when allowances already renew monthly.
+A lower monthly amount waits for the current annual period to end. A higher monthly amount permits immediate payment-gated replacement.
 
 **Request:** Change from Pro Annual at USD 200/year to Pro Monthly at USD 20/month.
 
@@ -290,7 +301,17 @@ Monthly billing starts after the current paid annual period, even when allowance
 
 **Result:** Pro Monthly becomes current and monthly billing starts on December 1, not at the next monthly allowance reset.
 
-In the monthly-to-yearly example, the business change is how often the Customer pays. It does not prescribe whether the provider reuses its Subscription ID. Allowance renewal can remain monthly, subject to the target Feature terms and replacement policy.
+**Request:** Change from Annual at USD 20/year to Monthly at USD 50/month.
+
+**Example flow:**
+- The current paid annual period has not ended.
+- The Customer requests Monthly on June 20.
+- Stripe credits unused paid annual time and invoices a full monthly target period starting June 20.
+- Assume the exact invoice's paid outcome and applied target terms are verified for activation on June 20.
+
+**Result:** Monthly becomes current on June 20 with a new billing anchor. The amount comparison is 50 > 20; neither interval direction nor monthly-equivalent ranking selects timing.
+
+Allowance renewal can remain monthly, subject to the target Feature terms and replacement policy.
 
 ### Different paid Plan in another currency
 
@@ -331,7 +352,7 @@ The accepted provider payment outcome is the provider's authoritative paid resul
 - Trial status does not qualify automatically; no trial access policy is selected.
 - Refunds and disputes are host-managed. They do not automatically reverse accepted access, allowances, or replay outcomes.
 
-[[provider#Verification and uncertain outcomes|Provider verification]] owns correlation with the scoped Customer, operation, Subscription, item, target Price, quantity, currency, exact invoice, and service period. An immediate paid upgrade that produces no invoice remains unresolved; this rule selects no invoice-free acceptance path.
+[[provider#Verification and uncertain outcomes|Provider verification]] owns correlation with the scoped Customer, operation, Subscription, item, target Price, quantity, currency, exact invoice, and service period. A zero-value paid invoice can qualify when the required evidence verifies. Missing invoice evidence is not a zero-value invoice or proof of failed payment. No invoice-free paid-activation path is selected.
 
 ## Scheduled activation
 

@@ -19,7 +19,7 @@ The model separates catalog terms from customer state.
 
 ## Actions
 
-These actions include agreed publication and selection behavior. The [Catalog ledger](../../todo.md/catalog.md) tracks implementation and interface limits.
+These actions include agreed publication and selection behavior. They do not establish implemented support.
 
 | Action | Business result | Owning contract |
 | --- | --- | --- |

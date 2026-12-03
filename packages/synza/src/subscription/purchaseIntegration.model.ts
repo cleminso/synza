@@ -21,6 +21,7 @@ export type PurchaseOperationFacts = {
   readonly sourceAssignmentId: string | null;
   readonly resultAssignmentId: string | null;
   readonly admittedAt: Date;
+  readonly replacementTiming: "immediate" | "periodEnd" | null;
   readonly hasBoundSource: boolean;
   readonly localOnly: boolean;
 };
@@ -118,6 +119,7 @@ export type PurchaseRow = Pick<
   | "outcome"
   | "resultAssignmentId"
   | "admittedAt"
+  | "replacementTiming"
 > & { readonly terminalReason: string | null };
 
 export type PurchaseCoreTables = Pick<CustomerTables, "synza_customers" | "synza_products"> &
@@ -132,10 +134,14 @@ export type PurchaseCoreTables = Pick<CustomerTables, "synza_customers" | "synza
     };
     readonly synza_purchases: TableProxy<
       PurchaseRow,
-      Omit<PurchaseRow, "id" | "terminalReason" | "sourceAssignmentId" | "resultAssignmentId"> & {
+      Omit<
+        PurchaseRow,
+        "id" | "terminalReason" | "sourceAssignmentId" | "resultAssignmentId" | "replacementTiming"
+      > & {
         readonly sourceAssignmentId?: string | null;
         readonly resultAssignmentId?: string | null;
         readonly terminalReason?: string | null;
+        readonly replacementTiming?: "immediate" | "periodEnd" | null;
       }
     > & {
       where(

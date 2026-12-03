@@ -38,9 +38,11 @@ The snapshot registration subscribes to exactly these events for the selected op
 
 Invoice lifecycle events refresh basic summaries. [[stripe#Subscription operations|Unpaid upgrade closure]] can read payment allocations separately.
 
-Observation does not require a paid outcome or assignment attribution. When an event also requires renewal or upgrade reconciliation, accept its observation, applicable business effects, and completion together. Blocked reconciliation can delay the observation.
+Observation does not require a paid outcome or assignment attribution. When an event also requires supported purchase or renewal reconciliation, accept its observation, applicable business effects, and completion together. Blocked reconciliation can delay the observation.
 
 A `subscription_update` invoice without an applicable retained Synza upgrade has observation work only. Copied metadata cannot replace an upgrade's bound invoice. If an unresolved upgrade still lacks its original invoice and correlation is insufficient, retain the unknown outcome.
+
+Pending-update events trigger independent verification of the original operation. They do not prove payment or applied target terms. Unsupported external Price edits are not imported.
 
 An invoice notification without a known local Customer association remains blocked. Do not create a Customer from the notification.
 
@@ -56,7 +58,7 @@ Payment-default observation is removed. Valid default-only events, including `cu
 
 Upgrade and schedule notifications identify the original operation and trigger independent outcome verification. They do not require historical terms to match the captured request. Retain resource and request correlation before acknowledgment under [[stripeExecution#Processing and recovery decisions|durable recovery]].
 
-Verify the original invoice, payment outcome, applied terms, and service period separately. Schedule verification uses current provider terms and captured intent. Apply the exact [[stripe#Subscription operations|pre-boundary closure rules]], not a blanket any-invoice veto. A delayed event must not overwrite newer accepted intent. Exact metadata correlation can still identify the original invoice without an event request key.
+Verify the original invoice, payment outcome, applied terms, and service period separately where payment is required. Schedule verification uses current provider terms and captured intent. Apply the exact [[stripe#Subscription operations|pre-boundary closure rules]], not a blanket any-invoice veto. A delayed event must not overwrite newer accepted intent. Exact metadata correlation can still identify the original invoice without an event request key.
 
 Use [[stripeSchema#Stripe tables#Subscription linkage|native source identity and progress]] and [[stripeExecution#Subscription change coordination|coordination rules]] for prerequisite retirement and sender fencing.
 
@@ -98,12 +100,13 @@ Use duplicate and reordered deliveries to test the processing boundary.
 - **Completed duplicate:** verify signed ingress, then recognize scoped event completion without decoding or comparing cleared work.
 - **Deletion before observation:** accept draft deletion without creating an invoice summary. Later observations and prepared writes cannot restore it. Pending or blocked deletion alone does not establish this terminal state.
 - **Stale upgrade or schedule terms:** reconcile the correctly identified original operation when independent provider verification establishes its permitted outcome. Unpaid or unapplied upgrades do not activate targets. Wrong resources and unsafe closure remain blocked.
+- **Unmarked replacement timing:** preserve capture and original evidence. A null marker does not authorize reinterpretation as a new immediate upgrade. Missing evidence leaves work blocked for reconciliation.
 - **Renewal snapshots:** accept valid original-invoice identity and correlation even when embedded lines are absent, incomplete, or unsuitable for verification. Processing retrieves complete provider lines and selects exactly one non-proration candidate by retained Subscription, item, and Price before checking its terms and period.
 - **Delayed renewal:** obtain both coverage bounds from the original currently paid invoice's complete paginated lines. Newer Subscription periods and `latest_invoice` cannot replace them.
 
 ## Development delivery retry
 
-The development CLI retries test or sandbox deliveries through normal event processing. It is not a production recovery dependency.
+The proposed development CLI retries test or sandbox deliveries through normal event processing. The command is not implemented and is not a production recovery dependency.
 
 - Enforce development mode and test/sandbox scope; reject live-mode deliveries.
 - Preserve the original event identity and normal authentication, verification, correlation, and deduplication rules.

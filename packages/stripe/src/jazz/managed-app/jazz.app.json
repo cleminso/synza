@@ -2,7 +2,7 @@
   "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "a525962357b63cc731f0e9524f820b31dfac24c39625fcc8337f0df664f6b6b8"
+    "sha256": "8110e59c23ca4b37834767d039aaf729f8c0274286d935f68c293db042e075e8"
   },
   "tables": {
     "synza_customers": {
@@ -90,6 +90,7 @@
         "outcome": { "enum": ["unresolved", "scheduled", "accepted", "closedWithoutActivation"] },
         "resultAssignmentId": "uuid?",
         "admittedAt": "timestamp",
+        "replacementTiming": { "enum": ["immediate", "periodEnd"], "optional": true },
         "terminalReason": "string?"
       },
       "relations": {

@@ -78,6 +78,7 @@ export const activatePaidAssignment = Effect.fnUntraced(function* (
   options: ActivationInput & {
     readonly verifiedCoverage: VerifiedAssignmentCoverage;
     readonly verifiedSourceCancellation?: VerifiedSourceCancellation | undefined;
+    readonly replacementTiming?: "immediate" | "periodEnd" | null | undefined;
   },
 ) {
   return yield* activateAssignment(
@@ -87,6 +88,7 @@ export const activatePaidAssignment = Effect.fnUntraced(function* (
     options.verifiedCoverage,
     undefined,
     options.verifiedSourceCancellation,
+    options.replacementTiming,
   );
 });
 
@@ -102,6 +104,7 @@ const activateAssignment = Effect.fnUntraced(function* (
     readonly scheduledFor: Date;
   },
   sourceCancellation?: VerifiedSourceCancellation,
+  capturedTiming?: "immediate" | "periodEnd" | null,
 ) {
   const effectiveAt = scheduled?.effectiveAt ?? options.now;
   if (!Number.isFinite(options.now.getTime()) || !Number.isFinite(effectiveAt.getTime())) {
@@ -238,8 +241,12 @@ const activateAssignment = Effect.fnUntraced(function* (
     }
     sourceAlreadyEnded = endedCrossSource || endedScheduledSource;
     if (sourceVersion.amountMinor !== null && scheduled === undefined) {
-      const transition = selectPaidPurchaseTransition(sourceVersion, target, false);
-      if (transition === "crossCurrency" ? !cancellationValid : transition !== "upgrade") {
+      const transition = selectPaidPurchaseTransition(sourceVersion, target, false, capturedTiming);
+      if (
+        transition === "crossCurrency"
+          ? !cancellationValid
+          : capturedTiming !== "immediate" || transition !== "upgrade"
+      ) {
         return yield* Effect.fail(
           new SynzaError({
             code: "CONFLICT",
@@ -340,7 +347,10 @@ const requireAssignment = Effect.fnUntraced(function* (
 export const scheduleAssignment = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: SubscriptionTables,
-  options: ActivationInput & { readonly scheduledFor: Date },
+  options: ActivationInput & {
+    readonly scheduledFor: Date;
+    readonly replacementTiming?: "immediate" | "periodEnd" | null | undefined;
+  },
 ) {
   if (
     options.sourceAssignmentId === null ||
@@ -363,7 +373,7 @@ export const scheduleAssignment = Effect.fnUntraced(function* (
   const sourceVersion = versions.find((row) => row.id === source.planVersionId);
   const transition =
     sourceVersion && target
-      ? selectPaidPurchaseTransition(sourceVersion, target, false)
+      ? selectPaidPurchaseTransition(sourceVersion, target, false, options.replacementTiming)
       : undefined;
   if (
     source.phase !== "assigned" ||

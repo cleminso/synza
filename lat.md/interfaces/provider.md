@@ -30,7 +30,7 @@ Each integration keeps its provider-specific facts and lifecycle. [[billingApi#B
 
 Supply evidence for the [[subscriptions#Cross-currency replacement|currency policy]] under the verification rules above.
 
-- Correlate the provider evidence with the operation and resources required by the linked policy, including delayed deliveries.
+- Correlate provider evidence with the operation and resources required by the linked policy, including delayed deliveries.
 - Verify the new subscription's captured terms and payment before requesting source period-end cancellation.
 - Confirm the resulting source cancellation schedule before local replacement, not merely request submission. Do not wait for actual source termination.
 - Establish provider evidence for terminal unpaid closure and current target eligibility when confirmation is delayed.

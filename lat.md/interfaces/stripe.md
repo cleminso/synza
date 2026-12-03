@@ -188,7 +188,7 @@ Retain correlation and recovery evidence until all required cleanup is verified.
 
 Stripe's [Customer deletion contract](https://docs.stripe.com/api/customers/delete) cancels active subscriptions. It does not establish complete financial-record erasure or replace Synza's scoped deletion and local acceptance checks.
 
-**Open review:** retain dedicated Stripe Customer ownership and its removal scope? Both current rules remain unchanged. [Customer lifecycle work](../../todo.md/customers.md) owns the review.
+**Open review:** retain dedicated Stripe Customer ownership and its removal scope? Both current rules remain unchanged.
 
 ## Subscription operations
 
@@ -201,11 +201,13 @@ Use [[subscriptions#Plan selection|selection rules]], [[subscriptions#Cross-curr
 | Operation | Selected Stripe path |
 | --- | --- |
 | New paid purchase, including Free-to-paid and different-Plan cross-currency replacement | Subscription-mode Checkout with cards explicitly selected, creating a new Stripe Subscription. Capture the exact target before Checkout. A saved card does not select a separate direct subscription-creation path. |
-| Immediate paid upgrade in the same currency and billing interval | Confirm release of an attached schedule and clearing of pending cancellation before updating the existing provider Subscription with `payment_behavior: "pending_if_incomplete"` and `proration_behavior: "always_invoice"`. Retain the billing anchor. |
-| Scheduled same-currency paid-to-paid change, including billing-interval changes | Stripe Subscription Schedule. Stripe executes the future phase; Synza retains local intent and verifies the result. Do not use local timed provider updates as an alternative execution path. |
+| Immediate paid upgrade in the same currency, including differing billing intervals | Confirm release of an attached schedule and clearing of pending cancellation before updating the existing provider Subscription with `payment_behavior: "pending_if_incomplete"` and `proration_behavior: "always_invoice"`. Retain the billing anchor for matching intervals; reset it at the change for differing intervals. |
+| Scheduled same-currency paid-to-paid change: lower or equal amount, or retained `periodEnd` intent | Stripe Subscription Schedule, including when intervals differ. Stripe executes the future phase; Synza retains local intent and verifies the result. Do not use local timed provider updates as an alternative execution path. |
 | Paid-to-Free | Release an attached schedule, then set `cancel_at_period_end: true` and retain a local Free target. Verify the resulting cancellation schedule and apply the existing scheduled-activation rules. Do not cancel the paid subscription immediately as a substitute for period-end cancellation. |
 
-[[subscriptions#Immediate upgrade charges|Immediate upgrade charging]] owns the unpaid-source gate and proration rule. Keep the source assignment until target activation is accepted. Verify the accepted provider payment outcome for the exact intended invoice and applied target terms separately. A returned Subscription or pending-update notification alone is insufficient. A paid upgrade that creates no invoice remains unresolved, except for [[purchases#Retention and closure|Customer-removal closure]].
+These are agreed paths, not verified integration support. [[purchases#Identity and captured intent|Captured replacement timing]] governs existing same-currency operations. A captured `periodEnd` target remains scheduled even when its price would select an immediate upgrade for a new request.
+
+[[subscriptions#Immediate upgrade charges|Immediate upgrade charging]] owns the unpaid-source gate and interval-specific charging rule. Keep the source assignment until target activation is accepted. Verify the accepted provider payment outcome for the exact intended invoice and applied target terms separately. A returned Subscription or pending-update notification alone is insufficient. A paid upgrade that creates no invoice remains unresolved, except for [[purchases#Retention and closure|Customer-removal closure]].
 
 [[stripeExecution#Subscription change coordination|Change coordination]] owns source preparation and the upgrade proration instant. Update one existing item and continue payment on the original invoice without repeating the upgrade.
 
@@ -219,7 +221,7 @@ For ordinary upgrade closure, excluding `CUSTOMER_REMOVED` cleanup, close withou
 
 If Customer removal is in progress, `CUSTOMER_REMOVED` follows [[purchases#Retention and closure|removal closure]], not these invoice-based checks. An unknown invoice does not block cleanup when the retained upgrade action and exact request correlation are verified. Cleanup still verifies ownership, removal identity, and sender safety. It cannot accept local activation or establish that Stripe never charged.
 
-Closure without activation does not require zero historical paid amounts or credits. It does not require equality with the old source period. This exception does not change the immutable original-period checks for positive upgrade acceptance. Expiry alone does not establish closure. Record `closedWithoutActivation` with a reason; it does not assert that money was never paid. Refunds remain host-managed; add no financial mutation.
+Closure without activation does not require zero historical paid amounts or credits. It does not require equality with the old source period. Positive upgrade acceptance still preserves frozen source preparation and verifies the target period under [[stripe#Payment coverage evidence|payment evidence]]. Expiry alone does not establish closure. Record `closedWithoutActivation` with a reason; it does not assert that money was never paid. Refunds remain host-managed; add no financial mutation.
 
 Retain the original invoice result when known. Without it, identify exactly one candidate through the original event request key or exact Invoice parent operation, request, and target-version metadata. Metadata alone identifies the invoice. It does not prove that the original request created the invoice or that no other writer changed it. Payment and applied-term verification remain separate.
 
@@ -233,23 +235,25 @@ For release, require no attached Subscription and the exact original released Su
 
 Verify that the target never activated, the sender stopped, the source retains verified terms, and current local fences still permit closure. An unrelated invoice is not a blanket veto. At or after the boundary, unknown activation remains blocked. Source termination is verified and accepted independently of target closure.
 
-Cross-currency replacement follows [[provider#Cross-currency verification|verification sequencing]] and [[subscriptions#Cross-currency replacement|overlap and compensation rules]]. It does not use a Subscription Schedule, even when the interval changes.
+Cross-currency replacement follows [[provider#Cross-currency verification|verification sequencing]] and [[subscriptions#Cross-currency replacement|overlap and compensation rules]]. It does not use a Subscription Schedule, even when the interval changes. The same-currency timing marker does not classify or migrate currency replacements.
 
 After verified Checkout payment, Synza's internal processor continues the captured cross-currency operation, including source period-end cancellation. The host does not need another `subscribe` call. Command reentry and notification processing share the original request identities and acceptance rules. Unknown outcomes remain pending or blocked under [[stripeExecution#Processing and recovery decisions|recovery rules]].
 
 ### Future intent and upgrade conflicts
 
-[[subscriptions#Plan selection|Plan selection]] owns which requests replace future intent. Stripe cleanup must be confirmed before the dependent mutation proceeds.
+[[subscriptions#Conflicting and future changes|Future-intent rules]] own which requests replace future intent. Confirm cleanup before the dependent mutation.
 
-One ordinary same-currency, same-interval host upgrade call includes schedule release and cancellation clearing internally. Confirm both required results before the payment-gated update. Clear each corresponding local future intent only after its provider cleanup is confirmed. Cross-currency replacement rejects conflicting future work; it does not use this cleanup path.
+Replace a verified paid scheduled target by updating that schedule at the original boundary. Do not release and recreate it. Preserve the current phase's supported metadata, discounts, tax settings, and other retained inputs. Verify the new provider intent before retiring the old local target and accepting its successor.
 
-Cleanup and upgrade are not atomic. If cleanup fails, do not send the upgrade. If its outcome is unknown, reconcile it first and preserve confirmed progress. Once cleanup is confirmed, a failed upgrade payment does not restore the prior future intent; the old Plan renews unless another accepted action changes it.
+One ordinary same-currency host upgrade call includes schedule release and cancellation clearing internally, even when intervals differ. Confirm both required results before the payment-gated update. Clear each corresponding local future intent only after its provider cleanup is confirmed. Cross-currency replacement rejects conflicting future work; it does not use this cleanup path.
+
+Conversions between cancellation, including a Free target, and a paid schedule also run in one selection call. Clear cancellation before creating the paid schedule. Release the paid schedule before confirming source period-end cancellation for Free. Do not preserve a superseded future phase. Retain the original boundary. No separate resume call is required.
+
+Cleanup and the dependent change are not atomic. If cleanup fails, do not send the dependent mutation. If its outcome is unknown, reconcile it first and preserve confirmed progress. Once cleanup is confirmed, failed upgrade payment does not restore prior future intent; the old Plan renews unless another accepted action changes it.
 
 Retire verified, stopped prerequisite inputs atomically with monotonic progress. On reentry, verify completed steps against current state or report a conflict. An old operation must not repeat a completed step to clear later external cancellation, configuration, or schedule changes.
 
-For a replacement scheduled lower-paid target, update the schedule to the new paid target at the original boundary. For a replacement Free target, release the schedule and confirm period-end cancellation at that same boundary. Do not preserve a superseded future phase.
-
-While a same-currency upgrade remains pending, reject a different Plan request until that operation is resolved. Retry or payment continuation belongs to the existing operation; it does not authorize a new operation after an unknown result.
+While provider work remains unresolved, reject competing Plan changes. Continue the existing operation only where its original identity, sender safety, and retry rules permit it.
 
 ### Same-Plan resume
 
@@ -271,7 +275,7 @@ External Plan replacements and externally authored schedule phases are unsupport
 
 For supported existing-resource observations, verify the intended state on the correct owned resource. Complete purchase actions only with [[stripeExecution#Completion and recovery|original execution evidence]].
 
-Request metadata can locate work. It does not replace resource ownership, terms, payment, or the final transaction's successor and removal checks. Creation recovery and original upgrade-invoice identity retain their separate correlation requirements.
+Request metadata can locate work. It does not replace resource ownership, terms, payment, original execution evidence, or the final transaction's successor and removal checks.
 
 ### Stripe behavior
 
@@ -279,23 +283,29 @@ Stripe supports [pending updates](https://docs.stripe.com/billing/subscriptions/
 
 [Stripe prorations](https://docs.stripe.com/billing/subscriptions/prorations) can credit unused service that was not paid. Follow the domain's unpaid-invoice gate rather than assuming all credited time was settled.
 
+[Changing a Price](https://docs.stripe.com/billing/subscriptions/change-price) to a different billing interval starts the new period on the change day. Stripe credits unused source time and invoices the full target period. Disabling proration omits that credit; it does not preserve the old anchor.
+
+A zero-value paid invoice differs from an absent invoice. No invoice-free upgrade acceptance or pinned-version compatibility is claimed here.
+
 [Subscription schedules](https://docs.stripe.com/billing/subscriptions/subscription-schedules) apply future phases. When a schedule is attached, Stripe recommends modifying it through the schedule API rather than making competing direct subscription updates.
 
 Schedule retries require the original source-phase inputs and frozen target. [[stripeExecution#Completion and recovery|Completion and recovery]] owns snapshot retention and retirement. Activation uses native intent and independent provider verification.
 
-For [[provider#Cross-currency verification|source cancellation verification]], establish the resulting `cancel_at_period_end: true` state. Stripe's [cancellation contract](https://docs.stripe.com/billing/subscriptions/cancel) distinguishes stopping a pending cancellation from reactivating an already canceled subscription.
+For paid-to-Free and [[provider#Cross-currency verification|source cancellation verification]], verify the resulting `cancel_at_period_end: true` state and original boundary. Stripe's [cancellation contract](https://docs.stripe.com/billing/subscriptions/cancel) distinguishes stopping a pending cancellation from reactivating an already canceled subscription.
 
 ### Acceptance examples
 
 Use Stripe-specific edge cases alongside the existing domain examples.
 
-- Return a pending update requiring customer action. Evaluate its evidence under [[stripe#Payment coverage evidence|coverage verification]] before local replacement.
-- Request an immediate prorated upgrade with an unpaid current invoice. Block the upgrade until that invoice is resolved.
-- Request an ordinary same-currency, same-interval upgrade with an attached schedule and pending cancellation. Confirm required cleanup before the pending update; do not preserve the superseded future phase.
-- Confirm cleanup, then fail upgrade payment. Keep the old Plan without restoring its former scheduled target.
-- Replace a scheduled lower-paid target with another lower-paid target or Free. Retain the original boundary and verify the selected schedule or cancellation mapping.
+- Select a higher-priced paid target with the same currency and interval. Verify payment and applied terms before immediate prorated replacement.
+- Change USD 20/month to USD 200/year, or USD 20/year to USD 50/month. Credit unused paid source time, invoice a full target period, and reset the billing anchor. Verify the exact paid invoice and applied terms before access.
+- Change USD 200/year to USD 20/month. Schedule at the source period end; do not compare monthly-equivalent amounts.
+- Request an immediate upgrade with an unpaid current invoice. Block the upgrade until that invoice is resolved.
+- Replace a paid scheduled target with another target selected for `periodEnd`. Keep the original boundary and verify the updated schedule. A new immediate upgrade instead follows the confirmed-cleanup path; reentry preserves captured timing.
+- Request Free while a paid target is scheduled, or a paid schedule while cancellation is pending. Confirm cleanup and the new intent in one call without explicit resume.
+- Confirm cleanup, then fail upgrade payment. Keep the source renewing without restoring withdrawn intent.
 - Resume with sufficient returned Stripe state. Accept without a redundant fetch; reconcile an unknown result without creating another operation.
-- Confirm target payment but not source cancellation during currency replacement. Apply the existing [[subscriptions#Cross-currency replacement|pending-replacement rule]].
+- Confirm target payment but not source cancellation during currency replacement. Keep local activation blocked under the original operation.
 
 ## Payment coverage evidence
 
@@ -308,6 +318,8 @@ Apply [[provider#Verification and uncertain outcomes|provider verification]] and
 Verify the exact invoice's paid outcome and its scoped Customer, operation, Subscription, item, target Price, quantity, currency, and service period. Verify applied target terms separately. Stripe decides financial payment completion, including applied credits, discounts, manual marked-paid outcomes, and minimum-charge debt carry-forward. Do not reconstruct funding sources or audit tax and proration arithmetic.
 
 Original-invoice correlation, applied-term checks, unpaid-source checks, and closure without activation require provider evidence.
+
+For an immediate different-interval upgrade, retain the prepared source period and billing anchor unchanged for original-credit and operation correlation. Derive the new target coverage bounds from the original paid invoice's unique non-proration target line. Read all line pages. Select the intended Subscription, item, and Price before validating quantity, currency, and the ordered period; ambiguity blocks acceptance. Verify applied terms separately. Do not use the old source end, invoice summary period, or a later invoice as the target period.
 
 For later-verified source coverage, apply the existing [[subscriptions#Accepted access|acceptance requirements]] to the intended terms and period. Payment alone does not establish uninterrupted eligibility or authorize changes to accepted reports.
 
@@ -343,7 +355,7 @@ Resolve remote actions and deliveries to their original local intent. Keep busin
 
 ### Agreed rule
 
-[[subscriptions#Assignment identity|Subscriptions]] owns assignment identity. [[catalog#Purchase version selection|Catalog]] owns purchase version capture. [[provider#Cross-currency verification|Currency verification]] owns cross-currency evidence; [[purchases#Reentry and replay|Purchases]] owns purchase reentry.
+[[subscriptions#Assignment identity|Subscriptions]] owns assignment identity. [[catalog#Purchase version selection|Catalog]] owns purchase version capture. [[purchases#Reentry and replay|Purchases]] owns purchase reentry.
 
 [[storage#Purchase admission|Jazz purchase admission]] precedes Stripe subscription creation. [[subscriptions#Purchase occupancy|Logical-Plan occupancy]] applies across versions, Groups, and request keys.
 
@@ -356,7 +368,7 @@ Stripe [metadata](https://docs.stripe.com/metadata) can carry application refere
 Use assignments that share a remote subscription to test correlation.
 
 - Deliver an older invoice after the same Stripe subscription has moved to another local assignment. Resolve the invoice's intended operation and coverage, not merely the newest local row.
-- Retry a different-Plan cross-currency purchase after Checkout creation. Check the [[purchases#Reentry and replay|reentry contract]] against the retained correlation.
+- Retry a paid scheduled-target replacement after its response is lost. Resolve the retained operation; do not create a second schedule or replace newer intent.
 
 ## Remote execution and local acceptance
 
@@ -372,7 +384,7 @@ Use Stripe SDK network retries with `maxNetworkRetries: 3` under the original-re
 
 POST uses the original action request identity as the Stripe idempotency key. Purchase actions use the [[stripeExecution#Completion and recovery|purchase-derived key]]; Catalog derives identity from claim and phase. Other actions retain identity where needed. The public purchase `requestKey` is not the provider key. GET and DELETE send no idempotency key.
 
-Safe unfinished subscription retries across SDK calls or process restarts require original identity, destination, parameters, and retry origin. Derive Product and Price from the immutable verified version mapping. Keep Checkout return URLs, original upgrade proration and invoice, and retryable schedule source-phase inputs where needed.
+Safe unfinished subscription retries across SDK calls or process restarts require original identity, destination, parameters, and retry origin. Derive Product and Price from the immutable verified version mapping. Keep frozen Checkout URLs, original upgrade proration and invoice, and retryable schedule source-phase inputs where needed.
 
 Use the globally pinned API version; store no per-action API or recipe guard. Recovery across incompatible implementation upgrades remains unverified under the [[schema#Representation status#Embedded JSON encoding|fresh-store policy]]. Removing those columns does not authorize changed same-key parameters or a broader compatibility promise.
 
@@ -425,7 +437,7 @@ Use the merchant's default Stripe portal configuration. The host controls enable
 
 Provider-enabled subscription actions do not establish support for every resulting local transition. [[stripe#Subscription operations#External subscription changes|External-change mapping]] defines the supported observations. Warn that direct Plan edits can cause a billing/access mismatch. Observe provider changes through normal webhook processing; do not infer accepted assignments or access solely from portal navigation. The host does not implement provider-webhook synchronization or its business logic in application callbacks.
 
-Use `paymentUrl` for new-purchase Checkout and `invoice.hostedUrl` for hosted payment continuation on existing subscriptions. Include the optional inline invoice and `requiredAction` metadata when available under [[billingApi#Billing interaction results|Host results]]. Hosted payment confirmation requires no Stripe.js integration. Continue payment on the existing invoice, not by repeating the upgrade. Missing usable continuation follows the agreed failure rules.
+Use `paymentUrl` for new-purchase Checkout and `invoice.hostedUrl` for hosted payment continuation on existing subscriptions. Include the optional inline invoice and `requiredAction` metadata when available under [[billingApi#Billing interaction results|Host results]]. Hosted payment confirmation requires no Stripe.js integration. Continue payment on the existing invoice. Do not create another upgrade. Original-key reentry remains permitted. Missing usable continuation follows the agreed failure rules.
 
 Portal card changes do not prove settlement or promise an immediate invoice retry. The host must keep portal and hosted-invoice payment options and effective defaults within the card-only scope; Checkout restrictions alone do not configure those pages. No direct financial-mutation API is added under [[billingReads#Financial reads|Billing reads]].
 
@@ -437,7 +449,7 @@ Stripe portal capabilities do not define Synza acceptance policy.
 
 [Portal limitations](https://docs.stripe.com/customer-management#limitations) restrict subscription updates and cancellation when an update is scheduled. This is not a blanket restriction on opening the portal or managing invoices and cards.
 
-The [hosted invoice page](https://docs.stripe.com/billing/invoices/hosted) handles card authentication and payment, but its URL can be absent before finalization or expire later. A pending upgrade can expire and its invoice can be voided before a link expires. A Customer's default method can also be offered even when excluded by invoice payment-method configuration. A URL or configuration flag alone is not proof of a payable invoice, card-only defaults, or settlement.
+The [hosted invoice page](https://docs.stripe.com/billing/invoices/hosted) handles card authentication and payment, but its URL can be absent before finalization or expire later. An invoice can become unpayable before its link expires. A Customer's default method can also be offered even when excluded by invoice payment-method configuration. A URL or configuration flag alone is not proof of a payable invoice, card-only defaults, or settlement.
 
 ### Acceptance examples
 
@@ -446,7 +458,7 @@ Use portal and financial updates to test authorization and acceptance boundaries
 - Create a portal session for a resolved Customer. Return the [[billingApi#Client commands|agreed navigation result]] without treating session creation as a billing transition.
 - Receive a payment-method update without a Plan change. Update the selected financial record, not a local assignment.
 - Open a portal for a Customer with an attached schedule. Do not reject portal entry merely because Stripe restricts subscription changes there.
-- Receive a required card-authentication action for an upgrade. Return the existing invoice's usable hosted URL and keep local access governed by verified coverage and target acceptance.
+- Receive a required card-authentication action for scheduled activation. Return the existing invoice's usable hosted URL when available; keep access governed by verified coverage and target acceptance.
 - Lose the portal-session response after local Customer setup was accepted. Report the unknown provider outcome without claiming local rollback or returning a fabricated URL.
 
 ## Implementation research
@@ -457,7 +469,7 @@ Establish these mappings against the selected API and SDK versions. Escalate onl
 | --- | --- |
 | Publication | Evidence for matching billing terms and complete mappings, including unchanged declarations. |
 | Customer synchronization and removal | Field clearing, metadata updates, concurrent association, uncertain creation, Checkout expiration, schedule cancellation, Customer deletion, and late-completion cleanup. |
-| Subscription operations | Verify Checkout, pending updates, schedule replacement/release, cancellation clearing, and period-end cancellation, including partial cleanup and returned-state evidence. Do not add direct creation or broader collection/payment methods. |
+| Subscription operations | Verify Checkout, pending updates, direct paid-target replacement, schedule release, cancellation clearing, one-call conversions, and cross-currency source cancellation. Preserve partial cleanup and returned-state evidence. Do not add direct creation or broader payment methods. |
 | Payment evidence | Customer, item, Price, invoice, payment, and period evidence for each operation, including interrupted states such as `past_due` and terminal unpaid Checkout. |
 | Correlation | Associations and metadata needed to recover the original Customer, assignment, captured target, and operation. |
 | Notifications | Verify durable facts, resource retrieval, and duplicate, delayed, and reordered processing for the selected event list. |

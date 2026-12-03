@@ -55,7 +55,7 @@ See [[setupCustomer|Customer setup]] and [[removeCustomer|Remove a customer]] fo
 
 Trusted server counterparts of `subscribe` and `customerPortal` use an explicit `customerId` and require an existing local Customer. A missing Customer causes failure, not automatic setup. Hosts can explicitly upsert before calling them; setup may compose with an enclosing transaction. Check/report likewise require an existing Customer. This does not change automatic HTTP setup.
 
-Direct `@synza/stripe` `subscribe(options, input)` returns a Promise; `/effect` exposes the same operation as an Effect. Hosts supply Jazz, generated tables, return-origin policy, and provider credentials when needed. See the [Subscription ledger](../../todo.md/subscriptions.md) for implemented paths and limits.
+Direct `@synza/stripe` `subscribe(options, input)` returns a Promise; `/effect` exposes the same operation as an Effect. Hosts supply Jazz, generated tables, return-origin policy, and provider credentials when needed. [[subscriptions#Actions|Subscription actions]] distinguishes the agreed capability set from implementation.
 
 Explicit upsert and automatic HTTP setup follow the same [[customers#Setup and profile|profile rules]] and [[customers#Free defaults|default rules]]. Local setup does not require a provider Customer and does not prove payment. The selected [[provider|provider workflow]] creates or synchronizes its Customer association when needed.
 
@@ -133,7 +133,7 @@ The public purchase input selects a logical Plan through `planId`. [[catalog#Pur
 
 [[subscriptions#Plan selection|Subscriptions]] owns grouping and source selection; the host supplies no source assignment. Follow [[subscriptions#Purchase occupancy|purchase occupancy]], [[subscriptions#Same-Plan resume|same-Plan resume]], and [[billingApi#Purchase request identity and reentry|purchase reentry]]. No resume flag or separate command is added.
 
-Follow [[subscriptions#Conflicting and future changes|upgrade and future-change rules]], including the customer-facing warning that payment failure does not restore cleared intent.
+Follow [[subscriptions#Conflicting and future changes|future-change rules]]. Conversions between cancellation and a paid schedule, and eligible immediate upgrades, include required cleanup in one call. No separate same-Plan resume is required. Explain that failed upgrade payment does not restore cleared intent and the source renews normally.
 
 Customer-scoped HTTP handling identifies and upserts the Customer as needed. [[setupCustomer|Customer setup]] defines the required results, not a mandatory separate transaction. A browser Jazz session, hooks, local replica, or `/jazz` connection is not required.
 
@@ -415,7 +415,7 @@ Native `bigint` needs encoding only when crossing a boundary such as JSON. Hosts
 
 ## Interface completion
 
-The configured server, HTTP, and browser surfaces share implemented command wiring and error encoding. Remaining validation belongs in the [Billing API ledger](../../todo.md/billingApi.md).
+The configured server, HTTP, and browser surfaces share implemented command wiring and error encoding. This does not establish complete runtime verification.
 
 Declaration-derived Plan and Feature inference remains a type-interface target. Existing command inputs accept string identifiers. This does not defer implemented identification, response decoding, or request-key forwarding.
 

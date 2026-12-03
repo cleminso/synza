@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import { SynzaError } from "synza/error";
+import { selectPaidPurchaseTransition, type PurchaseVersion } from "synza/subscription";
 
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
 import {
@@ -42,6 +43,31 @@ export const readUpgradeAction = Effect.fnUntraced(function* (operation: Purchas
     },
     catch: unknown,
   });
+});
+
+// @lat: [[purchases#Identity and captured intent]]
+// A retained legacy action permits original-result verification, not a new update.
+export const readPaidPurchaseTransition = Effect.fnUntraced(function* (
+  operation: PurchaseOperation,
+  source: PurchaseVersion,
+  target: PurchaseVersion,
+) {
+  const action = yield* readUpgradeAction(operation);
+  yield* checkOperationCorrelation(operation, action);
+  const kind = selectPaidPurchaseTransition(
+    source,
+    target,
+    operation.requestedTransition === "resume",
+    operation.replacementTiming,
+  );
+  const legacyUpgrade =
+    operation.replacementTiming === null &&
+    operation.requestedTransition === "selectPlan" &&
+    (source.billingInterval === "month" || source.billingInterval === "year") &&
+    source.billingInterval === target.billingInterval &&
+    action !== undefined &&
+    selectPaidPurchaseTransition(source, target, false, "immediate") === "upgrade";
+  return { kind: legacyUpgrade ? ("upgrade" as const) : kind, action };
 });
 
 // @lat: [[stripe#Subscription operations]]

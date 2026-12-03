@@ -4,11 +4,7 @@ import type Stripe from "stripe";
 
 import { billingOperationError, SynzaError } from "synza/error";
 import { billingTransaction } from "synza/jazz";
-import {
-  assignmentStateAt,
-  clearFutureAssignment,
-  selectPaidPurchaseTransition,
-} from "synza/subscription";
+import { assignmentStateAt, clearFutureAssignment } from "synza/subscription";
 
 import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
@@ -37,6 +33,7 @@ import {
 import type { PurchaseOperation } from "./purchase.storage.ts";
 import type { PaidPurchaseExecutionTables } from "./purchaseExecution.model.ts";
 import { readPreparedSource, stripeDate, type PreparedSource } from "./subscriptionFacts.ts";
+import { readPaidPurchaseTransition } from "./upgradeNotificationBinding.ts";
 
 export type PaidPurchaseTables = PaidPurchaseExecutionTables;
 
@@ -52,7 +49,6 @@ export const readPaidPurchaseSource = Effect.fnUntraced(function* (
   if (operations.length !== 1 || !operation || operation.outcome !== "unresolved") {
     return yield* Effect.fail(paidTransitionError("The original paid purchase is not open."));
   }
-  yield* checkOperationCorrelation(operation);
   const customers = yield* tx.all(tables.synza_customers.where({ id: operation.customerId }));
   const customer = customers[0];
   if (customers.length !== 1 || !customer || customer.removalId !== null) {
@@ -68,11 +64,7 @@ export const readPaidPurchaseSource = Effect.fnUntraced(function* (
   );
   const now = yield* DateTime.nowAsDate;
   const kind = sourceVersion
-    ? selectPaidPurchaseTransition(
-        sourceVersion,
-        target,
-        operation.requestedTransition === "resume",
-      )
+    ? (yield* readPaidPurchaseTransition(operation, sourceVersion, target)).kind
     : undefined;
   if (
     !source ||
@@ -86,8 +78,8 @@ export const readPaidPurchaseSource = Effect.fnUntraced(function* (
   if (!kind || (kind === "resume" && source.planVersionId !== target.id)) {
     return yield* Effect.fail(
       new SynzaError({
-        code: "SERVICE_UNAVAILABLE",
-        message: "Financial transition verification is unavailable.",
+        code: "OUTCOME_UNKNOWN",
+        message: "The original purchase requires operator reconciliation.",
       }),
     );
   }
@@ -118,11 +110,25 @@ export const readPaidPurchaseSource = Effect.fnUntraced(function* (
           billingCycleAnchor: undefined,
         }
       : undefined;
+  if (
+    kind === "schedule" &&
+    (operation.upgradeInvoiceId !== null ||
+      operation.preparedSourceInvoiceId !== null ||
+      operation.pendingKind === "upgrade" ||
+      operation.pendingKind === "configureCardCollection")
+  ) {
+    return yield* Effect.fail(
+      paidTransitionError("The captured schedule retains conflicting upgrade work."),
+    );
+  }
   if (prepared && kind === "upgrade" && !prepared.invoiceId)
     return yield* Effect.fail(
       paidTransitionError("The prepared upgrade source invoice is missing."),
     );
-  if (source.phase === "ended" && source.endedAt?.getTime() !== (prepared?.boundary ?? 0) * 1000) {
+  if (
+    assignmentStateAt(source, now) === "ended" &&
+    source.endedAt?.getTime() !== (prepared?.boundary ?? 0) * 1000
+  ) {
     return yield* Effect.fail(
       paidTransitionError("The captured source termination differs from its original boundary."),
     );

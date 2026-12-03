@@ -216,6 +216,8 @@ export const billingTables = {
         resultAssignmentId: s.uuid().optional(),
         /** Admission chronology survives delayed, backdated source termination. */
         admittedAt: s.timestamp(),
+        /** Captured same-currency replacement timing; null does not authorize an old upgrade. */
+        replacementTiming: s.enum("immediate", "periodEnd").optional(),
         terminalReason: s.string().optional(),
       },
       {

@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import type { JazzError, JazzTransaction } from "jazz-tools/effect";
 
 import { PurchaseError } from "./purchase.model.ts";
+import { selectPaidPurchaseTransition } from "./purchase.policy.ts";
 import type {
   PurchaseCoreTables,
   PurchaseDecision,
@@ -131,6 +132,16 @@ export const insertPurchase = Effect.fnUntraced(function* (
     outcome: decision.outcome,
     resultAssignmentId: decision.resultAssignmentId,
     admittedAt: decision.now,
+    replacementTiming:
+      !selection.samePlan &&
+      selection.sourceVersion?.amountMinor != null &&
+      selection.target.amountMinor !== null &&
+      selection.sourceVersion.currency === selection.target.currency
+        ? selectPaidPurchaseTransition(selection.sourceVersion, selection.target, false) ===
+          "upgrade"
+          ? "immediate"
+          : "periodEnd"
+        : null,
   });
   return yield* readPurchase(tx, tables, row);
 });

@@ -246,11 +246,25 @@ export const readPurchaseRequest = Effect.fnUntraced(function* (
       } satisfies Stripe.SubscriptionScheduleUpdateParams;
     } else {
       if (kind === "upgrade") {
-        const { applied } = yield* readPurchaseSource(tx, tables, operation);
+        const { owner, applied } = yield* readPurchaseSource(tx, tables, operation);
+        const sourceVersions = yield* tx.all(
+          tables.synza_products.where({ id: owner.planVersionId }),
+        );
+        const sourceVersion = sourceVersions[0];
+        if (
+          sourceVersions.length !== 1 ||
+          !sourceVersion?.billingInterval ||
+          !version?.billingInterval
+        )
+          return yield* Effect.fail(
+            paidTransitionError("The exact upgrade intervals are unavailable."),
+          );
         parameters = {
           payment_behavior: "pending_if_incomplete",
           proration_behavior: "always_invoice",
-          billing_cycle_anchor: { type: "unchanged" },
+          billing_cycle_anchor: {
+            type: sourceVersion.billingInterval === version.billingInterval ? "unchanged" : "now",
+          },
           proration_date: Math.floor(identity.firstAttemptAt.getTime() / 1000),
           items: [{ id: applied.subscriptionItemId, price: priceId!, quantity: 1 }],
           metadata,

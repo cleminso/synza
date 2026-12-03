@@ -273,7 +273,12 @@ const resolveSelection = Effect.fnUntraced(function* <E>(
         upgrade.amountMinor !== null &&
         sourceVersion !== undefined &&
         (sourceVersion.amountMinor === null ||
-          selectPaidPurchaseTransition(sourceVersion, upgrade, false) === "upgrade");
+          selectPaidPurchaseTransition(
+            sourceVersion,
+            upgrade,
+            false,
+            operation.replacementTiming,
+          ) === "upgrade");
       return !preservesUpgrade;
     })
   ) {

@@ -9,6 +9,7 @@ import {
   extendAssignmentCoverage,
   terminateAssignment,
   recordPurchaseOutcome,
+  selectPaidPurchaseTransition,
   type SubscriptionTables,
   type SubscribeResult,
 } from "synza/subscription";
@@ -192,9 +193,7 @@ const resolveSourceObservationOwner = Effect.fnUntraced(function* (
     (!crossCurrency && target.amountMinor <= sourceVersion.amountMinor) ||
     !sourceVersion.groupId ||
     sourceVersion.groupId !== target.groupId ||
-    (!crossCurrency &&
-      (sourceVersion.currency !== target.currency ||
-        sourceVersion.billingInterval !== target.billingInterval)) ||
+    (!crossCurrency && sourceVersion.currency !== target.currency) ||
     (expected &&
       (expected.subscriptionId !== observed.sourceSubscriptionId ||
         expected.planVersionId !== target.id))
@@ -347,6 +346,16 @@ const readReconciliation = Effect.fnUntraced(function* (
   const versions = yield* tx.all(tables.synza_products);
   const target = versions.find((row) => row.id === operation.planVersionId);
   const sourceVersion = versions.find((row) => row.id === source?.planVersionId);
+  if (
+    input.kind === "scheduled" &&
+    sourceVersion &&
+    target?.amountMinor != null &&
+    (selectPaidPurchaseTransition(sourceVersion, target, false, operation.replacementTiming) !==
+      "schedule" ||
+      operation.upgradeInvoiceId !== null ||
+      operation.preparedSourceInvoiceId !== null)
+  )
+    return yield* Effect.fail(unknownEvidence());
   if (
     customers.length !== 1 ||
     !customer ||
