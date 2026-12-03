@@ -11,6 +11,7 @@ import { selectPaidPurchaseTransition } from "./purchase.policy.ts";
 import type {
   PurchaseAssignmentFacts as PurchaseAssignment,
   PurchaseOperationFacts as PurchaseOperation,
+  PurchaseRow,
   PurchaseCoreTables as PurchaseTables,
   PurchaseVersion as Version,
   PurchaseStore,
@@ -34,7 +35,7 @@ const admissionEvidenceError = (error: unknown) =>
       ? new PurchaseError({ code: "INTERNAL_ERROR", message: error.message })
       : invalidEvidence();
 
-type OpenOperation = PurchaseOperation & {
+type OpenOperation = PurchaseRow & {
   readonly hasUnresolvedRequests: boolean;
 };
 

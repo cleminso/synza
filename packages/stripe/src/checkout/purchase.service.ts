@@ -40,6 +40,7 @@ import {
 import { retireAcceptedAction, assertOperationScope } from "#subscription/purchase.storage.ts";
 import {
   resolveCapturedSelection,
+  purchaseActionRequestId,
   clearPurchaseAction,
   type PurchaseActionIdentity,
 } from "#subscription/purchase.storage.ts";
@@ -413,10 +414,11 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
       const paid = yield* readPaidPurchase(tx, options.tables, operationId);
       const original = sourceCancellation.captured;
       if (
-        current.operation.sourceCancellationRequestId === null ||
+        !current.operation.sourceCancellationConfirmed ||
         (sourceCancellation.request &&
-          current.operation.sourceCancellationRequestId !== sourceCancellation.request.requestId) ||
-        current.operation.pendingRequestId !== null ||
+          purchaseActionRequestId(current.operation, "cancelAtPeriodEnd") !==
+            sourceCancellation.request.requestId) ||
+        current.operation.pendingKind !== null ||
         paid.kind !== "crossCurrency" ||
         paid.operation.sourceSubscriptionId !== original.operation.sourceSubscriptionId ||
         paid.source.id !== original.source.id ||
@@ -614,10 +616,8 @@ const prepareCheckout = Effect.fnUntraced(function* (
       )
         return yield* uncertainCheckout("The captured Plan has no matching Stripe mapping.");
       const now = yield* DateTime.nowAsDate;
-      const requestId = crypto.randomUUID();
       const fields = {
         ...clearPurchaseAction,
-        pendingRequestId: requestId,
         pendingFirstAttemptAt: now,
         pendingSenderRevision: null,
         pendingKind: "checkout" as const,

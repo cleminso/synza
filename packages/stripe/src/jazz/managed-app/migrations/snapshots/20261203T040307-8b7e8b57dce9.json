@@ -364,13 +364,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": [
-            "unresolved",
-            "scheduled",
-            "accepted",
-            "confirmedFailure",
-            "closedWithoutActivation"
-          ]
+          "variants": ["unresolved", "scheduled", "accepted", "closedWithoutActivation"]
         },
         "name": "outcome",
         "nullable": false
@@ -848,13 +842,6 @@
       },
       {
         "column_type": {
-          "type": "Uuid"
-        },
-        "name": "upgradeRequestId",
-        "nullable": true
-      },
-      {
-        "column_type": {
           "type": "Text"
         },
         "name": "upgradeInvoiceId",
@@ -869,24 +856,36 @@
       },
       {
         "column_type": {
-          "type": "Uuid"
+          "type": "Boolean"
         },
-        "name": "scheduleCreateRequestId",
-        "nullable": true
+        "default": {
+          "type": "Boolean",
+          "value": false
+        },
+        "name": "scheduleCreated",
+        "nullable": false
       },
       {
         "column_type": {
-          "type": "Uuid"
+          "type": "Boolean"
         },
-        "name": "scheduleUpdateRequestId",
-        "nullable": true
+        "default": {
+          "type": "Boolean",
+          "value": false
+        },
+        "name": "scheduleUpdated",
+        "nullable": false
       },
       {
         "column_type": {
-          "type": "Uuid"
+          "type": "Boolean"
         },
-        "name": "sourceCancellationRequestId",
-        "nullable": true
+        "default": {
+          "type": "Boolean",
+          "value": false
+        },
+        "name": "sourceCancellationConfirmed",
+        "nullable": false
       },
       {
         "column_type": {
@@ -999,16 +998,14 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": ["scheduleReleased", "cancellationCleared", "cardCollectionConfigured"]
+          "variants": [
+            "scheduleReleased",
+            "cancellationCleared",
+            "cardCollectionConfigured",
+            "removalBeforeCheckout"
+          ]
         },
         "name": "clearancePhase",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Uuid"
-        },
-        "name": "pendingRequestId",
         "nullable": true
       },
       {
@@ -1061,13 +1058,6 @@
           "type": "Text"
         },
         "name": "pendingTargetId",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Integer"
-        },
-        "name": "pendingProrationSecond",
         "nullable": true
       },
       {

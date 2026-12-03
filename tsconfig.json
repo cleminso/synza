@@ -15,6 +15,13 @@
         "inlays": true,
         "overrides": [
           {
+            // Tests use the installed Effect Vitest integration.
+            "include": ["packages/synza/test/**/*.ts"],
+            "options": {
+              "allowedUnstableApis": ["@effect/vitest#it"]
+            }
+          },
+          {
             // The selected CLI uses these version-tested Effect APIs.
             "include": ["packages/cli/**/*.ts"],
             "options": {

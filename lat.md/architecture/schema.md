@@ -36,10 +36,10 @@ Keep owner-local values in the existing tables. Current-period state supports al
 | --- | --- |
 | Current allowance period | Retain `baseConsumed`, `anchorAt`, `periodId`, `periodOrdinal`, and `periodGranted`. Derive the earned limit from immutable inclusion terms and `periodGranted`, then derive remaining units. |
 | Report decisions | Retain Customer, attempt identity, Feature, normalized amount, and success. Derive consumed quantity as the amount on success, otherwise zero. Store no decision timestamp, order, or `deductions`. |
-| Purchase attempts | Core owns admission, occupancy, storage, and replay. Retain the nine fields below; Stripe keeps a separate provider extension. |
+| Purchase attempts | Core owns admission, occupancy, storage, and replay. Retain the fields below; Stripe keeps a separate provider extension. |
 | Accepted coverage | Native `coverageEndsAt` bounds continuous coverage from `effectiveAt` under [[subscriptions#Accepted access]]. |
 
-These are approved representation targets, not validation claims. The [implementation ledger](../../todo.md/subscriptions.md#transition-implementation) owns the cross-package audit refactor. [[stripe#Payment coverage evidence|Stripe payment outcomes]] remain separate from allowance accounting.
+These are approved representation targets, not validation claims. [[stripe#Payment coverage evidence|Stripe payment outcomes]] remain separate from allowance accounting.
 
 Remove generic `recordedAt`, `updatedAt`, and `syncedAt` columns from core and Stripe-owned records. Keep required lifecycle instants, periods, cutoffs, retry origins, purchase `admittedAt`, invoice `createdAt`, and webhook receipt and claim times.
 
@@ -93,9 +93,11 @@ These working physical names represent the responsibilities in [[storage#Billing
 | `synza_report_receipts` | Lasting report decisions while the Customer is retained, including successes and refusals. See [[allowances#Report identity and replay]]. |
 | `synza_purchases` | Core-owned purchase admission, occupancy, and retained replay. See [[purchases#Identity and captured intent]]. |
 
-The purchase record has exactly `id`, `customerId`, `requestKey`, `planVersionId`, `sourceAssignmentId`, `outcome`, `resultAssignmentId`, `admittedAt`, and `terminalReason`. Source, result, and terminal reason are nullable until applicable. No extra refusal-receipt table is selected.
+The purchase record retains `id`, `customerId`, `requestKey`, `planVersionId`, `sourceAssignmentId`, `outcome`, `resultAssignmentId`, `admittedAt`, and `terminalReason`. Source, result, and terminal reason are nullable until applicable. No extra refusal-receipt table is selected.
 
-Derive the requested logical Plan from the retained exact version. Terminal replay may read that version in the transaction; it never selects the current version. Derive selection versus resume from immutable captured assignment identity.
+Derive the requested logical Plan from the retained exact version. Follow [[purchases#Reentry and replay]] for terminal reads. Derive selection versus resume from immutable capture only for unfinished work.
+
+Represent Customer-removal refusal as `closedWithoutActivation` with `terminalReason: "CUSTOMER_REMOVED"`. [[purchases#Retention and closure]] owns closure meaning and request retention.
 
 ### Customer identifiers
 

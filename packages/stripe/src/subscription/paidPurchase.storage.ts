@@ -223,7 +223,7 @@ export const preparePaidPurchase = Effect.fnUntraced(function* (
     return yield* transaction((tx) => readPaidPurchase(tx, options.tables, operationId));
   }
   if (captured.prepared) return { ...captured, kind: captured.kind, fact: captured.prepared };
-  if (captured.operation.pendingRequestId !== null)
+  if (captured.operation.pendingKind !== null)
     return yield* Effect.fail(paidTransitionError("Provider work has no prepared source."));
   const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
     Effect.mapError(() => paidTransitionError("Stripe destination is unavailable.")),
@@ -352,7 +352,7 @@ export const preparePaidPurchase = Effect.fnUntraced(function* (
       if (current.prepared) return yield* readPaidPurchase(tx, options.tables, operationId);
       yield* checkAssignmentObservation(tx, options.tables, captured.observation);
       if (
-        current.operation.pendingRequestId !== null ||
+        current.operation.pendingKind !== null ||
         current.target.id !== captured.target.id ||
         current.targetPriceId !== captured.targetPriceId ||
         current.kind !== captured.kind ||

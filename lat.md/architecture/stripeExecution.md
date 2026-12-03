@@ -31,6 +31,7 @@ Match each completion to its original request. Distinguish confirmed failure fro
 - Each existing owner has at most one pending provider action. Keep only facts that cannot be derived from immutable bindings or accepted progress. Subscription actions retain retry origin, not persisted API/recipe guards. Customer and Catalog actions use the narrower rules below.
 - Derive the method, route, constants, and correlation metadata from the action and frozen bindings. Safe same-key retries across calls reconstruct identical parameters. Current return URLs or provider phase observations cannot replace frozen subscription inputs.
 - Match completion by original request identity. An old completion must not replace, clear, or restore its successor's pending work.
+- Derive each purchase action key as `synza:purchase:v1:<purchaseId>:<actionKind>`. Use the internal purchase UUID in lowercase, not the public purchase key. Each purchase has at most one action of each kind. Retries keep that action's key.
 - Accept retained-request changes atomically with related local state under [[storage#Jazz transaction acceptance|Jazz acceptance]].
 - Retain sufficient original input while an action is unfinished or an SDK sender remains active, including after business acceptance. Retire verified, stopped subscription prerequisites atomically with monotonic accepted progress. Do not keep their wire inputs as completion records.
 - Promote verified fixed subscription correlation to [[stripeSchema#Stripe tables#Subscription linkage|native operation groups]] atomically with the related checkpoint. Accepted readers use those groups, not permanent compact transport JSON.
@@ -42,6 +43,12 @@ Match each completion to its original request. Distinguish confirmed failure fro
 [[stripeSchema#Stripe tables#Retained request context|Stripe schema]] owns request encoding. [[storage#Jazz transaction acceptance|Jazz acceptance]] owns local conflict handling. [[stripe#Remote execution and local acceptance|Stripe]] owns provider retry semantics and uncertainty examples. [[allowances#Report identity and replay|Usage replay]] remains separate from delivery deduplication.
 
 Current-state-only verification requires proof that the original sender cannot still change the observed state. Check this proof before provider reads and recheck it at local acceptance. Causally verified original execution can waive a redundant SDK-stop gate; a result binding alone cannot.
+
+A same-key retry alone does not prove completion. Require a successful correlated result or sufficient proof of original execution. A stopped SDK sender and matching reversible GET state are insufficient. Keep the purchase action blocked without this evidence.
+
+A successful correlated result is a response to the retained request or its same-key retry. Verify its destination, resource identity, and required effect. A verified Stripe event proves original execution only when its request key identifies the retained action and its immutable snapshot establishes the required effect on the bound resource. Mutable metadata alone is not execution proof.
+
+Apply each action's [[stripe#Subscription operations|provider verification rules]]. Immutable terminal resource facts are sufficient only where those rules permit them. Execution or terminal-state evidence does not replace required terms, payment, or local eligibility checks.
 
 Causal verification can permit business acceptance before the SDK sender stops. It does not permit deleting that sender's retained request. Absence can imply completed transport only where enforced write and deletion invariants establish that fact.
 
@@ -99,10 +106,12 @@ Accept preparation before any provider mutation, including cleanup, card configu
 
 - Resume keeps its original source assignment and derives item and Price from the unique accepted source owner. It verifies current clearance without old-period equality.
 - Scheduling and paid-to-Free retain the original boundary.
-- Upgrade retains the original monetary context, period, proration instant, and invoice.
+- Upgrade retains the original monetary context, period, and invoice. Derive its proration second as `floor(firstAttemptAt / 1000)` when admitting the upgrade action after cleanup. Validate that instant within the prepared source period. Do not use purchase admission.
 - Cross-currency replacement retains the source boundary and separately verifies target payment.
 
 First preparation after renewal may use the new period where the action needs one. Keep prepared invoice, period, and anchor facts where required; do not copy immutable source-owner identities. Read-only consumers validate relevant native facts, not an entire retry body. Retryable schedule updates keep their frozen source phase until safe retirement.
+
+Do not revalidate constants built from the action and immutable bindings. Keep ownership, snapshot, retained-input, and provider-evidence checks. Validate frozen schedule inputs under [[stripeSchema#Stripe tables#Retained request context]].
 
 Missing or conflicting preparation blocks dependent mutations. Do not reconstruct the admission-period history from invoices or completed receipts. Delayed coverage verification uses the [[stripe#Payment coverage evidence|original paid invoice and complete provider lines]], not signed periods.
 

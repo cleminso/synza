@@ -9,7 +9,12 @@ import { billingTransaction } from "#jazz/billingTransaction.ts";
 import { activateFreeAssignment } from "./assignment.storage.ts";
 import { notifySubscriptionChange, type SubscriptionCallbacks } from "./callbacks.service.ts";
 import type { PurchaseInput, SubscribeResult } from "./purchase.model.ts";
-import { insertPurchase, purchaseStore, recordPurchaseOutcome } from "./purchase.storage.ts";
+import {
+  insertPurchase,
+  purchaseStore,
+  readPurchase,
+  recordPurchaseOutcome,
+} from "./purchase.storage.ts";
 import {
   preparePurchase,
   resolveCapturedSelection,
@@ -65,15 +70,16 @@ export const selectSubscription = Effect.fnUntraced(function* <E>(
       let selection: PurchaseSelection;
       let retained: PurchaseOperationFacts | undefined;
       if (resolved.kind === "retained") {
-        const operation = resolved.operation;
-        if (operation.outcome === "accepted" || operation.outcome === "scheduled") {
-          return { kind: "local" as const, changed: false, status: operation.outcome };
+        const replay = resolved.operation;
+        if (replay.outcome === "accepted" || replay.outcome === "scheduled") {
+          return { kind: "local" as const, changed: false, status: replay.outcome };
         }
-        if (operation.outcome !== "unresolved") {
+        if (replay.outcome !== "unresolved") {
           return yield* Effect.fail(
             new SynzaError({ code: "CONFLICT", message: "The original purchase is closed." }),
           );
         }
+        const operation = yield* readPurchase(tx, tables, replay);
         if (operation.hasBoundSource) {
           yield* integration.assertExecutable(tx, operation);
           return {

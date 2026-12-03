@@ -37,6 +37,7 @@ Start with [lat.md/lat.md](lat.md/lat.md).
 
 ## Testing
 
+- Do not write tests for now.
 - Place tests by their protected guarantee. Match source responsibility folders, including notification-driven domain tests. Do not split cohesive suites to mirror source files.
 - For rename/move-only changes, preserve assertions, scenarios, fixture exports, and generated data. Update imports, discovery, diagnostics, and evidence links together.
 
@@ -78,15 +79,9 @@ Stop when focused checks cover the agreed guarantees and required validation pas
 
 ## Documentation and progress
 
-- Lat owns contracts. Todo owns durable open work, blockers, and validation gaps. Link to owning documents instead of repeating rules.
+- Lat owns contracts. Link to owning documents instead of repeating rules.
 - Link non-obvious business logic to its owning Lat contract with `// @lat: [[topic#Heading]]` references. Add short comments that explain the reason, business constraints, or important trade-offs. Explain why, not what the code does. Scope guarantee claims to the code being described. Keep the full contract in Lat.
 - Load the `lat-md` skill before changing Lat. Update affected contracts and run `lat check`.
-- Load the `todo` skill when recording progress or assessing readiness.
-- Before planning implementation, follow the [implementation guide](todo.md/index.md) for focus order and cross-package work.
-- Use `todo.md/<responsibility>.md` for stable concepts or responsibilities from Lat, not individual tasks or view folders.
-- Use these names: `customers`, `catalog`, `subscriptions`, `allowances`, `setup`, `billingApi`, `stripeExecution`. Purchase work belongs under `subscriptions`.
-- Reuse existing ledgers. Obtain approval before adding a new responsibility. Create a ledger only when durable work needs tracking, not for every contract.
-- Keep each work item in one ledger. Record its state, completion condition, evidence, and validation limits. Update or close it when resolved.
 - Keep contract questions in Lat. Todo links to them and tracks the work needed to resolve them.
-- Keep documentation to durable contracts, outcomes, evidence links, blockers, and validation limits. Report test counts, command results, review status, and routine session details in responses only.
+- Keep documentation to durable contracts, outcomes, evidence links, blockers, and validation limits.
 - Write documentation in terse Simplified Technical English. Preserve technical identifiers.

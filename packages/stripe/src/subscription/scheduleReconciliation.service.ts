@@ -30,6 +30,7 @@ import {
 } from "./paidTransition.storage.ts";
 import {
   checkOperationCorrelation,
+  purchaseActionRequestId,
   retireAcceptedAction,
   verifiedPaidRequestCorrelation,
 } from "./purchase.storage.ts";
@@ -105,7 +106,8 @@ const readBinding = Effect.fnUntraced(function* (
       ? []
       : decoded.filter(
           ({ operation, request }) =>
-            operation.scheduleCreateRequestId === input.requestKey ||
+            (operation.scheduleCreated &&
+              purchaseActionRequestId(operation, "createSchedule") === input.requestKey) ||
             (request?.step === "createSchedule" && request.requestId === input.requestKey),
         );
   // A creation key identifies one execution even when later operations reuse
@@ -205,7 +207,8 @@ const readBinding = Effect.fnUntraced(function* (
       operation.originalScheduleId !== input.scheduleId &&
       create?.observedResourceId !== input.scheduleId &&
       (input.requestKey === null ||
-        (operation.scheduleCreateRequestId !== input.requestKey &&
+        ((!operation.scheduleCreated ||
+          purchaseActionRequestId(operation, "createSchedule") !== input.requestKey) &&
           create?.requestId !== input.requestKey))) ||
     (update && operation.originalScheduleId !== input.scheduleId)
   )
@@ -214,18 +217,18 @@ const readBinding = Effect.fnUntraced(function* (
     if (completed) {
       if (
         operation.originalScheduleId !== input.scheduleId ||
-        !operation.scheduleUpdateRequestId ||
+        !operation.scheduleUpdated ||
         (input.metadataRequestId !== null &&
-          input.metadataRequestId !== operation.scheduleUpdateRequestId) ||
+          input.metadataRequestId !== purchaseActionRequestId(operation, "updateSchedule")) ||
         (input.type === "subscription_schedule.created" &&
-          (!operation.scheduleCreateRequestId ||
-            input.requestKey !== operation.scheduleCreateRequestId))
+          (!operation.scheduleCreated ||
+            input.requestKey !== purchaseActionRequestId(operation, "createSchedule")))
       )
         return yield* Effect.fail(unknownEvidence());
       return { kind: "completed" as const, create, update };
     }
     if (!update) {
-      if (!create && operation.scheduleUpdateRequestId) {
+      if (!create && operation.scheduleUpdated) {
         const boundary = operation.preparedSourcePeriodEndsAt?.getTime();
         const startsAt = operation.preparedSourcePeriodStartsAt?.getTime();
         const start = boundary === undefined ? Option.none() : DateTime.make(boundary);
@@ -243,7 +246,7 @@ const readBinding = Effect.fnUntraced(function* (
           metadata: {
             operationId: operation.id,
             planVersionId: operation.planVersionId,
-            requestId: operation.scheduleUpdateRequestId,
+            requestId: purchaseActionRequestId(operation, "updateSchedule"),
           },
           expectedEnd:
             DateTime.toEpochMillis(
@@ -494,6 +497,12 @@ const readProviderFacts = Effect.fnUntraced(function* (
   )
     return yield* Effect.fail(unknownEvidence());
   const { captured } = binding;
+  if (
+    captured.update &&
+    captured.update.observedResourceId === undefined &&
+    event.requestKey !== captured.update.requestId
+  )
+    return yield* Effect.fail(unknownEvidence());
   if (captured.kind === "configured") {
     if (
       !matchesConfigured(terms, captured) ||
@@ -510,7 +519,10 @@ const readProviderFacts = Effect.fnUntraced(function* (
     // Creation correlation is independent of historical phase conformity.
     if (
       event.type === "subscription_schedule.created" &&
-      event.requestKey !== (binding.operation.scheduleCreateRequestId ?? captured.create?.requestId)
+      event.requestKey !==
+        (binding.operation.scheduleCreated
+          ? purchaseActionRequestId(binding.operation, "createSchedule")
+          : captured.create?.requestId)
     )
       return yield* Effect.fail(unknownEvidence());
   } else if (captured.kind === "creation") {
@@ -666,8 +678,8 @@ const acceptScheduleReconciliation = Effect.fnUntraced(function* (
     }
     yield* tx.update(tables.synza_stripe_subscription, current.operation.stripeId, {
       originalScheduleId: correlatedOperation.originalScheduleId,
-      scheduleCreateRequestId: correlatedOperation.scheduleCreateRequestId,
-      scheduleUpdateRequestId: correlatedOperation.scheduleUpdateRequestId,
+      scheduleCreated: correlatedOperation.scheduleCreated,
+      scheduleUpdated: correlatedOperation.scheduleUpdated,
       ...(confirmedRequest
         ? confirmedRequest.senderRevision
           ? clearPurchaseAction

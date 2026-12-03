@@ -49,15 +49,15 @@ export const stripeTables = {
       {
         /** Core owns captured intent and outcome; this row owns provider work. */
         purchaseId: s.uuid(),
-        /** Verified original upgrade request and invoice, accepted together. */
-        upgradeRequestId: s.uuid().optional(),
+        /** Verified original upgrade invoice. */
         upgradeInvoiceId: s.string().optional(),
         /** Original schedule identity; observed linkage below can later clear. */
         originalScheduleId: s.string().optional(),
-        scheduleCreateRequestId: s.uuid().optional(),
-        scheduleUpdateRequestId: s.uuid().optional(),
+        /** Creation provenance is independent of a reused schedule binding. */
+        scheduleCreated: s.boolean().default(false),
+        scheduleUpdated: s.boolean().default(false),
         /** Verified original source period-end cancellation. */
-        sourceCancellationRequestId: s.uuid().optional(),
+        sourceCancellationConfirmed: s.boolean().default(false),
         /** Remote Subscription; several operation rows can share this ID. */
         subscriptionId: s.string().optional(),
         /** Remote schedule, when the selected operation uses one. */
@@ -102,7 +102,6 @@ export const stripeTables = {
           )
           .optional(),
         /** One pending action; stable intent and verified resource bindings remain above. */
-        pendingRequestId: s.uuid().optional(),
         pendingFirstAttemptAt: s.timestamp().optional(),
         /** A fresh stopped revision fences observations across retries of the same request. */
         pendingSenderRevision: s.uuid().optional(),
@@ -121,7 +120,6 @@ export const stripeTables = {
         pendingSuccessUrl: s.string().optional(),
         pendingCancelUrl: s.string().optional(),
         pendingTargetId: s.string().optional(),
-        pendingProrationSecond: s.int().optional(),
         /** Frozen provider settings have variable keys; action readers validate the group. */
         pendingSourcePhase: s.json().optional(),
       },

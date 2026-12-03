@@ -100,12 +100,7 @@ export type CustomerTables = Pick<CatalogTables, "synza_products" | "synza_produ
       readonly planVersionId: string;
       readonly sourceAssignmentId: string | null;
       readonly resultAssignmentId: string | null;
-      readonly outcome:
-        | "unresolved"
-        | "scheduled"
-        | "accepted"
-        | "confirmedFailure"
-        | "closedWithoutActivation";
+      readonly outcome: "unresolved" | "scheduled" | "accepted" | "closedWithoutActivation";
     },
     unknown
   >;

@@ -4,7 +4,11 @@ import type { JazzTransaction } from "jazz-tools/effect";
 import { SynzaError } from "synza/error";
 
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
-import { checkOperationCorrelation, readPurchaseOperations } from "./purchase.storage.ts";
+import {
+  checkOperationCorrelation,
+  purchaseActionRequestId,
+  readPurchaseOperations,
+} from "./purchase.storage.ts";
 import type { PurchaseOperation } from "./purchase.storage.ts";
 import { readPurchaseActionIdentity } from "./purchase.storage.ts";
 import { readPreparedSource } from "./subscriptionFacts.ts";
@@ -23,7 +27,7 @@ export const readUpgradeAction = Effect.fnUntraced(function* (operation: Purchas
   return yield* Effect.try({
     try: () => {
       const source = readPreparedSource(operation, true);
-      const prorationDate = operation.pendingProrationSecond;
+      const prorationDate = Math.floor(base.firstAttemptAt.getTime() / 1000);
       if (
         !operation.accountId ||
         operation.livemode === null ||
@@ -78,7 +82,9 @@ export const readUpgradeNotificationBinding = Effect.fnUntraced(function* (
     const action = yield* readUpgradeAction(operation);
     yield* checkOperationCorrelation(operation, action).pipe(Effect.mapError(unknown));
     const request = action;
-    const requestId = operation.upgradeRequestId ?? request?.requestId;
+    const requestId = operation.upgradeInvoiceId
+      ? purchaseActionRequestId(operation, "upgrade")
+      : request?.requestId;
     const invoiceId = operation.upgradeInvoiceId ?? request?.observedResourceId;
     if (!requestId) {
       if (
@@ -89,7 +95,11 @@ export const readUpgradeNotificationBinding = Effect.fnUntraced(function* (
         return yield* Effect.fail(unknown());
       continue;
     }
-    if (operation.outcome === "unresolved" && !invoiceId) unboundUpgrade = true;
+    const removalClosure =
+      customer.removalId !== null &&
+      operation.outcome === "closedWithoutActivation" &&
+      operation.terminalReason === "CUSTOMER_REMOVED";
+    if ((operation.outcome === "unresolved" || removalClosure) && !invoiceId) unboundUpgrade = true;
     const exactInvoice = input.invoiceId !== null && invoiceId === input.invoiceId;
     const exactRequest =
       requestId === input.requestKey ||
@@ -103,7 +113,9 @@ export const readUpgradeNotificationBinding = Effect.fnUntraced(function* (
       continue;
     }
     if (operation.outcome === "accepted" || operation.outcome === "closedWithoutActivation") {
-      if (!operation.upgradeRequestId || !operation.upgradeInvoiceId)
+      // @lat: [[purchases#Retention and closure]]
+      // Removal cleanup needs the original action, not proof of upgrade payment.
+      if (!operation.upgradeInvoiceId && !(removalClosure && request && exactRequest))
         return yield* Effect.fail(unknown());
     } else {
       if (!request) return yield* Effect.fail(unknown());

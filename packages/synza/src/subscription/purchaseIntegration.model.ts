@@ -17,12 +17,7 @@ export type PurchaseOperationFacts = {
   readonly requestKey: string;
   readonly requestedTransition: "selectPlan" | "resume";
   readonly requestedPlanId: string | null;
-  readonly outcome:
-    | "unresolved"
-    | "scheduled"
-    | "accepted"
-    | "confirmedFailure"
-    | "closedWithoutActivation";
+  readonly outcome: "unresolved" | "scheduled" | "accepted" | "closedWithoutActivation";
   readonly sourceAssignmentId: string | null;
   readonly resultAssignmentId: string | null;
   readonly admittedAt: Date;
@@ -94,13 +89,13 @@ export type PurchaseStore<E> = {
     tx: JazzTransaction,
     customerId: string,
     requestKey: string,
-  ) => Effect.Effect<readonly PurchaseOperationFacts[], E>;
+  ) => Effect.Effect<readonly (PurchaseRow & { readonly requestedPlanId: string })[], E>;
   readonly list: (
     tx: JazzTransaction,
     customerId: string,
     excludedOperationId: string | undefined,
   ) => Effect.Effect<
-    readonly (PurchaseOperationFacts & {
+    readonly (PurchaseRow & {
       readonly hasUnresolvedRequests: boolean;
     })[],
     E

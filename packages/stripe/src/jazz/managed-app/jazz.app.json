@@ -2,7 +2,7 @@
   "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "a759a58558a83b135c104a1ff0308f9140dc15e375ea2b86aa8bfc27e2c68075"
+    "sha256": "a525962357b63cc731f0e9524f820b31dfac24c39625fcc8337f0df664f6b6b8"
   },
   "tables": {
     "synza_customers": {
@@ -87,15 +87,7 @@
         "requestKey": "string",
         "planVersionId": "uuid",
         "sourceAssignmentId": "uuid?",
-        "outcome": {
-          "enum": [
-            "unresolved",
-            "scheduled",
-            "accepted",
-            "confirmedFailure",
-            "closedWithoutActivation"
-          ]
-        },
+        "outcome": { "enum": ["unresolved", "scheduled", "accepted", "closedWithoutActivation"] },
         "resultAssignmentId": "uuid?",
         "admittedAt": "timestamp",
         "terminalReason": "string?"
@@ -205,12 +197,11 @@
     "synza_stripe_subscription": {
       "columns": {
         "purchaseId": "uuid",
-        "upgradeRequestId": "uuid?",
         "upgradeInvoiceId": "string?",
         "originalScheduleId": "string?",
-        "scheduleCreateRequestId": "uuid?",
-        "scheduleUpdateRequestId": "uuid?",
-        "sourceCancellationRequestId": "uuid?",
+        "scheduleCreated": { "type": "boolean", "default": false },
+        "scheduleUpdated": { "type": "boolean", "default": false },
+        "sourceCancellationConfirmed": { "type": "boolean", "default": false },
         "subscriptionId": "string?",
         "subscriptionScheduleId": "string?",
         "status": {
@@ -238,10 +229,14 @@
         "preparedSourcePeriodEndsAt": "timestamp?",
         "preparedSourceBillingCycleAnchorAt": "timestamp?",
         "clearancePhase": {
-          "enum": ["scheduleReleased", "cancellationCleared", "cardCollectionConfigured"],
+          "enum": [
+            "scheduleReleased",
+            "cancellationCleared",
+            "cardCollectionConfigured",
+            "removalBeforeCheckout"
+          ],
           "optional": true
         },
-        "pendingRequestId": "uuid?",
         "pendingFirstAttemptAt": "timestamp?",
         "pendingSenderRevision": "uuid?",
         "pendingKind": {
@@ -260,7 +255,6 @@
         "pendingSuccessUrl": "string?",
         "pendingCancelUrl": "string?",
         "pendingTargetId": "string?",
-        "pendingProrationSecond": "int?",
         "pendingSourcePhase": { "json": true, "optional": true }
       },
       "relations": { "purchase": { "rel": "synza_purchases", "column": "purchaseId" } },

@@ -14,6 +14,7 @@ import {
   checkOperationCorrelation,
   clearanceReached,
   clearPurchaseAction,
+  purchaseActionRequestId,
   readPurchaseSender,
   readPurchaseOperations,
 } from "#subscription/purchase.storage.ts";
@@ -213,7 +214,9 @@ export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
     if (!current.association?.stripeCustomerId && current.association?.action)
       return yield* unknownOutcome("Stripe Customer creation is unconfirmed.");
     const unsentCheckoutIds = current.deleteAdmitted
-      ? current.rows.filter((row) => row.clearancePhase === "removalBeforeCheckout").map((row) => row.id)
+      ? current.rows
+          .filter((row) => row.clearancePhase === "removalBeforeCheckout")
+          .map((row) => row.id)
       : current.rows
           .filter((row) => isUnsentCheckout(row) && !row.sourceSubscriptionId)
           .map((row) => row.id);
@@ -221,7 +224,7 @@ export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
       if (row.outcome !== "unresolved") continue;
       const unsent = unsentCheckoutIds.includes(row.id);
       yield* recordPurchaseOutcome(tx, tables, row.id, {
-        outcome: unsent ? "closedWithoutActivation" : "confirmedFailure",
+        outcome: "closedWithoutActivation",
         resultAssignmentId: row.resultAssignmentId,
         terminalReason: unsent ? "REMOVAL_BEFORE_CHECKOUT" : "CUSTOMER_REMOVED",
       });
@@ -287,12 +290,11 @@ export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
     ),
   );
   for (const purchase of purchases) {
-    if (purchase.outcome !== "unresolved" && purchase.pendingRequestId === null) continue;
+    if (purchase.outcome !== "unresolved" && purchase.pendingKind === null) continue;
     if (purchase.pendingKind === "createSchedule" && !purchase.originalScheduleId) {
       if (
         !connection ||
         !association?.stripeCustomerId ||
-        !purchase.pendingRequestId ||
         !purchase.pendingSenderRevision ||
         !sameCustomerDestination(purchase, connection)
       )
@@ -300,7 +302,7 @@ export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
       const created = yield* recoverScheduleCreation(
         connection.stripe,
         connection.livemode,
-        purchase.pendingRequestId,
+        purchaseActionRequestId(purchase, "createSchedule"),
       ).pipe(Effect.mapError(() => unknownOutcome("Original schedule creation is unconfirmed.")));
       if (
         !created ||
@@ -318,7 +320,9 @@ export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
           if (
             rows.length !== 1 ||
             !current ||
-            current.pendingRequestId !== purchase.pendingRequestId ||
+            current.pendingKind !== purchase.pendingKind ||
+            current.pendingFirstAttemptAt?.getTime() !==
+              purchase.pendingFirstAttemptAt?.getTime() ||
             current.pendingSenderRevision !== purchase.pendingSenderRevision ||
             current.sourceSubscriptionId !== purchase.sourceSubscriptionId ||
             current.sourceAssignmentId !== purchase.sourceAssignmentId ||
@@ -327,7 +331,7 @@ export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
             return yield* unknownOutcome("Original schedule creation changed during recovery.");
           yield* tx.update(tables.synza_stripe_subscription, current.stripeId, {
             originalScheduleId: created.id,
-            scheduleCreateRequestId: purchase.pendingRequestId,
+            scheduleCreated: true,
             ...clearPurchaseAction,
           });
         }),

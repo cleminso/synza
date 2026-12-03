@@ -176,7 +176,9 @@ const decodeUpgrade = Effect.fnUntraced(function* (state: State) {
   };
   const item = { id: context.itemId, price: state.targetMapping.stripePriceId! };
   const prorationDate =
-    state.operation.pendingKind === "upgrade" ? state.operation.pendingProrationSecond : null;
+    state.operation.pendingKind === "upgrade"
+      ? Math.floor(request.firstAttemptAt.getTime() / 1000)
+      : null;
   if (prorationDate === null) return yield* Effect.fail(unknown());
   return { request, context, prorationDate, item };
 });
@@ -259,7 +261,6 @@ const sendStep = Effect.fnUntraced(function* (
 
 const configureCardCollection = Effect.fnUntraced(function* (
   options: Options,
-  stripe: Stripe,
   state: State,
   store: PaidTransitionStore,
   subscription: Stripe.Subscription,
@@ -282,12 +283,9 @@ const configureCardCollection = Effect.fnUntraced(function* (
   // State-only recovery cannot race a sender that can still change collection.
   const stoppedAt = prepared.request.senderRevision;
   if (!prepared.send && !stoppedAt) return yield* Effect.fail(unknown());
-  const observed = prepared.send
-    ? yield* sendStep(options, store, prepared.request, subscription.id, state.operation)
-    : yield* Effect.tryPromise({
-        try: () => stripe.subscriptions.retrieve(subscription.id, {}, stripeRequestOptions),
-        catch: unknown,
-      });
+  const request = prepared.send ? prepared.request : yield* store.claimRetry(prepared.request);
+  if (!request) return yield* Effect.fail(unknown());
+  const observed = yield* sendStep(options, store, request, subscription.id, state.operation);
   if (
     observed.id !== subscription.id ||
     resourceId(observed.customer) !== state.association.stripeCustomerId ||
@@ -304,12 +302,7 @@ const configureCardCollection = Effect.fnUntraced(function* (
     observed.payment_settings.payment_method_types[0] !== "card"
   )
     return yield* Effect.fail(unknown());
-  yield* store.confirm(
-    prepared.request,
-    observed.id,
-    undefined,
-    prepared.send ? undefined : (stoppedAt ?? undefined),
-  );
+  yield* store.confirm(prepared.request, observed.id);
   return observed;
 });
 
@@ -371,7 +364,6 @@ export const continueUpgradePurchase = Effect.fnUntraced(function* (
     );
     const subscription = yield* configureCardCollection(
       options,
-      stripe,
       state,
       store,
       cleaned.subscription,
@@ -395,7 +387,6 @@ export const continueUpgradePurchase = Effect.fnUntraced(function* (
       kind: "upgrade",
       targetResourceId: subscription.id,
       priceId: state.targetMapping.stripePriceId!,
-      prorationSecond: Math.floor(now.getTime() / 1000),
     });
     if (prepared.send) {
       const result = yield* sendStep(
@@ -420,7 +411,6 @@ export const continueUpgradePurchase = Effect.fnUntraced(function* (
         const current = yield* transaction(options, (tx) => readUpgrade(tx, options, operationId));
         if (
           current.operation.outcome === "accepted" &&
-          current.operation.upgradeRequestId === prepared.request.requestId &&
           current.operation.upgradeInvoiceId === invoiceId
         )
           return { changed: false, result: acceptedResult };

@@ -212,13 +212,7 @@ export const billingTables = {
         requestKey: s.string(),
         planVersionId: s.uuid(),
         sourceAssignmentId: s.uuid().optional(),
-        outcome: s.enum(
-          "unresolved",
-          "scheduled",
-          "accepted",
-          "confirmedFailure",
-          "closedWithoutActivation",
-        ),
+        outcome: s.enum("unresolved", "scheduled", "accepted", "closedWithoutActivation"),
         resultAssignmentId: s.uuid().optional(),
         /** Admission chronology survives delayed, backdated source termination. */
         admittedAt: s.timestamp(),

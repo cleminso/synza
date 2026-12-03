@@ -5,8 +5,15 @@ import { billingOperationError, SynzaError } from "synza/error";
 import { billingTransaction } from "synza/jazz";
 
 import type { StripeCustomerTables } from "#customer/customer.storage.ts";
-import { type PurchaseRequest as RequestStep } from "#subscription/paidTransition.storage.ts";
-import { checkOperationCorrelation, retireAcceptedAction } from "#subscription/purchase.storage.ts";
+import {
+  buildCheckoutParameters,
+  type PurchaseRequest as RequestStep,
+} from "#subscription/paidTransition.storage.ts";
+import {
+  checkOperationCorrelation,
+  purchaseActionRequestId,
+  retireAcceptedAction,
+} from "#subscription/purchase.storage.ts";
 import {
   type PurchaseOperation,
   type PurchaseTables,
@@ -57,7 +64,7 @@ export function isUnsentCheckout(
     | "subscriptionId"
     | "subscriptionScheduleId"
     | "resultAssignmentId"
-    | "pendingRequestId"
+    | "pendingKind"
   >,
 ) {
   return (
@@ -67,7 +74,7 @@ export function isUnsentCheckout(
     operation.subscriptionId === null &&
     operation.subscriptionScheduleId === null &&
     operation.resultAssignmentId === null &&
-    operation.pendingRequestId === null
+    operation.pendingKind === null
   );
 }
 
@@ -174,82 +181,43 @@ export const readCheckoutPurchase = Effect.fnUntraced(function* (
   };
 });
 
-const CheckoutOwnershipParametersSchema = Schema.Struct({
-  mode: Schema.Literal("subscription"),
-  customer: Schema.NonEmptyString,
-  client_reference_id: Schema.String,
-  metadata: Schema.Record(Schema.String, Schema.String),
-  subscription_data: Schema.Struct({ metadata: Schema.Record(Schema.String, Schema.String) }),
-});
-
-const CheckoutParametersSchema = Schema.Struct({
-  ...CheckoutOwnershipParametersSchema.fields,
-  currency: Schema.Literals(["usd", "eur"]),
-  allowed_payment_method_types: Schema.Array(Schema.Literal("card")),
-  adaptive_pricing: Schema.Struct({ enabled: Schema.Literal(false) }),
-  allow_promotion_codes: Schema.Literal(false),
-  line_items: Schema.Array(
-    Schema.Struct({ price: Schema.NonEmptyString, quantity: Schema.Literal(1) }),
-  ),
-  success_url: Schema.String,
-  cancel_url: Schema.String,
-  discounts: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        coupon: Schema.optionalKey(Schema.String),
-        promotion_code: Schema.optionalKey(Schema.String),
-      }),
-    ),
-  ),
-});
-
-export const decodeCheckoutOwnershipRequest = Effect.fnUntraced(function* (
-  state: Effect.Success<ReturnType<typeof readCheckoutOwnership>>,
-  request: RequestStep,
-) {
-  const parameters = yield* Schema.decodeUnknownEffect(CheckoutOwnershipParametersSchema)(
-    request.parameters,
-  ).pipe(Effect.mapError(() => checkoutError("Frozen Checkout parameters are invalid.")));
-  const metadata = parameters.metadata;
-  const subscriptionMetadata = parameters.subscription_data.metadata;
-  if (
-    !request.accountId ||
-    typeof request.livemode !== "boolean" ||
-    !request.firstAttemptAt ||
-    parameters.client_reference_id !== state.operation.id ||
-    metadata[operationMetadataKey] !== state.operation.id ||
-    metadata[versionMetadataKey] !== state.operation.planVersionId ||
-    metadata[requestMetadataKey] !== request.requestId ||
-    subscriptionMetadata[operationMetadataKey] !== state.operation.id ||
-    subscriptionMetadata[versionMetadataKey] !== state.operation.planVersionId ||
-    subscriptionMetadata[requestMetadataKey] !== request.requestId
-  ) {
-    return yield* uncertainCheckout("Frozen Checkout identity is inconsistent.");
-  }
-  return parameters;
-});
-
 export const decodeCheckoutRequest = Effect.fnUntraced(function* (
   state: Effect.Success<ReturnType<typeof readCheckoutPurchase>>,
   request: RequestStep,
 ) {
-  yield* decodeCheckoutOwnershipRequest(state, request);
-  const parameters = yield* Schema.decodeUnknownEffect(CheckoutParametersSchema, {
-    onExcessProperty: "error",
-  })(request.parameters).pipe(
-    Effect.mapError(() => checkoutError("Frozen Checkout parameters are invalid.")),
-  );
   if (
-    parameters.line_items.length !== 1 ||
-    parameters.allowed_payment_method_types.length !== 1 ||
-    parameters.currency !== state.target.currency ||
-    !parameters.metadata[productMetadataKey] ||
-    Object.keys(parameters.metadata).some(
-      (key) => parameters.metadata[key] !== parameters.subscription_data.metadata[key],
-    )
-  )
+    request.accountId !== state.operation.accountId ||
+    request.livemode !== state.operation.livemode ||
+    request.requestId !== purchaseActionRequestId(state.operation, "checkout")
+  ) {
     return yield* uncertainCheckout("Frozen Checkout identity is inconsistent.");
-  return parameters;
+  }
+  const { stripeCustomerId, target, mapping, operation } = state;
+  const successUrl = request.parameters.success_url;
+  const cancelUrl = request.parameters.cancel_url;
+  if (
+    !stripeCustomerId ||
+    !target.currency ||
+    !mapping.stripePriceId ||
+    !mapping.stripeProductId ||
+    request.parameters.customer !== stripeCustomerId ||
+    typeof successUrl !== "string" ||
+    !successUrl ||
+    typeof cancelUrl !== "string" ||
+    !cancelUrl
+  )
+    return yield* uncertainCheckout("Frozen Checkout inputs are incomplete.");
+  return buildCheckoutParameters({
+    operationId: operation.id,
+    planVersionId: operation.planVersionId,
+    requestId: request.requestId,
+    stripeCustomerId,
+    currency: target.currency,
+    priceId: mapping.stripePriceId,
+    productId: mapping.stripeProductId,
+    successUrl,
+    cancelUrl,
+  });
 });
 
 export const finishCheckoutSender = Effect.fnUntraced(function* (

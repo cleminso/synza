@@ -30,16 +30,11 @@ function assertPendingAction(row: SynzaStripeSubscription) {
     case "releaseSchedule":
       valid = Schema.is(Schema.NonEmptyString)(row.pendingTargetId);
       break;
-    case "upgrade":
-      valid =
-        row.pendingProrationSecond !== null &&
-        Number.isSafeInteger(row.pendingProrationSecond) &&
-        row.pendingProrationSecond >= 0;
-      break;
     case "updateSchedule":
       valid = Schema.is(Schema.JsonObject)(row.pendingSourcePhase);
       break;
     case "clearCancellation":
+    case "upgrade":
     case "configureCardCollection":
     case "createSchedule":
     case "cancelAtPeriodEnd":
@@ -54,7 +49,6 @@ function assertPendingAction(row: SynzaStripeSubscription) {
     (row.pendingKind !== "checkout" &&
       (row.pendingSuccessUrl !== null || row.pendingCancelUrl !== null)) ||
     (row.pendingKind !== "releaseSchedule" && row.pendingTargetId !== null) ||
-    (row.pendingKind !== "upgrade" && row.pendingProrationSecond !== null) ||
     (row.pendingKind !== "updateSchedule" && row.pendingSourcePhase !== null)
   )
     throw new SynzaError({

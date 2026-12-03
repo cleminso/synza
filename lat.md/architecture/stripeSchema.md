@@ -37,7 +37,7 @@ Keep fixed billing and recovery facts in inline columns on their existing owners
 | Webhook recovery | Inline identity, scope, kind, correlation, and terminal resource keys; no retained renewal line collection. |
 | Terminal resource facts | Native shared receipt keys preserve detachment and completed draft deletion without full historical input. |
 
-These are approved representation targets. The [implementation ledger](../../todo.md/subscriptions.md#transition-implementation) records outcomes and validation limits. Core purchase persistence replaces copied purchase facts. Serializable acceptance groups related fields; validate complete groups, ordered periods, and exact Stripe seconds.
+These are approved representation targets, not validation claims. Core purchase persistence replaces copied purchase facts. Serializable acceptance groups related fields. Validate complete groups, ordered periods, and exact Stripe seconds.
 
 ## Stripe tables
 
@@ -75,9 +75,9 @@ Do not assume zero amounts, provider statuses, or cancellation settings before v
 
 Customer associations, subscription extensions, and version mappings each keep one bounded pending action in inline columns. Only the variable schedule source phase uses JSON. These values are not request history.
 
-- A stable request identity identifies one action, not the owning billing operation or Stripe's diagnostic Request ID.
+- A stable derived purchase request identity identifies one semantic action, not the public purchase key or Stripe's diagnostic Request ID. Use [[stripeExecution#Completion and recovery|purchase action keys]]; store no separate request UUID.
 - The owner action selects routing and fixed parameters. Do not infer it from mutable provider metadata.
-- Subscription request execution keeps native request identity, retry origin, and nullable UUID sender revision. Inline kind and input columns retain only facts required by that action. Store no pending API/recipe guards, outcome, Product, or Price.
+- Subscription execution derives request identity from internal purchase identity and action kind. Retain retry origin and nullable UUID sender revision. Inline kind and input columns retain only required facts. Store no pending API/recipe guards, outcome, Product, or Price.
 - Customer actions reuse permanent association scope and keep phase, a fresh attempt token, stopped state, and explicit cleanup targets where needed. Native association and phase encode creation and deletion results without pending outcome or result columns.
 - Catalog keeps pending phase and original Product name. Derive request identity from its claim and phase; accepted mappings retain results.
 - Preserve destination, original execution input, and resource identity needed for recovery. Reuse immutable owner bindings instead of copying them into a transport envelope.
@@ -134,11 +134,11 @@ The admitted Customer DELETE action retains its existing prerequisite barrier an
 | --- | --- | --- | --- |
 | `id` | UUID | Native Jazz identity | Identify the provider extension. |
 | `purchaseId` | Core purchase reference | Synza relation | Resolve immutable capture and the retained outcome without copied core columns. |
-| `upgradeRequestId`, `upgradeInvoiceId` | Nullable native strings | Verified original upgrade request and invoice | Bind the original invoice to its request. Both are present or absent; `latest_invoice` is not a substitute. |
+| `upgradeInvoiceId` | String or null | Verified original upgrade invoice | Bind the invoice to the derived upgrade-action key; `latest_invoice` is not a substitute. |
 | `originalScheduleId` | String or null | Verified original schedule binding | Preserve immutable schedule identity independently of the current observed association. |
-| `scheduleCreateRequestId` | String or null | Verified schedule-creation checkpoint | Correlate original creation when applicable. Reusing an existing schedule leaves this absent. Requires `originalScheduleId`. |
-| `scheduleUpdateRequestId` | String or null | Verified schedule-update checkpoint | Retain the original verified update request. Requires `originalScheduleId`. |
-| `sourceCancellationRequestId` | String or null | Verified source-cancellation checkpoint | Bind confirmed cancellation to the existing prepared source and frozen boundary. Do not write on submission alone. |
+| `scheduleCreated` | Boolean, default false | Verified schedule-creation checkpoint | Correlate original creation through the derived key. Reuse leaves this false. True requires `originalScheduleId`. |
+| `scheduleUpdated` | Boolean, default false | Verified schedule-update checkpoint | Record the verified original update. True requires `originalScheduleId`. |
+| `sourceCancellationConfirmed` | Boolean, default false | Verified source-cancellation checkpoint | Bind confirmed cancellation to the prepared source and frozen boundary. Submission alone cannot set it. |
 | `subscriptionId` | String or null | `Subscription.id` | Identify the remote target subscription when known. |
 | `subscriptionScheduleId` | String or null | `Subscription.schedule`, or `SubscriptionSchedule.id` from the selected operation | Observe the current schedule association. This mutable observation does not replace `originalScheduleId`. |
 | `status` | Stripe Subscription status or null | `Subscription.status` | Record verified provider state, not local access. |
@@ -150,16 +150,16 @@ The admitted Customer DELETE action retains its existing prerequisite barrier an
 | `preparedSourcePeriodStartsAt`, `preparedSourcePeriodEndsAt`, `preparedSourceBillingCycleAnchorAt` | Nullable native timestamps | First verified action-specific source preparation | Retain original period, boundary, or anchor only where the action requires it. Resume does not require an old period. |
 | `observationRevision` | UUID or null | Accepted mutable observation | Fence competing observations on the unique creating owner, including equal-value writes. |
 | `clearancePhase` | Native phase or null | Accepted prerequisite progress | Preserve paid cleanup progress or `removalBeforeCheckout` proof. The removal marker is not an ordered paid phase. |
-| `pendingRequestId` | UUID or null | Original provider request identity | Preserve one action's retry identity. |
 | `pendingFirstAttemptAt` | Timestamp or null | Original retry origin | Preserve the provider retry window. |
 | `pendingSenderRevision` | UUID or null | Sender ownership | Fence sender-state changes. |
 | `pendingKind` | Nullable native string enum | Pending action | Select `checkout`, `releaseSchedule`, `upgrade`, `updateSchedule`, `clearCancellation`, `configureCardCollection`, `createSchedule`, or `cancelAtPeriodEnd`. |
 | `pendingSuccessUrl`, `pendingCancelUrl` | Nullable native strings | Frozen Checkout destinations | Reconstruct identical Checkout parameters. Both are required only for `checkout`. |
 | `pendingTargetId` | String or null | Frozen schedule identity | Required only for `releaseSchedule`. |
-| `pendingProrationSecond` | Nonnegative integer or null | Frozen Stripe proration instant | Required only for `upgrade`. |
 | `pendingSourcePhase` | Plain `s.json()` object or null | Frozen variable schedule phase | Required only for `updateSchedule`; validate the object internally. |
 
-The core purchase ID is the operation identity used for correlation. Its Customer-scoped key is distinct from a provider request-step UUID or Stripe retry key. Several local assignments can share one Stripe Subscription ID; it is not unique here.
+Derive the [[stripeExecution#Completion and recovery|Stripe retry key]] from the internal purchase ID and action kind. Store no separate request identity. Several local assignments can share one Stripe Subscription ID.
+
+Derive upgrade proration from `pendingFirstAttemptAt` under [[stripeExecution#Subscription change coordination]].
 
 [[storage#Purchase admission|Core admission]] accepts key, source, and exact target together before provider work. Derive logical Plan identity from the retained version and transition from immutable capture. Terminal replay can read that exact version; it never chooses the current version.
 
@@ -171,19 +171,19 @@ Resolve exactly one accepted creating source owner through the captured source a
 
 Pending actions derive target Product and Price from the verified exact-version mapping. Native result bindings and monotonic prerequisite progress establish verification; store no pending outcome. Retire verified, stopped prerequisite inputs atomically with progress. Reentry checks current state or conflicts instead of repeating completed work.
 
-The six pending-action columns form one validated group. Unused inputs must be null. Retiring an action clears all six columns atomically with its request-state retirement, subject to sender-stop retention.
+Pending action kind, retry origin, sender revision, and action-specific inputs form one validated group. Unused inputs must be null. Clear the group atomically only when sender-stop retention permits it. Validate frozen source-phase metadata, tax settings, and discounts. Do not replace them with constants.
 
 Use one nullable UUID sender revision for subscription actions. Changing sender state changes the revision, which fences acceptance against intervening state changes. Do not replace this fence with a Boolean or retain a sender-stop timestamp.
 
 Commercial and inclusion terms remain on the referenced exact Plan versions.
 
-Accept native verified correlation and its related local checkpoint together. Reject partial upgrade pairs and changed established bindings. Derive every operation read and request destination from the retained Stripe Customer association's immutable `accountId` and `livemode`, not current configuration. Store no operation scope copy. Retain the association through cleanup.
+Accept native verified correlation and its related local checkpoint together. Reject changed established bindings. Derive every operation read and request destination from the retained Stripe Customer association's immutable `accountId` and `livemode`, not current configuration. Store no operation scope copy. Retain the association through cleanup.
 
-`originalScheduleId` is immutable once bound. Creation and update checkpoints refer to that schedule; an absent creation request can mean verified reuse, not missing creation evidence. The update request identifies a verified result, not merely an attempted write.
+`originalScheduleId` is immutable once bound. Creation and update markers refer to that schedule. A false creation marker can mean verified reuse, not missing creation evidence. A true update marker records a verified result, not merely an attempted write.
 
 Reentry with an original schedule binding must not create a replacement when the mutable association clears. Delayed creation correlation gives the exact original creation key priority over later schedule-reuse metadata.
 
-Source-cancellation recovery uses `sourceCancellationRequestId` only after verified checkpoint acceptance. Reuse the existing prepared source and boundary; add no duplicate source-period snapshot. While unresolved, retain the original request and necessary result evidence. Missing inputs do not establish cancellation.
+Source-cancellation recovery uses `sourceCancellationConfirmed` only after verified checkpoint acceptance. Reuse the prepared source and boundary; add no duplicate source-period snapshot. While unresolved, retain the original request inputs and necessary result evidence. Missing inputs do not establish cancellation.
 
 Before the verified cancellation checkpoint exists, fence continuation and acceptance against the exact frozen request ID. Another request's matching cancellation state cannot establish the original result.
 

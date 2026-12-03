@@ -47,7 +47,7 @@ Resolve the retained operation before choosing a source or target from current s
 - The first durable Checkout request owns its absolute return URLs. Reauthorize those URLs before resending that request or returning its Checkout continuation.
 - Terminal replay and payment processing require no navigation-policy gate. An unprepared Checkout needs authorized caller context before its first request is created; no autonomous first-creation path is added.
 - Return the operation's verified outcome or usable payment continuation. Unknown execution requires reconciliation; it is not permission to create another Checkout.
-- Replay a terminal outcome without repeating provider work or allocations.
+- Replay a terminal outcome from retained identity, outcome, and the target version's logical Plan identity. Do not validate the old source or repeat provider work or allocations.
 - A new identity names a separate attempt, still subject to occupancy and conflict rules. It cannot bypass unresolved work.
 
 [[selectPlan|Select a plan]] owns the request journey. [[reconcileSubscription|Reconcile a subscription]] covers independent lifecycle observations; it does not reinterpret captured purchase intent.
@@ -58,7 +58,9 @@ Retain the stable key, exact target, source correlation, and terminal outcome wi
 
 After [[subscriptions#Cross-currency replacement|verified closure]] releases an attempt, another eligible attempt uses a new identity. Abandonment, timeouts, or a lost response do not establish closure.
 
-Record terminal closure as `closedWithoutActivation` with its verified reason. This means the target did not activate, not that money was never paid. [[stripe#Subscription operations|Stripe closure rules]] distinguish pre-boundary abandoned scheduling from original-invoice upgrade closure. Refunds remain host-managed.
+Record terminal closure as `closedWithoutActivation` with its reason. `CUSTOMER_REMOVED` prevents local target activation for the removed Customer. It does not prove that Stripe never activated the target or charged money.
+
+Other closure reasons require [[stripe#Subscription operations|verified provider evidence]]. Retain unfinished requests as required by the closure reason. Route late removal completions to cleanup, not activation. A terminal outcome alone permits neither request deletion nor new provider effects. The host manages refunds.
 
 [[customers#Removal|Completed Customer removal]] deletes Customer-owned purchase replay evidence. A later Customer with the same public ID does not inherit it. Provider-step retention and shared webhook evidence follow their separate [[stripeExecution#Completion and recovery|execution contracts]].
 

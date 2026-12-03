@@ -1,5 +1,6 @@
-import { DateTime, Effect, Schema } from "effect";
+import { DateTime, Effect, Exit, Schema } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
+import type Stripe from "stripe";
 
 import { billingOperationError, SynzaError } from "synza/error";
 import { billingTransaction } from "synza/jazz";
@@ -11,6 +12,7 @@ import {
   assertOperationScope,
   retireAcceptedAction,
   verifiedPaidRequestCorrelation,
+  purchaseActionRequestId,
 } from "./purchase.storage.ts";
 import {
   readPurchaseActionIdentity,
@@ -39,7 +41,6 @@ export type PaidTransitionAction =
       readonly kind: "upgrade";
       readonly targetResourceId: string;
       readonly priceId: string;
-      readonly prorationSecond: number;
     }
   | {
       readonly kind: "updateSchedule";
@@ -60,6 +61,50 @@ export type PurchaseRequest = {
   readonly parameters: Parameters;
 };
 const sameParameters = Schema.toEquivalence(Schema.JsonObject);
+const sourceMetadata = Schema.Record(Schema.String, Schema.String);
+const sourceDiscount = Schema.Union([
+  Schema.Struct({ discount: Schema.NonEmptyString }),
+  Schema.Struct({ promotion_code: Schema.NonEmptyString }),
+  Schema.Struct({ coupon: Schema.NonEmptyString }),
+]);
+// Validate without replacing or stripping the frozen retry inputs.
+const storedSourcePhase = Schema.decodeUnknownExit(
+  Schema.Struct({
+    start_date: Schema.Int,
+    end_date: Schema.Int,
+    items: Schema.Tuple([
+      Schema.Struct({
+        price: Schema.NonEmptyString,
+        quantity: Schema.Literal(1),
+        metadata: Schema.optionalKey(sourceMetadata),
+        tax_rates: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+        discounts: Schema.optionalKey(Schema.Array(sourceDiscount)),
+      }),
+    ]),
+    metadata: sourceMetadata,
+    proration_behavior: Schema.Literal("none"),
+    currency: Schema.optionalKey(Schema.NonEmptyString),
+    collection_method: Schema.optionalKey(
+      Schema.Literals(["charge_automatically", "send_invoice"]),
+    ),
+    default_payment_method: Schema.optionalKey(Schema.NonEmptyString),
+    default_tax_rates: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+    description: Schema.optionalKey(Schema.String),
+    discounts: Schema.optionalKey(Schema.Array(sourceDiscount)),
+    billing_cycle_anchor: Schema.optionalKey(Schema.Literals(["automatic", "phase_start"])),
+    automatic_tax: Schema.optionalKey(
+      Schema.Struct({
+        enabled: Schema.Boolean,
+        liability: Schema.optionalKey(
+          Schema.Struct({
+            type: Schema.Literals(["account", "self"]),
+            account: Schema.optionalKey(Schema.NonEmptyString),
+          }),
+        ),
+      }),
+    ),
+  }),
+);
 export const samePurchaseRequest = (left: PurchaseRequest, right: PurchaseRequest) =>
   left.requestId === right.requestId &&
   left.step === right.step &&
@@ -68,6 +113,38 @@ export const samePurchaseRequest = (left: PurchaseRequest, right: PurchaseReques
   left.firstAttemptAt.getTime() === right.firstAttemptAt.getTime() &&
   left.targetResourceId === right.targetResourceId &&
   sameParameters(left.parameters, right.parameters);
+export function buildCheckoutParameters(input: {
+  readonly operationId: string;
+  readonly planVersionId: string;
+  readonly requestId: string;
+  readonly stripeCustomerId: string;
+  readonly currency: string;
+  readonly priceId: string;
+  readonly productId: string;
+  readonly successUrl: string;
+  readonly cancelUrl: string;
+}) {
+  const metadata = {
+    synza_operation_id: input.operationId,
+    synza_plan_version_id: input.planVersionId,
+    synza_request_id: input.requestId,
+    synza_product_id: input.productId,
+  };
+  return {
+    mode: "subscription",
+    customer: input.stripeCustomerId,
+    currency: input.currency,
+    allowed_payment_method_types: ["card"],
+    adaptive_pricing: { enabled: false },
+    allow_promotion_codes: false,
+    client_reference_id: input.operationId,
+    line_items: [{ price: input.priceId, quantity: 1 }],
+    success_url: input.successUrl,
+    cancel_url: input.cancelUrl,
+    metadata,
+    subscription_data: { metadata },
+  } satisfies Stripe.Checkout.SessionCreateParams;
+}
 export const readPurchaseRequest = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: PurchaseTables,
@@ -119,32 +196,33 @@ export const readPurchaseRequest = Effect.fnUntraced(function* (
     }
     if (!stripeCustomerId || !version?.currency)
       return yield* Effect.fail(paidTransitionError("Checkout inputs are incomplete."));
-    const checkoutMetadata = { ...metadata, synza_product_id: productId! };
-    parameters = {
-      mode: "subscription",
-      customer: stripeCustomerId,
+    parameters = buildCheckoutParameters({
+      operationId: operation.id,
+      planVersionId: operation.planVersionId,
+      requestId: identity.requestId,
+      stripeCustomerId,
       currency: version.currency,
-      allowed_payment_method_types: ["card"],
-      adaptive_pricing: { enabled: false },
-      allow_promotion_codes: false,
-      client_reference_id: operation.id,
-      line_items: [{ price: priceId!, quantity: 1 }],
-      success_url: operation.pendingSuccessUrl!,
-      cancel_url: operation.pendingCancelUrl!,
-      metadata: checkoutMetadata,
-      subscription_data: { metadata: checkoutMetadata },
-    };
+      priceId: priceId!,
+      productId: productId!,
+      successUrl: operation.pendingSuccessUrl!,
+      cancelUrl: operation.pendingCancelUrl!,
+    });
   } else {
     if (!source) return yield* Effect.fail(paidTransitionError("The paid source is missing."));
     if (kind === "releaseSchedule") {
-      parameters = { preserve_cancel_date: true };
+      parameters = {
+        preserve_cancel_date: true,
+      } satisfies Stripe.SubscriptionScheduleReleaseParams;
     } else if (kind === "createSchedule") {
-      parameters = { from_subscription: source };
+      parameters = { from_subscription: source } satisfies Stripe.SubscriptionScheduleCreateParams;
     } else if (kind === "updateSchedule") {
       if (
         !operation.originalScheduleId ||
         !operation.preparedSourcePeriodEndsAt ||
-        !version?.billingInterval
+        !version?.billingInterval ||
+        Exit.isFailure(
+          storedSourcePhase(operation.pendingSourcePhase, { onExcessProperty: "error" }),
+        )
       )
         return yield* Effect.fail(paidTransitionError("The scheduled target is incomplete."));
       const boundary = operation.preparedSourcePeriodEndsAt.getTime() / 1000;
@@ -153,7 +231,8 @@ export const readPurchaseRequest = Effect.fnUntraced(function* (
         proration_behavior: "none",
         metadata,
         phases: [
-          operation.pendingSourcePhase as Parameters,
+          operation.pendingSourcePhase as Stripe.SubscriptionScheduleUpdateParams.Phase &
+            Parameters,
           {
             start_date: boundary,
             duration: { interval: version.billingInterval, interval_count: 1 },
@@ -164,7 +243,7 @@ export const readPurchaseRequest = Effect.fnUntraced(function* (
             collection_method: "charge_automatically",
           },
         ],
-      };
+      } satisfies Stripe.SubscriptionScheduleUpdateParams;
     } else {
       if (kind === "upgrade") {
         const { applied } = yield* readPurchaseSource(tx, tables, operation);
@@ -172,13 +251,20 @@ export const readPurchaseRequest = Effect.fnUntraced(function* (
           payment_behavior: "pending_if_incomplete",
           proration_behavior: "always_invoice",
           billing_cycle_anchor: { type: "unchanged" },
-          proration_date: operation.pendingProrationSecond!,
+          proration_date: Math.floor(identity.firstAttemptAt.getTime() / 1000),
           items: [{ id: applied.subscriptionItemId, price: priceId!, quantity: 1 }],
           metadata,
-        };
+        } satisfies Stripe.SubscriptionUpdateParams;
       } else if (kind === "configureCardCollection") {
-        parameters = { payment_settings: { payment_method_types: ["card"] }, metadata };
-      } else parameters = { cancel_at_period_end: kind === "cancelAtPeriodEnd", metadata };
+        parameters = {
+          payment_settings: { payment_method_types: ["card"] },
+          metadata,
+        } satisfies Stripe.SubscriptionUpdateParams;
+      } else
+        parameters = {
+          cancel_at_period_end: kind === "cancelAtPeriodEnd",
+          metadata,
+        } satisfies Stripe.SubscriptionUpdateParams;
     }
   }
   return { ...identity, parameters } satisfies PurchaseRequest;
@@ -193,17 +279,7 @@ export const transitionVersionMetadataKey = "synza_plan_version_id";
 export const paidTransitionError = (message: string) =>
   new SynzaError({ code: "OUTCOME_UNKNOWN", message });
 
-export const UpgradeParametersSchema = Schema.Struct({
-  payment_behavior: Schema.Literal("pending_if_incomplete"),
-  proration_behavior: Schema.Literal("always_invoice"),
-  billing_cycle_anchor: Schema.Struct({ type: Schema.Literal("unchanged") }),
-  proration_date: Schema.Int,
-  items: Schema.Tuple([
-    Schema.Struct({ id: Schema.String, price: Schema.String, quantity: Schema.Literal(1) }),
-  ]),
-  metadata: Schema.Record(Schema.String, Schema.String),
-});
-/** Validate the rebuilt owner-specific transport parameters, not stored JSON. */
+/** Verify independent source ownership; transport constants are rebuilt by Synza. */
 export const decodeUpgradeRequest = Effect.fnUntraced(function* (
   request: PurchaseRequest,
   operation: PreparedSourceColumns &
@@ -219,10 +295,7 @@ export const decodeUpgradeRequest = Effect.fnUntraced(function* (
     request.targetResourceId !== operation.sourceSubscriptionId
   )
     return yield* Effect.fail(paidTransitionError("The original upgrade source is incomplete."));
-  const parameters = yield* Schema.decodeUnknownEffect(UpgradeParametersSchema)(
-    request.parameters,
-  ).pipe(Effect.mapError(() => paidTransitionError("Upgrade transport parameters are invalid.")));
-  return { context, parameters };
+  return { context, parameters: request.parameters as Stripe.SubscriptionUpdateParams };
 });
 
 export type PaidTransitionStore = {
@@ -247,9 +320,7 @@ export type PaidTransitionStore = {
     clearance?: PaidTransitionClearance,
     expectedSenderRevision?: string,
   ) => Effect.Effect<void, SynzaError>;
-  readonly advanceClearance: (
-    phase: PaidClearancePhase,
-  ) => Effect.Effect<void, SynzaError>;
+  readonly advanceClearance: (phase: PaidClearancePhase) => Effect.Effect<void, SynzaError>;
 };
 
 export function makePaidTransitionStore(options: {
@@ -336,28 +407,30 @@ export function makePaidTransitionStore(options: {
             catch: () => paidTransitionError("Provider work requires a prepared source."),
           });
           if (
-            (step === "upgrade" && operation.upgradeRequestId) ||
+            (step === "upgrade" && operation.upgradeInvoiceId) ||
             (step === "createSchedule" && operation.originalScheduleId) ||
-            (step === "updateSchedule" && operation.scheduleUpdateRequestId) ||
-            (step === "cancelAtPeriodEnd" && operation.sourceCancellationRequestId)
+            (step === "updateSchedule" && operation.scheduleUpdated) ||
+            (step === "cancelAtPeriodEnd" && operation.sourceCancellationConfirmed) ||
+            (step === "releaseSchedule" && clearanceReached(operation, "scheduleReleased")) ||
+            (step === "clearCancellation" && clearanceReached(operation, "cancellationCleared")) ||
+            (step === "configureCardCollection" &&
+              clearanceReached(operation, "cardCollectionConfigured"))
           )
             return yield* Effect.fail(
               paidTransitionError("The action has already reached its native checkpoint."),
             );
           const now = yield* DateTime.nowAsDate;
-          const requestId = crypto.randomUUID();
-          let pendingProrationSecond: number | null = null;
           let pendingSourcePhase: PurchaseOperation["pendingSourcePhase"] = null;
           if (action.kind === "upgrade") {
-            const upgrade = yield* Schema.decodeUnknownEffect(
-              Schema.Struct({
-                priceId: Schema.String,
-                prorationSecond: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-              }),
-            )(action).pipe(
-              Effect.mapError(() => paidTransitionError("Upgrade inputs are invalid.")),
-            );
-            pendingProrationSecond = upgrade.prorationSecond;
+            const period = yield* Effect.try({
+              try: () => readPreparedSource(operation, true),
+              catch: () => paidTransitionError("The original upgrade period is invalid."),
+            });
+            const second = Math.floor(now.getTime() / 1000);
+            if (second < period.periodStartsAt || second >= period.boundary)
+              return yield* Effect.fail(
+                paidTransitionError("Upgrade admission is outside its prepared period."),
+              );
           }
           if (action.kind === "updateSchedule") {
             if (
@@ -378,12 +451,10 @@ export function makePaidTransitionStore(options: {
           }
           const fields = {
             ...clearPurchaseAction,
-            pendingRequestId: requestId,
             pendingFirstAttemptAt: now,
             pendingSenderRevision: null,
             pendingKind: action.kind,
             pendingTargetId: action.kind === "releaseSchedule" ? action.targetResourceId : null,
-            pendingProrationSecond,
             pendingSourcePhase,
             ...(step === "updateSchedule" ? { originalScheduleId: targetResourceId! } : {}),
           };
@@ -433,19 +504,10 @@ export function makePaidTransitionStore(options: {
       transaction((tx) =>
         Effect.gen(function* () {
           const { operation, request } = yield* read(tx, true);
-          const metadata = original.parameters.metadata;
           if (
             original.accountId !== options.accountId ||
             original.livemode !== options.livemode ||
-            (original.step !== "createSchedule" &&
-              original.step !== "releaseSchedule" &&
-              (typeof metadata !== "object" ||
-                metadata === null ||
-                Array.isArray(metadata) ||
-                !("synza_operation_id" in metadata) ||
-                metadata.synza_operation_id !== operation.id ||
-                !("synza_plan_version_id" in metadata) ||
-                metadata.synza_plan_version_id !== operation.planVersionId))
+            original.requestId !== purchaseActionRequestId(operation, original.step ?? "checkout")
           )
             return yield* Effect.fail(
               paidTransitionError("The sender belongs to another operation."),

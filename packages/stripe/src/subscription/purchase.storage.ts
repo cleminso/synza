@@ -21,14 +21,12 @@ import { readAppliedTerms, readPreparedSource } from "./subscriptionFacts.ts";
 
 export { readPurchaseOperations, type PurchaseOperation } from "./purchaseReader.storage.ts";
 export const clearPurchaseAction = {
-  pendingRequestId: null,
   pendingFirstAttemptAt: null,
   pendingSenderRevision: null,
   pendingKind: null,
   pendingSuccessUrl: null,
   pendingCancelUrl: null,
   pendingTargetId: null,
-  pendingProrationSecond: null,
   pendingSourcePhase: null,
 } as const;
 type PendingInputs = Pick<
@@ -37,7 +35,6 @@ type PendingInputs = Pick<
   | "pendingSuccessUrl"
   | "pendingCancelUrl"
   | "pendingTargetId"
-  | "pendingProrationSecond"
   | "pendingSourcePhase"
 >;
 export const samePendingInputs = (left: PendingInputs, right: PendingInputs) =>
@@ -45,29 +42,34 @@ export const samePendingInputs = (left: PendingInputs, right: PendingInputs) =>
   left.pendingSuccessUrl === right.pendingSuccessUrl &&
   left.pendingCancelUrl === right.pendingCancelUrl &&
   left.pendingTargetId === right.pendingTargetId &&
-  left.pendingProrationSecond === right.pendingProrationSecond &&
   Equal.equals(left.pendingSourcePhase, right.pendingSourcePhase);
 const uuid = Schema.is(Schema.String.check(Schema.isUUID()));
+export function purchaseActionRequestId(
+  operation: Pick<PurchaseOperation, "id">,
+  kind: NonNullable<PurchaseOperation["pendingKind"]>,
+) {
+  if (!uuid(operation.id)) throw incompletePurchaseEvidenceError();
+  return `synza:purchase:v1:${operation.id.toLowerCase()}:${kind}`;
+}
 export function readPurchaseSender(
   row: Pick<
     PurchaseOperation,
-    "pendingRequestId" | "pendingFirstAttemptAt" | "pendingSenderRevision"
+    "id" | "pendingKind" | "pendingFirstAttemptAt" | "pendingSenderRevision"
   >,
 ) {
-  if (row.pendingRequestId === null) {
+  if (row.pendingKind === null) {
     if (row.pendingFirstAttemptAt !== null || row.pendingSenderRevision !== null)
       throw incompletePurchaseEvidenceError();
     return undefined;
   }
   if (
-    !uuid(row.pendingRequestId) ||
     !(row.pendingFirstAttemptAt instanceof Date) ||
     !Number.isFinite(row.pendingFirstAttemptAt.getTime()) ||
     (row.pendingSenderRevision !== null && !uuid(row.pendingSenderRevision))
   )
     throw incompletePurchaseEvidenceError();
   return {
-    requestId: row.pendingRequestId,
+    requestId: purchaseActionRequestId(row, row.pendingKind),
     firstAttemptAt: row.pendingFirstAttemptAt,
     senderRevision: row.pendingSenderRevision,
   };
@@ -105,11 +107,11 @@ export const readPurchaseActionIdentity = (operation: PurchaseOperation) =>
           ? (operation.checkoutSessionId ?? undefined)
           : kind === "upgrade"
             ? (operation.upgradeInvoiceId ?? undefined)
-            : kind === "createSchedule"
+            : kind === "createSchedule" && operation.scheduleCreated
               ? (operation.originalScheduleId ?? undefined)
-              : kind === "updateSchedule" && operation.scheduleUpdateRequestId
+              : kind === "updateSchedule" && operation.scheduleUpdated
                 ? (operation.originalScheduleId ?? undefined)
-                : kind === "cancelAtPeriodEnd" && operation.sourceCancellationRequestId
+                : kind === "cancelAtPeriodEnd" && operation.sourceCancellationConfirmed
                   ? (operation.sourceSubscriptionId ?? undefined)
                   : undefined;
       return {
@@ -137,12 +139,11 @@ export type OperationCorrelation = Pick<
   PurchaseOperation,
   | "accountId"
   | "livemode"
-  | "upgradeRequestId"
   | "upgradeInvoiceId"
   | "originalScheduleId"
-  | "scheduleCreateRequestId"
-  | "scheduleUpdateRequestId"
-  | "sourceCancellationRequestId"
+  | "scheduleCreated"
+  | "scheduleUpdated"
+  | "sourceCancellationConfirmed"
 >;
 type CorrelationRequest = Pick<
   PurchaseActionIdentity,
@@ -155,17 +156,15 @@ export function assertOperationCorrelation(
   if (
     (operation.accountId !== null && !operation.accountId) ||
     (operation.accountId === null) !== (operation.livemode === null) ||
-    (operation.upgradeRequestId === null) !== (operation.upgradeInvoiceId === null) ||
-    ((operation.scheduleCreateRequestId || operation.scheduleUpdateRequestId) &&
-      !operation.originalScheduleId) ||
-    ((operation.upgradeRequestId ||
+    ((operation.scheduleCreated || operation.scheduleUpdated) && !operation.originalScheduleId) ||
+    ((operation.upgradeInvoiceId ||
       operation.originalScheduleId ||
-      operation.sourceCancellationRequestId ||
+      operation.sourceCancellationConfirmed ||
       request) &&
       !operation.accountId) ||
-    ((operation.upgradeRequestId ||
+    ((operation.upgradeInvoiceId ||
       operation.originalScheduleId ||
-      operation.sourceCancellationRequestId) &&
+      operation.sourceCancellationConfirmed) &&
       !operation.sourceSubscriptionId)
   )
     throw incompletePurchaseEvidenceError();
@@ -174,18 +173,17 @@ export function assertOperationCorrelation(
     throw incompletePurchaseEvidenceError();
   const result =
     request.step === "upgrade"
-      ? [operation.upgradeRequestId, operation.upgradeInvoiceId]
+      ? ([operation.upgradeInvoiceId !== null, operation.upgradeInvoiceId] as const)
       : request.step === "createSchedule"
-        ? [operation.scheduleCreateRequestId, operation.originalScheduleId]
+        ? ([operation.scheduleCreated, operation.originalScheduleId] as const)
         : request.step === "updateSchedule"
-          ? [operation.scheduleUpdateRequestId, operation.originalScheduleId]
+          ? ([operation.scheduleUpdated, operation.originalScheduleId] as const)
           : request.step === "cancelAtPeriodEnd"
-            ? [operation.sourceCancellationRequestId, operation.sourceSubscriptionId]
+            ? ([operation.sourceCancellationConfirmed, operation.sourceSubscriptionId] as const)
             : undefined;
   if (
     result &&
-    ((result[0] !== null && result[0] !== request.requestId) ||
-      (result[0] !== null && request.observedResourceId !== result[1]) ||
+    ((result[0] && request.observedResourceId !== result[1]) ||
       (request.observedResourceId !== undefined &&
         (!result[0] || !result[1] || request.observedResourceId !== result[1])))
   )
@@ -216,18 +214,18 @@ export function verifiedPaidRequestCorrelation(
   if (!request.accountId || !observedResourceId) throw incompletePurchaseEvidenceError();
   const changes: Partial<Omit<OperationCorrelation, "accountId" | "livemode">> =
     request.step === "upgrade"
-      ? { upgradeRequestId: request.requestId, upgradeInvoiceId: observedResourceId }
+      ? { upgradeInvoiceId: observedResourceId }
       : request.step === "cancelAtPeriodEnd"
-        ? { sourceCancellationRequestId: request.requestId }
+        ? { sourceCancellationConfirmed: true }
         : request.step === "createSchedule"
-          ? { originalScheduleId: observedResourceId, scheduleCreateRequestId: request.requestId }
+          ? { originalScheduleId: observedResourceId, scheduleCreated: true }
           : request.step === "updateSchedule"
-            ? { originalScheduleId: observedResourceId, scheduleUpdateRequestId: request.requestId }
+            ? { originalScheduleId: observedResourceId, scheduleUpdated: true }
             : {};
   if (request.step === "cancelAtPeriodEnd" && operation.sourceSubscriptionId !== observedResourceId)
     throw incompletePurchaseEvidenceError();
   for (const key of Object.keys(changes) as (keyof typeof changes)[])
-    if (operation[key] !== null && operation[key] !== changes[key])
+    if (operation[key] !== null && operation[key] !== false && operation[key] !== changes[key])
       throw incompletePurchaseEvidenceError();
   return changes;
 }
@@ -235,13 +233,19 @@ export function retireAcceptedAction(
   operation: OperationCorrelation &
     Pick<
       PurchaseOperation,
-      "sourceSubscriptionId" | "pendingRequestId" | "pendingSenderRevision" | "outcome"
+      | "sourceSubscriptionId"
+      | "pendingKind"
+      | "pendingSenderRevision"
+      | "outcome"
+      | "terminalReason"
     >,
 ) {
   assertOperationCorrelation(operation);
   if (
     !["accepted", "scheduled", "closedWithoutActivation"].includes(operation.outcome) ||
-    (operation.pendingRequestId !== null && operation.pendingSenderRevision === null)
+    (operation.outcome === "closedWithoutActivation" &&
+      operation.terminalReason === "CUSTOMER_REMOVED") ||
+    (operation.pendingKind !== null && operation.pendingSenderRevision === null)
   )
     return {};
   return { ...clearPurchaseAction, clearancePhase: null };
@@ -358,7 +362,7 @@ export function makePurchaseStore(tables: PurchaseTables) {
       return (
         row !== undefined &&
         (yield* Effect.try({
-          try: () => readPurchaseSender(row) !== undefined,
+          try: () => readPurchaseSender({ ...row, id: operationId }) !== undefined,
           catch: incompletePurchaseEvidenceError,
         }))
       );
@@ -400,8 +404,7 @@ export function makePurchaseStore(tables: PurchaseTables) {
           original.sourceSubscriptionId === operation.subscriptionId &&
           ((original.pendingKind === "cancelAtPeriodEnd" &&
             original.pendingSenderRevision !== null) ||
-            (original.pendingRequestId === null &&
-              original.sourceCancellationRequestId !== null)) &&
+            (original.pendingKind === null && original.sourceCancellationConfirmed)) &&
           mappings.length === 1 &&
           mappings[0]?.publicationScope === `${original.accountId}:${original.livemode}`
         )

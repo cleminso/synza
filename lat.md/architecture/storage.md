@@ -183,7 +183,9 @@ Enforce the [[customers#Public Customer ID|public Customer ID]] uniqueness invar
 
 Accept purchase identity, captured terms, and admission together before creating provider billing work.
 
-Resolve an existing request key first. For new work, read Customer removal state, current and scheduled assignments, and unresolved operations inside the serializable transaction. Enforce [[subscriptions#Purchase occupancy|logical-Plan occupancy]] across versions, Group membership, and different keys, alongside Group conflicts.
+Resolve an existing request key first under [[purchases#Reentry and replay]].
+
+For new work, read Customer removal state, assignments, and relevant purchases inside the serializable transaction. Include terminal purchases with unfinished senders or live schedules. Enforce [[subscriptions#Purchase occupancy|logical-Plan occupancy]] across versions, Groups, and keys, alongside Group conflicts. Do not impose an arbitrary row limit.
 
 Core accepts the stable key, source, and exact target together. Derive logical Plan identity from the retained version, including during terminal replay. Do not select a current version on replay. [[billingApi#Return destinations|Return destinations]] owns invocation authorization and frozen Checkout parameters.
 

@@ -205,17 +205,19 @@ Use [[subscriptions#Plan selection|selection rules]], [[subscriptions#Cross-curr
 | Scheduled same-currency paid-to-paid change, including billing-interval changes | Stripe Subscription Schedule. Stripe executes the future phase; Synza retains local intent and verifies the result. Do not use local timed provider updates as an alternative execution path. |
 | Paid-to-Free | Release an attached schedule, then set `cancel_at_period_end: true` and retain a local Free target. Verify the resulting cancellation schedule and apply the existing scheduled-activation rules. Do not cancel the paid subscription immediately as a substitute for period-end cancellation. |
 
-[[subscriptions#Immediate upgrade charges|Immediate upgrade charging]] owns the unpaid-source gate and proration rule. Keep the source assignment until target activation is accepted. Verify the accepted provider payment outcome for the exact intended invoice and applied target terms separately. A returned Subscription or pending-update notification alone is insufficient. A paid upgrade that creates no invoice remains unresolved.
+[[subscriptions#Immediate upgrade charges|Immediate upgrade charging]] owns the unpaid-source gate and proration rule. Keep the source assignment until target activation is accepted. Verify the accepted provider payment outcome for the exact intended invoice and applied target terms separately. A returned Subscription or pending-update notification alone is insufficient. A paid upgrade that creates no invoice remains unresolved, except for [[purchases#Retention and closure|Customer-removal closure]].
 
-[[stripeExecution#Subscription change coordination|First verified preparation]] retains action-specific source facts before provider mutation, including cleanup or card configuration. Capture the proration instant in the original upgrade request after prerequisite cleanup. Update one existing item and continue payment on the original invoice without repeating the upgrade.
+[[stripeExecution#Subscription change coordination|Change coordination]] owns source preparation and the upgrade proration instant. Update one existing item and continue payment on the original invoice without repeating the upgrade.
 
-Close an upgrade without activation only when all these facts are verified:
+For ordinary upgrade closure, excluding `CUSTOMER_REMOVED` cleanup, close without activation only when all these facts are verified:
 
 - The exact original invoice is `void`, with a valid void timestamp.
 - The original sender stopped.
 - The same source item, quantity, Price, and billing-cycle anchor remain applied.
 - No pending update remains.
 - A complete payment-allocation list has no live allocation. Historical paid or canceled allocations are allowed; open or unknown allocations block closure.
+
+If Customer removal is in progress, `CUSTOMER_REMOVED` follows [[purchases#Retention and closure|removal closure]], not these invoice-based checks. An unknown invoice does not block cleanup when the retained upgrade action and exact request correlation are verified. Cleanup still verifies ownership, removal identity, and sender safety. It cannot accept local activation or establish that Stripe never charged.
 
 Closure without activation does not require zero historical paid amounts or credits. It does not require equality with the old source period. This exception does not change the immutable original-period checks for positive upgrade acceptance. Expiry alone does not establish closure. Record `closedWithoutActivation` with a reason; it does not assert that money was never paid. Refunds remain host-managed; add no financial mutation.
 
@@ -267,7 +269,7 @@ Accept verified period-end cancellation. Accept its reversal when no conflicting
 
 External Plan replacements and externally authored schedule phases are unsupported by Synza's Stripe integration. Do not promise exact-version import or automatic correction back to local terms. Continue verification of Synza-initiated operations and their captured scheduled targets.
 
-For supported existing-resource changes, verify the intended state on the correct owned resource. Matching card configuration, schedule terms, or source cancellation needs no proof that Synza caused that state. Preserve sender safety and current local intent.
+For supported existing-resource observations, verify the intended state on the correct owned resource. Complete purchase actions only with [[stripeExecution#Completion and recovery|original execution evidence]].
 
 Request metadata can locate work. It does not replace resource ownership, terms, payment, or the final transaction's successor and removal checks. Creation recovery and original upgrade-invoice identity retain their separate correlation requirements.
 
@@ -368,7 +370,7 @@ Follow [[storage#Jazz transaction acceptance|Jazz acceptance]], [[setupCustomer#
 
 Use Stripe SDK network retries with `maxNetworkRetries: 3` under the original-request rules below.
 
-POST uses the original action request identity as the Stripe idempotency key. Catalog derives this identity from claim and phase; other actions retain it where needed. The purchase `requestKey` identifies the owning operation. GET and DELETE send no idempotency key.
+POST uses the original action request identity as the Stripe idempotency key. Purchase actions use the [[stripeExecution#Completion and recovery|purchase-derived key]]; Catalog derives identity from claim and phase. Other actions retain identity where needed. The public purchase `requestKey` is not the provider key. GET and DELETE send no idempotency key.
 
 Safe unfinished subscription retries across SDK calls or process restarts require original identity, destination, parameters, and retry origin. Derive Product and Price from the immutable verified version mapping. Keep Checkout return URLs, original upgrade proration and invoice, and retryable schedule source-phase inputs where needed.
 

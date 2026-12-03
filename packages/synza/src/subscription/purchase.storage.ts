@@ -84,7 +84,20 @@ export function purchaseStore<E>(
   const store: PurchaseStore<E | PurchaseError | JazzError> = {
     find: Effect.fnUntraced(function* (tx, customerId, requestKey) {
       const rows = yield* tx.all(tables.synza_purchases.where({ customerId, requestKey }));
-      return yield* Effect.forEach(rows, (row) => readPurchase(tx, tables, row));
+      // @lat: [[purchases#Reentry and replay]]
+      // A retained outcome is not a new execution of its historical source.
+      return yield* Effect.forEach(rows, (row) =>
+        Effect.gen(function* () {
+          const targets = yield* tx.all(tables.synza_products.where({ id: row.planVersionId }));
+          const target = targets[0];
+          if (targets.length !== 1 || !target)
+            return yield* new PurchaseError({
+              code: "OUTCOME_UNKNOWN",
+              message: "Purchase evidence is incomplete.",
+            });
+          return { ...row, requestedPlanId: target.planId };
+        }),
+      );
     }),
     list: Effect.fnUntraced(function* (tx, customerId, excludedOperationId) {
       const rows = yield* tx.all(tables.synza_purchases.where({ customerId }));
@@ -92,9 +105,10 @@ export function purchaseStore<E>(
         rows.filter((row) => row.id !== excludedOperationId),
         (row) =>
           Effect.gen(function* () {
-            const operation = yield* readPurchase(tx, tables, row);
+            // Terminal business outcomes can still own an unfinished sender.
+            // Inspect every retained owner, without auditing its source history.
             const hasUnresolvedRequests = yield* integration.hasUnresolvedRequests(tx, row.id);
-            return { ...operation, hasUnresolvedRequests };
+            return { ...row, hasUnresolvedRequests };
           }),
       );
     }),
