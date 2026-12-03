@@ -31,6 +31,8 @@ const webhookIdentitiesSchema = Schema.Struct({
 const lifecycleInput = Schema.Struct({
   ...webhookIdentitiesSchema.fields,
   kind: Schema.Literal("lifecycle"),
+  metadataRequestId: Schema.optionalKey(Schema.NullOr(Schema.NonEmptyString)),
+  requestKey: Schema.optionalKey(Schema.NullOr(Schema.NonEmptyString)),
 });
 export const PaymentMethodEventTypeSchema = Schema.Literals([
   "payment_method.attached",
@@ -108,6 +110,8 @@ const invoicePaidInput = Schema.Struct({
   type: Schema.Literal("invoice.paid"),
   kind: Schema.Literal("invoicePaid"),
   invoiceId: Schema.NonEmptyString,
+  metadataRequestId: Schema.optionalKey(Schema.NullOr(Schema.NonEmptyString)),
+  requestKey: Schema.optionalKey(Schema.NullOr(Schema.NonEmptyString)),
 });
 export const ScheduleEventTypeSchema = Schema.Literals([
   "subscription_schedule.created",

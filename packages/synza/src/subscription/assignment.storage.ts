@@ -447,9 +447,10 @@ export const activateScheduledAssignment = Effect.fnUntraced(function* (
 });
 
 // @lat: [[subscriptions#Late confirmation of existing coverage]]
-// This fact attests exact uninterrupted coverage under the captured terms, not
-// payment alone. Extend only continuous accepted coverage; never infer a gap.
-export const extendAssignmentCoverage = Effect.fnUntraced(function* (
+// @lat: [[subscriptions#Prospective coverage restoration]]
+// The caller verifies scoped current terms for restoration, or uninterrupted
+// terms for extension. Historical evidence never bridges an uncovered gap.
+export const acceptAssignmentCoverage = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: AssignmentTables,
   options: {
@@ -470,17 +471,16 @@ export const extendAssignmentCoverage = Effect.fnUntraced(function* (
   if (
     state !== "current" ||
     assignment.coverageEndsAt === null ||
-    ![proof.startsAt, proof.endsAt, proof.verifiedAt].every((date) =>
+    ![options.now, proof.startsAt, proof.endsAt, proof.verifiedAt].every((date) =>
       Number.isFinite(date.getTime()),
     ) ||
     proof.verifiedAt > options.now ||
-    proof.startsAt >= proof.endsAt ||
-    proof.startsAt > assignment.coverageEndsAt
+    proof.startsAt >= proof.endsAt
   ) {
     return yield* Effect.fail(
       new SynzaError({
         code: "CONFLICT",
-        message: "Coverage does not extend the current assignment.",
+        message: "Coverage does not apply to the current assignment.",
       }),
     );
   }
@@ -488,8 +488,26 @@ export const extendAssignmentCoverage = Effect.fnUntraced(function* (
     assignment.endedAt !== null && assignment.endedAt < proof.endsAt
       ? assignment.endedAt
       : proof.endsAt;
+  const restoring = proof.startsAt > assignment.coverageEndsAt;
+  if (restoring && (proof.startsAt > options.now || coverageEnd <= options.now)) {
+    return yield* Effect.fail(
+      new SynzaError({
+        code: "CONFLICT",
+        message: "Verified restoration coverage is not current.",
+      }),
+    );
+  }
   if (coverageEnd <= assignment.coverageEndsAt) return assignment.id;
+  if (restoring) {
+    // Settle the old segment before replacing its lower bound. Otherwise an
+    // earned period can appear unearned and restore consumed or expired units.
+    yield* reconcileAssignmentAllowances(tx, tables, {
+      assignmentId: assignment.id,
+      asOf: options.now,
+    });
+  }
   yield* tx.update(tables.synza_subscriptions, assignment.id, {
+    ...(restoring ? { coverageStartsAt: options.now } : {}),
     coverageEndsAt: coverageEnd,
   });
   yield* reconcileAssignmentAllowances(tx, tables, {

@@ -28,6 +28,7 @@ function assertPendingAction(row: SynzaStripeSubscription) {
         Schema.is(Schema.NonEmptyString)(row.pendingCancelUrl);
       break;
     case "releaseSchedule":
+    case "createSubscription":
       valid = Schema.is(Schema.NonEmptyString)(row.pendingTargetId);
       break;
     case "updateSchedule":
@@ -48,7 +49,9 @@ function assertPendingAction(row: SynzaStripeSubscription) {
     !valid ||
     (row.pendingKind !== "checkout" &&
       (row.pendingSuccessUrl !== null || row.pendingCancelUrl !== null)) ||
-    (row.pendingKind !== "releaseSchedule" && row.pendingTargetId !== null) ||
+    (row.pendingKind !== "releaseSchedule" &&
+      row.pendingKind !== "createSubscription" &&
+      row.pendingTargetId !== null) ||
     (row.pendingKind !== "updateSchedule" && row.pendingSourcePhase !== null)
   )
     throw new SynzaError({

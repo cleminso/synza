@@ -46,6 +46,7 @@ const eventSnapshot = Schema.Struct({
 const operationMetadata = Schema.Struct({
   [operationMetadataKey]: Schema.NonEmptyString,
   [versionMetadataKey]: Schema.NonEmptyString,
+  [requestMetadataKey]: Schema.optionalKey(Schema.NonEmptyString),
 });
 const subscriptionSnapshot = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -354,6 +355,8 @@ export function makeStripeWebhookIngress(options: {
           stripeCustomerId: resourceId(subscription.customer)!,
           operationId: subscription.metadata[operationMetadataKey],
           planVersionId: subscription.metadata[versionMetadataKey],
+          metadataRequestId: subscription.metadata[requestMetadataKey] ?? null,
+          requestKey: event.request?.idempotency_key ?? null,
         } satisfies WebhookProcessingInput;
       }
       if (invoiceEvent && !renewalInvoice) {
@@ -391,6 +394,8 @@ export function makeStripeWebhookIngress(options: {
         operationId: parent.metadata[operationMetadataKey],
         planVersionId: parent.metadata[versionMetadataKey],
         invoiceId: invoice.id,
+        metadataRequestId: parent.metadata[requestMetadataKey] ?? null,
+        requestKey: event.request?.idempotency_key ?? null,
       } satisfies WebhookProcessingInput;
     }).pipe(Effect.result);
     if (decoded._tag === "Failure") return new Response(null, { status: 400 });

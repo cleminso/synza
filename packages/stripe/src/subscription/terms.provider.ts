@@ -104,6 +104,18 @@ export const appliedItem = Effect.fnUntraced(function* (
     catch: unknownOutcome,
   });
   if (!applicable) return undefined;
+  return yield* readCurrentSubscriptionItem(stripe, subscription, priceId, terms);
+});
+
+// @lat: [[stripe#Payment coverage evidence]]
+// Current item terms are separate from target activation. An unpaid pending
+// update can leave the accepted source item applied while its renewal settles.
+export const readCurrentSubscriptionItem = Effect.fnUntraced(function* (
+  stripe: Stripe,
+  subscription: Stripe.Subscription,
+  priceId: string,
+  terms: PriceTerms,
+): Effect.fn.Return<Stripe.SubscriptionItem, SynzaError> {
   const items = yield* completeListEffect(() =>
     stripe.subscriptionItems.list(
       { subscription: subscription.id, limit: 100 },

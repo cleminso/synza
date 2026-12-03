@@ -22,6 +22,7 @@ Read assignment identity and selection rules, then follow scheduled activation a
 - [Scheduled activation](#scheduled-activation)
 - [Scheduled activation without grace](#scheduled-activation-without-grace)
 - [Late confirmation of existing coverage](#late-confirmation-of-existing-coverage)
+- [Prospective coverage restoration](#prospective-coverage-restoration)
 - [Related work](#related-work)
 
 ## Actions
@@ -35,7 +36,7 @@ These are agreed actions, not a claim of verified runtime support. Retained atte
 | Schedule a target | Retain future intent without granting target access. | [[subscriptions#Scheduled activation]] |
 | Accept activation or replacement | Apply verified eligibility and related allowance effects together. | [[subscriptions#Accepted access]] |
 | Replace across currencies | Require target payment and confirmed source period-end cancellation before replacement. | [[subscriptions#Cross-currency replacement]] |
-| Reconcile existing coverage | Establish eligible periods without backdating newly accepted target activation. | [[subscriptions#Late confirmation of existing coverage]], [[reconcileSubscription]] |
+| Reconcile existing coverage | Extend continuous coverage or restore current paid access without reconstructing an unverified interval. | [[subscriptions#Late confirmation of existing coverage]], [[subscriptions#Prospective coverage restoration]], [[reconcileSubscription]] |
 | Accept external cancellation, reversal, or termination | Apply supported coverage changes without importing external Plan replacements. | [[subscriptions#External changes]] |
 | Retire an unactivated scheduled target | Release occupancy only with sufficient terminal evidence. | [[subscriptions#External schedule closure]] |
 
@@ -220,7 +221,7 @@ A paid target grants no access until its terms and required payment are verified
 - The integration returns a checkout URL; returning that URL grants no Pro access.
 - Assume required evidence is verified and Pro activation is accepted on June 21.
 
-**Result:** Pro becomes current on June 21, not when the checkout URL was returned. An integration can instead use direct creation when its acceptance requirements are satisfied. [[stripe#Subscription operations|Stripe selects Checkout]]; this provider-neutral example does not add a direct Stripe creation path.
+**Result:** Pro becomes current on June 21, not when the checkout URL was returned. An integration can instead use direct creation when its acceptance requirements are satisfied. [[stripe#Subscription operations|Stripe subscription operations]] owns that selection.
 
 ### Higher-priced paid Plan, same currency and billing interval
 
@@ -338,7 +339,7 @@ Prospective activation preserves accepted report decisions without reconstructin
 
 Every activation path sets `effectiveAt` at or after its acceptance instant. A non-null `effectiveAt` records accepted activation. [[schema#Representation status|Schema]] owns retained lifecycle facts.
 
-An accepted assignment has continuous coverage from its effective activation instant to its verified end, or an open end. Eligibility also respects its accepted termination cutoff. Same-assignment resumption across an uncovered gap is not supported.
+An accepted assignment has a retained coverage segment and an independent termination cutoff. Initial coverage starts at effective activation. [[subscriptions#Prospective coverage restoration|Restoration]] can start a later segment without changing assignment identity or reconstructing earlier access.
 
 [[allowances#Replacement policies|Replacement policy]] defines allowance treatment after acceptance. It does not select transition timing or monetary proration. [[allowances#Renewal boundaries|Renewal boundaries]] owns accounting when activation coincides with renewal.
 
@@ -410,11 +411,24 @@ Require evidence of exact uninterrupted historical coverage and applicable terms
 
 Extend only a currently effective assignment. Evidence must overlap or touch its accepted coverage end. Older evidence cannot shorten coverage. Extension must not reset consumption or refill an earned period.
 
-Missing earlier coverage leaves later evidence unresolved. Accepting the missing coverage does not automatically retry blocked work. Late evidence does not extend an assignment after its accepted end.
+Missing earlier coverage does not establish nonpayment. A verified current paid period can use [[subscriptions#Prospective coverage restoration|prospective restoration]] without earlier continuity proof. Already blocked work is not automatically retried. Late evidence cannot extend an assignment after its accepted end.
 
 Established historical eligibility feeds [[allowances#Renewal boundaries|allowance catch-up]]. That contract owns current-period remaining allowance, earning once, and preservation of accepted reports and consumption effects.
 
 For example, late verification of uninterrupted coverage across two missed monthly resets can establish eligibility at both boundaries. A newly accepted scheduled target still starts prospectively.
+
+## Prospective coverage restoration
+
+Verified current paid service can restore the same current assignment without establishing continuity across its preceding unverified interval.
+
+- Verify the bound Customer, provider Subscription, exact version, currently applied terms, and qualifying paid service period. That period must cover local acceptance.
+- Reconcile allowance accounting under the old segment before changing coverage. Start the new segment at acceptance; never move its start backward from older evidence.
+- Retain assignment identity, original activation, provider ownership, allowance anchor, and current-period consumption. Grant the current unearned period once; never refill an earned or exhausted period.
+- Preserve the current period identity after ordinary reconciliation. A reset that advanced the period has its own identity; do not restore the previous period's identity or unused units.
+- Respect an accepted future cutoff. A source remains eligible for restoration before that cutoff, but cannot revive at or after it. Preserve future intent and unrelated assignments.
+- Accept the coverage segment, allowance effects, and queued-work completion atomically. Preserve accepted report results and effects.
+
+This rule handles current paid confirmation after either a real gap or missing earlier evidence. It promises no retrospective gap repair or arbitrary historical coverage reconstruction. Historical evidence alone cannot restore current access.
 
 ## Related work
 

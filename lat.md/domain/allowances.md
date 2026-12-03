@@ -155,6 +155,8 @@ If source renewal already ran at the shared boundary, derive the target-owned cu
 
 For [[subscriptions#Late confirmation of existing coverage|late-confirmed coverage of an existing accepted assignment]], derive the current eligible period from the original anchor and applicable terms. Only its remaining units become available, once. Preserve current-period consumption and accepted report results and effects. Exclude superseded periods and coverage gaps; payment alone does not establish continuity. Repeated confirmation must not refill an already earned period.
 
+For [[subscriptions#Prospective coverage restoration|prospective restoration]], reconcile under old coverage before moving the segment start. The current unearned period can earn once at restoration, not at an uncovered historical boundary. Retain its reconciled identity, anchor, and consumption; an earned period never refills.
+
 This catch-up rule does not backdate [[subscriptions#Scheduled activation|new scheduled-target activation]]. Immediate termination stops access and new earning at its verified instant; accepted report decisions, consumption effects, and unrelated Entitlements remain unchanged.
 
 ## Replacement examples

@@ -17,6 +17,7 @@ export type Assignment = {
   readonly sourceAssignmentId: string | null;
   readonly effectiveAt: Date | null;
   readonly endedAt: Date | null;
+  readonly coverageStartsAt: Date | null;
   readonly coverageEndsAt: Date | null;
 };
 export type Inclusion = {

@@ -229,7 +229,7 @@ export const finishCheckoutSender = Effect.fnUntraced(function* (
   yield* checkoutTransaction(options, (tx) =>
     Effect.gen(function* () {
       const state = yield* readCheckoutOwnership(tx, options.tables, operationId);
-      const current = state.request;
+      const current = state.action;
       if (!current || current.requestId !== requestId) return;
       if (current.senderRevision !== null) return;
       const completed = { ...state.operation, pendingSenderRevision: senderRevision };

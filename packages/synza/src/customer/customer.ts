@@ -58,6 +58,7 @@ export type DefaultAssignmentInsert = {
   readonly customerId: string;
   readonly planVersionId: string;
   readonly effectiveAt: Date;
+  readonly coverageStartsAt?: Date | null;
   readonly coverageEndsAt: Date | null;
 };
 // Generated handles carry storage insert types, not the narrower command payloads.
@@ -70,6 +71,7 @@ export type CustomerTables = Pick<CatalogTables, "synza_products" | "synza_produ
       customerId: string;
       planVersionId: string;
       effectiveAt?: Date | null;
+      coverageStartsAt?: Date | null;
       coverageEndsAt?: Date | null;
     }
   >;

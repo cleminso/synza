@@ -64,6 +64,8 @@ Use [[stripeSchema#Stripe tables#Subscription linkage|native source identity and
 
 Renewal notifications identify the original invoice and operation. [[stripe#Payment coverage evidence|Renewal verification]] uses those identities.
 
+Subscription-creation and paid-invoice notifications can continue an admitted direct purchase under [[stripe#Subscription operations|activation verification]] and [[stripeExecution#Completion and recovery|creation proof]]. Notifications never create a Subscription or select a card.
+
 Validate the signed destination, resource identities, and required correlation before admission. Embedded invoice lines and periods are not admission requirements or settlement evidence. Processing retrieves the original invoice and its complete lines. Event-ID-only storage is insufficient durable input.
 
 Resolve a detached PaymentMethod's existing local associations by scoped PaymentMethod ID; do not require the former Customer in that snapshot. Retain verified detachment even if attachment has not been processed. Delayed attachment or update deliveries must not restore the association. [[stripeSchema#Stripe tables#Saved payment method|Saved-method representation]] owns the terminal detachment field.

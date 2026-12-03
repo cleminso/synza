@@ -107,6 +107,7 @@ export const stripeTables = {
         pendingKind: s
           .enum(
             "checkout",
+            "createSubscription",
             "releaseSchedule",
             "upgrade",
             "updateSchedule",

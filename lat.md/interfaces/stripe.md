@@ -200,12 +200,23 @@ Use [[subscriptions#Plan selection|selection rules]], [[subscriptions#Cross-curr
 
 | Operation | Selected Stripe path |
 | --- | --- |
-| New paid purchase, including Free-to-paid and different-Plan cross-currency replacement | Subscription-mode Checkout with cards explicitly selected, creating a new Stripe Subscription. Capture the exact target before Checkout. A saved card does not select a separate direct subscription-creation path. |
+| New paid purchase, including Free-to-paid | Capture the exact target. Use direct creation when the live Customer has an eligible default card; otherwise use subscription-mode Checkout within the card-only scope. |
+| Different-Plan cross-currency replacement | Subscription-mode Checkout creates a new provider Subscription. Keep its separate source-cancellation and payment acceptance rules. |
 | Immediate paid upgrade in the same currency, including differing billing intervals | Confirm release of an attached schedule and clearing of pending cancellation before updating the existing provider Subscription with `payment_behavior: "pending_if_incomplete"` and `proration_behavior: "always_invoice"`. Retain the billing anchor for matching intervals; reset it at the change for differing intervals. |
 | Scheduled same-currency paid-to-paid change: lower or equal amount, or retained `periodEnd` intent | Stripe Subscription Schedule, including when intervals differ. Stripe executes the future phase; Synza retains local intent and verifies the result. Do not use local timed provider updates as an alternative execution path. |
 | Paid-to-Free | Release an attached schedule, then set `cancel_at_period_end: true` and retain a local Free target. Verify the resulting cancellation schedule and apply the existing scheduled-activation rules. Do not cancel the paid subscription immediately as a substitute for period-end cancellation. |
 
 These are agreed paths, not verified integration support. [[purchases#Identity and captured intent|Captured replacement timing]] governs existing same-currency operations. A captured `periodEnd` target remains scheduled even when its price would select an immediate upgrade for a new request.
+
+Direct creation reads the bound live Customer's `invoice_settings.default_payment_method`. Verify the method's Customer, account, mode, and card type. Cached saved-method summaries do not establish a default. Without an eligible default, retain the Checkout path; legacy `default_source` does not select direct creation.
+
+Select the route before admitting its first provider action. A retained action wins on reentry; changed defaults or uncertain creation cannot switch it to Checkout or create another Subscription. Freeze any method ID passed in the original creation parameters.
+
+Use `collection_method: "charge_automatically"` and `payment_behavior: "allow_incomplete"` for the direct saved-card attempt. A returned Subscription does not grant access. Verify its bound terms and qualifying current paid invoice before local activation. If payment needs interaction, return the existing invoice's usable hosted URL.
+
+Stripe's pinned [creation contract](https://docs.stripe.com/api/subscriptions/create?api-version=2026-10-28.endive&query=payment_behavior) distinguishes this mode from `default_incomplete`, which does not attempt payment. Do not copy a creation recipe that leaves confirmation unimplemented.
+
+Initial activation can use a later verified current paid cycle of the bound Subscription. Do not retain a duplicate first-invoice identity solely for that activation. This exception does not change original-invoice correlation for upgrades or retained invoice-paid work.
 
 [[subscriptions#Immediate upgrade charges|Immediate upgrade charging]] owns the unpaid-source gate and interval-specific charging rule. Keep the source assignment until target activation is accepted. Verify the accepted provider payment outcome for the exact intended invoice and applied target terms separately. A returned Subscription or pending-update notification alone is insufficient. A paid upgrade that creates no invoice remains unresolved, except for [[purchases#Retention and closure|Customer-removal closure]].
 
@@ -321,7 +332,7 @@ Original-invoice correlation, applied-term checks, unpaid-source checks, and clo
 
 For an immediate different-interval upgrade, retain the prepared source period and billing anchor unchanged for original-credit and operation correlation. Derive the new target coverage bounds from the original paid invoice's unique non-proration target line. Read all line pages. Select the intended Subscription, item, and Price before validating quantity, currency, and the ordered period; ambiguity blocks acceptance. Verify applied terms separately. Do not use the old source end, invoice summary period, or a later invoice as the target period.
 
-For later-verified source coverage, apply the existing [[subscriptions#Accepted access|acceptance requirements]] to the intended terms and period. Payment alone does not establish uninterrupted eligibility or authorize changes to accepted reports.
+For later-verified source coverage, apply the existing [[subscriptions#Accepted access|acceptance requirements]] to the intended terms and period. Payment alone does not establish uninterrupted eligibility or authorize changes to accepted reports. Non-touching current coverage requires fresh applied-term verification under [[subscriptions#Prospective coverage restoration|restoration]].
 
 For renewal, retrieve the exact original invoice identified by the retained work and require its current paid outcome. Read all provider invoice-line pages. Do not substitute `latest_invoice`, current Subscription periods, or invoice-level summary periods.
 
@@ -469,7 +480,7 @@ Establish these mappings against the selected API and SDK versions. Escalate onl
 | --- | --- |
 | Publication | Evidence for matching billing terms and complete mappings, including unchanged declarations. |
 | Customer synchronization and removal | Field clearing, metadata updates, concurrent association, uncertain creation, Checkout expiration, schedule cancellation, Customer deletion, and late-completion cleanup. |
-| Subscription operations | Verify Checkout, pending updates, direct paid-target replacement, schedule release, cancellation clearing, one-call conversions, and cross-currency source cancellation. Preserve partial cleanup and returned-state evidence. Do not add direct creation or broader payment methods. |
+| Subscription operations | Verify Checkout, direct saved-card creation, pending updates, direct paid-target replacement, schedule release, cancellation clearing, one-call conversions, and cross-currency source cancellation. Preserve partial cleanup and returned-state evidence. Do not broaden payment methods. |
 | Payment evidence | Customer, item, Price, invoice, payment, and period evidence for each operation, including interrupted states such as `past_due` and terminal unpaid Checkout. |
 | Correlation | Associations and metadata needed to recover the original Customer, assignment, captured target, and operation. |
 | Notifications | Verify durable facts, resource retrieval, and duplicate, delayed, and reordered processing for the selected event list. |

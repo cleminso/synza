@@ -105,22 +105,24 @@ export const readPurchaseActionIdentity = (operation: PurchaseOperation) =>
       const observedResourceId =
         kind === "checkout"
           ? (operation.checkoutSessionId ?? undefined)
-          : kind === "upgrade"
-            ? (operation.upgradeInvoiceId ?? undefined)
-            : kind === "createSchedule" && operation.scheduleCreated
-              ? (operation.originalScheduleId ?? undefined)
-              : kind === "updateSchedule" && operation.scheduleUpdated
+          : kind === "createSubscription"
+            ? (operation.subscriptionId ?? undefined)
+            : kind === "upgrade"
+              ? (operation.upgradeInvoiceId ?? undefined)
+              : kind === "createSchedule" && operation.scheduleCreated
                 ? (operation.originalScheduleId ?? undefined)
-                : kind === "cancelAtPeriodEnd" && operation.sourceCancellationConfirmed
-                  ? (operation.sourceSubscriptionId ?? undefined)
-                  : undefined;
+                : kind === "updateSchedule" && operation.scheduleUpdated
+                  ? (operation.originalScheduleId ?? undefined)
+                  : kind === "cancelAtPeriodEnd" && operation.sourceCancellationConfirmed
+                    ? (operation.sourceSubscriptionId ?? undefined)
+                    : undefined;
       return {
         ...base,
         step,
         accountId: operation.accountId,
         livemode: operation.livemode,
         targetResourceId:
-          kind === "checkout" || kind === "createSchedule"
+          kind === "checkout" || kind === "createSchedule" || kind === "createSubscription"
             ? undefined
             : kind === "updateSchedule"
               ? (operation.originalScheduleId ?? undefined)

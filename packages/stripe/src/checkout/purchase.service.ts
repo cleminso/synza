@@ -20,8 +20,13 @@ import { synchronizeCustomer } from "#customer/syncStripeCustomer.command.ts";
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { isWithinStripeRetryWindow, stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { resourceId } from "#internal/stripeResource.ts";
+import { invoiceContinuation } from "#invoice/continuation.provider.ts";
 import { readInvoiceRevision } from "#invoice/projection.storage.ts";
 import { writeInvoiceProjection } from "#invoice/projection.storage.ts";
+import {
+  continueDirectPurchase,
+  eligibleDefaultCard,
+} from "#subscription/directPurchase.service.ts";
 import {
   acceptAssignmentObservation,
   checkAssignmentObservation,
@@ -143,7 +148,14 @@ export const continueCheckoutPurchase = Effect.fnUntraced(function* (
     stripeCustomerId,
     connection,
     invocation,
+    !initial.action &&
+      !initial.operation.subscriptionId &&
+      initial.sourceVersion?.amountMinor == null
+      ? yield* eligibleDefaultCard(connection, stripeCustomerId)
+      : undefined,
   );
+  if ("direct" in admission && admission.direct)
+    return yield* continueDirectPurchase(options, operationId, admission.send);
   const admittedParameters = admission.request
     ? yield* decodeCheckoutRequest(initial, admission.request)
     : undefined;
@@ -564,6 +576,7 @@ const prepareCheckout = Effect.fnUntraced(function* (
   stripeCustomerId: string,
   connection: Effect.Success<ReturnType<typeof connectStripeCustomer>>,
   invocation: Parameters<PurchaseIntegration<SynzaError>["continuePurchase"]>[1],
+  defaultPaymentMethodId?: string,
 ) {
   return yield* checkoutTransaction(options, (tx) =>
     Effect.gen(function* () {
@@ -572,6 +585,8 @@ const prepareCheckout = Effect.fnUntraced(function* (
         try: () => assertOperationScope(state.operation, connection),
         catch: () => checkoutError("The original operation scope differs."),
       });
+      if (state.action?.step === "createSubscription")
+        return { direct: true as const, request: undefined, send: false };
       if (state.request) {
         const request = yield* readPurchaseRequest(
           tx,
@@ -591,7 +606,7 @@ const prepareCheckout = Effect.fnUntraced(function* (
       }
       if (state.operation.checkoutSessionId && state.operation.appliedSubscriptionItemId)
         return { request: undefined, send: false };
-      if (state.action || state.operation.checkoutSessionId)
+      if (state.action || state.operation.checkoutSessionId || state.operation.subscriptionId)
         return yield* uncertainCheckout("The original Checkout action is unavailable.");
       if (state.customer.removalId !== null || state.operation.outcome !== "unresolved") {
         return yield* Effect.fail(
@@ -611,13 +626,18 @@ const prepareCheckout = Effect.fnUntraced(function* (
       )
         return yield* uncertainCheckout("The captured Plan has no matching Stripe mapping.");
       const now = yield* DateTime.nowAsDate;
+      if (defaultPaymentMethodId && state.sourceVersion?.amountMinor != null)
+        return yield* uncertainCheckout("Paid currency replacement requires Checkout.");
       const fields = {
         ...clearPurchaseAction,
         pendingFirstAttemptAt: now,
         pendingSenderRevision: null,
-        pendingKind: "checkout" as const,
-        pendingSuccessUrl: invocation.successUrl,
-        pendingCancelUrl: invocation.cancelUrl,
+        pendingKind: defaultPaymentMethodId
+          ? ("createSubscription" as const)
+          : ("checkout" as const),
+        pendingTargetId: defaultPaymentMethodId ?? null,
+        pendingSuccessUrl: defaultPaymentMethodId ? null : invocation.successUrl,
+        pendingCancelUrl: defaultPaymentMethodId ? null : invocation.cancelUrl,
       };
       const request = yield* readPurchaseRequest(
         tx,
@@ -630,7 +650,7 @@ const prepareCheckout = Effect.fnUntraced(function* (
       );
       if (!request) return yield* uncertainCheckout("Checkout inputs cannot be prepared.");
       yield* tx.update(options.tables.synza_stripe_subscription, state.operation.stripeId, fields);
-      return { request, send: true };
+      return { direct: !!defaultPaymentMethodId, request, send: true };
     }),
   );
 });
@@ -896,37 +916,15 @@ const unfinishedPayment = Effect.fnUntraced(function* (
   stripe: Stripe,
   session: Stripe.Checkout.Session,
 ) {
-  const invoiceId = resourceId(session.invoice);
-  if (invoiceId) {
-    const invoice = yield* stripeRead(() =>
-      stripe.invoices.retrieve(invoiceId, {}, stripeRequestOptions),
-    );
-    if (invoice.status === "open" && invoice.amount_remaining > 0) {
-      const hostedUrl = checkoutPageUrl(invoice.hosted_invoice_url);
-      if (!hostedUrl || !Number.isSafeInteger(invoice.total)) {
-        return yield* uncertainCheckout("The invoice has no usable payment continuation.");
-      }
-      return {
-        changed: false,
-        result: {
-          status: "interaction_required",
-          paymentUrl: null,
-          requiredAction: null,
-          invoice: {
-            currency: invoice.currency,
-            hostedUrl,
-            providerInvoiceId: invoice.id,
-            status: invoice.status,
-            totalAmount: invoice.total,
-          },
-        } satisfies SubscribeResult,
-      };
-    }
-  }
-  return {
-    changed: false,
-    result: { status: "pending", paymentUrl: null, requiredAction: null } satisfies SubscribeResult,
-  };
+  const stripeCustomerId = resourceId(session.customer);
+  const subscriptionId = resourceId(session.subscription);
+  if (!stripeCustomerId || !subscriptionId)
+    return yield* uncertainCheckout("The invoice continuation ownership is unavailable.");
+  return yield* invoiceContinuation(stripe, resourceId(session.invoice), {
+    stripeCustomerId,
+    subscriptionId,
+    livemode: session.livemode,
+  });
 });
 
 // @lat: [[stripeExecution#Customer removal coordination]]

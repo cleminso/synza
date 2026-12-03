@@ -5,7 +5,7 @@ export {
   activatePaidAssignment,
   scheduleAssignment,
   activateScheduledAssignment,
-  extendAssignmentCoverage,
+  acceptAssignmentCoverage,
   terminateAssignment,
   clearFutureAssignment,
   retireScheduledAssignment,

@@ -103,7 +103,9 @@ Retain available facts until no longer needed to classify or recover the outcome
 
 Admission fixes the source assignment and exact target. First verified preparation fixes only the source facts required by the action.
 
-Accept preparation before any provider mutation, including cleanup, card configuration, cancellation, schedule work, or Checkout creation. Reentry and removal recovery preserve the original action-specific binding.
+Accept preparation before any provider mutation, including cleanup, card configuration, cancellation, schedule work, Checkout, or direct Subscription creation. Reentry and removal recovery preserve the original action-specific binding.
+
+For new paid creation, retain the selected action before sending. Reconstruct its request from captured terms and frozen inputs under [[stripe#Subscription operations|route and card selection]].
 
 - Resume keeps its original source assignment and derives item and Price from the unique accepted source owner. It verifies current clearance without old-period equality.
 - Scheduling and paid-to-Free retain the original verified boundary.
@@ -172,6 +174,8 @@ Do not backdate new target activation, grant twice, rewrite accepted reports, or
 [[customers#Removal|Customer removal]] owns disablement and final local deletion. Synza coordinates provider cleanup while the Customer remains disabled.
 
 Confirm local disablement before provider cleanup. Reject new billing effects while retaining historical and replay state needed during removal. Correlate late Checkout or purchase completions with cleanup work, never with local reactivation.
+
+An unfinished direct creation may have no paid source assignment. Resolve its original request and bound Subscription before deletion. Removal never sends a fresh creation request. Verified disabled-Customer cleanup cannot activate coverage or Free defaults.
 
 [[stripe#Customer lifecycle#Customer removal|Stripe removal]] owns provider actions. Retain original operation identities, correlation evidence, and confirmed step results until every required cleanup result is verified. Failed or unknown cleanup leaves the Customer disabled; retries continue the same removal operation and preserve confirmed progress.
 

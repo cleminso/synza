@@ -2,6 +2,7 @@ import { DateTime, Effect, Equal, Option } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
+import { ensureFreeDefaults } from "synza/customer";
 import { SynzaError } from "synza/error";
 import { billingTransaction } from "synza/jazz";
 import {
@@ -11,6 +12,7 @@ import {
   type SubscriptionTables,
 } from "synza/subscription";
 
+import { occupiedPlanVersions } from "#customer/customer.binding.ts";
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
@@ -690,7 +692,17 @@ const acceptScheduleReconciliation = Effect.fnUntraced(function* (
         : retireAcceptedAction(correlatedOperation)),
     });
   }
-  return { changed: targetClosure === "retire" || sourceChanged };
+  const groupId = current.snapshot.sourceVersion?.groupId;
+  const defaults =
+    sourceTermination !== null && groupId != null
+      ? yield* ensureFreeDefaults(tx, tables, {
+          customerRowId: current.customer.id,
+          now,
+          groupId,
+          occupiedPlanVersions: (tx, customerId) => occupiedPlanVersions(tx, tables, customerId),
+        }).pipe(Effect.mapError(webhookStorageError))
+      : [];
+  return { changed: targetClosure === "retire" || sourceChanged || defaults.length > 0 };
 });
 
 // @lat: [[stripe#Subscription operations]]

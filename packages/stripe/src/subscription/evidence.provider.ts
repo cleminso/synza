@@ -58,6 +58,12 @@ type SubscriptionEvidenceOptions = {
   readonly intent:
     | { readonly kind: "checkout"; readonly session: Stripe.Checkout.Session }
     | {
+        readonly kind: "directInitial";
+        readonly subscriptionId: string;
+        readonly livemode: boolean;
+        readonly invoiceId?: string | undefined;
+      }
+    | {
         readonly kind: "coverage";
         readonly subscriptionId: string;
         readonly invoiceId: string;
@@ -121,6 +127,15 @@ const readSubscriptionIdentity = Effect.fnUntraced(function* (
       },
       catch: unknownOutcome,
     });
+  }
+  if (intent.kind === "directInitial") {
+    if (
+      !intent.subscriptionId ||
+      typeof intent.livemode !== "boolean" ||
+      (intent.invoiceId !== undefined && !intent.invoiceId)
+    )
+      return yield* Effect.fail(unknownOutcome());
+    return { subscriptionId: intent.subscriptionId, livemode: intent.livemode };
   }
   return yield* Effect.try({
     try: () => {
@@ -207,6 +222,8 @@ const readSubscriptionCoverage = Effect.fnUntraced(function* (
           resourceId(subscription.customer) === stripeCustomerId &&
           subscription.currency === terms.currency &&
           (intent.kind === "coverage" ||
+            subscription.collection_method === "charge_automatically") &&
+          (intent.kind === "coverage" ||
             matchesOperation(subscription.metadata, operationId, planVersionId)) &&
           [
             "incomplete",
@@ -260,13 +277,16 @@ const readSubscriptionCoverage = Effect.fnUntraced(function* (
         instant(expectedPeriod.endsAt);
         requireEvidence(expectedPeriod.startsAt < expectedPeriod.endsAt);
         if (
-          intent.kind === "checkout" &&
+          intent.kind !== "coverage" &&
           (now < expectedPeriod.startsAt * 1000 || now >= expectedPeriod.endsAt * 1000)
         )
           return undefined;
       }
       const invoiceId =
-        intent.kind !== "checkout" ? intent.invoiceId : resourceId(subscription.latest_invoice);
+        intent.kind === "coverage"
+          ? intent.invoiceId
+          : ((intent.kind === "directInitial" ? intent.invoiceId : undefined) ??
+            resourceId(subscription.latest_invoice));
       if (!invoiceId) return undefined;
       return {
         subscription,

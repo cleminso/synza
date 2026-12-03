@@ -13,7 +13,7 @@ export {
   activatePaidAssignment,
   scheduleAssignment,
   activateScheduledAssignment,
-  extendAssignmentCoverage,
+  acceptAssignmentCoverage,
   terminateAssignment,
   clearFutureAssignment,
   retireScheduledAssignment,
@@ -29,6 +29,7 @@ export { billingTransaction } from "./jazz/billingTransaction.ts";
 export { CustomerError, customerStorageError, isCustomerMetadata } from "./customer/customer.ts";
 export { deleteCustomer } from "./customer/deleteCustomer.command.ts";
 export { upsertCustomer } from "./customer/upsertCustomer.command.ts";
+export { ensureFreeDefaults } from "./customer/freeDefaults.storage.ts";
 export type { CustomerProfile, CustomerRow, CustomerTables } from "./customer/customer.ts";
 export type {
   CustomerPortalInput,

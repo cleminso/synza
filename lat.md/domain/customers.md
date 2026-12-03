@@ -64,12 +64,15 @@ Reject setup while [[customers#Removal|removal]] is in progress. Explicit upsert
 
 ## Free defaults
 
-Each upsert checks configured Free defaults per group without replacing existing billing work.
+Each upsert checks configured Free defaults per group. Verified paid termination also checks the terminated assignment's captured Group, without replacing other billing work.
 
 - A current or scheduled Subscription occupies its group and remains unchanged. Provider payment problems do not, by themselves, free the group.
 - An unoccupied group receives its configured Free default unless unresolved billing work conflicts. Ended history does not permanently block a new default assignment.
 - Group occupancy does not itself prove payment or access eligibility.
 - Default initialization also respects [[subscriptions#Purchase occupancy|logical-Plan occupancy]] across versions and Group changes.
+- After verified actual paid termination, initialize an eligible Free default for that Group in the same acceptance transaction. An explicit scheduled target or unresolved billing work still blocks a new default. Ungrouped termination initializes no unrelated defaults.
+- A new fallback starts at local acceptance with new allocations and clocks. Do not backdate it to delayed provider termination or restore old default balances.
+- Coverage expiry, payment failure, uncertain outcomes, and scheduled cancellation do not trigger fallback. Customer removal never creates defaults.
 
 [[subscriptions|Subscriptions]] owns assignment lifecycle. A new default assignment creates [[allowances#Safety requirements|new allocations]], rather than restoring old balances.
 

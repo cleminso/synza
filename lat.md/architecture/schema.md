@@ -37,7 +37,7 @@ Keep owner-local values in the existing tables. Current-period state supports al
 | Current allowance period | Retain `baseConsumed`, `anchorAt`, `periodId`, `periodOrdinal`, and `periodGranted`. Derive the earned limit from immutable inclusion terms and `periodGranted`, then derive remaining units. |
 | Report decisions | Retain Customer, attempt identity, Feature, normalized amount, and success. Derive consumed quantity as the amount on success, otherwise zero. Store no decision timestamp, order, or `deductions`. |
 | Purchase attempts | Core owns admission, occupancy, storage, and replay. Retain the fields below; Stripe keeps a separate provider extension. |
-| Accepted coverage | Native `coverageEndsAt` bounds continuous coverage from `effectiveAt` under [[subscriptions#Accepted access]]. |
+| Accepted coverage | Native segment bounds use the lifecycle representation below. See [[subscriptions#Prospective coverage restoration]]. |
 
 These are approved representation targets, not validation claims. [[stripe#Payment coverage evidence|Stripe payment outcomes]] remain separate from allowance accounting.
 
@@ -49,7 +49,9 @@ Follow [[storage#Jazz transaction acceptance|atomic acceptance]], [[subscription
 
 Allowance queries select activated assignments with no cutoff and, separately, activated assignments whose cutoff is still future. Exclude zero-length retired targets before predecessor accounting. Public phase remains derived; it does not define eligibility.
 
-For an activated assignment, null `coverageEndsAt` means open-ended coverage. Lifecycle and activation facts distinguish unactivated assignments from open-ended coverage. Keep `endedAt` separate; it can stop eligibility before coverage expires.
+For an activated assignment, null `coverageEndsAt` means open-ended coverage. The segment starts at `coverageStartsAt ?? effectiveAt`. Restoration retains a later start without overwriting activation. Keep `endedAt` separate; it can stop eligibility before coverage expires.
+
+Retain only the current coverage segment and existing allowance accounting. Do not add interval history, invoice-line snapshots, or another assignment solely for restoration. Earlier report decisions remain authoritative.
 
 Null period fields mean uninitialized metered accounting; Boolean allocations have no metered period. `periodGranted` defaults to `false` and distinguishes an unearned period from an earned period, including an exhausted one. A zero balance or consumption count alone does not establish earning.
 

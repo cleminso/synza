@@ -76,7 +76,12 @@ export function validateActivationCoverage(assignment: Assignment): void {
   const activationAt = assignment.effectiveAt;
   if (activationAt === null) throw accountingError();
   validDate(activationAt);
-  if (assignment.coverageEndsAt !== null && validDate(assignment.coverageEndsAt) <= activationAt)
+  const coverageStartsAt = assignment.coverageStartsAt ?? activationAt;
+  if (validDate(coverageStartsAt) < activationAt) throw accountingError();
+  if (
+    assignment.coverageEndsAt !== null &&
+    validDate(assignment.coverageEndsAt) <= coverageStartsAt
+  )
     throw accountingError();
 }
 
@@ -87,7 +92,10 @@ export function eligibleAt(assignment: Assignment, at: Date): boolean {
   if (assignment.endedAt !== null) validDate(assignment.endedAt);
   if (assignment.endedAt !== null && assignment.endedAt < assignment.effectiveAt)
     throw accountingError();
-  if (at < assignment.effectiveAt || (assignment.endedAt !== null && at >= assignment.endedAt))
+  if (
+    at < (assignment.coverageStartsAt ?? assignment.effectiveAt) ||
+    (assignment.endedAt !== null && at >= assignment.endedAt)
+  )
     return false;
   return assignment.coverageEndsAt === null || at < assignment.coverageEndsAt;
 }
@@ -229,12 +237,16 @@ export function reconcileEntitlementAccounting(
       periodGranted: granted,
     };
   }
-  // @lat: [[subscriptions#Late confirmation of existing coverage]]
-  // Repair an unearned current period once. Exhaustion is not missing coverage.
-  if (
-    !row.periodGranted &&
-    eligibleAt(assignment, boundaryAt(row.anchorAt!, terms.resetInterval, row.periodOrdinal!))
-  ) {
+  // @lat: [[allowances#Renewal boundaries]]
+  // Restoration can begin within the current period. Earn it once without
+  // changing its identity, anchor, or accepted consumption.
+  const earningAt = new Date(
+    Math.max(
+      boundaryAt(row.anchorAt!, terms.resetInterval, row.periodOrdinal!).getTime(),
+      (assignment.coverageStartsAt ?? assignment.effectiveAt).getTime(),
+    ),
+  );
+  if (!row.periodGranted && earningAt <= options.asOf && eligibleAt(assignment, earningAt)) {
     row = { ...row, periodGranted: true };
   }
   return row;

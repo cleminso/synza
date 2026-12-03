@@ -154,9 +154,9 @@ The admitted Customer DELETE action retains its existing prerequisite barrier an
 | `clearancePhase` | Native phase or null | Accepted prerequisite progress | Preserve paid cleanup progress or `removalBeforeCheckout` proof. The removal marker is not an ordered paid phase. |
 | `pendingFirstAttemptAt` | Timestamp or null | Original retry origin | Preserve the provider retry window. |
 | `pendingSenderRevision` | UUID or null | Sender ownership | Fence sender-state changes. |
-| `pendingKind` | Nullable native string enum | Pending action | Select `checkout`, `releaseSchedule`, `upgrade`, `updateSchedule`, `clearCancellation`, `configureCardCollection`, `createSchedule`, or `cancelAtPeriodEnd`. |
+| `pendingKind` | Nullable native string enum | Pending action | Select `checkout`, `createSubscription`, `releaseSchedule`, `upgrade`, `updateSchedule`, `clearCancellation`, `configureCardCollection`, `createSchedule`, or `cancelAtPeriodEnd`. |
 | `pendingSuccessUrl`, `pendingCancelUrl` | Nullable native strings | Frozen Checkout destinations | Reconstruct identical Checkout parameters. Both are required only for `checkout`. |
-| `pendingTargetId` | String or null | Frozen schedule identity | Required only for `releaseSchedule`. |
+| `pendingTargetId` | String or null | Frozen action resource | Retain the schedule for `releaseSchedule`, or the selected default-card ID for `createSubscription`. |
 | `pendingSourcePhase` | Plain `s.json()` object or null | Frozen variable schedule phase | Required only for `updateSchedule`; validate the object internally. |
 
 Derive the [[stripeExecution#Completion and recovery|Stripe retry key]] from the internal purchase ID and action kind. Store no separate request identity. Several local assignments can share one Stripe Subscription ID.
@@ -172,6 +172,8 @@ Accept [[stripeExecution#Subscription change coordination|source preparation]] b
 Resolve exactly one accepted creating source owner through the captured source assignment. Use its retained provider Subscription and verified item, and derive Price from its exact version's verified scoped mapping. Resume aliases are not creators. Reject missing or ambiguous owners.
 
 Pending actions derive target Product and Price from the verified exact-version mapping. Native result bindings and monotonic prerequisite progress establish verification; store no pending outcome. Retire verified, stopped prerequisite inputs atomically with progress. Reentry checks current state or conflicts instead of repeating completed work.
+
+Direct creation reuses `subscriptionId` for its verified result and retains frozen card input while unfinished. Store no default-card cache or duplicate first-invoice column. Follow [[stripe#Subscription operations|activation verification]].
 
 Pending action kind, retry origin, sender revision, and action-specific inputs form one validated group. Unused inputs must be null. Clear the group atomically only when sender-stop retention permits it. Validate frozen source-phase metadata, tax settings, and discounts. Do not replace them with constants.
 
@@ -304,7 +306,7 @@ The generated app schema owns the stored shape. The Stripe API version remains a
 
 All kinds share receipt identity, claims, retries, and atomic completion. Unfinished work requires complete kind-specific column groups. Reject invalid combinations and non-null unused inputs at read/write boundaries. Native terminal keys remain separate for indexed protection.
 
-Kind `lifecycle` supports Subscription created, updated, and deleted notifications. The original operation and target select scheduled paid or Free verification, or accepted lifecycle verification. Snapshot identities support current-state verification, not historical reconstruction.
+Kind `lifecycle` supports Subscription created, updated, and deleted notifications. The original operation selects direct creation, scheduled activation, or accepted lifecycle verification. Preserve signed request and metadata identities when they prove the original direct creation.
 
 Lifecycle work has no payment-default observation flag and performs no default read.
 
@@ -314,7 +316,7 @@ Kind `checkoutCompleted` retains original operation, exact Plan version, metadat
 
 Kind `schedule` retains schedule, Customer, Subscription, released-Subscription, and request correlation identities. Do not store notification phases, schedule status, end behavior, or terminal dates. Verify provider configuration and closure against the captured operation. Preserve successor and acceptance checks. Schedule observations do not activate targets.
 
-Kind `invoicePaid` retains correlation to the original invoice and operation, not signed `invoiceLines` or periods. Parent metadata identifies the original operation and exact version. The authoritative item binding comes from retained local applied terms.
+Kind `invoicePaid` retains correlation to the original invoice and operation, not signed `invoiceLines` or periods. Parent metadata identifies the operation and exact version. An unfinished direct creation verifies initial activation; accepted assignments use their verified item binding for coverage.
 
 See [[stripe#Payment coverage evidence|renewal verification]] and [[stripeNotifications#Notifications and reconciliation|signed admission]] for processing requirements.
 

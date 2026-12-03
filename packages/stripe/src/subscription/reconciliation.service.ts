@@ -1,12 +1,13 @@
 import { DateTime, Effect, Equal, Predicate } from "effect";
 import type { JazzError, JazzTransaction } from "jazz-tools/effect";
 
+import { ensureFreeDefaults } from "synza/customer";
 import { billingOperationError, SynzaError } from "synza/error";
 import { billingTransaction } from "synza/jazz";
 import {
   activateScheduledAssignment,
   assignmentStateAt,
-  extendAssignmentCoverage,
+  acceptAssignmentCoverage,
   terminateAssignment,
   recordPurchaseOutcome,
   selectPaidPurchaseTransition,
@@ -17,12 +18,17 @@ import { hasLiveScheduledAssignment } from "synza/subscription";
 
 import type { PriceTerms } from "#catalog/stripePriceTerms.provider.ts";
 import { operationMetadataKey, versionMetadataKey } from "#checkout/purchase.storage.ts";
+import { readCheckoutOwnership } from "#checkout/purchase.storage.ts";
+import { occupiedPlanVersions } from "#customer/customer.binding.ts";
+import { connectStripeCustomer } from "#customer/customer.storage.ts";
+import { prepareStripeCustomerRemoval } from "#customer/removeStripeCustomer.command.ts";
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { completeListEffect, resourceId } from "#internal/stripeResource.ts";
 import { readInvoiceRevision, writeInvoiceProjection } from "#invoice/projection.storage.ts";
 
+import { prepareDirectPurchase, recoverDirectCreation } from "./directPurchase.service.ts";
 import { verifySubscriptionEvidence } from "./evidence.provider.ts";
 import {
   acceptAssignmentObservation,
@@ -43,7 +49,11 @@ import {
 } from "./purchase.storage.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import { readAppliedItem, readPreparedSource } from "./subscriptionFacts.ts";
-import { verifyAppliedSubscriptionTerms, verifyPrice } from "./terms.provider.ts";
+import {
+  readCurrentSubscriptionItem,
+  verifyAppliedSubscriptionTerms,
+  verifyPrice,
+} from "./terms.provider.ts";
 
 type ReconciliationInput =
   | { readonly kind: "scheduled"; readonly operationId: string }
@@ -66,6 +76,9 @@ type ReconciliationIdentity = {
   readonly planVersionId: string;
   readonly accountId: string;
   readonly livemode: boolean;
+  readonly type?: string | undefined;
+  readonly metadataRequestId?: string | null | undefined;
+  readonly requestKey?: string | null | undefined;
 };
 
 const unknownEvidence = () =>
@@ -557,6 +570,95 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
 > {
   const transaction = <A, E>(body: (tx: JazzTransaction) => Effect.Effect<A, E>) =>
     billingTransaction(options.db, body).pipe(Effect.mapError(billingOperationError));
+  const original = yield* transaction((tx) =>
+    readOperation(tx, options.tables, requested.operationId),
+  );
+  if (
+    original.outcome === "closedWithoutActivation" &&
+    original.terminalReason === "EXPIRED_UNPAID_SUBSCRIPTION"
+  ) {
+    if (!expected) return yield* Effect.fail(unknownEvidence());
+    return Effect.succeed(
+      Effect.fnUntraced(function* (tx: JazzTransaction) {
+        const state = yield* readCheckoutOwnership(tx, options.tables, requested.operationId);
+        if (
+          state.operation.outcome !== original.outcome ||
+          state.operation.terminalReason !== original.terminalReason ||
+          state.operation.subscriptionId !== expected.subscriptionId ||
+          state.operation.planVersionId !== expected.planVersionId ||
+          state.stripeCustomerId !== expected.stripeCustomerId ||
+          state.operation.accountId !== expected.accountId ||
+          state.operation.livemode !== expected.livemode
+        )
+          return yield* Effect.fail(conflict());
+        return { changed: false, result: acceptedResult };
+      }),
+    );
+  }
+  if (
+    original.outcome === "unresolved" &&
+    original.pendingKind === "createSubscription" &&
+    requested.kind !== "scheduled"
+  )
+    return Effect.gen(function* () {
+      const state = yield* transaction((tx) =>
+        readCheckoutOwnership(tx, options.tables, requested.operationId),
+      );
+      if (state.customer.removalId === null) {
+        const direct = yield* prepareDirectPurchase(
+          options,
+          requested.operationId,
+          expected,
+          requested.kind === "coverage" ? requested.invoiceId : undefined,
+        );
+        if (requested.kind === "coverage") {
+          const current = yield* transaction((tx) =>
+            readOperation(tx, options.tables, requested.operationId),
+          );
+          // @lat: [[stripe#Payment coverage evidence]]
+          // Concurrent activation can return replay without invoice proof.
+          // Rebind retained invoice work to ordinary coverage verification.
+          if (current.outcome === "accepted") {
+            const prepare = yield* bindSubscriptionReconciliation(options, requested, expected);
+            return yield* prepare;
+          }
+        }
+        return direct;
+      }
+      if (!expected) return yield* Effect.fail(unknownEvidence());
+      const connection = yield* connectStripeCustomer(options).pipe(
+        Effect.mapError(billingOperationError),
+      );
+      const subscriptionId = yield* recoverDirectCreation(
+        options,
+        requested.operationId,
+        connection,
+      );
+      if (
+        subscriptionId !== expected.subscriptionId ||
+        state.stripeCustomerId !== expected.stripeCustomerId ||
+        state.operation.planVersionId !== expected.planVersionId ||
+        connection.accountId !== expected.accountId ||
+        connection.livemode !== expected.livemode
+      )
+        return yield* Effect.fail(unknownEvidence());
+      const remove = yield* prepareStripeCustomerRemoval(
+        options,
+        state.customer.id,
+        state.customer.removalId,
+      ).pipe(Effect.mapError(billingOperationError));
+      return Effect.fnUntraced(function* (tx: JazzTransaction) {
+        const current = yield* readCheckoutOwnership(tx, options.tables, requested.operationId);
+        if (
+          current.customer.id !== state.customer.id ||
+          current.customer.removalId !== state.customer.removalId ||
+          current.operation.subscriptionId !== subscriptionId
+        )
+          return yield* Effect.fail(conflict());
+        yield* remove(tx).pipe(Effect.mapError(billingOperationError));
+        return { changed: false, result: acceptedResult };
+      });
+    });
   // Replay precedes provider access and current assignment eligibility. An old
   // accepted key remains accepted after replacement; retired targets never revive.
   const initial = yield* transaction((tx) =>
@@ -734,6 +836,42 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
         },
       });
       if (!evidence) return yield* Effect.fail(unknownEvidence());
+      // @lat: [[subscriptions#Accepted access]]
+      // Disconnected settlement can restore access only under the current terms.
+      // Historical touching proof deliberately keeps the existing weaker verifier.
+      const disconnected =
+        captured.assignment.coverageEndsAt !== null &&
+        Date.parse(evidence.periodStartsAt) > captured.assignment.coverageEndsAt.getTime();
+      if (disconnected) {
+        const subscription = yield* readStripe(() =>
+          stripe.subscriptions.retrieve(captured.subscriptionId, {}, stripeRequestOptions),
+        );
+        if (
+          subscription.id !== captured.subscriptionId ||
+          resourceId(subscription.customer) !== captured.stripeCustomerId ||
+          subscription.livemode !== destination.livemode ||
+          subscription.currency !== captured.sourcePriceTerms.currency ||
+          subscription.collection_method !== "charge_automatically" ||
+          subscription.status !== "active" ||
+          subscription.pending_update === undefined ||
+          subscription.trial_start !== null ||
+          subscription.trial_end !== null ||
+          subscription.pause_collection !== null
+        )
+          return yield* Effect.fail(unknownEvidence());
+        const item = yield* readCurrentSubscriptionItem(
+          stripe,
+          subscription,
+          captured.sourceTerms.priceId,
+          captured.sourcePriceTerms,
+        );
+        if (
+          item.id !== captured.sourceTerms.subscriptionItemId ||
+          new Date(item.current_period_start * 1000).toISOString() !== evidence.periodStartsAt ||
+          new Date(item.current_period_end * 1000).toISOString() !== evidence.periodEndsAt
+        )
+          return yield* Effect.fail(unknownEvidence());
+      }
       // @lat: [[stripe#Payment coverage evidence]]
       // Renewal may carry upgrade metadata. Its verified period must not start
       // before the independently retained source boundary.
@@ -749,7 +887,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
           const current = yield* readReconciliation(tx, options.tables, input, operation);
           yield* unchanged(captured, current);
           const now = yield* DateTime.nowAsDate;
-          yield* extendAssignmentCoverage(tx, options.tables, {
+          yield* acceptAssignmentCoverage(tx, options.tables, {
             customerRowId: current.operation.customerId,
             assignmentId: current.assignment.id,
             now,
@@ -767,7 +905,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
           });
           // Historical settlement must not overwrite current cancellation or item
           // observations: it deliberately contains no proof of current applied terms.
-          return { changed: false, result: acceptedResult };
+          return { changed: disconnected, result: acceptedResult };
         });
     }
 
@@ -1157,12 +1295,23 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
             },
           ],
         });
+        const defaults =
+          endedAt !== null && current.target.groupId !== null
+            ? yield* ensureFreeDefaults(tx, options.tables, {
+                customerRowId: current.operation.customerId,
+                now,
+                groupId: current.target.groupId,
+                occupiedPlanVersions: (tx, customerId) =>
+                  occupiedPlanVersions(tx, options.tables, customerId),
+              }).pipe(Effect.mapError(billingOperationError))
+            : [];
         return {
           changed:
-            endedAt !== null
+            defaults.length > 0 ||
+            (endedAt !== null
               ? current.assignment.endedAt === null ||
                 current.assignment.endedAt.getTime() > endedAt * 1000
-              : current.operation.cancelAtPeriodEnd !== subscription.cancel_at_period_end,
+              : current.operation.cancelAtPeriodEnd !== subscription.cancel_at_period_end),
           result: acceptedResult,
         };
       });
@@ -1204,6 +1353,10 @@ const unchanged = Effect.fnUntraced(function* (
     current.source.endedAt?.getTime() !== captured.source.endedAt?.getTime() ||
     current.assignment.effectiveAt?.getTime() !== captured.assignment.effectiveAt?.getTime() ||
     current.assignment.endedAt?.getTime() !== captured.assignment.endedAt?.getTime() ||
+    current.assignment.coverageStartsAt?.getTime() !==
+      captured.assignment.coverageStartsAt?.getTime() ||
+    current.assignment.coverageEndsAt?.getTime() !==
+      captured.assignment.coverageEndsAt?.getTime() ||
     current.assignment.scheduledFor?.getTime() !== captured.assignment.scheduledFor?.getTime() ||
     current.targetMapping?.stripePriceId !== captured.targetMapping?.stripePriceId ||
     current.targetMapping?.stripeProductId !== captured.targetMapping?.stripeProductId ||

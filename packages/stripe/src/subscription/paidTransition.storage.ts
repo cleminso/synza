@@ -163,7 +163,12 @@ export const readPurchaseRequest = Effect.fnUntraced(function* (
   let priceId: string | undefined;
   let productId: string | undefined;
   let version: PurchaseTables["synza_products"]["_rowType"] | undefined;
-  if (kind === "checkout" || kind === "upgrade" || kind === "updateSchedule") {
+  if (
+    kind === "checkout" ||
+    kind === "createSubscription" ||
+    kind === "upgrade" ||
+    kind === "updateSchedule"
+  ) {
     const versions = yield* tx.all(tables.synza_products.where({ id: operation.planVersionId }));
     const mappings = yield* tx.all(
       tables.synza_stripe_product.where({ planVersionId: operation.planVersionId }),
@@ -185,7 +190,7 @@ export const readPurchaseRequest = Effect.fnUntraced(function* (
   }
   let parameters: Parameters;
   const source = operation.sourceSubscriptionId;
-  if (kind === "checkout") {
+  if (kind === "checkout" || kind === "createSubscription") {
     if (!stripeCustomerId && tables.synza_stripe_customer) {
       const associations = yield* tx.all(
         tables.synza_stripe_customer.where({ customerId: operation.customerId }),
@@ -196,17 +201,28 @@ export const readPurchaseRequest = Effect.fnUntraced(function* (
     }
     if (!stripeCustomerId || !version?.currency)
       return yield* Effect.fail(paidTransitionError("Checkout inputs are incomplete."));
-    parameters = buildCheckoutParameters({
-      operationId: operation.id,
-      planVersionId: operation.planVersionId,
-      requestId: identity.requestId,
-      stripeCustomerId,
-      currency: version.currency,
-      priceId: priceId!,
-      productId: productId!,
-      successUrl: operation.pendingSuccessUrl!,
-      cancelUrl: operation.pendingCancelUrl!,
-    });
+    parameters =
+      kind === "createSubscription"
+        ? ({
+            customer: stripeCustomerId,
+            currency: version.currency,
+            items: [{ price: priceId!, quantity: 1 }],
+            collection_method: "charge_automatically",
+            payment_behavior: "allow_incomplete",
+            default_payment_method: operation.pendingTargetId!,
+            metadata: { ...metadata, synza_product_id: productId! },
+          } satisfies Stripe.SubscriptionCreateParams)
+        : buildCheckoutParameters({
+            operationId: operation.id,
+            planVersionId: operation.planVersionId,
+            requestId: identity.requestId,
+            stripeCustomerId,
+            currency: version.currency,
+            priceId: priceId!,
+            productId: productId!,
+            successUrl: operation.pendingSuccessUrl!,
+            cancelUrl: operation.pendingCancelUrl!,
+          });
   } else {
     if (!source) return yield* Effect.fail(paidTransitionError("The paid source is missing."));
     if (kind === "releaseSchedule") {

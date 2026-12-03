@@ -88,9 +88,17 @@ export const receiveWebhookEvent = Effect.fnUntraced(function* (
       if (existing?.status === "processed") return { eventRowId: existing.id, duplicate: true };
       // Validate normalized input here, not in each trusted ingress branch.
       // The schema also checks event type against work kind and rejects excess fields.
+      const normalizedInput =
+        input.kind === "lifecycle" || input.kind === "invoicePaid"
+          ? {
+              ...input,
+              metadataRequestId: input.metadataRequestId ?? null,
+              requestKey: input.requestKey ?? null,
+            }
+          : input;
       const processingInput = yield* Schema.decodeEffect(WebhookProcessingInputSchema, {
         onExcessProperty: "error",
-      })(input).pipe(
+      })(normalizedInput).pipe(
         Effect.mapError(
           () =>
             new SynzaError({

@@ -9,6 +9,7 @@ import { isUnsentCheckout } from "#checkout/purchase.storage.ts";
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeRequestOptions as settings } from "#internal/stripeRequest.ts";
 import { resourceId } from "#internal/stripeResource.ts";
+import { recoverDirectCreation } from "#subscription/directPurchase.service.ts";
 import { recoverScheduleCreation } from "#subscription/paidTransition.provider.ts";
 import {
   checkOperationCorrelation,
@@ -118,6 +119,9 @@ const readRemoval = Effect.fnUntraced(function* (
       if (row.pendingKind === "checkout") {
         if (!row.checkoutSessionId)
           return yield* unknownOutcome("Original Checkout creation is unconfirmed.");
+      } else if (row.pendingKind === "createSubscription") {
+        if (!row.subscriptionId)
+          return yield* unknownOutcome("Original Subscription creation is unconfirmed.");
       } else {
         if (!row.requestKey || !row.sourceAssignmentId || !row.sourceSubscriptionId)
           return yield* unknownOutcome("Original paid operation ownership is incomplete.");
@@ -336,6 +340,14 @@ export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
           });
         }),
       );
+    } else if (purchase.pendingKind === "createSubscription") {
+      if (!connection || !purchase.pendingSenderRevision)
+        return yield* unknownOutcome("Original Subscription creation sender is unconfirmed.");
+      const subscriptionId = yield* recoverDirectCreation(options, purchase.id, connection).pipe(
+        Effect.mapError(() => unknownOutcome("Original Subscription creation is unconfirmed.")),
+      );
+      if (!subscriptionId)
+        return yield* unknownOutcome("Original Subscription creation is unconfirmed.");
     } else if (purchase.pendingKind === "checkout")
       yield* reconcileCheckoutForRemoval(options, purchase.id).pipe(
         Effect.mapError(() => unknownOutcome("Stripe purchase cleanup needs reconciliation.")),

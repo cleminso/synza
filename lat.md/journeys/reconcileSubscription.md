@@ -68,6 +68,8 @@ Accept supported external lifecycle changes only after verification under [[subs
 - **Cancellation reversal:** verify reversal → check for conflicting scheduled work → accept only an unconflicted reversal. Retain the assignment, version, allowances, and clocks.
 - **Immediate termination:** verify the termination instant → end coverage and new allowance earning at that instant → preserve accepted report decisions, consumption effects, and unrelated Entitlements.
 
+After verified paid termination, apply [[customers#Free defaults|Free-default initialization]] for the terminated captured Group. Accept any fallback after related target retirement and provider observation updates, in the same transaction as termination and receipt completion.
+
 Synchronize provider status and dates without promising consistency after direct external Plan edits. Do not import external Plan replacements, externally authored phases, or new external subscriptions. Synza-initiated scheduled activation continues in [[selectPlan#Scheduled activation|Select a plan]].
 
 ## Late confirmation of existing coverage
@@ -79,7 +81,9 @@ Historical evidence can establish missed eligible periods for an already accepte
 3. Derive the current eligible allowance period from the original anchor under [[allowances#Renewal boundaries|allowance catch-up]].
 4. Make only current-period remaining units available, once. Preserve cumulative current-period consumption and accepted report outcomes and effects.
 
-If evidence does not establish historical eligibility, keep that coverage unresolved. For a newly activating scheduled target, use [[selectPlan#Scheduled activation|prospective activation]], not this catch-up path.
+If historical continuity is unverified but current paid service and applied terms are verified, follow [[subscriptions#Prospective coverage restoration|prospective restoration]].
+
+Historical evidence that does not cover acceptance cannot restore access. For a newly activating scheduled target, use [[selectPlan#Scheduled activation|prospective activation]], not this catch-up path. Already blocked receipts are not reset by either rule.
 
 ## Partial and unknown outcomes
 

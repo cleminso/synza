@@ -116,7 +116,9 @@ export const billingTables = {
         effectiveAt: s.timestamp().optional(),
         /** Accepted local assignment end, not a provider cancellation date. */
         endedAt: s.timestamp().optional(),
-        /** Continuous accepted access end; null is unbounded only after activation. */
+        /** Current segment start; null uses the accepted activation instant. */
+        coverageStartsAt: s.timestamp().optional(),
+        /** Current accepted access end; null is unbounded only after activation. */
         coverageEndsAt: s.timestamp().optional(),
       },
       {

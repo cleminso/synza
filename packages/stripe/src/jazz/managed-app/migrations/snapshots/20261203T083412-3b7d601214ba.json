@@ -1017,6 +1017,7 @@
           "type": "Enum",
           "variants": [
             "checkout",
+            "createSubscription",
             "releaseSchedule",
             "upgrade",
             "updateSchedule",
@@ -1303,6 +1304,13 @@
           "type": "Timestamp"
         },
         "name": "endedAt",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Timestamp"
+        },
+        "name": "coverageStartsAt",
         "nullable": true
       },
       {
