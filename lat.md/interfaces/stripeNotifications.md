@@ -110,10 +110,16 @@ Use duplicate and reordered deliveries to test the processing boundary.
 
 ## Development delivery retry
 
-The proposed development CLI retries test or sandbox deliveries through normal event processing. The command is not implemented and is not a production recovery dependency.
+The development CLI replays one original test or sandbox event through signed local HTTP ingress. It does not recover blocked processing or provide production recovery.
 
 - Enforce development mode and test/sandbox scope; reject live-mode deliveries.
 - Preserve the original event identity and normal authentication, verification, correlation, and deduplication rules.
 - Do not provide an unchecked unsigned dispatch path or force repeated accepted business effects.
 
-Command syntax and replay-verification mechanics remain implementation work. [[stripeExecution#Processing and recovery decisions|Synza owns production recovery]] through its internal processing paths.
+Use `synza replay --event evt_original --url http://127.0.0.1:3000/synza/webhook --yes`. Require `NODE_ENV=development` or `test`, `STRIPE_API_KEY`, and `STRIPE_WEBHOOK_SECRET`. Credentials stay in the environment, not command arguments or diagnostics.
+
+Retrieve the original event through the authenticated test destination. Check account, mode, event identity, and the pinned API version. If `account` is absent, add the authenticated account to a copied delivery envelope. Preserve the original event ID, business snapshot, and request identity; do not change the retrieved object.
+
+Sign one serialization of that account-bound envelope with the configured secret and send it through normal ingress. This is a locally signed snapshot delivery, not an unchanged provider envelope. Accept only literal HTTP loopback destinations; reject redirects, URL credentials, queries, and fragments.
+
+HTTP success confirms local ingress acknowledgement, not completed billing effects. Ignored events create no receipt. [[stripeExecution#Processing and recovery decisions|Stripe execution]] owns receipt acceptance. Replay does not reset blocked status or attempt history. [[stripeExecution#Operator reconciliation|Trusted receipt maintenance]] remains separate.

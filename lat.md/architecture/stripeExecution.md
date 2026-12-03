@@ -161,7 +161,7 @@ Reuse existing tools within their actual scope:
 - Existing `subscribe` reentry can continue an eligible supported purchase with its original key. It is not a force-reconcile command and does not resolve arbitrary blocked receipts.
 - `reconcileCatalogRequest` verifies a stopped publication's original result and accepts a fenced mapping checkpoint. It performs no Stripe mutation and cannot resolve subscriptions.
 - Reuse authorized `jazz-tools inspect schema`, `get`, `query`, and `history` for retained-record inspection. The Inspector's raw write commands do not run Synza's billing verification or acceptance rules; do not use them to repair outcomes, sender markers, or processing status.
-- Stripe redelivery and processor restart do not reset blocked receipt status or an exhausted budget. The development delivery-retry command is not implemented and is not a production recovery tool.
+- Stripe redelivery and processor restart do not reset blocked receipt status or an exhausted budget. Development delivery replay is not a production recovery tool.
 
 `@synza/stripe` and its `/effect` surface expose `reconcileWebhookEvent(options, input)` for one retained receipt. The trusted host supplies Jazz, generated tables, and Stripe credentials. It does not start a processor or expose an HTTP billing route.
 

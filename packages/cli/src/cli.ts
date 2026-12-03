@@ -3,6 +3,7 @@ import { CliError, Command, Flag } from "effect/cli";
 
 import { generate } from "./generate.ts";
 import { publish } from "./publish.ts";
+import { replay } from "./replay.ts";
 import { GenerationError } from "./schema.ts";
 
 const generateCommand = Command.make(
@@ -44,6 +45,22 @@ const publishCommand = Command.make(
   Command.withDescription("Preview and publish catalog data without starting billing processing."),
 );
 
+const replayCommand = Command.make(
+  "replay",
+  {
+    event: Flag.String("event"),
+    url: Flag.String("url"),
+    yes: Flag.Boolean("yes").pipe(Flag.withDefault(false)),
+  },
+  (options) =>
+    replay(options).pipe(
+      // @effect-diagnostics-next-line unstableApiUsage:off Native CLI error rendering is covered by command checks.
+      Effect.mapError((error) => Object.assign(error, { [CliError.userMessage]: error.message })),
+    ),
+).pipe(
+  Command.withDescription("Replay one test Stripe event through a signed local webhook delivery."),
+);
+
 export const command = Command.make("synza").pipe(
-  Command.withSubcommands([generateCommand, publishCommand]),
+  Command.withSubcommands([generateCommand, publishCommand, replayCommand]),
 );

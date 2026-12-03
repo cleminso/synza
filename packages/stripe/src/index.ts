@@ -7,6 +7,7 @@ import { publishCatalog as publishCatalogEffect } from "./catalog/publish.comman
 import { reconcileCatalogRequest as reconcileCatalogRequestEffect } from "./catalog/reconcileRequest.command.ts";
 import { subscribe as subscribeEffect } from "./subscription/subscribe.command.ts";
 import { reconcileWebhookEvent as reconcileWebhookEventEffect } from "./webhook/reconcileEvent.command.ts";
+import { replayStripeEventEffect } from "./webhook/replayEvent.ts";
 
 export { stripePermissions } from "./jazz/stripe.permissions.ts";
 export { stripeTables } from "./jazz/stripe.schema.ts";
@@ -29,6 +30,10 @@ export function reconcileWebhookEvent(
   input: Parameters<typeof reconcileWebhookEventEffect>[1],
 ) {
   return executePromise(reconcileWebhookEventEffect(options, input), "Receipt maintenance failed.");
+}
+
+export function replayStripeEvent(options: Parameters<typeof replayStripeEventEffect>[0]) {
+  return executePromise(replayStripeEventEffect(options), "Local webhook delivery failed.");
 }
 
 export function publishCatalog(options: Parameters<typeof publishCatalogEffect>[0]) {
