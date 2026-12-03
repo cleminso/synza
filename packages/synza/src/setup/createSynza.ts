@@ -16,28 +16,36 @@ import { resolveSynzaDefinition, type PreparedPayment, type SynzaPlugin } from "
 import { startSynzaRuntime } from "./synza.runtime.ts";
 import { acquireSynzaStorage, type SynzaStorageOptions } from "./synza.storage.ts";
 
-export type SynzaConfig = BillingHttpOptions & {
-  readonly plans: readonly PlanDeclaration[];
-  readonly plugins: readonly SynzaPlugin[];
-  readonly on?: SubscriptionCallbacks | undefined;
-  readonly returnUrlBase?: string | undefined;
-  readonly approvedReturnOrigins?: readonly string[] | undefined;
-};
+export type SynzaConfig<Plans extends readonly PlanDeclaration[] = readonly PlanDeclaration[]> =
+  BillingHttpOptions & {
+    readonly plans: Plans;
+    readonly plugins: readonly SynzaPlugin[];
+    readonly on?: SubscriptionCallbacks | undefined;
+    readonly returnUrlBase?: string | undefined;
+    readonly approvedReturnOrigins?: readonly string[] | undefined;
+  };
 
-export type SynzaOptions = SynzaConfig & SynzaStorageOptions;
+export type SynzaOptions<Plans extends readonly PlanDeclaration[] = readonly PlanDeclaration[]> =
+  SynzaConfig<Plans> & SynzaStorageOptions;
 
-export type SynzaPromiseOptions = SynzaOptions & {
+export type SynzaPromiseOptions<
+  Plans extends readonly PlanDeclaration[] = readonly PlanDeclaration[],
+> = SynzaOptions<Plans> & {
   readonly onShutdown?: ((shutdown: () => Promise<void>) => void | (() => void)) | undefined;
 };
 
 // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
-export function createSynza(options: SynzaOptions) {
+export function createSynza<const Plans extends readonly PlanDeclaration[]>(
+  options: SynzaOptions<Plans>,
+) {
   return acquireSynza(options).pipe(Effect.map((instance) => instance.effects));
 }
 
 // @lat: [[setup#Integration configuration and lifecycle#Synza lifecycle]]
 // The host chooses when to stop. Synza owns startup cancellation and cooperative release.
-export function createSynzaPromise(options: SynzaPromiseOptions) {
+export function createSynzaPromise<const Plans extends readonly PlanDeclaration[]>(
+  options: SynzaPromiseOptions<Plans>,
+) {
   const lifetime = Scope.makeUnsafe();
   const controller = new AbortController();
   let shutdownRequested = false;
@@ -127,7 +135,9 @@ export function createSynzaPromise(options: SynzaPromiseOptions) {
   );
 }
 
-const acquireSynza = Effect.fnUntraced(function* (options: SynzaOptions) {
+const acquireSynza = Effect.fnUntraced(function* <Plans extends readonly PlanDeclaration[]>(
+  options: SynzaOptions<Plans>,
+) {
   yield* Effect.try({
     try: () => {
       if (!Array.isArray(options.plans)) {
@@ -162,7 +172,7 @@ const acquireSynza = Effect.fnUntraced(function* (options: SynzaOptions) {
       );
     }
     const db = Jazz.fromDb(jazz.db);
-    return yield* startSynzaOperations({
+    return yield* startSynzaOperations<Plans>({
       context: { db, tables: app },
       prepare: definition.payment.prepare({ db, app, on: options.on }),
       on: options.on,
@@ -198,7 +208,9 @@ function withStartupCleanup<A, R>(
 }
 
 // One assembly path for public creation and internal initialized-context callers.
-export const startSynzaOperations = Effect.fnUntraced(function* (
+export const startSynzaOperations = Effect.fnUntraced(function* <
+  Plans extends readonly PlanDeclaration[] = readonly PlanDeclaration[],
+>(
   options: BillingHttpOptions & {
     readonly context: SynzaContext;
     readonly prepare: Effect.Effect<PreparedPayment, SynzaError, Scope.Scope>;
@@ -218,7 +230,7 @@ export const startSynzaOperations = Effect.fnUntraced(function* (
   // A host scope can close while readiness or provider verification is pending.
   if (isClosed()) return yield* Effect.fail(closed);
   const runtime = yield* startSynzaRuntime(prepared.processor);
-  return bindSynzaOperations({
+  return bindSynzaOperations<Plans>({
     ...options,
     integration: prepared.integration,
     handler: prepared.handler,

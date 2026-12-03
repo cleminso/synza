@@ -14,14 +14,24 @@ export type { CustomerPortalInput, CustomerPortalResult, SubscribeInput, Subscri
 
 export type SynzaClientOptions = { readonly baseURL?: string | undefined };
 
+type ClientPlanId<Billing> = Billing extends {
+  readonly subscribe: (input: infer Input) => unknown;
+}
+  ? Input extends { readonly planId: infer Id extends string }
+    ? Id
+    : string
+  : string;
+
 // @lat: [[billingApi#Client commands]]
-export function createSynzaClient(options: SynzaClientOptions = {}) {
+export function createSynzaClient<Billing = unknown>(options: SynzaClientOptions = {}) {
   const root = normalizeBaseURL(
     options.baseURL === undefined ? billingDefaultBasePath : options.baseURL,
   );
 
   return {
-    async subscribe(input: SubscribeInput): Promise<SubscribeResult> {
+    async subscribe(
+      input: SubscribeInput & { readonly planId: ClientPlanId<Billing> },
+    ): Promise<SubscribeResult> {
       const command = billingCommands.subscribe;
       const body = serializeInput(input, command.required, command.optional);
       const response = await send(`${root}${command.path}`, body);

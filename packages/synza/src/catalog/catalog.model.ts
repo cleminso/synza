@@ -154,6 +154,15 @@ export type PlanDeclaration<
   readonly price: { readonly amountMinor: bigint; readonly interval: BillingInterval } | undefined;
 };
 
+// Empty or broadly typed declarations retain the dynamic string API.
+type DeclaredId<Id extends string> = [Id] extends [never] ? string : Id;
+export type DeclaredPlanId<Plans extends readonly PlanDeclaration[]> = DeclaredId<
+  Plans[number]["id"]
+>;
+export type DeclaredFeatureId<Plans extends readonly PlanDeclaration[]> = DeclaredId<
+  Plans[number]["includes"][number]["id"]
+>;
+
 // @lat: [[declarations#Validation]]
 export function plan<
   const Id extends string,

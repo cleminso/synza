@@ -44,9 +44,8 @@ Declaration validation throws synchronously. [[catalog#Catalog validation|Catalo
 
 ## Interface completion
 
-The declaration behavior is agreed. Complete these interface details:
+[[billingApi#Interface completion|Billing API]] owns configured identifier inference, string fallbacks, historical identifier access, and runtime validation.
 
-- Complete TypeScript signatures.
-- Validation-error details.
+Validation-error details remain interface work.
 
 [[setup#Interface completion|Setup and lifecycle]] owns configuration assembly. Syntax examples add no replacement or renewal policy choices.

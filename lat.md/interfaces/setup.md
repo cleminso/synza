@@ -421,7 +421,7 @@ A backend-client session is not the Jazz backend instance accepted by storage.
 
 Complete the platform adapter methods, worker connection fields, and cross-process readiness. A host integration initiates scoped cleanup and coordinates host-owned work without process-wide handlers. Basic startup does not require that integration.
 
-[[billingApi#Interface completion|Billing API]] owns its public type contract and links remaining validation. Configuration syntax does not change billing behavior or resource ownership.
+Instance creation preserves declaration literals for the [[billingApi#Interface completion|inferred billing API]]. This adds no runtime catalog or browser server dependency. Configuration syntax does not change billing behavior or resource ownership.
 
 ## Official documentation
 

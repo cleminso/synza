@@ -102,6 +102,8 @@ import { createSynzaClient } from "synza/client";
 const billingClient = createSynzaClient({ baseURL: "/synza" });
 ```
 
+Use `createSynzaClient<typeof billing>()` to infer Plan IDs from a configured server instance. Import that instance with `import type`; browser execution does not load server initialization. An unparameterized client keeps string inputs for dynamic or historical identifiers.
+
 The factory accepts optional `baseURL`. It rejects query strings, fragments, credentials, whitespace, controls, backslashes, protocol-relative roots, and unsupported schemes. It removes trailing slashes. Native browser execution needs no Effect runtime.
 
 | Concern | Contract |
@@ -417,7 +419,9 @@ Native `bigint` needs encoding only when crossing a boundary such as JSON. Hosts
 
 The configured server, HTTP, and browser surfaces share implemented command wiring and error encoding. This does not establish complete runtime verification.
 
-Declaration-derived Plan and Feature inference remains a type-interface target. Existing command inputs accept string identifiers. This does not defer implemented identification, response decoding, or request-key forwarding.
+Configured Promise and Effect instances infer Plan IDs for `subscribe` and Customer Plan filters, and Feature IDs for `check` and `report`, from their declarations. Literal declarations produce unions. Broad or empty declaration arrays retain string inputs.
+
+Inference does not change runtime validation, retained capture, or replay. Direct server operations retain string inputs for historical identifiers absent from current declarations. The unparameterized browser client retains the same string-ID route; it does not select historical versions or bypass authorization.
 
 [[setup#Interface completion|Setup and lifecycle]] owns configuration assembly, generation, migrations, and lifecycle wiring.
 
