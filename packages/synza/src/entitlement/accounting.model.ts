@@ -57,7 +57,7 @@ export function currentAllowances(
         source.subscriptionId === assignment.sourceAssignmentId &&
         source.customerId === target.customerId &&
         source.featureId === target.featureId &&
-        assignments.get(source.subscriptionId)?.phase === "ended"
+        assignments.get(source.subscriptionId)?.endedAt != null
       )
         unsafeSourceEntitlementIds.add(source.id);
     }
@@ -82,21 +82,10 @@ export function validateActivationCoverage(assignment: Assignment): void {
 
 export function eligibleAt(assignment: Assignment, at: Date): boolean {
   validDate(at);
-  if (
-    assignment.effectiveAt === null ||
-    assignment.activationSequence === null ||
-    assignment.phase === "scheduled"
-  )
-    return false;
+  if (assignment.effectiveAt === null) return false;
   validateActivationCoverage(assignment);
-  nonnegativeCounter(assignment.activationSequence);
   if (assignment.endedAt !== null) validDate(assignment.endedAt);
-  if (assignment.endSequence !== null) nonnegativeCounter(assignment.endSequence);
-  if (
-    (assignment.phase === "ended" &&
-      (assignment.endedAt === null || assignment.endSequence === null)) ||
-    (assignment.endedAt !== null && assignment.endedAt < assignment.effectiveAt)
-  )
+  if (assignment.endedAt !== null && assignment.endedAt < assignment.effectiveAt)
     throw accountingError();
   if (at < assignment.effectiveAt || (assignment.endedAt !== null && at >= assignment.endedAt))
     return false;
@@ -153,8 +142,7 @@ export function reconcileEntitlementAccounting(
     original.featureId !== terms.featureId
   )
     throw accountingError();
-  if (assignment.effectiveAt !== null && assignment.activationSequence !== null)
-    validateActivationCoverage(assignment);
+  if (assignment.effectiveAt !== null) validateActivationCoverage(assignment);
   if (terms.limit === null) {
     if (
       terms.resetInterval !== null ||
@@ -181,14 +169,8 @@ export function reconcileEntitlementAccounting(
       message: "Incompatible allowance continuation.",
     });
   }
-  if (
-    assignment.effectiveAt === null ||
-    assignment.activationSequence === null ||
-    assignment.phase === "scheduled" ||
-    options.asOf < validDate(assignment.effectiveAt)
-  )
+  if (assignment.effectiveAt === null || options.asOf < validDate(assignment.effectiveAt))
     return original;
-  nonnegativeCounter(assignment.activationSequence);
   let row = original;
   if (row.anchorAt === null && row.periodId === null) {
     if (row.baseConsumed !== null || row.periodOrdinal !== null || row.periodGranted)

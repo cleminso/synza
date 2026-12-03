@@ -89,7 +89,7 @@ The [Synza export map](../../packages/synza/package.json) defines available entr
 
 Stripe and CLI use Synza package APIs instead of cross-package source imports. Binding and runtime remain unexported. Cross-package test helpers use exact Vitest aliases with matching compiler paths; they are not package APIs or plain-Node aliases.
 
-Production uses native package resolution. Package-local aliases do not enforce cross-package privacy. [Setup work](../../todo.md/setup.md) owns execution evidence and installed-package validation gaps.
+Production uses native package resolution. Package-local aliases do not enforce cross-package privacy. [[setup#Interface completion|Interface completion]] records installed-package validation gaps.
 
 ### Store examples
 
@@ -409,13 +409,13 @@ Host-managed Synza must not close the supplied instance. Initialization does not
 
 Before incompatible upgrades, the host stops all old billing execution, including processors. Verify schema and [[stripeExecution#Processing and recovery decisions|processing-input compatibility]] before restarting. Roll back only where compatibility is verified.
 
-**Open review:** how must upgrades handle pending request recipes, pinned API semantics, and stored schemas? Recovery of pending work across incompatible upgrades remains unverified. The shutdown and rollback requirements above still apply. See [[stripeSchema#Stripe tables#Retained request context|schema context]]. [Setup work](../../todo.md/setup.md) owns the review.
+**Open review:** how must upgrades handle pending request recipes, pinned API semantics, and stored schemas? Recovery of pending work across incompatible upgrades remains unverified. The shutdown and rollback requirements above still apply. See [[stripeSchema#Stripe tables#Retained request context|schema context]].
 
 ## Interface completion
 
-Platform adapters remain targets. Promise hosts call `close()` or register shutdown through `onShutdown`; Effect hosts close their scope. [Setup work](../../todo.md/setup.md) tracks implementation gaps and native compatibility limits.
+Platform adapters remain targets. Promise hosts call `close()` or register shutdown through `onShutdown`; Effect hosts close their scope. Native compatibility and the remaining adapter work require verification.
 
-Private source-package exports do not establish standard Node installation support. The release build and installed-package check remain tracked in [Setup work](../../todo.md/setup.md); do not substitute source-workspace checks for that guarantee.
+Private source-package exports do not establish standard Node installation support. The release build and installed-package check remain unverified; do not substitute source-workspace checks for that guarantee.
 
 A backend-client session is not the Jazz backend instance accepted by storage.
 

@@ -43,7 +43,11 @@ These are approved representation targets, not validation claims. [[stripe#Payme
 
 Remove generic `recordedAt`, `updatedAt`, and `syncedAt` columns from core and Stripe-owned records. Keep required lifecycle instants, periods, cutoffs, retry origins, purchase `admittedAt`, invoice `createdAt`, and webhook receipt and claim times.
 
-Assignment acceptance uses lifecycle sequence presence, not `activationAcceptedAt`. Preserve distinct activation and end sequences, coverage, and `endedAt`. Follow [[subscriptions#Accepted access|activation timing]]. Keep assignment predecessor and phase query denormalizations.
+Non-null `effectiveAt` records accepted activation. Derive structural phase: `ended` when `endedAt` is non-null; otherwise `assigned` when `effectiveAt` is non-null; otherwise `scheduled`. Keep the immutable predecessor, coverage, and end cutoff. Follow [[subscriptions#Accepted access|activation timing]].
+
+Follow [[storage#Jazz transaction acceptance|atomic acceptance]], [[subscriptions#Purchase occupancy|occupancy]], and [[subscriptions#Same-Plan resume|resume rules]]. Store no lifecycle counters or phase column.
+
+Allowance queries select activated assignments with no cutoff and, separately, activated assignments whose cutoff is still future. Exclude zero-length retired targets before predecessor accounting. Public phase remains derived; it does not define eligibility.
 
 For an activated assignment, null `coverageEndsAt` means open-ended coverage. Lifecycle and activation facts distinguish unactivated assignments from open-ended coverage. Keep `endedAt` separate; it can stop eligibility before coverage expires.
 

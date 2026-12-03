@@ -1,27 +1,4 @@
 import { SynzaError } from "#error/synzaError.ts";
-import { nonnegativeCounter } from "#jazz/quantity.ts";
-
-// @lat: [[subscriptions#Assignment identity]]
-// Callers select occupancy, sequence, and coverage under their own acceptance
-// rules. Construction does not make defaults and replacement equivalent policies.
-export function acceptedAssignmentFields(options: {
-  readonly customerId: string;
-  readonly planVersionId: string;
-  readonly sourceAssignmentId: string | null;
-  readonly effectiveAt: Date;
-  readonly activationSequence: bigint;
-  readonly coverageEndsAt: Date | null;
-}) {
-  return {
-    customerId: options.customerId,
-    planVersionId: options.planVersionId,
-    sourceAssignmentId: options.sourceAssignmentId,
-    phase: "assigned" as const,
-    effectiveAt: options.effectiveAt,
-    activationSequence: options.activationSequence,
-    coverageEndsAt: options.coverageEndsAt,
-  };
-}
 
 // @lat: [[subscriptions#Scheduled activation]]
 // Occupancy is separate from verified coverage. Expiry does not release a Plan,
@@ -29,15 +6,12 @@ export function acceptedAssignmentFields(options: {
 /** Throws SynzaError on invalid stored evidence; Effect callers must use Effect.try. */
 export function assignmentStateAt(
   assignment: {
-    readonly phase: "scheduled" | "assigned" | "ended";
     readonly effectiveAt: Date | null;
     readonly endedAt: Date | null;
-    readonly activationSequence: bigint | null;
-    readonly endSequence: bigint | null;
   },
   now: Date,
 ): "current" | "future" | "ended" {
-  const { effectiveAt, endedAt, activationSequence, endSequence } = assignment;
+  const { effectiveAt, endedAt } = assignment;
   const invalid = () =>
     new SynzaError({
       code: "INTERNAL_ERROR",
@@ -48,29 +22,11 @@ export function assignmentStateAt(
       ![now, effectiveAt, endedAt].every((date) => date === null || Number.isFinite(date.getTime()))
     )
       throw invalid();
-    if (activationSequence !== null) nonnegativeCounter(activationSequence);
-    if (endSequence !== null) nonnegativeCounter(endSequence);
   } catch {
     throw invalid();
   }
-  const unactivated = activationSequence === null;
-  if (assignment.phase === "scheduled") {
-    if (effectiveAt !== null || endedAt !== null || endSequence !== null || !unactivated)
-      throw invalid();
-    return "future";
-  }
-  if (effectiveAt === null) {
-    if (assignment.phase !== "ended" || endedAt === null || endSequence === null || !unactivated)
-      throw invalid();
-    return "ended";
-  }
-  if (
-    activationSequence === null ||
-    (endedAt === null) !== (endSequence === null) ||
-    (assignment.phase === "ended" && endedAt === null) ||
-    (endedAt !== null && endedAt < effectiveAt)
-  )
-    throw invalid();
+  if (effectiveAt === null) return endedAt === null ? "future" : "ended";
+  if (endedAt !== null && endedAt < effectiveAt) throw invalid();
   if (endedAt !== null && (endedAt <= effectiveAt || endedAt <= now)) return "ended";
   if (effectiveAt > now) return "future";
   return "current";

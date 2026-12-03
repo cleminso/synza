@@ -84,7 +84,6 @@ const readBinding = Effect.fnUntraced(function* (
     state.operation.outcome !== "accepted" &&
     (state.operation.checkoutSessionId !== input.checkoutSessionId ||
       state.operation.subscriptionId !== identity.subscriptionId ||
-      !state.operation.appliedPriceId ||
       !state.operation.appliedSubscriptionItemId)
   ) {
     return yield* Effect.fail(unknownEvidence());

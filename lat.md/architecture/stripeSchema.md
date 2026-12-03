@@ -32,7 +32,7 @@ See [[subscriptions#Plan selection|selection rules]], [[purchases#Identity and c
 | Stored facts | Status and direction |
 | --- | --- |
 | Saved card details | Selected nullable native columns under [[stripeSchema#Stripe tables#Saved payment method]]. |
-| Applied target identity | Native item and Price columns retain the verified pair. |
+| Applied target identity | Retain the verified item. Derive the expected Price from the exact version's verified scoped mapping. |
 | Observed item period | Native timestamps retain the exact applied item's period, not unrelated item observations. |
 | Prepared source binding | Native facts retain the original action-specific source evidence before provider mutations. |
 | Verified operation correlation | Association-derived scope plus native original invoice, schedule, and source-cancellation bindings under [[stripeSchema#Stripe tables#Subscription linkage]]. Variable request parameters remain in JSON while needed. |
@@ -146,7 +146,7 @@ The admitted Customer DELETE action retains its existing prerequisite barrier an
 | `status` | Stripe Subscription status or null | `Subscription.status` | Record verified provider state, not local access. |
 | `cancelAtPeriodEnd` | Boolean or null | `Subscription.cancel_at_period_end` | Record the verified provider cancellation setting; null means not established. |
 | `checkoutSessionId` | String or null | `CheckoutSession.id` | Correlate Checkout with the original operation and captured version. |
-| `appliedSubscriptionItemId`, `appliedPriceId` | Nullable native strings | Verified Subscription item and Price | Retain the verified pair for the exact target. Both are present or absent. |
+| `appliedSubscriptionItemId` | String or null | Verified Subscription item | Retain verified application to the exact target. Verify its Price against the immutable scoped version mapping; do not copy the Price. |
 | `currentPeriodStartAt`, `currentPeriodEndAt` | Nullable native timestamps | Exact applied item in `Subscription.items.data` | Inspect that item's billing-cycle dates. Both endpoints are present or absent. |
 | `preparedSourceInvoiceId` | String or null | First verified source preparation | Retain the original invoice where the action requires it. Derive source operation, item, and Price from the unique accepted source owner. |
 | `preparedSourcePeriodStartsAt`, `preparedSourcePeriodEndsAt`, `preparedSourceBillingCycleAnchorAt` | Nullable native timestamps | First verified action-specific source preparation | Retain original period, boundary, or anchor only where the action requires it. Resume does not require an old period. |
@@ -169,7 +169,7 @@ Derive upgrade proration from `pendingFirstAttemptAt` under [[stripeExecution#Su
 
 Accept [[stripeExecution#Subscription change coordination|source preparation]] before provider mutations. Pruning resolved transport requests must preserve preparation required by continuation or removal.
 
-Resolve exactly one accepted creating source owner through the captured source assignment. Its retained provider Subscription, applied item, and Price supply source identity. Resume aliases are not creators. Reject missing or ambiguous owners; do not copy source Subscription, operation, item, or Price.
+Resolve exactly one accepted creating source owner through the captured source assignment. Use its retained provider Subscription and verified item, and derive Price from its exact version's verified scoped mapping. Resume aliases are not creators. Reject missing or ambiguous owners.
 
 Pending actions derive target Product and Price from the verified exact-version mapping. Native result bindings and monotonic prerequisite progress establish verification; store no pending outcome. Retire verified, stopped prerequisite inputs atomically with progress. Reentry checks current state or conflicts instead of repeating completed work.
 
@@ -207,7 +207,7 @@ Applied terms and the accepted provider payment outcome remain distinct acceptan
 
 | Required fact | Purpose |
 | --- | --- |
-| Applied target terms | Native item and Price identities reuse the owning Customer, Subscription, and immutable version references. They do not copy commercial terms. |
+| Applied target terms | The retained verified item and immutable scoped version mapping identify the expected terms. Verify incoming Price evidence; do not retain a duplicate Price identity. |
 | Required payment and coverage | Correlate the exact paid invoice with scope, Customer, operation, assignment, Subscription, item, target Price, quantity, currency, and service period. |
 
 [[stripe#Payment coverage evidence|Verification]] and [[stripeExecution#Completion and recovery|recovery]] define these facts. Keep bounded operation-owned correlation needed for recovery, not a permanent invoice-line attribution model. Outstanding requests use [[stripeSchema#Stripe tables#Retained request context|retained request context]].
@@ -322,7 +322,7 @@ Kind `invoice` retains invoice identity and destination, not deleted-draft amoun
 
 An unpaid upgrade can leave its target metadata on later source renewal invoices. For `subscription_cycle` only, resolve the unique accepted creating source owner before verifying source coverage. Use the retained source assignment and Subscription binding, excluding resume aliases. Derive both coverage bounds from the original paid invoice, not current Subscription periods. Renewal neither activates nor closes the upgrade.
 
-Require exactly one creating source owner and its immutable applied item and Price. Duplicate creators return `OUTCOME_UNKNOWN` without billing effects or receipt completion. No duplicate prepared-owner ID is required.
+Require exactly one creating source owner and its verified item. Derive Price from the owner's exact version mapping. Duplicate creators return `OUTCOME_UNKNOWN` without billing effects or receipt completion. No duplicate prepared-owner ID is required.
 
 Lifecycle observations with unpaid-upgrade metadata use the same source-owner binding. Verify current source terms before accepting cancellation or termination. Preserve the upgrade outcome and complete the receipt atomically with the source effects. Scheduled-operation dispatch keeps its existing path.
 

@@ -15,11 +15,8 @@ export type Assignment = {
   readonly customerId: string;
   readonly planVersionId: string;
   readonly sourceAssignmentId: string | null;
-  readonly phase: "scheduled" | "assigned" | "ended";
   readonly effectiveAt: Date | null;
-  readonly activationSequence: bigint | null;
   readonly endedAt: Date | null;
-  readonly endSequence: bigint | null;
   readonly coverageEndsAt: Date | null;
 };
 export type Inclusion = {
@@ -86,8 +83,8 @@ export type AllowanceTables<
     unknown,
     | { customerId: string }
     | { id: string }
-    | { phase: "assigned" }
-    | { phase: "ended"; endedAt: { gt: Date } },
+    | { effectiveAt: { isNull: false }; endedAt: { isNull: true } }
+    | { effectiveAt: { isNull: false }; endedAt: { gt: Date } },
     SubscriptionQuery
   >;
   readonly synza_product_features: Table<

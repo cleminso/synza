@@ -4,13 +4,14 @@ import type Stripe from "stripe";
 
 import { SynzaError } from "synza/error";
 
+import { readMappedAppliedTerms, type PurchaseTables } from "./purchase.storage.ts";
 import {
   acceptedCreators,
   readPurchaseOperations,
   type PurchaseReaderTables,
 } from "./purchaseReader.storage.ts";
 import {
-  readAppliedTerms,
+  readAppliedItem,
   readObservedPeriod,
   stripeSeconds,
   type AppliedTerms,
@@ -58,7 +59,7 @@ export const readAssignmentObservation = Effect.fnUntraced(function* (
     assignment.planVersionId !== identity.planVersionId
   )
     return yield* Effect.fail(invalidObservation());
-  const provisional = assignment.phase === "scheduled" && assignment.activationSequence === null;
+  const provisional = assignment.effectiveAt === null && assignment.endedAt === null;
   if (provisional) {
     const versions = yield* tx.all(tables.synza_products.where({ id: identity.planVersionId }));
     if (versions.length !== 1 || versions[0]?.amountMinor == null)
@@ -89,22 +90,21 @@ export const readAssignmentObservation = Effect.fnUntraced(function* (
         owner.status !== null ||
         owner.cancelAtPeriodEnd !== null ||
         owner.appliedSubscriptionItemId !== null ||
-        owner.appliedPriceId !== null ||
         owner.currentPeriodStartAt !== null ||
         owner.currentPeriodEndAt !== null
       : owner.subscriptionId !== identity.subscriptionId)
   )
     return yield* Effect.fail(invalidObservation());
   const { applied, period } = yield* Effect.try({
-    try: () => ({ applied: readAppliedTerms(owner), period: readObservedPeriod(owner) }),
+    try: () => ({ applied: readAppliedItem(owner), period: readObservedPeriod(owner) }),
     catch: invalidObservation,
   });
   return {
     identity,
     fact: {
       provisional,
-      assignmentPhase: assignment.phase,
-      activationSequence: assignment.activationSequence,
+      effectiveAt: assignment.effectiveAt,
+      endedAt: assignment.endedAt,
       outcome: owner.outcome,
       sourceAssignmentId: owner.sourceAssignmentId,
       resultAssignmentId: owner.resultAssignmentId,
@@ -112,6 +112,8 @@ export const readAssignmentObservation = Effect.fnUntraced(function* (
       originalScheduleId: owner.originalScheduleId,
       id: owner.id,
       stripeId: owner.stripeId,
+      accountId: owner.accountId,
+      livemode: owner.livemode,
       observationRevision: owner.observationRevision,
       status: owner.status,
       cancelAtPeriodEnd: owner.cancelAtPeriodEnd,
@@ -134,48 +136,52 @@ export const checkAssignmentObservation = Effect.fnUntraced(function* (
   if (
     current.fact.id !== prepared.fact.id ||
     current.fact.provisional !== prepared.fact.provisional ||
-    (prepared.fact.provisional &&
-      (current.fact.assignmentPhase !== prepared.fact.assignmentPhase ||
-        current.fact.activationSequence !== prepared.fact.activationSequence)) ||
+    current.fact.effectiveAt?.getTime() !== prepared.fact.effectiveAt?.getTime() ||
+    current.fact.endedAt?.getTime() !== prepared.fact.endedAt?.getTime() ||
     current.fact.outcome !== prepared.fact.outcome ||
     current.fact.sourceAssignmentId !== prepared.fact.sourceAssignmentId ||
     current.fact.resultAssignmentId !== prepared.fact.resultAssignmentId ||
     current.fact.subscriptionId !== prepared.fact.subscriptionId ||
     current.fact.originalScheduleId !== prepared.fact.originalScheduleId ||
     current.fact.stripeId !== prepared.fact.stripeId ||
+    current.fact.accountId !== prepared.fact.accountId ||
+    current.fact.livemode !== prepared.fact.livemode ||
     current.fact.observationRevision !== prepared.fact.observationRevision ||
-    !sameApplied(current.fact.applied, prepared.fact.applied)
+    current.fact.applied?.subscriptionItemId !== prepared.fact.applied?.subscriptionItemId
   )
     return yield* Effect.fail(changedObservation());
 });
 
-function sameApplied(left: AppliedTerms | null, right: AppliedTerms | null) {
-  return (
-    left === right ||
-    (left !== null &&
-      right !== null &&
-      left.subscriptionItemId === right.subscriptionItemId &&
-      left.priceId === right.priceId)
-  );
-}
 // The caller checks preparation before changing result linkage. Omitted facts
 // remain on the canonical creator; a resume receipt does not become an owner.
 export const acceptAssignmentObservation = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: SubscriptionObservationTables,
+  tables: SubscriptionObservationTables & Pick<PurchaseTables, "synza_stripe_product">,
   identity: AssignmentIdentity,
   patch: ObservationValues,
 ) {
   const current = yield* readAssignmentObservation(tx, tables, identity);
   if (current.fact.provisional) return yield* Effect.fail(invalidObservation());
+  if (patch.appliedTerms) {
+    const expected = yield* readMappedAppliedTerms(tx, tables, {
+      ...identity,
+      appliedSubscriptionItemId: patch.appliedTerms.subscriptionItemId,
+      accountId: current.fact.accountId,
+      livemode: current.fact.livemode,
+    }).pipe(Effect.mapError(invalidObservation));
+    if (patch.appliedTerms.priceId !== expected.applied.priceId)
+      return yield* Effect.fail(invalidObservation());
+  }
   const values = yield* Effect.try({
     try: () => {
       const prior = current.fact;
-      if (patch.appliedTerms && prior.applied && !sameApplied(patch.appliedTerms, prior.applied))
+      if (
+        patch.appliedTerms &&
+        prior.applied &&
+        patch.appliedTerms.subscriptionItemId !== prior.applied.subscriptionItemId
+      )
         throw invalidObservation();
       const appliedTerms = patch.appliedTerms ?? prior.applied;
-      if (appliedTerms && (!appliedTerms.subscriptionItemId || !appliedTerms.priceId))
-        throw invalidObservation();
       const matching = patch.itemPeriods?.filter(
         (item) => item.subscriptionItemId === appliedTerms?.subscriptionItemId,
       );
@@ -211,7 +217,6 @@ export const acceptAssignmentObservation = Effect.fnUntraced(function* (
         ...(appliedTerms
           ? {
               appliedSubscriptionItemId: appliedTerms.subscriptionItemId,
-              appliedPriceId: appliedTerms.priceId,
             }
           : {}),
         ...(period

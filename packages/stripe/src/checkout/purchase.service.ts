@@ -268,9 +268,7 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
   if (
     (request && (!state.request || !sameCheckoutRequest(state.request, request))) ||
     (!request &&
-      (!state.operation.checkoutSessionId ||
-        !state.operation.appliedPriceId ||
-        !state.operation.appliedSubscriptionItemId)) ||
+      (!state.operation.checkoutSessionId || !state.operation.appliedSubscriptionItemId)) ||
     !matchesSession(session, state, request) ||
     session.status !== "complete" ||
     state.operation.accountId !== connection.accountId ||
@@ -338,7 +336,6 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
           return yield* uncertainCheckout("Checkout sender progress changed before source work.");
         yield* tx.update(options.tables.synza_stripe_subscription, current.operation.stripeId, {
           appliedSubscriptionItemId: evidence.appliedTerms.subscriptionItemId,
-          appliedPriceId: evidence.appliedTerms.priceId,
           currentPeriodStartAt: new Date(evidence.periodStartsAt),
           currentPeriodEndAt: new Date(evidence.periodEndsAt),
           ...clearPurchaseAction,
@@ -386,7 +383,10 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
       (current.request && (!request || !sameCheckoutRequest(current.request, request))) ||
       (!current.request &&
         (current.operation.checkoutSessionId !== session.id ||
-          current.operation.appliedPriceId !== priceId)) ||
+          current.operation.appliedSubscriptionItemId !==
+            evidence.appliedTerms.subscriptionItemId)) ||
+      current.mapping.stripePriceId !== priceId ||
+      current.mapping.stripeProductId !== productId ||
       !matchesSession(session, current, current.request) ||
       current.operation.sourceAssignmentId !== state.operation.sourceAssignmentId ||
       current.target.amountMinor !== state.target.amountMinor ||
@@ -470,7 +470,6 @@ export const prepareCheckoutActivation = Effect.fnUntraced(function* (
       currentPeriodEndAt: new Date(evidence.periodEndsAt),
       observationRevision: crypto.randomUUID(),
       appliedSubscriptionItemId: evidence.appliedTerms.subscriptionItemId,
-      appliedPriceId: evidence.appliedTerms.priceId,
       status: evidence.status,
       cancelAtPeriodEnd: evidence.cancelAtPeriodEnd,
       subscriptionScheduleId: evidence.subscriptionScheduleId,
@@ -544,7 +543,7 @@ const cancelCheckoutSource = Effect.fnUntraced(function* (
     facts.sourceCancellation.boundary !== captured.fact.boundary ||
     (facts.sourceCancellation.kind === "ended" &&
       facts.sourceCancellation.endedAt !== captured.fact.boundary) ||
-    (captured.source.phase === "ended" &&
+    (captured.source.endedAt !== null &&
       (facts.sourceCancellation.kind !== "ended" ||
         captured.source.endedAt?.getTime() !== captured.fact.boundary * 1000))
   ) {
@@ -590,11 +589,7 @@ const prepareCheckout = Effect.fnUntraced(function* (
           return yield* uncertainCheckout("Checkout belongs to another Stripe destination.");
         return { request, send: false };
       }
-      if (
-        state.operation.checkoutSessionId &&
-        state.operation.appliedPriceId &&
-        state.operation.appliedSubscriptionItemId
-      )
+      if (state.operation.checkoutSessionId && state.operation.appliedSubscriptionItemId)
         return { request: undefined, send: false };
       if (state.action || state.operation.checkoutSessionId)
         return yield* uncertainCheckout("The original Checkout action is unavailable.");

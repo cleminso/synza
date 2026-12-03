@@ -42,7 +42,7 @@ import {
   readPurchaseSource,
 } from "./purchase.storage.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
-import { readAppliedTerms, readPreparedSource } from "./subscriptionFacts.ts";
+import { readAppliedItem, readPreparedSource } from "./subscriptionFacts.ts";
 import { verifyAppliedSubscriptionTerms, verifyPrice } from "./terms.provider.ts";
 
 type ReconciliationInput =
@@ -366,19 +366,19 @@ const readReconciliation = Effect.fnUntraced(function* (
     !source ||
     !sourceVersion ||
     sourceVersion.amountMinor === null ||
-    source.activationSequence === null ||
+    source.effectiveAt === null ||
     (input.kind === "scheduled" &&
-      (assignment.phase !== "scheduled" ||
-        assignment.activationSequence !== null ||
+      (assignment.effectiveAt !== null ||
+        assignment.endedAt !== null ||
         assignment.sourceAssignmentId !== source.id ||
         !assignment.scheduledFor ||
         !(
-          (source.phase === "assigned" && source.endedAt === null) ||
+          source.endedAt === null ||
           (target.amountMinor === null &&
-            source.phase === "ended" &&
+            source.endedAt !== null &&
             source.endedAt?.getTime() === assignment.scheduledFor.getTime())
         ))) ||
-    (input.kind !== "scheduled" && assignment.activationSequence === null)
+    (input.kind !== "scheduled" && assignment.effectiveAt === null)
   )
     return yield* Effect.fail(conflict());
   if (operation.requestedPlanId !== target.planId) return yield* Effect.fail(unknownEvidence());
@@ -407,7 +407,7 @@ const readReconciliation = Effect.fnUntraced(function* (
     input.kind === "scheduled" ? operation.sourceSubscriptionId : operation.subscriptionId;
   if (!subscriptionId) return yield* Effect.fail(unknownEvidence());
   const operations = yield* readPurchaseOperations(tx, tables, { customerId: customer.id });
-  if (input.kind === "scheduled" && source.phase === "ended") {
+  if (input.kind === "scheduled" && source.endedAt !== null) {
     // @lat: [[subscriptions#Scheduled activation]]
     // Reordered verified termination does not cancel this explicit Free intent.
     // Only the original boundary can cross this seam; a successor still wins.
@@ -422,14 +422,12 @@ const readReconciliation = Effect.fnUntraced(function* (
             target.planId !== sourceVersion.planId &&
             assignmentStateAt(source, now) === "ended" &&
             assignmentStateAt(assignment, now) === "future" &&
-            assignment.activationSequence === null &&
+            assignment.effectiveAt === null &&
+            assignment.endedAt === null &&
             source.effectiveAt !== null &&
-            source.activationSequence !== null &&
-            source.endSequence !== null &&
             source.endedAt !== null &&
             source.endedAt <= now &&
             source.effectiveAt <= source.endedAt &&
-            source.endSequence > source.activationSequence &&
             assignments.every((row) => {
               if (row.id === source.id || row.id === assignment.id) return true;
               const version = versions.find((value) => value.id === row.planVersionId);
@@ -478,21 +476,26 @@ const readReconciliation = Effect.fnUntraced(function* (
       : [operation];
   const applied = [];
   for (const row of linked) {
+    if (
+      row.accountId === null ||
+      row.livemode === null ||
+      sourceMapping.publicationScope !== `${row.accountId}:${row.livemode}`
+    )
+      return yield* Effect.fail(unknownEvidence());
     applied.push(
-      yield* Effect.try({ try: () => readAppliedTerms(row, true), catch: unknownEvidence }),
+      yield* Effect.try({
+        try: () => readAppliedItem(row, true),
+        catch: unknownEvidence,
+      }),
     );
   }
-  const sourceTerms = applied[0];
+  const sourceItem = applied[0];
   if (
-    !sourceTerms ||
-    applied.some(
-      (value) =>
-        value.subscriptionItemId !== sourceTerms.subscriptionItemId ||
-        value.priceId !== sourceMapping.stripePriceId,
-    ) ||
-    sourceTerms.priceId !== sourceMapping.stripePriceId
+    !sourceItem ||
+    applied.some((value) => value.subscriptionItemId !== sourceItem.subscriptionItemId)
   )
     return yield* Effect.fail(unknownEvidence());
+  const sourceTerms = { ...sourceItem, priceId: sourceMapping.stripePriceId };
   const request = yield* readPurchaseActionIdentity(operation).pipe(
     Effect.mapError(unknownEvidence),
   );
@@ -935,7 +938,6 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
             ...retireAcceptedAction({ ...operation, outcome: "accepted" }),
             subscriptionId: current.subscriptionId,
             appliedSubscriptionItemId: applied.appliedTerms.subscriptionItemId,
-            appliedPriceId: applied.appliedTerms.priceId,
             status: applied.status,
             cancelAtPeriodEnd: applied.cancelAtPeriodEnd,
             subscriptionScheduleId: applied.subscriptionScheduleId,
@@ -975,7 +977,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
         resourceId(subscription.schedule) != null ||
         boundary === undefined ||
         item.current_period_end * 1000 !== boundary ||
-        (captured.source.phase === "ended" &&
+        (captured.source.endedAt !== null &&
           (subscription.status !== "canceled" ||
             subscription.ended_at === null ||
             subscription.ended_at * 1000 !== boundary)) ||
@@ -1198,9 +1200,10 @@ const unchanged = Effect.fnUntraced(function* (
     current.scope !== captured.scope ||
     current.sourceTerms.subscriptionItemId !== captured.sourceTerms.subscriptionItemId ||
     current.sourceTerms.priceId !== captured.sourceTerms.priceId ||
-    current.source.phase !== captured.source.phase ||
+    current.source.effectiveAt?.getTime() !== captured.source.effectiveAt?.getTime() ||
     current.source.endedAt?.getTime() !== captured.source.endedAt?.getTime() ||
-    current.source.endSequence !== captured.source.endSequence ||
+    current.assignment.effectiveAt?.getTime() !== captured.assignment.effectiveAt?.getTime() ||
+    current.assignment.endedAt?.getTime() !== captured.assignment.endedAt?.getTime() ||
     current.assignment.scheduledFor?.getTime() !== captured.assignment.scheduledFor?.getTime() ||
     current.targetMapping?.stripePriceId !== captured.targetMapping?.stripePriceId ||
     current.targetMapping?.stripeProductId !== captured.targetMapping?.stripeProductId ||

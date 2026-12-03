@@ -7,9 +7,8 @@ import { validateActivationCoverage } from "#entitlement/accounting.model.ts";
 import { reconcileAssignmentAllowances } from "#entitlement/entitlement.storage.ts";
 import type { Assignment, AssignmentAllowanceTables } from "#entitlement/entitlement.tables.ts";
 import { SynzaError } from "#error/synzaError.ts";
-import { nextSequence, nonnegativeCounter } from "#jazz/quantity.ts";
 
-import { acceptedAssignmentFields, assignmentStateAt } from "./assignment.model.ts";
+import { assignmentStateAt } from "./assignment.model.ts";
 import { selectPaidPurchaseTransition } from "./purchase.policy.ts";
 
 const readAssignmentState = (assignment: Assignment, now: Date) =>
@@ -146,13 +145,28 @@ const activateAssignment = Effect.fnUntraced(function* (
       new SynzaError({ code: "OUTCOME_UNKNOWN", message: "Verified coverage is not current." }),
     );
   }
-  const sequence = yield* Effect.try({
-    try: () => nextSequence(customer.billingSequence),
-    catch: () =>
-      new SynzaError({ code: "INTERNAL_ERROR", message: "Customer billing sequence is invalid." }),
-  });
   const assignments = yield* tx.all(tables.synza_subscriptions.where({ customerId: customer.id }));
   const states = yield* Effect.forEach(assignments, (row) => readAssignmentState(row, options.now));
+  // @lat: [[subscriptions#Assignment identity]]
+  // An accepted successor keeps its predecessor even after ending. Only a
+  // retired target with no eligible interval permits another successor.
+  if (
+    options.sourceAssignmentId !== null &&
+    assignments.some(
+      (row) =>
+        row.id !== scheduled?.assignmentId &&
+        row.sourceAssignmentId === options.sourceAssignmentId &&
+        row.effectiveAt !== null &&
+        row.endedAt?.getTime() !== row.effectiveAt.getTime(),
+    )
+  ) {
+    return yield* Effect.fail(
+      new SynzaError({
+        code: "CONFLICT",
+        message: "The source already has an accepted successor.",
+      }),
+    );
+  }
   if (
     assignments.some((row, index) => {
       if (
@@ -185,7 +199,6 @@ const activateAssignment = Effect.fnUntraced(function* (
       source.customerId !== customer.id ||
       source.effectiveAt === null ||
       source.effectiveAt > options.now ||
-      source.activationSequence === null ||
       !sourceVersion ||
       (sourceVersion.amountMinor !== null && coverage === null && scheduled === undefined) ||
       sourceVersion.planId === target.planId ||
@@ -203,11 +216,7 @@ const activateAssignment = Effect.fnUntraced(function* (
       Number.isFinite(sourceCancellation.verifiedAt.getTime()) &&
       sourceCancellation.verifiedAt <= options.now &&
       sourceCancellation.endsAt > source.effectiveAt;
-    const endedSource =
-      source.phase === "ended" &&
-      source.endedAt !== null &&
-      source.endSequence !== null &&
-      source.endedAt <= effectiveAt;
+    const endedSource = source.endedAt !== null && source.endedAt <= effectiveAt;
     // @lat: [[subscriptions#Cross-currency replacement]]
     // Retained admission can finish after verified source termination. Exact
     // cutoff evidence is required; ordinary selection cannot adopt ended history.
@@ -230,11 +239,7 @@ const activateAssignment = Effect.fnUntraced(function* (
       sourceVersion.amountMinor !== null &&
       scheduled !== undefined &&
       source.endedAt?.getTime() === scheduled.scheduledFor.getTime();
-    if (
-      (source.phase !== "assigned" || source.endedAt !== null) &&
-      !endedCrossSource &&
-      !endedScheduledSource
-    ) {
+    if (source.endedAt !== null && !endedCrossSource && !endedScheduledSource) {
       return yield* Effect.fail(
         new SynzaError({ code: "CONFLICT", message: "The captured source cannot be replaced." }),
       );
@@ -255,43 +260,22 @@ const activateAssignment = Effect.fnUntraced(function* (
         );
       }
     }
-    const sourceSequence = source.activationSequence;
-    yield* Effect.try({
-      try: () => {
-        if (nonnegativeCounter(sourceSequence) >= sequence) throw new Error();
-        if (sourceAlreadyEnded) {
-          const endSequence = nonnegativeCounter(source.endSequence!);
-          if (endSequence <= sourceSequence || endSequence >= sequence) throw new Error();
-        }
-      },
-      catch: () =>
-        new SynzaError({
-          code: "INTERNAL_ERROR",
-          message: "Assignment business order is invalid.",
-        }),
-    });
     // @lat: [[allowances#Safety requirements]]
     // Preserve verified coverage history. endedAt cuts eligibility, including
     // replacement at the source's activation instant; no empty interval is needed.
     if (!sourceAlreadyEnded) {
       yield* tx.update(tables.synza_subscriptions, source.id, {
-        phase: "ended",
         endedAt: effectiveAt,
-        endSequence: sequence,
       });
     }
   }
-  yield* tx.update(tables.synza_customers, customer.id, {
-    billingSequence: sequence,
-  });
-  const fields = acceptedAssignmentFields({
+  const fields = {
     customerId: customer.id,
     planVersionId: target.id,
     sourceAssignmentId: options.sourceAssignmentId,
     effectiveAt,
-    activationSequence: sequence,
     coverageEndsAt: coverage?.endsAt ?? null,
-  });
+  };
   let assignmentId: string;
   if (scheduled === undefined) {
     assignmentId = (yield* tx.insert(tables.synza_subscriptions, fields)).id;
@@ -376,7 +360,6 @@ export const scheduleAssignment = Effect.fnUntraced(function* (
       ? selectPaidPurchaseTransition(sourceVersion, target, false, options.replacementTiming)
       : undefined;
   if (
-    source.phase !== "assigned" ||
     source.effectiveAt === null ||
     source.effectiveAt > options.now ||
     source.endedAt !== null ||
@@ -410,7 +393,6 @@ export const scheduleAssignment = Effect.fnUntraced(function* (
     customerId: options.customerRowId,
     planVersionId: target.id,
     sourceAssignmentId: source.id,
-    phase: "scheduled",
     scheduledFor: options.scheduledFor,
   })).id;
 });
@@ -436,11 +418,11 @@ export const activateScheduledAssignment = Effect.fnUntraced(function* (
   );
   // A cleared future target retains its historical activation facts. An
   // unactivated retired schedule also replays without becoming assigned.
-  if (assignment.activationSequence !== null || assignment.phase === "ended") return assignment.id;
+  yield* readAssignmentState(assignment, options.now);
+  if (assignment.effectiveAt !== null || assignment.endedAt !== null) return assignment.id;
   const rows = yield* tx.all(tables.synza_subscriptions.where({ id: assignment.id }));
   const scheduled = rows[0];
   if (
-    assignment.phase !== "scheduled" ||
     assignment.sourceAssignmentId === null ||
     !scheduled?.scheduledFor ||
     !Number.isFinite(scheduled.scheduledFor.getTime())
@@ -477,7 +459,7 @@ export const extendAssignmentCoverage = Effect.fnUntraced(function* (
     readonly verifiedCoverage: VerifiedAssignmentCoverage;
   },
 ) {
-  const { customer, assignment } = yield* requireAssignment(
+  const { assignment } = yield* requireAssignment(
     tx,
     tables,
     options.customerRowId,
@@ -507,13 +489,6 @@ export const extendAssignmentCoverage = Effect.fnUntraced(function* (
       ? assignment.endedAt
       : proof.endsAt;
   if (coverageEnd <= assignment.coverageEndsAt) return assignment.id;
-  const sequence = yield* Effect.try({
-    try: () => nextSequence(customer.billingSequence),
-    catch: () => new SynzaError({ code: "INTERNAL_ERROR", message: "Invalid billing sequence." }),
-  });
-  yield* tx.update(tables.synza_customers, customer.id, {
-    billingSequence: sequence,
-  });
   yield* tx.update(tables.synza_subscriptions, assignment.id, {
     coverageEndsAt: coverageEnd,
   });
@@ -554,7 +529,6 @@ export const clearFutureAssignment = Effect.fnUntraced(function* (
     target.customerId !== customer.id ||
     target.sourceAssignmentId !== source.id ||
     source.effectiveAt === null ||
-    source.activationSequence === null ||
     sourceState !== "current"
   ) {
     return yield* Effect.fail(
@@ -566,14 +540,13 @@ export const clearFutureAssignment = Effect.fnUntraced(function* (
   }
   const targetState = yield* readAssignmentState(target, options.now);
   const retired =
-    target.phase === "ended" &&
+    target.endedAt !== null &&
     (target.effectiveAt === null || target.endedAt?.getTime() === target.effectiveAt.getTime());
-  if (retired && source.phase === "assigned" && source.endedAt === null) {
+  if (retired && source.endedAt === null) {
     return source.id;
   }
-  const unactivated = target.phase === "scheduled";
-  const acceptedFuture =
-    target.phase === "assigned" && target.activationSequence !== null && target.endedAt === null;
+  const unactivated = target.effectiveAt === null && target.endedAt === null;
+  const acceptedFuture = target.effectiveAt !== null && target.endedAt === null;
   if (
     targetState !== "future" ||
     (!unactivated && !acceptedFuture) ||
@@ -581,11 +554,8 @@ export const clearFutureAssignment = Effect.fnUntraced(function* (
       ? target.scheduledFor === null ||
         !Number.isFinite(target.scheduledFor.getTime()) ||
         target.scheduledFor <= source.effectiveAt ||
-        source.phase !== "assigned" ||
         source.endedAt !== null
-      : source.phase !== "ended" ||
-        source.endedAt?.getTime() !== target.effectiveAt?.getTime() ||
-        source.endSequence !== target.activationSequence)
+      : source.endedAt?.getTime() !== target.effectiveAt?.getTime())
   ) {
     return yield* Effect.fail(
       new SynzaError({ code: "CONFLICT", message: "Future assignment linkage changed." }),
@@ -596,7 +566,10 @@ export const clearFutureAssignment = Effect.fnUntraced(function* (
   if (
     assignments.some(
       (row, index) =>
-        row.id !== target.id && row.sourceAssignmentId === source.id && states[index] === "future",
+        row.id !== target.id &&
+        row.sourceAssignmentId === source.id &&
+        (states[index] === "future" ||
+          (row.effectiveAt !== null && row.endedAt?.getTime() !== row.effectiveAt.getTime())),
     )
   ) {
     return yield* Effect.fail(
@@ -606,35 +579,13 @@ export const clearFutureAssignment = Effect.fnUntraced(function* (
       }),
     );
   }
-  const sequence = yield* Effect.try({
-    try: () => {
-      const next = nextSequence(customer.billingSequence);
-      if (
-        nonnegativeCounter(source.activationSequence!) >= next ||
-        (target.activationSequence !== null &&
-          nonnegativeCounter(target.activationSequence) >= next)
-      ) {
-        throw new Error();
-      }
-      return next;
-    },
-    catch: () =>
-      new SynzaError({ code: "INTERNAL_ERROR", message: "Invalid assignment business order." }),
-  });
-  yield* tx.update(tables.synza_customers, customer.id, {
-    billingSequence: sequence,
-  });
   if (acceptedFuture) {
     yield* tx.update(tables.synza_subscriptions, source.id, {
-      phase: "assigned",
       endedAt: null,
-      endSequence: null,
     });
   }
   yield* tx.update(tables.synza_subscriptions, target.id, {
-    phase: "ended",
     endedAt: target.effectiveAt ?? options.now,
-    endSequence: sequence,
   });
   return source.id;
 });
@@ -651,32 +602,22 @@ export const retireScheduledAssignment = Effect.fnUntraced(function* (
     readonly now: Date;
   },
 ) {
-  const { customer, assignment } = yield* requireAssignment(
+  const { assignment } = yield* requireAssignment(
     tx,
     tables,
     options.customerRowId,
     options.assignmentId,
   );
   yield* readAssignmentState(assignment, options.now);
-  if (assignment.phase !== "scheduled")
+  if (assignment.effectiveAt !== null || assignment.endedAt !== null)
     return yield* Effect.fail(
       new SynzaError({
         code: "CONFLICT",
         message: "Only an unactivated scheduled assignment can be retired.",
       }),
     );
-  const sequence = yield* Effect.try({
-    try: () => nextSequence(customer.billingSequence),
-    catch: () =>
-      new SynzaError({ code: "INTERNAL_ERROR", message: "Invalid assignment business order." }),
-  });
-  yield* tx.update(tables.synza_customers, customer.id, {
-    billingSequence: sequence,
-  });
   yield* tx.update(tables.synza_subscriptions, assignment.id, {
-    phase: "ended",
     endedAt: options.now,
-    endSequence: sequence,
   });
   return assignment.id;
 });
@@ -695,7 +636,7 @@ export const terminateAssignment = Effect.fnUntraced(function* (
     readonly now: Date;
   },
 ) {
-  const { customer, assignment } = yield* requireAssignment(
+  const { assignment } = yield* requireAssignment(
     tx,
     tables,
     options.customerRowId,
@@ -714,32 +655,14 @@ export const terminateAssignment = Effect.fnUntraced(function* (
       new SynzaError({ code: "INVALID_INPUT", message: "Invalid verified termination." }),
     );
   }
-  if (assignment.phase === "ended") {
-    if (assignment.endedAt === null) {
-      return yield* Effect.fail(
-        new SynzaError({ code: "INTERNAL_ERROR", message: "Assignment end is missing." }),
-      );
-    }
+  yield* readAssignmentState(assignment, options.now);
+  if (assignment.endedAt !== null) {
     // A later provider end cannot extend a locally replaced assignment. An
     // earlier actual termination can shorten its coverage, never its successor's.
     if (assignment.endedAt <= options.terminatedAt) return assignment.id;
   }
-  if (assignment.phase === "scheduled" || assignment.activationSequence === null) {
-    return yield* Effect.fail(
-      new SynzaError({ code: "CONFLICT", message: "Assignment is not active." }),
-    );
-  }
-  const sequence = yield* Effect.try({
-    try: () => nextSequence(customer.billingSequence),
-    catch: () => new SynzaError({ code: "INTERNAL_ERROR", message: "Invalid billing sequence." }),
-  });
-  yield* tx.update(tables.synza_customers, customer.id, {
-    billingSequence: sequence,
-  });
   yield* tx.update(tables.synza_subscriptions, assignment.id, {
-    phase: "ended",
     endedAt: options.terminatedAt,
-    endSequence: sequence,
   });
   yield* reconcileAssignmentAllowances(tx, tables, {
     assignmentId: assignment.id,

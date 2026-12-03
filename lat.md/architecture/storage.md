@@ -204,7 +204,7 @@ Related Customer, profile, and default changes produced by one setup must be acc
 - Read pending removal through the transaction handle and reject setup under [[customers#Removal|the removal restriction]].
 - Confirmed transaction rejection leaves no partial setup writes accepted.
 - If acceptance is uncertain, reconcile local state using the same public Customer ID. Do not assume rollback or choose another ID merely to retry.
-- Before returning reconciled setup success, confirm Customer row identity, public ID, profile, sequence, and removal state. For new defaults, also confirm each attempted assignment ID under the expected Customer and Plan version.
+- Before returning reconciled setup success, confirm Customer row identity, public ID, profile, and removal state. For new defaults, also confirm each attempted assignment ID under the expected Customer and Plan version. Unrelated lifecycle progress does not invalidate this evidence.
 
 The Customer ID identifies a Customer, not a purchase or provider operation. Setup reconciliation does not replace payment-operation replay protection.
 
@@ -227,7 +227,7 @@ Accept the report decision, replay protection, and related accounting changes to
 
 Reporting must order correctly against competing reports, renewal, and replacement. Outcomes must correspond to a valid serial business order; do not combine an earlier balance check with incompatible accounting state.
 
-Reports and allowance maintenance write no Customer sequence or timestamp. Their serializable reads and accounting writes preserve the required order. Keep the Customer counter used for assignment lifecycle acceptance; do not use it as historical report order.
+Reports, allowance maintenance, and lifecycle acceptance use serializable predicates and related writes to preserve the required order. Retain predecessor links and cutoffs, not Customer sequence counters or historical report order.
 
 Read Customer removal state with the decision. Reject new reports after accepted removal intent; retained receipts may still replay under [[customers#Removal|removal rules]].
 
@@ -270,9 +270,9 @@ Separate amounts avoid combined-total overflow. Native field bounds, accounting 
 - Verify current-period consumption, remaining units, and accepted report quantities against their source allocations or reports.
 - Continue preserves cumulative period consumption once; reconciliation must not duplicate grants or consumption. Use the owning [[allowances#Replacement policies|replacement]] and [[allowances#Renewal boundaries|renewal]] rules, not an assumed bound from the first Plan's limit.
 - Verify exact totals above signed 64-bit and repeated Continue changes. Keep native values within [[schema#Quantity fields|their field range]]. JSON text does not impose that range.
-- Allocation separation does not bound sequence counters, period ordinals, retained history, or the cost of calculating totals.
+- Allocation separation does not bound period ordinals, retained history, or the cost of calculating totals.
 
-If a required sequence counter or period ordinal cannot fit its persisted field, fail atomically with an operational error and preserve existing records. Never wrap, reset, or reuse a sequence value. This defensive range check adds no exhaustion or recovery subsystem and must not become a business refusal.
+If a period ordinal cannot fit its persisted field, fail atomically with an operational error and preserve existing records. Never wrap or reset the ordinal to fit storage. This defensive range check adds no exhaustion or recovery subsystem and must not become a business refusal.
 
 Evidence: Jazz's [value converter](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/src/runtime/value-converter.ts) rejects out-of-range native values. Its [aggregate compiler](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/crates/jazz/layers/db/src/compile.rs) uses SQL aggregation; that is not an arbitrary-precision total contract.
 

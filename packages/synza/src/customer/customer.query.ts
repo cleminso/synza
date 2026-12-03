@@ -181,7 +181,7 @@ const summarizeCustomer = Effect.fnUntraced(function* (
     // Reconcile current and accepted future assignments together, preserving Continue
     // dependencies. Unactivated scheduled targets have no allocations to earn.
     for (const { assignment } of assignments) {
-      if (assignment.phase === "scheduled") continue;
+      if (assignment.effectiveAt === null) continue;
       roots.push(
         ...(yield* tx.all(tables.synza_entitlements.where({ subscriptionId: assignment.id }))),
       );

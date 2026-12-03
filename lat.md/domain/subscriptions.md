@@ -336,7 +336,7 @@ Do not grant target access before the integration verifies the target terms and 
 
 Prospective activation preserves accepted report decisions without reconstructing historical report times or order. Do not reassign accepted consumption. [[allowances#Renewal boundaries|Allowances]] owns balances and the distinction between maintenance order and accepted business order.
 
-Every activation path sets `effectiveAt` at or after its acceptance instant. Lifecycle sequence presence proves accepted activation; no separate `activationAcceptedAt` is retained. Activation and end sequences, coverage, and termination remain distinct facts.
+Every activation path sets `effectiveAt` at or after its acceptance instant. A non-null `effectiveAt` records accepted activation. [[schema#Representation status|Schema]] owns retained lifecycle facts.
 
 An accepted assignment has continuous coverage from its effective activation instant to its verified end, or an open end. Eligibility also respects its accepted termination cutoff. Same-assignment resumption across an uncovered gap is not supported.
 

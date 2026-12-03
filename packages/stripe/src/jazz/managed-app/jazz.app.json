@@ -2,7 +2,7 @@
   "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "8110e59c23ca4b37834767d039aaf729f8c0274286d935f68c293db042e075e8"
+    "sha256": "04629a4696b142123d5e45e9e74a5da332dee9208694eff4276fa87412eb9f5c"
   },
   "tables": {
     "synza_customers": {
@@ -14,7 +14,6 @@
           "json": { "additionalProperties": { "type": "string" }, "type": "object" },
           "optional": true
         },
-        "billingSequence": { "type": "bigint", "default": "0" },
         "removalId": "uuid?"
       },
       "indexes": ["customerId"]
@@ -223,7 +222,6 @@
         "currentPeriodStartAt": "timestamp?",
         "currentPeriodEndAt": "timestamp?",
         "appliedSubscriptionItemId": "string?",
-        "appliedPriceId": "string?",
         "observationRevision": "uuid?",
         "preparedSourceInvoiceId": "string?",
         "preparedSourcePeriodStartsAt": "timestamp?",
@@ -311,12 +309,9 @@
         "customerId": "uuid",
         "planVersionId": "uuid",
         "sourceAssignmentId": "uuid?",
-        "phase": { "enum": ["scheduled", "assigned", "ended"] },
         "scheduledFor": "timestamp?",
         "effectiveAt": "timestamp?",
-        "activationSequence": "bigint?",
         "endedAt": "timestamp?",
-        "endSequence": "bigint?",
         "coverageEndsAt": "timestamp?"
       },
       "relations": {
@@ -324,7 +319,7 @@
         "planVersion": { "rel": "synza_products", "column": "planVersionId" },
         "sourceAssignment": { "rel": "synza_subscriptions", "column": "sourceAssignmentId" }
       },
-      "indexes": ["customerId", "sourceAssignmentId", ["planVersionId", "phase", "customerId"]]
+      "indexes": ["customerId", "sourceAssignmentId", ["planVersionId", "customerId"]]
     }
   }
 }

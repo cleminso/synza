@@ -34,15 +34,12 @@ import {
   purchaseActionRequestId,
   retireAcceptedAction,
   verifiedPaidRequestCorrelation,
+  readMappedAppliedTerms,
 } from "./purchase.storage.ts";
-import {
-  clearPurchaseAction,
-  readPurchaseActionIdentity,
-  readPreparedPurchaseSource,
-} from "./purchase.storage.ts";
+import { clearPurchaseAction, readPurchaseActionIdentity } from "./purchase.storage.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import { acceptedCreators, readPurchaseOperations } from "./purchaseReader.storage.ts";
-import { readAppliedTerms } from "./subscriptionFacts.ts";
+import { readPreparedSource } from "./subscriptionFacts.ts";
 
 type ScheduleInput = Extract<WebhookProcessingInput, { kind: "schedule" }>;
 type Tables = PaidPurchaseTables;
@@ -141,9 +138,6 @@ const readBinding = Effect.fnUntraced(function* (
       )
     : [];
   const sourceOperations = acceptedCreators(operations, source?.id ?? "");
-  const mappings = source
-    ? yield* tx.all(tables.synza_stripe_product.where({ planVersionId: source.planVersionId }))
-    : [];
   const targetMappings = yield* tx.all(
     tables.synza_stripe_product.where({ planVersionId: operation.planVersionId }),
   );
@@ -163,9 +157,6 @@ const readBinding = Effect.fnUntraced(function* (
     (target &&
       (target.planVersionId !== targetVersion.id || target.sourceAssignmentId !== source.id)) ||
     (operation.resultAssignmentId !== null && !target) ||
-    mappings.length !== 1 ||
-    !mappings[0]?.stripePriceId ||
-    mappings[0].publicationScope !== `${identity.accountId}:${identity.livemode}` ||
     targetMappings.length !== 1 ||
     !targetMappings[0]?.stripePriceId ||
     targetMappings[0].publicationScope !== `${identity.accountId}:${identity.livemode}` ||
@@ -178,11 +169,18 @@ const readBinding = Effect.fnUntraced(function* (
       input.releasedSubscriptionId !== operation.sourceSubscriptionId)
   )
     return yield* Effect.fail(unknownEvidence());
-  const sourcePriceId = mappings[0].stripePriceId;
+  // The assignment creator owns the applied item. Resume receipts do not attest
+  // provider observations and cannot become competing source owners.
+  const { applied: sourceTerms, mapping: sourceMapping } = yield* readMappedAppliedTerms(
+    tx,
+    tables,
+    sourceOperations[0]!,
+  ).pipe(Effect.mapError(unknownEvidence));
+  const sourcePriceId = sourceTerms.priceId;
   const targetPriceId = targetMappings[0].stripePriceId;
   const completed =
     operation.outcome === "accepted" ||
-    (target?.phase === "ended" && target.activationSequence === null);
+    (target !== undefined && target.endedAt !== null && target.effectiveAt === null);
   if (
     !completed &&
     (selectPaidPurchaseTransition(
@@ -197,13 +195,6 @@ const readBinding = Effect.fnUntraced(function* (
       request?.step === "configureCardCollection")
   )
     return yield* Effect.fail(unknownEvidence());
-  // The assignment creator owns applied terms. Resume receipts do not attest
-  // provider observations and cannot become competing source owners.
-  const sourceTerms = yield* Effect.try({
-    try: () => readAppliedTerms(sourceOperations[0]!, true),
-    catch: unknownEvidence,
-  });
-  if (sourceTerms.priceId !== sourcePriceId) return yield* Effect.fail(unknownEvidence());
   if (request) {
     if (
       request.accountId !== identity.accountId ||
@@ -279,7 +270,10 @@ const readBinding = Effect.fnUntraced(function* (
       if (!create) return yield* Effect.fail(unknownEvidence());
       return { kind: "creation" as const, create };
     }
-    const source = yield* readPreparedPurchaseSource(tx, tables, operation);
+    const source = yield* Effect.try({
+      try: () => readPreparedSource(operation, true),
+      catch: unknownEvidence,
+    });
     const start = DateTime.make(source.boundary * 1000);
     const metadata = {
       operationId: operation.id,
@@ -288,8 +282,6 @@ const readBinding = Effect.fnUntraced(function* (
     };
     if (
       Option.isNone(start) ||
-      source.priceId !== sourcePriceId ||
-      source.itemId !== sourceTerms.subscriptionItemId ||
       !targetVersion.billingInterval ||
       (target && target.scheduledFor?.getTime() !== source.boundary * 1000)
     )
@@ -332,7 +324,7 @@ const readBinding = Effect.fnUntraced(function* (
       sourceOperations,
       targetVersion,
       sourceVersion: sourceVersions[0],
-      mappings,
+      sourceMapping,
       targetMappings,
       customer,
       associated,
@@ -397,12 +389,8 @@ function canRetireTarget(
   const closedAt = closureAt(schedule);
   return (
     captured.kind === "configured" &&
-    target?.phase === "scheduled" &&
-    target.activationSequence === null &&
-    target.activationSequence === null &&
-    target.effectiveAt === null &&
+    target?.effectiveAt === null &&
     target.endedAt === null &&
-    target.endSequence === null &&
     schedule.subscription === null &&
     (schedule.status === "released"
       ? resourceId(schedule.released_subscription) === binding.operation.sourceSubscriptionId
@@ -563,7 +551,7 @@ const readProviderFacts = Effect.fnUntraced(function* (
     if (!binding.target) return yield* Effect.fail(unknownEvidence());
     if (
       schedule.status === "canceled" &&
-      !(binding.target.activationSequence !== null && binding.source.phase === "ended")
+      !(binding.target.effectiveAt !== null && binding.source.endedAt !== null)
     ) {
       // A canceled schedule prompts the read; only the exact Subscription and
       // item establish termination.
@@ -600,7 +588,7 @@ function decideSchedule(binding: Binding, facts: ProviderFacts): Decision | null
     return { confirmedRequest, sourceTermination: null, targetClosure: "unchanged" };
   }
   if (!target) return null;
-  if (target.activationSequence !== null || target.phase === "ended")
+  if (target.effectiveAt !== null || target.endedAt !== null)
     return { confirmedRequest, sourceTermination, targetClosure: "unchanged" };
   if (canRetireTarget(binding, schedule, sourceTermination?.endedAt ?? null, facts.verifiedAt))
     return { confirmedRequest, sourceTermination, targetClosure: "retire" };
@@ -610,7 +598,7 @@ function decideSchedule(binding: Binding, facts: ProviderFacts): Decision | null
     : {
         confirmedRequest,
         sourceTermination,
-        targetClosure: target.phase === "scheduled" ? "unverified" : "unchanged",
+        targetClosure: "unverified",
       };
 }
 
@@ -630,7 +618,7 @@ const acceptScheduleReconciliation = Effect.fnUntraced(function* (
   const now = yield* DateTime.nowAsDate;
   if (targetClosure === "retire") {
     // Source termination and target retirement are separate local changes.
-    if (current.target?.phase !== "scheduled" || current.target.activationSequence !== null)
+    if (!current.target || current.target.effectiveAt !== null || current.target.endedAt !== null)
       return yield* Effect.fail(unknownEvidence());
     yield* retireScheduledAssignment(tx, tables, {
       customerRowId: current.customer.id,
@@ -642,7 +630,7 @@ const acceptScheduleReconciliation = Effect.fnUntraced(function* (
   if (sourceTermination !== null) {
     const { subscription, endedAt } = sourceTermination;
     sourceChanged =
-      current.source.phase !== "ended" ||
+      current.source.endedAt === null ||
       (current.source.endedAt !== null && current.source.endedAt.getTime() > endedAt * 1000);
     yield* terminateAssignment(tx, tables, {
       customerRowId: current.customer.id,

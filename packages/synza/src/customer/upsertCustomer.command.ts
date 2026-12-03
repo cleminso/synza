@@ -5,8 +5,7 @@ import { selectReadyVersions, type PlanFields } from "#catalog/catalog.model.ts"
 import { initialMeteredAllowance } from "#entitlement/entitlement.model.ts";
 import { SynzaError } from "#error/synzaError.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
-import { nextSequence } from "#jazz/quantity.ts";
-import { acceptedAssignmentFields, assignmentStateAt } from "#subscription/assignment.model.ts";
+import { assignmentStateAt } from "#subscription/assignment.model.ts";
 import { hasLiveScheduledAssignment } from "#subscription/purchaseAdmission.service.ts";
 
 import {
@@ -116,7 +115,6 @@ const activateDefaults = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: CustomerTables,
   customerRowId: string,
-  sequence: bigint,
   now: Date,
   provider: CustomerProvider,
 ) {
@@ -157,25 +155,14 @@ const activateDefaults = Effect.fnUntraced(function* (
   if (defaults instanceof CustomerError) return yield* defaults;
   const newAssignments: { readonly id: string; readonly planVersionId: string }[] = [];
   for (const version of defaults) {
-    sequence = yield* Effect.try({
-      try: () => nextSequence(sequence),
-      catch: () =>
-        new CustomerError({
-          code: "INTERNAL_ERROR",
-          message: "Customer billing sequence is outside the storage range.",
-        }),
-    });
-    const assignment = yield* tx.insert(
-      tables.synza_subscriptions,
-      acceptedAssignmentFields({
-        customerId: customerRowId,
-        planVersionId: version.id,
-        sourceAssignmentId: null,
-        effectiveAt: now,
-        activationSequence: sequence,
-        coverageEndsAt: null,
-      }) satisfies DefaultAssignmentInsert,
-    );
+    // @lat: [[subscriptions#Assignment identity]]
+    // Default occupancy and coverage rules differ from replacement rules.
+    const assignment = yield* tx.insert(tables.synza_subscriptions, {
+      customerId: customerRowId,
+      planVersionId: version.id,
+      effectiveAt: now,
+      coverageEndsAt: null,
+    } satisfies DefaultAssignmentInsert);
     newAssignments.push({ id: assignment.id, planVersionId: version.id });
     const terms = yield* tx.all(tables.synza_product_features.where({ planVersionId: version.id }));
     for (const term of terms) {
@@ -190,7 +177,7 @@ const activateDefaults = Effect.fnUntraced(function* (
       });
     }
   }
-  return { billingSequence: sequence, newAssignments };
+  return newAssignments;
 });
 
 const acceptCustomerSetup = Effect.fnUntraced(function* <E extends SynzaError = never>(
@@ -215,7 +202,6 @@ const acceptCustomerSetup = Effect.fnUntraced(function* <E extends SynzaError = 
       return {
         skipped: true,
         rowId: existing.id,
-        billingSequence: existing.billingSequence,
         newAssignments: [],
         customer,
       };
@@ -238,14 +224,7 @@ const acceptCustomerSetup = Effect.fnUntraced(function* <E extends SynzaError = 
         customerId: id,
         ...patch,
       } satisfies CustomerInsert));
-    const { billingSequence, newAssignments } = yield* activateDefaults(
-      tx,
-      tables,
-      row.id,
-      row.billingSequence,
-      now,
-      provider,
-    );
+    const newAssignments = yield* activateDefaults(tx, tables, row.id, now, provider);
     const profile = { ...row, ...patch };
     if (profile.metadata !== null && !isCustomerMetadata(profile.metadata)) {
       return yield* new CustomerError({
@@ -253,16 +232,14 @@ const acceptCustomerSetup = Effect.fnUntraced(function* <E extends SynzaError = 
         message: "Stored Customer metadata is invalid.",
       });
     }
-    if ((existing && Object.keys(patch).length > 0) || billingSequence !== row.billingSequence) {
+    if (existing && Object.keys(patch).length > 0) {
       yield* tx.update(tables.synza_customers, row.id, {
         ...patch,
-        billingSequence,
       } satisfies Partial<CustomerInsert>);
     }
     return {
       skipped: false,
       rowId: row.id,
-      billingSequence,
       newAssignments,
       customer: {
         id,
@@ -301,7 +278,6 @@ const acceptCustomerSetup = Effect.fnUntraced(function* <E extends SynzaError = 
             row?.id !== expected.rowId ||
             row.customerId !== id ||
             row.removalId !== null ||
-            row.billingSequence !== expected.billingSequence ||
             row.email !== (expected.customer.email ?? null) ||
             row.name !== (expected.customer.name ?? null) ||
             !metadataMatches(row.metadata, expected.customer.metadata)
@@ -321,6 +297,7 @@ const acceptCustomerSetup = Effect.fnUntraced(function* <E extends SynzaError = 
                   !assignments.some(
                     (assignment) =>
                       assignment.id === expectedAssignment.id &&
+                      assignment.customerId === expected.rowId &&
                       assignment.planVersionId === expectedAssignment.planVersionId,
                   ),
               )

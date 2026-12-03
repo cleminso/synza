@@ -84,7 +84,6 @@ export const stripeTables = {
         currentPeriodEndAt: s.timestamp().optional(),
         /** Verified matching identities; immutable version retains commercial terms. */
         appliedSubscriptionItemId: s.string().optional(),
-        appliedPriceId: s.string().optional(),
         /** Every accepted current observation advances this fence, even with equal values. */
         observationRevision: s.uuid().optional(),
         /** Immutable first verified source preparation, before provider mutations. */

@@ -37,17 +37,6 @@
       },
       {
         "column_type": {
-          "type": "BigInt"
-        },
-        "default": {
-          "type": "BigInt",
-          "value": "0"
-        },
-        "name": "billingSequence",
-        "nullable": false
-      },
-      {
-        "column_type": {
           "type": "Uuid"
         },
         "name": "removalId",
@@ -963,13 +952,6 @@
       },
       {
         "column_type": {
-          "type": "Text"
-        },
-        "name": "appliedPriceId",
-        "nullable": true
-      },
-      {
-        "column_type": {
           "type": "Uuid"
         },
         "name": "observationRevision",
@@ -1304,14 +1286,6 @@
       },
       {
         "column_type": {
-          "type": "Enum",
-          "variants": ["scheduled", "assigned", "ended"]
-        },
-        "name": "phase",
-        "nullable": false
-      },
-      {
-        "column_type": {
           "type": "Timestamp"
         },
         "name": "scheduledFor",
@@ -1326,23 +1300,9 @@
       },
       {
         "column_type": {
-          "type": "BigInt"
-        },
-        "name": "activationSequence",
-        "nullable": true
-      },
-      {
-        "column_type": {
           "type": "Timestamp"
         },
         "name": "endedAt",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "BigInt"
-        },
-        "name": "endSequence",
         "nullable": true
       },
       {
@@ -1353,7 +1313,7 @@
         "nullable": true
       }
     ],
-    "composite_indexes": [["planVersionId", "phase", "customerId"]],
+    "composite_indexes": [["planVersionId", "customerId"]],
     "indexed_columns": ["customerId", "sourceAssignmentId"],
     "relations": {
       "customer": {

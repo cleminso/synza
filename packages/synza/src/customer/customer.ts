@@ -28,7 +28,6 @@ export type CustomerInsert = {
   readonly name?: string | null;
   readonly email?: string | null;
   readonly metadata?: Readonly<Record<string, string>> | null;
-  readonly billingSequence?: bigint;
   readonly removalId?: string | null;
 };
 type StoredCustomerInsert = Omit<CustomerInsert, "metadata"> & {
@@ -39,7 +38,6 @@ export type CustomerRow = Cell & {
   readonly name: string | null;
   readonly email: string | null;
   readonly metadata: unknown;
-  readonly billingSequence: bigint;
   readonly removalId: string | null;
 };
 type CustomerTable = TableProxy<CustomerRow, StoredCustomerInsert> &
@@ -50,20 +48,16 @@ type OwnedTable<Row extends Cell, Init> = TableProxy<Row, Init> & {
   where(filter: { customerId: string }): QueryBuilder<Row>;
 };
 type Assignment = Cell & {
+  readonly customerId: string;
   readonly planVersionId: string;
   readonly sourceAssignmentId: string | null;
-  readonly phase: "scheduled" | "assigned" | "ended";
   readonly effectiveAt: Date | null;
   readonly endedAt: Date | null;
-  readonly activationSequence: bigint | null;
-  readonly endSequence: bigint | null;
 };
 export type DefaultAssignmentInsert = {
   readonly customerId: string;
   readonly planVersionId: string;
-  readonly phase: "assigned";
   readonly effectiveAt: Date;
-  readonly activationSequence: bigint;
   readonly coverageEndsAt: Date | null;
 };
 // Generated handles carry storage insert types, not the narrower command payloads.
@@ -75,9 +69,7 @@ export type CustomerTables = Pick<CatalogTables, "synza_products" | "synza_produ
     {
       customerId: string;
       planVersionId: string;
-      phase: Assignment["phase"];
       effectiveAt?: Date | null;
-      activationSequence?: bigint | null;
       coverageEndsAt?: Date | null;
     }
   >;

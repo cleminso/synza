@@ -23,9 +23,7 @@ export type ItemPeriod = {
   readonly periodEndAt: string;
 };
 
-export type AppliedColumns = Readonly<
-  Pick<SynzaStripeSubscription, "appliedSubscriptionItemId" | "appliedPriceId">
->;
+export type AppliedColumns = Readonly<Pick<SynzaStripeSubscription, "appliedSubscriptionItemId">>;
 export type PeriodColumns = Readonly<
   Pick<SynzaStripeSubscription, "currentPeriodStartAt" | "currentPeriodEndAt">
 >;
@@ -54,19 +52,25 @@ export function stripeDate(seconds: number): Date {
   return date;
 }
 
-export function readAppliedTerms(row: AppliedColumns, required: true): AppliedTerms;
-export function readAppliedTerms(row: AppliedColumns, required?: false): AppliedTerms | null;
-export function readAppliedTerms(row: AppliedColumns, required = false): AppliedTerms | null {
-  if (row.appliedSubscriptionItemId === null && row.appliedPriceId === null) {
+export function readAppliedItem(
+  row: AppliedColumns,
+  required: true,
+): { subscriptionItemId: string };
+export function readAppliedItem(
+  row: AppliedColumns,
+  required?: false,
+): { subscriptionItemId: string } | null;
+export function readAppliedItem(row: AppliedColumns, required = false) {
+  if (row.appliedSubscriptionItemId === null) {
     if (required) throw invalid();
     return null;
   }
-  if (!nonempty(row.appliedSubscriptionItemId) || !nonempty(row.appliedPriceId)) throw invalid();
-  return { subscriptionItemId: row.appliedSubscriptionItemId, priceId: row.appliedPriceId };
+  if (!nonempty(row.appliedSubscriptionItemId)) throw invalid();
+  return { subscriptionItemId: row.appliedSubscriptionItemId };
 }
 
 export function readObservedPeriod(row: AppliedColumns & PeriodColumns) {
-  const applied = readAppliedTerms(row);
+  const applied = readAppliedItem(row);
   if (row.currentPeriodStartAt === null && row.currentPeriodEndAt === null) return null;
   if (
     !applied ||

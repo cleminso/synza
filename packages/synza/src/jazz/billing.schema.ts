@@ -20,8 +20,6 @@ export const billingTables = {
             additionalProperties: { type: "string" },
           })
           .optional(),
-        /** Customer business order; unchanged on replay. */
-        billingSequence: s.bigint().default(0n),
         /** Pending removal identity; kept until owned records are deleted. */
         removalId: s.uuid().optional(),
       },
@@ -112,18 +110,12 @@ export const billingTables = {
         planVersionId: s.uuid(),
         /** Predecessor assignment. */
         sourceAssignmentId: s.uuid().optional(),
-        /** Local assignment lifecycle, not a provider subscription status. */
-        phase: s.enum("scheduled", "assigned", "ended"),
         /** Earliest scheduled activation; scheduling alone grants no access. */
         scheduledFor: s.timestamp().optional(),
         /** Accepted effective activation instant; preserved on replay. */
         effectiveAt: s.timestamp().optional(),
-        /** Customer business order of activation acceptance. */
-        activationSequence: s.bigint().optional(),
         /** Accepted local assignment end, not a provider cancellation date. */
         endedAt: s.timestamp().optional(),
-        /** Customer business order of accepted assignment end. */
-        endSequence: s.bigint().optional(),
         /** Continuous accepted access end; null is unbounded only after activation. */
         coverageEndsAt: s.timestamp().optional(),
       },
@@ -137,7 +129,7 @@ export const billingTables = {
       },
     )
     .indexOnly(["customerId", "sourceAssignmentId"])
-    .compositeIndex(["planVersionId", "phase", "customerId"]),
+    .compositeIndex(["planVersionId", "customerId"]),
 
   /** Individual Feature allocations and exact allowance accounting. */
   synza_entitlements: s

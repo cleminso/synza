@@ -763,7 +763,6 @@ export const bindUpgradeReconciliation = Effect.fnUntraced(function* (
         subscriptionId: current.operation.sourceSubscriptionId,
         observationRevision: crypto.randomUUID(),
         appliedSubscriptionItemId: applied!.appliedTerms.subscriptionItemId,
-        appliedPriceId: applied!.appliedTerms.priceId,
         status: applied!.status,
         cancelAtPeriodEnd: applied!.cancelAtPeriodEnd,
         subscriptionScheduleId: applied!.subscriptionScheduleId,

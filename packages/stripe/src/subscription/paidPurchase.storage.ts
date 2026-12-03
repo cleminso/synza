@@ -70,7 +70,7 @@ export const readPaidPurchaseSource = Effect.fnUntraced(function* (
     !source ||
     !sourceVersion ||
     (assignmentStateAt(source, now) !== "current" &&
-      !(kind === "crossCurrency" && source.phase === "ended")) ||
+      !(kind === "crossCurrency" && source.endedAt !== null)) ||
     !operation.sourceSubscriptionId
   ) {
     return yield* Effect.fail(paidTransitionError("The captured paid source is unavailable."));
@@ -83,7 +83,11 @@ export const readPaidPurchaseSource = Effect.fnUntraced(function* (
       }),
     );
   }
-  const { owner, applied } = yield* readPurchaseSource(tx, tables, operation);
+  const {
+    owner,
+    applied,
+    mapping: sourceMapping,
+  } = yield* readPurchaseSource(tx, tables, operation);
   const prepared = yield* Effect.try({
     try: () => {
       const period = kind === "resume" ? undefined : readPreparedSource(operation);
@@ -137,18 +141,7 @@ export const readPaidPurchaseSource = Effect.fnUntraced(function* (
     tables.synza_stripe_customer.where({ customerId: operation.customerId }),
   );
   const association = associations[0];
-  const mappings = yield* tx.all(
-    tables.synza_stripe_product.where({ planVersionId: sourceVersion.id }),
-  );
-  const sourceMapping = mappings[0];
-  if (
-    associations.length !== 1 ||
-    !association?.stripeCustomerId ||
-    mappings.length !== 1 ||
-    !sourceMapping?.mappingVerifiedAt ||
-    sourceMapping.stripePriceId !== applied.priceId ||
-    !sourceMapping.publicationScope
-  ) {
+  if (associations.length !== 1 || !association?.stripeCustomerId) {
     return yield* Effect.fail(paidTransitionError("Source provider linkage is incomplete."));
   }
   if (

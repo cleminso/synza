@@ -236,7 +236,7 @@ const resolveSelection = Effect.fnUntraced(function* <E>(
     sourceVersion?.amountMinor != null &&
     target.amountMinor !== null &&
     target.currency !== sourceVersion.currency &&
-    source?.phase !== "ended" &&
+    source?.endedAt === null &&
     sourceFacts?.futureIntent === "present" &&
     (captured === undefined || sourceFacts.futureIntentOwnerId !== captured.id)
   ) {
@@ -344,12 +344,9 @@ export function selectAdmission(
       captured.requestedTransition === "selectPlan" &&
       captured.resultAssignmentId === null &&
       captured.hasBoundSource &&
-      original?.phase === "ended" &&
+      original !== undefined &&
       assignmentStateAt(original, now) === "ended" &&
       original.effectiveAt !== null &&
-      original.activationSequence !== null &&
-      original.endSequence !== null &&
-      original.endSequence > original.activationSequence &&
       original.endedAt !== null &&
       original.effectiveAt <= captured.admittedAt &&
       captured.admittedAt < original.endedAt &&
@@ -362,6 +359,12 @@ export function selectAdmission(
       originalVersion.currency !== target.currency &&
       target.groupId !== null &&
       originalVersion.groupId === target.groupId &&
+      !assignments.some(
+        (row) =>
+          row.sourceAssignmentId === original.id &&
+          row.effectiveAt !== null &&
+          row.endedAt?.getTime() !== row.effectiveAt.getTime(),
+      ) &&
       !live.some((row) => versionFor(versions, row.planVersionId).groupId === target.groupId) &&
       !operations.some(
         (row) =>

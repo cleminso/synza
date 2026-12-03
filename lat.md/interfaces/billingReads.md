@@ -95,15 +95,15 @@ Metered `limit` is the assigned recurring allowance; `remaining` is the allocati
 
 ## Financial responsibilities
 
-These actions distinguish provider observations, settlement evidence, and host navigation. They include agreed targets; the linked ledgers own implementation status.
+These actions distinguish provider observations, settlement evidence, and host navigation. Agreed contracts do not establish runtime verification.
 
-| Responsibility | Concepts and actions | Owning contract | Implementation tracking |
-| --- | --- | --- | --- |
-| Invoice observations | Record basic invoice summaries and terminal draft deletion. | [[stripeNotifications#Notifications and reconciliation]], [[stripeSchema#Stripe tables#Invoice summary]] | [Stripe execution](../../todo.md/stripeExecution.md) |
-| Payment verification | Correlate the accepted provider payment outcome with the intended operation, terms, and period. | [[subscriptions#Qualifying settlement]], [[stripe#Payment coverage evidence]] | [Subscriptions](../../todo.md/subscriptions.md), [Stripe execution](../../todo.md/stripeExecution.md) |
-| Saved-method observations | Record selected instrument details and terminal detachment. | [[stripeNotifications#Notifications and reconciliation]], [[stripeSchema#Stripe tables#Saved payment method]] | [Stripe execution](../../todo.md/stripeExecution.md) |
-| Financial queries | List local invoice and saved-method summaries without refreshing the provider. | [[billingReads#Financial reads]] | [Billing API](../../todo.md/billingApi.md) |
-| Portal navigation | Ensure the provider association and return a portal URL without accepting billing activation. | [[openCustomerPortal]], [[stripe#Financial records and host interaction]] | [Billing API](../../todo.md/billingApi.md) |
+| Responsibility | Concepts and actions | Owning contract |
+| --- | --- | --- |
+| Invoice observations | Record basic invoice summaries and terminal draft deletion. | [[stripeNotifications#Notifications and reconciliation]], [[stripeSchema#Stripe tables#Invoice summary]] |
+| Payment verification | Correlate the accepted provider payment outcome with the intended operation, terms, and period. | [[subscriptions#Qualifying settlement]], [[stripe#Payment coverage evidence]] |
+| Saved-method observations | Record selected instrument details and terminal detachment. | [[stripeNotifications#Notifications and reconciliation]], [[stripeSchema#Stripe tables#Saved payment method]] |
+| Financial queries | List local invoice and saved-method summaries without refreshing the provider. | [[billingReads#Financial reads]] |
+| Portal navigation | Ensure the provider association and return a portal URL without accepting billing activation. | [[openCustomerPortal]], [[stripe#Financial records and host interaction]] |
 
 Invoice allocations and independent payment inspection are outside the public surface. [[billingApi#Client commands|Billing commands]] and [[setup|Setup]] own public execution and initialization targets.
 
@@ -130,6 +130,6 @@ The initial surface adds no invoice-get method or independent payment API. It ad
 
 ## Shared contracts
 
-Configured instances in both Jazz management modes expose these server methods on both execution surfaces. Public summary types are exported from `synza` and `synza/effect`. [Billing API work](../../todo.md/billingApi.md) owns acceptance evidence and validation limits.
+Configured instances in both Jazz management modes expose these server methods on both execution surfaces. Public summary types are exported from `synza` and `synza/effect`. [[billingApi#Interface completion|Billing API]] owns interface completion and validation limits.
 
 [[billingApi|Billing API]] owns shared execution, errors, mutations, and current allowance checks. [[customers|Customers]] owns identity, profile, setup, and removal policy. [[stripeNotifications|Stripe notifications]] owns the selected observation-refresh inputs; these reads do not trigger a fresh provider observation.

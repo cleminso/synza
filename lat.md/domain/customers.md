@@ -15,7 +15,7 @@ Customer identity, setup, and removal rules are agreed contracts, not implementa
 
 ## Actions
 
-These actions follow the linked contracts. The [Customer ledger](../../todo.md/customers.md) tracks implementation; [Billing API](../../todo.md/billingApi.md) tracks public reads and wiring.
+These actions follow the linked contracts. [[billingApi#Interface completion|Billing API]] owns public interface completion and wiring.
 
 | Action | Business result | Owning contract |
 | --- | --- | --- |

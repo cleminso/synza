@@ -17,7 +17,7 @@ import {
   type PurchaseReaderTables,
   type PurchaseOperation,
 } from "./purchaseReader.storage.ts";
-import { readAppliedTerms, readPreparedSource } from "./subscriptionFacts.ts";
+import { readAppliedItem, readPreparedSource } from "./subscriptionFacts.ts";
 
 export { readPurchaseOperations, type PurchaseOperation } from "./purchaseReader.storage.ts";
 export const clearPurchaseAction = {
@@ -274,6 +274,40 @@ export const incompletePurchaseEvidenceError = () =>
     message: "Purchase evidence is incomplete.",
   });
 
+// @lat: [[stripeSchema#Stripe tables#Plan version mapping]]
+// Expected Price comes from the exact accepted version in its captured scope.
+export const readMappedAppliedTerms = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: Pick<PurchaseTables, "synza_stripe_product">,
+  operation: Pick<
+    PurchaseOperation,
+    "planVersionId" | "accountId" | "livemode" | "appliedSubscriptionItemId"
+  >,
+) {
+  const item = yield* Effect.try({
+    try: () => readAppliedItem(operation, true),
+    catch: incompletePurchaseEvidenceError,
+  });
+  const mappings = yield* tx.all(
+    tables.synza_stripe_product.where({ planVersionId: operation.planVersionId }),
+  );
+  const mapping = mappings[0];
+  if (
+    !operation.accountId ||
+    operation.livemode === null ||
+    mappings.length !== 1 ||
+    !mapping?.mappingVerifiedAt ||
+    !mapping.stripeProductId ||
+    !mapping.stripePriceId ||
+    mapping.publicationScope !== `${operation.accountId}:${operation.livemode}`
+  )
+    return yield* Effect.fail(incompletePurchaseEvidenceError());
+  return {
+    applied: { ...item, priceId: mapping.stripePriceId },
+    mapping: { ...mapping, publicationScope: mapping.publicationScope },
+  };
+});
+
 export const readPurchaseSource = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: PurchaseTables,
@@ -300,14 +334,8 @@ export const readPurchaseSource = Effect.fnUntraced(function* (
         message: "The accepted source assignment owner is missing or ambiguous.",
       }),
     );
-  const applied = yield* Effect.try({
-    try: () => {
-      const terms = readAppliedTerms(owner, true);
-      return terms;
-    },
-    catch: incompletePurchaseEvidenceError,
-  });
-  return { owner, applied };
+  const { applied, mapping } = yield* readMappedAppliedTerms(tx, tables, owner);
+  return { owner, applied, mapping };
 });
 export const readPreparedPurchaseSource = Effect.fnUntraced(function* (
   tx: JazzTransaction,

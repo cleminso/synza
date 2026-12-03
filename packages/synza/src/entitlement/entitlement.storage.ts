@@ -4,7 +4,6 @@ import type { JazzError, JazzTransaction, JazzWriteRejected } from "jazz-tools/e
 
 import { findCustomer } from "#customer/customer.ts";
 import { SynzaError } from "#error/synzaError.ts";
-import { nonnegativeCounter } from "#jazz/quantity.ts";
 
 import {
   currentAllowances,
@@ -92,19 +91,17 @@ export const reconcileEntitlements = Effect.fnUntraced(function* (
       original.periodId === null &&
       inclusion.replacementPolicy === "continue" &&
       assignment.sourceAssignmentId !== null &&
-      assignment.effectiveAt !== null &&
-      assignment.activationSequence !== null
+      assignment.effectiveAt !== null
     ) {
       const sourceAssignment = yield* assignmentFor(assignment.sourceAssignmentId);
       // @lat: [[subscriptions#External changes]]
-      // Verified termination can shorten an already captured predecessor later
-      // in business order. A shared-boundary end still needs the original order.
+      // The immutable predecessor link identifies the accepted source. Later
+      // verified termination can shorten its cutoff without changing that link.
       if (
+        sourceAssignment.effectiveAt === null ||
+        sourceAssignment.effectiveAt > assignment.effectiveAt ||
         sourceAssignment.endedAt === null ||
-        sourceAssignment.endedAt > assignment.effectiveAt ||
-        sourceAssignment.endSequence === null ||
-        (sourceAssignment.endedAt.getTime() === assignment.effectiveAt.getTime() &&
-          sourceAssignment.endSequence > assignment.activationSequence)
+        sourceAssignment.endedAt > assignment.effectiveAt
       ) {
         return yield* Effect.fail(accountingError());
       }
@@ -149,7 +146,6 @@ export const reconcileEntitlements = Effect.fnUntraced(function* (
     // boundary. They have no eligible interval and must not preflight a restored
     // source or initialize target accounting.
     if (
-      assignment.phase === "ended" &&
       assignment.effectiveAt !== null &&
       assignment.endedAt?.getTime() === assignment.effectiveAt.getTime()
     ) {
@@ -189,14 +185,19 @@ export const evaluateAllowances = Effect.fnUntraced(function* <
   });
   const assigned = yield* tx.all(
     roots
-      .include({ subscription: tables.synza_subscriptions.where({ phase: "assigned" }) })
+      .include({
+        subscription: tables.synza_subscriptions.where({
+          effectiveAt: { isNull: false },
+          endedAt: { isNull: true },
+        }),
+      })
       .requireIncludes(),
   );
   const ending = yield* tx.all(
     roots
       .include({
         subscription: tables.synza_subscriptions.where({
-          phase: "ended",
+          effectiveAt: { isNull: false },
           endedAt: { gt: options.asOf },
         }),
       })
@@ -229,13 +230,7 @@ export const reconcileAssignmentAllowances = Effect.fnUntraced(function* (
 ) {
   const assignments = yield* tx.all(tables.synza_subscriptions.where({ id: options.assignmentId }));
   const assignment = assignments[0];
-  if (
-    assignments.length !== 1 ||
-    assignment === undefined ||
-    assignment.activationSequence === null ||
-    assignment.effectiveAt === null ||
-    assignment.phase === "scheduled"
-  )
+  if (assignments.length !== 1 || assignment === undefined || assignment.effectiveAt === null)
     return yield* Effect.fail(accountingError());
   const customers = yield* tx.all(tables.synza_customers.where({ id: assignment.customerId }));
   const customer = customers[0];
@@ -246,15 +241,10 @@ export const reconcileAssignmentAllowances = Effect.fnUntraced(function* (
       new SynzaError({ code: "CONFLICT", message: "Customer removal is in progress." }),
     );
   }
-  const sequence = yield* Effect.try({
-    try: () => {
-      validateActivationCoverage(assignment);
-      nonnegativeCounter(assignment.activationSequence!);
-      return nonnegativeCounter(customer.billingSequence);
-    },
+  yield* Effect.try({
+    try: () => validateActivationCoverage(assignment),
     catch: () => accountingError(),
   });
-  if (sequence < assignment.activationSequence) return yield* Effect.fail(accountingError());
   const terms = yield* tx.all(
     tables.synza_product_features.where({ planVersionId: assignment.planVersionId }),
   );

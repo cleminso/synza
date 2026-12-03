@@ -24,7 +24,7 @@ Consumption, replay, renewal, and replacement outcomes are agreed. Deferred anal
 
 ## Actions
 
-These actions cover Entitlement accounting and derived access. The [Allowance ledger](../../todo.md/allowances.md) tracks implementation and verification limits.
+These actions cover Entitlement accounting and derived access. [[storage#Allowance evaluation|Storage]] owns execution and verification limits.
 
 | Action | Business result | Owning contract |
 | --- | --- | --- |
@@ -108,7 +108,7 @@ Fresh sampling does not guarantee a monotonic clock or valid accounting state. P
 
 At each eligible reset, discard unused units and make the assigned Plan version's full allocation available for the new period.
 
-The host configures the limit and reset interval. Renewal has no policy selector. The [implementation ledger](../../todo.md/allowances.md) records execution and verification limits.
+The host configures the limit and reset interval. Renewal has no policy selector. [[schema#Representation status#Accounting query validation|Accounting query validation]] records storage verification limits.
 
 ## Consumption ordering
 

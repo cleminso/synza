@@ -30,11 +30,8 @@ export type PurchaseAssignmentFacts = {
   readonly id: string;
   readonly planVersionId: string;
   readonly sourceAssignmentId: string | null;
-  readonly phase: "assigned" | "scheduled" | "ended";
   readonly effectiveAt: Date | null;
   readonly endedAt: Date | null;
-  readonly activationSequence: bigint | null;
-  readonly endSequence: bigint | null;
 };
 
 export type PurchaseVersion = PlanFields & { id: string };

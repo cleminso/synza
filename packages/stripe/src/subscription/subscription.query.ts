@@ -10,7 +10,6 @@ import {
   type PurchaseReaderTables,
 } from "./purchaseReader.storage.ts";
 import {
-  readAppliedTerms,
   readObservedPeriod,
   type AppliedColumns,
   type PeriodColumns,
@@ -36,10 +35,7 @@ const invalidObservation = () =>
 
 const observation = Effect.fnUntraced(function* (row: SubscriptionRow) {
   const item = yield* Effect.try({
-    try: () => {
-      readAppliedTerms(row);
-      return readObservedPeriod(row);
-    },
+    try: () => readObservedPeriod(row),
     catch: invalidObservation,
   });
   return {
@@ -48,7 +44,7 @@ const observation = Effect.fnUntraced(function* (row: SubscriptionRow) {
     currentPeriodStart: item?.periodStartAt ?? null,
     currentPeriodEnd: item?.periodEndAt ?? null,
   } satisfies SubscriptionObservation;
-}, Effect.mapError(invalidObservation));
+});
 
 // @lat: [[billingReads#Customer summaries]]
 // An accepted result binding identifies the exact assignment. Shared provider
