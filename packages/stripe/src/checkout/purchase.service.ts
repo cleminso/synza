@@ -60,7 +60,6 @@ import {
   checkoutError,
   checkoutPageUrl,
   checkoutTransaction,
-  isUnsentCheckout,
   decodeCheckoutRequest,
   operationMetadataKey,
   productMetadataKey,
@@ -114,9 +113,6 @@ export const continueCheckoutPurchase = Effect.fnUntraced(function* (
     yield* preparePaidPurchase(options, stripe, operationId);
   }
   if (initial.customer.removalId !== null && !initial.request) {
-    yield* checkoutTransaction(options, (tx) =>
-      acceptUnsentCheckoutRemoval(tx, options.tables, operationId),
-    );
     return yield* Effect.fail(
       new SynzaError({ code: "CONFLICT", message: "Customer removal is in progress." }),
     );
@@ -857,27 +853,6 @@ const recoverCheckout = Effect.fnUntraced(function* (
   return session;
 });
 
-// @lat: [[stripeExecution#Customer removal coordination]]
-// Never-sent closure is a business outcome, not a remote checkpoint. Its caller
-// supplies the transaction so all removal outcomes can join receipt completion.
-export const acceptUnsentCheckoutRemoval = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: CheckoutRecoveryOptions["tables"],
-  operationId: string,
-) {
-  const state = yield* readCheckoutOwnership(tx, tables, operationId);
-  if (state.customer.removalId === null || !isUnsentCheckout(state.operation))
-    return yield* uncertainCheckout("Checkout removal requires reconciliation.");
-  yield* recordPurchaseOutcome(tx, tables, operationId, {
-    outcome: "closedWithoutActivation",
-    resultAssignmentId: state.operation.resultAssignmentId,
-    terminalReason: "REMOVAL_BEFORE_CHECKOUT",
-  });
-  yield* tx.update(tables.synza_stripe_subscription, state.operation.stripeId, {
-    clearancePhase: null,
-  });
-});
-
 const closeUnpaidCheckout = Effect.fnUntraced(function* (
   options: CheckoutOptions,
   operationId: string,
@@ -925,29 +900,4 @@ const unfinishedPayment = Effect.fnUntraced(function* (
     subscriptionId,
     livemode: session.livemode,
   });
-});
-
-// @lat: [[stripeExecution#Customer removal coordination]]
-// Removal may discover a prepared Checkout but must never create one or activate access.
-export const reconcileCheckoutForRemoval = Effect.fnUntraced(function* (
-  options: CheckoutRecoveryOptions,
-  operationId: string,
-) {
-  const state = yield* checkoutTransaction(options, (tx) =>
-    readCheckoutOwnership(tx, options.tables, operationId),
-  );
-  if (state.customer.removalId === null) return;
-  if (!state.request) return;
-  const connection = yield* connectStripeCustomer(options).pipe(
-    Effect.mapError(billingOperationError),
-  );
-  if (
-    state.request.accountId !== connection.accountId ||
-    state.request.livemode !== connection.livemode
-  )
-    return yield* uncertainCheckout("Checkout cleanup belongs to another Stripe destination.");
-  const session = yield* recoverCheckout(options, operationId, state.request, connection.stripe);
-  if (!session) {
-    return yield* uncertainCheckout("Checkout cleanup awaits original sender reconciliation.");
-  }
 });

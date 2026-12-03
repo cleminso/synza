@@ -14,6 +14,7 @@ import type { PurchaseAssignmentFacts } from "synza/subscription";
 import {
   readPurchaseOperations,
   acceptedCreators,
+  type PurchaseOwnership,
   type PurchaseReaderTables,
   type PurchaseOperation,
 } from "./purchaseReader.storage.ts";
@@ -81,9 +82,8 @@ export const clearanceReached = (
   phase: PaidClearancePhase,
 ) =>
   operation.clearancePhase !== null &&
-  operation.clearancePhase !== "removalBeforeCheckout" &&
   phases.indexOf(operation.clearancePhase) >= phases.indexOf(phase);
-export const readPurchaseActionIdentity = (operation: PurchaseOperation) =>
+export const readPurchaseActionIdentity = (operation: PurchaseOwnership) =>
   Effect.try({
     try: () => {
       const base = readPurchaseSender(operation);
@@ -245,8 +245,6 @@ export function retireAcceptedAction(
   assertOperationCorrelation(operation);
   if (
     !["accepted", "scheduled", "closedWithoutActivation"].includes(operation.outcome) ||
-    (operation.outcome === "closedWithoutActivation" &&
-      operation.terminalReason === "CUSTOMER_REMOVED") ||
     (operation.pendingKind !== null && operation.pendingSenderRevision === null)
   )
     return {};

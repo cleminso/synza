@@ -46,7 +46,9 @@ Pending-update events trigger independent verification of the original operation
 
 An invoice notification without a known local Customer association remains blocked. Do not create a Customer from the notification.
 
-During Customer removal, correlate late completions with retained cleanup work rather than activating purchases. [[stripe#Customer lifecycle#Customer removal|Removal cleanup]] owns the required Stripe actions; notification receipt alone does not complete them.
+During Customer removal, known bound nonterminal notifications follow [[stripeExecution#Customer removal coordination|checked receipt-only completion]]. That contract owns the ownership checks and forbidden effects.
+
+`invoice.deleted` and `payment_method.detached` retain their separate terminal receipt facts below. They do not use the nonterminal removal no-op path.
 
 Local summaries remain the last accepted basic invoice observation, not guaranteed-current Stripe state or a payment-transition history.
 

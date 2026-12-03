@@ -15,7 +15,6 @@ import {
   retireAcceptedAction,
 } from "#subscription/purchase.storage.ts";
 import {
-  type PurchaseOperation,
   type PurchaseTables,
   readPurchaseActionIdentity,
   readPurchaseOperations,
@@ -25,6 +24,7 @@ import type {
   PurchaseExecutionConfig,
   PurchaseExecutionTables,
 } from "#subscription/purchaseExecution.model.ts";
+import { readPurchaseOwnership } from "#subscription/purchaseReader.storage.ts";
 
 export type CheckoutTables = PurchaseExecutionTables;
 export type CheckoutOptions = PurchaseExecutionConfig & {
@@ -52,32 +52,6 @@ export const sameCheckoutRequest = (left: PurchaseActionIdentity, right: Purchas
   left.step === right.step &&
   left.firstAttemptAt.getTime() === right.firstAttemptAt.getTime();
 
-// @lat: [[stripeExecution#Customer removal coordination]]
-// Request acceptance precedes provider work. No request or target resource can remain
-// when removal classifies a Checkout purchase as never sent.
-export function isUnsentCheckout(
-  operation: Pick<
-    PurchaseOperation,
-    | "outcome"
-    | "requestedTransition"
-    | "checkoutSessionId"
-    | "subscriptionId"
-    | "subscriptionScheduleId"
-    | "resultAssignmentId"
-    | "pendingKind"
-  >,
-) {
-  return (
-    operation.outcome === "unresolved" &&
-    operation.requestedTransition === "selectPlan" &&
-    operation.checkoutSessionId === null &&
-    operation.subscriptionId === null &&
-    operation.subscriptionScheduleId === null &&
-    operation.resultAssignmentId === null &&
-    operation.pendingKind === null
-  );
-}
-
 export function checkoutTransaction<A, E>(
   options: Pick<CheckoutOptions, "db">,
   body: (tx: JazzTransaction) => Effect.Effect<A, E>,
@@ -85,22 +59,21 @@ export function checkoutTransaction<A, E>(
   return billingTransaction(options.db, body).pipe(Effect.mapError(billingOperationError));
 }
 
-// @lat: [[stripeExecution#Customer removal coordination]]
-// Ownership survives invalid commercial terms. Removal must not re-admit a
-// purchase merely to identify and close its original provider resources.
+// @lat: [[purchases#Reentry and replay]]
+// Replay and sender completion must not revalidate historical commercial terms.
 export const readCheckoutOwnership = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: CheckoutReadTables,
   operationId: string,
 ) {
-  const rows = yield* readPurchaseOperations(tx, tables, { id: operationId });
+  const rows = yield* readPurchaseOwnership(tx, tables, { id: operationId });
   const operation = rows[0];
   if (rows.length !== 1 || !operation) {
     return yield* uncertainCheckout("The original purchase operation is unavailable.");
   }
   const customers = yield* tx.all(tables.synza_customers.where({ id: operation.customerId }));
   const customer = customers[0];
-  if (customers.length !== 1 || !customer || operation.requestedTransition !== "selectPlan")
+  if (customers.length !== 1 || !customer)
     return yield* uncertainCheckout("The original purchase linkage is invalid.");
   const action = yield* readPurchaseActionIdentity(operation);
   yield* checkOperationCorrelation(operation, action);
@@ -124,7 +97,10 @@ export const readCheckoutPurchase = Effect.fnUntraced(function* (
   operationId: string,
 ) {
   const ownership = yield* readCheckoutOwnership(tx, tables, operationId);
-  const { operation } = ownership;
+  const operations = yield* readPurchaseOperations(tx, tables, { id: operationId });
+  const operation = operations[0];
+  if (operations.length !== 1 || !operation || operation.requestedTransition !== "selectPlan")
+    return yield* uncertainCheckout("The original purchase linkage is invalid.");
   const mappings = yield* tx.all(
     tables.synza_stripe_product.where({ planVersionId: operation.planVersionId }),
   );
@@ -174,6 +150,7 @@ export const readCheckoutPurchase = Effect.fnUntraced(function* (
   }
   return {
     ...ownership,
+    operation,
     target,
     source,
     sourceVersion,

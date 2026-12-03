@@ -8,7 +8,6 @@ import { PurchaseError } from "synza/subscription";
 import { notifySubscriptionChange, type SubscriptionCallbacks } from "synza/subscription";
 
 import { connectStripeCustomer, readAssociation } from "#customer/customer.storage.ts";
-import { prepareStripeCustomerRemoval } from "#customer/removeStripeCustomer.command.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { resourceId } from "#internal/stripeResource.ts";
 import type {
@@ -68,9 +67,7 @@ const readBinding = Effect.fnUntraced(function* (
     (state.operation.outcome === "accepted" &&
       (state.operation.checkoutSessionId !== input.checkoutSessionId ||
         state.operation.subscriptionId !== identity.subscriptionId)) ||
-    (state.operation.outcome !== "unresolved" &&
-      state.operation.outcome !== "accepted" &&
-      !(state.customer.removalId !== null && state.operation.terminalReason === "CUSTOMER_REMOVED"))
+    (state.operation.outcome !== "unresolved" && state.operation.outcome !== "accepted")
   )
     return yield* Effect.fail(unknownEvidence());
   if (state.request) {
@@ -117,6 +114,10 @@ export const consumeCheckoutCompleted = Effect.fnUntraced(function* (
     );
   const binding = yield* checkoutTransaction(options, (tx) => readBinding(tx, options, input));
   const removalId = binding.customer.removalId;
+  if (removalId !== null)
+    return yield* Effect.fail(
+      new SynzaError({ code: "CONFLICT", message: "Customer removal is in progress." }),
+    );
   let accept:
     | ((
         tx: JazzTransaction,
@@ -125,48 +126,37 @@ export const consumeCheckoutCompleted = Effect.fnUntraced(function* (
         SynzaError | CustomerError | PurchaseError | JazzError
       >)
     | undefined;
-  if (removalId !== null || binding.operation.outcome !== "accepted") {
+  if (binding.operation.outcome !== "accepted") {
     const connection = yield* connectStripeCustomer(options).pipe(
       Effect.mapError(billingOperationError),
     );
     if (connection.accountId !== input.accountId || connection.livemode !== input.livemode)
       return yield* Effect.fail(unknownEvidence());
-    if (removalId !== null) {
-      // Removal independently verifies the original Session and its closure.
-      // A retained result label alone does not waive its sender-safety checks.
-      const prepared = yield* prepareStripeCustomerRemoval(
-        options,
-        binding.customer.id,
-        removalId,
-      ).pipe(Effect.mapError(billingOperationError));
-      accept = prepared;
-    } else {
-      const session = yield* Effect.tryPromise({
-        try: async () => {
-          const session = await connection.stripe.checkout.sessions.retrieve(
-            input.checkoutSessionId,
-            {},
-            stripeRequestOptions,
-          );
-          if (
-            session.id !== input.checkoutSessionId ||
-            resourceId(session.subscription) !== input.subscriptionId
-          )
-            throw unknownEvidence();
-          return session;
-        },
-        catch: unknownEvidence,
-      });
-      const prepared = yield* prepareCheckoutActivation(
-        options,
-        binding.operation.id,
-        binding.request,
-        session,
-        connection,
-      );
-      if (prepared.kind !== "ready") return yield* Effect.fail(unknownEvidence());
-      accept = prepared.accept;
-    }
+    const session = yield* Effect.tryPromise({
+      try: async () => {
+        const session = await connection.stripe.checkout.sessions.retrieve(
+          input.checkoutSessionId,
+          {},
+          stripeRequestOptions,
+        );
+        if (
+          session.id !== input.checkoutSessionId ||
+          resourceId(session.subscription) !== input.subscriptionId
+        )
+          throw unknownEvidence();
+        return session;
+      },
+      catch: unknownEvidence,
+    });
+    const prepared = yield* prepareCheckoutActivation(
+      options,
+      binding.operation.id,
+      binding.request,
+      session,
+      connection,
+    );
+    if (prepared.kind !== "ready") return yield* Effect.fail(unknownEvidence());
+    accept = prepared.accept;
   }
   const accepted = yield* billingTransaction(options.db, (tx) =>
     Effect.gen(function* () {

@@ -212,12 +212,14 @@ The Customer ID identifies a Customer, not a purchase or provider operation. Set
 
 Order accepted removal intent against concurrent Customer actions. Final deletion follows confirmed provider cleanup; it is not atomic with Stripe.
 
-- Durably accept removal intent before cleanup. Admission checks for setup, new reports, purchases, and access must observe it. Previously accepted decisions remain valid; replay follows [[customers#Removal|the retained-record exception]].
+- Durably accept `removalId` before provider deletion. Admission checks for setup, new reports, purchases, and access must observe it. Previously accepted decisions remain valid; replay follows [[customers#Removal|the retained-record exception]].
 - Read removal and operation state inside invariant-preserving transactions. A conflicting transaction must reread it before retrying. Provider completion and notification processing must not reactivate a Customer whose removal was accepted.
 - Retain identity, provider associations, operation progress, and required recovery evidence until cleanup is confirmed. Failed or unknown cleanup does not permit final deletion.
-- Admit Customer DELETE only after complete current-attempt discovery, pagination, and required cleanup. Accept its original request against unchanged native Customer identity and `removalId`. The durable DELETE request records that prerequisites passed; no separate inventory or discovery flag is required.
-- After DELETE admission, resume its verification or idempotent resend without rediscovery or commercial-history reconstruction. A submitted request alone does not prove deletion.
-- Accept final deletion only with verified scoped provider Customer deletion and unchanged native Customer identity and `removalId`. Delete the Customer and its owned billing records together. Preserve shared catalog records and unrelated Customer data. Delete recovery evidence only when no required cleanup depends on it.
+- Apply [[stripe#Customer lifecycle#Customer removal|Stripe removal]] to verify provider ownership and resolve unknown Customer creation.
+- Obtain the [[provider#Customer removal capability|database-only removal callback]] outside acceptance. Scoped deletion or explicit absence evidence stays in memory; a submitted request does not prove deletion.
+- In the final transaction, recheck native Customer identity, `removalId`, association ID, provider Customer ID, account, mode, exclusive ownership, and absence of orphan provider work. Run provider-row deletion and core-row deletion in that same transaction.
+- Preserve shared catalog records, shared webhook receipts, and unrelated Customer data. Keep `removalId` and the association until final deletion is accepted. After a crash, authorized reentry repeats scoped idempotent DELETE or GET rather than relying on a durable deletion checkpoint.
+- Do not accept an intermediate purchase closure for removal. [[stripeExecution#Customer removal coordination|Removal coordination]] owns receipt-only completion for bound nonterminal notifications.
 
 Use [[storage#Jazz transaction acceptance|authority acceptance]] for both local boundaries. [[customers#Removal|Customers]] owns deletion scope and reuse; [[stripeExecution#Completion and recovery|Stripe execution]] owns remote recovery. Jazz logical deletion does not establish physical purge from replicas, logs, or backups.
 

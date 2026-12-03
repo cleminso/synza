@@ -3,6 +3,7 @@ import { JazzError, type JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
 import { SynzaError } from "synza/error";
+import { billingTransaction } from "synza/jazz";
 import type { SubscriptionCallbacks } from "synza/subscription";
 
 import { consumeCheckoutCompleted } from "#checkout/consumeCompletedNotification.ts";
@@ -14,14 +15,19 @@ import { consumeScheduleNotification } from "#subscription/consumeScheduleNotifi
 import { consumeUpgradeNotification } from "#subscription/consumeUpgradeNotification.ts";
 import type { PaidPurchaseTables } from "#subscription/paidPurchase.storage.ts";
 import type { SubscriptionReadTables } from "#subscription/subscription.query.ts";
-import { WebhookAcceptanceUnknown } from "#webhook/acceptance.ts";
+import { WebhookAcceptanceUnknown, webhookCompletionError } from "#webhook/acceptance.ts";
 import { claimWebhookEvent, recordWebhookFailure } from "#webhook/attempts.ts";
 import { consumeInvoicePaid } from "#webhook/consumeInvoicePaid.ts";
 import { discoverWebhookWork, type WebhookDiscoveryTables } from "#webhook/discoverWebhookWork.ts";
-import type { WebhookProcessingInput } from "#webhook/processing.schema.ts";
+import {
+  sameWebhookProcessingInput,
+  type WebhookProcessingInput,
+} from "#webhook/processing.schema.ts";
 import {
   decodeWebhookEventInput,
   hasValidWebhookState,
+  markWebhookProcessed,
+  readWebhookClaim,
   webhookStorageError,
 } from "#webhook/webhook.storage.ts";
 
@@ -159,7 +165,7 @@ const processClaim = Effect.fnUntraced(function* (options: ProcessorOptions, cla
     );
   if (row.status === "processed") return;
   const input = yield* decodeWebhookEventInput(row);
-  const consume = consumeClaim(options, claim, input.kind);
+  const consume = consumeClaim(options, claim, input);
   yield* consume.pipe(
     Effect.catch((error) =>
       Effect.gen(function* () {
@@ -168,12 +174,26 @@ const processClaim = Effect.fnUntraced(function* (options: ProcessorOptions, cla
         // original event and read-only verification, not a new remote operation.
         if (error instanceof WebhookAcceptanceUnknown) return;
         if (!(yield* stillOwnsClaim)) return;
-        yield* recordWebhookFailure(options, {
-          ...claim,
-          failure: error.code === "OUTCOME_UNKNOWN" ? "evidence_unavailable" : "processing_failed",
+        yield* Effect.gen(function* () {
+          // Removal can start after dispatch but before consumer acceptance.
+          const completed = yield* completeRemovingCustomer(options, claim, input).pipe(
+            // Invalid ownership still blocks the receipt; uncertain acceptance must not.
+            Effect.catchIf(
+              (error) =>
+                error.code === "OUTCOME_UNKNOWN" && !(error instanceof WebhookAcceptanceUnknown),
+              () => Effect.succeed(false),
+            ),
+          );
+          if (completed) return;
+          yield* recordWebhookFailure(options, {
+            ...claim,
+            failure:
+              error.code === "OUTCOME_UNKNOWN" ? "evidence_unavailable" : "processing_failed",
+          });
         }).pipe(
           Effect.catch((failureError) =>
             Effect.gen(function* () {
+              if (failureError instanceof WebhookAcceptanceUnknown) return;
               // A reclaim can win after the read above. A confirmed stale token is an
               // event-level conflict, not a failed processor persistence boundary.
               if (failureError.code === "CONFLICT" && !(yield* stillOwnsClaim)) return;
@@ -186,25 +206,78 @@ const processClaim = Effect.fnUntraced(function* (options: ProcessorOptions, cla
   );
 });
 
-function consumeClaim(
+function consumeClaim(options: ProcessorOptions, claim: Claim, input: WebhookProcessingInput) {
+  return completeRemovingCustomer(options, claim, input).pipe(
+    Effect.flatMap((completed) => {
+      if (completed) return Effect.succeed({ changed: false });
+      switch (input.kind) {
+        case "paymentMethod":
+          return consumePaymentMethodObservation(options, claim);
+        case "invoice":
+          return consumeInvoiceObservation(options, claim);
+        case "upgrade":
+          return consumeUpgradeNotification(options, claim);
+        case "checkoutCompleted":
+          return consumeCheckoutCompleted(options, claim);
+        case "invoicePaid":
+          return consumeInvoicePaid(options, claim);
+        case "schedule":
+          return consumeScheduleNotification(options, claim);
+        case "lifecycle":
+          return consumeSubscriptionUpdate(options, claim);
+      }
+    }),
+  );
+}
+
+const unknownOwnership = () =>
+  new SynzaError({
+    code: "OUTCOME_UNKNOWN",
+    message: "Notification Customer ownership is unconfirmed.",
+  });
+
+// @lat: [[stripeNotifications#Notifications and reconciliation]]
+// A removing Customer needs no new projection or activation; only explicit removal advances DELETE.
+const completeRemovingCustomer = Effect.fnUntraced(function* (
   options: ProcessorOptions,
   claim: Claim,
-  kind: WebhookProcessingInput["kind"],
+  expected: WebhookProcessingInput,
 ) {
-  switch (kind) {
-    case "paymentMethod":
-      return consumePaymentMethodObservation(options, claim);
-    case "invoice":
-      return consumeInvoiceObservation(options, claim);
-    case "upgrade":
-      return consumeUpgradeNotification(options, claim);
-    case "checkoutCompleted":
-      return consumeCheckoutCompleted(options, claim);
-    case "invoicePaid":
-      return consumeInvoicePaid(options, claim);
-    case "schedule":
-      return consumeScheduleNotification(options, claim);
-    case "lifecycle":
-      return consumeSubscriptionUpdate(options, claim);
-  }
-}
+  return yield* billingTransaction(options.db, (tx) =>
+    Effect.gen(function* () {
+      const current = yield* readWebhookClaim(tx, options.tables, claim);
+      if (current.status === "processed") return true;
+      const input = current.processingInput;
+      if (!sameWebhookProcessingInput(expected, input))
+        return yield* Effect.fail(unknownOwnership());
+      // These receipts retain terminal facts, even after the Customer is gone.
+      if (input.type === "invoice.deleted" || input.type === "payment_method.detached")
+        return false;
+      if (input.stripeCustomerId === null) return false;
+      const associations = yield* tx.all(
+        options.tables.synza_stripe_customer.where({ stripeCustomerId: input.stripeCustomerId }),
+      );
+      if (associations.length === 0) return false;
+      const association = associations[0];
+      if (
+        associations.length !== 1 ||
+        !association ||
+        association.accountId !== input.accountId ||
+        association.livemode !== input.livemode
+      )
+        return yield* Effect.fail(unknownOwnership());
+      const owners = yield* tx.all(
+        options.tables.synza_stripe_customer.where({ customerId: association.customerId }),
+      );
+      if (owners.length !== 1 || owners[0]?.id !== association.id)
+        return yield* Effect.fail(unknownOwnership());
+      const customers = yield* tx.all(
+        options.tables.synza_customers.where({ id: association.customerId }),
+      );
+      if (customers.length > 1) return yield* Effect.fail(unknownOwnership());
+      if (!customers[0] || customers[0].removalId === null) return false;
+      yield* markWebhookProcessed(tx, options.tables, claim.eventRowId);
+      return true;
+    }),
+  ).pipe(Effect.mapError(webhookCompletionError));
+});

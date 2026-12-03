@@ -12,6 +12,7 @@ import {
 } from "./purchase.storage.ts";
 import type { PurchaseOperation } from "./purchase.storage.ts";
 import { readPurchaseActionIdentity } from "./purchase.storage.ts";
+import type { PurchaseOwnership } from "./purchaseReader.storage.ts";
 import { readPreparedSource } from "./subscriptionFacts.ts";
 
 export type UpgradeBindingTables = PaidPurchaseTables;
@@ -22,7 +23,7 @@ const unknown = () =>
   });
 
 // Read-only evidence needs original native identity and charge terms, not a wire body.
-export const readUpgradeAction = Effect.fnUntraced(function* (operation: PurchaseOperation) {
+export const readUpgradeAction = Effect.fnUntraced(function* (operation: PurchaseOwnership) {
   const base = yield* readPurchaseActionIdentity(operation);
   if (!base || operation.pendingKind !== "upgrade") return undefined;
   return yield* Effect.try({
@@ -100,6 +101,7 @@ export const readUpgradeNotificationBinding = Effect.fnUntraced(function* (
   );
   const customer = customers[0];
   if (customers.length !== 1 || !customer) return yield* Effect.fail(unknown());
+  if (customer.removalId !== null) return yield* Effect.fail(unknown());
   const operations = yield* readPurchaseOperations(tx, options.tables, { customerId: customer.id });
   const candidates = [];
   let unboundUpgrade = false;
@@ -121,11 +123,7 @@ export const readUpgradeNotificationBinding = Effect.fnUntraced(function* (
         return yield* Effect.fail(unknown());
       continue;
     }
-    const removalClosure =
-      customer.removalId !== null &&
-      operation.outcome === "closedWithoutActivation" &&
-      operation.terminalReason === "CUSTOMER_REMOVED";
-    if ((operation.outcome === "unresolved" || removalClosure) && !invoiceId) unboundUpgrade = true;
+    if (operation.outcome === "unresolved" && !invoiceId) unboundUpgrade = true;
     const exactInvoice = input.invoiceId !== null && invoiceId === input.invoiceId;
     const exactRequest =
       requestId === input.requestKey ||
@@ -139,10 +137,7 @@ export const readUpgradeNotificationBinding = Effect.fnUntraced(function* (
       continue;
     }
     if (operation.outcome === "accepted" || operation.outcome === "closedWithoutActivation") {
-      // @lat: [[purchases#Retention and closure]]
-      // Removal cleanup needs the original action, not proof of upgrade payment.
-      if (!operation.upgradeInvoiceId && !(removalClosure && request && exactRequest))
-        return yield* Effect.fail(unknown());
+      if (!operation.upgradeInvoiceId) return yield* Effect.fail(unknown());
     } else {
       if (!request) return yield* Effect.fail(unknown());
     }

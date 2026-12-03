@@ -2,7 +2,7 @@
   "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "634745f85fc737c619a44b9dbe4967abbfac460d1b74a852c533193b6d25c291"
+    "sha256": "654a5fe3d3155b4e918d153f97d04024ca8c92b698e0f3a7ab8fc65bc221cb33"
   },
   "tables": {
     "synza_customers": {
@@ -126,20 +126,8 @@
         "ownedMetadataKeys": { "array": "string", "default": [] },
         "pendingRequestId": "uuid?",
         "pendingSenderStopped": "boolean?",
-        "pendingPhase": {
-          "enum": [
-            "createCustomer",
-            "syncCustomer",
-            "expireCheckout",
-            "cancelSchedule",
-            "deleteRequested",
-            "deleteVerified"
-          ],
-          "optional": true
-        },
         "accountId": "string?",
-        "livemode": "boolean?",
-        "pendingTargetId": "string?"
+        "livemode": "boolean?"
       },
       "relations": { "customer": { "rel": "synza_customers", "column": "customerId" } },
       "indexes": ["customerId", "stripeCustomerId"]
@@ -228,12 +216,7 @@
         "preparedSourcePeriodEndsAt": "timestamp?",
         "preparedSourceBillingCycleAnchorAt": "timestamp?",
         "clearancePhase": {
-          "enum": [
-            "scheduleReleased",
-            "cancellationCleared",
-            "cardCollectionConfigured",
-            "removalBeforeCheckout"
-          ],
+          "enum": ["scheduleReleased", "cancellationCleared", "cardCollectionConfigured"],
           "optional": true
         },
         "pendingFirstAttemptAt": "timestamp?",

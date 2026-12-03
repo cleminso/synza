@@ -15,7 +15,6 @@ import {
 } from "#webhook/webhook.storage.ts";
 
 import type { PaidPurchaseTables } from "./paidPurchase.storage.ts";
-import { readPurchaseOperations } from "./purchase.storage.ts";
 import type { PurchaseExecutionConfig } from "./purchaseExecution.model.ts";
 import { prepareSubscriptionReconciliation } from "./reconciliation.service.ts";
 import { makeSubscriptionRead, type SubscriptionReadTables } from "./subscription.query.ts";
@@ -66,9 +65,9 @@ export const consumeSubscriptionUpdate = Effect.fnUntraced(function* (
           new SynzaError({ code: "CONFLICT", message: "Stored webhook input changed." }),
         );
       const result = yield* accept(tx);
-      const operations = yield* readPurchaseOperations(tx, options.tables, {
-        id: webhookIdentities.operationId,
-      });
+      const operations = yield* tx.all(
+        options.tables.synza_purchases.where({ id: webhookIdentities.operationId }),
+      );
       const operation = operations[0];
       if (operations.length !== 1 || !operation) return yield* Effect.fail(unavailableClaim());
       const customers = yield* tx.all(

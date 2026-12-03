@@ -4,7 +4,6 @@ import type { JazzTransaction } from "jazz-tools/effect";
 import { SynzaError } from "synza/error";
 import { billingTransaction } from "synza/jazz";
 
-import { readCheckoutOwnership } from "#checkout/purchase.storage.ts";
 import {
   prepareInvoiceObservation,
   retryInvoiceObservation,
@@ -57,17 +56,7 @@ export const consumeInvoicePaid = Effect.fnUntraced(function* (
     },
     webhookIdentities,
   );
-  const removedDirect = yield* transaction((tx) =>
-    readCheckoutOwnership(tx, options.tables, webhookIdentities.operationId).pipe(
-      Effect.map(
-        (state) =>
-          state.customer.removalId !== null && state.operation.pendingKind === "createSubscription",
-      ),
-    ),
-  );
-  const observation = removedDirect
-    ? undefined
-    : yield* prepareInvoiceObservation(options, processingInput);
+  const observation = yield* prepareInvoiceObservation(options, processingInput);
   const accept = yield* prepare;
   // @lat: [[stripeExecution#Processing and recovery decisions]]
   // Replacement, not lease expiry, fences ownership. Recheck immutable input
@@ -83,7 +72,7 @@ export const consumeInvoicePaid = Effect.fnUntraced(function* (
             message: "Stored webhook input changed.",
           }),
         );
-      const result = yield* observation ? observation.accept(tx, accept(tx)) : accept(tx);
+      const result = yield* observation.accept(tx, accept(tx));
       yield* markWebhookProcessed(tx, options.tables, eventRowId);
       return { changed: result.changed };
     }),

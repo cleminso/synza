@@ -53,7 +53,7 @@ export const deleteCustomer = Effect.fnUntraced(function* (
         }),
     ),
   );
-  yield* provider.cleanUp(db, rowId, removalId);
+  const acceptProviderRemoval = yield* provider.prepareRemoval(db, rowId, removalId);
   // @lat: [[storage#Customer removal acceptance]]
   // Match the native identity and original intent, never a new holder of the public ID.
   yield* billingTransaction(db, (tx) =>
@@ -66,7 +66,7 @@ export const deleteCustomer = Effect.fnUntraced(function* (
           message: "Customer removal identity changed.",
         });
       }
-      yield* provider.deleteOwnedRecords(tx, rowId, removalId);
+      yield* acceptProviderRemoval(tx);
       for (const record of yield* tx.all(tables.synza_purchases.where({ customerId: rowId }))) {
         yield* tx.delete(tables.synza_purchases, record.id);
       }

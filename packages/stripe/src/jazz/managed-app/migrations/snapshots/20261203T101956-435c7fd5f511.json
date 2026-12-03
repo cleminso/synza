@@ -516,21 +516,6 @@
       },
       {
         "column_type": {
-          "type": "Enum",
-          "variants": [
-            "createCustomer",
-            "syncCustomer",
-            "expireCheckout",
-            "cancelSchedule",
-            "deleteRequested",
-            "deleteVerified"
-          ]
-        },
-        "name": "pendingPhase",
-        "nullable": true
-      },
-      {
-        "column_type": {
           "type": "Text"
         },
         "name": "accountId",
@@ -541,13 +526,6 @@
           "type": "Boolean"
         },
         "name": "livemode",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "pendingTargetId",
         "nullable": true
       }
     ],
@@ -988,12 +966,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": [
-            "scheduleReleased",
-            "cancellationCleared",
-            "cardCollectionConfigured",
-            "removalBeforeCheckout"
-          ]
+          "variants": ["scheduleReleased", "cancellationCleared", "cardCollectionConfigured"]
         },
         "name": "clearancePhase",
         "nullable": true

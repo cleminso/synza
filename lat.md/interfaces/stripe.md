@@ -133,19 +133,21 @@ The host owns keys supplied in its metadata map. Replacing that local map does n
 - Send current host-owned keys and values.
 - Explicitly clear owned keys removed from the current map, including keys retained after uncertain writes.
 - Preserve unrelated remote keys and internal references. Do not clear the whole remote map.
-- Accept the [[stripeSchema#Stripe tables#Customer association|owned-key union]] before any send. Include every supplied key, including explicit clears. Retain this union after uncertainty.
+- Accept the [[stripeSchema#Stripe tables#Customer association|owned-key union]] before any send, including CREATE. Include every supplied key, including explicit clears. Retain this union for the association's lifetime, including after success.
 
 External writers must avoid owned keys. An empty string clears a Stripe key; the local host value remains unchanged. Set required correlation metadata explicitly on each relevant object rather than assuming inheritance.
 
 Every explicit synchronization writes the current accepted core profile. Do not skip unchanged values through a synchronized-profile cache. Treat empty host metadata values as absent Stripe keys; preserve the authoritative host map in Synza.
 
-Keep the exact sent snapshot and original retry cutoff within the sending invocation. Only confirmed success for that same action can shrink `ownedMetadataKeys` to the snapshot's effective keys. Recheck the core snapshot before completion; if it changed, send a new action.
+Keep the exact sent snapshot and original retry cutoff within the sending invocation. UPDATE sends the current accepted full snapshot as best-effort work. Errors remain visible without undoing local acceptance.
 
-After the sender stops, an unknown profile UPDATE can retire without verifying the obsolete profile. Converge the current accepted snapshot with a new key. Do not reuse the old key for changed parameters or clear a successor action.
+UPDATE has no durable sender lock or pending action. Concurrent or delayed writes can arrive out of order. No global ordering, permanent profile equality, or resynchronization loop is promised.
+
+Never shrink the owned-key union, including after successful CREATE or UPDATE. Later explicit synchronization can clear keys restored by a late old write. The union can grow and reach provider limits; errors remain visible. No compactor or repair queue is selected.
 
 Creation recovery verifies the scoped original request and exact Customer correlation, or uses an independently verified original result. Accept the exclusive association separately from profile synchronization. Changed profile values do not invalidate a creation binding. Unknown creation never permits blind creation with a new key.
 
-Verified creation records the native Customer association atomically with its related action state, not a duplicate pending result. Keep the creation phase while its sender remains active. A fresh action token fences each Customer sender's stopped Boolean.
+Verified creation records the native Customer association atomically with related creation completion, not a duplicate pending result. The original creation token and sender state fence creation recovery; UPDATE does not use them.
 
 Merchant-enabled billing-profile edits remain provider-side. They do not overwrite the host's authoritative Synza Customer profile. Later outbound host synchronization can replace overlapping provider fields; this is not bidirectional profile synchronization.
 
@@ -160,35 +162,25 @@ Use profile changes and concurrent setup to test the association contract.
 - Remove a previously synchronized host metadata key while unrelated remote keys exist. Clear only the removed owned key.
 - Supply a host key beginning with `synza_`. Reject provider synchronization without changing accepted core profile values or internal references.
 - Request synchronization twice for the same accepted Customer. Reuse the association and write on both explicit requests.
-- Lose an UPDATE response, stop its sender, and change the core profile. Converge the new snapshot with a new key without verifying obsolete values.
+- Lose an UPDATE response, then explicitly synchronize again. Send the current full snapshot without waiting for the old sender; retain all owned keys for later repair.
 - Lose a creation response, then start removal. Resolve and bind the original Customer without synchronizing its obsolete profile. Unknown creation remains blocked.
 
 ### Customer removal
 
 [[customers#Removal|Customer removal]] owns local disablement and deletion. This mapping defines the Stripe cleanup required before local removal can complete.
 
-The associated Stripe Customer is dedicated to Synza billing. Do not share it with another billing owner. Removal covers its scoped resources, including resources without Synza metadata. This ownership rule does not promise support for competing billing writers.
+The associated Stripe Customer is dedicated to Synza billing. Do not share it with another billing owner. Verify its exclusive association, account, and mode before deletion. Provider-owned records without a verified association block removal.
 
-- After accepted local disablement, expire known open Checkout Sessions. Reconcile sessions that complete before expiration without reactivating local access.
-- Cancel active or not-started Subscription Schedules with final invoicing and proration explicitly disabled.
-- Complete current-attempt discovery and every page before admitting Customer DELETE. Retained cleanup steps and operation links identify targets and owners; no separate inventory or Subscription-ID discovery pipeline is required.
-- Block admission for unknown resource creators or missing necessary sender proof under [[stripeExecution#Completion and recovery|the sender-safety rules]].
-- Delete the Stripe Customer to cancel its paid subscriptions immediately. Verify scoped Customer deletion; a submitted request alone is insufficient. Sufficient deletion evidence requires no universal post-DELETE Subscription GET.
-- Do not issue automatic refunds or additional invoice-create, invoice-pay, or invoice-void actions.
+- After accepted local disablement, resolve only an unknown original `customers.create` result. Bind that exclusive association without profile synchronization or blind recreation.
+- Delete a known Stripe Customer directly. Do not wait for known-target purchase or profile senders, or discover, expire, or cancel Checkout Sessions or schedules.
+- Verify scoped deletion or explicit absence and retain that evidence only in memory for final local acceptance. Retry an unknown DELETE idempotently or verify its result. No durable deletion checkpoint, separate DELETE-admission barrier, universal post-DELETE Subscription GET, or commercial-history reconstruction is required.
+- Add no refund or invoice-create, invoice-pay, or invoice-void commands.
 
-The durable original DELETE request is the prerequisite barrier. After its admission, verify or resend that idempotent DELETE without rediscovery or commercial-history reconstruction. Final local acceptance rechecks native Customer identity and `removalId`.
+DELETE derives its target from the native association. [[stripeExecution#Customer removal coordination|Removal coordination]] owns deletion evidence and final identity checks. Removal does not first close purchases. Normal purchase recovery remains unchanged.
 
-DELETE and synchronization derive their target from the native Customer association. Verified deletion advances the durable action phase rather than storing a separate pending result or outcome. Cleanup retains explicit Checkout and schedule targets.
+Stripe's pinned [Customer deletion contract](https://docs.stripe.com/api/customers/delete?api-version=2026-10-28.endive) cancels active subscriptions and prevents new subscriptions for that Customer. Stripe's [low-level error guidance](https://docs.stripe.com/error-low-level) treats GET and DELETE as idempotent. A [canceled subscription cannot reactivate](https://docs.stripe.com/api/subscriptions/cancel?api-version=2026-10-28.endive).
 
-Cleanup requires resource identity, ownership, closure, and sender safety, not commercial-term verification. This exception applies only to removal; purchase verification keeps its terms and payment requirements.
-
-Creation recovery during removal binds only the verified exclusive association. It does not send a profile UPDATE or require the old profile to match. A stopped unknown profile UPDATE does not block removal; unknown creation and unsafe senders still block it.
-
-Retain correlation and recovery evidence until all required cleanup is verified. [[stripeExecution#Customer removal coordination|Removal coordination]] owns partial completion and retries. Stripe Customer deletion does not establish physical erasure of Stripe or Jazz storage.
-
-Stripe's [Customer deletion contract](https://docs.stripe.com/api/customers/delete) cancels active subscriptions. It does not establish complete financial-record erasure or replace Synza's scoped deletion and local acceptance checks.
-
-**Open review:** retain dedicated Stripe Customer ownership and its removal scope? Both current rules remain unchanged.
+[[customers#Removal|Customers]] owns the guarantee and its limits. Provider deletion does not establish physical erasure of Stripe or Jazz storage.
 
 ## Subscription operations
 
@@ -218,11 +210,11 @@ Stripe's pinned [creation contract](https://docs.stripe.com/api/subscriptions/cr
 
 Initial activation can use a later verified current paid cycle of the bound Subscription. Do not retain a duplicate first-invoice identity solely for that activation. This exception does not change original-invoice correlation for upgrades or retained invoice-paid work.
 
-[[subscriptions#Immediate upgrade charges|Immediate upgrade charging]] owns the unpaid-source gate and interval-specific charging rule. Keep the source assignment until target activation is accepted. Verify the accepted provider payment outcome for the exact intended invoice and applied target terms separately. A returned Subscription or pending-update notification alone is insufficient. A paid upgrade that creates no invoice remains unresolved, except for [[purchases#Retention and closure|Customer-removal closure]].
+[[subscriptions#Immediate upgrade charges|Immediate upgrade charging]] owns the unpaid-source gate and interval-specific charging rule. Keep the source assignment until target activation is accepted. Verify the accepted provider payment outcome for the exact intended invoice and applied target terms separately. A returned Subscription or pending-update notification alone is insufficient. A paid upgrade that creates no invoice remains unresolved. [[customers#Removal|Customer removal]] separately deletes owned records.
 
 [[stripeExecution#Subscription change coordination|Change coordination]] owns source preparation and the upgrade proration instant. Update one existing item and continue payment on the original invoice without repeating the upgrade.
 
-For ordinary upgrade closure, excluding `CUSTOMER_REMOVED` cleanup, close without activation only when all these facts are verified:
+For upgrade closure, close without activation only when all these facts are verified:
 
 - The exact original invoice is `void`, with a valid void timestamp.
 - The original sender stopped.
@@ -230,7 +222,7 @@ For ordinary upgrade closure, excluding `CUSTOMER_REMOVED` cleanup, close withou
 - No pending update remains.
 - A complete payment-allocation list has no live allocation. Historical paid or canceled allocations are allowed; open or unknown allocations block closure.
 
-If Customer removal is in progress, `CUSTOMER_REMOVED` follows [[purchases#Retention and closure|removal closure]], not these invoice-based checks. An unknown invoice does not block cleanup when the retained upgrade action and exact request correlation are verified. Cleanup still verifies ownership, removal identity, and sender safety. It cannot accept local activation or establish that Stripe never charged.
+Unknown invoice or purchase execution does not block [[customers#Removal|deletion of the verified associated Customer]]. Removal deletes owned purchase records without an intermediate closure outcome. It cannot accept local activation or establish that Stripe never charged.
 
 Closure without activation does not require zero historical paid amounts or credits. It does not require equality with the old source period. Positive upgrade acceptance still preserves frozen source preparation and verifies the target period under [[stripe#Payment coverage evidence|payment evidence]]. Expiry alone does not establish closure. Record `closedWithoutActivation` with a reason; it does not assert that money was never paid. Refunds remain host-managed; add no financial mutation.
 
@@ -409,7 +401,7 @@ An internal Catalog retry can cross the cutoff after delayed persistence, authen
 
 For Customer operations, check the original cutoff at the transport boundary before each SDK POST attempt, including internal retries. A blocked attempt does not resolve any earlier attempt.
 
-Customer profile snapshots and retry cutoffs stay invocation-local; no pending first-attempt, API-version, or recipe-version columns are required. Stopped unknown UPDATE recovery follows [[stripe#Customer lifecycle|current-profile convergence]], not replay of obsolete values. Creation, DELETE, and cleanup keep their action-specific evidence and sender barriers. Safe same-key cross-call retries remain available where original parameters and required proof can be established.
+Customer profile snapshots and retry cutoffs stay invocation-local; no pending first-attempt, API-version, or recipe-version columns are required. UPDATE follows [[stripe#Customer lifecycle|best-effort synchronization]], without durable sender coordination. Unknown creation retains original evidence; known-Customer DELETE follows [[stripe#Customer lifecycle#Customer removal|removal rules]]. Safe same-key cross-call retries remain available where original parameters and required proof can be established.
 
 [[stripeExecution#Processing and recovery decisions|Stripe execution]] owns processing claims and retry exhaustion. Claim ownership protects local acceptance, not Stripe mutations. Preserve the original operation and request context; lease expiry, interruption, or retry exhaustion does not prove remote failure or permit replacement effects.
 
@@ -479,7 +471,7 @@ Establish these mappings against the selected API and SDK versions. Escalate onl
 | Area | Work to verify |
 | --- | --- |
 | Publication | Evidence for matching billing terms and complete mappings, including unchanged declarations. |
-| Customer synchronization and removal | Field clearing, metadata updates, concurrent association, uncertain creation, Checkout expiration, schedule cancellation, Customer deletion, and late-completion cleanup. |
+| Customer synchronization and removal | Field clearing, lifetime metadata ownership, best-effort profiles, concurrent association, uncertain creation, direct Customer deletion, and atomic local removal without reactivation. |
 | Subscription operations | Verify Checkout, direct saved-card creation, pending updates, direct paid-target replacement, schedule release, cancellation clearing, one-call conversions, and cross-currency source cancellation. Preserve partial cleanup and returned-state evidence. Do not broaden payment methods. |
 | Payment evidence | Customer, item, Price, invoice, payment, and period evidence for each operation, including interrupted states such as `past_due` and terminal unpaid Checkout. |
 | Correlation | Associations and metadata needed to recover the original Customer, assignment, captured target, and operation. |

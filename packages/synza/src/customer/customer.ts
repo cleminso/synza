@@ -108,12 +108,11 @@ export type CustomerProvider = {
     customerRowId: string,
   ): Effect.Effect<readonly string[], CustomerError>;
   synchronize(db: JazzDb, customerRowId: string): Effect.Effect<void, CustomerError>;
-  cleanUp(db: JazzDb, customerRowId: string, removalId: string): Effect.Effect<void, CustomerError>;
-  deleteOwnedRecords(
-    tx: JazzTransaction,
+  prepareRemoval(
+    db: JazzDb,
     customerRowId: string,
     removalId: string,
-  ): Effect.Effect<void, CustomerError>;
+  ): Effect.Effect<(tx: JazzTransaction) => Effect.Effect<void, CustomerError>, CustomerError>;
 };
 
 export function customerStorageError(error: {

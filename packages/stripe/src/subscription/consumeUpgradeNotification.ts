@@ -7,7 +7,6 @@ import { billingTransaction } from "synza/jazz";
 import { PurchaseError } from "synza/subscription";
 import { notifySubscriptionChange, type SubscriptionCallbacks } from "synza/subscription";
 
-import { prepareStripeCustomerRemoval } from "#customer/removeStripeCustomer.command.ts";
 import { completeInvoiceObservation } from "#invoice/consumeNotification.ts";
 import {
   prepareInvoiceObservation,
@@ -74,20 +73,13 @@ export const consumeUpgradeNotification = Effect.fnUntraced(function* (
   }
   const removalId = binding.customer.removalId;
   const prepare =
-    removalId !== null ||
     binding.operation.outcome === "accepted" ||
     binding.operation.outcome === "closedWithoutActivation"
       ? undefined
       : yield* bindUpgradeReconciliation(options, binding.operation.id, input);
   const observation =
-    removalId === null && input.invoiceId !== null
+    input.invoiceId !== null
       ? yield* prepareInvoiceObservation(options, { ...input, invoiceId: input.invoiceId })
-      : undefined;
-  const cleanup =
-    removalId !== null
-      ? yield* prepareStripeCustomerRemoval(options, binding.customer.id, removalId).pipe(
-          Effect.mapError(billingOperationError),
-        )
       : undefined;
   const prepared = prepare ? yield* prepare : undefined;
   const accepted = yield* billingTransaction(options.db, (tx) =>
@@ -108,9 +100,7 @@ export const consumeUpgradeNotification = Effect.fnUntraced(function* (
         return yield* Effect.fail(unknown());
       const business = Effect.gen(function* () {
         let changed = false;
-        if (cleanup) {
-          yield* cleanup(tx);
-        } else if (prepared) {
+        if (prepared) {
           const accepted = yield* prepared.accept(tx);
           changed = accepted.changed;
         }

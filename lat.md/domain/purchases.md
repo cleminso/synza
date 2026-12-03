@@ -61,9 +61,9 @@ Retain the stable key, exact target, source correlation, and terminal outcome wi
 
 After verified terminal closure releases an attempt, another eligible attempt uses a new identity. Abandonment, timeouts, or a lost response do not establish closure.
 
-Record terminal closure as `closedWithoutActivation` with its reason. `CUSTOMER_REMOVED` prevents local target activation for the removed Customer. It does not prove that Stripe never activated the target or charged money.
+Record terminal closure as `closedWithoutActivation` with its reason and [[stripe#Subscription operations|verified provider evidence]]. Retain unfinished requests as required by the closure reason. A terminal outcome alone permits neither request deletion nor new provider effects. The host manages refunds.
 
-Other closure reasons require [[stripe#Subscription operations|verified provider evidence]]. Retain unfinished requests as required by the closure reason. Route late removal completions to cleanup, not activation. A terminal outcome alone permits neither request deletion nor new provider effects. The host manages refunds.
+[[customers#Removal|Customer removal]] deletes owned purchase records in final local acceptance, without an intermediate closure outcome. Late notifications follow [[stripeExecution#Customer removal coordination|removal coordination]] and must not activate access. Removal does not prove that Stripe never activated the target or charged money.
 
 [[stripeExecution#Operator reconciliation|Operator reconciliation]] can establish completion, verified closure, or continued uncertainty from retained evidence. It must not change captured intent, reopen an accepted result, or release occupancy merely to unblock a new purchase.
 

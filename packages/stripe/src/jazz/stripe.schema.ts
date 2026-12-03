@@ -5,7 +5,7 @@ import { schema as s } from "jazz-tools";
 // Missing request context prevents safe retry. Frozen inputs exclude secrets
 // and preserve exact wire values; they do not substitute for verified payment evidence.
 export const stripeTables = {
-  /** Stripe Customer associations, metadata ownership, and unfinished cleanup. */
+  /** Stripe Customer associations, metadata ownership, and unfinished creation. */
   synza_stripe_customer: s
     .table(
       {
@@ -15,23 +15,12 @@ export const stripeTables = {
         stripeCustomerId: s.string().optional(),
         /** Keys Synza must clear when absent, including keys from uncertain writes. */
         ownedMetadataKeys: s.array(s.string()).default([]),
-        /** One pending sender on this association; no historical request bodies. */
+        /** Original Customer creation only; profile updates retain no sender lock. */
         pendingRequestId: s.uuid().optional(),
         pendingSenderStopped: s.boolean().optional(),
-        pendingPhase: s
-          .enum(
-            "createCustomer",
-            "syncCustomer",
-            "expireCheckout",
-            "cancelSchedule",
-            "deleteRequested",
-            "deleteVerified",
-          )
-          .optional(),
         /** Immutable destination shared by all work owned by this association. */
         accountId: s.string().optional(),
         livemode: s.boolean().optional(),
-        pendingTargetId: s.string().optional(),
       },
       {
         /** Core billing identity owning this association. */
@@ -91,14 +80,9 @@ export const stripeTables = {
         preparedSourcePeriodStartsAt: s.timestamp().optional(),
         preparedSourcePeriodEndsAt: s.timestamp().optional(),
         preparedSourceBillingCycleAnchorAt: s.timestamp().optional(),
-        /** Completed paid prerequisites or proven never-sent Checkout during removal. */
+        /** Completed paid prerequisites, independent of Customer removal. */
         clearancePhase: s
-          .enum(
-            "scheduleReleased",
-            "cancellationCleared",
-            "cardCollectionConfigured",
-            "removalBeforeCheckout",
-          )
+          .enum("scheduleReleased", "cancellationCleared", "cardCollectionConfigured")
           .optional(),
         /** One pending action; stable intent and verified resource bindings remain above. */
         pendingFirstAttemptAt: s.timestamp().optional(),

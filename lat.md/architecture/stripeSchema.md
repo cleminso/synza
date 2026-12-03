@@ -80,7 +80,7 @@ Customer associations, subscription extensions, and version mappings each keep o
 - A stable derived purchase request identity identifies one semantic action, not the public purchase key or Stripe's diagnostic Request ID. Use [[stripeExecution#Completion and recovery|purchase action keys]]; store no separate request UUID.
 - The owner action selects routing and fixed parameters. Do not infer it from mutable provider metadata.
 - Subscription execution derives request identity from internal purchase identity and action kind. Retain retry origin and nullable UUID sender revision. Inline kind and input columns retain only required facts. Store no pending API/recipe guards, outcome, Product, or Price.
-- Customer actions reuse permanent association scope and keep phase, a fresh attempt token, stopped state, and explicit cleanup targets where needed. Native association and phase encode creation and deletion results without pending outcome or result columns.
+- Customer creation reuses permanent association scope and retains only `pendingRequestId` and `pendingSenderStopped` for original request and sender identity. UPDATE and DELETE retain no pending action.
 - Catalog keeps pending phase and original Product name. Derive request identity from its claim and phase; accepted mappings retain results.
 - Preserve destination, original execution input, and resource identity needed for recovery. Reuse immutable owner bindings instead of copying them into a transport envelope.
 - Reconstruct identical retryable subscription parameters from frozen action inputs. Retain the retryable schedule update's source-phase input. Customer profile snapshots and cutoffs are invocation-local. Exclude credentials and client secrets.
@@ -93,7 +93,7 @@ Verified fixed correlation uses native operation columns. Pending Checkout input
 
 [[stripeExecution#Completion and recovery|Completion and recovery]] owns matching, retention, sender-stop proof, and action retirement. Pending fields stay on existing owners; add no request table, history, engine, generic pruner, expiry, or public API.
 
-Checkout creation stores the verified Session identity in `checkoutSessionId`. Removal retains one unfinished target and its DELETE admission barrier. Catalog retains unfinished execution input; accepted native mapping facts replace successful transport context.
+Checkout creation stores the verified Session identity in `checkoutSessionId`. Customer removal keeps deletion evidence in memory until final acceptance, not in a durable checkpoint. Catalog retains unfinished execution input; accepted native mapping facts replace successful transport context.
 
 [[stripe#Remote execution and local acceptance|Stripe retries]] owns retry eligibility. [[stripeExecution#Completion and recovery#Catalog recovery limits|Catalog recovery limits]] apply to publication.
 
@@ -108,23 +108,25 @@ Declare physical fields directly on their owning schemas. These rules do not est
 | `customerId` | Customer reference | Synza relation | Resolve the core billing identity. |
 | `stripeCustomerId` | String or null | `Customer.id` | Reuse and resolve the Stripe Customer; null before association completes. |
 | `accountId`, `livemode` | Native string and Boolean | Verified Stripe destination | Bind the association permanently until Customer removal, including between pending actions. |
-| `ownedMetadataKeys` | Native string array | Synza accepted metadata ownership | Retain the union of host keys that may exist remotely, including supplied explicit clears. |
+| `ownedMetadataKeys` | Native string array | Synza accepted metadata ownership | Retain the lifetime union of host keys, including supplied explicit clears; never prune on success. |
+| `pendingRequestId` | String or null | Original Customer creation token | Fence original CREATE execution and recovery. |
+| `pendingSenderStopped` | Boolean or null | Original Customer creation sender | Retain sender-stop evidence for unresolved CREATE only. |
 
 Optional provider synchronization sends accepted core profile values to Stripe. Stripe observations do not silently replace those authoritative values.
 
-`ownedMetadataKeys` represents host keys that may remain remotely, not a synchronized-profile cache. [[stripe#Customer lifecycle|Customer synchronization]] owns send, uncertainty, and changed-snapshot rules.
+`ownedMetadataKeys` represents lifetime host ownership, not a synchronized-profile cache. [[stripe#Customer lifecycle|Customer synchronization]] owns late-write repair and provider-limit errors.
 
 Store no `syncedEmail`, `syncedName`, `syncedMetadata`, or `profileSyncedAt` cache. Store no `pendingSyncEmail`, `pendingSyncName`, `pendingSyncMetadata`, or `pendingRemovedMetadataKeys`. Every explicit synchronization writes the accepted profile.
 
-One pending cleanup action owns its unfinished target. Existing operation links identify owned resources. Successful target closure needs no retained request history. Do not store a separate cleanup inventory, discovery-completed flag, or Subscription-ID discovery pipeline.
+Customer removal derives its target from the verified association. Store no Customer cleanup target, discovery inventory, or discovery-completed flag.
 
-Customer phases distinguish creation, synchronization, Checkout expiry, schedule cancellation, DELETE admission (`deleteRequested`), and verified Customer deletion (`deleteVerified`). Each action uses a fresh attempt token and a stopped Boolean. Reuse permanent account and mode; store no pending scope, first-attempt, API/recipe, outcome, or result columns.
+Store no Customer `pendingPhase`, including a single-value CREATE enum. `pendingRequestId` and `pendingSenderStopped` apply only to CREATE. UPDATE has no durable sender lock. DELETE has no durable checkpoint.
 
-Verified creation binds `stripeCustomerId` atomically with the related action-state acceptance. Keep the creation phase while its sender remains active. Unknown creation requires exact scoped correlation and one exclusive native association.
+Verified creation binds `stripeCustomerId` atomically with action completion under [[stripeExecution#Completion and recovery|completion rules]].
 
-Synchronization and DELETE derive their target from `stripeCustomerId`; they store no duplicate target. Checkout expiry and schedule cancellation keep their explicit cleanup target. [[stripeExecution#Completion and recovery|Completion and recovery]] owns sending, sender stop, and verification.
+UPDATE and DELETE derive their target from `stripeCustomerId`; they store no duplicate target. Reuse permanent account and mode; store no pending scope, first-attempt, API/recipe, outcome, or result columns. [[stripeExecution#Completion and recovery|Completion and recovery]] owns creation completion.
 
-The admitted Customer DELETE action retains its existing prerequisite barrier and deletion-verification evidence under [[stripeExecution#Customer removal coordination|Customer removal coordination]].
+Core `removalId` owns durable disablement and removal identity. Keep the association until final local deletion under [[stripeExecution#Customer removal coordination|Customer removal coordination]].
 
 [[stripe#Customer lifecycle|Customer synchronization]] defines owned metadata updates and clearing. No Customer TestClock ID or frozen-time observation is stored.
 
@@ -151,7 +153,7 @@ The admitted Customer DELETE action retains its existing prerequisite barrier an
 | `preparedSourceInvoiceId` | String or null | First verified source preparation | Retain the original invoice where the action requires it. Derive source operation, item, and Price from the unique accepted source owner. |
 | `preparedSourcePeriodStartsAt`, `preparedSourcePeriodEndsAt`, `preparedSourceBillingCycleAnchorAt` | Nullable native timestamps | First verified action-specific source preparation | Retain original period, boundary, or anchor only where the action requires it. Resume does not require an old period. |
 | `observationRevision` | UUID or null | Accepted mutable observation | Fence competing observations on the unique creating owner, including equal-value writes. |
-| `clearancePhase` | Native phase or null | Accepted prerequisite progress | Preserve paid cleanup progress or `removalBeforeCheckout` proof. The removal marker is not an ordered paid phase. |
+| `clearancePhase` | Native phase or null | Accepted prerequisite progress | Preserve normal paid cleanup progress. Customer removal uses no clearance marker. |
 | `pendingFirstAttemptAt` | Timestamp or null | Original retry origin | Preserve the provider retry window. |
 | `pendingSenderRevision` | UUID or null | Sender ownership | Fence sender-state changes. |
 | `pendingKind` | Nullable native string enum | Pending action | Select `checkout`, `createSubscription`, `releaseSchedule`, `upgrade`, `updateSchedule`, `clearCancellation`, `configureCardCollection`, `createSchedule`, or `cancelAtPeriodEnd`. |
@@ -167,7 +169,7 @@ Derive upgrade proration from `pendingFirstAttemptAt` under [[stripeExecution#Su
 
 [[purchases|Purchases]] owns identity and replay retention. [[billingApi#Return destinations|Return destinations]] owns invocation approval and frozen Checkout URLs. Store no separate purchase-input JSON, saved frontend base, or operation-level return URLs.
 
-Accept [[stripeExecution#Subscription change coordination|source preparation]] before provider mutations. Pruning resolved transport requests must preserve preparation required by continuation or removal.
+Accept [[stripeExecution#Subscription change coordination|source preparation]] before purchase provider mutations. Pruning resolved transport requests must preserve preparation required by continuation. Customer removal requires no commercial preparation.
 
 Resolve exactly one accepted creating source owner through the captured source assignment. Use its retained provider Subscription and verified item, and derive Price from its exact version's verified scoped mapping. Resume aliases are not creators. Reject missing or ambiguous owners.
 

@@ -78,14 +78,14 @@ export type PurchaseReaderTables = PurchaseCoreTables & {
 
 // Core purchase identity remains the provider metadata identity. The native
 // extension identity is separate and is used only for extension writes.
-export type PurchaseOperation = Omit<SynzaStripeSubscription, "id"> &
-  CorePurchase &
-  PurchaseOperationFacts & {
+export type PurchaseOwnership = Omit<SynzaStripeSubscription, "id"> &
+  CorePurchase & {
     readonly stripeId: string;
     readonly sourceSubscriptionId: string | null;
     readonly accountId: string | null;
     readonly livemode: boolean | null;
   };
+export type PurchaseOperation = PurchaseOwnership & PurchaseOperationFacts;
 
 const invalid = () =>
   new SynzaError({
@@ -109,23 +109,6 @@ const readPurchaseExtensions = Effect.fnUntraced(function* (
   }
   return byPurchaseId;
 });
-
-export const readPurchaseLinks = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: PurchaseReaderTables,
-  filter:
-    | { readonly id: string }
-    | { readonly customerId: string }
-    | { readonly resultAssignmentId: { in: string[] } },
-) {
-  const purchases = yield* tx.all(tables.synza_purchases.where(filter));
-  const extensionsByPurchaseId = yield* readPurchaseExtensions(tx, tables, purchases);
-  return purchases.flatMap((purchase) => {
-    const extension = extensionsByPurchaseId.get(purchase.id);
-    return extension ? [{ ...extension, ...purchase, stripeId: extension.id }] : [];
-  });
-});
-export type PurchaseLink = Effect.Success<ReturnType<typeof readPurchaseLinks>>[number];
 
 // An accepted creator is not a resume receipt. Callers retain their own state
 // and provider-identity checks; this selector never hides competing creators.
@@ -174,6 +157,59 @@ export const readAcceptedCreators = Effect.fnUntraced(function* (
     const extension = extensions.get(purchase.id);
     return extension ? [{ ...extension, ...purchase, stripeId: extension.id }] : [];
   });
+});
+
+// @lat: [[purchases#Reentry and replay]]
+// Replay and sender completion use native identity without rebuilding commercial terms.
+export const readPurchaseOwnership = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: PurchaseReaderTables,
+  filter: { readonly id: string },
+) {
+  const selected = yield* tx.all(tables.synza_purchases.where(filter));
+  if (selected.length === 0) return [];
+  const customerId = selected[0]!.customerId;
+  if (selected.some((row) => row.customerId !== customerId)) return yield* Effect.fail(invalid());
+  const associations = yield* tx.all(tables.synza_stripe_customer.where({ customerId }));
+  if (associations.length > 1) return yield* Effect.fail(invalid());
+  const association = associations[0];
+  if (association?.stripeCustomerId) {
+    const owners = yield* tx.all(
+      tables.synza_stripe_customer.where({ stripeCustomerId: association.stripeCustomerId }),
+    );
+    if (owners.length !== 1 || owners[0]?.id !== association.id)
+      return yield* Effect.fail(invalid());
+  }
+  const sourceIds = [
+    ...new Set(selected.flatMap((row) => (row.sourceAssignmentId ? [row.sourceAssignmentId] : []))),
+  ];
+  const sources = sourceIds.length
+    ? yield* tx.all(tables.synza_purchases.where({ resultAssignmentId: { in: sourceIds } }))
+    : [];
+  if (sources.some((row) => row.customerId !== customerId)) return yield* Effect.fail(invalid());
+  const extensions = yield* readPurchaseExtensions(tx, tables, [
+    ...new Map([...selected, ...sources].map((row) => [row.id, row])).values(),
+  ]);
+  const result: PurchaseOwnership[] = [];
+  for (const purchase of selected) {
+    const extension = extensions.get(purchase.id);
+    if (!extension) continue;
+    const creators = purchase.sourceAssignmentId
+      ? acceptedCreators(sources, purchase.sourceAssignmentId)
+      : [];
+    if (creators.length > 1) return yield* Effect.fail(invalid());
+    result.push({
+      ...extension,
+      ...purchase,
+      stripeId: extension.id,
+      sourceSubscriptionId: creators[0]
+        ? (extensions.get(creators[0].id)?.subscriptionId ?? null)
+        : null,
+      accountId: association?.accountId ?? null,
+      livemode: association?.livemode ?? null,
+    });
+  }
+  return result;
 });
 
 export const readPurchaseOperations = Effect.fnUntraced(function* (

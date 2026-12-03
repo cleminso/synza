@@ -33,7 +33,7 @@ Resolve the existing Customer, assignment, exact version, and relevant operation
 - Use [[stripe#Operation identity and correlation|operation correlation]], not only the provider Subscription ID. One remote subscription can span multiple local assignments.
 - Verify the evidence under [[provider#Verification and uncertain outcomes|Provider]]. A status, payment marker, or notification name alone does not establish coverage.
 - Apply [[authorization#Host boundary|host authorization]] to host-requested actions. Provider delivery uses its own signature and destination checks, not a Customer callback.
-- Respect [[customers#Removal|Customer removal]]: late completions continue cleanup rather than reactivate access.
+- Respect [[customers#Removal|Customer removal]]: late notifications follow [[stripeExecution#Customer removal coordination|receipt-only completion]], not cleanup or reactivation.
 
 ## Main sequence
 

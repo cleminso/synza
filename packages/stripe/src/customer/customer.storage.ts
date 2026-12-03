@@ -19,14 +19,10 @@ type Row = { id: string };
 type CustomerScoped<RowType extends Row, Init = unknown> = TableProxy<RowType, Init> & {
   where(filter: { customerId: string }): QueryBuilder<RowType>;
 };
-type CustomerActionFields =
-  | "pendingRequestId"
-  | "pendingPhase"
-  | "pendingSenderStopped"
-  | "pendingTargetId";
+type CustomerCreationFields = "pendingRequestId" | "pendingSenderStopped";
 type Association = Pick<
   SynzaStripeCustomer,
-  | CustomerActionFields
+  | CustomerCreationFields
   | "id"
   | "customerId"
   | "stripeCustomerId"
@@ -36,7 +32,7 @@ type Association = Pick<
 >;
 export type AssociationInsert = Pick<
   SynzaStripeCustomerInsert,
-  | CustomerActionFields
+  | CustomerCreationFields
   | "customerId"
   | "stripeCustomerId"
   | "ownedMetadataKeys"
@@ -44,51 +40,35 @@ export type AssociationInsert = Pick<
   | "livemode"
 >;
 
-export const clearCustomerAction = {
+export const clearCustomerCreation = {
   pendingRequestId: null,
-  pendingPhase: null,
   pendingSenderStopped: null,
-  pendingTargetId: null,
 } as const satisfies Partial<AssociationInsert>;
 
 const requestIdSchema = Schema.String.check(Schema.isUUID());
-export function readCustomerAction(
-  row: Pick<Association, CustomerActionFields | "stripeCustomerId" | "accountId" | "livemode">,
+export function readCustomerCreation(
+  row: Pick<Association, CustomerCreationFields | "stripeCustomerId" | "accountId" | "livemode">,
 ) {
-  if (row.pendingPhase === null) {
-    if (Object.keys(clearCustomerAction).some((key) => row[key as CustomerActionFields] !== null))
-      throw new Error("An empty Customer action has partial identity.");
+  if (row.pendingRequestId === null) {
+    if (row.pendingSenderStopped !== null)
+      throw new Error("An empty Customer creation has partial identity.");
     return;
   }
-  const cleanup = row.pendingPhase === "expireCheckout" || row.pendingPhase === "cancelSchedule";
   if (
-    ![
-      "createCustomer",
-      "syncCustomer",
-      "expireCheckout",
-      "cancelSchedule",
-      "deleteRequested",
-      "deleteVerified",
-    ].includes(row.pendingPhase) ||
     !row.accountId ||
     typeof row.livemode !== "boolean" ||
-    typeof row.pendingSenderStopped !== "boolean" ||
-    (row.pendingPhase !== "createCustomer" && !row.stripeCustomerId) ||
-    (cleanup ? !row.pendingTargetId : row.pendingTargetId !== null) ||
-    (row.pendingPhase === "deleteVerified" && !row.pendingSenderStopped)
+    typeof row.pendingSenderStopped !== "boolean"
   )
-    throw new Error("Customer action identity is incomplete.");
+    throw new Error("Customer creation identity is incomplete.");
   return {
     requestId: Schema.decodeUnknownSync(requestIdSchema)(row.pendingRequestId),
-    phase: row.pendingPhase,
     accountId: row.accountId,
     livemode: row.livemode,
     senderStopped: row.pendingSenderStopped,
-    // Only cleanup targets are independent of the verified Customer binding.
-    targetId: cleanup ? row.pendingTargetId : row.stripeCustomerId,
+    targetId: row.stripeCustomerId,
   };
 }
-export type CustomerAction = NonNullable<ReturnType<typeof readCustomerAction>>;
+export type CustomerCreation = NonNullable<ReturnType<typeof readCustomerCreation>>;
 export type StripeCustomerTables = CustomerTables &
   PurchaseTables & {
     synza_stripe_customer: TableProxy<Association, AssociationInsert> & {
@@ -126,20 +106,28 @@ export function customerTransaction<A>(
   );
 }
 
-export const readAssociation = Effect.fnUntraced(function* (
+export const readCustomerAssociation = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: StripeCustomerTables,
   customerId: string,
 ) {
   const rows = yield* tx.all(tables.synza_stripe_customer.where({ customerId }));
   if (rows.length > 1) return yield* unknownOutcome("Customer has multiple Stripe associations.");
-  const row = rows[0];
+  return rows[0];
+});
+
+export const readAssociation = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: StripeCustomerTables,
+  customerId: string,
+) {
+  const row = yield* readCustomerAssociation(tx, tables, customerId);
   if (row === undefined) return undefined;
   return {
     ...row,
-    action: yield* Effect.try({
-      try: () => readCustomerAction(row),
-      catch: () => unknownOutcome("Stripe Customer action evidence is invalid."),
+    creation: yield* Effect.try({
+      try: () => readCustomerCreation(row),
+      catch: () => unknownOutcome("Stripe Customer creation evidence is invalid."),
     }),
   };
 });

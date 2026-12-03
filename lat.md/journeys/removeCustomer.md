@@ -20,12 +20,11 @@ Apply the [[customers#Removal|removal admission rules]]. An existing pending rem
 
 Local removal acceptance and remote cleanup are separate steps; neither implies completion of the other.
 
-1. Accept durable removal intent under [[storage#Customer removal acceptance|Storage]]. New actions must observe the restriction before billing effects.
-2. Establish creator outcomes and necessary sender proof. Complete current-attempt discovery and every page under [[stripe#Customer lifecycle#Customer removal|Stripe removal]].
-3. Close known open Checkout Sessions and active or not-started schedules, with final invoicing and proration disabled. Retain targets and outcomes in cleanup steps and preserve operation ownership links.
-4. Confirm prerequisites, then durably admit the original Customer DELETE. This request is the restart barrier, not proof of deletion.
-5. Verify scoped Customer deletion. No universal post-DELETE Subscription GET or commercial-history reconstruction is required.
-6. Recheck unchanged native Customer identity and `removalId`, then accept deletion of the Customer and its owned billing records together. Only then report completion.
+1. Accept durable `removalId` under [[storage#Customer removal acceptance|Storage]]. New local actions must observe the restriction.
+2. Verify the exclusive provider Customer association and account and mode. Resolve an unknown original Customer creation without creating a replacement.
+3. Delete the known Stripe Customer directly under [[stripe#Customer lifecycle#Customer removal|Stripe removal]]. Do not discover or close Checkout Sessions or schedules first.
+4. Keep verified scoped deletion or explicit absence in memory through the [[provider#Customer removal capability|prepared database-only callback]]. No durable deletion checkpoint or intermediate purchase closure is used.
+5. Recheck the callback's identity, scope, ownership, and orphan-work conditions. Delete provider-owned rows and core-owned records in one final transaction under [[storage#Customer removal acceptance|Storage]]. Only then report completion.
 
 Deletion scope and later public-ID reuse follow [[customers#Removal|the Customer lifecycle contract]].
 
@@ -33,8 +32,10 @@ Deletion scope and later public-ID reuse follow [[customers#Removal|the Customer
 
 Unfinished removal stays disabled. A timeout or provider failure does not restore the Customer or permit deleting evidence needed for recovery.
 
-Use [[stripeExecution#Completion and recovery|completion matching and recovery]] for failed or uncertain work. Retry the same pending removal rather than issuing replacement effects. [[customers#Removal|Customers]] owns permitted activity and retained-record access during removal.
+Authorized `deleteCustomer` reentry continues the retained `removalId`. After a crash, repeat scoped idempotent DELETE or GET while the association remains retained. No autonomous removal continuation is promised. [[stripeExecution#Customer removal coordination|Removal coordination]] owns notification no-ops; notifications do not perform removal.
 
-Before DELETE admission, an incomplete discovery attempt must complete discovery and pagination before proceeding. After admission, verify or resend the original idempotent DELETE without rediscovery. Cleanup does not recheck purchase commercial terms; purchase acceptance retains that verification.
+[[customers#Removal|Customers]] owns permitted activity and retained-record access during removal.
+
+Removal does not wait for known-target purchase or profile senders, or reconstruct commercial history. Normal purchase recovery remains unchanged.
 
 If final local acceptance is uncertain, reconcile whether deletion was accepted before reporting completion. [[billingApi#Interface completion|Billing API]] owns result and error encoding; this journey adds no public recovery API or promise of physical erasure.

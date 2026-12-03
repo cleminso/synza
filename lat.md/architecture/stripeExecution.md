@@ -34,16 +34,16 @@ Match each completion to its original request. Distinguish confirmed failure fro
 - Match completion by original request identity. An old completion must not replace, clear, or restore its successor's pending work.
 - Derive each purchase action key as `synza:purchase:v1:<purchaseId>:<actionKind>`. Use the internal purchase UUID in lowercase, not the public purchase key. Each purchase has at most one action of each kind. Retries keep that action's key.
 - Accept retained-request changes atomically with related local state under [[storage#Jazz transaction acceptance|Jazz acceptance]].
-- Retain sufficient original input while an action is unfinished or an SDK sender remains active, including after business acceptance. Retire verified, stopped subscription prerequisites atomically with monotonic accepted progress. Do not keep their wire inputs as completion records.
+- Retain sufficient original subscription input while an action is unfinished or an SDK sender remains active, including after business acceptance. Retire verified, stopped subscription prerequisites atomically with monotonic accepted progress. Customer completion follows the narrower rules below.
 - Promote verified fixed subscription correlation to [[stripeSchema#Stripe tables#Subscription linkage|native operation groups]] atomically with the related checkpoint. Accepted readers use those groups, not permanent compact transport JSON.
-- Clear pending action state only after required native facts are durable and its sender has stopped. Retire a prerequisite before admitting its next dependent mutation. Absence alone is not sender-stop proof; the admission and retirement invariants must establish it.
+- Clear subscription pending action state only after required native facts are durable and its sender has stopped. Retire a prerequisite before admitting its next dependent mutation. Customer successful-response completion follows the narrower rule below.
 - Provider request-step retention is separate from [[purchases#Retention and closure|purchase-key replay retention]]. Compaction must preserve stable purchase identity, exact target and source correlation, and terminal replay evidence.
 - A timeout or expired retry window does not resolve an outcome or permit removal of needed evidence. No fixed entry cap or expiry is selected.
 - Missing local mapping or lost request context does not establish noncreation. Publication may remain blocked pending manual reconciliation.
 
 [[stripeSchema#Stripe tables#Retained request context|Stripe schema]] owns request encoding. [[storage#Jazz transaction acceptance|Jazz acceptance]] owns local conflict handling. [[stripe#Remote execution and local acceptance|Stripe]] owns provider retry semantics and uncertainty examples. [[allowances#Report identity and replay|Usage replay]] remains separate from delivery deduplication.
 
-Current-state-only verification requires proof that the original sender cannot still change the observed state. Check this proof before provider reads and recheck it at local acceptance. Causally verified original execution can waive a redundant SDK-stop gate; a result binding alone cannot.
+Current-state-only purchase verification requires proof that the original sender cannot still change the observed state. Check this proof before provider reads and recheck it at local acceptance. Causally verified original execution can waive a redundant SDK-stop gate; a result binding alone cannot.
 
 A same-key retry alone does not prove completion. Require a successful correlated result or sufficient proof of original execution. A stopped SDK sender and matching reversible GET state are insufficient. Keep the purchase action blocked without this evidence.
 
@@ -51,15 +51,15 @@ A successful correlated result is a response to the retained request or its same
 
 Apply each action's [[stripe#Subscription operations|provider verification rules]]. Immutable terminal resource facts are sufficient only where those rules permit them. Execution or terminal-state evidence does not replace required terms, payment, or local eligibility checks.
 
-Causal verification can permit business acceptance before the SDK sender stops. It does not permit deleting that sender's retained request. Absence can imply completed transport only where enforced write and deletion invariants establish that fact.
+Causal verification can permit subscription business acceptance before the SDK sender stops. It does not permit deleting that sender's retained request. Absence can imply completed transport only where enforced write and deletion invariants establish that fact.
 
 Restart does not distinguish a dead sender from a suspended sender. Synza adds no automatic takeover or elapsed-time proof. Missing sender-stop evidence keeps unsafe continuation blocked; this is a recovery limit, not proof of provider failure.
 
-Subscription sender state uses one nullable UUID revision. Each sender-state change changes the revision, so an active/stopped/active cycle cannot pass an old read fence. Customer actions use a stopped Boolean fenced by a fresh attempt token for each action. Neither needs a sender-stop timestamp.
+Subscription sender state uses one nullable UUID revision. Each sender-state change changes the revision, so an active/stopped/active cycle cannot pass an old read fence. Unresolved Customer CREATE uses a stopped Boolean fenced by its original request token. Neither needs a sender-stop timestamp.
 
-Customer Checkout expiry and schedule cancellation use the [[stripeSchema#Stripe tables#Customer association|cleanup checkpoint]]. Only the invocation that admits the action sends it. That invocation keeps the original retry key and cutoff. Later calls verify terminal state without resending. Match sender-completion writes and checkpoint retirement to the original attempt identity. Retain targets found only through discovery until verified retirement. Customer DELETE keeps its separate admission and deletion-verification barrier.
+Verified Customer creation accepts the native association and clears that same creation request in one completion transaction. A correlated successful response needs no separate SDK-sender-stop marker before this completion. Fence completion by the original request token; never clear a successor. Unknown creation retains its required evidence.
 
-Customer profile UPDATE recovery can retire a stopped unknown action and converge the current accepted core snapshot with a new key. It does not verify or resend the obsolete profile. Creation and DELETE retain their separate evidence requirements.
+Customer profile UPDATE follows [[stripe#Customer lifecycle|best-effort synchronization]] without durable request or sender state. This exception does not change subscription sender coordination or original CREATE recovery.
 
 Accepted upgrade and cross-currency readers use native correlation rather than frozen wire bodies. Keep a schedule's temporary source-phase snapshot only while its update remains retryable. Enforce action retirement at its owning acceptance boundary, not through a generic pruner, history table, expiry policy, or new public API.
 
@@ -103,7 +103,7 @@ Retain available facts until no longer needed to classify or recover the outcome
 
 Admission fixes the source assignment and exact target. First verified preparation fixes only the source facts required by the action.
 
-Accept preparation before any provider mutation, including cleanup, card configuration, cancellation, schedule work, Checkout, or direct Subscription creation. Reentry and removal recovery preserve the original action-specific binding.
+Accept preparation before purchase provider mutations, including cleanup, card configuration, cancellation, schedule work, Checkout, or direct Subscription creation. Reentry preserves the original action-specific binding. Customer removal does not require purchase preparation.
 
 For new paid creation, retain the selected action before sending. Reconstruct its request from captured terms and frozen inputs under [[stripe#Subscription operations|route and card selection]].
 
@@ -171,27 +171,21 @@ Do not backdate new target activation, grant twice, rewrite accepted reports, or
 
 ## Customer removal coordination
 
-[[customers#Removal|Customer removal]] owns disablement and final local deletion. Synza coordinates provider cleanup while the Customer remains disabled.
+[[customers#Removal|Customer removal]] owns disablement and final local deletion. Authorized `deleteCustomer` reentry owns continuation; no autonomous removal is promised.
 
-Confirm local disablement before provider cleanup. Reject new billing effects while retaining historical and replay state needed during removal. Correlate late Checkout or purchase completions with cleanup work, never with local reactivation.
+Durably accept core `removalId` before provider deletion. New local activity must observe this restriction. Late purchase completions cannot activate coverage or Free defaults.
 
-An unfinished direct creation may have no paid source assignment. Resolve its original request and bound Subscription before deletion. Removal never sends a fresh creation request. Verified disabled-Customer cleanup cannot activate coverage or Free defaults.
+[[stripe#Customer lifecycle#Customer removal|Stripe removal]] owns association verification, creation recovery, and direct Customer deletion. These exceptions do not change normal purchase recovery or clearance.
 
-[[stripe#Customer lifecycle#Customer removal|Stripe removal]] owns provider actions. Retain original operation identities, correlation evidence, and confirmed step results until every required cleanup result is verified. Failed or unknown cleanup leaves the Customer disabled; retries continue the same removal operation and preserve confirmed progress.
+[[provider#Customer removal capability|The removal capability]] returns a database-only callback. [[storage#Customer removal acceptance|Storage]] owns its final checks and atomic deletion. Failed or unknown deletion leaves the Customer disabled under the same `removalId`, with its association retained. After a crash, repeat scoped idempotent DELETE or GET.
 
-Only after verified cleanup can final local removal delete the full Customer billing and replay state, without an application-level removed-ID reservation. [[storage#Customer removal acceptance|Storage]] owns local deletion acceptance and technical storage limits; Jazz soft-deletion history does not reserve that public ID or promise physical erasure.
+For a known bound Customer with removal in progress, complete nonterminal notifications as receipt-only no-ops. Atomically check claim ownership, durable input, native Customer ownership, destination, and `removalId` before receipt completion. Do not send Stripe DELETE, activate, update projections, close purchases, or prune requests.
 
-Block cleanup while a resource creator remains unknown or a sender can still create or change required cleanup resources. An elapsed retry window is not sender-stop proof. Use the causal-execution and current-state rules under [[stripeExecution#Completion and recovery|Completion and recovery]], not a result label alone.
+An unknown Customer or missing association is not proof of removal. Ambiguous ownership or a wrong destination remains blocked. Preserve `invoice.deleted` and `payment_method.detached` terminal receipt facts under [[stripeNotifications|Stripe notifications]]; they are not nonterminal no-ops.
 
-Before admitting Customer DELETE, complete the current attempt's discovery and all pages. Close open Checkout Sessions and active or not-started schedules one target at a time. Retire stopped terminal targets; keep verified closures in that attempt only. An interruption before DELETE admission requires rediscovery.
+No removed-public-ID reservation remains. Delayed work must not bind or change a replacement Customer with the same public ID.
 
-Admit the original Customer DELETE request as `deleteRequested` only after its prerequisites are verified. That durable request is the restart barrier. Later attempts verify or resend the same idempotent DELETE without rediscovery or reconstruction of commercial history. A sufficient scoped deletion result needs no universal post-DELETE Subscription GET.
-
-Retain never-sent Checkout proof with first DELETE admission, including for a Free source. This proof survives failed DELETE without closing the purchase. Final acceptance closes the purchase; notification-driven closure shares receipt completion's transaction.
-
-Customer DELETE derives its target from the bound Customer. Verified deletion advances to durable `deleteVerified` instead of storing a separate pending outcome or result. Cleanup actions keep explicit targets only for Checkout Sessions and schedules.
-
-Removal verifies resource identity, ownership, closure, and sender safety, not purchase commercial terms. Purchase acceptance still requires full terms and payment verification. Final local deletion requires verified scoped Customer deletion and unchanged native Customer identity and `removalId`.
+[[customers#Removal|Customers]] owns the deletion guarantee and its financial and remote-resource limits.
 
 Customer removal does not delete shared webhook records. Their [[stripeExecution#Processing and recovery decisions|retention contract]] preserves duplicate-processing evidence independently of Customer-owned replay history.
 

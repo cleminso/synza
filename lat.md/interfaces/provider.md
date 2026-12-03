@@ -9,6 +9,7 @@ Read verification obligations before defining each integration's resource mappin
 - [Verification and uncertain outcomes](#verification-and-uncertain-outcomes)
 - [Cross-currency verification](#cross-currency-verification)
 - [Customer synchronization](#customer-synchronization)
+- [Customer removal capability](#customer-removal-capability)
 - [Dedicated integrations](#dedicated-integrations)
 - [Remaining integration work](#remaining-integration-work)
 
@@ -45,13 +46,23 @@ Reuse an existing association when present. Otherwise, create and retain the pro
 
 Verify the scoped original creation request and Customer correlation, or an independently verified original result. Accept one exclusive association separately from profile synchronization. Changed profile values do not invalidate that binding. Removal recovery binds only the association.
 
-The native association owns the verified provider identity. Pending state retains the sender barrier, not a duplicate creation result or generic outcome.
+The native association owns the verified provider identity. Unknown work retains required sender and correlation evidence, not a duplicate creation result or generic outcome. Verified successful-response completion follows the integration's atomic acceptance rules.
 
 [[setupCustomer#Execution flow|Customer setup]] owns the local-then-remote sequence for explicit synchronization and its [[setupCustomer#Failure boundaries|failure boundaries]].
 
 If provider creation or association acceptance is uncertain, do not blindly create another provider Customer on retry. Reconcile the intended association using provider facts. The exact idempotency and recovery mechanism remains integration-specific.
 
-Explicit synchronization sends the current accepted profile, even when unchanged. A stopped unknown UPDATE can converge the current snapshot under a new action without verifying obsolete profile values. Preserve provider-specific metadata ownership and sender-safety rules.
+Explicit synchronization always sends the current accepted full profile, even when unchanged. UPDATE is best-effort. Errors remain visible without undoing local acceptance. No durable UPDATE sender lock, global ordering, permanent equality, or resynchronization loop is promised.
+
+The host remains the profile authority. No field-selection configuration or synchronized-profile cache is used. Normal automatic HTTP setup does not push the profile; [[setupCustomer#Execution flow|Customer setup]] owns explicit synchronization.
+
+## Customer removal capability
+
+`CustomerProvider.prepareRemoval` verifies provider cleanup and returns a database-only callback for final local acceptance.
+
+The callback retains scoped deletion or explicit absence evidence in memory. Core runs it with core deletion in one final transaction. [[storage#Customer removal acceptance|Storage]] owns the required identity and ownership checks.
+
+[[stripeExecution#Customer removal coordination|Removal coordination]] owns Stripe recovery and notification behavior. The capability does not promise autonomous removal.
 
 ## Dedicated integrations
 

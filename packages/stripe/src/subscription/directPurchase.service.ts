@@ -289,8 +289,8 @@ const readDirectRequest = Effect.fnUntraced(function* (
 ) {
   const state = yield* readCheckoutOwnership(tx, tables, operationId);
   if (state.operation.outcome === "accepted") return { state, request: undefined };
-  yield* readCheckoutPurchase(tx, tables, operationId);
-  return { state, request: yield* readPurchaseRequest(tx, tables, state.operation) };
+  const purchase = yield* readCheckoutPurchase(tx, tables, operationId);
+  return { state, request: yield* readPurchaseRequest(tx, tables, purchase.operation) };
 });
 
 const sendCreation = Effect.fnUntraced(function* (

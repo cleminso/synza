@@ -6,7 +6,7 @@ import { customerStorageError, type upsertCustomer } from "synza/customer";
 import { readPurchaseSender, readPurchaseOperations } from "#subscription/purchase.storage.ts";
 
 import { unknownOutcome, type StripeCustomerOptions } from "./customer.storage.ts";
-import { deleteStripeOwnedRecords, removeStripeCustomer } from "./removeStripeCustomer.command.ts";
+import { prepareStripeCustomerRemoval } from "./removeStripeCustomer.command.ts";
 import { synchronizeCustomer } from "./syncStripeCustomer.command.ts";
 
 export const occupiedPlanVersions = Effect.fnUntraced(function* (
@@ -36,11 +36,15 @@ export function stripeCustomerProvider(
   return {
     occupiedPlanVersions: (tx, customerId) => occupiedPlanVersions(tx, tables, customerId),
     synchronize: (db, id) => synchronizeCustomer({ ...options, db }, id),
-    cleanUp: (db, id, removalId) => removeStripeCustomer({ ...options, db }, id, removalId),
-    deleteOwnedRecords: (tx, id, removalId) =>
-      deleteStripeOwnedRecords(tx, tables, id, removalId).pipe(
-        Effect.mapError((error) =>
-          error._tag === "CustomerError" ? error : customerStorageError(error),
+    prepareRemoval: (db, id, removalId) =>
+      prepareStripeCustomerRemoval({ ...options, db }, id, removalId).pipe(
+        Effect.map(
+          (accept) => (tx: JazzTransaction) =>
+            accept(tx).pipe(
+              Effect.mapError((error) =>
+                error._tag === "CustomerError" ? error : customerStorageError(error),
+              ),
+            ),
         ),
       ),
   };

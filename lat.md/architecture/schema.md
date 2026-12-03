@@ -107,7 +107,7 @@ Terminal replay and Customer-removal reads do not require `replacementTiming`.
 
 Derive the requested logical Plan from the retained exact version. Follow [[purchases#Reentry and replay]] for terminal reads. Derive selection versus resume from immutable capture only for unfinished work.
 
-Represent Customer-removal refusal as `closedWithoutActivation` with `terminalReason: "CUSTOMER_REMOVED"`. [[purchases#Retention and closure]] owns closure meaning and request retention.
+Customer removal deletes owned purchases without storing an intermediate terminal reason. [[purchases#Retention and closure]] owns closure meaning and request retention.
 
 ### Customer identifiers
 

@@ -20,15 +20,13 @@ import type { PriceTerms } from "#catalog/stripePriceTerms.provider.ts";
 import { operationMetadataKey, versionMetadataKey } from "#checkout/purchase.storage.ts";
 import { readCheckoutOwnership } from "#checkout/purchase.storage.ts";
 import { occupiedPlanVersions } from "#customer/customer.binding.ts";
-import { connectStripeCustomer } from "#customer/customer.storage.ts";
-import { prepareStripeCustomerRemoval } from "#customer/removeStripeCustomer.command.ts";
 import { makeStripeClient } from "#internal/stripeClient.ts";
 import { stripeDestination } from "#internal/stripeDestination.ts";
 import { stripeRequestOptions } from "#internal/stripeRequest.ts";
 import { completeListEffect, resourceId } from "#internal/stripeResource.ts";
 import { readInvoiceRevision, writeInvoiceProjection } from "#invoice/projection.storage.ts";
 
-import { prepareDirectPurchase, recoverDirectCreation } from "./directPurchase.service.ts";
+import { prepareDirectPurchase } from "./directPurchase.service.ts";
 import { verifySubscriptionEvidence } from "./evidence.provider.ts";
 import {
   acceptAssignmentObservation,
@@ -625,39 +623,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
         }
         return direct;
       }
-      if (!expected) return yield* Effect.fail(unknownEvidence());
-      const connection = yield* connectStripeCustomer(options).pipe(
-        Effect.mapError(billingOperationError),
-      );
-      const subscriptionId = yield* recoverDirectCreation(
-        options,
-        requested.operationId,
-        connection,
-      );
-      if (
-        subscriptionId !== expected.subscriptionId ||
-        state.stripeCustomerId !== expected.stripeCustomerId ||
-        state.operation.planVersionId !== expected.planVersionId ||
-        connection.accountId !== expected.accountId ||
-        connection.livemode !== expected.livemode
-      )
-        return yield* Effect.fail(unknownEvidence());
-      const remove = yield* prepareStripeCustomerRemoval(
-        options,
-        state.customer.id,
-        state.customer.removalId,
-      ).pipe(Effect.mapError(billingOperationError));
-      return Effect.fnUntraced(function* (tx: JazzTransaction) {
-        const current = yield* readCheckoutOwnership(tx, options.tables, requested.operationId);
-        if (
-          current.customer.id !== state.customer.id ||
-          current.customer.removalId !== state.customer.removalId ||
-          current.operation.subscriptionId !== subscriptionId
-        )
-          return yield* Effect.fail(conflict());
-        yield* remove(tx).pipe(Effect.mapError(billingOperationError));
-        return { changed: false, result: acceptedResult };
-      });
+      return yield* Effect.fail(conflict());
     });
   // Replay precedes provider access and current assignment eligibility. An old
   // accepted key remains accepted after replacement; retired targets never revive.

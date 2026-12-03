@@ -78,12 +78,13 @@ Each upsert checks configured Free defaults per group. Verified paid termination
 
 ## Removal
 
-Removal stops new billing activity, completes provider cleanup, then deletes the local Customer and its billing records. It does not retain a removed-Customer identity or reserve the public ID.
+Removal disables new local activity, deletes the provider Customer, then deletes local billing records. It does not retain a removed-Customer identity or reserve the public ID.
 
 - Once removal intent is accepted locally, deny new feature access, reports, purchases, and setup for that Customer. Permit authorized history reads, replay of existing report decisions, and removal recovery while those records remain.
-- Immediately cancel paid Subscriptions and delete the provider Customer through the [[stripe#Customer lifecycle|integration cleanup contract]]. Removal issues no automatic refunds or separate invoice create, pay, or void requests.
-- Pending purchases and scheduled changes must not reactivate the Customer. Reconcile late completion without restoring access.
-- Failed or unknown cleanup leaves the Customer disabled and retains recovery evidence. Retrying continues the same removal operation; it does not begin another cleanup operation.
+- Delete the provider Customer through the [[stripe#Customer lifecycle#Customer removal|integration contract]]. Stripe Customer deletion cancels active subscriptions and prevents new subscriptions for that provider identity.
+- Removal guarantees Customer deletion and subscription shutdown, not terminal state for every Checkout Session or schedule, or settlement of every prior effect. It adds no refund or invoice commands.
+- Pending purchases and scheduled changes must not reactivate the Customer. [[stripeExecution#Customer removal coordination|Removal coordination]] owns late-notification handling without restoring access.
+- Failed or unknown cleanup leaves the Customer disabled and retains recovery evidence. Authorized `deleteCustomer` reentry continues the same removal operation. Synza promises no autonomous removal continuation.
 - Complete removal only after required provider cleanup is confirmed and deletion of the local Customer, profile, Subscriptions, Entitlements, report decisions, and Customer-owned provider records is accepted. This deletes billing and replay history, not the shared catalog or unrelated Customers.
 - After completion, removal of the absent Customer fails as not found. Later setup with the same public ID creates a new Customer, with new billing identity and no inherited history or replay protection.
 - The host owns identity assignment and authorization. Synza does not enforce permanent ID non-reuse or retain a reservation record. Removal provides no restore operation.
