@@ -57,11 +57,11 @@ Synza translates each configuration object through Jazz's matching native factor
 
 The table defines the basic configuration fields, not exhaustive TypeScript declarations. Preserve supported optional Jazz settings with their native types; do not expose internal SDK test hooks as Synza options.
 
-| `type`     | Basic fields                                                        | Meaning                                                                                        |
-| ---------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `"sqlite"` | `path: string`                                                      | Durable directory for the embedded core.                                                       |
-| `"memory"` | None                                                                | Disposable embedded core.                                                                      |
-| `"remote"` | `url: string`, `appId: string`, and `secret` or `backendCredential` | Connect to an existing core. A credential callback returns `string` or `Promise<string>`.      |
+| `type`     | Basic fields                                                        | Meaning                                                                                   |
+| ---------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `"sqlite"` | `path: string`                                                      | Durable directory for the embedded core.                                                  |
+| `"memory"` | None                                                                | Disposable embedded core.                                                                 |
+| `"remote"` | `url: string`, `appId: string`, and `secret` or `backendCredential` | Connect to an existing core. A credential callback returns `string` or `Promise<string>`. |
 
 Basic Synza-managed setup requires no Jazz factory import or `synza/storage` entry point. Jazz remains a dependency.
 
@@ -119,7 +119,11 @@ import { billingOptions } from "./billingOptions";
 import { jazz } from "./jazz.server";
 import { app } from "./jazz.generated";
 
-export const billing = await createSynza({ ...billingOptions, storage: jazz, app });
+export const billing = await createSynza({
+  ...billingOptions,
+  storage: jazz,
+  app,
+});
 
 // Admit billing traffic after creation completes.
 ```
@@ -155,7 +159,10 @@ Disposable development or tests:
 import { createSynza } from "synza";
 import { billingOptions } from "./billingOptions";
 
-export const billing = await createSynza({ ...billingOptions, storage: { type: "memory" } });
+export const billing = await createSynza({
+  ...billingOptions,
+  storage: { type: "memory" },
+});
 ```
 
 Memory authority cannot establish recovery after process loss.
@@ -177,10 +184,12 @@ import { plans } from "./product";
 
 export const billingOptions = {
   plans,
-  plugins: [stripe({
-    apiKey: process.env.STRIPE_SECRET_KEY!,
-    signingSecret: process.env.STRIPE_WEBHOOK_SECRET!,
-  })],
+  plugins: [
+    stripe({
+      apiKey: process.env.STRIPE_SECRET_KEY!,
+      signingSecret: process.env.STRIPE_WEBHOOK_SECRET!,
+    }),
+  ],
 } satisfies SynzaConfig;
 ```
 
@@ -270,7 +279,10 @@ The host composes the generated `tables` and `permissions` through Jazz schema-a
 
 ```ts
 import { schema as s } from "jazz-tools";
-import { tables as billingTables, permissions as billingRules } from "./schemaBilling";
+import {
+  tables as billingTables,
+  permissions as billingRules,
+} from "./schemaBilling";
 
 export const schema = s.defineSchema({
   ...billingTables,
@@ -310,7 +322,7 @@ Synza checks required billing compatibility before acquiring storage. Native per
 
 Do not merge an independent Synza migration history into the host app. Generate and check the complete app, not unresolved Synza schema fragments.
 
-Jazz's [generation contract](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/CHANGELOG.md) and [Better Auth example](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/examples/auth-betterauth-chat/schema.ts) establish the assembly pattern. The [configured-host check](../../packages/cli/test/integration.test.ts) exercises Synza generation, native Jazz generation, and Promise startup without prior migrations or data. It does not prove migration-history preservation or an existing-store upgrade. It uses memory storage and a Stripe transport double, not a live provider.
+Jazz's [generation contract](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/CHANGELOG.md) and [Better Auth example](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/examples/auth-betterauth-chat/schema.ts) establish the assembly pattern.
 
 ### First principles
 

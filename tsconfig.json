@@ -8,24 +8,12 @@
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
-    "paths": {
-      "#test/synza/createSynza.ts": ["./packages/synza/src/setup/createSynza.ts"],
-      "#test/synza/synza.binding.ts": ["./packages/synza/src/setup/synza.binding.ts"],
-      "#test/synza/synza.runtime.ts": ["./packages/synza/src/setup/synza.runtime.ts"]
-    },
     "plugins": [
       {
         "name": "@effect/language-service",
         "effectFn": ["span", "untraced"],
         "inlays": true,
-        // Permit the selected test adapter without relaxing production diagnostics.
         "overrides": [
-          {
-            "include": ["packages/*/test/**/*.test.ts"],
-            "options": {
-              "allowedUnstableApis": ["@effect/vitest#it"]
-            }
-          },
           {
             // The selected CLI uses these version-tested Effect APIs.
             "include": ["packages/cli/**/*.ts"],
