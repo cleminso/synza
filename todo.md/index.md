@@ -14,6 +14,8 @@ Follow the owners, order, and method below.
 
 [Lat](../lat.md/lat.md) owns contracts and unresolved decisions. Responsibility ledgers own scope, tasks, dependencies, and verification evidence. Link to those owners rather than copy their content here.
 
+[Synza rework](synzaRework.md) records the proposed whole-codebase replacement inventory and implementation gates. It does not authorize production changes.
+
 ## Focus order
 
 Use this order for the main work focus.

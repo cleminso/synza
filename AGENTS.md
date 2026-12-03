@@ -30,6 +30,7 @@ Start with [lat.md/lat.md](lat.md/lat.md).
 - Before assigning code or test ownership, read the [Responsibility map](lat.md/domain/domain.md#responsibility-map) and follow its action links. Use contracts and actual dependencies.
 - Before choosing modules or abstractions, read [Domain building blocks](lat.md/architecture/boundaries.md#domain-building-blocks). Use required behavior and guarantees, not fixed templates.
 - Before broad structural changes, present a complete move-or-keep map covering affected source, tests, fixtures, generated files, exports, configuration, and documentation references.
+- Rename or move existing files instead of deleting and recreating them. Use `git mv` only with explicit approval for that command and when no user-staged entry is affected. Otherwise use a working-tree-only move.
 - Distinguish ownership moves from simplification. Support simplification claims with removed dependencies, cycles, duplication, or wrappers.
 - Extract shared code when repeated behavior has the same meaning.
 - Before completion, trace affected operations and callers. Check for unclear expressions, duplication, unused code or error variants, redundant wrappers, and unnecessary abstractions. Distinguish style preferences from defects.
@@ -37,8 +38,7 @@ Start with [lat.md/lat.md](lat.md/lat.md).
 
 ## Testing
 
-- Do not write tests for now.
-- Place tests by their protected guarantee. Match source responsibility folders, including notification-driven domain tests. Do not split cohesive suites to mirror source files.
+- Place cohesive operation or guarantee suites under `packages/<package>/test`. Match source responsibility folders, including notification-driven domain tests. Do not split cohesive suites to mirror source files.
 - For rename/move-only changes, preserve assertions, scenarios, fixture exports, and generated data. Update imports, discovery, diagnostics, and evidence links together.
 
 ### When to add a test
@@ -60,8 +60,8 @@ Reuse existing checks and fixtures. New harnesses, dependencies, or broad backfi
 - Use runtime tests for executed behavior and compiler checks for type contracts.
 - Verify changed import resolution in the compiler and affected runtimes/builds. TypeScript path mappings alone do not establish runtime support.
 - Assert results, preserved state, and forbidden effects. Avoid private call-sequence assertions and production abstractions added only for mocks.
-- For coordination and recovery, inject failures between dependent steps and during evidence persistence. Verify reentry across changed boundaries and preserved operation identity.
-- Prefer real Jazz storage for storage guarantees. Review test expectations separately from implementation.
+- For coordination and recovery, use narrow fault injection between dependent steps and during evidence persistence. Use explicit gates and virtual clocks to control ordering and time. Verify reentry across changed boundaries and preserved operation identity.
+- Use real Jazz for storage, acceptance, and replay guarantees. Review test expectations separately from implementation.
 - Keep local checks separate from browser and live-provider e2e. External integrations remain opt-in and require approval.
 - Report compiler, local execution, and real integration results separately. Name test doubles and unverified guarantees.
 
