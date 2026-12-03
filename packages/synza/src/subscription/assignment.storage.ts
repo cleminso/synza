@@ -283,15 +283,6 @@ const activateAssignment = Effect.fnUntraced(function* (
     assignmentId = scheduled.assignmentId;
     yield* tx.update(tables.synza_subscriptions, assignmentId, fields);
   }
-  // @lat: [[storage#Allowance evaluation]]
-  // Finish source earning through its cutoff, including removed Features. The
-  // target seam owns Fresh/Continue and current-period consumption inheritance.
-  if (options.sourceAssignmentId !== null && !sourceAlreadyEnded) {
-    yield* reconcileAssignmentAllowances(tx, tables, {
-      assignmentId: options.sourceAssignmentId,
-      asOf: options.now,
-    });
-  }
   yield* reconcileAssignmentAllowances(tx, tables, {
     assignmentId,
     asOf: options.now,
@@ -446,10 +437,9 @@ export const activateScheduledAssignment = Effect.fnUntraced(function* (
   );
 });
 
-// @lat: [[subscriptions#Late confirmation of existing coverage]]
 // @lat: [[subscriptions#Prospective coverage restoration]]
-// The caller verifies scoped current terms for restoration, or uninterrupted
-// terms for extension. Historical evidence never bridges an uncovered gap.
+// The caller verifies scoped current applied terms. Paid service must cover
+// acceptance; historical evidence never bridges an uncovered gap.
 export const acceptAssignmentCoverage = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: AssignmentTables,
@@ -488,24 +478,22 @@ export const acceptAssignmentCoverage = Effect.fnUntraced(function* (
     assignment.endedAt !== null && assignment.endedAt < proof.endsAt
       ? assignment.endedAt
       : proof.endsAt;
-  const restoring = proof.startsAt > assignment.coverageEndsAt;
-  if (restoring && (proof.startsAt > options.now || coverageEnd <= options.now)) {
+  if (coverageEnd <= assignment.coverageEndsAt) return assignment.id;
+  if (proof.startsAt > options.now || coverageEnd <= options.now) {
     return yield* Effect.fail(
       new SynzaError({
         code: "CONFLICT",
-        message: "Verified restoration coverage is not current.",
+        message: "Verified coverage is not current.",
       }),
     );
   }
-  if (coverageEnd <= assignment.coverageEndsAt) return assignment.id;
-  if (restoring) {
-    // Settle the old segment before replacing its lower bound. Otherwise an
-    // earned period can appear unearned and restore consumed or expired units.
-    yield* reconcileAssignmentAllowances(tx, tables, {
-      assignmentId: assignment.id,
-      asOf: options.now,
-    });
-  }
+  const restoring = assignment.coverageEndsAt <= options.now;
+  // Settle the old segment before changing coverage. Otherwise an earned
+  // period can appear unearned and restore consumed or expired units.
+  yield* reconcileAssignmentAllowances(tx, tables, {
+    assignmentId: assignment.id,
+    asOf: options.now,
+  });
   yield* tx.update(tables.synza_subscriptions, assignment.id, {
     ...(restoring ? { coverageStartsAt: options.now } : {}),
     coverageEndsAt: coverageEnd,

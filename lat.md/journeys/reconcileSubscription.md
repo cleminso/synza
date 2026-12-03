@@ -74,16 +74,16 @@ Synchronize provider status and dates without promising consistency after direct
 
 ## Late confirmation of existing coverage
 
-Historical evidence can establish missed eligible periods for an already accepted assignment. It does not backdate activation of a new target.
+Late evidence can restore current service for an accepted assignment. It does not reconstruct historical access or missed allowances.
 
-1. Verify exact uninterrupted historical coverage and applicable terms under [[subscriptions#Late confirmation of existing coverage|late-coverage eligibility]].
-2. Exclude coverage gaps and periods superseded by another assignment. Payment alone does not establish continuity.
-3. Derive the current eligible allowance period from the original anchor under [[allowances#Renewal boundaries|allowance catch-up]].
-4. Make only current-period remaining units available, once. Preserve cumulative current-period consumption and accepted report outcomes and effects.
+1. Verify current applied terms and qualifying service covering acceptance under [[subscriptions#Late confirmation of existing coverage|current-service eligibility]].
+2. Check assignment ownership and accepted termination or replacement cutoffs.
+3. Reconcile accounting under existing coverage. Apply [[subscriptions#Prospective coverage restoration|restoration rules]] if accepted coverage has expired.
+4. Make only current-period remaining units available, once. Preserve the original anchor, current-period consumption, and accepted report outcomes and effects.
 
-If historical continuity is unverified but current paid service and applied terms are verified, follow [[subscriptions#Prospective coverage restoration|prospective restoration]].
+[[subscriptions#Prospective coverage restoration|Restoration]] requires no proof of continuity across the preceding gap.
 
-Historical evidence that does not cover acceptance cannot restore access. For a newly activating scheduled target, use [[selectPlan#Scheduled activation|prospective activation]], not this catch-up path. Already blocked receipts are not reset by either rule.
+Valid historical evidence that does not cover acceptance can complete financial observation without changing access. For a newly activating scheduled target, use [[selectPlan#Scheduled activation|prospective activation]]. Already blocked receipts are not reset by either rule.
 
 ## Partial and unknown outcomes
 

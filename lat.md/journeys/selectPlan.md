@@ -26,11 +26,11 @@ Request completion is not always target activation. Navigation, pending work, an
 
 ## Supported scenarios
 
-Plan selection supports different allowance promises through the target version's [[allowances#Replacement policies|replacement policy]], independently of the provider's monetary treatment.
+Plan replacement uses [[allowances#Replacement policies|Fresh accounting]], independently of the provider's monetary treatment.
 
-- At accepted activation, retain the inherited allowance schedule and prior base consumption under Continue, rather than issuing a full replacement grant.
-- Begin a new allowance period with a full target allocation after verified acceptance under Fresh. Neither policy selects monetary treatment; immediate upgrades follow [[subscriptions#Immediate upgrade charges|the charging rule]].
-- Make the selected policy's allowance, consumption, and schedule effects explicit before the Customer commits to the change. This requires predictable terms, not a simulation service or a fixed preview API.
+- Begin a new allowance period with a full target allocation once after verified activation. Immediate upgrades follow [[subscriptions#Immediate upgrade charges|the separate charging rule]].
+- Same-Plan resume and current-assignment coverage restoration retain existing accounting; they are not replacements.
+- Make the allowance and schedule effects explicit before the Customer commits to the change. This requires predictable terms, not a simulation service or a fixed preview API.
 
 These scenarios establish required outcomes, not implemented journeys or provider capabilities. [[subscriptions#Accepted access|Subscriptions]] owns verified acceptance and the effective activation instant.
 
@@ -78,7 +78,7 @@ To change between cancellation, including a Free target, and a paid schedule, us
 
 For an eligible immediate upgrade: authorize → accept source preparation → release the future schedule and clear cancellation → confirm clearance → submit the payment-gated upgrade → verify payment and applied terms → accept replacement. No separate host resume is required.
 
-Apply [[subscriptions#Immediate upgrade charges|the charging rule]] for matching or differing intervals. Verify the exact intended invoice's paid outcome and applied target terms before access. [[stripe#Payment coverage evidence|Stripe evidence]] owns the new target period; allowance clocks follow Fresh or Continue independently.
+Apply [[subscriptions#Immediate upgrade charges|the charging rule]] for matching or differing intervals. Verify the exact intended invoice's paid outcome and applied target terms before access. [[stripe#Payment coverage evidence|Stripe evidence]] owns the new target period; Fresh allowance clocks use accepted activation and the independent reset interval.
 
 Explain before consent that confirmed cleanup remains cleared if upgrade payment fails. The source renews normally; do not restore former intent automatically. An old key replays its old result, even after its scheduled target was cleared.
 
@@ -110,7 +110,7 @@ A Customer's scheduled selection can need later confirmation. Verify the target 
 
 First establish whether activation was already accepted. Reuse an accepted effective instant; do not treat delayed accounting or another notification as a new activation. Otherwise, verify the target terms and required payment through the dedicated integration before accepting activation.
 
-If verification is unavailable or required payment failed, apply [[subscriptions#Scheduled activation without grace|no-grace access]]. A schedule alone grants nothing. On acceptance, apply the target replacement policy and accept related local changes together under [[architecture|Architecture]].
+If verification is unavailable or required payment failed, apply [[subscriptions#Scheduled activation without grace|no-grace access]]. A schedule alone grants nothing. On acceptance, apply Fresh accounting and accept related local changes together under [[architecture|Architecture]].
 
 The case labels below match [[subscriptions#Scheduled activation|Subscriptions]]. They specify outcomes, not provider status mappings or implemented recovery mechanisms.
 
@@ -126,7 +126,7 @@ Verified acceptance before the boundary does not let the target start early.
 - Assume the integration supplies sufficient evidence for July 10 activation, including required payment, and Synza accepts that activation on July 8.
 - Pro grants no access before July 10.
 
-**Result:** Pro becomes effective on July 10, not July 8. Apply its configured replacement policy at that effective instant.
+**Result:** Pro becomes effective on July 10, not July 8. Apply Fresh accounting at that effective instant.
 
 ### Verified activation accepted at or after the scheduled boundary
 
@@ -140,11 +140,9 @@ Newly accepted late activation starts when Synza accepts it, not at a historical
 - On July 10, Pro remains unverified and no further Team coverage is verified. No grace applies.
 - Synza first verifies and accepts Pro activation on July 12. A provider billing-period start of July 10 does not backdate this acceptance.
 
-**Result:** Pro becomes effective July 12. The preactivation gap receives no automatic target allocation or compensation.
-- With Fresh, grant the full target allowance once on July 12; its next monthly allocation is August 12.
-- With Continue, apply the current inherited July 10–August 10 period, retaining its scoped consumption. Its next allocation remains August 10. This does not grant Pro access for July 10 or July 11.
+**Result:** Pro becomes effective July 12. Grant the full target allowance once on July 12; its next monthly allocation is August 12. The preactivation gap receives no automatic target allocation or compensation.
 
-Earlier target periods that ended before July 12 receive no grants. Existing accepted reports remain unchanged. These are consequences of [[allowances#Replacement policies|replacement policy]], not renewal choices.
+Earlier target periods that ended before July 12 receive no grants. Existing accepted reports remain unchanged. These are consequences of [[allowances#Replacement policies|Fresh replacement]], not renewal choices.
 
 ### Activation already accepted
 

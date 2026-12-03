@@ -32,7 +32,7 @@ These actions cover Entitlement accounting and derived access. [[storage#Allowan
 | Report consumption | Accept the full quantity or a retained refusal, with lasting replay evidence. | [[allowances#Report eligibility]], [[allowances#Report identity and replay]] |
 | Initialize allocations | Create new Entitlements without resetting existing allocations during setup. | [[allowances#Safety requirements]] |
 | Renew allowance | Process eligible boundaries using the assigned terms and original schedule. | [[allowances#Renewal]], [[allowances#Renewal boundaries]] |
-| Apply replacement accounting | Apply Fresh or Continue while preserving consumption and unrelated allocations. | [[allowances#Replacement policies]] |
+| Apply replacement accounting | Grant the target allowance once without changing accepted reports or unrelated allocations. | [[allowances#Replacement policies]] |
 | Reconcile current periods | Preserve accepted report results and consumption effects without granting twice. | [[allowances#Renewal boundaries]] |
 
 ## Allocations and access
@@ -100,7 +100,7 @@ Sample the decision instant inside each transaction attempt. Retain success or r
 
 Uncertain acceptance requires reconciliation under the same identity. A missing receipt alone does not prove rejection or permit an automatic new decision.
 
-Fresh sampling does not guarantee a monotonic clock or valid accounting state. Preserve clock/state validity checks, including the period-ahead and Continue safety guards.
+Fresh sampling does not guarantee a monotonic clock or valid accounting state. Preserve clock/state validity checks, including the period-ahead guard.
 
 [[storage#Report acceptance|Storage]] owns atomic acceptance and ordering guarantees.
 
@@ -116,44 +116,35 @@ Consume eligible allocations with the earliest reset boundary first. For equal b
 
 ## Replacement policies
 
-Replacement policy controls an inclusion when its target Plan version replaces another assignment. It is separate from renewal and does not authorize a payment or establish payment acceptance.
+Fresh is the only replacement behavior. It is separate from renewal and does not establish payment acceptance.
 
-| Policy | Accepted replacement outcome |
-| --- | --- |
-| Fresh | Make predecessor units ineligible, grant the full target allowance once, and start a new schedule at accepted activation. Preserve accepted report decisions and consumption effects. |
-| Continue | Keep the predecessor's period and anchor. Adjust its current-period allowance to the target limit while retaining scoped consumption. |
+At accepted activation, make predecessor units ineligible, grant each full target allowance once, and start its schedule at activation. Do not inherit predecessor consumption, remaining units, or reset clocks. Preserve accepted report decisions and effects on their original allocations.
 
-Match the same Feature and unit meaning within the replaced assignment only. Continue requires the same reset interval. Reject incompatible continuation; do not silently substitute Fresh. Removed Features lose eligibility. Unrelated Entitlements remain unchanged.
+Removed Features lose eligibility. Unrelated allocations remain unchanged. A newly included or re-added Feature follows the same Fresh rule.
 
-A Feature absent from the replaced assignment receives its full target allowance once, with a schedule starting at accepted target activation. It does not inherit another Feature's schedule. Activation at a renewal boundary does not grant both an initial and a renewal allocation. Removing then re-adding a Feature follows this rule; an older ended assignment is not its predecessor.
+Use the activation instant accepted by [[subscriptions#Scheduled activation|Subscriptions]] for a scheduled target. Activation at a renewal boundary does not grant both an initial and a renewal allocation.
 
-For Continue, available allowance is `max(0, target limit - consumed current-period units)`. Retain the full consumption count across replacements, including consumption above a reduced target limit. Do not infer it from the limit minus a combined balance.
-
-Each Continue successor inherits the cumulative consumption for the same allowance period once, then adds later consumption. Do not add earlier assignments' inherited totals again. Subsequent renewals use the target terms.
-
-Use the activation instant accepted by [[subscriptions#Scheduled activation|Subscriptions]] for a scheduled target. Fresh starts its schedule at that instant. Continue applies the inherited current period; an earlier period start does not grant target access before activation.
-
-The target inclusion owns policy selection under [[catalog#Plan feature terms|Catalog terms]]. Omitted replacement policy means Fresh; Continue is opt-in. Accounting exposes a transaction-composable operation; [[subscriptions|Subscriptions]] still owns accepted transition integration.
+Declarations expose no replacement-policy selector. Accounting exposes a transaction-composable operation; [[subscriptions|Subscriptions]] owns accepted transition integration. Same-assignment renewal, resume, and coverage restoration are not replacements and do not create Fresh grants.
 
 ## Renewal boundaries
 
 Renewal uses an activation-based UTC schedule. Execution frequency must not change the allowance earned during eligible periods.
 
-Anchor an initial or Fresh schedule to accepted assignment activation, not allocation insertion or provider billing dates. Continue inherits the predecessor's schedule under [[allowances#Replacement policies|replacement rules]]. Preserve the original anchor across ordinary renewals and Customer setup. Compute calendar boundaries from that anchor; clamp missing days without shifting subsequent boundaries. For example, a monthly January 31 anchor reaches February's last day, then March 31.
+Anchor each schedule to accepted assignment activation, not allocation insertion or provider billing dates. Preserve the original anchor across ordinary renewals and Customer setup. Compute calendar boundaries from that anchor; clamp missing days without shifting subsequent boundaries. For example, a monthly January 31 anchor reaches February's last day, then March 31.
 
-Apply logically due boundaries in chronological order during eligible periods. At each boundary, discard unused units, begin a new consumption period, and grant the assigned allowance once.
+Calculate the current period from the original anchor. Discard expired unused units and retain only current-period accounting. Delayed maintenance does not require a row, grant, or replay for each missed boundary.
 
 At a boundary, the previous period's unused units become unavailable and the new allocation becomes available. [[storage#Allowance evaluation|Storage]] owns when maintenance runs; execution timing must preserve these boundary outcomes.
 
-When an accepted Continue replacement takes effect exactly at an inherited renewal boundary, the target owns that boundary. Discard previous-period unused units and grant the target allowance once. Earlier boundaries use source terms; units lost there remain lost.
+When replacement takes effect at the source renewal boundary, the ended source contributes no new usable allowance. Grant the target allowance once under its new schedule.
 
 Renewal and reconciliation must produce the same current result for the same accepted reports and replacements in the same business order. This does not make reports and replacements interchangeable. Preserve each accepted report's success or refusal, consumed quantity, and consumption effects. Do not retrospectively reassign consumption or turn an accepted success into a refusal.
 
-If source renewal already ran at the shared boundary, derive the target-owned current-period result while retaining cumulative consumption for that period. Do not restore previous-period units or grant both source and target allowances. Do not replay accepted reports under a different Plan.
+If source renewal already ran at the shared boundary, replacement still makes its units ineligible. Do not add those units to the target or replay accepted reports under a different Plan.
 
 [[subscriptions|Subscriptions]] owns eligibility during lifecycle transitions. A missed boundary alone does not establish eligibility or payment.
 
-For [[subscriptions#Late confirmation of existing coverage|late-confirmed coverage of an existing accepted assignment]], derive the current eligible period from the original anchor and applicable terms. Only its remaining units become available, once. Preserve current-period consumption and accepted report results and effects. Exclude superseded periods and coverage gaps; payment alone does not establish continuity. Repeated confirmation must not refill an already earned period.
+For [[subscriptions#Late confirmation of existing coverage|late-confirmed current service]], derive the current period from the original anchor and applicable terms. Preserve current-period consumption and accepted report results and effects. Do not reconstruct historical grants or fill past coverage gaps. Repeated confirmation must not refill an already earned period.
 
 For [[subscriptions#Prospective coverage restoration|prospective restoration]], reconcile under old coverage before moving the segment start. The current unearned period can earn once at restoration, not at an uncovered historical boundary. Retain its reconciled identity, anchor, and consumption; an earned period never refills.
 
@@ -165,41 +156,31 @@ These examples distinguish supported outcomes. Quantities illustrate the rules; 
 
 ### Increase the limit
 
-Continue retains current-period consumption and the original reset boundary.
+Replacement starts a new target allowance without carrying predecessor units.
 
-The source provides 2,000 units. A report consumes 1,200, leaving 800. Continue to a limit of 5,000 leaves **3,800** units, not a full 5,000. Fresh instead grants **5,000** and starts a new schedule.
+The source provides 2,000 units. A report consumes 1,200, leaving 800. Replacement with a limit of 5,000 grants **5,000**, not 5,800. The original report still replays its success without consuming target units.
 
-### Lower a limit, then increase it
+### Repeated replacement acceptance
 
-A reduced limit can leave no available base without erasing consumption or creating monetary debt.
+Retries retain the target allocation and its consumption.
 
-With 1,200 base units consumed, Continue to a limit of 1,000 leaves **zero** available base. Continue later to 2,000, with no intervening consumption, leaves **800**, not 1,000. The consumed count remains 1,200 throughout.
-
-### Continue across several assignments
-
-Each successor inherits one cumulative consumption count, not a sum of predecessor totals.
-
-Assignment A consumes 400 base units. B continues that period and consumes another 100. C continues from B with **500** base units consumed, not 900.
+Replacement grants 5,000 units and a report consumes 100. Repeating acceptance leaves **4,900**, not 5,000 or 9,900. A separate accepted replacement creates a new assignment and follows the Fresh rule.
 
 ### Replace exactly at renewal
 
-The target owns an inherited renewal boundary when Continue is effective there, even if source renewal was processed first.
+The target starts its own schedule at accepted activation, even if source renewal was processed first.
 
 There are 800 unused units before the boundary. The source limit is 2,000 and the target limit is 5,000.
 
-Discard the 800 and grant 5,000 once. The result is **5,000**, not 5,800 or 7,000. Source renewal already processed at this boundary must reconcile to that result. Losses at earlier boundaries remain final.
+Make source units ineligible and grant 5,000 once. The result is **5,000**, not 5,800 or 7,000. Source renewal already processed at this boundary does not add units to the target.
 
 ### Preserve accepted consumption
 
 Changing the order of accepted reports and replacements can change the balance. Changing only renewal processing order must not.
 
-Both the report and verified Continue replacement are accepted at the renewal boundary, in that business order. Source renewal discards unused units and grants 100. The report consumes 80; Continue is then accepted with a target limit of 20.
+The source has 100 units. An 80-unit report succeeds before replacement with a target limit of 20. Keep that deduction and success on the source; Fresh grants the target 20 units.
 
-The replacement follows the report in accepted business order, not at an instant after the boundary. This example does not permit backdating delayed provider confirmation under [[subscriptions#Scheduled activation|scheduled activation rules]].
-
-Keep the accepted 80-unit deduction and success. Available allowance is `max(0, 20 - 80) = 0`. Do not rewrite the report as a refusal or move its deduction to another allocation.
-
-If replacement was accepted before the report instead, the target has 20 and the 80-unit report is refused. This is a different business order, not a reconciliation discrepancy.
+If replacement is accepted first, the target has 20 and the new 80-unit report is refused. Both decisions replay unchanged. Do not move an accepted source deduction to the target.
 
 ## Safety requirements
 
@@ -210,7 +191,7 @@ Model simplicity must preserve accounting correctness.
 - A usage report consumes its entire requested quantity or none of it. If the effective eligible balance is insufficient, reject consumption without deducting from any Entitlement. Due renewal still applies; rejection does not freeze the balance or preserve previous-period units. The exact failure response belongs to the reporting interface.
 - Reset behavior must be explicit and must not silently lose or duplicate allowance.
 - Repeating Customer setup or synchronizing a profile must not duplicate an existing allocation or restart its consumption.
-- Repeating replacement acceptance must not grant again, restart an inherited schedule, restore previous-period units, or change unrelated Entitlements. Target access requires [[subscriptions#Accepted access|verified acceptance]].
+- Repeating replacement acceptance must not grant again, restart the target schedule, restore previous-period units, or change unrelated Entitlements. Target access requires [[subscriptions#Accepted access|verified acceptance]].
 
 Preserve existing allocation identities, remaining balances, reset boundaries, current-period consumption, and report replay evidence during setup and restart. When [[customers#Free defaults|default initialization]] creates a new assignment after ended history, create new allocations; do not restore or reset the old ones.
 

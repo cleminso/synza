@@ -110,13 +110,13 @@ export const report = Effect.fnUntraced(function* <
       // @lat: [[allowances#Report decision time]]
       // Confirmed rejection leaves no accepted instant; replay above keeps an accepted one.
       const now = yield* DateTime.nowAsDate;
-      const { allocations, unsafeSourceEntitlementIds } = yield* evaluateAllowances(tx, tables, {
+      const { allocations } = yield* evaluateAllowances(tx, tables, {
         customerRowId: customer.id,
         featureRowId: feature.id,
         asOf: now,
       });
       const prepared = yield* Effect.try({
-        try: () => prepareConsumption(allocations, amount, unsafeSourceEntitlementIds),
+        try: () => prepareConsumption(allocations, amount),
         catch: mapAllowanceError,
       });
       for (const update of prepared.updates) {

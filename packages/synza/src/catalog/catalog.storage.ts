@@ -34,7 +34,7 @@ export type CatalogTables = {
     >;
   synza_product_features: CatalogTable<
     InclusionFields,
-    "limit" | "resetInterval" | "replacementPolicy",
+    "limit" | "resetInterval",
     { planVersionId: string }
   >;
 };

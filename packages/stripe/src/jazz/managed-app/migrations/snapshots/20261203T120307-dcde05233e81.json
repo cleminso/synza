@@ -206,14 +206,6 @@
         },
         "name": "resetInterval",
         "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Enum",
-          "variants": ["fresh", "continue"]
-        },
-        "name": "replacementPolicy",
-        "nullable": true
       }
     ],
     "composite_indexes": [["planVersionId", "featureId"]],

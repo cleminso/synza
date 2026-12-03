@@ -324,13 +324,13 @@ Original-invoice correlation, applied-term checks, unpaid-source checks, and clo
 
 For an immediate different-interval upgrade, retain the prepared source period and billing anchor unchanged for original-credit and operation correlation. Derive the new target coverage bounds from the original paid invoice's unique non-proration target line. Read all line pages. Select the intended Subscription, item, and Price before validating quantity, currency, and the ordered period; ambiguity blocks acceptance. Verify applied terms separately. Do not use the old source end, invoice summary period, or a later invoice as the target period.
 
-For later-verified source coverage, apply the existing [[subscriptions#Accepted access|acceptance requirements]] to the intended terms and period. Payment alone does not establish uninterrupted eligibility or authorize changes to accepted reports. Non-touching current coverage requires fresh applied-term verification under [[subscriptions#Prospective coverage restoration|restoration]].
+For later-verified source coverage, verify current applied terms and qualifying service covering acceptance. Payment alone does not authorize changes to accepted reports. After expiry, [[subscriptions#Prospective coverage restoration|restore access prospectively]] even when invoice periods touch or overlap. Do not reconstruct historical continuity.
 
 For renewal, retrieve the exact original invoice identified by the retained work and require its current paid outcome. Read all provider invoice-line pages. Do not substitute `latest_invoice`, current Subscription periods, or invoice-level summary periods.
 
 First require exactly one non-proration line matching the retained Subscription, authoritative locally applied item, and Price. Do not filter by period, quantity, or continuity to hide another matching candidate. Then verify invoice ownership and payment. Verify the operation, applied terms, Product, quantity, and currency. Require a valid ordered service period. Derive both coverage bounds from that line.
 
-Check continuity and the prepared source boundary where applicable. Revalidate local bindings, coverage eligibility, unchanged work, and claim ownership during acceptance. Do not require provider periods to match signed periods or require exactly one signed line. Do not retain line snapshots, markers, history, or fingerprints. This adds no multi-item subscription semantics.
+Check the prepared source boundary where required for the original operation. Do not require historical continuity for current restoration. Revalidate local bindings, coverage eligibility, unchanged work, and claim ownership during acceptance. Do not require provider periods to match signed periods or require exactly one signed line. Retain no line snapshots, markers, history, or fingerprints. This adds no multi-item subscription semantics.
 
 ### Stripe behavior
 

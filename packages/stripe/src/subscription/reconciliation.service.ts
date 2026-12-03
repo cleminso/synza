@@ -803,12 +803,25 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
       });
       if (!evidence) return yield* Effect.fail(unknownEvidence());
       // @lat: [[subscriptions#Accepted access]]
-      // Disconnected settlement can restore access only under the current terms.
-      // Historical touching proof deliberately keeps the existing weaker verifier.
-      const disconnected =
+      // Historical settlement updates financial facts only. Every access
+      // extension requires current applied source terms, even for touching proof.
+      const periodStartsAt = new Date(evidence.periodStartsAt);
+      const periodEndsAt = new Date(evidence.periodEndsAt);
+      const assignmentState = yield* Effect.try({
+        try: () => assignmentStateAt(captured.assignment, verifiedAt),
+        catch: unknownEvidence,
+      });
+      const coverageEnd =
+        captured.assignment.endedAt !== null && captured.assignment.endedAt < periodEndsAt
+          ? captured.assignment.endedAt
+          : periodEndsAt;
+      const extendsCurrentCoverage =
+        assignmentState === "current" &&
         captured.assignment.coverageEndsAt !== null &&
-        Date.parse(evidence.periodStartsAt) > captured.assignment.coverageEndsAt.getTime();
-      if (disconnected) {
+        periodStartsAt <= verifiedAt &&
+        coverageEnd > verifiedAt &&
+        coverageEnd > captured.assignment.coverageEndsAt;
+      if (extendsCurrentCoverage) {
         const subscription = yield* readStripe(() =>
           stripe.subscriptions.retrieve(captured.subscriptionId, {}, stripeRequestOptions),
         );
@@ -853,16 +866,27 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
           const current = yield* readReconciliation(tx, options.tables, input, operation);
           yield* unchanged(captured, current);
           const now = yield* DateTime.nowAsDate;
-          yield* acceptAssignmentCoverage(tx, options.tables, {
-            customerRowId: current.operation.customerId,
-            assignmentId: current.assignment.id,
-            now,
-            verifiedCoverage: {
-              startsAt: new Date(evidence.periodStartsAt),
-              endsAt: new Date(evidence.periodEndsAt),
-              verifiedAt: new Date(evidence.verifiedAt),
-            },
+          const currentState = yield* Effect.try({
+            try: () => assignmentStateAt(current.assignment, now),
+            catch: unknownEvidence,
           });
+          const changesCoverage =
+            extendsCurrentCoverage &&
+            currentState === "current" &&
+            periodStartsAt <= now &&
+            coverageEnd > now;
+          if (changesCoverage) {
+            yield* acceptAssignmentCoverage(tx, options.tables, {
+              customerRowId: current.operation.customerId,
+              assignmentId: current.assignment.id,
+              now,
+              verifiedCoverage: {
+                startsAt: periodStartsAt,
+                endsAt: periodEndsAt,
+                verifiedAt: new Date(evidence.verifiedAt),
+              },
+            });
+          }
           yield* writeInvoiceProjection(tx, options.tables, {
             customerRowId: current.operation.customerId,
             invoice: evidence.invoice,
@@ -871,7 +895,7 @@ export const bindSubscriptionReconciliation = Effect.fnUntraced(function* (
           });
           // Historical settlement must not overwrite current cancellation or item
           // observations: it deliberately contains no proof of current applied terms.
-          return { changed: disconnected, result: acceptedResult };
+          return { changed: changesCoverage, result: acceptedResult };
         });
     }
 

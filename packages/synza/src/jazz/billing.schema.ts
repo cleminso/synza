@@ -87,8 +87,6 @@ export const billingTables = {
         limit: s.bigint().optional(),
         /** Allowance renewal interval, independent of billing. */
         resetInterval: s.enum("day", "week", "month", "year").optional(),
-        /** Replacement behavior; omitted metered policy resolves to Fresh. */
-        replacementPolicy: s.enum("fresh", "continue").optional(),
       },
       {
         /** Exact Plan version owning these terms. */
@@ -146,13 +144,13 @@ export const billingTables = {
         /** Internal Feature reference; must match the inclusion. */
         featureId: s.uuid(),
         // Boolean allocations have no metered accounting.
-        /** Original UTC schedule anchor; Continue preserves it. */
+        /** Original UTC schedule anchor at accepted assignment activation. */
         anchorAt: s.timestamp().optional(),
-        /** Base allocation and period identity; survives Continue replacements. */
+        /** Stable allocation identity within the current allowance period. */
         periodId: s.uuid().optional(),
         /** Calendar period number from the original schedule anchor. */
         periodOrdinal: s.bigint().optional(),
-        /** Cumulative period base consumption, including inherited consumption. */
+        /** Cumulative base consumption within the current allowance period. */
         baseConsumed: s.bigint().optional(),
         // Derive base remaining from limit and baseConsumed; do not store a second total.
         /** Current-period earning accepted; zero consumption does not prove an unearned grant. */

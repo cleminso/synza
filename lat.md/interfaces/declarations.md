@@ -34,15 +34,7 @@ The example shows the agreed base shape. Its IDs and values are illustrative.
 
 Feature declaration inputs, callable metadata, and inclusions use `kind` to distinguish Boolean and metered Features.
 
-Metered inclusions configure the limit and reset interval and accept `replacementPolicy?: "fresh" | "continue"`. Omission means Fresh. Renewal has no selector. [[catalog#Plan feature terms|Catalog terms]] owns defaults and versioning; [[allowances|Allowances]] owns outcomes.
-
-```ts
-messages({
-  limit: 2_000,
-  reset: "month",
-  replacementPolicy: "continue",
-});
-```
+Metered inclusions configure only the limit and reset interval. Replacement always uses Fresh; neither replacement nor renewal has a policy selector. Reject `replacementPolicy` inputs. [[catalog#Plan feature terms|Catalog terms]] owns versioning; [[allowances|Allowances]] owns outcomes.
 
 [[catalog#Pricing, currency, and amount units|Catalog pricing]] owns price units and currency. The declaration API does not define separate pricing or allowance rules.
 
@@ -57,4 +49,4 @@ The declaration behavior is agreed. Complete these interface details:
 - Complete TypeScript signatures.
 - Validation-error details.
 
-[[setup#Interface completion|Setup and lifecycle]] owns configuration assembly. Syntax examples use the selected replacement-policy field and do not add renewal choices.
+[[setup#Interface completion|Setup and lifecycle]] owns configuration assembly. Syntax examples add no replacement or renewal policy choices.

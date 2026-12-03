@@ -47,7 +47,7 @@ Non-null `effectiveAt` records accepted activation. Derive structural phase: `en
 
 Follow [[storage#Jazz transaction acceptance|atomic acceptance]], [[subscriptions#Purchase occupancy|occupancy]], and [[subscriptions#Same-Plan resume|resume rules]]. Store no lifecycle counters or phase column.
 
-Allowance queries select activated assignments with no cutoff and, separately, activated assignments whose cutoff is still future. Exclude zero-length retired targets before predecessor accounting. Public phase remains derived; it does not define eligibility.
+Allowance queries select activated assignments with no cutoff and, separately, activated assignments whose cutoff is still future. Exclude zero-length retired targets before accounting. Public phase remains derived; it does not define eligibility.
 
 For an activated assignment, null `coverageEndsAt` means open-ended coverage. The segment starts at `coverageStartsAt ?? effectiveAt`. Restoration retains a later start without overwriting activation. Keep `endedAt` separate; it can stop eligibility before coverage expires.
 
@@ -55,7 +55,7 @@ Retain only the current coverage segment and existing allowance accounting. Do n
 
 Null period fields mean uninitialized metered accounting; Boolean allocations have no metered period. `periodGranted` defaults to `false` and distinguishes an unearned period from an earned period, including an exhausted one. A zero balance or consumption count alone does not establish earning.
 
-`periodId` is the stable allocation identity across Continue replacements. `periodOrdinal` selects a boundary derived from `anchorAt` and the reset interval. Assignment `sourceAssignmentId` identifies the immediate predecessor for one-time consumption inheritance; no Entitlement predecessor pointer is retained.
+`periodId` identifies the current allocation period for stable consumption ordering. `periodOrdinal` selects a boundary derived from `anchorAt` and the reset interval. Assignment `sourceAssignmentId` retains replacement and provider ownership; accounting does not inherit predecessor consumption.
 
 [[storage#Exact quantity representation|Separate amounts]] preserve allocation identity without one row per amount. [[storage#Report acceptance|Storage]] owns atomic acceptance across receipts, Entitlements, and assignments.
 

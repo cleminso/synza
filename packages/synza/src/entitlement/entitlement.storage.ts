@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import type { QueryBuilder } from "jazz-tools";
-import type { JazzError, JazzTransaction, JazzWriteRejected } from "jazz-tools/effect";
+import type { JazzTransaction } from "jazz-tools/effect";
 
 import { findCustomer } from "#customer/customer.ts";
 import { SynzaError } from "#error/synzaError.ts";
@@ -9,7 +9,6 @@ import {
   currentAllowances,
   reconcileEntitlementAccounting,
   validateActivationCoverage,
-  type Predecessor,
 } from "./accounting.model.ts";
 import { accountingError, mapAllowanceError } from "./entitlement.model.ts";
 import type {
@@ -43,8 +42,6 @@ export const reconcileEntitlements = Effect.fnUntraced(function* (
     readonly asOf: Date;
   },
 ) {
-  const completed = new Map<string, Entitlement>();
-  const visiting = new Set<string>();
   const assignmentRows = new Map<string, Assignment>();
   const termRows = new Map<string, Inclusion>();
   const assignmentFor = Effect.fnUntraced(function* (id: string) {
@@ -65,101 +62,37 @@ export const reconcileEntitlements = Effect.fnUntraced(function* (
     termRows.set(id, row);
     return row;
   });
-  const persist = Effect.fnUntraced(function* (row: Entitlement) {
-    yield* tx.update(tables.synza_entitlements, row.id, {
-      anchorAt: row.anchorAt,
-      periodId: row.periodId,
-      periodOrdinal: row.periodOrdinal,
-      baseConsumed: row.baseConsumed,
-      periodGranted: row.periodGranted,
-    });
-    completed.set(row.id, row);
-  });
-  const visit = Effect.fnUntraced(function* (
-    original: Entitlement,
-    asOf: Date,
-  ): Effect.fn.Return<Entitlement, SynzaError | JazzError | JazzWriteRejected> {
-    const cached = completed.get(original.id);
-    if (cached !== undefined) return cached;
-    if (visiting.has(original.id)) return yield* Effect.fail(accountingError());
-    visiting.add(original.id);
+  const entitlements: Entitlement[] = [];
+  for (const original of options.entitlements) {
     const assignment = yield* assignmentFor(original.subscriptionId);
-    const inclusion = yield* inclusionFor(original.productFeatureId);
-    let predecessor: Predecessor | undefined;
-    if (
-      original.anchorAt === null &&
-      original.periodId === null &&
-      inclusion.replacementPolicy === "continue" &&
-      assignment.sourceAssignmentId !== null &&
-      assignment.effectiveAt !== null
-    ) {
-      const sourceAssignment = yield* assignmentFor(assignment.sourceAssignmentId);
-      // @lat: [[subscriptions#External changes]]
-      // The immutable predecessor link identifies the accepted source. Later
-      // verified termination can shorten its cutoff without changing that link.
-      if (
-        sourceAssignment.effectiveAt === null ||
-        sourceAssignment.effectiveAt > assignment.effectiveAt ||
-        sourceAssignment.endedAt === null ||
-        sourceAssignment.endedAt > assignment.effectiveAt
-      ) {
-        return yield* Effect.fail(accountingError());
-      }
-      const matches = yield* tx.all(
-        tables.synza_entitlements.where({
-          subscriptionId: sourceAssignment.id,
-          featureId: original.featureId,
-        }),
-      );
-      if (matches.length > 1 || sourceAssignment.customerId !== original.customerId)
-        return yield* Effect.fail(accountingError());
-      const source = matches[0];
-      if (source !== undefined) {
-        predecessor = {
-          // Preflight future Continue terms without earning future allocations.
-          entitlement: yield* visit(
-            source,
-            new Date(Math.min(asOf.getTime(), assignment.effectiveAt.getTime())),
-          ),
-          resetInterval: (yield* inclusionFor(source.productFeatureId)).resetInterval,
-        };
-      }
-    }
-    const reconciled = yield* Effect.try({
-      try: () =>
-        reconcileEntitlementAccounting(original, assignment, inclusion, {
-          asOf,
-          predecessor,
-        }),
-      catch: (error) => (error instanceof SynzaError ? error : accountingError()),
-    });
-    if (reconciled !== original) yield* persist(reconciled);
-    visiting.delete(original.id);
-    completed.set(original.id, reconciled);
-    return reconciled;
-  });
-  const roots: Entitlement[] = [];
-  for (const row of options.entitlements) {
-    const assignment = yield* assignmentFor(row.subscriptionId);
     // @lat: [[subscriptions#Same-Plan resume]]
-    // Retired future targets can match the ending query before their original
-    // boundary. They have no eligible interval and must not preflight a restored
-    // source or initialize target accounting.
+    // Retired future targets have no eligible interval and must not initialize accounting.
     if (
       assignment.effectiveAt !== null &&
       assignment.endedAt?.getTime() === assignment.effectiveAt.getTime()
-    ) {
-      // An initialized intermediate can have copied consumption before ending here.
-      // Keep its terms as safety evidence without visiting or initializing retired targets.
-      if (row.anchorAt !== null && row.periodId !== null) yield* inclusionFor(row.productFeatureId);
+    )
       continue;
+    const inclusion = yield* inclusionFor(original.productFeatureId);
+    const reconciled = yield* Effect.try({
+      try: () =>
+        reconcileEntitlementAccounting(original, assignment, inclusion, {
+          asOf: options.asOf,
+        }),
+      catch: (error) => (error instanceof SynzaError ? error : accountingError()),
+    });
+    if (reconciled !== original) {
+      yield* tx.update(tables.synza_entitlements, reconciled.id, {
+        anchorAt: reconciled.anchorAt,
+        periodId: reconciled.periodId,
+        periodOrdinal: reconciled.periodOrdinal,
+        baseConsumed: reconciled.baseConsumed,
+        periodGranted: reconciled.periodGranted,
+      });
     }
-    roots.push(row);
-    yield* visit(row, options.asOf);
+    entitlements.push(reconciled);
   }
   return {
-    entitlements: roots.map((row) => completed.get(row.id) ?? row),
-    entitlementsBeforeReconciliation: options.entitlements,
+    entitlements,
     assignmentRows,
     termRows,
   };
@@ -214,7 +147,6 @@ export const evaluateAllowances = Effect.fnUntraced(function* <
         reconciled.assignmentRows,
         reconciled.termRows,
         options.asOf,
-        reconciled.entitlementsBeforeReconciliation,
       ),
     catch: mapAllowanceError,
   });

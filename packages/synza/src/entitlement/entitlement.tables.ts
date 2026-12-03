@@ -1,6 +1,6 @@
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 
-import type { ResetInterval, ReplacementPolicy } from "#catalog/catalog.model.ts";
+import type { ResetInterval } from "#catalog/catalog.model.ts";
 import type { CustomerTables } from "#customer/customer.ts";
 
 type Table<
@@ -26,7 +26,6 @@ export type Inclusion = {
   readonly featureId: string;
   readonly limit: bigint | null;
   readonly resetInterval: ResetInterval | null;
-  readonly replacementPolicy: ReplacementPolicy | null;
 };
 export type Entitlement = {
   readonly id: string;

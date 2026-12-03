@@ -270,8 +270,8 @@ Do not silently round, clamp, truncate, or limit allowance to fit the storage ra
 Separate amounts avoid combined-total overflow. Native field bounds, accounting conservation, and storage growth remain separate concerns.
 
 - Verify current-period consumption, remaining units, and accepted report quantities against their source allocations or reports.
-- Continue preserves cumulative period consumption once; reconciliation must not duplicate grants or consumption. Use the owning [[allowances#Replacement policies|replacement]] and [[allowances#Renewal boundaries|renewal]] rules, not an assumed bound from the first Plan's limit.
-- Verify exact totals above signed 64-bit and repeated Continue changes. Keep native values within [[schema#Quantity fields|their field range]]. JSON text does not impose that range.
+- Reconciliation must not duplicate grants or consumption. [[allowances#Replacement policies|Fresh replacement]] creates target accounting without inheriting source totals; same-assignment restoration preserves current-period consumption.
+- Verify exact totals above signed 64-bit and repeated renewal or restoration. Keep native values within [[schema#Quantity fields|their field range]]. JSON text does not impose that range.
 - Allocation separation does not bound period ordinals, retained history, or the cost of calculating totals.
 
 If a period ordinal cannot fit its persisted field, fail atomically with an operational error and preserve existing records. Never wrap or reset the ordinal to fit storage. This defensive range check adds no exhaustion or recovery subsystem and must not become a business refusal.

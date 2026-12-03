@@ -11,7 +11,6 @@ export type {
   BillingInterval,
   FeatureInclusion,
   PlanDeclaration,
-  ReplacementPolicy,
   ResetInterval,
   RetainedPlanVersion,
   PlanFields,

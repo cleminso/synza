@@ -3,7 +3,6 @@ export type {
   BillingInterval,
   FeatureInclusion,
   PlanDeclaration,
-  ReplacementPolicy,
   ResetInterval,
 } from "./catalog/catalog.model.ts";
 export { SynzaError } from "./error/synzaError.ts";

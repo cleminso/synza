@@ -11,7 +11,6 @@ const isAllowanceTerms = Schema.is(
   Schema.Struct({
     limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0)),
     reset: Schema.Literals(resetIntervals),
-    replacementPolicy: Schema.Literals(["fresh", "continue"]),
   }),
 );
 const isPlanMetadata = Schema.is(
@@ -29,7 +28,6 @@ const isPrice = Schema.is(
 );
 
 export type ResetInterval = (typeof resetIntervals)[number];
-export type ReplacementPolicy = "fresh" | "continue";
 export type BillingInterval = "month" | "year";
 
 export class CatalogValidationError extends Error {
@@ -49,7 +47,6 @@ export type FeatureInclusion<Id extends string = string> =
       readonly unit: string;
       readonly limit: number;
       readonly reset: ResetInterval;
-      readonly replacementPolicy: ReplacementPolicy;
     };
 
 function declareInclusion<T extends FeatureInclusion>(inclusion: T): Readonly<T> {
@@ -66,7 +63,6 @@ type BooleanFeature<Id extends string> = {
 type AllowanceTerms = {
   readonly limit: number;
   readonly reset: ResetInterval;
-  readonly replacementPolicy?: ReplacementPolicy | undefined;
 };
 
 type MeteredFeature<Id extends string> = {
@@ -119,20 +115,18 @@ export function feature(options: {
   }
 
   // @lat: [[catalog#Plan feature terms]]
-  // Resolve Fresh before version comparison.
   const include = (terms: AllowanceTerms) => {
     if (
       !terms ||
       typeof terms !== "object" ||
-      Object.keys(terms).some(
-        (key) => key !== "limit" && key !== "reset" && key !== "replacementPolicy",
-      )
+      "replacementPolicy" in terms ||
+      Object.keys(terms).some((key) => key !== "limit" && key !== "reset")
     ) {
       throw new CatalogValidationError(`Invalid allowance terms for Feature "${id}".`);
     }
-    const { limit, reset, replacementPolicy = "fresh" } = terms;
+    const { limit, reset } = terms;
     // Validate captured fields: the input may be an array or inherit its terms.
-    if (!isAllowanceTerms({ limit, reset, replacementPolicy })) {
+    if (!isAllowanceTerms({ limit, reset })) {
       throw new CatalogValidationError(`Invalid allowance terms for Feature "${id}".`);
     }
     return declareInclusion({
@@ -142,7 +136,6 @@ export function feature(options: {
       unit,
       limit,
       reset,
-      replacementPolicy,
     } as const);
   };
   return Object.freeze(Object.assign(include, { id, kind, unit }));
@@ -286,7 +279,6 @@ export type InclusionFields = {
   featureId: string;
   limit: bigint | null;
   resetInterval: ResetInterval | null;
-  replacementPolicy: ReplacementPolicy | null;
 };
 
 export type RetainedPlanVersion = {
@@ -384,19 +376,11 @@ function sameInclusions(
 ) {
   if (stored.length !== desired.size) return false;
   const seen = new Set<string>();
-  for (const { featureId, limit, resetInterval, replacementPolicy } of stored) {
+  for (const { featureId, limit, resetInterval } of stored) {
     if (seen.has(featureId)) return false;
     const inclusion = desired.get(featureId);
     if (!inclusion) return false;
-    // @lat: [[catalog#Plan feature terms]]
-    // Historical omission still means Fresh, not a changed inclusion.
-    const policy = limit === null ? replacementPolicy : (replacementPolicy ?? "fresh");
-    if (
-      limit !== inclusion.limit ||
-      resetInterval !== inclusion.resetInterval ||
-      policy !== inclusion.replacementPolicy
-    )
-      return false;
+    if (limit !== inclusion.limit || resetInterval !== inclusion.resetInterval) return false;
     seen.add(featureId);
   }
   return true;

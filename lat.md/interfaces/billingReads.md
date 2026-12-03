@@ -91,7 +91,7 @@ Return currently eligible Entitlements, including exhausted metered allocations 
 
 Apply [[storage#Allowance evaluation|lazy renewal]] inside the same accepted transaction as the summary. This maintenance does not consume units. Do not maintain allocations for Customers whose removal is in progress.
 
-Metered `limit` is the assigned recurring allowance; `remaining` is the allocation's current available units. Boolean presence represents eligible access and has no quantity fields. Do not add carryover, expiry details, or derived usage. Continue retains scoped consumption under [[allowances#Replacement policies|replacement rules]]; it does not roll unused units into another period.
+Metered `limit` is the assigned recurring allowance; `remaining` is the allocation's current available units. Boolean presence represents eligible access and has no quantity fields. Do not add carryover, expiry details, or derived usage. [[allowances#Replacement policies|Fresh replacement]] does not carry source units into the target.
 
 ## Financial responsibilities
 

@@ -81,7 +81,7 @@ Same-Plan selection retains its assigned version and currency even if a newer ve
 
 Separately selectable monthly and yearly offers use different logical Plans in the same Group. Publishing a new interval for the same logical Plan does not migrate its existing assignments. The same-Plan rule still keeps their captured version.
 
-At accepted replacement, apply the target inclusion's [[allowances#Replacement policies|replacement policy]]. A higher target price does not promise a full fresh allowance. The billing-period end is not an allowance reset boundary unless their schedules align.
+At accepted replacement, apply [[allowances#Replacement policies|Fresh accounting]] once. The billing-period end is not an allowance reset boundary unless their schedules align.
 
 Scheduling does not grant target access. At the scheduled boundary, activation still requires verified target terms and required payment. An annual billing Plan can continue to renew its allowance monthly; billing-interval selection does not itself change allowance-reset terms.
 
@@ -148,7 +148,7 @@ An immediate upgrade between paid Plans in the same currency uses different char
 
 Resolve an unpaid invoice for the prepared source period before applying either upgrade; do not credit unpaid service time. Keep that original source period and anchor frozen for credit and correlation. Local replacement requires the exact intended invoice's paid outcome and applied target terms under [[subscriptions#Qualifying settlement|qualifying settlement]].
 
-[[stripe#Payment coverage evidence|Stripe payment evidence]] owns target-period verification. The old source end does not define the new target period. A billing-anchor reset does not select or reset allowance clocks; apply [[allowances#Replacement policies|Fresh or Continue]] independently.
+[[stripe#Payment coverage evidence|Stripe payment evidence]] owns target-period verification. The old source end does not define the new target period. A billing-anchor reset does not select allowance clocks; [[allowances#Replacement policies|Fresh accounting]] starts the target allowance at accepted activation.
 
 [[subscriptions#Plan selection|Scheduled changes]] and [[subscriptions#Cross-currency replacement|cross-currency replacement]] keep their separate rules. Financial proration does not select allowance replacement.
 
@@ -162,14 +162,14 @@ Selecting a different paid Plan in another currency requires a new provider subs
 - Failed or uncertain source cancellation leaves replacement pending. Target renewal charges may continue without automatic cancellation or compensation. The target grants nothing; source access follows [[subscriptions#Scheduled activation without grace|verified-coverage and no-grace rules]].
 - Reject conflicting subscription changes to the affected assignment or Customer Group. Do not implicitly supersede pending or future work. Unrelated Groups, reads, checks, and reports remain available.
 - Close unpaid attempts only on verified terminal evidence excluding payment or later completion. Abandonment, browser cancellation, return URLs, and timeouts are not proof. Closure permits a new authorized attempt.
-- Before first activation, verify current target eligibility and payment. Activate prospectively when local activation is accepted. Accept assignment replacement, allowance effects, and outcome [[storage#Jazz transaction acceptance|atomically]]; apply [[allowances#Replacement policies|Fresh or Continue]] once.
+- Before first activation, verify current target eligibility and payment. Activate prospectively when local activation is accepted. Accept assignment replacement, allowance effects, and outcome [[storage#Jazz transaction acceptance|atomically]]; apply [[allowances#Replacement policies|Fresh accounting]] once.
 - Replay returns the accepted outcome without repeating provider work or allocations. Stale deliveries cannot restore the source or overwrite its successor.
 
 [[selectPlan#Cross-currency replacement|The journey]] owns Checkout sequencing; [[provider#Cross-currency verification|Provider]] owns evidence. [[purchases|Purchases]] owns identity, unchanged-intent reentry, and replay retention.
 
 ## Plan selection examples
 
-These examples cover each selection case within one Group. Plan names, prices, and dates are illustrative. They describe timing; the target replacement policy determines allowance treatment.
+These examples cover each selection case within one Group. Plan names, prices, and dates are illustrative. They describe timing; Fresh accounting determines allowance treatment.
 
 Paid activation examples assume target terms and required payment are verified at the stated activation instant. Failed, delayed, or uncertain scheduled activation follows the [[subscriptions#Scheduled activation without grace|no-grace access rules]]. Implement and verify the integration's evidence and recovery mappings.
 
@@ -208,7 +208,7 @@ Two different Free Plans can replace each other without waiting for a paid billi
 - The Customer requests Community Free on June 20.
 - Synza accepts the replacement on June 20; no provider payment is required.
 
-**Result:** Community Free becomes current on June 20. Its inclusion terms and replacement policies determine allowance treatment.
+**Result:** Community Free becomes current on June 20 with one Fresh allocation under each metered inclusion's terms.
 
 ### Free to paid
 
@@ -286,7 +286,7 @@ A higher annual amount starts an immediate payment-gated replacement. Compare th
 - Stripe credits unused paid monthly time and invoices a full annual target period starting June 20.
 - Assume the exact invoice's paid outcome and applied target terms are verified for activation on June 20.
 
-**Result:** Pro Annual becomes current on June 20. Its billing anchor resets to June 20, not July 10. Apply Fresh or Continue independently of that billing anchor.
+**Result:** Pro Annual becomes current on June 20. Its billing anchor resets to June 20, not July 10. Fresh allowance starts at accepted activation under its independently configured reset interval.
 
 ### Yearly paid Plan to monthly paid Plan, same currency
 
@@ -312,7 +312,7 @@ A lower monthly amount waits for the current annual period to end. A higher mont
 
 **Result:** Monthly becomes current on June 20 with a new billing anchor. The amount comparison is 50 > 20; neither interval direction nor monthly-equivalent ranking selects timing.
 
-Allowance renewal can remain monthly, subject to the target Feature terms and replacement policy.
+Allowance renewal can remain monthly under the target Feature terms. Fresh accounting starts its schedule at accepted activation.
 
 ### Different paid Plan in another currency
 
@@ -367,9 +367,9 @@ For a newly activating scheduled target, the effective activation instant is the
 | [Verified activation accepted at or after the scheduled boundary](../journeys/selectPlan.md#verified-activation-accepted-at-or-after-the-scheduled-boundary) | Activate at that first acceptance instant. Do not backdate newly accepted activation to the scheduled boundary or provider billing date. |
 | [Activation already accepted](../journeys/selectPlan.md#activation-already-accepted) | Retain the accepted effective instant. Delayed maintenance, a retry, or another notification does not create a new activation. |
 
-The target is not eligible before its effective activation instant. Do not issue target allocations for periods that ended before that instant or automatically compensate the preactivation gap. Units retained from the source under Continue are not missed target allocations.
+The target is not eligible before its effective activation instant. Do not issue target allocations for periods that ended before that instant or automatically compensate the preactivation gap.
 
-An inherited allowance period can start before target activation; that does not create earlier target access. Apply the configured [[allowances#Replacement policies|replacement policy]] at activation. Existing accepted eligibility and ordinary [[allowances#Renewal boundaries|renewal catch-up]] remain unchanged.
+Apply [[allowances#Replacement policies|Fresh accounting]] at activation. Existing accepted eligibility and ordinary [[allowances#Renewal boundaries|lazy renewal]] remain unchanged.
 
 These rules cover a newly activating scheduled target. They do not choose compensation or rewrite provider billing periods. [[subscriptions#Late confirmation of existing coverage|Late confirmation of an existing assignment]] follows a separate rule.
 
@@ -405,24 +405,20 @@ These access results do not classify delayed confirmation as payment failure. Wh
 
 ## Late confirmation of existing coverage
 
-Late verification can establish missed eligible renewals for an already accepted assignment. It does not backdate a new scheduled target's activation.
+Late confirmation can establish current service for an existing accepted assignment. It does not reconstruct past access or missed allowance periods.
 
-Require evidence of exact uninterrupted historical coverage and applicable terms for that existing assignment. Payment alone does not prove continuity. Exclude coverage gaps and periods superseded by another assignment.
+Extending accepted coverage requires verified current applied terms and qualifying service covering local acceptance. Preserve the accepted coverage start while access remains unexpired. Once access has expired, use [[subscriptions#Prospective coverage restoration|prospective restoration]], even when invoice periods touch or overlap.
 
-Extend only a currently effective assignment. Evidence must overlap or touch its accepted coverage end. Older evidence cannot shorten coverage. Extension must not reset consumption or refill an earned period.
+Extend only the current assignment before its accepted termination cutoff. Older evidence cannot shorten coverage, revive a superseded assignment, or refill an earned period. A valid historical invoice can complete financial observation without changing access.
 
-Missing earlier coverage does not establish nonpayment. A verified current paid period can use [[subscriptions#Prospective coverage restoration|prospective restoration]] without earlier continuity proof. Already blocked work is not automatically retried. Late evidence cannot extend an assignment after its accepted end.
-
-Established historical eligibility feeds [[allowances#Renewal boundaries|allowance catch-up]]. That contract owns current-period remaining allowance, earning once, and preservation of accepted reports and consumption effects.
-
-For example, late verification of uninterrupted coverage across two missed monthly resets can establish eligibility at both boundaries. A newly accepted scheduled target still starts prospectively.
+Missing earlier evidence does not establish nonpayment. Do not reconstruct continuity, repair past gaps, or automatically retry work refused during the gap. Preserve [[allowances#Renewal boundaries|current-period accounting]] and accepted report results.
 
 ## Prospective coverage restoration
 
 Verified current paid service can restore the same current assignment without establishing continuity across its preceding unverified interval.
 
 - Verify the bound Customer, provider Subscription, exact version, currently applied terms, and qualifying paid service period. That period must cover local acceptance.
-- Reconcile allowance accounting under the old segment before changing coverage. Start the new segment at acceptance; never move its start backward from older evidence.
+- Reconcile allowance accounting under the old segment before changing coverage. If accepted coverage has expired, start the new segment at acceptance regardless of invoice adjacency. Never move its start backward from older evidence.
 - Retain assignment identity, original activation, provider ownership, allowance anchor, and current-period consumption. Grant the current unearned period once; never refill an earned or exhausted period.
 - Preserve the current period identity after ordinary reconciliation. A reset that advanced the period has its own identity; do not restore the previous period's identity or unused units.
 - Respect an accepted future cutoff. A source remains eligible for restoration before that cutoff, but cannot revive at or after it. Preserve future intent and unrelated assignments.
@@ -436,6 +432,6 @@ Transition outcomes are agreed. Interface completion and technical evidence mapp
 
 [[purchases|Purchases]] owns purchase request identity and reentry. [[billingApi#Interface completion|Billing API]] covers public types and wiring. Grouped source selection is automatic, not a host-supplied source choice.
 
-[[allowances#Replacement policies|Allowances]] owns supported replacement outcomes and compatibility. [[catalog#Plan feature terms|Catalog terms]] owns the defaults; do not redefine replacement policy as subscription transition policy.
+[[allowances#Replacement policies|Allowances]] owns Fresh replacement outcomes. [[catalog#Plan feature terms|Catalog terms]] owns inclusion limits and reset intervals; accounting does not select subscription transition timing.
 
 [[provider#Dedicated integrations|Dedicated integrations]] own technical evidence mappings. [[stripe#Payment coverage evidence|Stripe coverage]] and [[stripe#Operation identity and correlation|operation correlation]] track its remaining questions.

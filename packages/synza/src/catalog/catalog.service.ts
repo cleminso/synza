@@ -199,11 +199,10 @@ const prepareVersions = Effect.fnUntraced(function* (
       plan.includes.map((feature) => [
         feature.id,
         feature.kind === "boolean"
-          ? { limit: null, resetInterval: null, replacementPolicy: null }
+          ? { limit: null, resetInterval: null }
           : {
               limit: BigInt(feature.limit),
               resetInterval: feature.reset,
-              replacementPolicy: feature.replacementPolicy,
             },
       ]),
     );

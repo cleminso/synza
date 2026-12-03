@@ -121,16 +121,16 @@ Concurrent reports follow [[storage#Report acceptance|one valid acceptance order
 
 ### Report before or after replacement
 
-Accepted business order determines the outcome under [[allowances#Replacement policies|Continue]].
+Accepted business order determines which allocation serves a new report under [[allowances#Replacement policies|Fresh replacement]].
 
-**Request:** Report 7 units while an eligible Continue replacement lowers the current-period base allowance from 10 to 5.
+**Request:** Report 7 units while an eligible replacement changes the allowance from 10 to 5.
 
 **Example flow:**
 - Start mid-period with no prior consumption and no other eligible allocations. Both versions use the same Feature and reset interval.
-- Report first: accept the 7-unit deduction, then accept Continue with target limit 5.
-- Alternatively, from the same starting state, accept Continue first, then evaluate the 7-unit report.
+- Report first: accept the 7-unit source deduction, then grant the target limit of 5 once.
+- Alternatively, from the same starting state, accept replacement first, then evaluate the 7-unit report.
 
-**Result:** Report first succeeds; Continue retains 7 base units consumed and leaves `max(0, 5 - 7) = 0` available. Replacement first leaves 5 available and the report is refused. Do not mix the old balance check with the new accounting state or rewrite an accepted deduction.
+**Result:** Report first succeeds and the target has 5 Fresh units. Replacement first leaves 5 available and the report is refused. Retrying the successful report does not consume target units. Do not mix the old balance check with the new accounting state or rewrite an accepted deduction.
 
 ### Replay after cancellation
 

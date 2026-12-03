@@ -306,11 +306,11 @@ Client inputs omit `customerId`; trusted server counterparts add it and bypass `
 
 ## Allowance configuration
 
-The host configures the limit, reset interval, and replacement policy in each metered Plan inclusion. Synza enforces these terms; the host does not implement their accounting. Renewal has no selector.
+The host configures the limit and reset interval in each metered Plan inclusion. Synza enforces these terms; the host does not implement their accounting. Replacement always uses Fresh. Renewal has no selector.
 
 [[declarations|Declarations]] owns the Feature and Plan API. [[catalog#Plan feature terms|Catalog terms]] owns defaults and versioning. [[allowances|Allowances]] owns renewal and replacement outcomes.
 
-The target version's [[allowances#Replacement policies|replacement policy]] applies when entering from another assignment. Neither the transition Caller nor consumption calls select it. Host-provided Customer-facing terms must explain the [[selectPlan#Supported scenarios|allowance effects]] before commitment. No allowance-preview API is selected.
+Follow [[allowances#Replacement policies|replacement accounting]]. Host-provided Customer-facing terms must explain the [[selectPlan#Supported scenarios|allowance effects]] before commitment. No allowance-preview API is selected.
 
 ## Allowance checks and reporting
 

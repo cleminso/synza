@@ -1,6 +1,5 @@
 import { Schema } from "effect";
 
-import type { ResetInterval } from "#catalog/catalog.model.ts";
 import { SynzaError } from "#error/synzaError.ts";
 import { nonnegativeCounter } from "#jazz/quantity.ts";
 
@@ -15,7 +14,6 @@ export function currentAllowances(
   assignments: ReadonlyMap<string, Assignment>,
   inclusions: ReadonlyMap<string, Inclusion>,
   asOf: Date,
-  entitlementsBeforeReconciliation: readonly Entitlement[] = entitlements,
 ) {
   const allocations: MeteredAllowance[] = [];
   let booleanAccess = false;
@@ -34,35 +32,7 @@ export function currentAllowances(
       a.allocationAt.getTime() - b.allocationAt.getTime() ||
       (a.allocationId < b.allocationId ? -1 : a.allocationId > b.allocationId ? 1 : 0),
   );
-  // @lat: [[storage#Report acceptance]]
-  // A clock/state mismatch must not change consumption already copied by Continue.
-  // This pass can initialize targets; only prior initialization proves an earlier copy.
-  // Include zero-length intermediates excluded from usable allocations.
-  const unsafeSourceEntitlementIds = new Set<string>();
-  for (const target of entitlementsBeforeReconciliation) {
-    if (!isMeteredEntitlement(target)) continue;
-    const assignment = assignments.get(target.subscriptionId);
-    const terms = inclusions.get(target.productFeatureId);
-    if (
-      assignment === undefined ||
-      terms === undefined ||
-      assignment.customerId !== target.customerId ||
-      terms.planVersionId !== assignment.planVersionId ||
-      terms.featureId !== target.featureId
-    )
-      throw accountingError();
-    if (assignment.sourceAssignmentId === null || terms.replacementPolicy !== "continue") continue;
-    for (const source of entitlements) {
-      if (
-        source.subscriptionId === assignment.sourceAssignmentId &&
-        source.customerId === target.customerId &&
-        source.featureId === target.featureId &&
-        assignments.get(source.subscriptionId)?.endedAt != null
-      )
-        unsafeSourceEntitlementIds.add(source.id);
-    }
-  }
-  return { allocations, booleanAccess, unsafeSourceEntitlementIds };
+  return { allocations, booleanAccess };
 }
 
 function validDate(value: Date): Date {
@@ -124,21 +94,14 @@ function remaining(row: Entitlement, limit: bigint): bigint {
   return granted > row.baseConsumed ? granted - row.baseConsumed : 0n;
 }
 
-// Evaluation supplies the scoped, reconciled source; accounting checks continuation terms.
-export type Predecessor = {
-  readonly entitlement: Entitlement;
-  readonly resetInterval: ResetInterval | null;
-};
-
 // @lat: [[allowances#Replacement policies]]
-// Inherit the immediate predecessor's cumulative count once, never a sum of its chain.
+// Each new assignment starts its own allowance at accepted activation.
 export function reconcileEntitlementAccounting(
   original: Entitlement,
   assignment: Assignment,
   terms: Inclusion,
   options: {
     readonly asOf: Date;
-    readonly predecessor?: Predecessor | undefined;
   },
 ): Entitlement {
   validDate(options.asOf);
@@ -165,18 +128,6 @@ export function reconcileEntitlementAccounting(
   }
   nonnegativeCounter(terms.limit);
   if (terms.resetInterval === null) throw accountingError();
-  const source = options.predecessor;
-  // Check future Continue terms without allocating before accepted activation.
-  if (
-    terms.replacementPolicy === "continue" &&
-    source !== undefined &&
-    (source.resetInterval !== terms.resetInterval || source.entitlement.anchorAt === null)
-  ) {
-    throw new SynzaError({
-      code: "INVALID_INPUT",
-      message: "Incompatible allowance continuation.",
-    });
-  }
   if (assignment.effectiveAt === null || options.asOf < validDate(assignment.effectiveAt))
     return original;
   let row = original;
@@ -185,22 +136,6 @@ export function reconcileEntitlementAccounting(
       throw accountingError();
     const initial = initialMeteredAllowance(assignment.effectiveAt, crypto.randomUUID());
     row = { ...row, ...initial };
-    if (terms.replacementPolicy === "continue" && source !== undefined) {
-      const predecessor = source.entitlement;
-      if (!isMeteredEntitlement(predecessor)) throw accountingError();
-      nonnegativeCounter(predecessor.baseConsumed);
-      const ordinal = nonnegativeCounter(
-        periodOrdinalAt(predecessor.anchorAt, terms.resetInterval, assignment.effectiveAt),
-      );
-      if (predecessor.periodOrdinal > ordinal) throw accountingError();
-      row = {
-        ...row,
-        anchorAt: predecessor.anchorAt,
-        periodOrdinal: ordinal,
-        periodId: predecessor.periodOrdinal === ordinal ? predecessor.periodId : initial.periodId,
-        baseConsumed: predecessor.periodOrdinal === ordinal ? predecessor.baseConsumed : 0n,
-      };
-    }
   }
   if (!isMeteredEntitlement(row)) throw accountingError();
   validDate(row.anchorAt);

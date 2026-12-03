@@ -178,8 +178,8 @@ const summarizeCustomer = Effect.fnUntraced(function* (
   const entitlements: EntitlementSummary[] = [];
   if (customer.removalId === null) {
     const roots: Entitlement[] = [];
-    // Reconcile current and accepted future assignments together, preserving Continue
-    // dependencies. Unactivated scheduled targets have no allocations to earn.
+    // Reconcile current and accepted future assignments without earning before activation.
+    // Unactivated scheduled targets have no allocations to earn.
     for (const { assignment } of assignments) {
       if (assignment.effectiveAt === null) continue;
       roots.push(

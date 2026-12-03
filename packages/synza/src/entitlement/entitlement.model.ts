@@ -61,11 +61,7 @@ export function checkAllowance(
 
 // @lat: [[allowances#Safety requirements]]
 // Decide the full report before staging any deduction. A refusal changes no balance.
-export function prepareConsumption(
-  allocations: readonly MeteredAllowance[],
-  amount: bigint,
-  unsafeSourceEntitlementIds?: ReadonlySet<string>,
-) {
+export function prepareConsumption(allocations: readonly MeteredAllowance[], amount: bigint) {
   const available = allocations.reduce((sum, allocation) => sum + allocation.remaining, 0n);
   const success = available >= amount;
   let needed = success ? amount : 0n;
@@ -75,14 +71,6 @@ export function prepareConsumption(
     const quantity = allocation.remaining < needed ? allocation.remaining : needed;
     if (quantity === 0n) continue;
     const entitlement = allocation.entitlement;
-    // @lat: [[storage#Report acceptance]]
-    // Refusals and unused sources are safe; only an actual deduction can lose inheritance.
-    if (unsafeSourceEntitlementIds?.has(entitlement.id)) {
-      throw new SynzaError({
-        code: "CONFLICT",
-        message: "Allowance consumption was already inherited by a Continue successor.",
-      });
-    }
     updates.push({
       entitlementId: entitlement.id,
       baseConsumed: entitlement.baseConsumed + quantity,

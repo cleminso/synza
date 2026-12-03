@@ -48,7 +48,7 @@ A Plan packages Features and pricing. Each Plan version captures the terms of it
 
 - Metered inclusions require a positive safe-integer numeric limit and a reset interval of `day`, `week`, `month`, or `year`. Different Plans can give the same Feature different terms.
 - The limit and reset interval belong to the Plan version, not the reusable Feature identity. [[allowances#Renewal|Renewal]] replaces unused units at each eligible reset without a policy selector.
-- Each target metered inclusion can select its [[allowances#Replacement policies|replacement policy]]. This controls entry from another assignment, not renewal. Replacement policy belongs to the target Plan version; the transition Caller does not select it. Omitted replacement policy means Fresh. Continue is opt-in. Resolve that default before version comparison or publication.
+- Every replacement uses [[allowances#Replacement policies|Fresh accounting]]. Inclusions retain no replacement-policy selector. Neither declarations nor transition Callers select another behavior.
 - Boolean inclusions provide access without a metered balance and accept no allowance configuration.
 - A metered limit is an allowance, not a unit usage price. Reporting consumption does not itself request a provider charge.
 - [[allowances|Customer entitlements]] hold individual allocations. Effective access and available balance are derived from eligible allocations, not stored in the catalog.
@@ -97,7 +97,7 @@ Create a new version when any of these terms change:
 - Group membership or default status.
 - Normalized price, currency, or billing interval.
 - Resolved tax treatment.
-- Included Features or their inclusion terms, including limits, reset intervals, and replacement policies.
+- Included Features or their inclusion terms, including limits and reset intervals.
 
 Inclusion order does not matter. Name-only changes update display metadata without creating a version. Changes that normalize to the same price do not create a price-based version.
 
@@ -142,7 +142,7 @@ Reject invalid catalog declarations before persistence or provider work. These r
 - Reject duplicate Feature inclusions within one Plan, even when their kinds or terms match.
 - Reject conflicting Feature kinds for the same ID, including a conflict with an existing registered Feature.
 
-Validate inclusion limits, reset intervals, and [[allowances#Replacement policies|replacement policies]] before comparing or publishing versions. Do not drop rejected parameters to make a declaration valid.
+Validate inclusion limits and reset intervals before comparing or publishing versions. Replacement uses [[allowances#Replacement policies|Fresh accounting]]. Reject removed or unknown inputs rather than dropping them to make a declaration valid.
 
 ## Related work
 

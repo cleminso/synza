@@ -121,7 +121,7 @@ export const publish = Effect.fn("synza.publish")(function* (options: {
       yield* Console.log(
         feature.kind === "boolean"
           ? `  ${feature.id}: enabled`
-          : `  ${feature.id}: ${feature.limit} ${feature.unit}/${feature.reset}; replacement: ${feature.replacementPolicy}`,
+          : `  ${feature.id}: ${feature.limit} ${feature.unit}/${feature.reset}`,
       );
     }
   }
