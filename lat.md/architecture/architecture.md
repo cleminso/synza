@@ -7,7 +7,7 @@ This view assigns responsibilities and explains execution guarantees. It answers
 The topic contracts own architecture decisions and their rationale. This index owns guidance for writing them.
 
 - [[boundaries|Boundaries]] — Host, Synza, Jazz, and provider responsibilities.
-- [[application|Application composition]] — Proposed whole-codebase composition, explicit knowledge, and acceptance interfaces.
+- [[application|Application composition]] — Application capabilities, explicit knowledge, and acceptance interfaces.
 - [[authorization|Authorization]] — Caller identity, action authorization, and data permissions.
 - [[storage|Storage]] — Authority, atomic acceptance, migrations, and resource ownership.
 - [[deployment|Deployment]] — Database versus processor hosting, activation, and the selected runtime.

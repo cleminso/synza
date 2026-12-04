@@ -26,14 +26,15 @@ export const publish = Effect.fn("synza.publish")(function* (options: {
       }),
     );
   }
-  const loaded = yield* Effect.tryPromise({
-    try: () => loadConfiguration(options.config),
-    catch: (cause) =>
-      new SynzaError({
-        code: "INVALID_INPUT",
-        message: cause instanceof Error ? cause.message : "Cannot load billing configuration.",
-      }),
-  });
+  const loaded = yield* loadConfiguration(options.config).pipe(
+    Effect.mapError(
+      (cause) =>
+        new SynzaError({
+          code: "INVALID_INPUT",
+          message: cause instanceof Error ? cause.message : "Cannot load billing configuration.",
+        }),
+    ),
+  );
   const { billingOptions, definition } = loaded;
   const catalog = definition.payment.catalog;
   if (!catalog) {

@@ -30,12 +30,12 @@ Separate resource management, store choice, and authority acceptance from billin
 
 The mode identifies who manages the Jazz instance. It does not change data ownership, store placement, or the billing method contract.
 
-| Concern | Host-managed Jazz | Synza-managed Jazz |
-| --- | --- | --- |
-| Instance | Host supplies its existing Jazz instance. | Host supplies a Synza storage configuration object; Synza creates the Jazz instance. |
-| Schema and migrations | Host supplies the complete generated app and owns its whole-app migration history. | Synza supplies its complete generated billing app and owns its migration history. |
-| Permissions | Host composes generated billing deny rules with its app permissions, preserving server-only billing access. | Synza manages server-only billing permissions. |
-| Startup and cleanup | Host manages the instance lifecycle. Synza does not close it. | Synza initializes and closes the resources it creates. |
+| Concern               | Host-managed Jazz                                                                                           | Synza-managed Jazz                                                                   |
+| --------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Instance              | Host supplies its existing Jazz instance.                                                                   | Host supplies a Synza storage configuration object; Synza creates the Jazz instance. |
+| Schema and migrations | Host supplies the complete generated app and owns its whole-app migration history.                          | Synza supplies its complete generated billing app and owns its migration history.    |
+| Permissions           | Host composes generated billing deny rules with its app permissions, preserving server-only billing access. | Synza manages server-only billing permissions.                                       |
+| Startup and cleanup   | Host manages the instance lifecycle. Synza does not close it.                                               | Synza initializes and closes the resources it creates.                               |
 
 Both modes keep billing database access server-side. Billing HTTP commands do not require mounting Jazz's browser transport. [[authorization#Native data access|Authorization]] owns direct-query denials and host exposure of server results.
 
@@ -109,12 +109,12 @@ SQLite is the basic documentation example, not an automatic fallback. [[setup#In
 
 The factory calls below are native Jazz interfaces. Synza-managed hosts use storage configuration objects, not these factory calls.
 
-| Store | Core placement | Requirements | Jazz interface |
-| --- | --- | --- | --- |
-| SQLite | Embedded in the backend process | Supported native runtime, writable durable directory; one process per directory. No host-supplied Jazz credentials. | `sqlite({ path: "./data/billing" })` |
-| Memory | Embedded in the backend process | Supported native runtime; data and app identity are temporary. Use for development, tests, and disposable environments, not durable production billing. | `memory()` |
-| Remote | Existing separate core | Core URL, app ID, server-side secret or workload credential provider, network access, and required transport support. | `remote({ url, appId, secret })` or `remote({ url, appId, backendCredential })` |
-| Vercel | Vercel Sandbox with persistent Drive | Environment-specific namespace, region, Vercel dependencies, native-module setup, and deployment credentials. Daemon compatibility remains proposed. | `vercel({ namespace, region: "iad1" })` |
+| Store  | Core placement                       | Requirements                                                                                                                                            | Jazz interface                                                                  |
+| ------ | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| SQLite | Embedded in the backend process      | Supported native runtime, writable durable directory; one process per directory. No host-supplied Jazz credentials.                                     | `sqlite({ path: "./data/billing" })`                                            |
+| Memory | Embedded in the backend process      | Supported native runtime; data and app identity are temporary. Use for development, tests, and disposable environments, not durable production billing. | `memory()`                                                                      |
+| Remote | Existing separate core               | Core URL, app ID, server-side secret or workload credential provider, network access, and required transport support.                                   | `remote({ url, appId, secret })` or `remote({ url, appId, backendCredential })` |
+| Vercel | Vercel Sandbox with persistent Drive | Environment-specific namespace, region, Vercel dependencies, native-module setup, and deployment credentials. Daemon compatibility remains proposed.    | `vercel({ namespace, region: "iad1" })`                                         |
 
 Embedded means the core runs inside the backend process, not that writes bypass sync. A remote core runs separately; Synza closes its connection, not the remote service. An in-memory session can connect to a persistent authority.
 
@@ -164,7 +164,7 @@ Authority acceptance concerns the selected authority, not a replication quorum. 
 
 Synza's [[boundaries#Execution layers|shared Effect implementation]] uses Jazz's Effect serializable transaction helper for acceptance. Synza's Promise wrapper waits for that same operation; it does not open a second transaction. The [billing transaction helper](../../packages/synza/src/jazz/billingTransaction.ts) retries confirmed conflicts at most three times. Provider calls and host notifications stay outside that retry scope.
 
-[[storage#Customer setup acceptance|Setup]] and [[storage#Report acceptance|reporting]] own the required atomic changes. [Storage error classification](../../packages/synza/src/error/billingStorageError.ts) and retained-report reconciliation are implemented. Other operations retain their own recovery boundaries; complete integration verification remains open.
+[[storage#Customer setup acceptance|Setup]] and [[storage#Report acceptance|reporting]] own the required atomic changes. [Legacy storage error classification](../../packages/synza/src/errors/storage.ts) and retained-report reconciliation are implemented. Other operations retain their own recovery boundaries; complete integration verification remains open.
 
 Evidence: Jazz's [Promise transaction helper](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/src/runtime/db.ts), [serializable result waiting](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/src/runtime/client.ts), and [Effect transaction helper](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/src/effect/jazz.ts) distinguish these mechanisms. They do not establish verified Synza transaction composition.
 

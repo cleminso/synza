@@ -3,17 +3,17 @@ import type { WasmSchema, schema as s } from "jazz-tools";
 import type { CreateJazzOptions, Jazz } from "jazz-tools/backend";
 import type { JazzDb } from "jazz-tools/effect";
 
-import type { PlanDeclaration, RetainedPlanVersion } from "#catalog/catalog.model.ts";
-import { SynzaError } from "#error/synzaError.ts";
-import type { BillingHttpHandler } from "#http/billing.handler.ts";
+import type { PlanDeclaration } from "#catalog/declarations.ts";
+import type { RetainedPlanVersion } from "#catalog/versions.ts";
+import type { SubscriptionCallbacks } from "#customers/notify.ts";
+import { SynzaError } from "#errors/synzaError.ts";
 import { billingTables } from "#jazz/billing.schema.ts";
-import type { SubscriptionCallbacks } from "#subscription/callbacks.service.ts";
+import type { startSynzaRuntime } from "#runtime/admission.ts";
+import type { SynzaContext, SynzaIntegration } from "#runtime/bind.ts";
+import type { BillingHttpHandler } from "#transport/handler.ts";
 
-import type { SynzaContext, SynzaIntegration } from "./synza.binding.ts";
-import type { startSynzaRuntime } from "./synza.runtime.ts";
-
-export { acquirePublicationStorage } from "./synza.storage.ts";
-export type { PublicationTarget } from "./synza.storage.ts";
+export { acquirePublicationStorage } from "#runtime/storage.ts";
+export type { PublicationTarget } from "#runtime/storage.ts";
 
 export type BillingTable = Pick<
   s.Table,

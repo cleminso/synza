@@ -34,7 +34,7 @@ Keep owner-local values in the existing tables. Current-period state supports al
 
 | Stored facts | Status and direction |
 | --- | --- |
-| Current allowance period | Retain `baseConsumed`, `anchorAt`, `periodId`, `periodOrdinal`, and `periodGranted`. Derive the earned limit from immutable inclusion terms and `periodGranted`, then derive remaining units. |
+| Current allowance period | Retain `baseConsumed`, `anchorAt`, `periodOrdinal`, and `periodGranted`. Derive the earned limit from immutable inclusion terms and `periodGranted`, then derive remaining units. |
 | Report decisions | Retain Customer, attempt identity, Feature, normalized amount, and success. Derive consumed quantity as the amount on success, otherwise zero. Store no decision timestamp, order, or `deductions`. |
 | Purchase attempts | Core owns admission, occupancy, storage, and replay. Retain the fields below; Stripe keeps a separate provider extension. |
 | Accepted coverage | Native segment bounds use the lifecycle representation below. See [[subscriptions#Prospective coverage restoration]]. |
@@ -55,7 +55,7 @@ Retain only the current coverage segment and existing allowance accounting. Do n
 
 Null period fields mean uninitialized metered accounting; Boolean allocations have no metered period. `periodGranted` defaults to `false` and distinguishes an unearned period from an earned period, including an exhausted one. A zero balance or consumption count alone does not establish earning.
 
-`periodId` identifies the current allocation period for stable consumption ordering. `periodOrdinal` selects a boundary derived from `anchorAt` and the reset interval. Assignment `sourceAssignmentId` retains replacement and provider ownership; accounting does not inherit predecessor consumption.
+The Entitlement row ID provides stable consumption ordering. Together with `periodOrdinal`, it identifies the current period without another stored identifier. `periodOrdinal` selects a boundary derived from `anchorAt` and the reset interval. Assignment `sourceAssignmentId` retains replacement and provider ownership; accounting does not inherit predecessor consumption.
 
 [[storage#Exact quantity representation|Separate amounts]] preserve allocation identity without one row per amount. [[storage#Report acceptance|Storage]] owns atomic acceptance across receipts, Entitlements, and assignments.
 

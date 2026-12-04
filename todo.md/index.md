@@ -1,33 +1,20 @@
 # Implementation guide
 
-Use this index for focus order and work method. Ledgers track progress.
+Use this index for open work and work method. Closed ledgers retain historical evidence.
 
 ## Contents
 
-Follow the owners, order, and method below.
+Follow the owners, open work, and method below.
 
 - [Document owners](#document-owners)
-- [Focus order](#focus-order)
+- [Open work](#open-work)
 - [Work method](#work-method)
 
 ## Document owners
 
 [Lat](../lat.md/lat.md) owns contracts and unresolved decisions. Responsibility ledgers own scope, tasks, dependencies, and verification evidence. Link to those owners rather than copy their content here.
 
-[Synza rework](synzaRework.md) records the proposed whole-codebase replacement inventory and implementation gates. It does not authorize production changes.
-
-## Focus order
-
-Use this order for the main work focus.
-
-1. [Catalog](catalog.md)
-2. [Customers](customers.md)
-3. [Allowances](allowances.md)
-4. [Subscriptions](subscriptions.md) and [Stripe execution](stripeExecution.md) together
-5. [Setup](setup.md)
-6. [Billing API](billingApi.md)
-
-This is not a sequence of independent completion gates. Bring supporting work forward when needed, retain its existing owner, and obtain approval before expanding scope.
+## Open work
 
 ## Work method
 

@@ -41,7 +41,7 @@ Keep catalog terms, customer allocations, and combined results distinct without 
 
 - [[catalog|Plan feature terms]] describe what a plan version offers.
 - An Entitlement records one Customer's allocation of one Feature.
-- Metered allocations retain current-period consumption, earning state, period identity, ordinal, and anchor. Derive the limit from immutable assigned terms and earning state, then derive remaining balance. Boolean allocations have no metered balance.
+- Metered allocations retain current-period consumption, earning state, ordinal, and anchor. The Entitlement identity and ordinal identify the period. Derive the limit from immutable assigned terms and earning state, then derive remaining balance. Boolean allocations have no metered balance.
 - Multiple eligible allocations combine for access checks and consumption. A combined result does not erase individual allocation identity or source.
 
 ## Quantity accounting
@@ -112,7 +112,9 @@ The host configures the limit and reset interval. Renewal has no policy selector
 
 ## Consumption ordering
 
-Consume eligible allocations with the earliest reset boundary first. For equal boundaries, use the original allocation boundary, earliest first, then stable allocation identity.
+Consume eligible allocations with the earliest reset boundary first. For equal boundaries, use the current-period allocation boundary, earliest first, then the Entitlement row ID in ascending lexical order.
+
+Renewal and maintenance do not generate another ordering identity.
 
 ## Replacement policies
 
@@ -146,7 +148,7 @@ If source renewal already ran at the shared boundary, replacement still makes it
 
 For [[subscriptions#Late confirmation of existing coverage|late-confirmed current service]], derive the current period from the original anchor and applicable terms. Preserve current-period consumption and accepted report results and effects. Do not reconstruct historical grants or fill past coverage gaps. Repeated confirmation must not refill an already earned period.
 
-For [[subscriptions#Prospective coverage restoration|prospective restoration]], reconcile under old coverage before moving the segment start. The current unearned period can earn once at restoration, not at an uncovered historical boundary. Retain its reconciled identity, anchor, and consumption; an earned period never refills.
+For [[subscriptions#Prospective coverage restoration|prospective restoration]], reconcile under old coverage before moving the segment start. The current unearned period can earn once at restoration, not at an uncovered historical boundary. Retain the Entitlement identity, reconciled ordinal, anchor, and consumption; an earned period never refills.
 
 This catch-up rule does not backdate [[subscriptions#Scheduled activation|new scheduled-target activation]]. Immediate termination stops access and new earning at its verified instant; accepted report decisions, consumption effects, and unrelated Entitlements remain unchanged.
 

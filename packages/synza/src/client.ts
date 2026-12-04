@@ -1,8 +1,8 @@
-export { createSynzaClient, SynzaError } from "./client/createSynzaClient.ts";
+export { createSynzaClient, SynzaError } from "./transport/client.ts";
 export type {
   SubscribeInput,
   CustomerPortalInput,
   SynzaClientOptions,
   CustomerPortalResult,
   SubscribeResult,
-} from "./client/createSynzaClient.ts";
+} from "./transport/client.ts";

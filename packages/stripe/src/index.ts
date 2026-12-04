@@ -2,19 +2,19 @@ import { Effect } from "effect";
 
 import { executePromise } from "synza/error";
 
-import { previewCatalog as previewCatalogEffect } from "./catalog/preview.query.ts";
-import { publishCatalog as publishCatalogEffect } from "./catalog/publish.command.ts";
-import { reconcileCatalogRequest as reconcileCatalogRequestEffect } from "./catalog/reconcileRequest.command.ts";
-import { subscribe as subscribeEffect } from "./subscription/subscribe.command.ts";
-import { reconcileWebhookEvent as reconcileWebhookEventEffect } from "./webhook/reconcileEvent.command.ts";
-import { replayStripeEventEffect } from "./webhook/replayEvent.ts";
+import { previewCatalog as previewCatalogEffect } from "./catalog/publication.ts";
+import { publishCatalog as publishCatalogEffect } from "./catalog/publication.ts";
+import { reconcileCatalogRequest as reconcileCatalogRequestEffect } from "./catalog/recoverPublication.ts";
+import { subscribe as subscribeEffect } from "./subscriptions/subscribe.ts";
+import { reconcileWebhookEvent as reconcileWebhookEventEffect } from "./webhooks/maintain.ts";
+import { replayStripeEventEffect } from "./webhooks/replay.ts";
 
 export { stripePermissions } from "./jazz/stripe.permissions.ts";
 export { stripeTables } from "./jazz/stripe.schema.ts";
-export { stripe } from "./setup/stripe.plugin.ts";
-export type { PublicationTables } from "./catalog/publication.storage.ts";
-export type { SubscribeTables } from "./subscription/subscribe.command.ts";
-export type { StripeProcessorTables as WebhookReconciliationTables } from "./setup/stripe.processor.ts";
+export { stripe } from "./runtime/plugin.ts";
+export type { PublicationTables } from "./catalog/publication.ts";
+export type { SubscribeTables } from "./subscriptions/subscribe.ts";
+export type { StripeProcessorTables as WebhookReconciliationTables } from "./webhooks/run.ts";
 export type { SubscriptionCallbacks } from "synza/subscription";
 export type { PurchaseInput as SubscribeInput, SubscribeResult } from "synza/subscription";
 

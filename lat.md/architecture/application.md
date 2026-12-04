@@ -1,6 +1,6 @@
 # Application composition
 
-This proposal records the agreed rework direction. Interfaces and module paths remain proposed. The target is not implemented, and this document does not authorize production changes.
+This document defines application contracts. The closed ownership rework ledger records historical replacement evidence. Written guarantees are not runtime proof.
 
 ## Contents
 
@@ -20,11 +20,11 @@ Read the composition rules, then the operation acceptance cases.
 
 ## Scope and owners
 
-Rework the whole application around complete operations. File size and helper count are not design criteria. Separate meaning, knowledge, execution, and acceptance.
+Organize the application around complete operations. File size and helper count are not design criteria. Separate meaning, knowledge, execution, and acceptance.
 
-[[boundaries]] owns responsibility assignments. [[provider]] owns integration obligations. [[storage]] owns Jazz acceptance. This proposal changes internal composition, not those billing guarantees.
+[[boundaries]] owns responsibility assignments. [[provider]] owns integration obligations. [[storage]] owns Jazz acceptance. Internal composition must preserve those billing guarantees.
 
-| Owner | Proposed internal responsibility |
+| Owner | Internal responsibility |
 | --- | --- |
 | Core | Commercial terms, Customer lifecycle, occupancy, captured intent, assignments, accounting, replay, and complete core acceptance. |
 | Adapter | Resource mappings, supported execution, provider requests, evidence verification, recovery, observations, and incoming work. |
@@ -37,7 +37,7 @@ Core has no provider SDK types, credentials, request recipes, or notification va
 
 Services may own cohesive application behavior, not only infrastructure. Their methods are complete operations. Models and transaction-local acceptance remain independent of these services.
 
-| Proposed capability | Complete behavior |
+| Capability | Complete behavior |
 | --- | --- |
 | Subscription selection | Select or continue captured intent, confirm acceptance, recover uncertain results, and dispatch applicable notifications. |
 | Allowance operations | Check access and report usage, including maintenance, replay, and receipt reconciliation. |
@@ -46,20 +46,9 @@ Services may own cohesive application behavior, not only infrastructure. Their m
 | Billing queries | Customer summaries and financial observations, including contract-required lazy maintenance. |
 | Lifecycle notifications | Read-only enrichment and best-effort host callbacks after acceptance. |
 
-These are candidate interfaces, not required files or one Context service per row. Group methods by shared guarantees and dependencies. Portal orchestration uses Customer facts and return policy; its external work need not be bundled into Customer lifecycle.
+These capability groups do not require separate files or one Context service per row. Group methods by shared guarantees and dependencies. Portal orchestration uses Customer facts and return policy; its external work need not be bundled into Customer lifecycle.
 
-Illustrative, uncompiled signatures:
-
-```text
-SubscriptionSelection.select(input)
-  -> Effect<SubscribeResult, SelectionFailure>
-AllowanceOperations.report(input)
-  -> Effect<ReportResult, ReportFailure>
-acceptScheduledReplacement(tx, purchaseId, evidence)
-  -> Effect<StagedCoreCompletion, CompletionFailure>
-```
-
-The first two own execution and acceptance confirmation. The last stages the complete core change inside its supplied transaction. Illustrative failure names preserve internal distinctions; public boundaries retain the existing error contract.
+[Selection](../../packages/synza/src/subscriptions/select.ts) and [allowance operations](../../packages/synza/src/allowances/report.ts) own execution and acceptance confirmation. [Core completion](../../packages/synza/src/subscriptions/complete.ts) stages the complete core change in its supplied transaction.
 
 Construct dependencies in this direction:
 
@@ -97,7 +86,7 @@ CLI generation loads definitions without storage or processing. Publication owns
 
 Validated values carry the claim established by validation. Raw rows remain storage representations, not universal application models.
 
-| Proposed value | Meaning |
+| Fact interpretation | Meaning |
 | --- | --- |
 | Free or recurring terms | Complete commercial terms, without partial paid-field combinations. |
 | Source billing facts | Unbound or bound; future intent is absent, present, or unknown. Unknown is not absent. |
@@ -112,15 +101,15 @@ Decoders reject invalid combinations; they do not silently repair them. Pure dec
 
 Name omission, preservation, replacement, and clearing at adaptation boundaries. Undefined, null, and empty collections are not interchangeable.
 
-Stripe source-phase handling tests this separation:
+Stripe source-phase handling illustrates this separation:
 
-| Proposed adapter value | Claim |
+| Illustrative adapter value | Claim |
 | --- | --- |
 | Supported source phase | The phase matches captured bindings and contains settings the adapter can preserve. |
 | Frozen schedule request | The original encoded inputs support execution and reentry. Preserve existing stored encoding and field presence. |
 | Confirmed future terms | Provider evidence establishes the intended future terms for core completion. |
 
-These are interpretations of existing facts, not new persisted records or required file splits. Reentry uses frozen inputs; it does not recapture mutable provider settings.
+These describe claims, not required named types, persisted records, or files. Reentry uses frozen inputs; it does not recapture mutable provider settings.
 
 ## Models and consumer contracts
 
@@ -158,7 +147,7 @@ Resolve retained identity before current feasibility checks. Reentry must not re
 
 Completion receives action-specific claims, not raw resources, `paid: true`, or instructions to activate. Core derives timing, accounting, and outcome from retained intent.
 
-Illustrative interface names are `acceptScheduledReplacement(tx, purchaseId, evidence)`, `acceptPaidActivation(tx, purchaseId, evidence)`, and `acceptResume(tx, purchaseId, evidence)`. These are proposed, uncompiled names, not added exports.
+`completePurchase` accepts an action-specific evidence union. `completeAssignmentLifecycle` accepts verified changes to an existing assignment without inventing a purchase. Both are named integration APIs under `synza/subscription`.
 
 Normalize claims about destination, Customer, captured change, exact terms, required settlement, service period, and source effects. Keep provider resource identities and execution fences inside the adapter.
 
@@ -185,9 +174,9 @@ Commands, notifications, and maintenance can share verification and acceptance w
 
 ## Errors and recovery
 
-Replace internal public-code-driven classification with operation-owned tagged failure unions. Keep the public error contracts as compatibility projections. This is a proposal, not an implemented error redesign.
+Core completion and incoming-work recovery use operation-owned tagged failures. Public boundaries retain existing error contracts. Native storage failures remain intact until their owning boundary classifies them.
 
-| Channel | Proposed meaning |
+| Channel | Meaning |
 | --- | --- |
 | Result | Outcomes defined as values by their contracts: report success/refusal, pending work, and required interaction. |
 | Typed failure | An actionable distinction needed to handle a failed operation or recover its original work. |
@@ -311,11 +300,11 @@ Declaration factories retain one brand/registration authority and shared loaded 
 
 Existing provider-shaped public summaries remain compatibility projections, not internal policy inputs. Do not fabricate fields for an uninvestigated provider.
 
-The [replacement inventory](../../todo.md/synzaRework.md) assigns every current source file. It owns proposed paths and implementation gates.
+The [closed replacement inventory](../../todo.md/closed/synzaRework.md) records the ownership rework's baseline map and validation evidence. It does not prescribe future paths or implementation scope.
 
 ## Design approval
 
-Approve concrete interfaces, replacement coverage, and validation scope before production changes. Documentation approval does not approve implementation.
+The ownership rework's approval does not authorize later refactors or contract changes. Apply these gates to separately approved work.
 
 - Confirm that resource names in [[provider#Verification and uncertain outcomes]] express unchanged semantic guarantees; keep Stripe-specific verification in [[stripe]].
 - Specify action-specific evidence, freshness checks, complete write groups, and reentry for every operation family.
@@ -323,4 +312,4 @@ Approve concrete interfaces, replacement coverage, and validation scope before p
 - Trace failure, recovery, cleanup, safe diagnostics, and public projection for every execution surface. Internal error names do not authorize public error changes.
 - Preserve existing helper behavior and the single declaration authority.
 - Keep prototype signatures and target paths distinguishable from implemented APIs.
-- Resolve the current test-writing instruction before authorizing a validation plan. This proposal does not override `AGENTS.md`.
+- Follow the approved testing instruction in `AGENTS.md` and keep validation claims separate from implementation.

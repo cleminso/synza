@@ -2,7 +2,7 @@
   "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "e4b7859efc082f4084bd8be1bb1383a757e367ea4e2f3bac52a1ee74e642f4b4"
+    "sha256": "59dbebe543437097b39d550aa977820c8abd8950b7b91d307c95e6697a66f32d"
   },
   "tables": {
     "synza_customers": {
@@ -25,7 +25,6 @@
         "productFeatureId": "uuid",
         "featureId": "uuid",
         "anchorAt": "timestamp?",
-        "periodId": "uuid?",
         "periodOrdinal": "bigint?",
         "baseConsumed": "bigint?",
         "periodGranted": { "type": "boolean", "default": false }

@@ -12,13 +12,13 @@
     "./effect": "./src/effect.ts",
     "./schema": "./src/schema.ts",
     "./catalog": "./src/catalog/index.ts",
-    "./customer": "./src/customer/index.ts",
-    "./subscription": "./src/subscription/index.ts",
-    "./entitlement": "./src/entitlement/index.ts",
+    "./customer": "./src/customers/index.ts",
+    "./subscription": "./src/subscriptions/index.ts",
+    "./entitlement": "./src/allowances/index.ts",
     "./billing": "./src/billing/index.ts",
-    "./error": "./src/error/index.ts",
+    "./error": "./src/errors/index.ts",
     "./jazz": "./src/jazz/index.ts",
-    "./http": "./src/http/index.ts",
+    "./http": "./src/transport/index.ts",
     "./plugin": "./src/setup/synza.plugin.ts"
   },
   "devDependencies": {

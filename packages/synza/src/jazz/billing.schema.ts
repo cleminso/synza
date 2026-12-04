@@ -146,8 +146,6 @@ export const billingTables = {
         // Boolean allocations have no metered accounting.
         /** Original UTC schedule anchor at accepted assignment activation. */
         anchorAt: s.timestamp().optional(),
-        /** Stable allocation identity within the current allowance period. */
-        periodId: s.uuid().optional(),
         /** Calendar period number from the original schedule anchor. */
         periodOrdinal: s.bigint().optional(),
         /** Cumulative base consumption within the current allowance period. */

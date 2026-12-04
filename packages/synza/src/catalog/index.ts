@@ -1,25 +1,22 @@
-export {
-  CatalogValidationError,
-  CatalogReadinessError,
-  feature,
-  plan,
-  validateCatalog,
-  selectReadyVersions,
-} from "./catalog.model.ts";
+export { CatalogValidationError, feature, plan, validateCatalog } from "./declarations.ts";
 export type {
-  CatalogEvaluation,
   BillingInterval,
   FeatureInclusion,
   PlanDeclaration,
   ResetInterval,
-  RetainedPlanVersion,
-  PlanFields,
-} from "./catalog.model.ts";
+} from "./declarations.ts";
 export {
   evaluateCatalog,
   retainCatalogVersions,
   validateRetainedFeatures,
   acceptReadyVersions,
   currentReadyVersions,
-} from "./catalog.service.ts";
-export type { CatalogTables } from "./catalog.storage.ts";
+  CatalogReadinessError,
+  selectReadyVersions,
+} from "./versions.ts";
+export type {
+  CatalogTables,
+  CatalogEvaluation,
+  RetainedPlanVersion,
+  PlanFields,
+} from "./versions.ts";
