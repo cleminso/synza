@@ -2,7 +2,7 @@
   "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "59dbebe543437097b39d550aa977820c8abd8950b7b91d307c95e6697a66f32d"
+    "sha256": "efeb0dea9ac181a9674a156c8cd2b1782e4691d2dbf1733d84e76ca2ca932f67"
   },
   "tables": {
     "synza_customers": {
@@ -26,8 +26,7 @@
         "featureId": "uuid",
         "anchorAt": "timestamp?",
         "periodOrdinal": "bigint?",
-        "baseConsumed": "bigint?",
-        "periodGranted": { "type": "boolean", "default": false }
+        "baseConsumed": "bigint?"
       },
       "relations": {
         "customer": { "rel": "synza_customers", "column": "customerId" },
@@ -86,6 +85,7 @@
         "sourceAssignmentId": "uuid?",
         "outcome": { "enum": ["unresolved", "scheduled", "accepted", "closedWithoutActivation"] },
         "resultAssignmentId": "uuid?",
+        "scheduledFor": "timestamp?",
         "admittedAt": "timestamp",
         "replacementTiming": { "enum": ["immediate", "periodEnd"], "optional": true },
         "terminalReason": "string?"
@@ -218,11 +218,8 @@
           "optional": true
         },
         "pendingFirstAttemptAt": "timestamp?",
-        "pendingSenderRevision": "uuid?",
         "pendingKind": {
           "enum": [
-            "checkout",
-            "createSubscription",
             "releaseSchedule",
             "upgrade",
             "updateSchedule",
@@ -233,8 +230,6 @@
           ],
           "optional": true
         },
-        "pendingSuccessUrl": "string?",
-        "pendingCancelUrl": "string?",
         "pendingTargetId": "string?",
         "pendingSourcePhase": { "json": true, "optional": true }
       },
@@ -291,13 +286,17 @@
         "customerId": "uuid",
         "planVersionId": "uuid",
         "sourceAssignmentId": "uuid?",
-        "scheduledFor": "timestamp?",
+        "acceptedFuturePurchaseId": "uuid?",
         "effectiveAt": "timestamp?",
         "endedAt": "timestamp?",
         "coverageStartsAt": "timestamp?",
         "coverageEndsAt": "timestamp?"
       },
       "relations": {
+        "acceptedFuturePurchase": {
+          "rel": "synza_purchases",
+          "column": "acceptedFuturePurchaseId"
+        },
         "customer": { "rel": "synza_customers", "column": "customerId" },
         "planVersion": { "rel": "synza_products", "column": "planVersionId" },
         "sourceAssignment": { "rel": "synza_subscriptions", "column": "sourceAssignmentId" }

@@ -12,10 +12,12 @@ Read the composition rules, then the operation acceptance cases.
 - [Explicit knowledge](#explicit-knowledge)
 - [Models and consumer contracts](#models-and-consumer-contracts)
 - [Provider interfaces](#provider-interfaces)
+- [Operation locality](#operation-locality)
 - [Acceptance composition](#acceptance-composition)
 - [Errors and recovery](#errors-and-recovery)
 - [Operation cases](#operation-cases)
 - [Compatibility and replacement](#compatibility-and-replacement)
+- [Verification evidence](#verification-evidence)
 - [Design approval](#design-approval)
 
 ## Scope and owners
@@ -66,17 +68,17 @@ Callbacks must not call general Customer queries that perform maintenance. Share
 
 ## Dependencies and lifetime
 
-Build cohesive capabilities through Context and Layer. Pass invocation facts, evidence, sampled instants, generated identities, and transaction handles explicitly.
+Acquire stable dependencies in one scope and pass them directly to operations. Keep invocation facts, evidence, sampled instants, identities, and transactions explicit.
 
-- Use services for cohesive application behavior, shared I/O, and lifetime responsibilities, not one service per noun, file, or helper.
+- Use Context or Layer for actual dependency provision and acquisition, not forwarding completed operation closures.
 - Keep provider capabilities focused: execution, external occupancy, Customer work, publication, and accepted-local observations.
 - Keep current Customer, current transaction, and mutable purchase progress out of singleton services.
-- Build instance Layers eagerly in the creation scope. Bind only instance services into returned Effects.
+- Initialize database, provider capabilities, and policy once. Returned operations call them directly without a service-lookup round trip.
 - Preserve caller fibers, tracing, cancellation, and ambient execution context. Do not capture the whole startup context.
 - Use one scoped construction path. Effect creation uses the caller's scope; Promise creation owns a scope and executes the same bound Effects.
 - Preserve admission, drainage, and release order under [[setup#Integration configuration and lifecycle#Synza lifecycle]]. Do not add another runtime lifetime.
 
-Instance services may contain configuration and client factories. Request-bound clients, sender guards, evidence, and execution-time Clock access stay within the operation. Do not freeze caller execution context during startup.
+Instance dependencies may contain configuration and client factories. Request-bound clients, sender guards, evidence, and execution-time Clock access stay within the operation. Do not freeze caller execution context during startup.
 
 Provider processing calls canonical operations and acceptance functions, not the configured facade or admission gate. Callback composition uses read-only summaries, not configured methods. These dependencies must remain acyclic.
 
@@ -90,7 +92,7 @@ Validated values carry the claim established by validation. Raw rows remain stor
 | --- | --- |
 | Free or recurring terms | Complete commercial terms, without partial paid-field combinations. |
 | Source billing facts | Unbound or bound; future intent is absent, present, or unknown. Unknown is not absent. |
-| Allocation state | Boolean, uninitialized metered, or a metered period with explicit earning state. |
+| Allocation state | Boolean, uninitialized metered, or a metered period with current-period consumption. |
 | Action-specific evidence | A claim tied to the captured Customer, purchase, source, target terms, and relevant period. |
 
 Keep business outcome, pending provider action, sender safety, verification, and accepted progress separate. Do not combine them into one workflow status.
@@ -143,6 +145,8 @@ Separate three responsibilities:
 2. Stage adapter linkage in the same transaction as core admission.
 3. Continue the admitted identity after confirmed acceptance.
 
+`checkSupport` consumes the selected transition; `admitOperation` checks credentials and idempotent linkage for new or unresolved work. Providers return the source-facts union directly. Core completion owns purchase reads and writes.
+
 Resolve retained identity before current feasibility checks. Reentry must not replace captured work because configuration or policy changed.
 
 Completion receives action-specific claims, not raw resources, `paid: true`, or instructions to activate. Core derives timing, accounting, and outcome from retained intent.
@@ -153,13 +157,29 @@ Normalize claims about destination, Customer, captured change, exact terms, requ
 
 Adapters are trusted integration code. A tagged or branded value does not prove verification. The verifier, bindings, and transaction-local checks establish the claim.
 
+## Operation locality
+
+Keep load, decision, execution, and acceptance visible in the operation. Shared code hides repeated guarantees, not another interpretation of the operation.
+
+- Direct creation and Checkout are routes of paid start. They share activation and replay rules but retain their different resource and sender checks.
+- Each provider operation constructs typed SDK parameters from immutable bindings and frozen inputs. Do not erase those types into a generic request body and interpret them again.
+- Core completion validates the paid replacement decision once. Assignment staging retains current eligibility, coverage, occupancy, and successor checks.
+- Source preparation retains its accepted native binding. Reuse acquired evidence within that phase; reentry or an invalidated fence can require fresh acquisition.
+- All mutable subscription actions share immutable admitted requests under [[stripeExecution#Subscription change coordination#Upgrade request execution]]. No sender-stop checkpoint chooses retirement or billing outcomes.
+- Clearance acceptance returns the next observation fence after confirmed acceptance. Do not pass that fence through a callback-mutated store wrapper.
+- Keep applied terms separate from settlement. Keep receipt ownership separate from provider sender safety.
+- Upgrade owns release, cancellation clearance, card configuration, and payment-gated execution. Shared leaves verify facts or stage transaction-local writes; they do not choose the next step.
+- Command and notification paths share upgrade verification and transaction-local acceptance. Only authorized command continuation can send the upgrade.
+
+[[stripeExecution#Completion and recovery]] owns request identity, original execution proof, and retirement. [[storage#Jazz transaction acceptance]] owns transaction confirmation and conflict handling.
+
 ## Acceptance composition
 
 A complete core acceptance operation stages the whole core billing change. Its return value is staged until the enclosing Jazz transaction confirms acceptance.
 
 For provider-led completion, the adapter may own the enclosing transaction:
 
-1. Recheck adapter ownership, request and sender fences, and any receipt claim.
+1. Recheck adapter ownership, immutable request identity, monotonic progress, source/intent/observation freshness, and any receipt claim.
 2. Call core completion with normalized evidence.
 3. Persist related provider facts using the core result.
 4. Complete related observations or receipts in that same transaction.
@@ -202,11 +222,11 @@ Do not add universal retryable, rollback, or resend-safe flags. Permission to re
 
 For example, unavailable webhook evidence can permit recording a blocked attempt. Uncertain atomic completion must not be overwritten by a failure record. Both can map to public `OUTCOME_UNKNOWN` after internal recovery decisions.
 
-Map typed failures at each public execution boundary, not through repeated helper mappings. Share the projection policy while preserving existing classes, codes, safe messages, inferred error types, and helper behavior under [[billingApi#Shared errors]]. HTTP status belongs to the transport boundary.
+Map typed failures at supported host boundaries, not through repeated helper mappings. Keep required failure codes and safe messages under [[billingApi#Shared errors]]. Historical helper projections and arbitrary-tag classifiers are not compatibility obligations. HTTP status belongs to transport.
 
-Configured billing surfaces retain `SynzaError`. Preserve other exported error classes and already-observable native errors on direct operations; do not normalize every export to `SynzaError`.
+Configured billing surfaces retain `SynzaError`. Required cross-package operations keep useful typed distinctions until recovery. The inbox classifies native uncertain acceptance before mapping known domain refusals; incomplete evidence does not become uncertain completion.
 
-Keep private diagnostic causes out of public payloads. Existing direct-error compatibility does not authorize raw transport responses or logs. Logs and traces use explicit safe classifications, not arbitrary messages, payloads, stacks, or serialized causes. Inspect or safely report combined Causes before the Promise rejection projection loses their structure.
+Keep private diagnostic causes out of public payloads. Logs and traces use explicit safe classifications, not arbitrary messages, payloads, stacks, or serialized causes. Inspect or safely report combined Causes before the Promise rejection projection loses their structure.
 
 Preserve the primary failure and any cleanup failure. Do not relabel interruption or defects as business refusals. Best-effort callback handling remains governed by [[appEvents#Dispatch and failures]]; accepted billing does not become a failed operation because its callback failed.
 
@@ -242,12 +262,12 @@ Core completion derives billing consequences from retained intent. Provider conf
 | --- | --- | --- | --- |
 | Paid admission | Retained key first; active Customer, exact source/target, support, occupancy, and Group conflicts. | Captured purchase identity/timing plus required adapter linkage. Confirm before provider creation; no access granted. | Retain the original key. Unknown admission does not permit another purchase. |
 | Free selection/no-op | Retained intent or eligible Free target, removal, readiness, occupancy, and successor. | Admission, assignment/allowance changes, and outcome. No-op/replay preserves accounting. | Reconcile the retained operation; terminal replay does not audit historical source eligibility. |
-| Resume/clearance | Current assigned Plan, original action/sender facts, verified clearance, and no later conflicting intent. | Applicable future-target retirement/source restoration, observations, and confirmed clearance progress. Final resume retains assignment/accounting identity. | Continue original actions. Do not restore cleared intent after a later payment failure. |
-| Schedule replacement | Captured target/boundary, confirmed future terms, prior target, request ownership, and observation fences. | Retire prior local future target, create its successor, retain outcome, and update provider linkage. No target access. | Reuse original boundary and frozen inputs, not current recaptured settings. |
+| Resume/clearance | Current assigned Plan, original request execution, verified clearance, and no later conflicting intent. | Clear confirmed future-purchase pointer, observations, and clearance progress together. Retain source assignment/accounting identity; no restoration. | Continue original actions. Do not restore cleared intent after a later payment failure. |
+| Schedule replacement | Captured target/boundary, confirmed future terms, prior future purchase, immutable request, and observation fences. | Replace source's confirmed future-purchase pointer and accept related purchase/provider facts. No target assignment, source end, or target access. | Reuse original boundary and frozen inputs. Quarantine affected activation if replacement crosses the boundary unresolved. |
 | Initial paid activation | Captured change, qualifying payment, applied exact terms, current service, removal, occupancy, and evidence fences. | Assignment/allowances, purchase outcome, and applicable financial/provider records. | Retain original purchase. Pending or interaction grants no access. |
-| Upgrade | Original prepared source/payment context, confirmed prerequisites, intended target settlement, and applied terms. | Complete activation group plus original correlation and sender-safe retirement. Pending can retain correlation without access; verified closure accepts no activation. | Recover the original upgrade; do not create another payment obligation. |
+| Upgrade | Original prepared source/payment context, confirmed prerequisites, intended target settlement, and applied terms. | Complete activation group plus original correlation and immutable-request retirement. Pending can retain correlation without access; verified closure accepts no activation. | Recover the original upgrade; do not create another payment obligation. |
 | Cross-currency replacement | Target settlement/terms before source cancellation; confirmed original source cutoff and current eligibility. | Replacement, Fresh allowances, outcome, and relevant target/source observations. | Unknown cancellation remains pending without target access. No automatic compensation or unrelated-intent clearance. |
-| Scheduled activation | Required target terms/payment or Free-target cancellation evidence; schedule correlation, local state, and fences. | Source cutoff, target activation/allowances, purchase outcome, and applicable provider/financial records. | New activation uses the later of boundary and first acceptance; replay retains its accepted instant. |
+| Scheduled activation | Boundary reached, current target terms/payment or Free-target cancellation evidence, confirmed future purchase, pending replacements, and freshness fences. | Source end, new target assignment/Fresh allowances, purchase activation outcome, and applicable provider/financial records. | No pre-boundary acceptance. Activation starts at acceptance, without backdating; replay retains that instant. |
 | Existing coverage | Exact assignment, qualifying service, applicable terms, cutoff, ownership, revisions, and current-time checks. | Reconcile old accounting, accept coverage/accounting changes, and compose observations/queued completion. Preserve assignment, anchor, consumption, and report history. | Reverify the same assignment. Historical settlement can update finances without restoring access. |
 | Cancellation/reversal/termination | Exact-assignment lifecycle evidence, supported terms, source owner, competing intent, cutoff, and observation fences. | Applicable lifecycle/accounting effects, observations, eligible termination defaults, and receipt completion. | Retain assignment/event identity. Coverage expiry alone does not create defaults; reversal cannot clear competing selections. |
 | Portal | Existing active Customer, authorized return destination, and verified association/session ownership. | Association recovery follows Customer rules. Session issuance is invocation-local, not purchase acceptance. | Association recovery retains its identity; an unknown session result is not success. |
@@ -282,17 +302,21 @@ Resource release and callback delivery are not billing transactions.
 
 [[setup#Integration configuration and lifecycle#Synza lifecycle]] and [[appEvents#Dispatch and failures]] own these boundaries.
 
-Unknown provider execution and uncertain Jazz acceptance remain distinct. Business completion does not prove sender completion or permit early request retirement. Do not impose one preparation timestamp or durable-request protocol on every operation.
+Unknown provider execution and uncertain Jazz acceptance remain distinct. Mutable subscription request retirement requires original execution proof and monotonic accepted progress, not sender completion. Purchase creation keeps inputs invocation-local; repeated calls recover verified original resources.
 
 ## Compatibility and replacement
 
 Keep one canonical policy and acceptance implementation. Compatibility facades adapt public interfaces; they do not preserve an independent old execution path.
 
-Preserve public subpaths, named exports, structural types, declaration inference, error identities, Promise/Effect behavior, HTTP/client behavior, CLI behavior, and plugin signatures.
+Preserve the main host billing API, declaration/configuration inference, supported failure meanings, Promise/Effect execution, HTTP/client behavior, and CLI behavior. Incidental helper exports and transitive assembly records are not host compatibility requirements.
 
-Preserve stored schemas, defaults, null meanings, permissions, generated artifacts, request reconstruction, and retained replay evidence. Ephemeral state tags are not stored. [[schema]] and [[stripeSchema]] remain the representation owners.
+[[schema]] and [[stripeSchema]] own representation. Purchase creation uses captured core intent and native provider result bindings. Mutable changes retain their pending request groups and reconstruction rules.
 
-Existing transaction-local helpers keep supplied-transaction semantics. Their facades call canonical rules and staging primitives also used by complete operations. They do not invent purchases or open hidden transactions.
+This execution rework targets fresh stores. No continuation of replaced execution is required. [[schema#Representation status]] owns migration retention. Within this implementation, reentry preserves original request parameters, cutoffs, native original/current resource IDs, required phase checkpoints, and replay evidence.
+
+[[stripeExecution#Completion and recovery|Stripe execution]] owns payment-request dispatch and resource recovery.
+
+Required cross-package completion and fact readers use named package interfaces. Core owns purchase persistence; providers supply source/request facts. Keep supplied-transaction semantics without historical helper facades or hidden transactions.
 
 New cross-package code uses canonical named package exports under [[setup#Integration configuration and lifecycle#Package-integration interfaces]]. It does not import another package's source or depend on legacy behavioral adapters.
 
@@ -301,6 +325,24 @@ Declaration factories retain one brand/registration authority and shared loaded 
 Existing provider-shaped public summaries remain compatibility projections, not internal policy inputs. Do not fabricate fields for an uninvestigated provider.
 
 The [closed replacement inventory](../../todo.md/closed/synzaRework.md) records the ownership rework's baseline map and validation evidence. It does not prescribe future paths or implementation scope.
+
+## Verification evidence
+
+This evidence covers the earlier operation-owned rework, not the future-intent and all-mutation request redesign. No completion is claimed for that redesign. Memory Jazz, SQLite restart, and live-provider results remain separate evidence classes.
+
+- `pnpm check` passes formatting, generated-app freshness, compiler checks, strict Effect diagnostics, lint, and Lat validation. Effect reports no errors or warnings; advisory messages remain.
+- `pnpm exec vitest run --maxWorkers=2` passes 183 tests in 32 files.
+- `pnpm --filter @synza/cli build` and `node packages/cli/dist/index.mjs --help` verify the affected CLI build and Node module loading.
+- Independent reviewers inspected the complete billing boundary and test assertions. They used supplied Git provenance and validation results because their shell access was unavailable.
+- [Runtime checks](../../packages/synza/test/runtime/boundary.test.ts) cover caller Clock, borrowed storage, admission drainage, close, and failure-safe cleanup.
+- [Subscription operations](../../packages/stripe/test/subscriptions/operations.test.ts) cover exact activation timing, original request/invoice recovery, unpaid-source refusal, future changes, and unknown source cancellation without target access.
+- [Reconciliation](../../packages/stripe/test/subscriptions/reconciliation.test.ts) covers renewal/lifecycle and schedule release without inferred source termination.
+- [Signed work](../../packages/stripe/test/webhooks/operations.test.ts) and [inbox acceptance](../../packages/stripe/test/webhooks/inbox.test.ts) cover retained correlation, claims, atomic completion, and distinct failure evidence.
+- [SQLite reopen](../../packages/stripe/test/support/restart.test.ts) covers durable receipt discovery after an orderly close and reopen. It does not prove process-crash durability.
+
+[[minimalityAudit#Implementation results]] records the second refactor's measured reductions, ownership changes, and review status.
+
+Provider HTTP doubles exercise local orchestration, not live Stripe. Live-provider runs, browser end-to-end behavior, and process-crash durability were not verified. The storage model and acquisition-registry behavior are unchanged.
 
 ## Design approval
 

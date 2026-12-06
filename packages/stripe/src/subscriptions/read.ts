@@ -8,12 +8,12 @@ import {
   acceptedCreators,
   readAcceptedCreators,
   type PurchaseReaderTables,
-} from "#purchases/readState.ts";
+} from "#subscriptions/purchase.ts";
 import {
   readObservedPeriod,
   type AppliedColumns,
   type PeriodColumns,
-} from "#purchases/sourceFacts.ts";
+} from "#subscriptions/purchase.ts";
 
 type SubscriptionRow = AppliedColumns &
   PeriodColumns & {

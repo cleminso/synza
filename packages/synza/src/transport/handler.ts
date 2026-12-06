@@ -46,8 +46,8 @@ export type BillingHttpOptions = {
 export const subscribeSchema = Schema.Struct({
   planId: Schema.String.check(Schema.isMinLength(1)),
   requestKey: Schema.optional(Schema.String.check(Schema.isMinLength(1))),
-  successUrl: Schema.String,
-  cancelUrl: Schema.String,
+  successUrl: Schema.optional(Schema.String),
+  cancelUrl: Schema.optional(Schema.String),
   customerId: Schema.optional(CustomerIdSchema),
 });
 export const portalSchema = Schema.Struct({
@@ -58,6 +58,7 @@ export const portalSchema = Schema.Struct({
 const statuses: Readonly<Record<string, number>> = {
   INVALID_INPUT: 400,
   UNAUTHENTICATED: 401,
+  PAYMENT_REQUIRED: 402,
   FORBIDDEN: 403,
   NOT_FOUND: 404,
   METHOD_NOT_ALLOWED: 405,

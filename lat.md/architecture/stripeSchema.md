@@ -39,7 +39,7 @@ See [[subscriptions#Plan selection|selection rules]], [[purchases#Identity and c
 | Webhook recovery | Inline identity, scope, kind, correlation, and terminal resource keys; no retained renewal line collection. |
 | Terminal resource facts | Native shared receipt keys preserve detachment and completed draft deletion without full historical input. |
 
-These facts do not establish a field-retention or removal plan. Core purchase persistence owns purchase facts. Serializable acceptance groups related fields. Preserve complete groups, ordered periods, and exact Stripe seconds. No storage redesign or migration is selected here.
+Core purchase persistence owns purchase facts. Serializable acceptance groups related fields. Preserve complete groups, ordered periods, and exact Stripe seconds. Schema replacement follows the [[application#Compatibility and replacement|fresh-store policy]].
 
 ## Stripe tables
 
@@ -75,11 +75,11 @@ Do not assume zero amounts, provider statuses, or cancellation settings before v
 
 ### Retained request context
 
-Customer associations, subscription extensions, and version mappings each keep one bounded pending action in inline columns. Only the variable schedule source phase uses JSON. These values are not request history.
+Subscription extensions retain native payment-resource bindings and one immutable admitted mutation. No mutable subscription action uses sender ownership. The variable schedule source phase uses JSON.
 
 - A stable derived purchase request identity identifies one semantic action, not the public purchase key or Stripe's diagnostic Request ID. Use [[stripeExecution#Completion and recovery|purchase action keys]]; store no separate request UUID.
 - The owner action selects routing and fixed parameters. Do not infer it from mutable provider metadata.
-- Subscription execution derives request identity from internal purchase identity and action kind. Retain retry origin and nullable UUID sender revision. Inline kind and input columns retain only required facts. Store no pending API/recipe guards, outcome, Product, or Price.
+- Subscription execution derives request identity from purchase identity and action kind. Purchase creation keeps parameters and cutoff invocation-local. Outstanding mutations retain their original retry origin and frozen inputs. Product and Price derive from the verified version mapping.
 - Customer creation reuses permanent association scope and retains only `pendingRequestId` and `pendingSenderStopped` for original request and sender identity. UPDATE and DELETE retain no pending action.
 - Catalog keeps pending phase and original Product name. Derive request identity from its claim and phase; accepted mappings retain results.
 - Preserve destination, original execution input, and resource identity needed for recovery. Reuse immutable owner bindings instead of copying them into a transport envelope.
@@ -89,9 +89,9 @@ Read and write boundaries reject incomplete action groups and non-null unused in
 
 Subscription operations retain the [[stripeExecution#Subscription change coordination|prepared source facts]] separately from transport requests. Derive source operation, item, and Price from the unique accepted source owner. Retain only the invoice, period, boundary, and anchor facts required by the action.
 
-Verified fixed correlation uses native operation columns. Pending Checkout inputs contain request-owned frozen URLs; purchase identity contains no lifetime navigation policy.
+Verified fixed correlation uses native operation columns. Recover Checkout navigation from the verified original Session; store no initial request URLs or lifetime navigation policy.
 
-[[stripeExecution#Completion and recovery|Completion and recovery]] owns matching, retention, sender-stop proof, and action retirement. Pending fields stay on existing owners; add no request table, history, engine, generic pruner, expiry, or public API.
+[[stripeExecution#Completion and recovery|Completion and recovery]] owns matching and retention. All mutable subscription actions retire verified requests atomically with monotonic progress, without sender-stop proof. Initial creation has no pending slot or retirement. Add no request table, history, engine, generic pruner, expiry, or public API.
 
 Checkout creation stores the verified Session identity in `checkoutSessionId`. Customer removal keeps deletion evidence in memory until final acceptance, not in a durable checkpoint. Catalog retains unfinished execution input; accepted native mapping facts replace successful transport context.
 
@@ -109,8 +109,8 @@ Declare physical fields directly on their owning schemas. These rules do not est
 | `stripeCustomerId` | String or null | `Customer.id` | Reuse and resolve the Stripe Customer; null before association completes. |
 | `accountId`, `livemode` | Native string and Boolean | Verified Stripe destination | Bind the association permanently until Customer removal, including between pending actions. |
 | `ownedMetadataKeys` | Native string array | Synza accepted metadata ownership | Retain the lifetime union of host keys, including supplied explicit clears; never prune on success. |
-| `pendingRequestId` | String or null | Original Customer creation token | Fence original CREATE execution and recovery. |
-| `pendingSenderStopped` | Boolean or null | Original Customer creation sender | Retain sender-stop evidence for unresolved CREATE only. |
+| `pendingRequestId` | String or null | Original Customer creation token | Fence original creation and recovery. |
+| `pendingSenderStopped` | Boolean or null | Original Customer creation sender | Retain sender-stop evidence while creation is unresolved. |
 
 Optional provider synchronization sends accepted core profile values to Stripe. Stripe observations do not silently replace those authoritative values.
 
@@ -120,7 +120,7 @@ Store no `syncedEmail`, `syncedName`, `syncedMetadata`, or `profileSyncedAt` cac
 
 Customer removal derives its target from the verified association. Store no Customer cleanup target, discovery inventory, or discovery-completed flag.
 
-Store no Customer `pendingPhase`, including a single-value CREATE enum. `pendingRequestId` and `pendingSenderStopped` apply only to CREATE. UPDATE has no durable sender lock. DELETE has no durable checkpoint.
+`pendingRequestId` and `pendingSenderStopped` describe Customer creation. Profile updates use accepted local values, and deletion uses the verified native association.
 
 Verified creation binds `stripeCustomerId` atomically with action completion under [[stripeExecution#Completion and recovery|completion rules]].
 
@@ -154,11 +154,9 @@ Core `removalId` owns durable disablement and removal identity. Keep the associa
 | `preparedSourcePeriodStartsAt`, `preparedSourcePeriodEndsAt`, `preparedSourceBillingCycleAnchorAt` | Nullable native timestamps | First verified action-specific source preparation | Retain original period, boundary, or anchor only where the action requires it. Resume does not require an old period. |
 | `observationRevision` | UUID or null | Accepted mutable observation | Fence competing observations on the unique creating owner, including equal-value writes. |
 | `clearancePhase` | Native phase or null | Accepted prerequisite progress | Preserve normal paid cleanup progress. Customer removal uses no clearance marker. |
-| `pendingFirstAttemptAt` | Timestamp or null | Original retry origin | Preserve the provider retry window. |
-| `pendingSenderRevision` | UUID or null | Sender ownership | Fence sender-state changes. |
-| `pendingKind` | Nullable native string enum | Pending action | Select `checkout`, `createSubscription`, `releaseSchedule`, `upgrade`, `updateSchedule`, `clearCancellation`, `configureCardCollection`, `createSchedule`, or `cancelAtPeriodEnd`. |
-| `pendingSuccessUrl`, `pendingCancelUrl` | Nullable native strings | Frozen Checkout destinations | Reconstruct identical Checkout parameters. Both are required only for `checkout`. |
-| `pendingTargetId` | String or null | Frozen action resource | Retain the schedule for `releaseSchedule`, or the selected default-card ID for `createSubscription`. |
+| `pendingFirstAttemptAt` | Timestamp or null | Outstanding mutation retry origin | Preserve the provider retry window and freeze Upgrade proration when payment is admitted. |
+| `pendingKind` | Nullable native string enum | Mutable pending action | Select `releaseSchedule`, `upgrade`, `updateSchedule`, `clearCancellation`, `configureCardCollection`, `createSchedule`, or `cancelAtPeriodEnd`. |
+| `pendingTargetId` | String or null | Frozen action resource | Retain the schedule for `releaseSchedule`. |
 | `pendingSourcePhase` | Plain `s.json()` object or null | Frozen variable schedule phase | Required only for `updateSchedule`; validate the object internally. |
 
 Derive the [[stripeExecution#Completion and recovery|Stripe retry key]] from the internal purchase ID and action kind. Store no separate request identity. Several local assignments can share one Stripe Subscription ID.
@@ -173,13 +171,13 @@ Accept [[stripeExecution#Subscription change coordination|source preparation]] b
 
 Resolve exactly one accepted creating source owner through the captured source assignment. Use its retained provider Subscription and verified item, and derive Price from its exact version's verified scoped mapping. Resume aliases are not creators. Reject missing or ambiguous owners.
 
-Pending actions derive target Product and Price from the verified exact-version mapping. Native result bindings and monotonic prerequisite progress establish verification; store no pending outcome. Retire verified, stopped prerequisite inputs atomically with progress. Reentry checks current state or conflicts instead of repeating completed work.
+Pending actions derive target Product and Price from the verified exact-version mapping. Native result bindings and monotonic prerequisite progress establish verification; store no pending outcome. Retire verified prerequisite inputs atomically with progress. Reentry checks current state or conflicts instead of repeating completed work.
 
-Direct creation reuses `subscriptionId` for its verified result and retains frozen card input while unfinished. Store no default-card cache or duplicate first-invoice column. Follow [[stripe#Subscription operations|activation verification]].
+Direct creation reuses `subscriptionId` for its verified result. The selected card remains invocation-local. Store no initial request group, default-card cache, or duplicate first-invoice column. Follow [[stripe#Subscription operations|activation verification]].
 
-Pending action kind, retry origin, sender revision, and action-specific inputs form one validated group. Unused inputs must be null. Clear the group atomically only when sender-stop retention permits it. Validate frozen source-phase metadata, tax settings, and discounts. Do not replace them with constants.
+Initial creation has no stored request-input group. Mutable pending groups retain immutable request admission and frozen source-phase validation. Native resource bindings and the core outcome preserve initial result identity and replay.
 
-Use one nullable UUID sender revision for subscription actions. Changing sender state changes the revision, which fences acceptance against intervening state changes. Do not replace this fence with a Boolean or retain a sender-stop timestamp.
+Store no `pendingSenderRevision` or other mutable subscription executor field. Request identity, source/intent freshness, and observation revisions fence acceptance. Customer creation's `pendingSenderStopped` remains unchanged. Purchase creation uses admission identity and monotonic provider result bindings.
 
 Commercial and inclusion terms remain on the referenced exact Plan versions.
 
@@ -193,7 +191,7 @@ Source-cancellation recovery uses `sourceCancellationConfirmed` only after verif
 
 Before the verified cancellation checkpoint exists, fence continuation and acceptance against the exact frozen request ID. Another request's matching cancellation state cannot establish the original result.
 
-[[storage#Purchase admission|Purchase admission]] also checks Customer and logical Plan across keys, versions, and Groups. Resolve assignment versions to logical Plan identity and include scheduled assignments and unresolved operations. Representation and lookup must support this check; an ordinary index does not enforce it.
+[[storage#Purchase admission|Purchase admission]] also checks Customer and logical Plan across keys, versions, and Groups. Resolve assignment and purchase versions to logical Plan identity. Include confirmed future purchases and unresolved replacements. Representation and lookup must support this check; an ordinary index does not enforce it.
 
 Retain the recorded terminal business outcome and enough result data to replay it for the key's lifetime. Compacting completed provider requests must preserve this evidence. No permanent raw request history is required. These declarations do not verify replay or the compact representation.
 
@@ -216,7 +214,7 @@ Applied terms and the accepted provider payment outcome remain distinct acceptan
 
 [[stripe#Payment coverage evidence|Verification]] and [[stripeExecution#Completion and recovery|recovery]] define these facts. Keep bounded operation-owned correlation needed for recovery, not a permanent invoice-line attribution model. Outstanding requests use [[stripeSchema#Stripe tables#Retained request context|retained request context]].
 
-Accepted activation, end, and access coverage belong to the core assignment. Seat quantity, trial policy, a duplicate scheduled-Plan pointer, and an overlapping `canceled` flag are not selected.
+Accepted activation, end, access coverage, and the confirmed future-purchase relation belong to core. The purchase owns its future target and boundary. Seat quantity, trial policy, a Stripe-owned scheduled-Plan pointer, and an overlapping `canceled` flag are not selected. Preserve native original/current resource IDs and phase checkpoints unless production evidence proves redundancy.
 
 ### Invoice summary
 
@@ -334,7 +332,7 @@ Kind `upgrade` retains Customer, Subscription, invoice, event request, and selec
 
 Missing selected metadata maps to null. Upgrade metadata preserves observed empty strings; schedule metadata requires nonempty values or null. Do not merge metadata request identity with an event request key. Unused notification metadata is not retained.
 
-A verified original-invoice binding can be accepted with receipt completion while settlement or target application remains pending. Keep the purchase unresolved, preserve access and sender-completion evidence, and emit no lifecycle callback. [[stripeExecution#Processing and recovery decisions|Processing acceptance]] owns the atomic boundary.
+A verified original-invoice binding can be accepted with receipt completion while settlement or target application remains pending. Keep the purchase unresolved, preserve access and original request evidence, and emit no lifecycle callback. [[stripeExecution#Processing and recovery decisions|Processing acceptance]] owns the atomic boundary.
 
 For scheduled Free targets, revalidate the original cancellation request and assignment bindings across provider reads. Accepted replay checks original identities without requiring pruned request steps or restoring retired assignments. This is not historical event recovery or general deletion support.
 

@@ -10,7 +10,7 @@ import {
   operationMetadataKey,
   requestMetadataKey,
   versionMetadataKey,
-} from "#purchases/paidStartState.ts";
+} from "#subscriptions/purchase.ts";
 
 import type { WebhookTables } from "./inbox.ts";
 import {

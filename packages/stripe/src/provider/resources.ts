@@ -85,3 +85,41 @@ export const completeListEffect = Effect.fnUntraced(function* <T extends { reado
     Effect.catchDefect(() => Effect.fail(invalidEvidence())),
   );
 });
+
+// @lat: [[stripe#Payment coverage evidence]]
+// Embedded pages and remaining pages form one collection, not an atomic resource snapshot.
+export const completeEmbeddedListEffect = Effect.fnUntraced(function* <
+  T extends { readonly id: string },
+>(
+  embedded: { readonly data: readonly T[]; readonly has_more: boolean } | null | undefined,
+  sufficient: (item: T) => boolean,
+  read: (startingAfter?: string) => AsyncIterable<T>,
+): Effect.fn.Return<T[], SynzaError> {
+  const prefix = yield* Effect.try({
+    try: () => {
+      if (
+        !embedded ||
+        !Array.isArray(embedded.data) ||
+        typeof embedded.has_more !== "boolean" ||
+        !embedded.data.every(sufficient)
+      )
+        return undefined;
+      const ids = new Set<string>();
+      for (const item of embedded.data) validateListItem(item, ids);
+      requireEvidence(!embedded.has_more || embedded.data.length > 0);
+      return [...embedded.data];
+    },
+    catch: invalidEvidence,
+  });
+  if (!prefix) return yield* completeListEffect(() => read());
+  if (embedded!.has_more === false) return prefix;
+  const remaining = yield* completeListEffect(() => read(prefix.at(-1)!.id));
+  return yield* Effect.try({
+    try: () => {
+      const ids = new Set(prefix.map((item) => item.id));
+      for (const item of remaining) validateListItem(item, ids);
+      return [...prefix, ...remaining];
+    },
+    catch: invalidEvidence,
+  });
+});

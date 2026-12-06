@@ -21,8 +21,8 @@ Use this map to find concepts and actions. The action lookups include agreed tar
 | --- | --- | --- |
 | Customers | Customer, profile, Free defaults, removal | [[customers#Actions]] |
 | Catalog | Feature, Plan, Plan version, Group, inclusion terms | [[catalog#Actions]] |
-| Subscriptions | Exact-version assignment, accepted coverage, scheduled target | [[subscriptions#Actions]] |
-| Purchases | Captured selection intent, request identity, retained outcome | [[purchases#Actions]] |
+| Subscriptions | Exact-version assignment, accepted coverage, confirmed future-purchase relation | [[subscriptions#Actions]] |
+| Purchases | Captured selection intent, future target/boundary, request identity, retained outcome | [[purchases#Actions]] |
 | Allowances | Entitlement, effective access, usage, balance, reset interval | [[allowances#Actions]] |
 
 These responsibilities do not require separate services or one folder per concept. Purchase work belongs within Subscriptions; it does not introduce another billing entity.

@@ -185,7 +185,7 @@ Accept purchase identity, captured terms, and admission together before creating
 
 Resolve an existing request key first under [[purchases#Reentry and replay]].
 
-For new work, read Customer removal state, assignments, and relevant purchases inside the serializable transaction. Include terminal purchases with unfinished senders or live schedules. Enforce [[subscriptions#Purchase occupancy|logical-Plan occupancy]] across versions, Groups, and keys, alongside Group conflicts. Do not impose an arbitrary row limit.
+For new work, read Customer removal state, assignments, and relevant purchases inside the serializable transaction. Include confirmed future purchases, pending replacements, and terminal purchases with unfinished requests or live schedules. Enforce [[subscriptions#Purchase occupancy|logical-Plan occupancy]] across versions, Groups, and keys, alongside Group conflicts. Do not impose an arbitrary row limit.
 
 Core accepts the stable key, source, and exact target together. Derive logical Plan identity from the retained version, including during terminal replay. Do not select a current version on replay. [[billingApi#Return destinations|Return destinations]] owns invocation authorization and frozen Checkout parameters.
 
@@ -194,6 +194,8 @@ Concurrent requests must not both pass an empty-slot check. Wait for Jazz author
 Completion preserves the admitted identity and rechecks current eligibility and conflicts. Only accepted assignment end and verified operation closure can release occupancy; missing access or provider timeout is insufficient. No transaction spans local admission and provider execution.
 
 Provider-free selection accepts admission, assignment changes, Allowance effects, and outcome atomically.
+
+Scheduling accepts the purchase's boundary and the source's confirmed future-purchase pointer together, without a target assignment or source end. Replacing future intent changes that pointer only after provider confirmation. At boundary activation, recheck pending replacements and accept source end, target assignment, Fresh allowances, outcome, and related provider/receipt effects atomically.
 
 ## Customer setup acceptance
 

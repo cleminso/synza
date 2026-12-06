@@ -10,6 +10,7 @@ Read the execution boundaries before choosing mechanisms.
 - [Completion and recovery](#completion-and-recovery)
   - [Catalog recovery limits](#catalog-recovery-limits)
 - [Subscription change coordination](#subscription-change-coordination)
+  - [Upgrade request execution](#upgrade-request-execution)
 - [Operator reconciliation](#operator-reconciliation)
 - [Customer removal coordination](#customer-removal-coordination)
 - [Processing and recovery decisions](#processing-and-recovery-decisions)
@@ -29,39 +30,51 @@ Accept a non-expiring ownership claim on the version mapping before sending Prod
 
 Match each completion to its original request. Distinguish confirmed failure from missing evidence and unknown execution.
 
-- Each existing owner has at most one pending provider action. Keep only facts that cannot be derived from immutable bindings or accepted progress. Subscription actions retain retry origin, not persisted API/recipe guards. Customer and Catalog actions use the narrower rules below.
+- Subscription changes have at most one outstanding provider mutation. All mutable subscription actions share immutable admitted requests without exclusive executor ownership under [[stripeExecution#Subscription change coordination#Upgrade request execution]]. Purchase creation keeps request parameters within the admitting invocation. Customer and Catalog actions use the narrower rules below.
 - Derive the method, route, constants, and correlation metadata from the action and frozen bindings. Safe same-key retries across calls reconstruct identical parameters. Current return URLs or provider phase observations cannot replace frozen subscription inputs.
 - Match completion by original request identity. An old completion must not replace, clear, or restore its successor's pending work.
-- Derive each purchase action key as `synza:purchase:v1:<purchaseId>:<actionKind>`. Use the internal purchase UUID in lowercase, not the public purchase key. Each purchase has at most one action of each kind. Retries keep that action's key.
+- Derive each purchase action key as `synza:purchase:v1:<purchaseId>:<actionKind>`. Initial creation uses `create`, independent of route. Use the lowercase internal purchase UUID, not the public key. Retries keep the original key.
 - Accept retained-request changes atomically with related local state under [[storage#Jazz transaction acceptance|Jazz acceptance]].
-- Retain sufficient original subscription input while an action is unfinished or an SDK sender remains active, including after business acceptance. Retire verified, stopped subscription prerequisites atomically with monotonic accepted progress. Customer completion follows the narrower rules below.
+- Keep purchase-creation parameters and cutoff within the admitting invocation. Retain outstanding mutation inputs until retirement with accepted progress. Mutable subscription actions require no sender-stop evidence.
 - Promote verified fixed subscription correlation to [[stripeSchema#Stripe tables#Subscription linkage|native operation groups]] atomically with the related checkpoint. Accepted readers use those groups, not permanent compact transport JSON.
-- Clear subscription pending action state only after required native facts are durable and its sender has stopped. Retire a prerequisite before admitting its next dependent mutation. Customer successful-response completion follows the narrower rule below.
+- Clear subscription mutation input after required native facts and related monotonic progress are accepted. Purchase creation retains verified resource bindings. Customer completion follows the narrower rule below.
 - Provider request-step retention is separate from [[purchases#Retention and closure|purchase-key replay retention]]. Compaction must preserve stable purchase identity, exact target and source correlation, and terminal replay evidence.
 - A timeout or expired retry window does not resolve an outcome or permit removal of needed evidence. No fixed entry cap or expiry is selected.
 - Missing local mapping or lost request context does not establish noncreation. Publication may remain blocked pending manual reconciliation.
 
 [[stripeSchema#Stripe tables#Retained request context|Stripe schema]] owns request encoding. [[storage#Jazz transaction acceptance|Jazz acceptance]] owns local conflict handling. [[stripe#Remote execution and local acceptance|Stripe]] owns provider retry semantics and uncertainty examples. [[allowances#Report identity and replay|Usage replay]] remains separate from delivery deduplication.
 
-Current-state-only purchase verification requires proof that the original sender cannot still change the observed state. Check this proof before provider reads and recheck it at local acceptance. Causally verified original execution can waive a redundant SDK-stop gate; a result binding alone cannot.
+Mutable subscription actions verify original execution and current state separately. Fence immutable request identity, accepted progress, source authority, captured intent, and observation freshness during acceptance. Causal original-execution evidence can support business acceptance while an SDK call settles.
+
+Purchase admission returns whether the invocation inserted the operation. The confirmed admitting invocation selects a payment route and sends its request. SDK retries preserve its parameters and original cutoff.
+
+Repeated calls recover the original payment through retained resource IDs, scoped Checkout Session discovery, or correlated subscription-creation events. Both payment routes verify current terms and paid coverage before atomic activation.
+
+Result checkpoints accept absent or equal resource IDs and preserve established linkage. Accepted and closed outcomes remain terminal. Recording execution and accepting access are separate decisions.
+
+Close initial work only with verified terminal evidence for the exact original resource. Checkout must be expired, unpaid, and have no Subscription. Direct creation must be `incomplete_expired`, with complete scoped sole-invoice evidence showing a void invoice and zero paid amount. Recheck local eligibility atomically.
+
+A delayed response can establish original execution. Activation still requires verified current service and local eligibility. Purchases with accepted admission and unavailable execution evidence remain unresolved and occupy their captured selection.
 
 A same-key retry alone does not prove completion. Require a successful correlated result or sufficient proof of original execution. A stopped SDK sender and matching reversible GET state are insufficient. Keep the purchase action blocked without this evidence.
 
 A successful correlated result is a response to the retained request or its same-key retry. Verify its destination, resource identity, and required effect. A verified Stripe event proves original execution only when its request key identifies the retained action and its immutable snapshot establishes the required effect on the bound resource. Mutable metadata alone is not execution proof.
 
+A same-key retry can return a cached response. That response proves original execution, not current clearance. Recovery checks current future intent and collection settings separately before accepting prerequisite progress or continuing the upgrade.
+
 Apply each action's [[stripe#Subscription operations|provider verification rules]]. Immutable terminal resource facts are sufficient only where those rules permit them. Execution or terminal-state evidence does not replace required terms, payment, or local eligibility checks.
 
-Causal verification can permit subscription business acceptance before the SDK sender stops. It does not permit deleting that sender's retained request. Absence can imply completed transport only where enforced write and deletion invariants establish that fact.
+For every mutable subscription action, retain inputs until original execution and accepted progress permit retirement. Business acceptance and request retirement remain separate decisions.
 
-Restart does not distinguish a dead sender from a suspended sender. Synza adds no automatic takeover or elapsed-time proof. Missing sender-stop evidence keeps unsafe continuation blocked; this is a recovery limit, not proof of provider failure.
+After restart, preserve the original request identity, inputs, cutoff, and accepted progress. Missing original execution proof keeps dependent continuation blocked.
 
-Subscription sender state uses one nullable UUID revision. Each sender-state change changes the revision, so an active/stopped/active cycle cannot pass an old read fence. Unresolved Customer CREATE uses a stopped Boolean fenced by its original request token. Neither needs a sender-stop timestamp.
+Mutable subscription actions use no sender revision, executor generation, lease, or sender-stop marker. Customer creation keeps its stopped Boolean and original request token unchanged. Purchase creation uses admission identity and verified resource bindings.
 
 Verified Customer creation accepts the native association and clears that same creation request in one completion transaction. A correlated successful response needs no separate SDK-sender-stop marker before this completion. Fence completion by the original request token; never clear a successor. Unknown creation retains its required evidence.
 
-Customer profile UPDATE follows [[stripe#Customer lifecycle|best-effort synchronization]] without durable request or sender state. This exception does not change subscription sender coordination or original CREATE recovery.
+Customer profile updates follow [[stripe#Customer lifecycle|best-effort synchronization]]. Customer creation recovery and mutable subscription coordination retain their own guarantees.
 
-Accepted upgrade and cross-currency readers use native correlation rather than frozen wire bodies. Keep a schedule's temporary source-phase snapshot only while its update remains retryable. Enforce action retirement at its owning acceptance boundary, not through a generic pruner, history table, expiry policy, or new public API.
+Accepted upgrade and cross-currency readers use native correlation. Keep a schedule's temporary source phase while retryable. Mutable action retirement stays local to its owner. Source cancellation retains its own pending action and verified progress.
 
 Derive subscription reads and request destinations from the retained Stripe Customer association's immutable account and mode, not current configuration or copied operation columns. Keep the association through cleanup. Preserve original invoice, schedule, and source-cancellation bindings independently of mutable observations; later observations cannot replace them.
 
@@ -105,7 +118,9 @@ Admission fixes the source assignment and exact target. First verified preparati
 
 Accept preparation before purchase provider mutations, including cleanup, card configuration, cancellation, schedule work, Checkout, or direct Subscription creation. Reentry preserves the original action-specific binding. Customer removal does not require purchase preparation.
 
-For new paid creation, retain the selected action before sending. Reconstruct its request from captured terms and frozen inputs under [[stripe#Subscription operations|route and card selection]].
+Upgrade accepts first preparation with its first request admission, or alone for a verified payable-source continuation. A rejected candidate before either acceptance retains no preparation. Once accepted, preparation remains fixed across later refusal or uncertain execution.
+
+For a new paid purchase, confirm core admission before sending. [[stripe#Subscription operations|Stripe route selection]] owns the invocation-local payment request and subsequent resource recovery.
 
 - Resume keeps its original source assignment and derives item and Price from the unique accepted source owner. It verifies current clearance without old-period equality.
 - Scheduling and paid-to-Free retain the original verified boundary.
@@ -119,13 +134,15 @@ Do not revalidate constants built from the action and immutable bindings. Keep o
 
 Missing or conflicting preparation blocks dependent mutations. Do not reconstruct the admission-period history from invoices or completed receipts. Delayed coverage verification uses the [[stripe#Payment coverage evidence|original paid invoice and complete provider lines]], not signed periods.
 
-Resume, one-call conversions, and eligible upgrades confirm withdrawal of future intent before dependent work. Retain confirmed release and cancellation-clearance progress separately from payment until local acceptance and sender-safe retirement. An early-accepted future target must not prevent resume while its source is still effective before the boundary.
+Resume, one-call conversions, and eligible upgrades confirm withdrawal of future intent before dependent work. Retain confirmed release and cancellation-clearance progress separately from payment until local acceptance and request retirement. Scheduling does not accept activation or end the source; resume clears future intent without restoring an assignment.
 
 Accept local future-intent changes only after provider cleanup is confirmed. Interrupted work must not restore cleared intent or blindly repeat cleanup. Failed upgrade payment leaves the source renewing normally.
 
-Completed prerequisite progress never moves backward. On reentry, verify the completed prerequisite's current state or report a conflict. An old operation must not clear a later external cancellation, configuration change, or schedule by sending that prerequisite again.
+Accept verified schedule-update execution, confirmed future intent, and request retirement together. Commands and schedule notifications use the same acceptance. Retained execution can be confirmed after the original boundary under [[subscriptions#Scheduled activation|the recovery rule]]; do not backdate acceptance or grant access from schedule evidence.
 
-Retire each verified, stopped prerequisite and its wire inputs atomically with this progress. Do not replace supported automatic recovery with an operator-only blocked path. Exceptional uncertainty can require operator reconciliation; eventual completion is not promised.
+Completed prerequisite progress never moves backward. Before sending dependent mutations on reentry, verify completed prerequisites against current state or report a conflict. An old operation must not clear a later external cancellation, configuration change, or schedule by sending that prerequisite again.
+
+All mutable subscription changes retire each verified prerequisite and its wire inputs atomically with monotonic progress under the request rules below. Exceptional uncertainty can require operator reconciliation; eventual completion is not promised.
 
 No transaction spans provider cleanup, payment, and local acceptance. A failed prerequisite blocks the dependent change; an unknown prerequisite requires reconciliation. Match delayed completions to their original step, including when cleanup succeeded but payment or local acceptance did not.
 
@@ -133,23 +150,41 @@ No transaction spans provider cleanup, payment, and local acceptance. A failed p
 
 [[subscriptions#Cross-currency replacement|Cross-currency replacement]] rejects conflicting future work instead of clearing it. Retain the new target subscription, verified terms and settlement, and confirmed source period-end cancellation separately. Payment alone does not permit local replacement; unknown cancellation remains pending under the original operation.
 
+### Upgrade request execution
+
+All mutable subscription actions use immutable request admission, Stripe idempotency, and atomic local acceptance. This heading preserves existing source anchors. Implementation and validation status belongs in the [subscription ledger](../../todo.md/subscriptions.md).
+
+Confirm one outstanding mutation through serializable Jazz acceptance before sending it. Concurrent callers for the same purchase share its exact key, destination, parameters, and original retry cutoff. An uncertain admission does not permit sending.
+
+Accept prerequisite progress monotonically and retire its pending inputs in the same transaction. A skipped prerequisite must not bypass an already admitted request. Later callers never admit a completed prerequisite again to reverse newer external intent.
+
+Reuse the existing outstanding-mutation fields, accepted clearance, original source invoice, period, anchor, and exact schedule. Retain one outstanding mutation's retry origin and cutoff, not separate timestamps for completed prerequisites. Freeze upgrade proration when admitting the payment mutation after clearance.
+
+Current provider observations do not replace original execution evidence. Cached responses establish original correlation, not current clearance or applied target terms. Preserve exact-invoice payment verification and atomic replacement with Fresh allowances.
+
+Notifications and commands recheck captured intent, request identity, accepted progress, resource bindings, observations, and terminal outcome during acceptance. They do not wait for a separate SDK-sender-stop checkpoint. Duplicate acceptance never replaces a successor or grants allowances again.
+
+Every SDK attempt respects the original request cutoff. After that cutoff, reconcile retained evidence instead of sending with a new key or retry origin. Missing evidence and cached errors can leave work blocked. No exclusive invocation claim, lease, or automatic takeover is used.
+
+Callbacks run after confirmed local changes. Callback failure does not reopen accepted billing work. Repeating a completed request with its identical key and parameters relies on Stripe idempotency, not on a local promise that no sender remains.
+
 ## Operator reconciliation
 
 An authorized operator uses retained facts to establish permitted outcomes. Reconciliation can remain blocked when evidence or an acceptance path is missing.
 
 Trusted maintenance can reconcile one retained receipt. It adds no Customer-facing recovery route, force-complete command, or generic retry framework. Operator authority does not replace consent, execution evidence, or billing acceptance rules.
 
-1. Identify the logical store, internal Customer, Stripe account and mode, purchase and public key, exact source and target, and result assignments. Inspect original action identities, frozen inputs, retry origin, resource bindings, accepted progress, and sender revision. For queued work, also inspect the receipt, blocked reason, attempt budget, and current claim.
-2. Establish sender safety where the action requires it. Use retained sender-stop proof or verified termination of the relevant execution. Restart, lease expiry, elapsed time, or a manual marker edit is not proof. A stopped sender does not establish the provider outcome. Prevent competing receipt workers from accepting stale local effects as well.
+1. Identify the logical store, internal Customer, Stripe account and mode, purchase and public key, exact source and target, and result assignments. Inspect original action identities, frozen inputs, retry cutoff, resource bindings, and accepted progress. For queued work, also inspect the receipt, blocked reason, attempt budget, and current claim.
+2. Check immutable subscription request identity and monotonic progress. No subscription sender-stop proof is required. Customer creation and Catalog keep their own sender requirements. Prevent competing receipt workers from accepting stale local effects.
 3. Obtain scoped provider evidence through existing Stripe Dashboard or CLI inspection. Resolve exact retained Checkout, Subscription, schedule, and invoice identities; retrieve complete relevant collections. Preserve original request correlation. Missing events or empty searches do not establish failure.
 4. Classify the operation using the table below. Check accepted local state first, including an uncertain prior commit. Verify payment, terms, and current local eligibility separately from original execution.
-5. Use an available acceptance path. Recheck Customer/removal identity, source and successor, retained action, sender revision, and receipt ownership. Accept related billing effects atomically. For queued work, complete the receipt in that transaction only after its own work is resolved.
+5. Use an available acceptance path. Recheck Customer/removal identity, source and successor, retained action, captured intent, observation freshness, and receipt ownership. Accept related billing effects atomically. For queued work, complete the receipt in that transaction only after its own work is resolved.
 6. If evidence or tooling is insufficient, preserve the blocked state and record the specific missing proof or unavailable path. Do not reset budgets, delete retained input, change captured intent, or clear occupancy to permit another purchase.
 
 | Classification | Permitted result |
 | --- | --- |
 | Already accepted | Replay the retained outcome. Do not repeat provider work, activation, or allocations. |
-| Safely continuable | Continue the original supported operation with unchanged capture and authorization. Provider resends require original key, identical parameters, sender safety, and an eligible retry window. |
+| Safely continuable | Continue the original supported operation with unchanged capture and authorization. Subscription resends require original key, identical parameters, and the original eligible retry window. Other actions retain their own sender rules. |
 | Verified terminal closure | Apply the owning closure rule and retain its reason and replay evidence. Release occupancy only through accepted closure. Closure does not assert that no charge occurred. |
 | Superseded or conflicting | Prevent stale effects and preserve the successor. This classification alone permits neither completion nor occupancy release. |
 | Unknown | Keep work blocked. Matching reversible GET state, mutable metadata, or a timeout does not prove original execution. |

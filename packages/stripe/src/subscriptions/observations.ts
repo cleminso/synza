@@ -4,19 +4,21 @@ import type Stripe from "stripe";
 
 import { SynzaError } from "synza/error";
 
+import type { SynzaSubscription } from "#jazz/managed-app/jazz.generated.ts";
 import {
   acceptedCreators,
-  readPurchaseOperations,
+  readPurchaseOwnership,
   type PurchaseReaderTables,
-} from "#purchases/readState.ts";
+  type PurchaseOwnership,
+} from "#subscriptions/purchase.ts";
 import {
   readAppliedItem,
   readObservedPeriod,
   stripeSeconds,
   type AppliedTerms,
   type ItemPeriod,
-} from "#purchases/sourceFacts.ts";
-import { readMappedAppliedTerms, type PurchaseTables } from "#purchases/state.ts";
+} from "#subscriptions/purchase.ts";
+import { readMappedAppliedTerms, type PurchaseTables } from "#subscriptions/purchase.ts";
 
 type ObservationValues = {
   readonly status?: Stripe.Subscription.Status | undefined;
@@ -45,64 +47,55 @@ export const readAssignmentObservation = Effect.fnUntraced(function* (
   tables: SubscriptionObservationTables,
   identity: AssignmentIdentity,
 ) {
-  const rows = yield* readPurchaseOperations(tx, tables, {
+  const rows = yield* readPurchaseOwnership(tx, tables, {
     resultAssignmentId: identity.assignmentId,
   });
   const assignments = yield* tx.all(
     tables.synza_subscriptions.where({ id: identity.assignmentId }),
   );
   const assignment = assignments[0];
+  return yield* Effect.try({
+    try: () =>
+      resolveAssignmentObservation(identity, {
+        assignment: assignments.length === 1 ? assignment : undefined,
+        owners: rows,
+      }),
+    catch: invalidObservation,
+  });
+});
+
+// @lat: [[billingReads#Customer summaries]]
+// Reconciliation resolves the same owner from its already loaded stage facts.
+export function resolveAssignmentObservation(
+  identity: AssignmentIdentity,
+  facts: {
+    readonly assignment: SynzaSubscription | undefined;
+    readonly owners: readonly Omit<PurchaseOwnership, "sourceSubscriptionId">[];
+  },
+) {
+  const { assignment, owners: rows } = facts;
   if (
-    assignments.length !== 1 ||
     !assignment ||
+    assignment.effectiveAt === null ||
     assignment.customerId !== identity.customerId ||
     assignment.planVersionId !== identity.planVersionId
   )
-    return yield* Effect.fail(invalidObservation());
-  const provisional = assignment.effectiveAt === null && assignment.endedAt === null;
-  if (provisional) {
-    const versions = yield* tx.all(tables.synza_products.where({ id: identity.planVersionId }));
-    if (versions.length !== 1 || versions[0]?.amountMinor == null)
-      return yield* Effect.fail(invalidObservation());
-  }
-  const owners = [
-    ...acceptedCreators(rows, identity.assignmentId),
-    ...rows.filter(
-      (row) =>
-        provisional &&
-        row.outcome === "scheduled" &&
-        row.resultAssignmentId === identity.assignmentId &&
-        row.sourceAssignmentId !== identity.assignmentId,
-    ),
-  ];
+    throw invalidObservation();
+  const owners = acceptedCreators(rows, identity.assignmentId);
   const owner = owners[0];
   if (
     owners.length !== 1 ||
     !owner ||
     owner.customerId !== identity.customerId ||
     owner.planVersionId !== identity.planVersionId ||
-    (provisional
-      ? owner.outcome !== "scheduled" ||
-        owner.sourceAssignmentId !== assignment.sourceAssignmentId ||
-        owner.sourceSubscriptionId !== identity.subscriptionId ||
-        owner.subscriptionId !== null ||
-        owner.observationRevision !== null ||
-        owner.status !== null ||
-        owner.cancelAtPeriodEnd !== null ||
-        owner.appliedSubscriptionItemId !== null ||
-        owner.currentPeriodStartAt !== null ||
-        owner.currentPeriodEndAt !== null
-      : owner.subscriptionId !== identity.subscriptionId)
+    owner.subscriptionId !== identity.subscriptionId
   )
-    return yield* Effect.fail(invalidObservation());
-  const { applied, period } = yield* Effect.try({
-    try: () => ({ applied: readAppliedItem(owner), period: readObservedPeriod(owner) }),
-    catch: invalidObservation,
-  });
+    throw invalidObservation();
+  const applied = readAppliedItem(owner);
+  const period = readObservedPeriod(owner);
   return {
     identity,
     fact: {
-      provisional,
       effectiveAt: assignment.effectiveAt,
       endedAt: assignment.endedAt,
       outcome: owner.outcome,
@@ -121,7 +114,7 @@ export const readAssignmentObservation = Effect.fnUntraced(function* (
       period,
     },
   };
-});
+}
 
 type AssignmentObservation = Effect.Success<ReturnType<typeof readAssignmentObservation>>;
 
@@ -133,9 +126,18 @@ export const checkAssignmentObservation = Effect.fnUntraced(function* (
   const current = yield* readAssignmentObservation(tx, tables, prepared.identity).pipe(
     Effect.mapError(changedObservation),
   );
+  yield* Effect.try({
+    try: () => assertAssignmentObservation(prepared, current),
+    catch: changedObservation,
+  });
+});
+
+export function assertAssignmentObservation(
+  prepared: AssignmentObservation,
+  current: AssignmentObservation,
+): void {
   if (
     current.fact.id !== prepared.fact.id ||
-    current.fact.provisional !== prepared.fact.provisional ||
     current.fact.effectiveAt?.getTime() !== prepared.fact.effectiveAt?.getTime() ||
     current.fact.endedAt?.getTime() !== prepared.fact.endedAt?.getTime() ||
     current.fact.outcome !== prepared.fact.outcome ||
@@ -149,8 +151,8 @@ export const checkAssignmentObservation = Effect.fnUntraced(function* (
     current.fact.observationRevision !== prepared.fact.observationRevision ||
     current.fact.applied?.subscriptionItemId !== prepared.fact.applied?.subscriptionItemId
   )
-    return yield* Effect.fail(changedObservation());
-});
+    throw changedObservation();
+}
 
 // The caller checks preparation before changing result linkage. Omitted facts
 // remain on the canonical creator; a resume receipt does not become an owner.
@@ -161,7 +163,6 @@ export const acceptAssignmentObservation = Effect.fnUntraced(function* (
   patch: ObservationValues,
 ) {
   const current = yield* readAssignmentObservation(tx, tables, identity);
-  if (current.fact.provisional) return yield* Effect.fail(invalidObservation());
   if (patch.appliedTerms) {
     const expected = yield* readMappedAppliedTerms(tx, tables, {
       ...identity,
@@ -172,6 +173,17 @@ export const acceptAssignmentObservation = Effect.fnUntraced(function* (
     if (patch.appliedTerms.priceId !== expected.applied.priceId)
       return yield* Effect.fail(invalidObservation());
   }
+  yield* writeAssignmentObservation(tx, tables, current, patch);
+});
+
+// The caller has resolved and fenced this owner in the current transaction.
+// Do not reload ownership after core lifecycle writes change assignment state.
+export const writeAssignmentObservation = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: SubscriptionObservationTables,
+  current: AssignmentObservation,
+  patch: ObservationValues,
+) {
   const values = yield* Effect.try({
     try: () => {
       const prior = current.fact;
@@ -228,7 +240,7 @@ export const acceptAssignmentObservation = Effect.fnUntraced(function* (
         ...(patch.subscriptionScheduleId !== undefined
           ? { subscriptionScheduleId: patch.subscriptionScheduleId }
           : {}),
-        observationRevision: crypto.randomUUID(),
+        observationRevision: crypto.randomUUID(), // TODO: Evaluate if this UUID trully necessary or can be derivated
       };
     },
     catch: invalidObservation,

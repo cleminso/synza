@@ -7,23 +7,8 @@ export { findCustomer, validateCustomerId } from "./customers/profile.ts";
 export { billingStorageErrorCode } from "./errors/storage.ts";
 export { PurchaseError, resolveDestinations } from "./subscriptions/selection.ts";
 export type { PurchaseInput, SubscribeResult } from "./subscriptions/selection.ts";
-export {
-  activateFreeAssignment,
-  activatePaidAssignment,
-  scheduleAssignment,
-  activateScheduledAssignment,
-  acceptAssignmentCoverage,
-  terminateAssignment,
-  clearFutureAssignment,
-  retireScheduledAssignment,
-} from "./subscriptions/assignments.ts";
 export { assignmentStateAt } from "./subscriptions/assignments.ts";
-export type {
-  AssignmentTables,
-  SubscriptionTables,
-  VerifiedAssignmentCoverage,
-  VerifiedSourceCancellation,
-} from "./subscriptions/assignments.ts";
+export type { AssignmentTables, SubscriptionTables } from "./subscriptions/assignments.ts";
 export { billingTransaction } from "./jazz/billingTransaction.ts";
 export { CustomerError, customerStorageError, isCustomerMetadata } from "./customers/profile.ts";
 export { deleteCustomer } from "./customers/remove.ts";
@@ -55,5 +40,5 @@ export type {
   ListCustomersInput,
 } from "./customers/read.ts";
 export type { ListFinancialInput } from "./billing/read.ts";
-export type { Page, InvoiceSummary, PaymentMethodSummary } from "./billing/views.ts";
+export type { Page, InvoiceSummary, PaymentMethodSummary } from "./billing/read.ts";
 export type { PublicationTarget } from "./runtime/storage.ts";

@@ -101,7 +101,7 @@ Incoming-work recovery does not guarantee outgoing callback delivery. Never repe
 
 An operator follows [[stripeExecution#Operator reconciliation|the operator workflow]] when normal processing cannot establish a safe result.
 
-Inspect retained identity and pending inputs → establish sender and worker safety → obtain exact scoped provider evidence → classify the result → use an available fenced acceptance path, or retain the block.
+Inspect retained identity and pending inputs → check immutable subscription request admission and worker ownership → obtain exact scoped provider evidence → classify the result → use an available fenced acceptance path, or retain the block. Customer and Catalog actions retain their separate sender rules.
 
 ## Scope and evidence limits
 

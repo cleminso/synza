@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
 
+import type { InvoiceSummary } from "synza";
 import { SynzaError } from "synza/error";
 
 import type {
@@ -14,20 +15,7 @@ import {
   type WebhookTables,
 } from "#webhooks/inbox.ts";
 
-export type InvoiceProjection = {
-  readonly invoiceId: string;
-  readonly number: string | null;
-  readonly description: string | null;
-  readonly hostedUrl: string | null;
-  readonly createdAt: Date;
-  readonly periodStartAt: Date;
-  readonly periodEndAt: Date;
-  readonly status: "draft" | "open" | "paid" | "uncollectible" | "void" | null;
-  readonly currency: string;
-  readonly total: bigint;
-  readonly amountPaid: bigint;
-  readonly amountRemaining: bigint;
-};
+export type InvoiceProjection = InvoiceSummary;
 
 type StoredInvoiceRow = Pick<
   SynzaStripeInvoice,
@@ -160,17 +148,46 @@ export const writeInvoiceProjection = Effect.fnUntraced(function* (
     readonly invoice: InvoiceProjection;
     readonly expectedRevision: InvoiceRevision;
     readonly scope: InvoiceScope;
+    readonly purpose?: "subscriptionAcceptance" | "invoiceObservation" | undefined;
   },
 ) {
   const { invoice } = options;
-  yield* assertInvoiceNotDeleted(tx, tables, invoice.invoiceId, options.scope);
-  const existing = yield* assertInvoiceRevision(
+  const existing = yield* readWritableInvoiceProjection(
     tx,
     tables,
     invoice.invoiceId,
-    options.expectedRevision,
+    options.customerRowId,
+    options.scope,
   );
-  if (existing && existing.customerId !== options.customerRowId)
+  if (!sameInvoiceRevision(invoiceRevision(existing), options.expectedRevision)) {
+    if (options.purpose === "subscriptionAcceptance") return false;
+    return yield* Effect.fail(new InvoiceObservationChanged());
+  }
+  const values = {
+    ...invoice,
+    customerId: options.customerRowId,
+    observationRevision: crypto.randomUUID(),
+  };
+  if (existing) {
+    yield* tx.update(tables.synza_stripe_invoice, existing.id, values);
+  } else {
+    yield* tx.insert(tables.synza_stripe_invoice, values);
+  }
+  return true;
+});
+
+// @lat: [[stripeNotifications#Notifications and reconciliation]]
+// Display can be skipped, but a contradictory owner or terminal fact cannot.
+export const readWritableInvoiceProjection = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: InvoiceProjectionTables,
+  invoiceId: string,
+  customerRowId: string,
+  scope: InvoiceScope,
+) {
+  yield* assertInvoiceNotDeleted(tx, tables, invoiceId, scope);
+  const existing = yield* readInvoiceProjection(tx, tables, invoiceId);
+  if (existing && existing.customerId !== customerRowId)
     return yield* Effect.fail(
       new SynzaError({
         code: "OUTCOME_UNKNOWN",
@@ -185,16 +202,7 @@ export const writeInvoiceProjection = Effect.fnUntraced(function* (
       }),
     );
   }
-  const values = {
-    ...invoice,
-    customerId: options.customerRowId,
-    observationRevision: crypto.randomUUID(),
-  };
-  if (existing) {
-    yield* tx.update(tables.synza_stripe_invoice, existing.id, values);
-  } else {
-    yield* tx.insert(tables.synza_stripe_invoice, values);
-  }
+  return existing;
 });
 
 // A signed draft deletion needs no historical financial projection.

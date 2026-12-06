@@ -9,30 +9,30 @@ import { financialOperationError } from "#billing/error.ts";
 import type { StripeCustomerTables } from "#customers/association.ts";
 import { makeStripeClient } from "#provider/client.ts";
 import { stripeRequestOptions } from "#provider/requestPolicy.ts";
+import { resourceId } from "#provider/resources.ts";
 import { stripeDestination } from "#provider/scope.ts";
 import {
   webhookCompletionError,
-  webhookStorageError,
-  readWebhookClaim,
-  markWebhookProcessed,
+  acceptWebhookClaim,
   type WebhookTables,
   type WebhookProcessingFailure,
 } from "#webhooks/inbox.ts";
-import { sameWebhookProcessingInput, type WebhookProcessingInput } from "#webhooks/input.ts";
+import type { WebhookProcessingInput } from "#webhooks/input.ts";
 
 import {
   assertInvoiceRevision,
   invoiceRevision,
   InvoiceObservationChanged,
   readInvoiceProjection,
-  sameInvoiceRevision,
+  readWritableInvoiceProjection,
   writeInvoiceProjection,
   deleteDraftInvoiceProjection,
   hasCompletedInvoiceDeletion,
   type InvoiceProjection,
+  type InvoiceRevision,
   type InvoiceProjectionTables,
 } from "./projection.ts";
-import { readInvoiceObservation } from "./provider.ts";
+import { readInvoiceResource, verifyInvoiceObservation } from "./provider.ts";
 
 export type InvoiceObservationOptions = {
   readonly db: JazzDb;
@@ -58,8 +58,8 @@ export const retryInvoiceObservation = <A, E, R>(effect: Effect.Effect<A, E, R>)
   );
 
 // @lat: [[stripeNotifications#Notifications and reconciliation]]
-// Observation precedes business verification. A complete verified write inside
-// acceptance supersedes this weaker projection of the same invoice.
+// Only callbacks without a strong invoice write use this financial fallback.
+// Stage it before business acceptance so failure or removal cannot leave an orphan.
 export const prepareInvoiceObservation = Effect.fnUntraced(function* (
   options: InvoiceObservationOptions,
   input: {
@@ -72,7 +72,7 @@ export const prepareInvoiceObservation = Effect.fnUntraced(function* (
 ) {
   const stripeCustomerId = input.stripeCustomerId;
   const deletion = input.type === "invoice.deleted";
-  const original = yield* billingTransaction(options.db, (tx) =>
+  const initial = yield* billingTransaction(options.db, (tx) =>
     Effect.gen(function* () {
       const terminal = yield* hasCompletedInvoiceDeletion(
         tx,
@@ -81,44 +81,9 @@ export const prepareInvoiceObservation = Effect.fnUntraced(function* (
         input,
       );
       const invoice = yield* readInvoiceProjection(tx, options.tables, input.invoiceId);
-      return { terminal, invoice };
-    }),
-  ).pipe(Effect.mapError(financialOperationError));
-  const originalInvoice = original.invoice;
-  const stripe = yield* Effect.gen(function* () {
-    if (original.terminal || originalInvoice?.$deletedAt || deletion) return undefined;
-    const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
-    const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
-      Effect.mapError(unknown),
-    );
-    if (destination.accountId !== input.accountId || destination.livemode !== input.livemode)
-      return yield* Effect.fail(unknown());
-    return stripe;
-  });
-  const initial = yield* billingTransaction(options.db, (tx) =>
-    Effect.gen(function* () {
-      const associations = yield* tx.all(
-        options.tables.synza_stripe_customer.where({
-          stripeCustomerId,
-        }),
-      );
-      const association = associations[0];
-      if (
-        associations.length !== 1 ||
-        !association ||
-        association.accountId !== input.accountId ||
-        association.livemode !== input.livemode
-      )
-        return yield* Effect.fail(unknown());
-      const customers = yield* tx.all(
-        options.tables.synza_customers.where({ id: association.customerId }),
-      );
-      const customer = customers[0];
-      if (customers.length !== 1 || !customer || customer.removalId !== null)
-        return yield* Effect.fail(unknown());
-      const invoice = originalInvoice;
-      if (invoice && invoice.customerId !== customer.id) return yield* Effect.fail(unknown());
-      return { customer, invoice };
+      const customerId = yield* readInvoiceCustomer(tx, options.tables, input);
+      if (invoice && invoice.customerId !== customerId) return yield* Effect.fail(unknown());
+      return { terminal, invoice, customerId };
     }),
   ).pipe(Effect.mapError(financialOperationError));
   const expectedRevision = invoiceRevision(initial.invoice);
@@ -126,62 +91,122 @@ export const prepareInvoiceObservation = Effect.fnUntraced(function* (
     InvoiceProjection | undefined,
     SynzaError
   > {
-    if (original.terminal || initial.invoice?.$deletedAt || deletion) return undefined;
-    if (!stripe) return yield* Effect.fail(unknown());
-    return yield* readInvoiceObservation({
-      stripe,
-      invoiceId: input.invoiceId,
-      stripeCustomerId,
-      livemode: input.livemode,
+    if (initial.terminal || initial.invoice?.$deletedAt || deletion) return undefined;
+    const stripe = yield* makeStripeClient(options.apiKey, options.stripeConfig);
+    const destination = yield* stripeDestination(stripe, stripeRequestOptions).pipe(
+      Effect.mapError(unknown),
+    );
+    if (destination.accountId !== input.accountId || destination.livemode !== input.livemode)
+      return yield* Effect.fail(unknown());
+    const invoice = yield* readInvoiceResource(stripe, input.invoiceId);
+    return yield* Effect.try({
+      try: () =>
+        verifyInvoiceObservation({
+          invoice,
+          invoiceId: input.invoiceId,
+          stripeCustomerId,
+          livemode: input.livemode,
+        }),
+      catch: financialOperationError,
     });
   });
   const accept = Effect.fnUntraced(function* <A, E>(
     tx: JazzTransaction,
     business: Effect.Effect<A, E>,
   ) {
-    const associations = yield* tx.all(
-      options.tables.synza_stripe_customer.where({ stripeCustomerId }),
-    );
-    if (
-      associations.length !== 1 ||
-      associations[0]?.customerId !== initial.customer.id ||
-      associations[0]?.accountId !== input.accountId ||
-      associations[0]?.livemode !== input.livemode
-    )
-      return yield* Effect.fail(unknown());
-    const customers = yield* tx.all(
-      options.tables.synza_customers.where({ id: initial.customer.id }),
-    );
-    if (customers.length !== 1 || customers[0]?.removalId !== null)
+    if ((yield* readInvoiceCustomer(tx, options.tables, input)) !== initial.customerId)
       return yield* Effect.fail(unknown());
     yield* assertInvoiceRevision(tx, options.tables, input.invoiceId, expectedRevision);
     const terminal = yield* hasCompletedInvoiceDeletion(tx, options.tables, input.invoiceId, input);
-    if (terminal !== original.terminal) return yield* Effect.fail(new InvoiceObservationChanged());
+    if (terminal !== initial.terminal) return yield* Effect.fail(new InvoiceObservationChanged());
     if (deletion)
       yield* deleteDraftInvoiceProjection(tx, options.tables, {
         invoiceId: input.invoiceId,
-        customerRowId: initial.customer.id,
+        customerRowId: initial.customerId,
         expectedRevision,
       });
-    const result = yield* business;
-    // Removal may delete Customer-owned invoice history. Never recreate it.
-    if (
-      (yield* tx.all(options.tables.synza_customers.where({ id: initial.customer.id }))).length ===
-      0
-    )
-      return result;
-    const after = yield* readInvoiceProjection(tx, options.tables, input.invoiceId);
-    if (projection && sameInvoiceRevision(invoiceRevision(after), expectedRevision)) {
+    if (projection)
       yield* writeInvoiceProjection(tx, options.tables, {
-        customerRowId: initial.customer.id,
+        customerRowId: initial.customerId,
         expectedRevision,
         invoice: projection,
         scope: input,
       });
-    }
-    return result;
+    return yield* business;
   });
   return { accept };
+});
+
+const readInvoiceCustomer = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: InvoiceObservationOptions["tables"],
+  input: {
+    readonly stripeCustomerId: string;
+    readonly accountId: string;
+    readonly livemode: boolean;
+  },
+) {
+  const associations = yield* tx.all(
+    tables.synza_stripe_customer.where({ stripeCustomerId: input.stripeCustomerId }),
+  );
+  const association = associations[0];
+  if (
+    associations.length !== 1 ||
+    !association ||
+    association.accountId !== input.accountId ||
+    association.livemode !== input.livemode
+  )
+    return yield* Effect.fail(unknown());
+  const customers = yield* tx.all(tables.synza_customers.where({ id: association.customerId }));
+  if (customers.length !== 1 || customers[0]?.removalId !== null)
+    return yield* Effect.fail(unknown());
+  return association.customerId;
+});
+
+// @lat: [[stripeNotifications#Notifications and reconciliation]]
+// Successful business acceptance without a strong projection can reuse its
+// acquired invoice. The caller owns atomic business and receipt acceptance.
+export const acceptAcquiredInvoiceObservation = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: InvoiceObservationOptions["tables"],
+  input: {
+    readonly invoiceId: string;
+    readonly stripeCustomerId: string;
+    readonly accountId: string;
+    readonly livemode: boolean;
+    readonly type: string;
+  },
+  acquired: {
+    readonly invoice: Stripe.Invoice;
+    readonly expectedRevision: InvoiceRevision;
+  },
+  purpose: "subscriptionAcceptance" | "invoiceObservation" = "invoiceObservation",
+) {
+  const customerRowId = yield* readInvoiceCustomer(tx, tables, input);
+  if (
+    acquired.invoice.id !== input.invoiceId ||
+    resourceId(acquired.invoice.customer) !== input.stripeCustomerId ||
+    acquired.invoice.livemode !== input.livemode
+  )
+    return yield* Effect.fail(unknown());
+  const observation = yield* Effect.result(
+    Effect.try({
+      try: () => verifyInvoiceObservation({ ...input, invoice: acquired.invoice }),
+      catch: financialOperationError,
+    }),
+  );
+  if (observation._tag === "Failure") {
+    if (purpose === "invoiceObservation") return yield* Effect.fail(observation.failure);
+    yield* readWritableInvoiceProjection(tx, tables, input.invoiceId, customerRowId, input);
+    return false;
+  }
+  return yield* writeInvoiceProjection(tx, tables, {
+    customerRowId,
+    invoice: observation.success,
+    expectedRevision: acquired.expectedRevision,
+    scope: input,
+    purpose,
+  });
 });
 
 type InvoiceNotificationOptions = Omit<InvoiceObservationOptions, "tables"> & {
@@ -200,36 +225,19 @@ export const completeInvoiceObservation = Effect.fnUntraced(function* (
 ): Effect.fn.Return<{ readonly changed: boolean }, WebhookProcessingFailure> {
   const prepared = yield* prepareInvoiceObservation(options, input);
   return yield* billingTransaction(options.db, (tx) =>
-    Effect.gen(function* () {
-      const current = yield* readWebhookClaim(tx, options.tables, claim);
-      if (current.status === "processed") return { changed: false };
-      if (!sameWebhookProcessingInput(input, current.processingInput))
-        return yield* Effect.fail(
-          new SynzaError({ code: "CONFLICT", message: "Stored webhook input changed." }),
-        );
-      if (assertObservationOnly) yield* assertObservationOnly(tx);
-      yield* prepared.accept(tx, Effect.void);
-      yield* markWebhookProcessed(tx, options.tables, claim.eventRowId);
-      return { changed: false };
-    }),
-  ).pipe(Effect.mapError(webhookCompletionError));
+    acceptWebhookClaim(tx, options.tables, claim, input, (domainTx) =>
+      Effect.gen(function* () {
+        if (assertObservationOnly) yield* assertObservationOnly(domainTx);
+        yield* prepared.accept(domainTx, Effect.void);
+      }),
+    ),
+  ).pipe(Effect.as({ changed: false }), Effect.mapError(webhookCompletionError));
 });
 
 export const consumeInvoiceObservation = Effect.fnUntraced(function* (
   options: InvoiceNotificationOptions,
   claim: { readonly eventRowId: string; readonly claimId: string },
+  input: Extract<WebhookProcessingInput, { kind: "invoice" }>,
 ): Effect.fn.Return<{ readonly changed: boolean }, WebhookProcessingFailure> {
-  const initial = yield* billingTransaction(options.db, (tx) =>
-    readWebhookClaim(tx, options.tables, claim),
-  ).pipe(Effect.mapError(webhookStorageError));
-  if (initial.status === "processed") return { changed: false };
-  const input = initial.processingInput;
-  if (input.kind !== "invoice")
-    return yield* Effect.fail(
-      new SynzaError({
-        code: "OUTCOME_UNKNOWN",
-        message: "Stored invoice observation input is invalid.",
-      }),
-    );
   return yield* completeInvoiceObservation(options, claim, input);
 }, retryInvoiceObservation);

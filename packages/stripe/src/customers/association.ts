@@ -13,7 +13,7 @@ import type {
 import { makeStripeClient } from "#provider/client.ts";
 import { stripeRequestOptions } from "#provider/requestPolicy.ts";
 import { stripeDestination } from "#provider/scope.ts";
-import type { PurchaseTables } from "#purchases/state.ts";
+import type { PurchaseTables } from "#subscriptions/purchase.ts";
 
 type Row = { id: string };
 type CustomerScoped<RowType extends Row, Init = unknown> = TableProxy<RowType, Init> & {
@@ -82,7 +82,7 @@ export type StripeCustomerTables = CustomerTables &
   };
 export type StripeCustomerOptions = {
   readonly db: JazzDb;
-  readonly tables: StripeCustomerTables;
+  readonly tables: Pick<StripeCustomerTables, "synza_customers" | "synza_stripe_customer">;
   readonly apiKey: string;
   readonly stripeConfig?: Stripe.StripeConfig | undefined;
 };
@@ -108,7 +108,7 @@ export function customerTransaction<A>(
 
 export const readCustomerAssociation = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: StripeCustomerTables,
+  tables: StripeCustomerOptions["tables"],
   customerId: string,
 ) {
   const rows = yield* tx.all(tables.synza_stripe_customer.where({ customerId }));
@@ -118,7 +118,7 @@ export const readCustomerAssociation = Effect.fnUntraced(function* (
 
 export const readAssociation = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: StripeCustomerTables,
+  tables: StripeCustomerOptions["tables"],
   customerId: string,
 ) {
   const row = yield* readCustomerAssociation(tx, tables, customerId);
@@ -134,7 +134,7 @@ export const readAssociation = Effect.fnUntraced(function* (
 
 export const requireCustomer = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: StripeCustomerTables,
+  tables: StripeCustomerOptions["tables"],
   customerId: string,
   removalId: string | null,
 ) {

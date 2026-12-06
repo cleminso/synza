@@ -156,14 +156,14 @@ export function decideVersion(
   latest: (PlanFields & { id: string }) | null,
   desired: {
     readonly name: string | null;
-    readonly terms: CommercialTerms;
+    readonly sameCommercialTerms: boolean;
     readonly inclusions: ReadonlyMap<string, InclusionTerms>;
   },
   stored: readonly InclusionFields[] | null,
 ) {
   if (
     !latest ||
-    !sameCommercialTerms(latest, desired.terms) ||
+    !desired.sameCommercialTerms ||
     !stored ||
     !sameInclusions(stored, desired.inclusions)
   ) {
@@ -430,7 +430,7 @@ const prepareVersions = Effect.fnUntraced(function* (
         },
       });
     }
-    const comparable = latest && sameCommercialTerms(latest, terms);
+    const comparable = latest !== null && sameCommercialTerms(latest, terms);
     // A missing Feature cannot match a retained inclusion. Do not invent a row ID.
     const complete = plan.includes.every((feature) => featureRowIds.get(feature.id) !== null);
     const stored =
@@ -441,7 +441,15 @@ const prepareVersions = Effect.fnUntraced(function* (
         return rowId ? [[rowId, inclusion] as const] : [];
       }),
     );
-    const decision = decideVersion(latest, { name, terms, inclusions: retainedInclusions }, stored);
+    const decision = decideVersion(
+      latest,
+      {
+        name,
+        sameCommercialTerms: comparable,
+        inclusions: retainedInclusions,
+      },
+      stored,
+    );
     prepared.push({ plan, latest, name, terms, desiredInclusions, decision });
   }
   return { featureRowIds, prepared };

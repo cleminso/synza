@@ -81,9 +81,9 @@ type EntitlementSummary =
 
 `id`, `planId`, and `featureId` are public identifiers. Exclude internal assignment IDs, version numbers, counters, and provider records. Financial summaries remain separate.
 
-Return current and scheduled assignments, not ended history. Phase does not establish payment or access eligibility. `scheduledFor` is the accepted planned boundary, not guaranteed activation; it is null for assigned entries or unavailable evidence.
+Return current assignments and confirmed future-purchase summaries, not ended history or pending replacement targets. Derive `scheduled` entries through the source's `acceptedFuturePurchaseId`. They are display projections, not assignments. `scheduledFor` comes from the purchase and does not guarantee activation.
 
-`billingStatus` is the assignment's last accepted provider status, or null if unavailable or inapplicable. Shared provider IDs do not justify copying source status to scheduled targets. Use Entitlements or `check()` for access; displaying `trialing` does not enable trial access.
+`billingStatus` is the assignment's last accepted provider status, or null if unavailable or inapplicable. Future summaries have no target assignment or access; do not copy source status or periods to them. Assigned entries have null `scheduledFor`. Use Entitlements or `check()` for access; `trialing` does not enable trial access.
 
 Billing-period dates are the last accepted observation for the Stripe item corresponding to that assignment. Return null when unavailable or not applicable; do not guess from another item or combine unrelated periods. `cancelAtPeriodEnd` is the last accepted Stripe setting: true, false, or null when not established or not applicable. Pending requests do not establish that setting. These fields do not define access coverage or allowance resets.
 

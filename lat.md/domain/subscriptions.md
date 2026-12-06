@@ -45,7 +45,7 @@ These are agreed actions, not a claim of verified runtime support. Retained atte
 Local and provider subscription identities have different lifecycles.
 
 - An immediate plan replacement ends the old assignment and creates a new local Subscription identity.
-- A scheduled change has a separate target assignment for later activation.
+- A scheduled change retains its target in the purchase. Create the target assignment only when activation is accepted at or after the boundary.
 - The provider Subscription ID can remain unchanged across local replacements.
 - Keeping the same assignment or renewing it does not, by itself, require a new local identity.
 
@@ -89,7 +89,7 @@ Scheduling does not grant target access. At the scheduled boundary, activation s
 
 One Customer cannot buy independent copies of the same logical ungrouped Plan. Different add-on Plans can coexist.
 
-Current or scheduled assignments and unresolved purchases occupy the logical Plan across versions and Group changes. Check occupancy before target-Group source selection.
+Current assignments, confirmed future purchases, and unresolved purchases occupy the logical Plan across versions and Group changes. Check occupancy before target-Group source selection.
 
 Current same-Plan reselection creates no charge, assignment, allowance, or clock reset. It follows [[subscriptions#Same-Plan resume|resume rules]] when cancellation or scheduled Plan replacement is pending. Scheduled targets and unresolved purchases block another purchase; continue their existing operation without clearing unresolved payment work.
 
@@ -101,7 +101,9 @@ A new or omitted key cannot bypass occupancy. Payment problems, lost access, aba
 
 Changing future intent does not activate a target. Unresolved provider work blocks competing changes to the affected assignment or Group.
 
-A verified scheduled paid target can be replaced directly by another scheduled paid target in the source currency. Retain the original boundary. Confirm the provider update before retiring the old local target. Do not release and recreate a schedule merely to replace its paid target.
+A verified scheduled paid target can be replaced directly by another scheduled paid target in the source currency. Retain the original boundary. Confirm the provider update before replacing the source's confirmed future-purchase pointer. Do not release and recreate the provider schedule merely to replace its paid target.
+
+Keep the pending replacement purchase separate from the confirmed future purchase. An unresolved replacement does not publish its target as confirmed intent. If it crosses the boundary unresolved, quarantine affected target activation until reconciliation establishes the permitted target. Only independently verified source coverage can provide access; unrelated add-ons remain available.
 
 An eligible immediate paid upgrade in the same currency supersedes a future paid target or period-end cancellation, even when its interval differs. One call releases the future schedule and clears cancellation, confirming both before the payment-gated upgrade. No separate host resume is required.
 
@@ -121,7 +123,7 @@ Retain the assignment identity, captured Plan version, allowance balances, and a
 
 [[stripe#Subscription operations|Stripe subscription operations]] owns provider mechanics. No resume flag or separate command is added. Preserve unresolved provider operations; same-Plan selection does not authorize clearing them.
 
-Before the boundary, resume also clears a target whose future activation was already accepted. Restore the still-effective source without resetting its identity, balances, or clocks. This is not resumption across an uncovered gap.
+Before the boundary, resume clears confirmed future intent without ending or restoring the source. No target assignment or activation exists to reverse. Preserve unresolved replacement work until its original execution is reconciled.
 
 ## External changes
 
@@ -147,6 +149,8 @@ An immediate upgrade between paid Plans in the same currency uses different char
 - With a different billing interval, credit unused paid source time and invoice a full new target period. Reset the billing anchor at the change.
 
 Resolve an unpaid invoice for the prepared source period before applying either upgrade; do not credit unpaid service time. Keep that original source period and anchor frozen for credit and correlation. Local replacement requires the exact intended invoice's paid outcome and applied target terms under [[subscriptions#Qualifying settlement|qualifying settlement]].
+
+A verified payable source invoice returns its payment continuation without clearing future intent or requesting an upgrade. Retain the admitted selection and source preparation for same-key continuation after payment. Missing or mismatched evidence remains uncertain, not a known payment refusal.
 
 [[stripe#Payment coverage evidence|Stripe payment evidence]] owns target-period verification. The old source end does not define the new target period. A billing-anchor reset does not select allowance clocks; [[allowances#Replacement policies|Fresh accounting]] starts the target allowance at accepted activation.
 
@@ -337,7 +341,7 @@ Do not grant target access before the integration verifies the target terms and 
 
 Prospective activation preserves accepted report decisions without reconstructing historical report times or order. Do not reassign accepted consumption. [[allowances#Renewal boundaries|Allowances]] owns balances and the distinction between maintenance order and accepted business order.
 
-Every activation path sets `effectiveAt` at or after its acceptance instant. A non-null `effectiveAt` records accepted activation. [[schema#Representation status|Schema]] owns retained lifecycle facts.
+Every activation path sets `effectiveAt` at acceptance. A non-null `effectiveAt` records accepted activation. Scheduled activation cannot be accepted before its boundary. [[schema#Representation status|Schema]] owns retained lifecycle facts.
 
 An accepted assignment has a retained coverage segment and an independent termination cutoff. Initial coverage starts at effective activation. [[subscriptions#Prospective coverage restoration|Restoration]] can start a later segment without changing assignment identity or reconstructing earlier access.
 
@@ -359,11 +363,15 @@ The accepted provider payment outcome is the provider's authoritative paid resul
 
 Accepting a schedule sets the earliest activation time. It does not accept target activation or grant access.
 
-For a newly activating scheduled target, the effective activation instant is the later of its scheduled boundary and Synza's first acceptance of verified target activation.
+Retain the exact target version and `scheduledFor` on the purchase. The source's `acceptedFuturePurchaseId` identifies confirmed future intent. Keep `resultAssignmentId` null until activation; scheduling creates neither a target assignment nor target Entitlements.
+
+Recovery can confirm an already-executed retained schedule update after its original boundary. Require original execution proof, the prepared boundary, current provider intent, and unchanged local authority. This confirms intent only. New scheduling cannot select an elapsed boundary; activation remains prospective and independently verified.
+
+At or after the boundary, verify current applied target terms and required payment, or the required cancellation evidence for a Free target. Recheck source authority, confirmed intent, pending replacements, and observation freshness. Accept source end, target assignment, Fresh allowances, and activation outcome atomically at the acceptance instant. Do not backdate activation.
 
 | Case | Accepted activation rule |
 | --- | --- |
-| [Verified activation accepted before the scheduled boundary](../journeys/selectPlan.md#verified-activation-accepted-before-the-scheduled-boundary) | Activate at the scheduled boundary, not before it. |
+| [Before the scheduled boundary](../journeys/selectPlan.md#before-the-scheduled-boundary) | Retain confirmed future intent only; verify activation at or after the boundary. |
 | [Verified activation accepted at or after the scheduled boundary](../journeys/selectPlan.md#verified-activation-accepted-at-or-after-the-scheduled-boundary) | Activate at that first acceptance instant. Do not backdate newly accepted activation to the scheduled boundary or provider billing date. |
 | [Activation already accepted](../journeys/selectPlan.md#activation-already-accepted) | Retain the accepted effective instant. Delayed maintenance, a retry, or another notification does not create a new activation. |
 
@@ -375,7 +383,7 @@ These rules cover a newly activating scheduled target. They do not choose compen
 
 ## Scheduled activation without grace
 
-A scheduled replacement does not extend the source assignment's verified access period. Activation problems do not shorten that period either.
+A scheduled replacement does not extend or shorten the source assignment's independently verified access period. An unresolved boundary-crossing replacement quarantines affected target activation.
 
 If verified source terms cover access only until a boundary, source access and new allocation earning stop at that boundary unless further coverage is verified. An unverified target is not evidence for extending either. No grace period is implied.
 

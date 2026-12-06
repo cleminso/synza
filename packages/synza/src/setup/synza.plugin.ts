@@ -3,13 +3,17 @@ import type { WasmSchema, schema as s } from "jazz-tools";
 import type { CreateJazzOptions, Jazz } from "jazz-tools/backend";
 import type { JazzDb } from "jazz-tools/effect";
 
+import type { BillingReads } from "#billing/read.ts";
 import type { PlanDeclaration } from "#catalog/declarations.ts";
 import type { RetainedPlanVersion } from "#catalog/versions.ts";
+import type { CustomerProvider } from "#customers/integration.ts";
 import type { SubscriptionCallbacks } from "#customers/notify.ts";
+import type { CreateCustomerPortalSession } from "#customers/portal.ts";
 import { SynzaError } from "#errors/synzaError.ts";
 import { billingTables } from "#jazz/billing.schema.ts";
 import type { startSynzaRuntime } from "#runtime/admission.ts";
-import type { SynzaContext, SynzaIntegration } from "#runtime/bind.ts";
+import type { SynzaContext } from "#runtime/create.ts";
+import type { PurchaseIntegration } from "#subscriptions/selection.ts";
 import type { BillingHttpHandler } from "#transport/handler.ts";
 
 export { acquirePublicationStorage } from "#runtime/storage.ts";
@@ -31,7 +35,10 @@ export type BillingApp = { readonly wasmSchema: WasmSchema } & SynzaContext["tab
 // @lat: [[setup#Integration configuration and lifecycle#Plugin configuration]]
 // Package-owned preparation supplies capabilities; it cannot replace core commands.
 export type PreparedPayment = {
-  readonly integration: SynzaIntegration;
+  readonly customerProvider: CustomerProvider;
+  readonly purchaseIntegration: PurchaseIntegration<SynzaError>;
+  readonly billingReads: BillingReads;
+  readonly createCustomerPortalSession: CreateCustomerPortalSession;
   readonly processor: Parameters<typeof startSynzaRuntime>[0];
   readonly handler: BillingHttpHandler;
 };

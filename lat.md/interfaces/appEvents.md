@@ -36,7 +36,7 @@ The event payload contains `readonly customerId: string` and `readonly subscript
 
 The named handler receives `{ payload }`. The catch-all handler (`*`) receives `{ event: { name, payload } }`. Both receive the same payload object, built once for that dispatch.
 
-Read accepted local state after lifecycle acceptance. Use the same current and scheduled assignment selection and nullable provider observations as Customer reads. This is not a historical snapshot of the triggering change; a later accepted change can appear.
+Read accepted local state after lifecycle acceptance. Use the same current assignments, confirmed future-purchase projections, and nullable provider observations as Customer reads. Pending replacements are not confirmed future summaries. This is not a historical snapshot; a later accepted change can appear.
 
 An existing Customer with no selected subscriptions receives `subscriptions: []`. A Customer with removal in progress remains eligible under the same subscription read rules. Skip both handlers if the Customer is missing.
 
@@ -68,7 +68,7 @@ The payload is a subscription observation, not proof of payment or access. After
 
 Stripe and Synza use `customer.updated` for different facts. Synza does not forward provider events by matching names.
 
-- Stripe's event reports a changed provider Customer. Its selected [[stripeNotifications#Notifications and reconciliation|processing responsibility]] is refreshing invoice payment defaults. That refresh does not emit the app event.
+- Stripe's event reports a changed provider Customer. Valid default-only events follow [[stripeNotifications#Notifications and reconciliation|signed ingress validation]] and are ignored without receipt work or an app event.
 - Synza's app event reports an accepted subscription lifecycle change. Verified Pro activation can emit it; replacing one Free Plan with another can emit it without a Stripe webhook.
 
 The request-identification callback remains separate. It resolves and authorizes incoming requests under [[billingApi#Customer resolution|Customer resolution]], not outgoing notifications.
@@ -77,7 +77,7 @@ The request-identification callback remains separate. It resolves and authorizes
 
 Attempt `customer.updated` after a newly accepted subscription lifecycle change and its related Entitlement changes, regardless of the operation's entry point.
 
-Included changes are Free-default assignment during setup and accepted subscription scheduling, activation, replacement, or cancellation. Their validity remains owned by [[customers|Customers]] and [[subscriptions|Subscriptions]]; this event does not approve unresolved transitions.
+Included changes are Free-default assignment during setup and accepted future-intent changes, activation, replacement, or cancellation. Scheduling emits only after confirmed intent acceptance, without creating a target assignment. [[customers|Customers]] and [[subscriptions|Subscriptions]] own validity; unresolved admission emits nothing.
 
 Setup attempts one dispatch when it accepts one or more new defaults. Dispatch runs after confirmed acceptance, outside retries, and before optional provider Customer synchronization. Unchanged setup and profile-only edits do not dispatch.
 
@@ -93,6 +93,8 @@ Dispatch follows the accepted business decision, not arbitrary table writes. Acc
 ## Dispatch and failures
 
 Invoke callbacks after confirmed Jazz acceptance, outside transactions and retry scopes. For webhook processing, confirm billing effects and processed status together before dispatch.
+
+Do not place callbacks between required provider steps. After accepted cleanup, finish or fail the dependent billing continuation before notification. A later failure does not suppress notification of accepted cleanup.
 
 If neither handler is configured, do not read callback summaries. Otherwise, build the payload through an independent read-only enrichment step. Do not run allowance maintenance, synchronize providers, or make provider calls.
 

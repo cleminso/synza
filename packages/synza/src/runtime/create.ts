@@ -1,24 +1,39 @@
 import { Cause, Effect, Exit, Scope } from "effect";
+import type { QueryBuilder } from "jazz-tools";
 import { Jazz } from "jazz-tools/effect";
+import type { JazzDb } from "jazz-tools/effect";
 
+import type { AllowanceTables, Assignment } from "#allowances/evaluate.ts";
 import {
   CatalogValidationError,
   validateCatalog,
   type PlanDeclaration,
 } from "#catalog/declarations.ts";
 import type { SubscriptionCallbacks } from "#customers/notify.ts";
+import type { CustomerTables } from "#customers/profile.ts";
 import { SynzaError } from "#errors/synzaError.ts";
 import {
   resolveSynzaDefinition,
   type PreparedPayment,
   type SynzaPlugin,
 } from "#setup/synza.plugin.ts";
+import type { PurchaseCoreTables } from "#subscriptions/purchases.ts";
 import { validateBillingHttpOptions, type BillingHttpOptions } from "#transport/handler.ts";
 
 import { startSynzaRuntime, withStartupCleanup } from "./admission.ts";
-import { bindSynzaOperations, type SynzaContext } from "./bind.ts";
+import { bindSynzaOperations } from "./bind.ts";
 import { executePromise } from "./promise.ts";
 import { acquireSynzaStorage, type SynzaStorageOptions } from "./storage.ts";
+
+export type SynzaContext<
+  SubscriptionQuery extends QueryBuilder<Assignment> = QueryBuilder<Assignment>,
+> = Pick<
+  PreparedPayment,
+  "customerProvider" | "purchaseIntegration" | "billingReads" | "createCustomerPortalSession"
+> & {
+  readonly db: JazzDb;
+  readonly tables: CustomerTables & AllowanceTables<SubscriptionQuery> & PurchaseCoreTables;
+};
 
 export type SynzaConfig<Plans extends readonly PlanDeclaration[] = readonly PlanDeclaration[]> =
   BillingHttpOptions & {
@@ -195,7 +210,7 @@ export const startSynzaOperations = Effect.fnUntraced(function* <
   Plans extends readonly PlanDeclaration[] = readonly PlanDeclaration[],
 >(
   options: BillingHttpOptions & {
-    readonly context: SynzaContext;
+    readonly context: Pick<SynzaContext, "db" | "tables">;
     readonly prepare: Effect.Effect<PreparedPayment, SynzaError, Scope.Scope>;
     readonly on?: SubscriptionCallbacks | undefined;
     readonly returnUrlBase?: string | undefined;
@@ -213,9 +228,15 @@ export const startSynzaOperations = Effect.fnUntraced(function* <
   // A host scope can close while readiness or provider verification is pending.
   if (isClosed()) return yield* Effect.fail(closed);
   const runtime = yield* startSynzaRuntime(prepared.processor);
-  return yield* bindSynzaOperations<Plans>({
+  return bindSynzaOperations<Plans>({
     ...options,
-    integration: prepared.integration,
+    context: {
+      ...options.context,
+      customerProvider: prepared.customerProvider,
+      purchaseIntegration: prepared.purchaseIntegration,
+      billingReads: prepared.billingReads,
+      createCustomerPortalSession: prepared.createCustomerPortalSession,
+    },
     handler: prepared.handler,
     runtime,
   });

@@ -95,6 +95,20 @@ export type CustomerRow = Cell & {
   readonly metadata: unknown;
   readonly removalId: string | null;
 };
+
+export function customerProfile(customer: CustomerRow): CustomerProfile {
+  if (customer.metadata !== null && !isCustomerMetadata(customer.metadata)) {
+    throw new CustomerError({
+      code: "INTERNAL_ERROR",
+      message: "Stored Customer metadata is invalid.",
+    });
+  }
+  return {
+    ...(customer.name === null ? {} : { name: customer.name }),
+    ...(customer.email === null ? {} : { email: customer.email }),
+    ...(customer.metadata === null ? {} : { metadata: customer.metadata }),
+  };
+}
 type CustomerTable = TableProxy<CustomerRow, StoredCustomerInsert> &
   QueryBuilder<CustomerRow> & {
     where(filter: { customerId: string } | { id: string }): QueryBuilder<CustomerRow>;
@@ -106,6 +120,7 @@ type Assignment = Cell & {
   readonly customerId: string;
   readonly planVersionId: string;
   readonly sourceAssignmentId: string | null;
+  readonly acceptedFuturePurchaseId: string | null;
   readonly effectiveAt: Date | null;
   readonly endedAt: Date | null;
 };
@@ -125,6 +140,7 @@ export type CustomerTables = Pick<CatalogTables, "synza_products" | "synza_produ
     {
       customerId: string;
       planVersionId: string;
+      acceptedFuturePurchaseId?: string | null;
       effectiveAt?: Date | null;
       coverageStartsAt?: Date | null;
       coverageEndsAt?: Date | null;

@@ -34,7 +34,7 @@ Keep owner-local values in the existing tables. Current-period state supports al
 
 | Stored facts | Status and direction |
 | --- | --- |
-| Current allowance period | Retain `baseConsumed`, `anchorAt`, `periodOrdinal`, and `periodGranted`. Derive the earned limit from immutable inclusion terms and `periodGranted`, then derive remaining units. |
+| Current allowance period | Retain `baseConsumed`, `anchorAt`, and `periodOrdinal`. Derive availability under [[allowances#Allocations and access]]. |
 | Report decisions | Retain Customer, attempt identity, Feature, normalized amount, and success. Derive consumed quantity as the amount on success, otherwise zero. Store no decision timestamp, order, or `deductions`. |
 | Purchase attempts | Core owns admission, occupancy, storage, and replay. Retain the fields below; Stripe keeps a separate provider extension. |
 | Accepted coverage | Native segment bounds use the lifecycle representation below. See [[subscriptions#Prospective coverage restoration]]. |
@@ -43,17 +43,17 @@ These are approved representation targets, not validation claims. [[stripe#Payme
 
 Remove generic `recordedAt`, `updatedAt`, and `syncedAt` columns from core and Stripe-owned records. Keep required lifecycle instants, periods, cutoffs, retry origins, purchase `admittedAt`, invoice `createdAt`, and webhook receipt and claim times.
 
-Non-null `effectiveAt` records accepted activation. Derive structural phase: `ended` when `endedAt` is non-null; otherwise `assigned` when `effectiveAt` is non-null; otherwise `scheduled`. Keep the immutable predecessor, coverage, and end cutoff. Follow [[subscriptions#Accepted access|activation timing]].
+Assignments exist only after accepted activation. Derive structural phase as `ended` when `endedAt` is non-null, otherwise `assigned`. Keep the immutable predecessor, coverage, and end cutoff. Derive scheduled summaries from confirmed future purchases, not provisional assignments.
 
 Follow [[storage#Jazz transaction acceptance|atomic acceptance]], [[subscriptions#Purchase occupancy|occupancy]], and [[subscriptions#Same-Plan resume|resume rules]]. Store no lifecycle counters or phase column.
 
-Allowance queries select activated assignments with no cutoff and, separately, activated assignments whose cutoff is still future. Exclude zero-length retired targets before accounting. Public phase remains derived; it does not define eligibility.
+Allowance queries select activated assignments with no cutoff and, separately, activated assignments whose cutoff is still future. Future purchases contribute no allocations. Public phase remains derived; it does not define eligibility.
 
 For an activated assignment, null `coverageEndsAt` means open-ended coverage. The segment starts at `coverageStartsAt ?? effectiveAt`. Restoration retains a later start without overwriting activation. Keep `endedAt` separate; it can stop eligibility before coverage expires.
 
 Retain only the current coverage segment and existing allowance accounting. Do not add interval history, invoice-line snapshots, or another assignment solely for restoration. Earlier report decisions remain authoritative.
 
-Null period fields mean uninitialized metered accounting; Boolean allocations have no metered period. `periodGranted` defaults to `false` and distinguishes an unearned period from an earned period, including an exhausted one. A zero balance or consumption count alone does not establish earning.
+Metered accounting is uninitialized when all period fields are null. Boolean allocations have no metered period. Store no earning flag. [[allowances#Renewal boundaries]] owns renewal and restoration.
 
 The Entitlement row ID provides stable consumption ordering. Together with `periodOrdinal`, it identifies the current period without another stored identifier. `periodOrdinal` selects a boundary derived from `anchorAt` and the reset interval. Assignment `sourceAssignmentId` retains replacement and provider ownership; accounting does not inherit predecessor consumption.
 
@@ -70,7 +70,7 @@ Declare fixed stored facts directly in Jazz schemas. Validate action-specific gr
 - Nullable fields are explicit nulls. Provider collections distinguish unobserved null from observed empty `[]`.
 - Use plain `s.json()` for variable object inputs such as the retained schedule source phase. Validate these inputs at read/write boundaries; do not export verbose generated JSON Schemas or a separate public codec API.
 
-The billing representation targets fresh stores with replacement generated baselines. It requires no existing-store migration or legacy decoder. General [[setup#Integration configuration and lifecycle#Host-managed generation|whole-app migration ownership]] is unchanged.
+The billing representation targets fresh stores. The managed Stripe app keeps only its latest migration and snapshot. Older upgrade paths are not retained. General [[setup#Integration configuration and lifecycle#Host-managed generation|whole-app migration ownership]] is unchanged.
 
 ### Accounting query validation
 
@@ -99,7 +99,9 @@ These working physical names represent the responsibilities in [[storage#Billing
 | `synza_report_receipts` | Lasting report decisions while the Customer is retained, including successes and refusals. See [[allowances#Report identity and replay]]. |
 | `synza_purchases` | Core-owned purchase admission, occupancy, and retained replay. See [[purchases#Identity and captured intent]]. |
 
-The purchase record retains `id`, `customerId`, `requestKey`, `planVersionId`, `sourceAssignmentId`, `outcome`, `resultAssignmentId`, `admittedAt`, `replacementTiming`, and `terminalReason`. Source, result, and terminal reason are nullable until applicable. No extra refusal-receipt table is selected.
+The purchase record retains `id`, `customerId`, `requestKey`, `planVersionId`, `sourceAssignmentId`, `outcome`, `resultAssignmentId`, `admittedAt`, `replacementTiming`, `scheduledFor`, and `terminalReason`. Source, boundary, result, and terminal reason are nullable until applicable. No extra refusal-receipt table is selected.
+
+`synza_subscriptions.acceptedFuturePurchaseId` is a nullable purchase relation for confirmed future intent. The referenced purchase retains the exact target and boundary. `scheduledFor` belongs to purchases, not subscriptions. Pending replacements remain separate; `resultAssignmentId` stays null until activation. Clear the pointer only through verified withdrawal, replacement, closure, or activation acceptance.
 
 `replacementTiming` is a nullable native `immediate | periodEnd` enum. Capture it for new same-currency paid replacements under [[purchases#Identity and captured intent|purchase capture]]. Cross-currency replacements leave it null. This retains accepted timing, not a provider recipe version.
 

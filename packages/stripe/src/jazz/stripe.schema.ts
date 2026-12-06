@@ -84,14 +84,10 @@ export const stripeTables = {
         clearancePhase: s
           .enum("scheduleReleased", "cancellationCleared", "cardCollectionConfigured")
           .optional(),
-        /** One pending action; stable intent and verified resource bindings remain above. */
+        /** Pending execution of one reversible or dependent provider mutation. */
         pendingFirstAttemptAt: s.timestamp().optional(),
-        /** A fresh stopped revision fences observations across retries of the same request. */
-        pendingSenderRevision: s.uuid().optional(),
         pendingKind: s
           .enum(
-            "checkout",
-            "createSubscription",
             "releaseSchedule",
             "upgrade",
             "updateSchedule",
@@ -101,8 +97,6 @@ export const stripeTables = {
             "cancelAtPeriodEnd",
           )
           .optional(),
-        pendingSuccessUrl: s.string().optional(),
-        pendingCancelUrl: s.string().optional(),
         pendingTargetId: s.string().optional(),
         /** Frozen provider settings have variable keys; action readers validate the group. */
         pendingSourcePhase: s.json().optional(),

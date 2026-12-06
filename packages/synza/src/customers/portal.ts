@@ -21,16 +21,30 @@ export type CreateCustomerPortalSession = (
 const invalidInput = () =>
   new SynzaError({ code: "INVALID_INPUT", message: "Invalid Customer portal input." });
 
+type PortalOptions = {
+  readonly db: JazzDb;
+  readonly tables: Pick<CustomerTables, "synza_customers">;
+  readonly createSession: CreateCustomerPortalSession;
+  readonly returnUrlBase?: string | undefined;
+  readonly approvedReturnOrigins: readonly string[];
+};
+
 // @lat: [[openCustomerPortal]]
 // Trusted calls require an existing Customer; portal entry does not initialize defaults.
 export const customerPortal = Effect.fnUntraced(function* (
-  options: {
-    readonly db: JazzDb;
-    readonly tables: Pick<CustomerTables, "synza_customers">;
-    readonly createSession: CreateCustomerPortalSession;
-    readonly returnUrlBase?: string | undefined;
-    readonly approvedReturnOrigins: readonly string[];
-  },
+  options: PortalOptions,
+  suppliedInput: CustomerPortalInput,
+) {
+  return yield* openPreparedCustomerPortal(
+    options,
+    yield* prepareCustomerPortal(options, suppliedInput),
+  );
+});
+
+// @lat: [[billingApi#Return destinations]]
+// HTTP setup shares this validation before accepting any Customer changes.
+export const prepareCustomerPortal = Effect.fnUntraced(function* (
+  options: Pick<PortalOptions, "returnUrlBase" | "approvedReturnOrigins">,
   suppliedInput: CustomerPortalInput,
 ) {
   const snapshot = yield* Effect.try({ try: () => ({ ...suppliedInput }), catch: invalidInput });
@@ -46,6 +60,13 @@ export const customerPortal = Effect.fnUntraced(function* (
       ),
     catch: (error) => (error instanceof SynzaError ? error : invalidInput()),
   });
+  return { customerId: input.customerId, returnUrl };
+});
+
+export const openPreparedCustomerPortal = Effect.fnUntraced(function* (
+  options: PortalOptions,
+  input: CustomerPortalInput,
+) {
   const customerRowId = yield* billingTransaction(options.db, (tx) =>
     Effect.gen(function* () {
       const customer = yield* findCustomer(tx, options.tables.synza_customers, input.customerId);
@@ -66,5 +87,5 @@ export const customerPortal = Effect.fnUntraced(function* (
       error instanceof SynzaError ? error : new SynzaError(mapStorageError(error)),
     ),
   );
-  return yield* options.createSession(customerRowId, returnUrl);
+  return yield* options.createSession(customerRowId, input.returnUrl);
 });

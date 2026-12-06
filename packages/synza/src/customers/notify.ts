@@ -1,7 +1,7 @@
 import { Cause, Effect } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 
-import type { BillingReads } from "#billing/views.ts";
+import type { BillingReads } from "#billing/read.ts";
 
 import {
   readCustomerSubscriptions,

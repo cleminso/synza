@@ -153,15 +153,17 @@ The host selects the approved frontend base for each request and approves return
 
 Accept explicit absolute URLs or root-relative paths such as `/billing` for `successUrl`, `cancelUrl`, and `returnUrl`. Resolve root-relative paths against the host-selected, approved frontend base. Without an explicit base, require absolute URLs, including for trusted server calls. Never infer the base or destination approval from request headers, including Origin or Referer. The billing API base URL does not select the frontend base.
 
-Require both `successUrl` and `cancelUrl` for subscription requests, and `returnUrl` for portal requests. Reject omitted destinations; do not default them to `/` or another destination.
+Before new purchase admission, the integration validates destinations required by its initiation flow. Scheduling, resume, Free selection, and same-currency immediate paid upgrades need no Checkout destinations. Retained requests use captured intent and their original route.
+
+Require `returnUrl` for portal requests. Reject missing required destinations; do not default them to `/` or another destination. Supplied subscription destinations remain subject to approval even when the selected operation does not use them.
 
 Require HTTPS; allow HTTP only for loopback development. Reject credentials, control characters, other schemes, and origin-changing relative forms such as `//other.example` or backslash variants. Resolve and validate each destination, then authorize its destination origin before Customer writes or provider work.
 
 Resolve each invocation's destinations against its current approved frontend base. Authorize them before Customer writes or provider effects. Do not save the base or destinations as purchase intent, and do not compare URLs across the purchase key's lifetime.
 
-The first durably accepted Checkout request freezes its absolute `success_url` and `cancel_url` in the original provider parameters. An existing request wins over later invocation URLs. Changed URLs do not replace a Session or change its parameters.
+The creating invocation uses approved absolute `success_url` and `cancel_url` values. SDK retries keep those parameters. Recover later navigation from the original verified Session. Changed invocation URLs never replace it.
 
-Before resending a frozen Checkout request or returning its Checkout continuation, revalidate and reauthorize its frozen URLs under current policy. Reject that action if approval is lost; do not substitute new URLs.
+Reauthorize original URLs under current policy before an SDK retry or returning a recovered Checkout continuation. Return a navigation refusal if approval is lost. Repeated calls recover the original Session.
 
 Terminal replay and payment processing do not use a navigation-policy gate. Input validation and action authorization still apply to calls. First Checkout creation for an unprepared operation requires authorized caller context; internal processing gains no autonomous first-creation capability.
 
@@ -189,7 +191,7 @@ interface SubscribeResult {
 }
 ```
 
-`accepted` requires [[storage#Jazz transaction acceptance|Jazz acceptance]] of the requested local decision and any required provider verification. A same-Plan no-op does not grant allowances or prove current access. `scheduled` confirms scheduling; this result does not prove target activation. Existing [[subscriptions#Accepted access|access and activation rules]] still apply.
+`accepted` requires [[storage#Jazz transaction acceptance|Jazz acceptance]] of the requested local decision and any required provider verification. A same-Plan no-op does not grant allowances or prove current access. `scheduled` confirms future purchase intent, not a target assignment or activation. Existing [[subscriptions#Accepted access|access and activation rules]] still apply.
 
 `paymentUrl` is the Checkout URL, or `null`. `requiredAction` carries a known provider action, such as authentication, and defaults to `null`. `invoice` is an optional interaction summary, not the complete financial-read projection. Its `status` is provider state, not Synza's top-level outcome. Null URLs or actions do not prove acceptance.
 
@@ -227,6 +229,7 @@ Command bodies require `application/json`; accept normal media-type parameters s
 | --- | --- | --- |
 | 400 | `INVALID_INPUT` | Invalid input, including malformed command JSON. |
 | 401 | `UNAUTHENTICATED` | Missing or invalid authentication. |
+| 402 | `PAYMENT_REQUIRED` | The verified source obligation must be resolved before upgrading and has no usable payment continuation. |
 | 403 | `FORBIDDEN` | Action or request origin denied. |
 | 404 | `NOT_FOUND` | Unknown path or resource not found. |
 | 405 | `METHOD_NOT_ALLOWED` | Known path with an unsupported method; include `Allow: POST`. |
@@ -276,8 +279,8 @@ Use one `identify` callback with the incoming request, action, and validated inp
 type SubscribeInput = {
   readonly planId: string;
   readonly requestKey?: string | undefined;
-  readonly successUrl: string;
-  readonly cancelUrl: string;
+  readonly successUrl?: string;
+  readonly cancelUrl?: string;
 };
 
 type CustomerPortalInput = { readonly returnUrl: string };

@@ -44,7 +44,7 @@ Use [[catalog#Purchase version selection|Catalog]] for new-purchase targets and 
 
 Resolve retained request identity, then [[subscriptions#Purchase occupancy|logical-Plan occupancy]]. Same-Plan selection preserves the assignment, version, and currency; it resumes pending cancellation or scheduled Plan replacement, otherwise no-ops. It does not purchase another copy.
 
-Follow [[purchases#Reentry and replay|purchase reentry]] before choosing a new source or target. Apply [[billingApi#Return destinations|destination approval]] before effects, Checkout resend, or Checkout continuation.
+Follow [[purchases#Reentry and replay|purchase reentry]] before choosing a new source or target. Validate the integration's initiation destinations before admission; authorize supplied destinations under [[billingApi#Return destinations]]. Scheduling, resume, and Free selection need none.
 
 For a different grouped target, Synza resolves the source from the Customer and target Group; the host supplies no source assignment. Different ungrouped Plans can coexist, but occupied Plans cannot be purchased again.
 
@@ -66,7 +66,7 @@ Return the [[billingApi#Billing interaction results|agreed interaction result]] 
 
 Use [[subscriptions#Conflicting and future changes|the future-intent policy]] before changing an existing schedule or cancellation. Higher amounts in the same currency use immediate payment-gated upgrades, regardless of interval. Captured `periodEnd` targets remain scheduled.
 
-To replace one paid scheduled target with another: authorize → capture the new target and original boundary → update and verify the same provider schedule → retire the old local target and accept the new target atomically. Scheduling grants no target access.
+To replace one paid scheduled target with another: authorize → capture the new purchase and original boundary → update and verify the same provider schedule → atomically replace the source's confirmed future-purchase pointer. Keep pending replacement separate. Scheduling creates no target assignment or access.
 
 To change between cancellation, including a Free target, and a paid schedule, use one selection call:
 
@@ -82,7 +82,7 @@ Apply [[subscriptions#Immediate upgrade charges|the charging rule]] for matching
 
 Explain before consent that confirmed cleanup remains cleared if upgrade payment fails. The source renews normally; do not restore former intent automatically. An old key replays its old result, even after its scheduled target was cleared.
 
-For same-Plan resume: accept required source preparation → withdraw the relevant future intent → verify the result → accept resume. Before the boundary, clear an early-accepted future target and restore its still-effective source without resetting allowances or clocks.
+For same-Plan resume: accept required source preparation → withdraw the relevant future intent → verify the result → accept resume. Clear the confirmed future-purchase pointer. Preserve the source assignment, allowances, and clocks; no early activation or source restoration is needed.
 
 [[stripe#Subscription operations#Same-Plan resume|Stripe]] owns response verification and additional reads. [[stripeExecution#Operator reconciliation|Operator reconciliation]] owns evidence-based handling when safe automatic continuation is unavailable.
 
@@ -108,25 +108,28 @@ If acceptance is uncertain, reconcile whether it already succeeded. Do not repea
 
 A Customer's scheduled selection can need later confirmation. Verify the target facts, accept its activation under the subscription rules, then apply its allowance terms.
 
-First establish whether activation was already accepted. Reuse an accepted effective instant; do not treat delayed accounting or another notification as a new activation. Otherwise, verify the target terms and required payment through the dedicated integration before accepting activation.
+First establish whether activation was already accepted. Reuse its effective instant without repeating accounting. Otherwise, wait until the purchase's boundary, then verify current target terms and required payment or Free-target cancellation evidence before accepting activation.
 
 If verification is unavailable or required payment failed, apply [[subscriptions#Scheduled activation without grace|no-grace access]]. A schedule alone grants nothing. On acceptance, apply Fresh accounting and accept related local changes together under [[architecture|Architecture]].
 
 The case labels below match [[subscriptions#Scheduled activation|Subscriptions]]. They specify outcomes, not provider status mappings or implemented recovery mechanisms.
 
-### Verified activation accepted before the scheduled boundary
+### Before the scheduled boundary
 
-Verified acceptance before the boundary does not let the target start early.
+Activation acceptance before the boundary is not permitted. Confirmed scheduling grants no target service.
 
 **Request:** Change from Team at USD 50/month to Pro at USD 20/month at the current paid period's end.
 
 **Example flow:**
 - Team's verified period is June 10–July 10.
 - The Customer requests Pro on June 20; Pro is scheduled for July 10.
-- Assume the integration supplies sufficient evidence for July 10 activation, including required payment, and Synza accepts that activation on July 8.
-- Pro grants no access before July 10.
+- Provider evidence before July 10 confirms future intent only.
+- Retain Pro's version and boundary on the purchase. Create no Pro assignment or allocation.
+- At or after July 10, verify current activation evidence and pending replacement state.
 
-**Result:** Pro becomes effective on July 10, not July 8. Apply Fresh accounting at that effective instant.
+**Result:** Pro starts only when activation is accepted at or after July 10. Source end, target assignment, Fresh accounting, and activation outcome share that acceptance.
+
+If replacement of this future intent crosses the boundary unresolved, quarantine affected target activation. Use only independently verified source coverage, with no grace. Unrelated add-ons remain usable.
 
 ### Verified activation accepted at or after the scheduled boundary
 

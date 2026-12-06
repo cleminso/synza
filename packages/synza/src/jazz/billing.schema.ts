@@ -108,8 +108,8 @@ export const billingTables = {
         planVersionId: s.uuid(),
         /** Predecessor assignment. */
         sourceAssignmentId: s.uuid().optional(),
-        /** Earliest scheduled activation; scheduling alone grants no access. */
-        scheduledFor: s.timestamp().optional(),
+        /** Accepted future selection; unresolved replacements remain separate purchases. */
+        acceptedFuturePurchaseId: s.uuid().optional(),
         /** Accepted effective activation instant; preserved on replay. */
         effectiveAt: s.timestamp().optional(),
         /** Accepted local assignment end, not a provider cancellation date. */
@@ -126,6 +126,7 @@ export const billingTables = {
         planVersion: s.rel("synza_products", "planVersionId"),
         /** Original assignment targeted by this replacement. */
         sourceAssignment: s.rel("synza_subscriptions", "sourceAssignmentId"),
+        acceptedFuturePurchase: s.rel("synza_purchases", "acceptedFuturePurchaseId"),
       },
     )
     .indexOnly(["customerId", "sourceAssignmentId"])
@@ -151,8 +152,6 @@ export const billingTables = {
         /** Cumulative base consumption within the current allowance period. */
         baseConsumed: s.bigint().optional(),
         // Derive base remaining from limit and baseConsumed; do not store a second total.
-        /** Current-period earning accepted; zero consumption does not prove an unearned grant. */
-        periodGranted: s.boolean().default(false),
       },
       {
         /** Customer owning this allocation. */
@@ -204,6 +203,8 @@ export const billingTables = {
         sourceAssignmentId: s.uuid().optional(),
         outcome: s.enum("unresolved", "scheduled", "accepted", "closedWithoutActivation"),
         resultAssignmentId: s.uuid().optional(),
+        /** Earliest activation boundary; scheduling grants no assignment or access. */
+        scheduledFor: s.timestamp().optional(),
         /** Admission chronology survives delayed, backdated source termination. */
         admittedAt: s.timestamp(),
         /** Captured same-currency replacement timing; null does not authorize an old upgrade. */

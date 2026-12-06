@@ -10,12 +10,12 @@ export const billingHttpMethod = "POST";
 export const billingCommands = {
   subscribe: {
     path: "/api/subscribe",
-    required: [
-      "planId",
+    required: ["planId"] as const satisfies readonly (keyof SubscribeInput)[],
+    optional: [
+      "requestKey",
       "successUrl",
       "cancelUrl",
     ] as const satisfies readonly (keyof SubscribeInput)[],
-    optional: ["requestKey"] as const satisfies readonly (keyof SubscribeInput)[],
   },
   customerPortal: {
     path: "/api/customer-portal",

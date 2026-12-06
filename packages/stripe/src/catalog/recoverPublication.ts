@@ -16,9 +16,8 @@ import {
   type MappingInsert,
   clearPublicationAction,
   readPublicationAction,
-  type PublicationAction,
 } from "./publication.ts";
-import { matchesStripePrice, type PriceTerms } from "./terms.ts";
+import { matchesStripePrice } from "./terms.ts";
 
 // @lat: [[stripeExecution#Completion and recovery#Catalog recovery limits]]
 // The operator stops the former publisher first. Reconciliation only reads Stripe.
@@ -56,13 +55,51 @@ export const reconcileCatalogRequest = Effect.fnUntraced(function* (options: {
   }
   const [version] = yield* db.all(app.synza_products.where({ id: planVersionId }));
   if (!version || version.planId !== mapping.planId) return yield* invalidRecoveryEvidence();
-  const request = recoveryRequest(step, resourceId, version, mapping.stripeProductId);
-  if (!request) return yield* invalidRecoveryEvidence();
-  const checkpoint = yield* verifyRecoveredResource(stripe, request, {
-    resourceId,
-    requestId,
-    planId: mapping.planId,
-    livemode: destination.livemode,
+  const checkpoint = yield* Effect.gen(function* () {
+    const matchesIdentity = (resource: Stripe.Product | Stripe.Price) =>
+      resource.id === resourceId &&
+      resource.livemode === destination.livemode &&
+      resource.metadata?.synza_catalog_request === requestId &&
+      resource.metadata?.synza_plan === mapping.planId;
+    if (step.phase === "price") {
+      if (
+        version.amountMinor === null ||
+        !version.currency ||
+        !version.billingInterval ||
+        !version.taxTreatment ||
+        !mapping.stripeProductId
+      )
+        return yield* invalidRecoveryEvidence();
+      const price = yield* stripeRead("Could not retrieve the original Stripe Price.", () =>
+        stripe.prices.retrieve(resourceId, {}, stripeRequestOptions),
+      );
+      if (
+        !matchesIdentity(price) ||
+        !(yield* matchesStripePrice(stripe, price, {
+          productId: mapping.stripeProductId,
+          amountMinor: version.amountMinor,
+          currency: version.currency,
+          interval: version.billingInterval,
+          taxTreatment: version.taxTreatment,
+        }))
+      )
+        return yield* invalidRecoveryEvidence();
+      return { stripePriceId: price.id };
+    }
+    if (mapping.stripeProductId !== null && mapping.stripeProductId !== resourceId)
+      return yield* invalidRecoveryEvidence();
+    const product = yield* stripeRead("Could not retrieve the original Stripe Product.", () =>
+      stripe.products.retrieve(resourceId, {}, stripeRequestOptions),
+    );
+    if (
+      product.deleted ||
+      !product.active ||
+      !matchesIdentity(product) ||
+      step.productName == null ||
+      product.name !== step.productName
+    )
+      return yield* invalidRecoveryEvidence();
+    return { stripeProductId: product.id };
   });
   const claim = mapping.publicationClaim;
   yield* billingTransaction(db, (tx) =>
@@ -90,85 +127,9 @@ export const reconcileCatalogRequest = Effect.fnUntraced(function* (options: {
   );
 });
 
-type RecoveryRequest =
-  | { readonly kind: "product"; readonly name: string | undefined }
-  | { readonly kind: "price"; readonly terms: PriceTerms };
-
-function recoveryRequest(
-  step: PublicationAction,
-  resourceId: string,
-  version: PublicationTables["synza_products"]["_rowType"] | undefined,
-  productId: string | null,
-): RecoveryRequest | undefined {
-  if (step.phase === "price") {
-    if (
-      !version ||
-      version.amountMinor === null ||
-      !version.currency ||
-      !version.billingInterval ||
-      !version.taxTreatment ||
-      !productId
-    )
-      return;
-    return {
-      kind: "price",
-      terms: {
-        productId,
-        amountMinor: version.amountMinor,
-        currency: version.currency,
-        interval: version.billingInterval,
-        taxTreatment: version.taxTreatment,
-      },
-    };
-  }
-  if (productId === null || productId === resourceId) {
-    return { kind: "product", name: step.productName ?? undefined };
-  }
-}
-
 function invalidRecoveryEvidence() {
   return new CatalogPublicationError({
     code: "INVALID_EVIDENCE",
     message: "Stripe resource does not prove the original request outcome.",
   });
 }
-
-const verifyRecoveredResource = Effect.fnUntraced(function* (
-  stripe: Stripe,
-  request: RecoveryRequest,
-  identity: {
-    readonly resourceId: string;
-    readonly requestId: string;
-    readonly planId: string;
-    readonly livemode: boolean;
-  },
-) {
-  const { resourceId, requestId, planId, livemode } = identity;
-  const matchesIdentity = (resource: Stripe.Product | Stripe.Price) =>
-    resource.id === resourceId &&
-    resource.livemode === livemode &&
-    resource.metadata?.synza_catalog_request === requestId &&
-    resource.metadata?.synza_plan === planId;
-  if (request.kind === "product") {
-    const product = yield* stripeRead("Could not retrieve the original Stripe Product.", () =>
-      stripe.products.retrieve(resourceId, {}, stripeRequestOptions),
-    );
-    if (
-      product.deleted ||
-      !product.active ||
-      !matchesIdentity(product) ||
-      request.name === undefined ||
-      product.name !== request.name
-    ) {
-      return yield* invalidRecoveryEvidence();
-    }
-    return { stripeProductId: product.id };
-  }
-  const price = yield* stripeRead("Could not retrieve the original Stripe Price.", () =>
-    stripe.prices.retrieve(resourceId, {}, stripeRequestOptions),
-  );
-  if (!matchesIdentity(price) || !(yield* matchesStripePrice(stripe, price, request.terms))) {
-    return yield* invalidRecoveryEvidence();
-  }
-  return { stripePriceId: price.id };
-});

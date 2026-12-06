@@ -2,24 +2,27 @@ import { DateTime, Effect } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import { JazzError } from "jazz-tools/effect";
 
-import { resolveReturnDestination } from "#billing/returnDestinations.ts";
-import type { BillingReads } from "#billing/views.ts";
+import type { BillingReads } from "#billing/read.ts";
 import { publicBillingError } from "#errors/public.ts";
 import { SynzaError } from "#errors/synzaError.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
-import type { PurchaseCoreTables, PurchaseIntegration } from "#subscriptions/integration.ts";
-import { preparePurchase, resolvePurchaseIntent } from "#subscriptions/occupancy.ts";
-import { purchaseStore } from "#subscriptions/purchases.ts";
+import {
+  preparePurchase,
+  resolvePurchaseAt,
+  resolvePurchaseIntent,
+} from "#subscriptions/occupancy.ts";
+import type { PurchaseCoreTables } from "#subscriptions/purchases.ts";
+import type { PurchaseIntegration } from "#subscriptions/selection.ts";
 import type { PurchaseInput } from "#subscriptions/selection.ts";
 
 import { ensureFreeDefaults } from "./defaults.ts";
 import type { CustomerProvider } from "./integration.ts";
 import { notifySubscriptionChange, type SubscriptionCallbacks } from "./notify.ts";
-import type { CustomerPortalInput } from "./portal.ts";
+import { prepareCustomerPortal, type CustomerPortalInput } from "./portal.ts";
 import {
   CustomerError,
   findCustomer,
-  isCustomerMetadata,
+  customerProfile,
   mapStorageError,
   validateCustomerInput,
   customerProfilePatch,
@@ -127,16 +130,21 @@ const acceptCustomerSetup = Effect.fnUntraced(function* <E extends SynzaError = 
       } satisfies CustomerInsert));
     const newAssignments = yield* ensureFreeDefaults(tx, tables, {
       customerRowId: row.id,
+      customer: row,
       now,
       occupiedPlanVersions: (tx, customerRowId) => provider.occupiedPlanVersions(tx, customerRowId),
     });
     const profile = { ...row, ...patch };
-    if (profile.metadata !== null && !isCustomerMetadata(profile.metadata)) {
-      return yield* new CustomerError({
-        code: "INTERNAL_ERROR",
-        message: "Stored Customer metadata is invalid.",
-      });
-    }
+    const publicProfile = yield* Effect.try({
+      try: () => customerProfile(profile),
+      catch: (error) =>
+        error instanceof CustomerError
+          ? error
+          : new CustomerError({
+              code: "INTERNAL_ERROR",
+              message: "Stored Customer profile is invalid.",
+            }),
+    });
     if (existing && Object.keys(patch).length > 0) {
       yield* tx.update(tables.synza_customers, row.id, {
         ...patch,
@@ -148,9 +156,7 @@ const acceptCustomerSetup = Effect.fnUntraced(function* <E extends SynzaError = 
       newAssignments,
       customer: {
         id,
-        ...(profile.email === null ? {} : { email: profile.email }),
-        ...(profile.name === null ? {} : { name: profile.name }),
-        ...(profile.metadata === null ? {} : { metadata: profile.metadata }),
+        ...publicProfile,
       },
     };
   });
@@ -252,15 +258,9 @@ export const setupHttpCustomer = Effect.fnUntraced(function* (
   };
   const notify = (customerId: string) => notifySubscriptionChange(options, customerId);
   if (action.action === "customerPortal") {
-    const returnUrl = yield* Effect.try({
-      try: () =>
-        resolveReturnDestination(action.input.returnUrl, options.returnUrlBase, [
-          ...options.approvedReturnOrigins,
-        ]),
-      catch: (error) =>
-        error instanceof SynzaError
-          ? error
-          : new SynzaError({ code: "INVALID_INPUT", message: "Invalid return destination." }),
+    const input = yield* prepareCustomerPortal(options, {
+      customerId: identity.customerId,
+      returnUrl: action.input.returnUrl,
     });
     yield* upsertCustomerWithNotification(
       options.db,
@@ -271,7 +271,7 @@ export const setupHttpCustomer = Effect.fnUntraced(function* (
     ).pipe(Effect.mapError((error) => new SynzaError(error)));
     return {
       action: "customerPortal" as const,
-      input: { customerId: identity.customerId, returnUrl },
+      input,
     };
   }
   const prepared = yield* preparePurchase(options, {
@@ -285,20 +285,26 @@ export const setupHttpCustomer = Effect.fnUntraced(function* (
     options.customerProvider,
     notify,
     (tx, existing) =>
-      resolvePurchaseIntent(
-        tx,
-        prepared,
-        purchaseStore(options.tables, options.purchaseIntegration),
-        existing,
-      ).pipe(
-        Effect.map((intent) =>
-          intent.kind === "retained" && intent.operation.outcome !== "unresolved"
-            ? ("skip" as const)
-            : ("setup" as const),
-        ),
-        Effect.mapError(publicBillingError),
-      ),
+      Effect.gen(function* () {
+        const missingDestinations =
+          prepared.request.successUrl === undefined || prepared.request.cancelUrl === undefined;
+        // @lat: [[billingApi#Return destinations]]
+        // Only a verified local Upgrade selection can omit navigation before setup writes.
+        const intent =
+          existing && missingDestinations
+            ? yield* resolvePurchaseAt(
+                tx,
+                options.tables,
+                prepared,
+                options.purchaseIntegration,
+                yield* DateTime.nowAsDate,
+                existing,
+              )
+            : yield* resolvePurchaseIntent(tx, prepared, options.tables, existing);
+        return intent.kind === "retained" && intent.operation.outcome !== "unresolved"
+          ? ("skip" as const)
+          : ("setup" as const);
+      }).pipe(Effect.mapError(publicBillingError)),
   ).pipe(Effect.mapError(publicBillingError));
-  // Preserve caller paths for this invocation's authoritative admission.
-  return { action: "subscribe" as const, input: prepared.request };
+  return { action: "subscribe" as const, input: prepared };
 });

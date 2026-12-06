@@ -1,13 +1,16 @@
-import { Data, DateTime, Effect, Schema, Struct } from "effect";
+import { Data, DateTime, Effect, Option, Schema, Struct } from "effect";
 import type { QueryBuilder, TableProxy } from "jazz-tools";
 import { JazzError, JazzWriteRejected, type JazzDb, type JazzTransaction } from "jazz-tools/effect";
 
+import { CustomerError } from "synza/customer";
 import { billingStorageErrorCode, SynzaError } from "synza/error";
 import { billingTransaction } from "synza/jazz";
+import { PurchaseError } from "synza/subscription";
 
 import {
   WebhookProcessingInputSchema,
   WebhookIdentityFields,
+  sameWebhookProcessingInput,
   type WebhookProcessingInput,
 } from "./input.ts";
 
@@ -87,10 +90,10 @@ const validResourceKey = (value: string | null) =>
   value === null || Schema.is(Schema.NonEmptyString)(value);
 
 function processingFacts(row: WebhookEvent) {
-  const fields = WebhookProcessingInputSchema.members.find((schema) =>
+  const schema = WebhookProcessingInputSchema.members.find((schema) =>
     Schema.is(schema.fields.kind)(row.workKind),
-  )?.fields;
-  if (!fields) return undefined;
+  );
+  if (!schema) return undefined;
   const facts: Record<string, unknown> = {
     ...Struct.pick(row, ["eventId", "type", "apiVersion", "accountId", "livemode"]),
     kind: row.workKind,
@@ -111,10 +114,10 @@ function processingFacts(row: WebhookEvent) {
     "paymentMethodId",
   ]);
   for (const [key, value] of Object.entries(work)) {
-    if (Object.hasOwn(fields, key)) facts[key] = value;
+    if (Object.hasOwn(schema.fields, key)) facts[key] = value;
     else if (value !== null) return undefined;
   }
-  return facts;
+  return { schema, facts };
 }
 
 // @lat: [[stripeSchema#Stripe tables#Webhook event]]
@@ -158,14 +161,15 @@ export function hasValidWebhookState(row: WebhookEvent) {
 }
 
 export const decodeWebhookEventInput = Effect.fnUntraced(function* (row: WebhookEvent) {
-  const facts = processingFacts(row);
-  if (!facts)
+  const processing = processingFacts(row);
+  if (!processing)
     return yield* Effect.fail(
       new SynzaError({ code: "OUTCOME_UNKNOWN", message: "Stored webhook work is invalid." }),
     );
-  const processingInput = yield* Schema.decodeUnknownEffect(WebhookProcessingInputSchema, {
+  const schema: Schema.Codec<WebhookProcessingInput> = processing.schema;
+  const processingInput = yield* Schema.decodeUnknownEffect(schema, {
     onExcessProperty: "error",
-  })(facts).pipe(
+  })(processing.facts).pipe(
     Effect.mapError(
       () =>
         new SynzaError({
@@ -221,7 +225,28 @@ export const readWebhookClaim = Effect.fnUntraced(function* (
   if (current.status === "processed") return { status: "processed" as const };
   if (row.status !== "processing" || row.claimId !== input.claimId)
     return yield* Effect.fail(unavailableClaim());
-  return { status: "processing" as const, processingInput: current.processingInput };
+  return { status: "processing" as const, row, processingInput: current.processingInput };
+});
+
+// @lat: [[stripeExecution#Processing and recovery decisions]]
+// The supplied transaction owns acceptance. The callback must contain only database
+// work: claim validation, domain effects, and completion share one authority verdict.
+export const acceptWebhookClaim = Effect.fnUntraced(function* <A, E>(
+  tx: JazzTransaction,
+  tables: WebhookTables,
+  claim: { readonly eventRowId: string; readonly claimId: string },
+  expectedInput: WebhookProcessingInput,
+  acceptDomain: (tx: JazzTransaction) => Effect.Effect<A, E>,
+): Effect.fn.Return<Option.Option<A>, E | SynzaError | JazzError> {
+  const current = yield* readWebhookClaim(tx, tables, claim);
+  if (current.status === "processed") return Option.none<A>();
+  if (!sameWebhookProcessingInput(expectedInput, current.processingInput))
+    return yield* Effect.fail(
+      new SynzaError({ code: "CONFLICT", message: "Stored webhook input changed." }),
+    );
+  const result = yield* acceptDomain(tx);
+  yield* markWebhookProcessed(tx, tables, current.row);
+  return Option.some(result);
 });
 
 // @lat: [[stripeExecution#Processing and recovery decisions]]
@@ -230,12 +255,9 @@ export const readWebhookClaim = Effect.fnUntraced(function* (
 export const markWebhookProcessed = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: WebhookTables,
-  eventRowId: string,
+  row: WebhookEvent,
 ) {
-  const rows = yield* tx.all(tables.synza_stripe_webhook_event.where({ id: eventRowId }));
-  const row = rows[0];
-  if (rows.length !== 1 || !row) return yield* Effect.fail(unavailableClaim());
-  yield* tx.update(tables.synza_stripe_webhook_event, eventRowId, {
+  yield* tx.update(tables.synza_stripe_webhook_event, row.id, {
     ...clearedWork,
     // Retain terminal evidence only, not historical processing identities.
     invoiceId: row.type === "invoice.deleted" ? row.invoiceId : null,
@@ -294,6 +316,24 @@ export function webhookCompletionError(error: unknown): WebhookProcessingFailure
   // cause and original receipt until recovery, without a public-code round trip.
   if (error instanceof JazzError && error.operation === "serializableTransaction")
     return new CompletionUncertain({ cause: error });
+  if (error instanceof CustomerError || error instanceof PurchaseError)
+    return new SynzaError(error);
+  // Core completion constructors are private. Only these known native tags
+  // establish completion meaning; arbitrary tagged values remain internal errors.
+  if (typeof error === "object" && error !== null && "_tag" in error) {
+    if (error._tag === "CompletionEvidenceInvalid")
+      return new EvidenceUnavailable({
+        error: new SynzaError({
+          code: "OUTCOME_UNKNOWN",
+          message: "The billing evidence did not confirm the subscription change.",
+        }),
+      });
+    if (error._tag === "CompletionConflict")
+      return new SynzaError({
+        code: "CONFLICT",
+        message: "The subscription changed before completion could be accepted.",
+      });
+  }
   return webhookStorageError(error);
 }
 
@@ -405,33 +445,6 @@ export const claimWebhookEventForMaintenance = Effect.fnUntraced(function* (
         blockedReason: null,
       });
       return { eventRowId: row.id, claimId };
-    }),
-  ).pipe(Effect.mapError(webhookStorageError));
-});
-
-// @lat: [[stripeExecution#Processing and recovery decisions]]
-// A failure clears only the token it owns. Unknown completion is not a failure
-// and must not enter this persistence operation.
-export const recordWebhookFailure = Effect.fnUntraced(function* (
-  options: { readonly db: JazzDb; readonly tables: WebhookTables },
-  input: {
-    readonly eventRowId: string;
-    readonly claimId: string;
-    readonly failure: "evidence_unavailable" | "processing_failed";
-  },
-): Effect.fn.Return<{ readonly status: "blocked" }, SynzaError> {
-  return yield* billingTransaction(options.db, (tx) =>
-    Effect.gen(function* () {
-      const { row } = yield* readWebhookEvent(tx, options.tables, input.eventRowId);
-      if (!input.claimId || row.status !== "processing" || row.claimId !== input.claimId)
-        return yield* Effect.fail(unavailableClaim());
-      yield* tx.update(options.tables.synza_stripe_webhook_event, row.id, {
-        status: "blocked",
-        claimId: null,
-        claimedAt: null,
-        blockedReason: input.failure,
-      });
-      return { status: "blocked" } as const;
     }),
   ).pipe(Effect.mapError(webhookStorageError));
 });

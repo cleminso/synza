@@ -27,6 +27,7 @@ export type Assignment = {
   readonly customerId: string;
   readonly planVersionId: string;
   readonly sourceAssignmentId: string | null;
+  readonly acceptedFuturePurchaseId: string | null;
   readonly effectiveAt: Date | null;
   readonly endedAt: Date | null;
   readonly coverageStartsAt: Date | null;
@@ -48,12 +49,8 @@ export type Entitlement = {
   readonly anchorAt: Date | null;
   readonly periodOrdinal: bigint | null;
   readonly baseConsumed: bigint | null;
-  readonly periodGranted: boolean;
 };
-type OptionalEntitlementFields = Pick<
-  Entitlement,
-  "periodGranted" | "anchorAt" | "periodOrdinal" | "baseConsumed"
->;
+type OptionalEntitlementFields = Pick<Entitlement, "anchorAt" | "periodOrdinal" | "baseConsumed">;
 export type Receipt = {
   readonly id: string;
   readonly customerId: string;
@@ -132,19 +129,23 @@ export const requireCustomer = Effect.fnUntraced(function* (
 });
 
 // Reads and writes use the caller's transaction. This helper never accepts it.
+// Supplied maps are complete checked relations from this attempt, after relevant writes.
 export const reconcileEntitlements = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: AssignmentAllowanceTables,
   options: {
     readonly entitlements: readonly Entitlement[];
     readonly asOf: Date;
+    readonly assignmentRows?: ReadonlyMap<string, Assignment> | undefined;
+    readonly termRows?: ReadonlyMap<string, Inclusion> | undefined;
   },
 ) {
-  const assignmentRows = new Map<string, Assignment>();
-  const termRows = new Map<string, Inclusion>();
+  const assignmentRows = new Map(options.assignmentRows);
+  const termRows = new Map(options.termRows);
   const assignmentFor = Effect.fnUntraced(function* (id: string) {
     const cached = assignmentRows.get(id);
     if (cached !== undefined) return cached;
+    if (options.assignmentRows !== undefined) return yield* Effect.fail(accountingError());
     const matches = yield* tx.all(tables.synza_subscriptions.where({ id }));
     const row = matches[0];
     if (matches.length !== 1 || row === undefined) return yield* Effect.fail(accountingError());
@@ -154,6 +155,7 @@ export const reconcileEntitlements = Effect.fnUntraced(function* (
   const inclusionFor = Effect.fnUntraced(function* (id: string) {
     const cached = termRows.get(id);
     if (cached !== undefined) return cached;
+    if (options.termRows !== undefined) return yield* Effect.fail(accountingError());
     const matches = yield* tx.all(tables.synza_product_features.where({ id }));
     const row = matches[0];
     if (matches.length !== 1 || row === undefined) return yield* Effect.fail(accountingError());
@@ -161,15 +163,12 @@ export const reconcileEntitlements = Effect.fnUntraced(function* (
     return row;
   });
   const entitlements: Entitlement[] = [];
+  const allowances = new Map<
+    string,
+    ReturnType<typeof reconcileEntitlementAccounting>["allowance"]
+  >();
   for (const original of options.entitlements) {
     const assignment = yield* assignmentFor(original.subscriptionId);
-    // @lat: [[subscriptions#Same-Plan resume]]
-    // Retired future targets have no eligible interval and must not initialize accounting.
-    if (
-      assignment.effectiveAt !== null &&
-      assignment.endedAt?.getTime() === assignment.effectiveAt.getTime()
-    )
-      continue;
     const inclusion = yield* inclusionFor(original.productFeatureId);
     const reconciled = yield* Effect.try({
       try: () =>
@@ -178,20 +177,22 @@ export const reconcileEntitlements = Effect.fnUntraced(function* (
         }),
       catch: (error) => (error instanceof SynzaError ? error : accountingError()),
     });
-    if (reconciled !== original) {
-      yield* tx.update(tables.synza_entitlements, reconciled.id, {
-        anchorAt: reconciled.anchorAt,
-        periodOrdinal: reconciled.periodOrdinal,
-        baseConsumed: reconciled.baseConsumed,
-        periodGranted: reconciled.periodGranted,
+    const row = reconciled.entitlement;
+    if (row !== original) {
+      yield* tx.update(tables.synza_entitlements, row.id, {
+        anchorAt: row.anchorAt,
+        periodOrdinal: row.periodOrdinal,
+        baseConsumed: row.baseConsumed,
       });
     }
-    entitlements.push(reconciled);
+    entitlements.push(row);
+    allowances.set(row.id, reconciled.allowance);
   }
   return {
     entitlements,
     assignmentRows,
     termRows,
+    allowances,
   };
 });
 
@@ -206,9 +207,6 @@ export const evaluateAllowances = Effect.fnUntraced(function* <
     readonly asOf: Date;
   },
 ) {
-  // @lat: [[schema#Representation status#Accounting query validation]]
-  // An early accepted replacement can end its source at a future instant.
-  // Keep that source until its cutoff without loading fully ended history.
   const roots = tables.synza_entitlements.where({
     customerId: options.customerRowId,
     featureId: options.featureRowId,
@@ -223,28 +221,12 @@ export const evaluateAllowances = Effect.fnUntraced(function* <
       })
       .requireIncludes(),
   );
-  const ending = yield* tx.all(
-    roots
-      .include({
-        subscription: tables.synza_subscriptions.where({
-          effectiveAt: { isNull: false },
-          endedAt: { gt: options.asOf },
-        }),
-      })
-      .requireIncludes(),
-  );
   const reconciled = yield* reconcileEntitlements(tx, tables, {
     ...options,
-    entitlements: [...assigned, ...ending],
+    entitlements: assigned,
   });
   return yield* Effect.try({
-    try: () =>
-      currentAllowances(
-        reconciled.entitlements,
-        reconciled.assignmentRows,
-        reconciled.termRows,
-        options.asOf,
-      ),
+    try: () => currentAllowances([...reconciled.allowances.values()]),
     catch: mapAllowanceError,
   });
 });
@@ -270,6 +252,18 @@ export const reconcileAssignmentAllowances = Effect.fnUntraced(function* (
       new SynzaError({ code: "CONFLICT", message: "Customer removal is in progress." }),
     );
   }
+  yield* reconcileAcceptedAssignmentAllowances(tx, tables, assignment, options.asOf);
+}, Effect.mapError(mapAllowanceError));
+
+// Internal acceptance seam: Subscriptions supplies the checked row after its writes.
+// Customer lifecycle was checked in the same serializable attempt.
+export const reconcileAcceptedAssignmentAllowances = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: AssignmentAllowanceTables,
+  assignment: Assignment,
+  asOf: Date,
+) {
+  if (assignment.effectiveAt === null) return yield* Effect.fail(accountingError());
   yield* Effect.try({
     try: () => validateActivationCoverage(assignment),
     catch: () => accountingError(),
@@ -301,6 +295,8 @@ export const reconcileAssignmentAllowances = Effect.fnUntraced(function* (
     return yield* Effect.fail(accountingError());
   yield* reconcileEntitlements(tx, tables, {
     entitlements,
-    asOf: options.asOf,
+    asOf,
+    assignmentRows: new Map([[assignment.id, assignment]]),
+    termRows: new Map(terms.map((term) => [term.id, term])),
   });
 }, Effect.mapError(mapAllowanceError));

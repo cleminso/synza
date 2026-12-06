@@ -38,7 +38,9 @@ The snapshot registration subscribes to exactly these events for the selected op
 
 Invoice lifecycle events refresh basic summaries. [[stripe#Subscription operations|Unpaid upgrade closure]] can read payment allocations separately.
 
-Observation does not require a paid outcome or assignment attribution. When an event also requires supported purchase or renewal reconciliation, accept its observation, applicable business effects, and completion together. Blocked reconciliation can delay the observation.
+Observation does not require a paid outcome or assignment attribution. Accept applicable business effects and receipt completion together. A verified payment can accept access without refreshing invoice display. Preserve newer display observations; display conversion failure does not invalidate settlement. No eventual display refresh is guaranteed.
+
+Before skipping an invoice display write, verify its local ownership and terminal-deletion guards. Keep strict revision checks for observation-only work. Blocked business reconciliation can still delay that work.
 
 A `subscription_update` invoice without an applicable retained Synza upgrade has observation work only. Copied metadata cannot replace an upgrade's bound invoice. If an unresolved upgrade still lacks its original invoice and correlation is insufficient, retain the unknown outcome.
 
@@ -62,9 +64,13 @@ Upgrade and schedule notifications identify the original operation and trigger i
 
 Verify the original invoice, payment outcome, applied terms, and service period separately where payment is required. Schedule verification uses current provider terms and captured intent. Apply the exact [[stripe#Subscription operations|pre-boundary closure rules]], not a blanket any-invoice veto. A delayed event must not overwrite newer accepted intent. Exact metadata correlation can still identify the original invoice without an event request key.
 
-Use [[stripeSchema#Stripe tables#Subscription linkage|native source identity and progress]] and [[stripeExecution#Subscription change coordination|coordination rules]] for prerequisite retirement and sender fencing.
+Use [[stripeSchema#Stripe tables#Subscription linkage|native source identity and progress]] and [[stripeExecution#Subscription change coordination|coordination rules]] for immutable request admission and prerequisite retirement. Recheck source, intent, observations, and receipt ownership; no subscription sender-stop checkpoint is required.
+
+Before the boundary, schedule and lifecycle evidence can confirm future intent but cannot accept target activation. At or after the boundary, verify current payment and applied terms or Free-target cancellation. An unresolved boundary-crossing replacement quarantines affected activation, not unrelated add-ons.
 
 Renewal notifications identify the original invoice and operation. [[stripe#Payment coverage evidence|Renewal verification]] uses those identities.
+
+For a retained scheduled target, a paid-invoice notification verifies prospective activation using that exact invoice. It does not substitute the Subscription's latest invoice. A prior blocked lifecycle notification does not require another lifecycle delivery.
 
 Subscription-creation and paid-invoice notifications can continue an admitted direct purchase under [[stripe#Subscription operations|activation verification]] and [[stripeExecution#Completion and recovery|creation proof]]. Notifications never create a Subscription or select a card.
 

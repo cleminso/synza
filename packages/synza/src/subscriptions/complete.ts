@@ -7,21 +7,21 @@ import type { CustomerTables } from "#customers/profile.ts";
 
 import {
   acceptAssignmentCoverage,
-  activatePaidAssignment,
-  activateScheduledAssignment,
-  assignmentStateAt,
+  stageAssignmentActivation,
+  readAssignmentSelection,
   assignmentCoverageChangeAt,
-  clearFutureAssignment,
-  retireScheduledAssignment,
   scheduleAssignment,
   terminateAssignment,
   type VerifiedAssignmentCoverage,
   type VerifiedSourceCancellation,
+  type PurchaseVersion,
+  type PurchaseAssignmentFacts,
 } from "./assignments.ts";
-import type { PurchaseCoreTables, PurchaseRow, PurchaseStore } from "./integration.ts";
-import { resolveCapturedSelectionAt, hasLiveScheduledAssignment } from "./occupancy.ts";
-import { readPurchase, recordPurchaseOutcome } from "./purchases.ts";
-import { selectPaidPurchaseTransition } from "./selection.ts";
+import { resolveCapturedSelectionAt, hasAcceptedFuturePurchase } from "./occupancy.ts";
+import type { PurchaseCoreTables, PurchaseRow } from "./purchases.ts";
+import { listPurchases, readPurchase, recordPurchaseOutcome } from "./purchases.ts";
+import { decodeCapturedPurchaseTransition } from "./selection.ts";
+import type { PurchaseIntegration } from "./selection.ts";
 
 export class CompletionEvidenceInvalid extends Data.TaggedError("CompletionEvidenceInvalid")<{
   readonly reason: string;
@@ -40,7 +40,6 @@ type PurchaseClaim = {
 
 export type ClearedPurchase = {
   readonly purchaseId: string;
-  readonly assignmentId: string;
 };
 
 // @lat: [[application#Provider interfaces]]
@@ -58,10 +57,10 @@ export type PurchaseCompletionEvidence = PurchaseClaim &
         readonly kind: "futureTerms";
         readonly scheduledFor: Date;
         readonly replacedPurchases: readonly ClearedPurchase[];
+        readonly retainedScheduleUpdate?: true | undefined;
       }
     | {
         readonly kind: "scheduledService";
-        readonly assignmentId: string;
         readonly coverage: VerifiedAssignmentCoverage | null;
         readonly sourceCancellation?: VerifiedSourceCancellation | undefined;
       }
@@ -132,22 +131,32 @@ const clearConfirmedFuture = Effect.fnUntraced(function* (
       prior.id === purchase.id ||
       prior.customerId !== purchase.customerId ||
       prior.sourceAssignmentId !== purchase.sourceAssignmentId ||
-      prior.resultAssignmentId !== expected.assignmentId ||
-      (prior.outcome !== "accepted" && prior.outcome !== "scheduled")
+      prior.resultAssignmentId !== null ||
+      prior.scheduledFor === null ||
+      prior.outcome !== "scheduled"
     ) {
       return yield* conflict("Confirmed future intent no longer matches retained work.");
     }
-    const [target] = yield* tx.all(tables.synza_subscriptions.where({ id: expected.assignmentId }));
-    const [source] = yield* tx.all(
+    const sources = yield* tx.all(
       tables.synza_subscriptions.where({ id: purchase.sourceAssignmentId }),
     );
-    yield* clearFutureAssignment(tx, tables, {
-      customerRowId: purchase.customerId,
-      sourceAssignmentId: purchase.sourceAssignmentId,
-      futureAssignmentId: expected.assignmentId,
-      now,
-    });
-    changed ||= target?.endedAt === null || source?.endedAt !== null;
+    const source = sources[0];
+    if (
+      sources.length !== 1 ||
+      !source ||
+      source.customerId !== purchase.customerId ||
+      source.effectiveAt === null ||
+      source.effectiveAt > now ||
+      source.endedAt !== null
+    ) {
+      return yield* conflict("The captured source cannot clear future intent.");
+    }
+    if (source.acceptedFuturePurchaseId === prior.id) {
+      yield* tx.update(tables.synza_subscriptions, source.id, { acceptedFuturePurchaseId: null });
+      changed = true;
+    } else if (source.acceptedFuturePurchaseId !== null) {
+      return yield* conflict("A different future selection occupies the source.");
+    }
   }
   return changed;
 });
@@ -161,7 +170,7 @@ export const completePurchase = Effect.fnUntraced(function* <E>(
   purchaseId: string,
   options: {
     readonly now: Date;
-    readonly occupancy: PurchaseStore<E>;
+    readonly providerFacts: Pick<PurchaseIntegration<E>, "readSource" | "hasUnresolvedRequests">;
     readonly evidence: PurchaseCompletionEvidence;
   },
 ): Effect.fn.Return<
@@ -172,9 +181,9 @@ export const completePurchase = Effect.fnUntraced(function* <E>(
   | Effect.Error<ReturnType<typeof readRetainedPurchase>>
   | Effect.Error<ReturnType<typeof readPurchase>>
   | Effect.Error<ReturnType<typeof resolveCapturedSelectionAt<E>>>
-  | Effect.Error<ReturnType<typeof activatePaidAssignment>>
+  | Effect.Error<ReturnType<typeof stageAssignmentActivation>>
 > {
-  const { now, evidence, occupancy } = options;
+  const { now, evidence } = options;
   if (!verificationIsCurrent(now, evidence.verifiedAt)) {
     return yield* evidenceInvalid("Verification does not precede this acceptance attempt.");
   }
@@ -218,31 +227,29 @@ export const completePurchase = Effect.fnUntraced(function* <E>(
   if (evidence.kind === "scheduledService") {
     if (
       retained.outcome !== "scheduled" ||
-      retained.resultAssignmentId !== evidence.assignmentId ||
+      retained.resultAssignmentId !== null ||
       retained.sourceAssignmentId === null
     ) {
-      return yield* conflict("The verified target is not the retained scheduled assignment.");
+      return yield* conflict("The verified target is not the retained scheduled selection.");
     }
-    const [target] = yield* tx.all(tables.synza_products.where({ id: retained.planVersionId }));
+    const facts = yield* readAssignmentSelection(tx, tables, customer, now);
+    const target = facts.versions.find((row) => row.id === retained.planVersionId);
     if (!target || (target.amountMinor === null) !== (evidence.coverage === null)) {
       return yield* evidenceInvalid("Scheduled service does not match the captured terms.");
     }
-    const scheduledRows = yield* tx.all(
-      tables.synza_subscriptions.where({ id: evidence.assignmentId }),
-    );
-    const scheduled = scheduledRows[0];
+    const source = facts.assignmentStates.find(
+      ({ assignment }) => assignment.id === retained.sourceAssignmentId,
+    )?.assignment;
     if (
-      scheduledRows.length !== 1 ||
-      !scheduled ||
-      scheduled.customerId !== retained.customerId ||
-      scheduled.planVersionId !== retained.planVersionId ||
-      scheduled.sourceAssignmentId !== retained.sourceAssignmentId ||
-      scheduled.effectiveAt !== null ||
-      scheduled.endedAt !== null ||
-      !scheduled.scheduledFor ||
-      !validInstant(scheduled.scheduledFor)
+      !source ||
+      source.acceptedFuturePurchaseId !== retained.id ||
+      !retained.scheduledFor ||
+      !validInstant(retained.scheduledFor)
     ) {
       return yield* conflict("The retained scheduled target is no longer awaiting activation.");
+    }
+    if (now < retained.scheduledFor) {
+      return { outcome: "scheduled" as const, assignmentId: null, changed: false };
     }
     if (evidence.coverage === null) {
       const cancellation = evidence.sourceCancellation;
@@ -251,7 +258,7 @@ export const completePurchase = Effect.fnUntraced(function* <E>(
         cancellation.assignmentId !== retained.sourceAssignmentId ||
         !verificationIsCurrent(now, cancellation.verifiedAt) ||
         !validInstant(cancellation.endsAt) ||
-        scheduled.scheduledFor.getTime() !== cancellation.endsAt.getTime()
+        retained.scheduledFor.getTime() !== cancellation.endsAt.getTime()
       ) {
         return yield* evidenceInvalid("Free activation requires the original source cutoff.");
       }
@@ -259,27 +266,46 @@ export const completePurchase = Effect.fnUntraced(function* <E>(
     yield* assertNoCompetingPurchases(
       tx,
       tables,
-      occupancy,
+      options.providerFacts,
       retained.customerId,
       retained.id,
       retained.sourceAssignmentId,
-      retained.planVersionId,
-      now,
+      target,
+      facts.versions,
+      facts.assignmentStates.map(({ assignment }) => assignment),
     );
-    const assignmentId = yield* activateScheduledAssignment(tx, tables, {
-      customerRowId: customer.id,
-      assignmentId: evidence.assignmentId,
-      now,
-      verifiedCoverage: evidence.coverage,
-    });
+    // @lat: [[subscriptions#Scheduled activation]]
+    // Activation creates the target only at or after the boundary and never backdates access.
+    const assignmentId = yield* stageAssignmentActivation(
+      tx,
+      tables,
+      {
+        selection: {
+          ...facts,
+          customer,
+          target,
+          source,
+          sourceVersion: facts.versions.find((row) => row.id === source.planVersionId),
+        },
+        now,
+        verifiedCoverage: evidence.coverage,
+        scheduled: {
+          scheduledFor: retained.scheduledFor,
+          effectiveAt: now,
+        },
+      },
+      undefined,
+    );
+    yield* tx.update(tables.synza_subscriptions, source.id, { acceptedFuturePurchaseId: null });
     yield* recordPurchaseOutcome(tx, tables, retained.id, {
       outcome: "accepted",
       resultAssignmentId: assignmentId,
     });
     return { outcome: "accepted", assignmentId, changed: true };
   }
-  const operation = yield* readPurchase(tx, tables, retained);
   if (evidence.kind === "futureCleared") {
+    // Clearance still validates retained intent before changing assignment linkage.
+    yield* readPurchase(tx, tables, retained);
     const changed = yield* clearConfirmedFuture(
       tx,
       tables,
@@ -300,10 +326,11 @@ export const completePurchase = Effect.fnUntraced(function* <E>(
     tx,
     tables,
     customer,
-    operation,
-    occupancy,
+    retained,
+    options.providerFacts,
     now,
   );
+  const { operation } = selection;
   if (evidence.kind === "sourceCurrent") {
     if (
       operation.requestedTransition !== "resume" ||
@@ -313,18 +340,7 @@ export const completePurchase = Effect.fnUntraced(function* <E>(
     ) {
       return yield* conflict("Current-source evidence does not establish the captured resume.");
     }
-    const assignments = yield* tx.all(
-      tables.synza_subscriptions.where({ customerId: customer.id }),
-    );
-    const hasFuture = yield* Effect.try({
-      try: () =>
-        assignments.some(
-          (row) =>
-            row.sourceAssignmentId === selection.source!.id &&
-            assignmentStateAt(row, now) === "future",
-        ),
-      catch: () => evidenceInvalid("Stored future assignment evidence is invalid."),
-    });
+    const hasFuture = selection.source.acceptedFuturePurchaseId !== null;
     if (hasFuture) return yield* conflict("Local future intent has not been cleared.");
     yield* recordPurchaseOutcome(tx, tables, retained.id, {
       outcome: "accepted",
@@ -334,29 +350,39 @@ export const completePurchase = Effect.fnUntraced(function* <E>(
   }
   if (selection.samePlan) return yield* conflict("A replacement cannot resume the current Plan.");
   if (evidence.kind === "futureTerms") {
-    const assignmentId = yield* scheduleAssignment(tx, tables, {
-      customerRowId: customer.id,
-      planVersionId: retained.planVersionId,
-      sourceAssignmentId: retained.sourceAssignmentId,
+    if (
+      evidence.retainedScheduleUpdate &&
+      (retained.replacementTiming !== "periodEnd" ||
+        selection.target.amountMinor === null ||
+        (retained.scheduledFor !== null &&
+          retained.scheduledFor.getTime() !== evidence.scheduledFor.getTime()))
+    )
+      return yield* evidenceInvalid("Retained schedule execution differs from captured intent.");
+    yield* scheduleAssignment(tx, tables, {
+      selection,
+      purchaseId: retained.id,
       scheduledFor: evidence.scheduledFor,
       replacementTiming: retained.replacementTiming,
+      retainedScheduleUpdate: evidence.retainedScheduleUpdate,
       now,
     });
     yield* recordPurchaseOutcome(tx, tables, retained.id, {
       outcome: "scheduled",
-      resultAssignmentId: assignmentId,
+      resultAssignmentId: null,
     });
-    return { outcome: "scheduled", assignmentId, changed: true };
+    yield* tx.update(tables.synza_purchases, retained.id, { scheduledFor: evidence.scheduledFor });
+    return { outcome: "scheduled", assignmentId: null, changed: true };
   }
   if (selection.target.amountMinor === null) {
     return yield* evidenceInvalid("Paid service cannot activate Free terms.");
   }
+  let paidReplacement: "upgrade" | "crossCurrency" | undefined;
   if (selection.sourceVersion?.amountMinor != null) {
-    const transition = selectPaidPurchaseTransition(
+    const transition = decodeCapturedPurchaseTransition(
       selection.sourceVersion,
       selection.target,
       false,
-      evidence.originalUpgrade ? undefined : operation.replacementTiming,
+      operation.replacementTiming,
     );
     if (
       (transition === "upgrade" && !evidence.originalUpgrade) ||
@@ -365,18 +391,22 @@ export const completePurchase = Effect.fnUntraced(function* <E>(
     ) {
       return yield* evidenceInvalid("Settlement does not establish this captured replacement.");
     }
+    paidReplacement =
+      evidence.originalUpgrade && transition === "crossCurrency" ? undefined : transition;
   } else if (evidence.originalUpgrade || evidence.sourceCancellation) {
     return yield* evidenceInvalid("Initial service does not have a paid source.");
   }
-  const assignmentId = yield* activatePaidAssignment(tx, tables, {
-    customerRowId: customer.id,
-    planVersionId: retained.planVersionId,
-    sourceAssignmentId: retained.sourceAssignmentId,
-    now,
-    verifiedCoverage: evidence.coverage,
-    verifiedSourceCancellation: evidence.sourceCancellation,
-    replacementTiming: evidence.originalUpgrade ? "immediate" : retained.replacementTiming,
-  });
+  const assignmentId = yield* stageAssignmentActivation(
+    tx,
+    tables,
+    {
+      selection,
+      now,
+      verifiedCoverage: evidence.coverage,
+      verifiedSourceCancellation: evidence.sourceCancellation,
+    },
+    paidReplacement,
+  );
   yield* recordPurchaseOutcome(tx, tables, retained.id, {
     outcome: "accepted",
     resultAssignmentId: assignmentId,
@@ -387,20 +417,21 @@ export const completePurchase = Effect.fnUntraced(function* <E>(
 const assertNoCompetingPurchases = Effect.fnUntraced(function* <E>(
   tx: JazzTransaction,
   tables: PurchaseCoreTables,
-  occupancy: PurchaseStore<E>,
+  providerFacts: Pick<PurchaseIntegration<E>, "hasUnresolvedRequests">,
   customerRowId: string,
   excludedPurchaseId: string | undefined,
   sourceAssignmentId: string | null,
-  planVersionId: string,
-  now: Date,
+  target: PurchaseVersion,
+  versions: readonly PurchaseVersion[],
+  assignments: readonly PurchaseAssignmentFacts[],
 ) {
-  const operations = yield* occupancy.list(tx, customerRowId, excludedPurchaseId);
-  const assignments = yield* tx.all(
-    tables.synza_subscriptions.where({ customerId: customerRowId }),
+  const operations = yield* listPurchases(
+    tx,
+    tables,
+    providerFacts,
+    customerRowId,
+    excludedPurchaseId,
   );
-  const versions = yield* tx.all(tables.synza_products);
-  const target = versions.find((row) => row.id === planVersionId);
-  if (!target) return yield* evidenceInvalid("The captured version is missing.");
   for (const operation of operations) {
     const version = versions.find((row) => row.id === operation.planVersionId);
     if (!version) return yield* evidenceInvalid("An occupied version is missing.");
@@ -408,7 +439,7 @@ const assertNoCompetingPurchases = Effect.fnUntraced(function* <E>(
       try: () =>
         operation.outcome === "unresolved" ||
         operation.hasUnresolvedRequests ||
-        hasLiveScheduledAssignment(operation, assignments, now),
+        hasAcceptedFuturePurchase(operation, assignments),
       catch: () => evidenceInvalid("Purchase occupancy evidence is invalid."),
     });
     if (
@@ -455,7 +486,7 @@ export const completeAssignmentLifecycle = Effect.fnUntraced(function* <E>(
   assignmentId: string,
   options: {
     readonly now: Date;
-    readonly occupancy: PurchaseStore<E>;
+    readonly providerFacts: Pick<PurchaseIntegration<E>, "readSource" | "hasUnresolvedRequests">;
     readonly occupiedPlanVersions?: CustomerProvider["occupiedPlanVersions"] | undefined;
     readonly evidence: AssignmentLifecycleEvidence;
   },
@@ -483,16 +514,17 @@ export const completeAssignmentLifecycle = Effect.fnUntraced(function* <E>(
     if (version.amountMinor === null) {
       return yield* evidenceInvalid("Paid service does not apply to a Free assignment.");
     }
+    const coverage = evidence.coverage;
     const decision = yield* Effect.try({
-      try: () => assignmentCoverageChangeAt(assignment, evidence.coverage, now),
+      try: () => assignmentCoverageChangeAt(assignment, coverage, now),
       catch: () => evidenceInvalid("Verified service or retained coverage is invalid."),
     });
     if (evidence.kind === "service" && decision !== "unchanged") {
       yield* acceptAssignmentCoverage(tx, tables, {
-        customerRowId: evidence.customerRowId,
-        assignmentId,
+        assignment,
         now,
-        verifiedCoverage: evidence.coverage,
+        verifiedCoverage: coverage,
+        change: decision,
       });
       changed = true;
     }
@@ -512,24 +544,18 @@ export const completeAssignmentLifecycle = Effect.fnUntraced(function* <E>(
       const assignments = yield* tx.all(
         tables.synza_subscriptions.where({ customerId: evidence.customerRowId }),
       );
-      const hasFuture = yield* Effect.try({
-        try: () =>
-          assignments.some(
-            (row) =>
-              row.sourceAssignmentId === assignmentId && assignmentStateAt(row, now) === "future",
-          ),
-        catch: () => evidenceInvalid("Stored future assignment evidence is invalid."),
-      });
+      const hasFuture = assignment.acceptedFuturePurchaseId !== null;
       if (hasFuture) return yield* conflict("Reversal conflicts with a selected future target.");
       yield* assertNoCompetingPurchases(
         tx,
         tables,
-        options.occupancy,
+        options.providerFacts,
         evidence.customerRowId,
         evidence.purchaseId,
         assignmentId,
-        version.id,
-        now,
+        version,
+        versions,
+        assignments,
       );
     }
   } else {
@@ -541,30 +567,37 @@ export const completeAssignmentLifecycle = Effect.fnUntraced(function* <E>(
         }
       | undefined;
     if (evidence.kind === "scheduleClosed") {
-      if (assignment.effectiveAt !== null) {
-        return yield* conflict(
-          "An activated assignment cannot be retired as an unactivated target.",
-        );
+      if (!evidence.purchaseId)
+        return yield* evidenceInvalid("Schedule closure requires purchase identity.");
+      const scheduled = yield* readRetainedPurchase(tx, tables, evidence.purchaseId);
+      if (
+        scheduled.customerId !== assignment.customerId ||
+        scheduled.sourceAssignmentId !== assignment.id ||
+        scheduled.outcome !== "scheduled" ||
+        scheduled.resultAssignmentId !== null
+      ) {
+        return yield* conflict("Schedule closure does not identify an unactivated selection.");
       }
-      if (assignment.endedAt === null) {
-        yield* retireScheduledAssignment(tx, tables, {
-          customerRowId: evidence.customerRowId,
-          assignmentId,
-          now,
+      if (assignment.acceptedFuturePurchaseId === scheduled.id) {
+        yield* tx.update(tables.synza_subscriptions, assignment.id, {
+          acceptedFuturePurchaseId: null,
         });
         changed = true;
+      } else if (assignment.acceptedFuturePurchaseId !== null) {
+        return yield* conflict("Schedule closure cannot clear a later selection.");
       }
       terminated = evidence.sourceTermination;
-      if (terminated && assignment.sourceAssignmentId !== terminated.assignmentId) {
+      if (terminated && assignment.id !== terminated.assignmentId) {
         return yield* conflict("Schedule closure does not identify the captured source.");
       }
     } else {
       terminated = { assignmentId, planVersionId: version.id, terminatedAt: evidence.terminatedAt };
     }
     if (terminated) {
-      const sources = yield* tx.all(
-        tables.synza_subscriptions.where({ id: terminated.assignmentId }),
-      );
+      const sources =
+        terminated.assignmentId === assignment.id
+          ? [assignment]
+          : yield* tx.all(tables.synza_subscriptions.where({ id: terminated.assignmentId }));
       const source = sources[0];
       const sourceVersion = versions.find((row) => row.id === terminated.planVersionId);
       if (
@@ -576,8 +609,7 @@ export const completeAssignmentLifecycle = Effect.fnUntraced(function* <E>(
       )
         return yield* conflict("Verified termination identity changed.");
       yield* terminateAssignment(tx, tables, {
-        customerRowId: evidence.customerRowId,
-        assignmentId: source.id,
+        assignment: source,
         terminatedAt: terminated.terminatedAt,
         verifiedAt: evidence.verifiedAt,
         now,

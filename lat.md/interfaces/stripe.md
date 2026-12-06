@@ -23,6 +23,7 @@ Read the operation contract, its provider constraints, and its acceptance exampl
 - [Remote execution and local acceptance](#remote-execution-and-local-acceptance)
 - [Financial records and host interaction](#financial-records-and-host-interaction)
 - [Implementation research](#implementation-research)
+  - [Cancellation-only pending update](#cancellation-only-pending-update)
 - [Related work](#related-work)
 
 ## Integration scope and API version
@@ -76,6 +77,10 @@ Publication readiness does not establish [[provider#Verification and uncertain o
 Check publication completeness separately from declaration changes. Repeating unchanged declarations must not skip incomplete publication.
 
 Use sufficient authenticated API responses or retained mapping evidence to establish matching terms. This does not require an extra GET after every successful creation. [[stripe#Remote execution and local acceptance|Remote recovery]] owns unknown creation outcomes and uncertain local acceptance.
+
+An accepted scoped exact-version mapping establishes the Price's fixed base terms. Subscription verification reuses that proof and checks current resource, item, currency, quantity, and invoice bindings. It does not repeat publication's complete Price-shape validation.
+
+Tax evidence remains current: the mapping does not record whether accepted treatment depended on an account default. Use an authenticated Price observation to distinguish explicit treatment from unspecified treatment; resolve the account default only for the latter. Stripe permits setting previously unspecified tax behavior, but not changing an explicit inclusive or exclusive value. See [Price updates](https://docs.stripe.com/api/prices/update).
 
 The server-side `@synza/stripe` library exposes `publishCatalog` and read-only `previewCatalog` for trusted deployment code. Supply Jazz, its generated app with the core and Stripe tables and permissions, and a Stripe SDK client. These library calls do not close supplied Jazz. The `/effect` exports run the same operations.
 
@@ -135,7 +140,7 @@ The host owns keys supplied in its metadata map. Replacing that local map does n
 - Send current host-owned keys and values.
 - Explicitly clear owned keys removed from the current map, including keys retained after uncertain writes.
 - Preserve unrelated remote keys and internal references. Do not clear the whole remote map.
-- Accept the [[stripeSchema#Stripe tables#Customer association|owned-key union]] before any send, including CREATE. Include every supplied key, including explicit clears. Retain this union for the association's lifetime, including after success.
+- Accept the [[stripeSchema#Stripe tables#Customer association|owned-key union]] before any send, including Customer creation. Include every supplied key, including explicit clears. Retain this union for the association's lifetime, including after success.
 
 External writers must avoid owned keys. An empty string clears a Stripe key; the local host value remains unchanged. Set required correlation metadata explicitly on each relevant object rather than assuming inheritance.
 
@@ -145,7 +150,7 @@ Keep the exact sent snapshot and original retry cutoff within the sending invoca
 
 UPDATE has no durable sender lock or pending action. Concurrent or delayed writes can arrive out of order. No global ordering, permanent profile equality, or resynchronization loop is promised.
 
-Never shrink the owned-key union, including after successful CREATE or UPDATE. Later explicit synchronization can clear keys restored by a late old write. The union can grow and reach provider limits; errors remain visible. No compactor or repair queue is selected.
+Retain the owned-key union after successful creation or updates. Later explicit synchronization can clear keys restored by a late old write. The union can grow and reach provider limits; errors remain visible.
 
 Creation recovery verifies the scoped original request and exact Customer correlation, or uses an independently verified original result. Accept the exclusive association separately from profile synchronization. Changed profile values do not invalidate a creation binding. Unknown creation never permits blind creation with a new key.
 
@@ -198,13 +203,15 @@ Use [[subscriptions#Plan selection|selection rules]], [[subscriptions#Cross-curr
 | Different-Plan cross-currency replacement | Subscription-mode Checkout creates a new provider Subscription. Keep its separate source-cancellation and payment acceptance rules. |
 | Immediate paid upgrade in the same currency, including differing billing intervals | Confirm release of an attached schedule and clearing of pending cancellation before updating the existing provider Subscription with `payment_behavior: "pending_if_incomplete"` and `proration_behavior: "always_invoice"`. Retain the billing anchor for matching intervals; reset it at the change for differing intervals. |
 | Scheduled same-currency paid-to-paid change: lower or equal amount, or retained `periodEnd` intent | Stripe Subscription Schedule, including when intervals differ. Stripe executes the future phase; Synza retains local intent and verifies the result. Do not use local timed provider updates as an alternative execution path. |
-| Paid-to-Free | Release an attached schedule, then set `cancel_at_period_end: true` and retain a local Free target. Verify the resulting cancellation schedule and apply the existing scheduled-activation rules. Do not cancel the paid subscription immediately as a substitute for period-end cancellation. |
+| Paid-to-Free | Release an attached schedule, then set `cancel_at_period_end: true` and retain the Free target on the purchase. Confirm future intent without creating an assignment. Verify cancellation again for boundary activation. Do not cancel immediately instead. |
 
 These are agreed paths, not verified integration support. [[purchases#Identity and captured intent|Captured replacement timing]] governs existing same-currency operations. A captured `periodEnd` target remains scheduled even when its price would select an immediate upgrade for a new request.
 
 Direct creation reads the bound live Customer's `invoice_settings.default_payment_method`. Verify the method's Customer, account, mode, and card type. Cached saved-method summaries do not establish a default. Without an eligible default, retain the Checkout path; legacy `default_source` does not select direct creation.
 
-Select the route before admitting its first provider action. A retained action wins on reentry; changed defaults or uncertain creation cannot switch it to Checkout or create another Subscription. Freeze any method ID passed in the original creation parameters.
+The confirmed admitting invocation selects a route and sends its request. SDK retries preserve the method ID, parameters, and key. Repeated calls recover the original payment resource.
+
+Before admission, require both approved Checkout destinations for paid start and cross-currency replacement. These flows can initiate Checkout; saved-card route selection occurs later. Missing destinations must not retain purchase occupancy.
 
 Use `collection_method: "charge_automatically"` and `payment_behavior: "allow_incomplete"` for the direct saved-card attempt. A returned Subscription does not grant access. Verify its bound terms and qualifying current paid invoice before local activation. If payment needs interaction, return the existing invoice's usable hosted URL.
 
@@ -219,7 +226,6 @@ Initial activation can use a later verified current paid cycle of the bound Subs
 For upgrade closure, close without activation only when all these facts are verified:
 
 - The exact original invoice is `void`, with a valid void timestamp.
-- The original sender stopped.
 - The same source item, quantity, Price, and billing-cycle anchor remain applied.
 - No pending update remains.
 - A complete payment-allocation list has no live allocation. Historical paid or canceled allocations are allowed; open or unknown allocations block closure.
@@ -232,13 +238,13 @@ Retain the original invoice result when known. Without it, identify exactly one 
 
 If the response and checkpoint are lost and invoice metadata retains source values, a later payment request does not identify the original invoice. Keep the outcome unknown, even after payment; matching proration amounts or current Subscription state is insufficient.
 
-Schedules do not grant target access or override [[subscriptions#Scheduled activation|activation timing]]. Synza accepts activation from verified facts, not merely because a local timer or scheduled boundary was reached.
+Schedules confirm future purchase intent, not target assignment or access. At or after the boundary, independently verify payment and applied terms, or Free-target cancellation evidence, under [[subscriptions#Scheduled activation]]. No pre-boundary service acceptance is permitted.
 
 An abandoned scheduled target can retire automatically only for a verified `released` or `canceled` schedule strictly before the original boundary. Verify the exact schedule, destination, Customer, source, and captured configuration. Require a valid closure timestamp within the original source period and no later than verification.
 
 For release, require no attached Subscription and the exact original released Subscription. For cancellation, require no attached Subscription and verified source termination at the same instant. A `completed` or `aborted` schedule alone does not establish this closure.
 
-Verify that the target never activated, the sender stopped, the source retains verified terms, and current local fences still permit closure. An unrelated invoice is not a blanket veto. At or after the boundary, unknown activation remains blocked. Source termination is verified and accepted independently of target closure.
+Verify that the target never activated, original request execution is resolved, the source retains verified terms, and current local fences still permit closure. An unrelated invoice is not a blanket veto. At or after the boundary, unknown activation remains blocked. Source termination is verified and accepted independently of target closure.
 
 Cross-currency replacement follows [[provider#Cross-currency verification|verification sequencing]] and [[subscriptions#Cross-currency replacement|overlap and compensation rules]]. It does not use a Subscription Schedule, even when the interval changes. The same-currency timing marker does not classify or migrate currency replacements.
 
@@ -248,7 +254,9 @@ After verified Checkout payment, Synza's internal processor continues the captur
 
 [[subscriptions#Conflicting and future changes|Future-intent rules]] own which requests replace future intent. Confirm cleanup before the dependent mutation.
 
-Replace a verified paid scheduled target by updating that schedule at the original boundary. Do not release and recreate it. Preserve the current phase's supported metadata, discounts, tax settings, and other retained inputs. Verify the new provider intent before retiring the old local target and accepting its successor.
+Replace a verified paid scheduled target by updating that schedule at the original boundary. Do not release and recreate it. Preserve the current phase's supported inputs. Verify new provider intent before atomically replacing the source's confirmed future-purchase pointer. Keep pending replacement separate.
+
+If replacement crosses the boundary unresolved, quarantine affected target activation. Reconcile original execution and current applied terms before selecting the permitted target. Preserve independently verified source coverage without grace and leave unrelated add-ons unchanged.
 
 One ordinary same-currency host upgrade call includes schedule release and cancellation clearing internally, even when intervals differ. Confirm both required results before the payment-gated update. Clear each corresponding local future intent only after its provider cleanup is confirmed. Cross-currency replacement rejects conflicting future work; it does not use this cleanup path.
 
@@ -256,9 +264,9 @@ Conversions between cancellation, including a Free target, and a paid schedule a
 
 Cleanup and the dependent change are not atomic. If cleanup fails, do not send the dependent mutation. If its outcome is unknown, reconcile it first and preserve confirmed progress. Once cleanup is confirmed, failed upgrade payment does not restore prior future intent; the old Plan renews unless another accepted action changes it.
 
-Retire verified, stopped prerequisite inputs atomically with monotonic progress. On reentry, verify completed steps against current state or report a conflict. An old operation must not repeat a completed step to clear later external cancellation, configuration, or schedule changes.
+Retire verified prerequisite inputs atomically with monotonic progress. Every mutable subscription action uses [[stripeExecution#Subscription change coordination#Upgrade request execution|immutable request admission]], without sender-stop proof. Before dependent mutations on reentry, verify completed steps against current state or report a conflict. Never repeat a completed step to clear later external intent.
 
-While provider work remains unresolved, reject competing Plan changes. Continue the existing operation only where its original identity, sender safety, and retry rules permit it.
+While provider work remains unresolved, reject competing Plan changes. Continue the existing operation only with its original key, frozen body, and retry cutoff. Check current provider state separately from original execution and recheck source, intent, and observation freshness at local acceptance.
 
 ### Same-Plan resume
 
@@ -391,9 +399,9 @@ POST uses the original action request identity as the Stripe idempotency key. Pu
 
 Safe unfinished subscription retries across SDK calls or process restarts require original identity, destination, parameters, and retry origin. Derive Product and Price from the immutable verified version mapping. Keep frozen Checkout URLs, original upgrade proration and invoice, and retryable schedule source-phase inputs where needed.
 
-Use the globally pinned API version; store no per-action API or recipe guard. Recovery across incompatible implementation upgrades remains unverified under the [[schema#Representation status#Embedded JSON encoding|fresh-store policy]]. Removing those columns does not authorize changed same-key parameters or a broader compatibility promise.
+Use the globally pinned API version. The admitting invocation owns the purchase-creation request; repeated calls recover provider resources. Incompatible-upgrade recovery remains unverified under the [[schema#Representation status#Embedded JSON encoding|fresh-store policy]].
 
-If required facts are unavailable, reconcile instead of retrying. Read-only consumers validate relevant native facts, not the whole retry body. Preserve frozen schedule phases until safe retirement. Native bindings and accepted progress replace a persisted pending outcome; a changing sender revision fences subscription acceptance.
+If required facts are unavailable, reconcile them. Read-only consumers validate relevant native facts. Preserve frozen schedule phases until safe retirement. All mutable subscription actions share immutable requests. Purchase creation uses monotonic result bindings.
 
 Limit unresolved API v1 POST retries to the first 24 hours with the original key and parameters, subject to the Catalog exception below. Restart does not reset that original window. After that, reconcile the outcome before repeating the operation. A key is not lasting evidence that the business operation completed.
 
@@ -403,6 +411,8 @@ An internal Catalog retry can cross the cutoff after delayed persistence, authen
 
 For Customer operations, check the original cutoff at the transport boundary before each SDK POST attempt, including internal retries. A blocked attempt does not resolve any earlier attempt.
 
+Purchase creation uses the same per-attempt transport guard. The guard bounds transport admission. Provider arrival, queued or in-flight work, clock faults, and delivery after key pruning remain external limits.
+
 Customer profile snapshots and retry cutoffs stay invocation-local; no pending first-attempt, API-version, or recipe-version columns are required. UPDATE follows [[stripe#Customer lifecycle|best-effort synchronization]], without durable sender coordination. Unknown creation retains original evidence; known-Customer DELETE follows [[stripe#Customer lifecycle#Customer removal|removal rules]]. Safe same-key cross-call retries remain available where original parameters and required proof can be established.
 
 [[stripeExecution#Processing and recovery decisions|Stripe execution]] owns processing claims and retry exhaustion. Claim ownership protects local acceptance, not Stripe mutations. Preserve the original operation and request context; lease expiry, interruption, or retry exhaustion does not prove remote failure or permit replacement effects.
@@ -411,7 +421,7 @@ Customer profile snapshots and retry cutoffs stay invocation-local; no pending f
 
 Stripe's [API error and idempotency contract](https://docs.stripe.com/error-low-level#idempotency) requires the same key and parameters when retrying an unresolved API v1 POST.
 
-The globally pinned API version selects request semantics. API version selection is separate from Stripe's idempotency-key parameter checks; Synza retains no per-action API or recipe guard.
+The globally pinned API version selects request semantics. API version selection is separate from Stripe's idempotency-key checks. Initial creation keeps one invocation-local request; no later invocation reconstructs it with changed builders or inputs.
 
 Stripe retains API v1 keys for at least 24 hours and can remove them afterward.
 
@@ -483,6 +493,14 @@ Establish these mappings against the selected API and SDK versions. Escalate onl
 | Financial records | API mappings, pagination, non-regressing invoice lifecycle refresh, and the selected fields in [[stripeSchema#Stripe tables]]. |
 
 [[stripeExecution|Stripe execution]] owns coordination and recovery design. [[stripeSchema#Stripe tables|Stripe schema]] owns records, fields, and encoding. Neither requires a new journal or coordination table by default.
+
+### Cancellation-only pending update
+
+Candidate only; not adopted. [Version-qualified Stripe documentation](https://docs.stripe.com/billing/subscriptions/pending-updates?api-version=2026-10-28.endive) supports a Price-changing pending update with `cancel_at_period_end: false`.
+
+The candidate excludes attached schedules and arbitrary `cancel_at`. Stripe Node `23.2.0` exposes the fields; its generated API version, `2026-11-18.endive`, differs from [[stripe#Integration scope and API version|Synza's request pin]].
+
+Server behavior is unverified. Current execution still clears cancellation before payment. Adoption requires approval.
 
 ## Related work
 

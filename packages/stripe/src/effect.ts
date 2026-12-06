@@ -6,7 +6,7 @@ export type { StripeProcessorTables as WebhookReconciliationTables } from "./web
 export { currentReadyVersions } from "synza/catalog";
 export type { PublicationTables } from "./catalog/publication.ts";
 export type { StripeCustomerTables } from "./customers/association.ts";
-export { subscribe } from "./subscriptions/subscribe.ts";
-export type { SubscribeTables } from "./subscriptions/subscribe.ts";
+export { subscribe } from "./subscriptions/execute.ts";
+export type { SubscribeTables } from "./subscriptions/execute.ts";
 export type { SubscriptionCallbacks } from "synza/subscription";
 export type { PurchaseInput as SubscribeInput, SubscribeResult } from "synza/subscription";

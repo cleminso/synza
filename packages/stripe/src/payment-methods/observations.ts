@@ -3,6 +3,7 @@ import type { QueryBuilder, TableProxy } from "jazz-tools";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
+import type { CustomerRow } from "synza/customer";
 import { SynzaError } from "synza/error";
 import { billingTransaction } from "synza/jazz";
 
@@ -10,6 +11,7 @@ import { financialOperationError } from "#billing/error.ts";
 import type {
   SynzaStripePaymentMethod,
   SynzaStripePaymentMethodInsert,
+  SynzaStripeCustomer,
 } from "#jazz/managed-app/jazz.generated.ts";
 import { makeStripeClient } from "#provider/client.ts";
 import { stripeRequestOptions } from "#provider/requestPolicy.ts";
@@ -18,22 +20,64 @@ import { stripeDestination } from "#provider/scope.ts";
 import {
   decodeWebhookEventInput,
   hasValidWebhookState,
-  readWebhookClaim,
-  markWebhookProcessed,
-  webhookStorageError,
+  acceptWebhookClaim,
   webhookCompletionError,
   type WebhookProcessingFailure,
   type WebhookTables,
 } from "#webhooks/inbox.ts";
-import { sameWebhookProcessingInput } from "#webhooks/input.ts";
+import type { WebhookProcessingInput } from "#webhooks/input.ts";
 
 import { CardSummarySchema } from "./card.ts";
-import {
-  paymentObservationUnknown,
-  readPaymentObservationCustomer,
-  samePaymentObservationCustomer,
-  type PaymentObservationCustomerTables,
-} from "./customer.ts";
+
+type Customer = Pick<CustomerRow, "id" | "removalId">;
+type Association = Pick<
+  SynzaStripeCustomer,
+  "id" | "customerId" | "stripeCustomerId" | "accountId" | "livemode"
+>;
+type PaymentObservationCustomerTables = {
+  synza_customers: TableProxy<Customer, unknown> & {
+    where(filter: { id: string }): QueryBuilder<Customer>;
+  };
+  synza_stripe_customer: TableProxy<Association, unknown> & {
+    where(filter: { stripeCustomerId: string }): QueryBuilder<Association>;
+  };
+};
+
+const paymentObservationUnknown = () =>
+  new SynzaError({
+    code: "OUTCOME_UNKNOWN",
+    message: "Payment observation ownership or provider evidence is unavailable.",
+  });
+
+// @lat: [[stripeNotifications#Notifications and reconciliation]]
+// Observations cannot create Customers or restore Customer-owned rows during removal.
+const readPaymentObservationCustomer = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: PaymentObservationCustomerTables,
+  stripeCustomerId: string,
+  scope: { readonly accountId: string; readonly livemode: boolean },
+) {
+  const associations = yield* tx.all(tables.synza_stripe_customer.where({ stripeCustomerId }));
+  const association = associations[0];
+  if (
+    associations.length !== 1 ||
+    !association ||
+    association.accountId !== scope.accountId ||
+    association.livemode !== scope.livemode
+  )
+    return yield* Effect.fail(paymentObservationUnknown());
+  const customers = yield* tx.all(tables.synza_customers.where({ id: association.customerId }));
+  if (customers.length !== 1 || customers[0]?.removalId !== null)
+    return yield* Effect.fail(paymentObservationUnknown());
+  return association;
+});
+
+const samePaymentObservationCustomer = (left: Association, right: Association) =>
+  left.id === right.id &&
+  left.customerId === right.customerId &&
+  left.stripeCustomerId === right.stripeCustomerId &&
+  left.accountId === right.accountId &&
+  left.livemode === right.livemode;
 
 type PaymentMethodRow = Pick<
   SynzaStripePaymentMethod,
@@ -214,34 +258,10 @@ export const consumePaymentMethodObservation = Effect.fnUntraced(function* (
     readonly tables: WebhookTables;
   },
   claim: { readonly eventRowId: string; readonly claimId: string },
+  input: Extract<WebhookProcessingInput, { kind: "paymentMethod" }>,
 ): Effect.fn.Return<{ readonly changed: boolean }, WebhookProcessingFailure> {
-  const initial = yield* billingTransaction(options.db, (tx) =>
-    readWebhookClaim(tx, options.tables, claim),
-  ).pipe(Effect.mapError(webhookStorageError));
-  if (initial.status === "processed") return { changed: false };
-  const input = initial.processingInput;
-  if (input.kind !== "paymentMethod")
-    return yield* Effect.fail(
-      new SynzaError({
-        code: "CONFLICT",
-        message: "Payment observation input is unavailable.",
-      }),
-    );
   const { accept } = yield* preparePaymentMethodObservation(options, input);
   return yield* billingTransaction(options.db, (tx) =>
-    Effect.gen(function* () {
-      const current = yield* readWebhookClaim(tx, options.tables, claim);
-      if (current.status === "processed") return { changed: false };
-      if (!sameWebhookProcessingInput(input, current.processingInput))
-        return yield* Effect.fail(
-          new SynzaError({
-            code: "CONFLICT",
-            message: "Stored webhook input changed.",
-          }),
-        );
-      yield* accept(tx);
-      yield* markWebhookProcessed(tx, options.tables, claim.eventRowId);
-      return { changed: false };
-    }),
-  ).pipe(Effect.mapError(webhookCompletionError));
+    acceptWebhookClaim(tx, options.tables, claim, input, accept),
+  ).pipe(Effect.as({ changed: false }), Effect.mapError(webhookCompletionError));
 });

@@ -28,5 +28,5 @@ export type {
   ListCustomersInput,
 } from "./customers/read.ts";
 export type { ListFinancialInput } from "./billing/read.ts";
-export type { Page, InvoiceSummary, PaymentMethodSummary } from "./billing/views.ts";
+export type { Page, InvoiceSummary, PaymentMethodSummary } from "./billing/read.ts";
 export type { PublicationTarget } from "./runtime/storage.ts";

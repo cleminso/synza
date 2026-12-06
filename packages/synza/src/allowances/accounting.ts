@@ -3,6 +3,7 @@ import { JazzError, JazzWriteRejected } from "jazz-tools/effect";
 
 import type { ResetInterval } from "#catalog/declarations.ts";
 import { CustomerError, CustomerIdSchema } from "#customers/profile.ts";
+import { billingStorageErrorCode } from "#errors/storage.ts";
 import { SynzaError } from "#errors/synzaError.ts";
 
 import type { Assignment, Entitlement, Inclusion } from "./evaluate.ts";
@@ -45,7 +46,6 @@ export function initialMeteredAllowance(activationAt: Date) {
     baseConsumed: 0n,
     anchorAt: activationAt,
     periodOrdinal: 0n,
-    periodGranted: true,
   };
 }
 
@@ -108,14 +108,7 @@ export function mapAllowanceError(error: unknown): SynzaError {
   if (Schema.isSchemaError(error)) return accountingError();
   if (error instanceof JazzError || error instanceof JazzWriteRejected) {
     return new SynzaError({
-      code:
-        error instanceof JazzWriteRejected
-          ? error.code === "serialization_conflict" || error.code === "transaction_conflict"
-            ? "CONFLICT"
-            : "INTERNAL_ERROR"
-          : error.operation === "serializableTransaction"
-            ? "OUTCOME_UNKNOWN"
-            : "SERVICE_UNAVAILABLE",
+      code: billingStorageErrorCode(error),
       message:
         error instanceof JazzWriteRejected
           ? "The billing store rejected the allowance operation."
@@ -207,18 +200,11 @@ export function periodOrdinalAt(anchor: Date, interval: ResetInterval, at: Date)
 }
 
 export function currentAllowances(
-  entitlements: readonly Entitlement[],
-  assignments: ReadonlyMap<string, Assignment>,
-  inclusions: ReadonlyMap<string, Inclusion>,
-  asOf: Date,
+  allowances: readonly ({ readonly kind: "boolean" } | MeteredAllowance | undefined)[],
 ) {
   const allocations: MeteredAllowance[] = [];
   let booleanAccess = false;
-  for (const row of entitlements) {
-    const assignment = assignments.get(row.subscriptionId);
-    const terms = inclusions.get(row.productFeatureId);
-    if (assignment === undefined || terms === undefined) throw accountingError();
-    const allowance = allowanceAt(row, assignment, terms, asOf);
+  for (const allowance of allowances) {
     if (allowance?.kind === "boolean") booleanAccess = true;
     else if (allowance !== undefined) allocations.push(allowance);
   }
@@ -285,17 +271,12 @@ export type AllocationState =
       readonly entitlement: MeteredEntitlement;
       readonly limit: bigint;
       readonly resetInterval: ResetInterval;
-      readonly earning: "earned" | "unearned";
     };
 
 // @lat: [[allowances#Allocations and access]]
 // Nullable columns remain the storage encoding. Decisions receive only complete states.
 export function decodeAllocation(row: Entitlement, terms: Inclusion): AllocationState {
-  const empty =
-    row.baseConsumed === null &&
-    row.anchorAt === null &&
-    row.periodOrdinal === null &&
-    !row.periodGranted;
+  const empty = row.baseConsumed === null && row.anchorAt === null && row.periodOrdinal === null;
   if (terms.limit === null) {
     if (terms.resetInterval !== null || !empty) throw accountingError();
     return { kind: "boolean" };
@@ -316,13 +297,14 @@ export function decodeAllocation(row: Entitlement, terms: Inclusion): Allocation
     entitlement: row as MeteredEntitlement,
     limit: terms.limit,
     resetInterval: terms.resetInterval,
-    earning: row.periodGranted ? "earned" : "unearned",
   };
 }
 
+// Eligibility is checked before exposing the limit. Recovery preserves period consumption.
 function remaining(state: Extract<AllocationState, { kind: "metered" }>): bigint {
-  const granted = state.earning === "earned" ? state.limit : 0n;
-  return granted > state.entitlement.baseConsumed ? granted - state.entitlement.baseConsumed : 0n;
+  return state.limit > state.entitlement.baseConsumed
+    ? state.limit - state.entitlement.baseConsumed
+    : 0n;
 }
 
 // @lat: [[allowances#Replacement policies]]
@@ -334,7 +316,7 @@ export function reconcileEntitlementAccounting(
   options: {
     readonly asOf: Date;
   },
-): Entitlement {
+) {
   validDate(options.asOf);
   if (
     original.subscriptionId !== assignment.id ||
@@ -346,10 +328,14 @@ export function reconcileEntitlementAccounting(
     throw accountingError();
   if (assignment.effectiveAt !== null) validateActivationCoverage(assignment);
   const state = decodeAllocation(original, terms);
-  if (state.kind === "boolean") return original;
+  const unchanged = () => ({
+    entitlement: original,
+    allowance: checkedAllowanceAt(state, assignment, options.asOf),
+  });
+  if (state.kind === "boolean") return unchanged();
   const { resetInterval } = state;
   if (assignment.effectiveAt === null || options.asOf < validDate(assignment.effectiveAt))
-    return original;
+    return unchanged();
   let row: MeteredEntitlement =
     state.kind === "uninitialized"
       ? { ...original, ...initialMeteredAllowance(assignment.effectiveAt) }
@@ -362,7 +348,7 @@ export function reconcileEntitlementAccounting(
   let dueOrdinal = finalOrdinal;
   if (assignment.endedAt !== null) {
     const cutoff = validDate(assignment.endedAt);
-    if (cutoff <= row.anchorAt) return original;
+    if (cutoff <= row.anchorAt) return unchanged();
     const cutoffOrdinal = periodOrdinalAt(row.anchorAt, resetInterval, cutoff);
     const lastOrdinal =
       boundaryAt(row.anchorAt, resetInterval, cutoffOrdinal).getTime() === cutoff.getTime()
@@ -373,27 +359,25 @@ export function reconcileEntitlementAccounting(
   // @lat: [[allowances#Renewal boundaries]]
   // Every reset replaces the prior balance. Only the final due period remains usable.
   if (dueOrdinal > row.periodOrdinal) {
-    const granted = eligibleAt(assignment, boundaryAt(row.anchorAt, resetInterval, dueOrdinal));
     row = {
       ...row,
       baseConsumed: 0n,
       periodOrdinal: dueOrdinal,
-      periodGranted: granted,
     };
   }
-  // @lat: [[allowances#Renewal boundaries]]
-  // Restoration can begin within the current period. Earn it once without
-  // changing its identity, anchor, or accepted consumption.
-  const earningAt = new Date(
-    Math.max(
-      boundaryAt(row.anchorAt, resetInterval, row.periodOrdinal).getTime(),
-      (assignment.coverageStartsAt ?? assignment.effectiveAt).getTime(),
+  return {
+    entitlement: row,
+    allowance: checkedAllowanceAt(
+      {
+        kind: "metered",
+        entitlement: row,
+        limit: state.limit,
+        resetInterval,
+      },
+      assignment,
+      options.asOf,
     ),
-  );
-  if (!row.periodGranted && earningAt <= options.asOf && eligibleAt(assignment, earningAt)) {
-    row = { ...row, periodGranted: true };
-  }
-  return row;
+  };
 }
 
 export type MeteredAllowance = {
@@ -404,15 +388,12 @@ export type MeteredAllowance = {
   readonly allocationAt: Date;
 };
 
-// Only eligible, initialized metered state crosses this seam into consumption.
-export function allowanceAt(
-  row: Entitlement,
+function checkedAllowanceAt(
+  state: AllocationState,
   assignment: Assignment,
-  terms: Inclusion,
   at: Date,
 ): { readonly kind: "boolean" } | MeteredAllowance | undefined {
   if (!eligibleAt(assignment, at)) return undefined;
-  const state = decodeAllocation(row, terms);
   if (state.kind === "boolean") return state;
   if (state.kind === "uninitialized") throw accountingError();
   const metered = state.entitlement;

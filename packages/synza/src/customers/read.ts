@@ -1,25 +1,21 @@
 import { DateTime, Effect, Schema } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
-import {
-  accountingError,
-  allowanceAt,
-  invalidInput,
-  mapAllowanceError,
-} from "#allowances/accounting.ts";
+import { accountingError, invalidInput, mapAllowanceError } from "#allowances/accounting.ts";
 import { reconcileEntitlements } from "#allowances/evaluate.ts";
 import type { AllowanceTables, Assignment, Entitlement } from "#allowances/evaluate.ts";
-import type { BillingReads, Page, SubscriptionObservation } from "#billing/views.ts";
+import type { BillingReads, Page, SubscriptionObservation } from "#billing/read.ts";
 import type { ResetInterval } from "#catalog/declarations.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 import { assignmentStateAt } from "#subscriptions/assignments.ts";
 import type { SubscriptionTables } from "#subscriptions/assignments.ts";
+import type { PurchaseCoreTables } from "#subscriptions/purchases.ts";
 
 import {
   CustomerError,
   CustomerIdSchema,
   findCustomer,
-  isCustomerMetadata,
+  customerProfile,
   type CustomerProfile,
   type CustomerRow,
   type CustomerTables,
@@ -60,21 +56,27 @@ export type ListCustomersInput = typeof ListCustomersInputSchema.Encoded;
 
 type CustomerQueryTables = SubscriptionTables & {
   readonly synza_features: AllowanceTables["synza_features"];
-};
+} & Pick<PurchaseCoreTables, "synza_purchases">;
 export type CustomerSubscriptionTables = Pick<
   SubscriptionTables,
   "synza_products" | "synza_subscriptions"
 > &
-  Pick<CustomerTables, "synza_customers">;
+  Pick<CustomerTables, "synza_customers"> &
+  Pick<PurchaseCoreTables, "synza_purchases">;
 
 const readPlanId = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: Pick<CustomerSubscriptionTables, "synza_products">,
   planVersionId: string,
+  planIds: Map<string, string>,
 ) {
+  const cached = planIds.get(planVersionId);
+  if (cached !== undefined) return cached;
   const plans = yield* tx.all(tables.synza_products.where({ id: planVersionId }));
   if (plans.length !== 1) return yield* Effect.fail(accountingError());
-  return plans[0]!.planId;
+  const planId = plans[0]!.planId;
+  planIds.set(planVersionId, planId);
+  return planId;
 });
 
 const readAssignments = Effect.fnUntraced(function* (
@@ -93,17 +95,20 @@ const readAssignments = Effect.fnUntraced(function* (
           assignment,
           state: assignmentStateAt(assignment, asOf),
         }))
-        .filter((entry) => entry.state !== "ended"),
+        .filter(
+          (entry) => entry.state !== "ended" || entry.assignment.acceptedFuturePurchaseId !== null,
+        ),
     catch: mapAllowanceError,
   });
 });
 
 const summarizeSubscriptions = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: Pick<CustomerSubscriptionTables, "synza_products">,
+  tables: Pick<CustomerSubscriptionTables, "synza_products" | "synza_purchases">,
   reads: Pick<BillingReads, "subscriptions">,
   customerRowId: string,
   assignments: Readonly<Effect.Success<ReturnType<typeof readAssignments>>>,
+  planIds: Map<string, string>,
 ) {
   const observations = yield* reads.subscriptions(
     tx,
@@ -112,17 +117,45 @@ const summarizeSubscriptions = Effect.fnUntraced(function* (
   );
   const subscriptions: SubscriptionSummary[] = [];
   for (const { assignment, state } of assignments) {
-    const planId = yield* readPlanId(tx, tables, assignment.planVersionId);
+    const planId = yield* readPlanId(tx, tables, assignment.planVersionId, planIds);
     const observation = observations.get(assignment.id);
-    subscriptions.push({
-      planId,
-      phase: state === "current" ? "assigned" : "scheduled",
-      scheduledFor: state === "current" ? null : assignment.scheduledFor,
-      billingStatus: observation?.billingStatus ?? null,
-      currentPeriodStart: observation?.currentPeriodStart ?? null,
-      currentPeriodEnd: observation?.currentPeriodEnd ?? null,
-      cancelAtPeriodEnd: observation?.cancelAtPeriodEnd ?? null,
-    });
+    if (state !== "ended")
+      subscriptions.push({
+        planId,
+        phase: state === "current" ? "assigned" : "scheduled",
+        scheduledFor: null,
+        billingStatus: observation?.billingStatus ?? null,
+        currentPeriodStart: observation?.currentPeriodStart ?? null,
+        currentPeriodEnd: observation?.currentPeriodEnd ?? null,
+        cancelAtPeriodEnd: observation?.cancelAtPeriodEnd ?? null,
+      });
+    if (assignment.acceptedFuturePurchaseId !== null) {
+      const rows = yield* tx.all(
+        tables.synza_purchases.where({ id: assignment.acceptedFuturePurchaseId }),
+      );
+      const future = rows[0];
+      if (
+        rows.length !== 1 ||
+        !future ||
+        future.customerId !== customerRowId ||
+        future.sourceAssignmentId !== assignment.id ||
+        future.outcome !== "scheduled" ||
+        future.resultAssignmentId !== null ||
+        future.scheduledFor === null
+      ) {
+        return yield* Effect.fail(accountingError());
+      }
+      const futurePlanId = yield* readPlanId(tx, tables, future.planVersionId, planIds);
+      subscriptions.push({
+        planId: futurePlanId,
+        phase: "scheduled",
+        scheduledFor: future.scheduledFor,
+        billingStatus: null,
+        currentPeriodStart: null,
+        currentPeriodEnd: null,
+        cancelAtPeriodEnd: null,
+      });
+    }
   }
   return subscriptions;
 });
@@ -146,7 +179,7 @@ export const readCustomerSubscriptions = Effect.fnUntraced(function* (
         customer.id,
         yield* DateTime.nowAsDate,
       );
-      return yield* summarizeSubscriptions(tx, tables, reads, customer.id, assignments);
+      return yield* summarizeSubscriptions(tx, tables, reads, customer.id, assignments, new Map());
     }),
   );
 });
@@ -157,29 +190,29 @@ const summarizeCustomer = Effect.fnUntraced(function* (
   reads: Pick<BillingReads, "subscriptions">,
   customer: CustomerRow,
   assignments: readonly {
-    readonly assignment: Assignment & { readonly scheduledFor: Date | null };
+    readonly assignment: Assignment;
     readonly state: "current" | "future" | "ended";
   }[],
   asOf: Date,
+  planIds: Map<string, string>,
+  featureIds: Map<string, string>,
 ) {
   const profile = yield* Effect.try({
-    try: () => {
-      if (customer.metadata !== null && !isCustomerMetadata(customer.metadata))
-        throw accountingError();
-      return {
-        ...(customer.name === null ? {} : { name: customer.name }),
-        ...(customer.email === null ? {} : { email: customer.email }),
-        ...(customer.metadata === null ? {} : { metadata: customer.metadata }),
-      };
-    },
+    try: () => customerProfile(customer),
     catch: mapAllowanceError,
   });
-  const subscriptions = yield* summarizeSubscriptions(tx, tables, reads, customer.id, assignments);
+  const subscriptions = yield* summarizeSubscriptions(
+    tx,
+    tables,
+    reads,
+    customer.id,
+    assignments,
+    planIds,
+  );
   const entitlements: EntitlementSummary[] = [];
   if (customer.removalId === null) {
     const roots: Entitlement[] = [];
-    // Reconcile current and accepted future assignments without earning before activation.
-    // Unactivated scheduled targets have no allocations to earn.
+    // Future selections have no assignment or allocation to reconcile.
     for (const { assignment } of assignments) {
       if (assignment.effectiveAt === null) continue;
       roots.push(
@@ -189,18 +222,19 @@ const summarizeCustomer = Effect.fnUntraced(function* (
     const reconciled = yield* reconcileEntitlements(tx, tables, {
       entitlements: roots,
       asOf,
+      assignmentRows: new Map(assignments.map(({ assignment }) => [assignment.id, assignment])),
     });
     for (const row of reconciled.entitlements) {
-      const assignment = reconciled.assignmentRows.get(row.subscriptionId)!;
       const terms = reconciled.termRows.get(row.productFeatureId)!;
-      const allocation = yield* Effect.try({
-        try: () => allowanceAt(row, assignment, terms, asOf),
-        catch: mapAllowanceError,
-      });
+      const allocation = reconciled.allowances.get(row.id);
       if (allocation === undefined) continue;
-      const features = yield* tx.all(tables.synza_features.where({ id: row.featureId }));
-      if (features.length !== 1) return yield* Effect.fail(accountingError());
-      const featureId = features[0]!.featureId;
+      let featureId = featureIds.get(row.featureId);
+      if (featureId === undefined) {
+        const features = yield* tx.all(tables.synza_features.where({ id: row.featureId }));
+        if (features.length !== 1) return yield* Effect.fail(accountingError());
+        featureId = features[0]!.featureId;
+        featureIds.set(row.featureId, featureId);
+      }
       if (allocation.kind === "boolean") entitlements.push({ featureId, kind: "boolean" });
       else {
         if (terms.limit === null || terms.resetInterval === null)
@@ -208,7 +242,7 @@ const summarizeCustomer = Effect.fnUntraced(function* (
         entitlements.push({
           featureId,
           kind: "metered",
-          limit: row.periodGranted ? terms.limit : 0n,
+          limit: terms.limit,
           resetInterval: terms.resetInterval,
           resetAt: allocation.resetAt,
           remaining: allocation.remaining,
@@ -241,7 +275,16 @@ export const getCustomer = Effect.fnUntraced(function* (
       if (customer === undefined) return null;
       const asOf = yield* DateTime.nowAsDate;
       const assignments = yield* readAssignments(tx, tables, customer.id, asOf);
-      return yield* summarizeCustomer(tx, tables, reads, customer, assignments, asOf);
+      return yield* summarizeCustomer(
+        tx,
+        tables,
+        reads,
+        customer,
+        assignments,
+        asOf,
+        new Map(),
+        new Map(),
+      );
     }),
   );
 }, Effect.mapError(mapAllowanceError));
@@ -275,6 +318,8 @@ export const listCustomers = Effect.fnUntraced(function* (
         }
       }
       let matching = customers;
+      const planIds = new Map<string, string>();
+      const featureIds = new Map<string, string>();
       const assignmentsByCustomer = new Map<
         string,
         Effect.Success<ReturnType<typeof readAssignments>>
@@ -286,7 +331,7 @@ export const listCustomers = Effect.fnUntraced(function* (
           let matches = false;
           for (const { assignment, state } of assignments) {
             if (state !== "current") continue;
-            const planId = yield* readPlanId(tx, tables, assignment.planVersionId);
+            const planId = yield* readPlanId(tx, tables, assignment.planVersionId, planIds);
             if (input.planIds.includes(planId)) matches = true;
           }
           if (!matches) continue;
@@ -299,7 +344,18 @@ export const listCustomers = Effect.fnUntraced(function* (
         const assignments =
           assignmentsByCustomer.get(customer.id) ??
           (yield* readAssignments(tx, tables, customer.id, asOf));
-        data.push(yield* summarizeCustomer(tx, tables, reads, customer, assignments, asOf));
+        data.push(
+          yield* summarizeCustomer(
+            tx,
+            tables,
+            reads,
+            customer,
+            assignments,
+            asOf,
+            planIds,
+            featureIds,
+          ),
+        );
       }
       return {
         data,

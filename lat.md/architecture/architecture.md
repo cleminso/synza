@@ -14,6 +14,7 @@ The topic contracts own architecture decisions and their rationale. This index o
 - [[schema|Billing schema]] — Core tables, shared encoding, quantity fields, and accounting queries.
 - [[stripeSchema|Stripe schema]] — Provider records, projections, recovery fields, and lookups.
 - [[stripeExecution|Stripe execution]] — Publication coordination, completion matching, and recovery responsibilities.
+- [[minimalityAudit|Billing execution audit]] — Removed protocols, repeated work, and validation limits.
 
 ## Rules
 

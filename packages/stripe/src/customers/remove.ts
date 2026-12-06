@@ -11,6 +11,7 @@ import {
   requireCustomer,
   unknownOutcome,
   type StripeCustomerOptions,
+  type StripeCustomerTables,
 } from "./association.ts";
 import { reconcileCustomerCreation, sameCustomerDestination } from "./synchronize.ts";
 
@@ -25,7 +26,7 @@ const isMissing = (error: unknown) =>
 // Only native ownership is needed; removal does not reconstruct purchase terms.
 const readRemoval = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: StripeCustomerOptions["tables"],
+  tables: StripeCustomerTables,
   customerId: string,
   removalId: string,
 ) {
@@ -81,7 +82,7 @@ const readRemoval = Effect.fnUntraced(function* (
 // @lat: [[storage#Customer removal acceptance]]
 // The callback carries scoped deletion proof into the final transaction; retries redo only DB work.
 export const prepareStripeCustomerRemoval = Effect.fnUntraced(function* (
-  options: StripeCustomerOptions,
+  options: StripeCustomerOptions & { readonly tables: StripeCustomerTables },
   customerId: string,
   removalId: string,
 ) {

@@ -24,8 +24,8 @@ import { synchronizeCustomer } from "#customers/synchronize.ts";
 import { makeStripeClient } from "#provider/client.ts";
 import { stripeRequestOptions } from "#provider/requestPolicy.ts";
 import { stripeDestination } from "#provider/scope.ts";
-import { makePurchaseIntegration } from "#purchases/execute.ts";
-import { occupiedPlanVersions } from "#purchases/state.ts";
+import { makePurchaseIntegration } from "#subscriptions/execute.ts";
+import { occupiedPlanVersions } from "#subscriptions/purchase.ts";
 import { makeStripeWebhookIngress } from "#webhooks/receive.ts";
 import { makeStripeProcessor, type StripeProcessorTables } from "#webhooks/run.ts";
 
@@ -59,19 +59,18 @@ export const prepareStripeBilling = Effect.fnUntraced(function* (options: Stripe
     tables: options.tables,
     apiKey: options.apiKey,
     stripeConfig: options.stripeConfig ? { ...options.stripeConfig } : undefined,
+    on: { ...options.on },
   };
   return {
-    integration: {
-      customerProvider: stripeCustomerProvider(captured),
-      purchaseIntegration: makePurchaseIntegration(captured),
-      billingReads: makeBillingReads(options.tables),
-      createCustomerPortalSession: (customerRowId: string, returnUrl: string) =>
-        createStripeCustomerPortalSession(
-          { ...captured, livemode: destination.livemode },
-          customerRowId,
-          returnUrl,
-        ),
-    },
+    customerProvider: stripeCustomerProvider(captured),
+    purchaseIntegration: makePurchaseIntegration(captured),
+    billingReads: makeBillingReads(options.tables),
+    createCustomerPortalSession: (customerRowId: string, returnUrl: string) =>
+      createStripeCustomerPortalSession(
+        { ...captured, livemode: destination.livemode },
+        customerRowId,
+        returnUrl,
+      ),
     processor: yield* makeStripeProcessor(options),
     // Core routes the original Request; Stripe owns raw-body verification only.
     handler: ingress,
@@ -80,7 +79,9 @@ export const prepareStripeBilling = Effect.fnUntraced(function* (options: Stripe
 
 /** Bind capabilities to the existing authority without starting Customer setup. */
 function stripeCustomerProvider(
-  options: Omit<StripeCustomerOptions, "db">,
+  options: Omit<StripeCustomerOptions, "db"> & {
+    readonly tables: StripeProcessorTables & BillingReadTables;
+  },
 ): Parameters<typeof upsertCustomer>[3] {
   return {
     occupiedPlanVersions: (tx, customerId) => occupiedPlanVersions(tx, options.tables, customerId),

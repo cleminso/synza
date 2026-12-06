@@ -4,5 +4,5 @@ export type {
   PaymentMethodSummary,
   SubscriptionObservation,
   BillingReads,
-} from "./views.ts";
+} from "./read.ts";
 export type { ListFinancialInput } from "./read.ts";
