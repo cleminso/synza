@@ -31,7 +31,6 @@ const publishCommand = Command.make(
   },
   (options) =>
     publish(options).pipe(
-      // @effect-diagnostics-next-line unstableApiUsage:off Native CLI error rendering is covered by command checks.
       Effect.mapError((error) => Object.assign(error, { [CliError.userMessage]: error.message })),
     ),
 ).pipe(
@@ -47,7 +46,6 @@ const replayCommand = Command.make(
   },
   (options) =>
     replay(options).pipe(
-      // @effect-diagnostics-next-line unstableApiUsage:off Native CLI error rendering is covered by command checks.
       Effect.mapError((error) => Object.assign(error, { [CliError.userMessage]: error.message })),
     ),
 ).pipe(

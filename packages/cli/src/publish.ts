@@ -9,13 +9,11 @@ import { acquirePublicationStorage, type PublicationTarget } from "synza/plugin"
 
 import { loadConfiguration } from "./configuration.ts";
 
-// @lat: [[publishCatalog#Goal and invocation]]
 export const publish = Effect.fn("synza.publish")(function* (options: {
   readonly config: string;
   readonly dryRun: boolean;
   readonly yes: boolean;
 }) {
-  // @effect-diagnostics-next-line unstableApiUsage:off Use the CLI's own tested prompt capability detection.
   const terminal = yield* TerminalCapabilities.TerminalCapabilities;
   if (!options.yes && !options.dryRun && !terminal.canPrompt) {
     return yield* Effect.fail(
@@ -135,7 +133,7 @@ export const publish = Effect.fn("synza.publish")(function* (options: {
       }),
     );
   }
-  // @effect-diagnostics-next-line unstableApiUsage:off Native default-no confirmation is covered by command checks.
+
   const confirmed = options.yes || (yield* Prompt.Confirm({ message: "Publish catalog?" }));
   if (!confirmed) {
     yield* Console.log("Publication cancelled.");

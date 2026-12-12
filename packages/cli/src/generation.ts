@@ -34,7 +34,6 @@ async function existingOutput(output: string): Promise<Buffer | undefined> {
   }
 }
 
-// @lat: [[storage#Resource ownership and Effect bridges]]
 export const writeGeneratedFile = Effect.fn("synza.writeGeneratedFile")(function* (
   output: string,
   source: string,
@@ -54,7 +53,7 @@ export const writeGeneratedFile = Effect.fn("synza.writeGeneratedFile")(function
   const temporary = join(dirname(output), `.${basename(output)}.${randomUUID()}.tmp`);
   const file = yield* Effect.acquireRelease(
     Effect.tryPromise({ try: () => open(temporary, "wx"), catch: generationFailure }),
-    // Register both releases with acquisition; interruption must not strand the temporary file.
+
     (handle) =>
       Effect.promise(() => handle.close()).pipe(
         Effect.ensuring(
@@ -75,7 +74,6 @@ export const writeGeneratedFile = Effect.fn("synza.writeGeneratedFile")(function
       if (yes) {
         await rename(temporary, output);
       } else {
-        // Hard-link publication cannot replace a file created after the existence check.
         await link(temporary, output);
       }
     },
@@ -84,7 +82,6 @@ export const writeGeneratedFile = Effect.fn("synza.writeGeneratedFile")(function
   return "written" as const;
 }, Effect.scoped);
 
-// @lat: [[setup#Integration configuration and lifecycle#Host-managed generation]]
 export const generate = Effect.fn("synza.generate")(function* (options: {
   readonly config: string;
   readonly output: string;
@@ -207,8 +204,6 @@ function columnSource(builder: s.Table["columns"][string], name: string, locatio
   return source;
 }
 
-// @lat: [[setup#Integration configuration and lifecycle#Host-managed generation]]
-// Emit stored declarations only. Executable transforms cannot be copied into host source.
 export function renderBillingSchemas(tables: BillingDefinitions): string {
   const blocks = Object.entries(tables).map(([name, table]) => {
     const columns = Object.entries(table.columns).map(

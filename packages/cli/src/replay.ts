@@ -5,7 +5,6 @@ import { createJiti } from "jiti";
 
 import { SynzaError } from "synza/effect";
 
-// @lat: [[stripeNotifications#Development delivery retry]]
 export const replay = Effect.fn("synza.replay")(function* (options: {
   readonly event: string;
   readonly url: string;
@@ -36,7 +35,6 @@ export const replay = Effect.fn("synza.replay")(function* (options: {
   }
   const loaded = yield* Effect.tryPromise({
     try: async () => {
-      // Resolve the host's integration and peer SDK, not a bundled Stripe copy.
       const filename = resolve(process.cwd(), "synza-replay.ts");
       const jiti = createJiti(filename, { moduleCache: false, fsCache: false });
       return (await jiti.evalModule('export { replayStripeEvent } from "@synza/stripe";', {

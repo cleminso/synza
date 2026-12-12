@@ -19,11 +19,10 @@ export const loadConfiguration = Effect.fn("synza.loadConfiguration")(function* 
   };
   const loaded = yield* Effect.tryPromise({
     try: async () => {
-      // Load declarations and their validator in one graph: the SDK brands declarations.
       const jiti = createJiti(config, {
         moduleCache: false,
         fsCache: false,
-        // Select actual exports; merging default properties can fail before named precedence.
+
         interopDefault: false,
       });
       return (await jiti.evalModule(

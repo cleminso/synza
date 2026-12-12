@@ -34,7 +34,6 @@ vi.mock("node:fs/promises", async (importOriginal) => ({
 
 import { writeGeneratedFile } from "../src/generation.ts";
 
-// @lat: [[storage#Resource ownership and Effect bridges]]
 it("retains write and both cleanup failures, and attempts every release", async () => {
   const exit = await Effect.runPromiseExit(
     writeGeneratedFile("/unused/billing.ts", "source", false),
