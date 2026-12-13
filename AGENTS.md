@@ -1,87 +1,77 @@
 # Synza agent instructions
 
-Start with [lat.md/lat.md](lat.md/lat.md).
+Start with [Lat](lat.md/lat.md) for approved behavior and [Todo](todo.md/index.md) for implementation progress. Distinguish proposals, contracts, implementation, and verified behavior.
 
 ## Contents
 
+- [Design principles](#design-principles)
+- [Implementation approach](#implementation-approach)
 - [Design and code](#design-and-code)
-- [Testing](#testing)
-  - [When to add a test](#when-to-add-a-test)
-  - [Assertions and failures](#assertions-and-failures)
-  - [When to stop](#when-to-stop)
 - [Effect and Jazz](#effect-and-jazz)
+- [Testing](#testing)
+- [Reference projects](#reference-projects)
 - [Documentation and progress](#documentation-and-progress)
+- [Voice](#voice)
 
-## Design Principles
+## Design principles
 
-- **YAGNI**: Don't build it until you need it.
-- **DRY**: Extract patterns after second duplication, not before.
-- **Fail Fast**: Explicit errors beat silent failures.
-- **Simple First**: Write the obvious solution, optimize only if needed.
-- **Delete Aggressively**: Less code = fewer bugs.
-- **Semantic names:** Use descriptive variable, parameter, and API endpoint names. Prefer clarity for human and agents over brevity: `waitUntilObjectIsSaved`, not `wait`.
+- **YAGNI:** Build only what a concrete consumer needs.
+- **DRY:** Extract repeated behavior only when it has the same meaning.
+- **Fail Fast:** Prefer explicit errors over silent failures.
+- **Simple First:** Write the obvious solution. Optimize only when necessary.
+- **Delete Aggressively:** Remove unnecessary code, dependencies, and abstractions.
+- **Semantic names:** Prefer clarity over brevity. Use `waitUntilObjectIsSaved`, not `wait`.
+
+## Implementation approach
+
+- Implement by responsibility. Verify through workflows. Before planning, follow the [responsibility map](lat.md/domain/domain.md#responsibility-map) to the owning contracts. Assign code and tests by those contracts and actual dependencies.
+- Resolve engineering details within approved scope. When implementation reveals gaps in Lat, clarify existing rules, add examples, or document verified technical constraints without changing approved behavior.
+- Get approval before changing scope, resolving conflicting business rules, or introducing or changing business behavior. Record the decision in the owning Lat contract before writing tests or code for it. Never change a contract solely to justify an implementation.
+- Treat guarantees as outcomes. Prefer types, data ownership, transaction boundaries, and native APIs. Add runtime checks where these mechanisms are insufficient.
+- Read [Domain building blocks](lat.md/architecture/boundaries.md#domain-building-blocks) before choosing abstractions. Avoid temporary wrappers, speculative compatibility layers, and one module per concept.
 
 ## Design and code
 
-- Read the owning contracts before planning changes. Distinguish agreed behavior, proposals, implementation, and verified behavior.
-- Follow established contracts. Ask the user about unresolved or conflicting business rules. Obtain approval before changing an agreed rule.
-- Build only what the approved scope needs. Use one domain term per concept in Synza APIs, models, and storage. Name identifiers and amounts to make their role and units clear.
-- Use folder-relative filenames, descriptive exports, recognizable entry points, and useful `<name>.<kind>.ts` suffixes. Repeat domain terms only for clarity. Keep related behavior together; naming does not justify splits.
-- Before assigning code or test ownership, read the [Responsibility map](lat.md/domain/domain.md#responsibility-map) and follow its action links. Use contracts and actual dependencies.
-- Before choosing modules or abstractions, read [Domain building blocks](lat.md/architecture/boundaries.md#domain-building-blocks). Use required behavior and guarantees, not fixed templates.
-- Before broad structural changes, present a complete move-or-keep map covering affected source, tests, fixtures, generated files, exports, configuration, and documentation references.
-- Rename or move existing files instead of deleting and recreating them. Use `git mv` only with explicit approval for that command and when no user-staged entry is affected. Otherwise use a working-tree-only move.
-- Distinguish ownership moves from simplification. Support simplification claims with removed dependencies, cycles, duplication, or wrappers.
-- Extract shared code when repeated behavior has the same meaning.
-- Before completion, trace affected operations and callers. Check for unclear expressions, duplication, unused code or error variants, redundant wrappers, and unnecessary abstractions. Distinguish style preferences from defects.
-- Use named package APIs for production imports and re-exports between packages. In Synza and Stripe source, use package-local `#folder/file.ts` imports instead of parent-relative imports. Keep `./` imports, test fixtures, and filesystem paths relative. Use `synza/effect` for host-facing Effect imports. Follow [package-integration interfaces](lat.md/interfaces/setup.md#package-integration-interfaces).
-
-## Testing
-
-- Place cohesive operation or guarantee suites under `packages/<package>/test`. Match source responsibility folders, including notification-driven domain tests. Do not split cohesive suites to mirror source files.
-- For rename/move-only changes, preserve assertions, scenarios, fixture exports, and generated data. Update imports, discovery, diagnostics, and evidence links together.
-
-### When to add a test
-
-Within approved implementation scope, agents may add or update focused tests without separate per-test approval when:
-
-- Fixing a confirmed contract violation.
-- Adding or changing observable behavior.
-- Changing transaction, persistence, retry, or ownership boundaries.
-- Refactoring code whose failure could affect money, access, or replay.
-
-Reuse existing checks and fixtures. New harnesses, dependencies, or broad backfills need approval unless already in scope. Use disposable probes for exploration.
-
-### Assertions and failures
-
-- Each test must protect an agreed Lat guarantee. Link non-obvious assertions to their owning contract.
-- For bug fixes, first confirm a contract violation, then add a failing regression check before changing production code.
-- Classify failures as implementation defects, wrong expectations, or invalid fixtures. Change production only for confirmed in-scope defects. Obtain approval for scope or contract changes.
-- Use runtime tests for executed behavior and compiler checks for type contracts.
-- Verify changed import resolution in the compiler and affected runtimes/builds. TypeScript path mappings alone do not establish runtime support.
-- Assert results, preserved state, and forbidden effects. Avoid private call-sequence assertions and production abstractions added only for mocks.
-- For coordination and recovery, use narrow fault injection between dependent steps and during evidence persistence. Use explicit gates and virtual clocks to control ordering and time. Verify reentry across changed boundaries and preserved operation identity.
-- Use real Jazz for storage, acceptance, and replay guarantees. Review test expectations separately from implementation.
-- Keep local checks separate from browser and live-provider e2e. External integrations remain opt-in and require approval.
-- Report compiler, local execution, and real integration results separately. Name test doubles and unverified guarantees.
-
-### When to stop
-
-Stop when focused checks cover the agreed guarantees and required validation passes. Do not expand scope for coverage targets or one test per helper. Report gaps and blockers.
+- Use one domain term per concept. Name IDs by role and amounts by unit. Use folder-relative filenames, descriptive exports, and `<name>.<kind>.ts` where useful.
+- Keep related behavior together. Use inline comments for local technical constraints and trade-offs, not to repeat billing rules.
+- Derive schema fields, relations, and indexes from required operations and guarantees. Reuse existing facts. See [Storage](lat.md/architecture/storage.md#billing-state).
+- Use [named package APIs](lat.md/interfaces/runtime.md#package-integration-interfaces) for cross-package production imports and re-exports. In Synza and Stripe, replace parent-relative source imports with `#folder/file.ts`. Keep `./`, test fixtures, and filesystem paths relative. Use `synza/effect` for host-facing Effect imports.
+- Before broad restructuring, present a move-or-keep map for source, tests, fixtures, generated files, exports, configuration, and documentation links. Move files rather than recreate them. Use working-tree moves unless `git mv` is explicitly approved. Never disturb staged entries.
+- For moves alone, preserve scenarios, assertions, fixture exports, and generated data. Update imports, discovery, diagnostics, and evidence links together.
+- Trace affected callers before completion. Identify unused code, duplicate logic, and redundant wrappers. Explain what a simplification removes; moving code alone is not simplification.
 
 ## Effect and Jazz
 
-- Choose Effect composition from behavior, dependencies, failures, and resource lifetimes. Use `Effect.fn` or `Effect.fnUntraced` for reusable generator functions. Use `Effect.gen` for effect values and inline callbacks; keep pure decisions as ordinary functions separate from database and provider I/O.
-- Before custom validation, retry, guard, or resource code, inspect suitable project utilities and installed Effect and Jazz APIs.
-- Verify reference APIs against installed versions. Reference projects are evidence, not templates. Distinguish dependency versions, protocol version pins, and tested compatibility.
-- Prefer native APIs after establishing semantic equivalence, including null handling, type inference and narrowing, validation, failure meaning, identity, interruption, and resource ownership.
-- Follow Lat contracts for authorization, transaction acceptance, remote effects, and uncertain outcomes.
+- Keep pure decisions separate from I/O. Use `Effect.fn` or `Effect.fnUntraced` for reusable generators and `Effect.gen` for effect values and inline callbacks.
+- Before writing validation, guards, retries, or resource management, inspect project utilities and installed APIs. Prefer native behavior when null handling, types, failures, identity, interruption, and ownership match.
+- Follow Lat for authorization, transaction acceptance, remote effects, and uncertain outcomes.
+
+## Testing
+
+- Group suites by operation or guarantee under `packages/<package>/test`, following responsibility folders even for notification-driven work.
+- Add a test only when it protects an agreed guarantee against a credible failure that existing checks would miss. Test observable behavior, not declarations. Prefer real operations. Fake only external boundaries.
+- Reuse fixtures. New harnesses, dependencies, and broad backfills require approval.
+- For bugs, confirm the contract violation and write a failing regression check first. Distinguish defects from wrong expectations and invalid fixtures. Change production only for confirmed in-scope defects.
+- Review expectations independently. Assert agreed outcomes, preserved state, and forbidden effects, not private call sequences. Avoid production abstractions solely for mocks.
+- Use real Jazz for storage, acceptance, and replay. For recovery, inject failures between dependent steps and during evidence persistence. Control ordering with gates and virtual clocks. Verify reentry and operation identity.
+- Check types with the compiler and behavior at runtime. Verify changed imports in both the compiler and affected builds or runtimes.
+- Report compiler, local, browser, and live-provider results separately. External integrations require approval. Name test doubles, gaps, and blockers. Stop when focused checks cover the guarantees and required validation passes.
+
+## Reference projects
+
+Consult references for concrete questions, not as templates. Use Better Auth for configuration and API composition, Jazz for storage, and Effect for execution and resource lifetimes. Verify APIs against installed versions. Distinguish protocol pins from tested compatibility.
 
 ## Documentation and progress
 
-- Lat owns contracts. Link to owning documents instead of repeating rules.
-- Link non-obvious business logic to its owning Lat contract with `// @lat: [[topic#Heading]]` references. Add short comments that explain the reason, business constraints, or important trade-offs. Explain why, not what the code does. Scope guarantee claims to the code being described. Keep the full contract in Lat.
-- Load the `lat-md` skill before changing Lat. Update affected contracts and run `lat check`.
-- Keep contract questions in Lat. Todo links to them and tracks the work needed to resolve them.
-- Keep documentation to durable contracts, outcomes, evidence links, blockers, and validation limits.
-- Write documentation in terse Simplified Technical English. Preserve technical identifiers.
+- Follow [document ownership](lat.md/lat.md#document-ownership). Load `lat-md` before editing Lat.
+- Lat citations are optional project-wide. Agents must cite the owning section beside each new or changed operation or test that implements or verifies a non-obvious billing rule. Use `// @lat: [[topic#Section]]`. Avoid duplicate citations and file-level lists.
+- Run `lat check` after changing Lat or its references. Verify that the cited behavior matches the contract with focused checks. A valid link alone proves no behavior.
+- Break down only the active outcome in [Todo](todo.md/index.md#work-method). Link to Lat instead of copying rules. Record progress, blockers, and verification evidence.
+- Write terse Simplified Technical English. Preserve technical identifiers.
+
+## Voice
+
+- **Clear over clever:** Use Customer, Plan, and Feature, not CustomerManagerV2Provider.
+- **Terse, but warm:** Short sentences. No marketing fluff. Sound like a thoughtful engineer, not a billboard.
+- **Show the code:** Prose sets context. Code proves it.
+- **Sharp, not loud:** Minimal radii, dashed dividers, mono for metadata. Precise, never decorative.

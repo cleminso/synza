@@ -1,0 +1,240 @@
+# Webhooks and host handlers
+
+Synza processes Stripe webhooks and notifies host handlers of accepted subscription changes.
+
+## Contents
+
+Mount the webhook route and register optional handlers for accepted subscription lifecycle changes.
+
+- [How it works](#how-it-works)
+- [Register handlers](#register-handlers)
+- [customer.updated](#customerupdated)
+- [Wildcard handler](#wildcard-handler)
+- [When handlers run](#when-handlers-run)
+- [Webhook route](#webhook-route)
+- [Local development and retry](#local-development-and-retry)
+- [Duplicates, ordering, and retries](#duplicates-ordering-and-retries)
+- [Failure results](#failure-results)
+- [Handler execution](#handler-execution)
+- [Handler delivery](#handler-delivery)
+- [Handler examples](#handler-examples)
+- [Handler return values](#handler-return-values)
+- [Supported events](#supported-events)
+- [What Synza updates](#what-synza-updates)
+- [Acceptance scenarios](#acceptance-scenarios)
+- [Scope limits](#scope-limits)
+
+## How it works
+
+Stripe webhooks enter through `billing.handler`.
+
+1. [[webhookProcessing#Delivery verification|Verify the delivery]].
+2. Normalize and classify the event under [[webhook#Supported events]].
+3. Retrieve and verify the provider state required by [[stripe#Verification by operation]].
+4. Commit required billing changes and receipt completion atomically under [[webhookProcessing#Receipt and effect acceptance]].
+5. Attempt optional host handlers for accepted lifecycle changes, then return the processing result.
+
+[[webhookProcessing#Processing protocol#Event normalization]] defines normalization. Invoice display remains [[invoice#Synchronize invoice observations|best effort]].
+
+Host handlers receive current subscription summaries, not normalized Stripe events or historical snapshots. Local commands can invoke them without a webhook. Financial-summary refreshes do not invoke them.
+
+## Register handlers
+
+Supply an optional `on` map in server configuration. Use `customer.updated` for subscription changes or `*` for all defined Synza notifications.
+
+Use handlers for optional logging, refresh hints, or host projections that can recover through normal reads. Do not rely on handlers alone for access enforcement, required provisioning, accounting, or required messages.
+
+```ts
+const on = {
+  "customer.updated": ({ payload }) => {
+    for (const subscription of payload.subscriptions) {
+      console.log(
+        payload.customerId,
+        subscription.planId,
+        subscription.phase,
+        subscription.billingStatus,
+      );
+    }
+  },
+  "*": async ({ event }) => {
+    console.log(
+      event.name,
+      event.payload.customerId,
+      event.payload.subscriptions,
+    );
+  },
+};
+```
+
+## customer.updated
+
+The named handler receives `{ payload }` after an accepted subscription lifecycle change.
+
+The payload contains `readonly customerId: string` and `readonly subscriptions: ReadonlyArray<SubscriptionSummary>`, using the public [[customer#Customer summaries|SubscriptionSummary]] type. It contains no raw provider objects or delivery identity.
+
+Synza reads accepted local state after lifecycle acceptance. It uses the same current assignments, confirmed future-purchase projections, and nullable provider observations as Customer reads. Pending replacements are not confirmed future summaries. A later accepted change can appear.
+
+An existing Customer with no selected subscriptions receives `subscriptions: []`. If the Customer is missing, Synza skips both handlers.
+
+The payload proves neither payment nor access. Use [[customer#Get a Customer]] for a fuller summary; that read can return missing or later state. Use [[entitlement#Check Feature access|allowance checks]] for current access decisions.
+
+Stripe's `customer.updated` reports a changed provider Customer. Synza's named callback reports an accepted subscription lifecycle change. Synza does not forward provider events by matching names. Verified Go activation and a local Free-to-Free replacement can each invoke the callback.
+
+## Wildcard handler
+
+The catch-all handler (`*`) receives `{ event: { name, payload } }` for every defined Synza notification.
+
+The named and catch-all handlers receive the same payload object, built once per dispatch. [[webhook#Handler execution]] defines ordering and waiting.
+
+## When handlers run
+
+Attempt `customer.updated` after a newly accepted subscription lifecycle change and its related Entitlement changes, regardless of the operation's entry point.
+
+Included changes are Free-default assignment during setup and accepted future-intent changes, activation, replacement, or cancellation. Scheduling dispatches only after confirmed intent acceptance, without creating a target assignment. [[customer]] and [[subscription]] own validity; an unaccepted selection dispatches nothing.
+
+Setup attempts one dispatch when it accepts one or more new defaults. Dispatch runs after confirmed acceptance, outside retries, and before optional provider Customer synchronization.
+
+Do not dispatch for:
+
+- Unchanged setup, profile-only edits, or provider Customer synchronization.
+- Usage deductions, allowance reads, or lazy renewal maintenance.
+- Invoice, payment-method, or other provider-summary refreshes.
+- No-ops or duplicate deliveries that accept no new lifecycle change.
+
+Handlers do not report every access or balance change. Access cutoffs and lazy allowance resets can take effect without a lifecycle write.
+
+## Webhook route
+
+Mount `billing.handler(request)` through the host's server route. It handles signed webhook ingress as well as billing commands.
+
+[[runtime#Integration configuration and lifecycle#Plugin configuration]] defines the configured base path; [[cli#Commands]] owns route scaffolding. Forward the original Request so signature verification receives the exact body. The host owns ordinary Stripe endpoint registration under [[stripe#Integration scope and API version]].
+
+## Local development and retry
+
+Use `synza listen` for hosted forwarding and `synza replay` for one retrieved test event.
+
+[[webhookDelivery]] defines delivery paths, authentication, retention limits, and replay restrictions. [[cli#Listener configuration]] defines endpoint setup and shutdown.
+
+Relay retry repeats delivery, not the billing operation. An unknown provider outcome never authorizes repeating a mutation.
+
+## Duplicates, ordering, and retries
+
+Required processing completes before a successful response. A completed duplicate skips business work; an active duplicate claim returns a retryable failure.
+
+Stripe recommends a [prompt `2xx` response](https://docs.stripe.com/webhooks). If Stripe does not receive one for `invoice.created`, it can [delay finalization](https://docs.stripe.com/billing/subscriptions/webhooks) of automatic-collection invoices by up to 72 hours. Custom finalization schedules are exempt.
+
+[[webhookProcessing]] owns claims, atomic completion, concurrent processing, and ordinary redelivery. Do not rely on delivery order or event timestamps to establish current resource state.
+
+Redelivery or a later lifecycle call can continue unfinished work. Unknown provider outcomes can require operator or provider correction under [[webhookProcessing#Failure and continuation]].
+
+## Failure results
+
+Route payment and finalization failures to [[invoice#Payment attention]]. [[webhookProcessing#Failure and continuation]] owns processing failure and continuation.
+
+## Handler execution
+
+Invoke handlers after confirmed Jazz acceptance, outside transactions and retry scopes.
+
+[[webhookProcessing#Receipt and effect acceptance]] defines atomic billing and receipt completion. Handler waiting does not make delivery durable.
+
+Do not place handlers between required provider steps. After accepted cleanup, finish or fail the dependent billing continuation before notification. A later failure does not suppress notification of accepted cleanup.
+
+If neither handler is configured, do not read handler summaries. Otherwise, build the payload through an independent read-only enrichment step. Do not run allowance maintenance, synchronize providers, or make provider calls.
+
+If enrichment fails, log a safe diagnostic and skip both handlers. Do not log raw error details or provider payloads. Do not fail accepted billing or retry billing or notification to repair enrichment.
+
+Invoke the named handler before the catch-all handler. Await each handler with separate error handling. A named-handler rejection must not suppress the catch-all handler. Log failures without changing an accepted billing result.
+
+Synza adds no internal handler timeout. The host bounds its handler work. A handler that never settles delays the enclosing command or webhook call and prevents catch-all dispatch while Synza waits.
+
+Handler waiting belongs to the enclosing call. [[runtime#Runtime lifetime|Instance disposal]] does not separately end it. A pending handler can delay disposal. Caller cancellation does not undo accepted billing or authorize retrying delivery.
+
+## Handler delivery
+
+Synza attempts notification after accepting the billing change, but does not guarantee that the host receives or completes it.
+
+A crash can lose the notification. A handler error is logged without automatic delivery retry. There is no notification replay or delivery ordering guarantee. Consumers must tolerate repeated calls; exactly-once delivery is not promised.
+
+[[activity]] defines selected retained occurrences. Jazz observation exposes current state, not handler-delivery history.
+
+Billing remains accepted when notification is lost, fails, or never completes. Never repeat provider work or billing acceptance to repair a handler.
+
+## Handler examples
+
+Workspace `org_123` pays for Go. These cases distinguish accepted activation from handler delivery. The same rules apply to a local Free-to-Free replacement.
+
+| Situation                                                                                    | Result                                                                                                             |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Backend stops before activation acceptance                                                   | Redelivery can reclaim expired processing and verify the event again.                                              |
+| Backend stops after activation acceptance but before handlers                                | Go remains accepted. The app notification can be lost.                                                             |
+| Stripe redelivers an already processed event                                                 | No second activation or notification attempt is created from that duplicate.                                       |
+| Named handler rejects                                                                        | Billing remains accepted. Synza logs the error without retrying delivery and still attempts the catch-all handler. |
+| Named handler never settles                                                                  | The enclosing call and catch-all wait. Synza adds no handler timeout. An active handler can delay disposal.        |
+| Caller cancels while a handler is pending                                                    | Billing remains accepted. Host handler work can continue; remaining delivery is not guaranteed.                    |
+| The host receives a repeated callback                                                        | The host must tolerate the repetition; the callback does not represent another billing acceptance.                 |
+| Go activation is followed by another accepted change, but callbacks arrive in reverse order  | The host must not reconstruct lifecycle order from callbacks. Read current billing state instead.                  |
+
+## Handler return values
+
+Handlers return `void` or `Promise<void>` on both server execution surfaces.
+
+Returning an Effect does not execute it. Effect hosts must execute handler work before their returned Promise resolves. Both [[billingApi#Execution surfaces|execution surfaces]] use the same [[webhook#Handler execution|completion and failure rules]].
+
+## Supported events
+
+Select events by the outcome they can change. An event name alone does not establish payment, applied terms, ownership, or completion.
+
+| Events                                                                                                                                                                  | Required responsibility                                                                                                       |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `checkout.session.completed`                                                                                                                                            | Continue subscription Checkout or a correlated purchase. Verify mode, ownership, and required payment.                        |
+| `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`                                                                                     | Verify the current outcome of a correlated purchase and continue the same payment.                                            |
+| `payment_intent.succeeded`, `payment_intent.payment_failed`, `payment_intent.canceled`                                                                                  | Verify the current outcome of a purchase-bound payment. Accept eligible payment once; failure and cancellation grant nothing. |
+| `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `customer.subscription.paused`, `customer.subscription.resumed`      | Verify lifecycle state, including trial completion, and apply applicable local changes.                                       |
+| `customer.subscription.pending_update_applied`, `customer.subscription.pending_update_expired`                                                                          | Verify applied target facts or expired Change intent.                                                                         |
+| `invoice.created`, `invoice.updated`, `invoice.finalized`, `invoice.deleted`                                                                                            | Synchronize basic invoice observations and terminal draft deletion.                                                           |
+| `invoice.paid`, `invoice.payment_failed`, `invoice.voided`, `invoice.marked_uncollectible`                                                                              | Verify applicable payment/lifecycle facts and synchronize basic invoice observations.                                         |
+| `invoice.payment_action_required`, `invoice.finalization_failed`                                                                                                        | Expose the affected operation's payment continuation or useful corrective action.                                             |
+| `payment_method.attached`, `payment_method.updated`, `payment_method.automatically_updated`, `payment_method.detached`                                                  | Synchronize saved instruments and terminal detachment.                                                                        |
+| `subscription_schedule.updated`, `subscription_schedule.released`, `subscription_schedule.completed`, `subscription_schedule.canceled`, `subscription_schedule.aborted` | Verify future intent, applied target facts, and interruption without accepting activation from the event name alone.          |
+
+See [[webhookProcessing#Delivery verification]] for unsupported and malformed events.
+
+## What Synza updates
+
+Route each verified event to its owning contract. [[stripe#Verification by operation]] defines the provider facts each supported operation needs.
+
+[[stripe#Subscription operations]] defines the immediate-Change sequence shared by command results and notifications.
+
+| Work                                              | Owning contract                                     |
+| ------------------------------------------------- | --------------------------------------------------- |
+| Subscription and purchase outcomes                | [[subscription]], [[purchase]]                      |
+| Saved-method observations and terminal detachment | [[paymentMethod#Synchronize saved payment methods]] |
+| Invoice observations and terminal draft deletion  | [[invoice#Synchronize invoice observations]]        |
+| Actionable invoice attention                      | [[invoice#Payment attention]]                       |
+
+Pending-update and schedule events trigger target verification. Missing mutable metadata must not discard verified restrictions on an already-bound subscription. [[webhookProcessing#Concurrency and ordering]] protects current intent and successor state.
+
+## Acceptance scenarios
+
+These cases distinguish invalid delivery, classification, ordering, and subscription effects.
+
+| Scenario                                                          | Required observation                                                                                   |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Signature, destination, mode, or payload compatibility is invalid | Accept no billing work or business effects.                                                            |
+| A valid account event omits `account` or supplies null            | Use the bound destination; accept no foreign explicit account.                                         |
+| A valid deliberately unsupported event arrives                    | Acknowledge without business effects or unnecessary processing.                                        |
+| A supported event is malformed                                    | Report invalid input; do not silently classify it as unsupported.                                      |
+| Invoice payment arrives before subscription creation notification | Obtain required related facts without relying on delivery order; grant no unverified target access.    |
+| Ownership is absent or ambiguous                                  | Create no Customer and guess no owner; unavailable ownership is not proof that the work is irrelevant. |
+
+[[subscription#New subscriptions#Activation]] and [[subscription#Renewal and payment failure]] define activation and restored eligibility. [[webhookProcessing#Acceptance scenarios]] covers interrupted and concurrent processing.
+
+[[invoice#Acceptance scenarios]] and [[paymentMethod#Acceptance scenarios]] cover entity observations and reads. [[stripe#Payment route selection]] owns route selection; [[subscription#Trial access]] owns mapped trial transitions.
+
+## Scope limits
+
+Synchronization does not add subscription methods, refunds, disputes, external Plan or schedule import, or general standalone PaymentIntent recording.
+
+Purchase-bound PaymentIntent outcomes serve purchase acceptance and continuation, not general payment history.
+
+Trial creation, configuration, and qualification remain outside scope. [[subscription#Trial access]] covers mapped `trialing` assignments.

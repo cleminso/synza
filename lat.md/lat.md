@@ -1,57 +1,49 @@
 # Synza documentation
 
-These documents describe Synza through linked views of one billing model. This index guides navigation and writing; topic contracts own detailed rules.
+Lat defines Synza's required behavior. Topic contracts own the rules; guides and references explain or connect them. A contract does not prove implementation.
 
-## Table of contents
+## Contents
 
 Start with the view that answers your question.
 
 - [Views](#views)
-- [Writing rules](#writing-rules)
-- [Planning notes](#planning-notes)
-- [Example: Report usage](#example-report-usage)
+- [References](#references)
+- [Document ownership](#document-ownership)
+- [Document format](#document-format)
 
 ## Views
 
-Read the [glossary](../GLOSSARY.md) for language, then follow the relevant view and its linked contracts.
+The four views describe one billing model. Each rule has one owner; other views link to it.
 
 - [[domain|Domain]] — Valid relationships, decisions, and business outcomes.
-- [[journeys|Journeys]] — Actors, goals, sequences, and continuation.
-- [[architecture|Architecture]] — Responsibility, authority, and execution guarantees.
-- [[interfaces|Interfaces]] — Host and provider integration contracts.
+- [[journeys|Journeys]] — Actors, sequences, and examples applying linked rules.
+- [[architecture|Architecture]] — Enforcement, authority, execution, and compatibility.
+- [[interfaces|Interfaces]] — Caller/provider behavior, requests, results, and failures.
 
-For Synza and Jazz integration, start with [[setup#Integration configuration and lifecycle#First principles|First principles]] and [[setup|Setup and lifecycle]]. Follow [[storage|Storage]] for database choices and [[deployment|Deployment]] for execution placement and verification status.
+For integration, start with [[cli|CLI setup]] and [[runtime|Runtime configuration and lifecycle]]. Follow [[boundaries|Boundaries]], [[storage|Storage]], and [[deployment|Deployment]] for responsibilities, authority, and execution support.
 
-For new behavior, start with domain rules, then trace the journey, architecture, and interfaces. These views do not prescribe source folders or DDD bounded contexts.
+## References
 
-## Writing rules
+References explain concepts, current declarations, and coverage. They do not add billing rules.
 
-Give each rule one owning topic. Other views link to it.
+- [Glossary](../GLOSSARY.md) — Domain terms.
+- [[workflow|Workflow coverage]] — Outcome summaries and rule owners.
+- [[data-model|Data model]] — Billing concepts, current record declarations, and rule owners.
+- **Stripe** — [[stripe#Provider references|Provider constraints, facts, and evidence limits]].
+- [[ideas|Ideas and proposals]] — Proposed and deferred scope, not approved contracts.
 
-- Follow the owning view's index before writing a topic page.
-- Use glossary terms and terse, direct sentences.
-- Separate agreed contracts, proposals, and open decisions. Confirm ambiguity before implementation.
-- Settle ownership, security boundaries, and accepted billing behavior before implementation depends on them. Reopen them when evidence requires it, with explicit approval.
-- Reserve open decisions for choices that change behavior or responsibilities. Keep API research and representation work separate; escalate only when they change the contract.
-- Distinguish requirements, implementation, and verified behavior; a written rule is not proof.
-- Start each heading with a short descriptive paragraph of at most 250 characters.
-- Use wiki links between contracts and `@lat:` references from relevant source or verification code when it exists.
-- Link document between each other rather then repeat rules.
-- Keep indexes focused on guidance and navigation. Put topic rules in topic pages and temporary work outside the contract views.
-- Run `lat check` after edits. It checks document structure and references, not business correctness.
+## Document ownership
 
-## Planning notes
+Contracts define required behavior. `todo.md/` records implementation work, with links to contracts.
 
-These existing notes are inputs to the refactor. Confirm their proposals in the owning contracts before treating them as implementation requirements.
+Keep approved rules, guarantees, scenarios, rationale, compatibility constraints, and exclusions in their owning topics. Unapproved proposals stay in the conversation, except existing proposal references.
 
-- [[ddd|DDD]] — Domain-first design direction and trade-offs.
-- [[ideas|Ideas and proposals]] — Proposed integrations and deferred ideas, with explicit status; not agreed feature contracts.
+Code does not approve a rule. Changed requirements do not inherit verification from old tests. Source/test contract citations are optional; use them only for matching, implemented, and checked behavior.
 
-## Example: Report usage
+## Document format
 
-Each view answers a different question about the same operation.
+Use glossary terms and terse sentences. Keep indexes focused on navigation.
 
-- Domain: which entitlements contribute, allocation rules, replay meaning, and valid outcomes.
-- Journey: authorize → evaluate → accept → return; explain uncertain outcomes.
-- Architecture: host authorizes; Synza decides; Jazz accepts related writes atomically.
-- Interface: request identity, feature, amount, result, and failures.
+- Start each heading with a descriptive paragraph of at most 250 characters.
+- Use wiki links between contracts instead of repeating rules.
+- Run `lat check` after edits. It checks structure and references, not business correctness.

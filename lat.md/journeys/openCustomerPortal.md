@@ -1,15 +1,73 @@
 # Open the customer portal
 
-An authorized caller requests provider portal access for a resolved Customer. The entry points, navigation result, and failure boundaries are agreed; portal access does not establish billing activation.
+An authorized Caller opens Stripe self-service for a resolved Customer. Success returns a navigation URL, not confirmation of a billing change.
 
-A [[billingApi#Client commands|client portal request]] creates or updates the Customer as needed through [[setupCustomer|Customer setup]] and returns a navigation URL. No separate client setup call or setup transaction is required.
+## Contents
 
-A trusted server request supplies `customerId` and requires an existing local Customer under [[billingApi#Server-only Customer methods|Billing API]]. It does not perform automatic local setup.
+Follow session access separately from confirmed billing effects.
 
-The bound integration ensures the [[provider#Customer synchronization|provider Customer association]] when needed, then creates the portal session for the approved return destination. Client and trusted server entry points both use `customerPortal` and return `{ url }` under [[billingApi#Client commands|Billing API]].
+- [Open a session](#open-a-session)
+- [Safety guarantees](#safety-guarantees)
+- [Failures and retries](#failures-and-retries)
+- [Apply portal changes](#apply-portal-changes)
+- [Acceptance scenarios](#acceptance-scenarios)
 
-Each explicit call requests an independent navigation session. SDK retries reuse that call's original key, parameters, and retry-window origin. Response loss returns `OUTCOME_UNKNOWN`; Synza does not retry the whole operation or retain portal sessions for cross-call recovery. The caller may explicitly request another independent session after an unknown result.
+## Open a session
 
-Session admission reads active Customer state and the intended provider association in one transaction. Reject new admission after removal intent. Already admitted provider work can finish after removal starts; Synza does not revoke issued portal URLs or promise a remote send fence.
+The Caller receives a URL and chooses when to navigate.
 
-[[stripe#Financial records and host interaction|Stripe interaction]] uses the merchant default configuration without runtime feature policing. [[billingApi#Return destinations|Return destinations]] and [[billingApi#Billing interaction results|failure meanings]] own validation and uncertain outcomes. Apply [[setupCustomer#Failure boundaries|setup failure boundaries]] if provider work fails. The host controls portal settings; [[subscriptions#External changes|Subscriptions]] defines accepted cancellation and resume, and excludes external Plan replacement and future-phase import.
+```ts
+const { url } = await billing.customerPortal({ customerId, returnUrl });
+```
+
+`customerPortal` returns `{ url }` through the HTTP, Promise, and Effect surfaces. Trusted server calls require an existing Customer and an explicit authorized `customerId`. Browser input omits `customerId` under [[billingApi#Customer resolution]].
+
+Use the supplied `returnUrl` or the host-configured default. Validate the effective destination before Customer writes, including a default or override, under [[billingApi#Return destinations]]. Checkout destinations and browser-origin controls remain separate.
+
+1. Resolve the Customer. HTTP requests can initialize it under [[customer#Identify HTTP requests]]; trusted server calls require an existing Customer.
+2. Ensure the Customer's Stripe association under [[stripe#Billing portal]].
+3. Create an independent portal session and return `{ url }`.
+
+Synza does not revoke issued URLs.
+
+## Safety guarantees
+
+Authorize billing management and validate the effective return destination before Customer writes or provider effects.
+
+The host authenticates the Caller and authorizes the enabled portal capabilities under [[authorization#Host boundary]]. Destination approval follows [[billingApi#Return destinations]]. [[stripe#Billing portal]] owns exclusive association checks.
+
+Portal navigation proves no payment or activation and grants no access or allowances. HTTP Customer initialization can still assign eligible Free defaults under Customer rules.
+
+## Failures and retries
+
+Session failure does not roll back accepted local Customer setup.
+
+Distinguish invalid input, denied access, unavailable service, and uncertain provider completion. SDK retry rules belong to [[stripe#Remote execution and local acceptance]].
+
+After an unconfirmed session result, return `OUTCOME_UNKNOWN`. The Caller may explicitly Open again for another independent session. Retain no portal session for cross-call recovery.
+
+If no Customer association was saved, a new Open may attempt Customer creation under [[stripe#Customer synchronization]].
+
+## Apply portal changes
+
+Apply verified portal changes through the existing billing workflows.
+
+- Invoices, payment methods, and payment continuation follow [[webhook]]. Supported payment methods are unchanged.
+- Cancellation and removal follow [[subscription#Cancel and move to Free]] and [[subscription#Resume]], using [[stripe#Verification by operation#Lifecycle changes]].
+- Coupon-only promotions and billing-profile edits follow [[stripe#Billing portal]].
+
+## Acceptance scenarios
+
+These scenarios specify results and forbidden effects, not runtime verification.
+
+| Scenario                                                                         | Required result                                                                                                                                                         |
+| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An unauthorized Caller or invalid return destination requests Open               | Create no session or Customer changes.                                                                                                                                  |
+| An authorized HTTP Caller has no local Customer                                  | Initialize under Customer rules, then Open without a separate setup call. A trusted server call instead returns not found.                                              |
+| Exclusive association ownership cannot be verified                               | Issue no session for that association.                                                                                                                                  |
+| Session response is lost after local setup                                       | Preserve accepted local setup and report uncertainty. Another explicit Open may request an independent session.                                                         |
+| Portal navigation or a method update occurs without verified required settlement | Grant no target access or allowances; continue the affected original operation.                                                                                         |
+| A coupon-only promotion or retention offer is accepted                           | Preserve Price, quantity, billing interval, anchor, accepted future intent, assignment, consumption, and allowance clocks. The discount grants no access or allowances. |
+| Billing email or name is edited in Stripe                                        | Change no Synza profile, host identity, or authorization. Later host synchronization may overwrite the Stripe edit.                                                     |
+
+[[webhook#Acceptance scenarios]] covers delayed, duplicate, and reordered notifications.

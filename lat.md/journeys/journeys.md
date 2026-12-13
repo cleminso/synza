@@ -4,27 +4,16 @@ This view connects actors' goals to billing outcomes. It answers: what happens a
 
 ## Contents
 
-The topic contracts own end-to-end flows. This index owns guidance for writing them.
+The topic contracts own end-to-end flows.
 
-- [[setupCustomer|Set up a customer]] — Establish the billing identity needed for later actions.
-- [[publishCatalog|Publish the catalog]] — Make validated offer versions purchase-ready and recover incomplete publication.
-- [[removeCustomer|Remove a customer]] — Define removal scope and its billing consequences.
-- [[openCustomerPortal|Open the customer portal]] — Authorize and obtain access to the provider portal.
-- [[selectPlan|Select a plan]] — Request and continue a purchase or Plan change, including scheduled activation.
-- [[reconcileSubscription|Reconcile a subscription]] — Verify existing coverage, renewal, payment failure, and supported external lifecycle changes.
-- [[reportUsage|Report usage]] — Record an identified allowance-consumption attempt.
-
-## Rules
-
-Describe a goal and its outcome before specifying the sequence.
-
-- Name journeys by intended outcomes, not CRUD methods.
-- State the actor, goal, trigger, prerequisites, and completion condition.
-- Show the main path, responsibility boundaries, and points of local acceptance or remote submission.
-- Cover business refusals, partial success, and uncertain outcomes where relevant.
-- Explain what can happen next, including replay or reconciliation when supported.
-- Group related sequences by goal and lifecycle scope, not one file per provider event. Keep purchase and scheduled activation continuation in plan selection; keep existing-assignment reconciliation in its lifecycle journey.
-- Link domain rules and interface contracts instead of repeating them. Keep implementation walkthroughs in source code.
+- [[publishCatalog|Publish the catalogue]] — Host publication outcomes and internal concurrency checks.
+- [[reportUsage|Report usage]] — Per-call consumption, due resets, refusal, and uncertain outcomes.
+- [[openCustomerPortal|Open the customer portal]] — Authorized navigation, session uncertainty, and confirmed billing changes.
+- [Create or update a Customer](../domain/customer.md#create-or-update-a-customer) — Local profile/default acceptance and optional provider synchronization.
+- [Delete a Customer](../domain/customer.md#delete-a-customer) — Provider cleanup, then local operational deletion.
+- [[selectPlan|Select a Plan]] — Captured selection, payment, scheduling, activation, and known pending-work continuation.
+- [Buy a one-time Plan](../domain/purchase.md#purchase-scenarios) — Direct payment, Checkout, continuation, and grants.
+- [React to billing changes](../interfaces/webhook.md) — Webhook processing → accepted subscription changes → host handlers.
 
 ## Related views
 

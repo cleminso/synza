@@ -1,62 +1,78 @@
 # Deployment
 
-Database hosting and billing execution are separate. Synza ships with the host application; the integration need not run in one process.
+Synza runs billing operations in the host application's backend. Jazz stores billing data. The database can run in the same process or elsewhere.
 
 ## Table of contents
 
-Read the execution boundary before the selected backend and links to other proposals.
+Choose where to run billing and where to keep the data.
 
-- [Execution and activation](#execution-and-activation)
-- [Selected long-running backend](#selected-long-running-backend)
+- [Understand Jazz](#understand-jazz)
+- [Jazz deployment options](#jazz-deployment-options)
+- [Synza deployment](#synza-deployment)
+  - [Supported targets](#supported-targets)
+  - [Incoming integrations](#incoming-integrations)
 - [Backup responsibility](#backup-responsibility)
-- [Execution proposals](#execution-proposals)
 
-## Execution and activation
+## Understand Jazz
 
-Execution identifies where Synza code runs. Activation identifies what starts or resumes unfinished processing after a request or process ends.
-
-Persistent Jazz data does not keep a processor running or invoke it after failure. Synza owns billing recovery logic; the deployment supplies process supervision or another supported activation mechanism. [[stripeExecution#Processing and recovery decisions|Stripe execution]] owns durable work and recovery rules.
-
-[[storage#Database sharing and connections|Storage]] owns authority connections. [[setup#Integration configuration and lifecycle#Synza lifecycle|Setup]] owns strict startup and traffic admission. Store and management choices do not imply support for every execution combination.
-
-## Selected long-running backend
-
-The first execution target is a long-running application backend. Synza handlers and the internal processor run within that backend's lifecycle.
-
-With embedded Jazz SQLite, that backend has this topology:
+The Jazz backend runs transaction logic with the application. The Jazz core stores and synchronizes data and accepts or rejects transactions.
 
 ```text
-Your backend process
-├── Host application + Synza API and processor
-└── Embedded Jazz Core
-          ↓
-     SQLite on persistent storage
+Billing request or Stripe webhook
+  → Application backend: Synza and Jazz backend
+  → Jazz core: billing data and transaction acceptance
 ```
 
-Deploy this backend on a server, VM, or container with a supported runtime and durable storage. Containers require a persistent volume, not an ephemeral writable layer. Only one process may open each SQLite directory under [[storage#Store options|SQLite's storage requirements]].
+Choosing a store determines where core runs. It does not deploy the application or keep a billing operation running after an HTTP response.
 
-The store can contain billing tables alone or application and billing tables together under [[storage#Database sharing and connections|database sharing rules]]. This topology does not establish tested support for every deployment environment.
+## Jazz deployment options
 
-The host supplies a supported runtime, awaits creation before billing traffic, and runs the application process. Synza manages its processor and discovery recovery internally under [[setup#Integration configuration and lifecycle#Synza lifecycle|setup]]. SQLite needs durable disk; Remote Core needs supported authenticated connections. Memory is disposable, not production recovery storage.
+These are native Jazz options, not public Synza factories.
 
-Startup discovery and ongoing discovery must recover accepted work even when a crash prevented an in-memory wakeup. An HTTP server being alive does not establish processor progress. The host must monitor processing failures and blocked work.
+| Jazz store                                                                                               | Application backend                             | Jazz core                                |
+| -------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ---------------------------------------- |
+| `sqlite()`                                                                                               | Native server                                   | Same process, SQLite on persistent disk  |
+| `memory()`                                                                                               | Native server                                   | Same process, temporary memory           |
+| `remote()`                                                                                               | Backend with network access to the core         | Existing core on a separate server       |
+| [`vercel()`](https://jazz.tools/docs/setup/deployment/vercel)                                            | Vercel Functions                                | Sandbox with a persistent Drive          |
+| [`durableObjects()`](https://jazz.tools/docs/setup/deployment/cloudflare-durable-objects) (experimental) | Cloudflare Worker with a backend Durable Object | Separate SQLite-backed Durable Object    |
+| [`rivet()`](https://jazz.tools/docs/setup/deployment/rivet) (experimental)                               | TypeScript backend                              | Rivet actor with its own SQLite database |
 
-Synza manages discovery recovery and admission under [[stripeExecution#Processing and recovery decisions]]. No host-managed worker is required. Synza cannot execute while the application process is stopped or suspended.
+## Synza deployment
 
-A frontend on Vercel can use an existing backend elsewhere for Synza. A separate application worker is a possible topology, not an additional verified execution target. Cross-process startup, credentials, and authority access need verification.
+The selected execution target is a long-running backend. The host can supply a Jazz instance or let Synza create it. See [[storage#Storage modes]] for ownership and [[runtime#Integration configuration and lifecycle#Store examples|storage configuration]].
+
+### Supported targets
+
+Run the application on a server, VM, or container with a supported runtime. Use SQLite or Remote for persistent billing. Use Memory only for tests and disposable environments.
+
+```text
+SQLite:  [Application + Synza + Jazz core] → persistent disk
+Remote:  [Application + Synza] → [separate Jazz core]
+```
+
+For SQLite in a container, mount a persistent volume. Follow [[storage#Store options]] and [[storage#Database sharing and connections]] for store access and sharing.
+
+The host awaits [[webhookProcessing|webhook processing]] before responding. It monitors failures and handles interruptions that require redelivery or operator action.
+
+To detect startup failures before serving requests, await `billing.ready()`. Otherwise, the first billing call starts Synza. See [[runtime#Runtime lifetime]] for startup and shutdown.
+
+A frontend on Vercel can use a long-running backend elsewhere. This does not require a Vercel adapter.
+
+### Incoming integrations
+
+These options are not supported Synza deployments. Each needs separate verification.
+
+| Option                     | Status    | What to verify                                                                                                                                                                                        |
+| -------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vercel Functions           | Proposed  | Publication and billing reach the same persistent core in each environment. Functions can authenticate, reconnect, and finish webhook processing before responding. Local SQLite does not prove this. |
+| Cloudflare Durable Objects | Candidate | The billing instance follows the backend object's lifecycle when Jazz closes an idle instance and opens another.                                                                                      |
+| Rivet                      | Candidate | The TypeScript backend can reconnect to the core actor after sleep or restart. The actor hosts the database, not billing operations.                                                                  |
+
+Interruption, redelivery, and overlapping deployments must not duplicate billing effects. See [[webhookProcessing#Failure and continuation]] and [[stripe#Remote execution and local acceptance]].
+
+Separate workers, queue-triggered Functions, durable workflows, scheduled execution, and actor platforms are outside the supported backend model.
 
 ## Backup responsibility
 
-Instance management does not establish backup support. [[storage#Backup and restore|Storage]] owns backup and copy constraints.
-
-The host owns backup arrangements and restore validation in both management modes. For managed SQLite, follow Jazz's consistent backup procedure for the complete store. For Remote Core, arrange storage backups with the core operator. Synza manages the connection, not the operator's storage. Memory has no durable backup guarantee.
-
-Do not assume automatic backups. Check [Jazz's backup support](https://jazz.tools/docs/operating/backups-and-upgrades) for the selected store.
-
-## Execution proposals
-
-Other execution targets require their own integration and verification. They do not change the selected long-running backend contract.
-
-[[vercelAdapter|Vercel adapter]] records the proposed Function/Daemon integration, platform constraints, and verification gaps. It is proposed, not deferred or verified support.
-
-Queue-triggered Functions, durable workflows, scheduled execution, and actor-platform adapters are not selected execution targets. [[stripeExecution#Processing and recovery decisions|Stripe execution]] owns the selected Jazz-backed inbox, discovery, and billing recovery rules independently of platform proposals.
+In both modes, the host arranges backups and verifies restores under [[storage#Backup and restore]]. For Remote Core, coordinate with the core operator.

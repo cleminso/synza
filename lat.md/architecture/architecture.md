@@ -4,31 +4,21 @@ This view assigns responsibilities and explains execution guarantees. It answers
 
 ## Contents
 
-The topic contracts own architecture decisions and their rationale. This index owns guidance for writing them.
+The topic contracts own architecture decisions and their rationale.
 
-- [[boundaries|Boundaries]] — Host, Synza, Jazz, and provider responsibilities.
-- [[application|Application composition]] — Application capabilities, explicit knowledge, and acceptance interfaces.
-- [[authorization|Authorization]] — Caller identity, action authorization, and data permissions.
-- [[storage|Storage]] — Authority, atomic acceptance, migrations, and resource ownership.
-- [[deployment|Deployment]] — Database versus processor hosting, activation, and the selected runtime.
-- [[schema|Billing schema]] — Core tables, shared encoding, quantity fields, and accounting queries.
-- [[stripeSchema|Stripe schema]] — Provider records, projections, recovery fields, and lookups.
-- [[stripeExecution|Stripe execution]] — Publication coordination, completion matching, and recovery responsibilities.
-- [[minimalityAudit|Billing execution audit]] — Removed protocols, repeated work, and validation limits.
-
-## Rules
-
-Assign each guarantee to the component that can enforce it.
-
-- Separate authentication, billing-action authorization, and read/write permissions.
-- Identify authoritative state and distinguish local commit from accepted results.
-- Separate local atomic changes from remote provider work. Neither implies rollback of the other.
-- State who acquires, borrows, and releases each resource.
-- Explain important choices through requirements, alternatives, and consequences.
-- Link business rules and interface contracts; keep their definitions in their owning views.
+- [[cataloguePublication|Catalogue publication]] — Ownership, atomic acceptance, continuation, and host-relative configuration.
+- [[customerLifecycle|Customer lifecycle]] — Atomic Save, creation protection, and verified Delete.
+- [[allowance|Allowance accounting]] — Atomic consumption/reset, lifecycle predicates, and uncertain outcomes.
+- [[webhookProcessing|Webhook processing]] — Awaited handling, atomic business effects, concurrency, and redelivery.
+- [[boundaries|Boundaries]] — Host, Synza, Jazz, and provider responsibilities and composition.
+- [[authorization|Authorization]] — Action authorization, HTTP controls, and server-only billing data.
+- [[storage|Storage]] — Authority acceptance, connection ownership, exact quantities, and backup safety.
+- [[deployment|Deployment]] — Execution placement, request lifetime, and supported targets.
 
 ## Related views
 
 Use architecture to explain how the other views' contracts can be enforced.
 
 See [[lat.md/domain/domain.md|Domain]] for valid decisions and atomic changes, [[lat.md/journeys/journeys.md|Journeys]] for responsibility crossings, and [[lat.md/interfaces/interfaces.md|Interfaces]] for caller-facing guarantees.
+
+[[data-model|Data model]] connects billing concepts, current record declarations, and rule owners.

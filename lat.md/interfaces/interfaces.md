@@ -1,31 +1,23 @@
 # Interfaces
 
-This view defines contracts between Synza, hosts, and provider integrations. It answers: what must each side supply, receive, and handle? How do hosts and providers interact with Synza?
+This view defines contracts across calling boundaries, including internal HTTP, hosts, and providers. It answers: what must each side supply, receive, and handle?
 
 ## Contents
 
-The topic contracts own integration requirements. This index owns guidance for writing them.
+The topic contracts own integration requirements.
 
-- [[setup|Setup and lifecycle]] — Storage/platform configuration, generation, strict startup, shutdown, and official guide direction.
-- [[billingApi|Billing API]] — Commands, queries, results, errors, and request identity.
-- [[billingReads|Billing reads]] — Customer summaries, financial observations, pagination, and freshness.
-- [[client|Client]] — Links to browser-command and data-access contracts.
-- [[appEvents|App events]] — Optional lifecycle callbacks, payloads, and delivery limits.
-- [[declarations|Declarations]] — Feature and Plan declaration API and validation behavior.
-- [[provider|Provider]] — Shared verification, association, and failure obligations.
-- [[stripe|Stripe]] — Stripe behavior, integration questions, and acceptance examples.
-- [[stripeNotifications|Stripe notifications]] — Selected events, observation refresh, and development delivery retry.
+- [[stripe|Stripe]] — Catalogue publication, Customers, subscription lifecycle, payment routes, portal settings, and ordinary continuation.
+- [[webhook|Webhooks and host handlers]] — Webhook processing, billing synchronization, handler registration, and delivery.
+- [[webhookDelivery|Webhook delivery]] — Hosted delivery, authenticated replay, delivery results, and local test replay.
+- [[billingApi|Calling Synza]] — Shared execution, HTTP, identity, destinations, and errors.
+- [[cli|CLI setup]] — Commands, generation, listeners, and storage preparation.
+- [[runtime|Runtime configuration and lifecycle]] — Storage selection, configuration, package interfaces, readiness, and shutdown.
+- [[simulation|Billing simulation]] — Test Customer clocks, controlled billing time, and progression outcomes.
+- [Customers](../domain/customer.md) — Create, update, get, list, delete, and identify Customers.
+- [Invoices](../domain/invoice.md) — Invoice summaries, local reads, synchronization, and payment attention.
+- [Payment methods](../domain/paymentMethod.md) — Saved-method summaries, local reads, and synchronization.
 
-## Rules
-
-Document the caller's obligations and observable results, not the internal implementation.
-
-- State required inputs, identity evidence, authorization obligations, and configuration.
-- Describe outputs, business refusals, operational failures, and uncertain outcomes separately.
-- Define replay, idempotency, and cancellation guarantees only where agreed.
-- Label proposed signatures and examples; they do not establish implemented exports.
-- Keep transport, execution style, and resource requirements explicit when they affect callers.
-- Link domain rules and architecture guarantees instead of redefining them.
+Declaration syntax, offer rules, validation, and identifier inference are in [[catalog|Plans and Features]].
 
 ## Related views
 

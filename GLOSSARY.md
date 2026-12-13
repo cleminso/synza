@@ -52,7 +52,7 @@ A specific version of a plan.
 The conditions under which a plan version offers a feature.
 
 **Group**:
-A set of mutually exclusive plans.
+A set of Plans with mutually exclusive subscription assignments. One-time purchases are outside this restriction.
 
 ### Access and allowances
 
@@ -98,12 +98,8 @@ A saved payment instrument, such as a card.
 **Webhook**:
 A notification that a payment provider sends about an event.
 
-_Distinguish from_: An App event from Synza.
-
-**App event**:
-A notification from Synza about an accepted subscription lifecycle change.
-
-_Distinguish from_: A payment provider's Webhook.
+**Host handler**:
+A host-supplied function that reacts to supported Synza billing changes.
 
 ### Platform integration
 

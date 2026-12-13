@@ -1,43 +1,37 @@
 # Domain
 
-This view defines valid billing relationships, decisions, and outcomes. It answers: what must remain true when billing state changes?
+This view defines valid billing relationships, decisions, and outcomes.
 
 ## Contents
 
-The topic contracts own business rules. This index owns guidance for writing them.
+The topic contracts own business rules.
 
 - [Responsibility map](#responsibility-map)
-- [[customers|Customers]] — Billing identity, ownership, and provider associations.
-- [[catalog|Catalog]] — Features, plans, versions, groups, and plan feature terms.
-- [[subscriptions|Subscriptions]] — Plan assignments and access transitions.
-- [[purchases|Purchases]] — Captured selection intent, operation identity, replay, and retention.
-- [[allowances|Allowances]] — Entitlements, consumption, balances, and reset rules.
+- [[customer|Customers]] — Save, local reads, Free defaults, optional provider synchronization, and Delete.
+- [[catalog|Plans and Features]] — Define offers, prices, Groups, and defaults; publish and select matching versions.
+- [[subscription|Subscriptions]] — Start, renewal, mapped trial access, Change, End/Free fallback, Resume, and payment continuation.
+- [[purchase|One-time purchases]] — Plan-based payment and grants, with host-owned licensing and recharge policy.
+- [[entitlement|Entitlements and usage]] — Check access, report usage, combine recurring and purchased units, and reset allowances.
+- [[invoice|Invoices]] — Synchronize invoice observations, list summaries, and expose payment attention.
+- [[paymentMethod|Payment methods]] — Synchronize saved instruments, preserve detachment, and list summaries.
+- [[activity|Billing activity]] — Operator inspection, selected activity history, operational metrics, and retention.
 
 ## Responsibility map
 
-Use this map to find concepts and actions. The action lookups include agreed targets, not only implemented operations, and link to their implementation ledgers.
+Use this map to find rule owners. It does not establish implementation progress.
 
-| Responsibility | Main concepts | Action lookup |
-| --- | --- | --- |
-| Customers | Customer, profile, Free defaults, removal | [[customers#Actions]] |
-| Catalog | Feature, Plan, Plan version, Group, inclusion terms | [[catalog#Actions]] |
-| Subscriptions | Exact-version assignment, accepted coverage, confirmed future-purchase relation | [[subscriptions#Actions]] |
-| Purchases | Captured selection intent, future target/boundary, request identity, retained outcome | [[purchases#Actions]] |
-| Allowances | Entitlement, effective access, usage, balance, reset interval | [[allowances#Actions]] |
+| Responsibility         | Main concepts                                                                         | Action lookup                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Customers              | Customer, profile, Free defaults, reads, removal                                      | [[customer#Contents]]                                                           |
+| Catalog                | Feature, Plan, Plan version, Group, inclusion terms                                   | [[catalog#Actions]]                                                             |
+| Subscriptions          | Exact-version assignment, lifecycle eligibility, pending intent, provider correlation | [[subscription#Contents]]                                                       |
+| Purchases              | One-time payment, continuation, grants, purchase reads                                | [[purchase#Contents]]                                                           |
+| Entitlements and usage | Entitlement, effective access, usage, balance, reset interval                         | [[entitlement#Contents]], [[subscription#Change a Plan#Replacement allowances]] |
+| Invoices               | Invoice observations, display summaries, draft deletion, payment attention            | [[invoice#Contents]]                                                            |
+| Payment methods        | Saved instruments, Customer associations, terminal detachment, summaries              | [[paymentMethod#Contents]]                                                      |
+| Billing activity       | Current-state inspection, selected occurrences, operational metrics, and retention    | [[activity#Actions]]                                                            |
 
-These responsibilities do not require separate services or one folder per concept. Purchase work belongs within Subscriptions; it does not introduce another billing entity.
-
-[[billingReads#Financial responsibilities|Financial responsibilities]] covers basic invoices, payment verification, and saved methods.
-
-## Rules
-
-Describe the business decision before choosing its implementation.
-
-- Use the [glossary](../../GLOSSARY.md) for term meanings; define relationships and rules here.
-- State the intent, relevant facts, invariant, accepted outcome, and business refusal.
-- Describe state transitions and which changes must happen together.
-- Use concrete examples to distinguish valid and invalid outcomes.
-- Keep storage layout, provider SDK details, and API syntax in their owning views.
+[[webhook]] routes provider events to these owners. [[stripe#Verification by operation]] defines provider evidence for payment and lifecycle decisions.
 
 ## Related views
 
