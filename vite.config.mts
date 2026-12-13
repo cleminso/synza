@@ -1,4 +1,7 @@
 import { defineConfig } from "vite-plus";
+import type { AllowWarnDeny } from "vite-plus/lint";
+
+import traitRules from "./oxlint/rules.json" with { type: "json" };
 
 export default defineConfig({
   fmt: {
@@ -27,6 +30,17 @@ export default defineConfig({
   },
   lint: {
     options: { typeAware: true },
+    overrides: [
+      {
+        files: ["packages/synza/**/*.{ts,mts}", "packages/stripe/**/*.{ts,mts}"],
+        rules: Object.fromEntries(
+          traitRules.rules.map(({ rule, severity, options }) => [
+            rule,
+            [severity as AllowWarnDeny, ...options],
+          ]),
+        ),
+      },
+    ],
     rules: {
       "typescript/await-thenable": "error",
       "typescript/no-explicit-any": "error",

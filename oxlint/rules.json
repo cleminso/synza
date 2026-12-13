@@ -1,0 +1,26 @@
+{
+  "rules": [
+    {
+      "trait": "dispatch-unions-exhaustively",
+      "rule": "typescript/switch-exhaustiveness-check",
+      "severity": "error",
+      "covers": "part",
+      "checks": "A switch over a closed union must handle each case explicitly.",
+      "options": [{ "considerDefaultExhaustiveForUnions": false }]
+    },
+    {
+      "trait": "read-time-and-randomness-through-effect",
+      "rule": "no-restricted-properties",
+      "severity": "error",
+      "covers": "part",
+      "checks": "Direct access to the listed clock and random sources.",
+      "options": [
+        { "object": "Date", "property": "now", "message": "Use Clock.currentTimeMillis." },
+        { "object": "Math", "property": "random", "message": "Use Random.next." },
+        { "object": "crypto", "property": "randomUUID", "message": "Use SecureRandom." },
+        { "object": "crypto", "property": "getRandomValues", "message": "Use SecureRandom." },
+        { "object": "crypto", "property": "randomBytes", "message": "Use SecureRandom." }
+      ]
+    }
+  ]
+}
