@@ -12,7 +12,8 @@
     "./schema": "./src/schema.ts"
   },
   "dependencies": {
-    "synza": "workspace:*"
+    "synza": "workspace:*",
+    "stripe": "^23.3.0"
   },
   "devDependencies": {
     "effect": "catalog:",

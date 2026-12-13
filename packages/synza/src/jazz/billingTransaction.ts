@@ -1,9 +1,6 @@
 import { Effect, Predicate } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
-// @lat: [[storage#Jazz transaction acceptance]]
-// Retry only confirmed conflicts. An uncertain result does not justify repeating effects.
-// Keep provider calls out of the callback: each retry reruns the database decision.
 export function billingTransaction<A, E>(
   db: JazzDb,
   body: (tx: JazzTransaction) => Effect.Effect<A, E>,
