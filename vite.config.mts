@@ -32,7 +32,7 @@ export default defineConfig({
     options: { typeAware: true },
     overrides: [
       {
-        files: ["packages/synza/**/*.{ts,mts}", "packages/stripe/**/*.{ts,mts}"],
+        files: ["packages/**/*.{ts,mts}"],
         rules: Object.fromEntries(
           traitRules.rules.map(({ rule, severity, options }) => [
             rule,

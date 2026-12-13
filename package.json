@@ -14,11 +14,11 @@
   ],
   "type": "module",
   "scripts": {
-    "check": "pnpm fmt:check && tsrs --noEmit && effect-tsgo diagnostics --project tsconfig.json --strict && pnpm lint && vp test --run --exclude 'packages/cli/**' --exclude 'demo/**' && lat check",
+    "check": "pnpm fmt:check && tsrs --noEmit && effect-tsgo diagnostics --project tsconfig.json --strict && pnpm lint && vp test --run --exclude 'demo/**' && lat check",
     "test": "vp test",
     "fmt": "vp fmt",
-    "fmt:check": "vp fmt --check . '!packages/cli/**' '!demo/**'",
-    "lint": "vp lint . --ignore-pattern 'packages/cli/**' --ignore-pattern 'demo/**'"
+    "fmt:check": "vp fmt --check . '!demo/**'",
+    "lint": "vp lint . --ignore-pattern 'demo/**'"
   },
   "devDependencies": {
     "@effect/tsgo": "catalog:",
