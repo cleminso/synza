@@ -67,7 +67,7 @@ Consult references for concrete questions, not as templates. Use Better Auth for
 - Follow [document ownership](lat.md/lat.md#document-ownership). Load `lat-md` before editing Lat.
 - Lat citations are optional project-wide. Agents must cite the owning section beside each new or changed operation or test that implements or verifies a non-obvious billing rule. Use `// @lat: [[topic#Section]]`. Avoid duplicate citations and file-level lists.
 - Run `lat check` after changing Lat or its references. Verify that the cited behavior matches the contract with focused checks. A valid link alone proves no behavior.
-- Break down only the active outcome in [Todo](todo.md/index.md#work-method). Link to Lat instead of copying rules. Record progress, blockers, and verification evidence.
+- Update the existing [Todo capability](todo.md/index.md#work-method) when its status, evidence, or blockers change. Link to Lat. Skip routine progress comments, copied checklists, and placeholder `TODO`s in source.
 - Write terse Simplified Technical English. Preserve technical identifiers.
 
 ## Voice
