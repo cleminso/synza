@@ -4,6 +4,7 @@ import { Effect } from "effect";
 import { createJiti } from "jiti";
 
 import type { SynzaConfig } from "synza";
+import { validatePlans } from "synza/catalog";
 import { resolveSynzaDefinition } from "synza/plugin";
 
 export class GenerationError extends Error {
@@ -13,24 +14,14 @@ export class GenerationError extends Error {
 
 export const loadConfiguration = Effect.fn("synza.loadConfiguration")(function* (file: string) {
   const config = resolve(file);
-  type LoadedConfiguration = {
-    configuration: Record<string, unknown>;
-    validateCatalog: (plans: SynzaConfig["plans"]) => void;
-  };
-  const loaded = yield* Effect.tryPromise({
-    try: async () => {
+  const imported = yield* Effect.tryPromise({
+    try: () => {
       const jiti = createJiti(config, {
         moduleCache: false,
         fsCache: false,
-
         interopDefault: false,
       });
-      return (await jiti.evalModule(
-        `import * as configuration from ${JSON.stringify(config)};
-         export { configuration };
-         export { validateCatalog } from "synza/effect";`,
-        { filename: `${config}.synza-cli.ts`, async: true },
-      )) as LoadedConfiguration;
+      return jiti.import<Record<string, unknown>>(config);
     },
     catch: (cause) =>
       new GenerationError(
@@ -40,7 +31,6 @@ export const loadConfiguration = Effect.fn("synza.loadConfiguration")(function* 
   });
   const billingOptions = yield* Effect.try({
     try: () => {
-      const imported = loaded.configuration;
       const options = Object.hasOwn(imported, "billingOptions")
         ? imported.billingOptions
         : Object.hasOwn(imported, "billing")
@@ -58,7 +48,7 @@ export const loadConfiguration = Effect.fn("synza.loadConfiguration")(function* 
       }
       if (!Array.isArray(options.plans)) throw new GenerationError("Plans must be an array.");
       try {
-        loaded.validateCatalog(options.plans);
+        validatePlans(options.plans);
       } catch (cause) {
         throw new GenerationError("Invalid billing catalog.", { cause });
       }
@@ -70,5 +60,5 @@ export const loadConfiguration = Effect.fn("synza.loadConfiguration")(function* 
         : new GenerationError("Invalid billing configuration.", { cause }),
   });
   const definition = yield* resolveSynzaDefinition(billingOptions);
-  return { billingOptions, definition, publicationTarget: loaded.configuration.publicationTarget };
+  return { billingOptions, definition, publicationTarget: imported.publicationTarget };
 });
