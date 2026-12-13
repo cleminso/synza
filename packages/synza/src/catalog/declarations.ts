@@ -1,5 +1,4 @@
-import * as BigDecimal from "effect/BigDecimal";
-import * as Schema from "effect/Schema";
+import { BigDecimal, Schema } from "effect";
 
 // @lat: [[catalog#Define Features]]
 const CatalogId = Schema.String.check(Schema.isPattern(/^[a-z0-9_-]{1,64}$/));
@@ -134,7 +133,7 @@ const PlanSchema = Schema.Struct({
   prices: Schema.optional(Schema.Array(Price).check(Schema.isNonEmpty())),
 });
 export interface Plan extends Schema.Struct.Type<typeof PlanSchema.fields> {}
-const validatePlanShape = Schema.decodeSync(PlanSchema);
+const validatePlanShape = Schema.decodeUnknownSync(PlanSchema);
 
 interface PlanInput extends Omit<Plan, "prices" | "includes"> {
   readonly includes?: readonly Inclusion[];
@@ -145,6 +144,22 @@ type DeclaredPlan<Id extends string, Includes extends readonly Inclusion[]> = Om
   Plan,
   "id" | "includes"
 > & { readonly id: Id; readonly includes: Includes };
+
+type DecodedInclusion<F extends Inclusion> = F extends MeteredInclusion
+  ? MeteredInclusion<F["id"], F["unit"]>
+  : BooleanFeature & { readonly id: F["id"] };
+
+type DecodedInclusions<Includes extends readonly Inclusion[]> = {
+  readonly [I in keyof Includes]: DecodedInclusion<Includes[I]>;
+};
+
+// Schema strips host fields. Keep identifier literals, not the input object types.
+export type DecodedPlans<Plans extends readonly Plan[]> = {
+  readonly [I in keyof Plans]: DeclaredPlan<
+    Plans[I]["id"],
+    DecodedInclusions<Plans[I]["includes"]>
+  >;
+};
 
 // @lat: [[catalog#Register Plans]]
 export function plan<const Id extends string, const Includes extends readonly Inclusion[]>(
@@ -168,10 +183,14 @@ export function plan(input: PlanInput): Plan {
 }
 
 // @lat: [[catalog#Validate declarations]]
-function validatePlan(input: Plan): Plan {
+function validatePlan(input: unknown): Plan {
   const plan = validatePlanShape(input);
   const { id, group, includes, prices } = plan;
-  if ("price" in input || "replacementPolicy" in input || "currency" in input) {
+  if (
+    typeof input === "object" &&
+    input !== null &&
+    ("price" in input || "replacementPolicy" in input || "currency" in input)
+  ) {
     throw new Error(`Unsupported Plan field on ${id}: price, replacementPolicy or currency`);
   }
   // @lat: [[catalog#Choose default Plans]]
@@ -194,13 +213,17 @@ function validatePlan(input: Plan): Plan {
   return plan;
 }
 
+export const validatePlans: (plans: readonly Plan[]) => readonly Plan[] = decodePlans;
+
 // @lat: [[catalog#Validate declarations]]
-export function validatePlans(plans: readonly Plan[]): void {
+export function decodePlans(plans: readonly unknown[]): readonly Plan[] {
+  const validated: Plan[] = [];
   const ids = new Set<string>();
   const defaults = new Set<string>();
   const features = new Map<string, Inclusion>();
   for (const input of plans) {
     const plan = validatePlan(input);
+    validated.push(plan);
     const { id, group, includes } = plan;
     if (ids.has(id)) throw new Error(`Duplicate Plan: ${id}`);
     ids.add(id);
@@ -217,4 +240,5 @@ export function validatePlans(plans: readonly Plan[]): void {
       features.set(inclusion.id, inclusion);
     }
   }
+  return validated;
 }

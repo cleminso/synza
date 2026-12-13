@@ -5,6 +5,12 @@ import { feature, plan, validatePlans } from "synza/catalog";
 const access = feature({ id: "access", kind: "boolean" });
 const credits = feature({ id: "credits", kind: "metered", unit: "credit" });
 
+// @lat: [[catalog#Validate declarations]]
+it("rejects non-Plan entries at compile time and at runtime", () => {
+  // @ts-expect-error The public validator accepts Plan declarations only.
+  expect(() => validatePlans([123])).toThrow();
+});
+
 // @lat: [[catalog#Define Features]]
 it("rejects invalid IDs, blank units, and forbidden Boolean fields", () => {
   expect(() => feature({ id: "Bad", kind: "boolean" })).toThrow();
@@ -201,7 +207,7 @@ it("accepts different allowances for the same Feature across Plans", () => {
       { amount: 100, interval: "year" },
     ],
   });
-  expect(() => validatePlans([free, pro])).not.toThrow();
+  expect(validatePlans([free, pro])).toEqual([free, pro]);
 });
 
 // @lat: [[catalog#Validate declarations]]
