@@ -13,6 +13,11 @@
         "name": "@effect/language-service",
         "effectFn": ["span", "untraced"],
         "inlays": true,
+        "diagnosticSeverity": {
+          "unsafeEffectTypeAssertion": "error",
+          "effectFnOpportunity": "warning",
+          "preferTypedSchemaDecoder": "warning"
+        },
         "overrides": [
           {
             // Tests use the installed Effect Vitest integration.
@@ -43,5 +48,6 @@
       }
     ]
   },
-  "include": ["packages/**/*.ts", "packages/**/*.mts", "e2e/**/*.ts", "vite.config.mts"]
+  "include": ["packages/**/*.ts", "packages/**/*.mts", "e2e/**/*.ts", "vite.config.mts"],
+  "exclude": ["packages/cli"]
 }

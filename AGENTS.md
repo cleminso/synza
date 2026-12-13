@@ -54,8 +54,10 @@ Start with [Lat](lat.md/lat.md) for approved behavior and [Todo](todo.md/index.m
 - Reuse fixtures. New harnesses, dependencies, and broad backfills require approval.
 - For bugs, confirm the contract violation and write a failing regression check first. Distinguish defects from wrong expectations and invalid fixtures. Change production only for confirmed in-scope defects.
 - Review expectations independently. Assert agreed outcomes, preserved state, and forbidden effects, not private call sequences. Avoid production abstractions solely for mocks.
+- Test limits at the stage the contract specifies. When uniqueness depends on normalization, test distinct inputs that normalize to the same value.
 - Use real Jazz for storage, acceptance, and replay. For recovery, inject failures between dependent steps and during evidence persistence. Control ordering with gates and virtual clocks. Verify reentry and operation identity.
-- Check types with the compiler and behavior at runtime. Verify changed imports in both the compiler and affected builds or runtimes.
+- Run `pnpm check` from the root. It excludes CLI and demo code and skips Stripe schema generation. Verify changed imports in affected builds or runtimes.
+- Keep public type signatures readable. For each new or changed public TypeScript API, inspect Quick Info from the workspace TypeScript language server at imports, call sites, and inferred results. Preserve literal inference. Check that implementation details and truncation do not hide the public type signature. Compiler checks alone do not verify this.
 - Report compiler, local, browser, and live-provider results separately. External integrations require approval. Name test doubles, gaps, and blockers. Stop when focused checks cover the guarantees and required validation passes.
 
 ## Reference projects

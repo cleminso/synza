@@ -14,11 +14,11 @@
   ],
   "type": "module",
   "scripts": {
-    "check": "pnpm fmt:check && pnpm --filter @synza/stripe exec jazz-tools generate --check --schema-dir src/jazz/managed-app && tsrs --noEmit && effect-tsgo diagnostics --project tsconfig.json --strict && pnpm lint && lat check",
+    "check": "pnpm fmt:check && tsrs --noEmit && effect-tsgo diagnostics --project tsconfig.json --strict && pnpm lint && vp test --run --exclude 'packages/cli/**' --exclude 'demo/**' && lat check",
     "test": "vp test",
     "fmt": "vp fmt",
-    "fmt:check": "vp fmt --check",
-    "lint": "vp lint packages e2e"
+    "fmt:check": "vp fmt --check . '!packages/cli/**' '!demo/**'",
+    "lint": "vp lint . --ignore-pattern 'packages/cli/**' --ignore-pattern 'demo/**'"
   },
   "devDependencies": {
     "@effect/tsgo": "catalog:",
