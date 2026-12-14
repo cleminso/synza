@@ -331,11 +331,12 @@ Optional setup-mode Checkout can save a suitable method before End. Setup neithe
 
 Synchronization updates the recorded Stripe Customer; profile changes preserve its association. If no Stripe Customer ID is recorded, create one with the accepted profile, metadata, and native Customer correlation.
 
-- Use bounded SDK retries within the call. Retries use the same key and parameters.
+- Use bounded [[stripe#Remote execution and local acceptance|SDK retries]] within the call.
+- If the SDK fails to create or update a Customer, report `OUTCOME_UNKNOWN` and retain the provider error. A failed retry does not rule out earlier success.
 - A later call may attempt creation again when no association was saved. Interruption or concurrent calls can leave extra Stripe Customers.
 - Verify exclusive ownership before binding. Atomically recheck that the native Customer exists. Keep an already accepted association; a competing result must not replace it or become a payment target.
 - Explicit [[simulation|billing simulation]] supplies `test_clock` under [[stripe#Test clocks]].
-- A provider failure does not roll back the accepted local profile. Report the synchronization error.
+- Report synchronization errors without rolling back the accepted local profile.
 
 Reserve `synza_` metadata keys for internal correlation. Reject host collisions at the adapter boundary before provider mutation, without invalidating accepted provider-independent local Save.
 
@@ -351,7 +352,7 @@ Optional observed Stripe email and name support diagnosis. They do not replace t
 
 Delete the recorded Stripe Customer through the configured client. Send no CREATE or profile UPDATE. [[customerLifecycle#Delete acceptance]] owns final local acceptance.
 
-Confirm the returned identity and deletion, or retrieve the same identity after a lost response. Deletion cancels active subscriptions.
+Confirm deletion of the recorded Stripe Customer. If DELETE fails, retrieve the same Customer. Report `OUTCOME_UNKNOWN` unless deletion or absence is verified. Deletion cancels active subscriptions.
 
 The Stripe Customer must belong exclusively to its Synza billing owner. During cleanup, Synza sends no request to create, pay, or void an invoice or to issue a refund. [[customer#Delete a Customer]] owns other limits.
 

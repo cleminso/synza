@@ -21,7 +21,7 @@
         "overrides": [
           {
             // Tests use the installed Effect Vitest integration.
-            "include": ["packages/synza/test/**/*.ts"],
+            "include": ["packages/synza/test/**/*.ts", "packages/stripe/test/**/*.ts"],
             "options": {
               "allowedUnstableApis": ["@effect/vitest#it"]
             }
