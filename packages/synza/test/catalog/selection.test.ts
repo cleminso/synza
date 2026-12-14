@@ -29,7 +29,7 @@ const pro = plan({
   includes: free.includes,
 });
 
-// @lat: [[catalog#Purchase selection]]
+// @lat: [[catalog#Publish and update Plans#Purchase selection]]
 it.effect("selects the host's exact terms in shared history without publishing changes", () =>
   Effect.gen(function* () {
     const db = yield* database;
@@ -63,7 +63,7 @@ it.effect("selects the host's exact terms in shared history without publishing c
   }),
 );
 
-// @lat: [[catalog#Purchase selection]]
+// @lat: [[catalog#Publish and update Plans#Purchase selection]]
 // @lat: [[catalog#Choose default Plans]]
 it.effect("selects identical Free offers by Plan ID without making either a default", () =>
   Effect.gen(function* () {
@@ -142,7 +142,7 @@ it.effect(
     }),
 );
 
-// @lat: [[catalog#Purchase selection]]
+// @lat: [[catalog#Publish and update Plans#Purchase selection]]
 it.effect("distinguishes unavailable evidence, missing mappings and accepted one-time terms", () =>
   Effect.gen(function* () {
     const db = yield* database;

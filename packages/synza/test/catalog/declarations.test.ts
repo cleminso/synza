@@ -143,16 +143,8 @@ it("requires a single one-time price without a cycle count", () => {
 });
 
 // @lat: [[catalog#Set prices and billing cycles]]
-it("rejects singular price and empty prices instead of declaring a Free Plan", () => {
-  const legacy = { id: "legacy", price: { amount: 1 } };
-  expect(() => plan(legacy)).toThrow(/Unsupported Plan field/);
+it("rejects empty prices instead of declaring a Free Plan", () => {
   expect(() => plan({ id: "empty", prices: [] })).toThrow(/prices/);
-});
-
-// @lat: [[catalog#Validate declarations]]
-it("rejects a replacement policy on a Plan", () => {
-  const input = { id: "free", replacementPolicy: "replace" };
-  expect(() => plan(input)).toThrow(/Unsupported Plan field/);
 });
 
 // @lat: [[catalog#Validate declarations]]
@@ -189,6 +181,56 @@ it("rejects a second default in the same Group", () => {
   expect(() => validatePlans([free, pro])).toThrow(/Duplicate default/);
 });
 
+// @lat: [[catalog#Validate declarations]]
+it("rejects unsupported Plan fields even when inherited or non-enumerable", () => {
+  class Legacy {
+    id = "premium";
+    includes = [];
+    get price() {
+      return { amount: 5 };
+    }
+  }
+  const hidden = Object.defineProperty({ id: "free", includes: [] }, "replacementPolicy", {
+    value: "replace",
+  });
+  const plain = { id: "free", includes: [] };
+  for (const input of [
+    new Legacy(),
+    hidden,
+    { ...plain, price: { amount: 1 } },
+    { ...plain, replacementPolicy: "replace" },
+  ]) {
+    expect(() => validatePlans([input])).toThrow(/Unsupported Plan field/);
+    expect(() => plan(input)).toThrow(/Unsupported Plan field/);
+  }
+});
+
+// @lat: [[catalog#Choose default Plans]]
+it("preserves a default and Group supplied by prototype getters", () => {
+  class DefaultPlan {
+    id = "free";
+    get default() {
+      return true;
+    }
+    get group() {
+      return "base";
+    }
+  }
+  expect(plan(new DefaultPlan())).toMatchObject({ default: true, group: "base" });
+});
+
+// @lat: [[catalog#Register Plans]]
+it("preserves declared identifiers through validation without exposing host fields", () => {
+  const usage = { ...credits({ limit: 1, reset: "day" }), label: "Usage" };
+  const validated = validatePlans([{ id: "free", includes: [usage] }, plan({ id: "basic" })]);
+  expectTypeOf(validated[0].id).toEqualTypeOf<"free">();
+  expectTypeOf(validated[1].id).toEqualTypeOf<"basic">();
+  expectTypeOf<(typeof validated)[number]["includes"][number]["id"]>().toEqualTypeOf<"credits">();
+  const [configured] = validated[0].includes;
+  expectTypeOf(configured).not.toHaveProperty("label");
+  expect(configured).not.toHaveProperty("label");
+});
+
 // @lat: [[catalog#Register Plans]]
 it("infers declared IDs without promising optional inclusions", () => {
   const optional = (enabled: boolean) =>
@@ -219,28 +261,18 @@ it("rounds decimal ties up and enforces the amount bounds before rounding", () =
 });
 
 // @lat: [[catalog#Include Features in Plans]]
-it("accepts different allowances for the same Feature across Plans", () => {
+it("allows different limits and resets for the same Feature across Plans", () => {
   const free = plan({ id: "free", includes: [credits({ limit: 1, reset: "day" })] });
   const pro = plan({
     id: "pro",
     includes: [credits({ limit: 100, reset: "month" })],
-    prices: [
-      { amount: 10, interval: "month" },
-      { amount: 100, interval: "year" },
-    ],
+    prices: [{ amount: 10, interval: "month" }],
   });
   expect(validatePlans([free, pro])).toEqual([free, pro]);
 });
 
 // @lat: [[catalog#Validate declarations]]
-it("rejects duplicate Plan IDs even when the terms differ", () => {
-  const first = plan({ id: "free" });
-  const second = plan({ id: "free", includes: [access()] });
-  expect(() => validatePlans([first, second])).toThrow(/Duplicate Plan/);
-});
-
-// @lat: [[catalog#Validate declarations]]
-it("rejects duplicate Plan IDs even if the ID getter changes", () => {
+it("rejects duplicate Plan IDs despite different terms and a changing ID getter", () => {
   let id = "free";
   const duplicate = {
     get id() {
@@ -248,24 +280,20 @@ it("rejects duplicate Plan IDs even if the ID getter changes", () => {
       id = "pro";
       return current;
     },
-    includes: [],
+    includes: [access()],
   };
   const free = plan({ id: "free" });
   expect(() => validatePlans([free, duplicate])).toThrow(/Duplicate Plan: free/);
 });
 
 // @lat: [[catalog#Validate declarations]]
-it("rejects conflicting kinds for the same Feature ID across Plans", () => {
+it("rejects a different kind or unit for the same Feature ID across Plans", () => {
   const flag = feature({ id: "credits", kind: "boolean" });
-  const free = plan({ id: "free", includes: [flag()] });
-  const pro = plan({ id: "pro", includes: [credits({ limit: 1, reset: "day" })] });
-  expect(() => validatePlans([free, pro])).toThrow(/Conflicting Feature/);
-});
-
-// @lat: [[catalog#Validate declarations]]
-it("rejects conflicting units for the same Feature ID across Plans", () => {
   const tokens = feature({ id: "credits", kind: "metered", unit: "token" });
-  const free = plan({ id: "free", includes: [credits({ limit: 1, reset: "day" })] });
-  const other = plan({ id: "other", includes: [tokens({ limit: 1, reset: "day" })] });
-  expect(() => validatePlans([free, other])).toThrow(/Conflicting Feature/);
+  const allowance = { limit: 1, reset: "day" } as const;
+  const free = plan({ id: "free", includes: [credits(allowance)] });
+  for (const inclusion of [flag(), tokens(allowance)]) {
+    const other = plan({ id: "other", includes: [inclusion] });
+    expect(() => validatePlans([free, other])).toThrow(/Conflicting Feature/);
+  }
 });

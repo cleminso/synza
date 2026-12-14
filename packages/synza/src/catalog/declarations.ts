@@ -171,24 +171,30 @@ export function plan<
   const Includes extends readonly Inclusion[] = readonly [],
 >(
   input: PlanInput & { readonly id: Id; readonly includes?: Includes },
-): DeclaredPlan<Id, Includes | readonly []>;
+): DeclaredPlan<Id, NoInfer<Includes> | readonly []>;
 export function plan(input: PlanInput): Plan {
-  const { prices, includes = [], ...fields } = input;
-  return validatePlan({
-    ...fields,
-    includes,
-    ...(prices === undefined ? {} : { prices: prices.map(normalizePrice) }),
-  });
+  const { prices, includes = [] } = input;
+  return validatePlan(
+    {
+      id: input.id,
+      ...("name" in input && { name: input.name }),
+      ...("group" in input && { group: input.group }),
+      ...("default" in input && { default: input.default }),
+      includes,
+      ...(prices === undefined ? {} : { prices: prices.map(normalizePrice) }),
+    },
+    input,
+  );
 }
 
 // @lat: [[catalog#Validate declarations]]
-function validatePlan(input: unknown): Plan {
+function validatePlan(input: unknown, source = input): Plan {
   const plan = validatePlanShape(input);
   const { id, group, includes, prices } = plan;
   if (
-    typeof input === "object" &&
-    input !== null &&
-    ("price" in input || "replacementPolicy" in input || "currency" in input)
+    typeof source === "object" &&
+    source !== null &&
+    ("price" in source || "replacementPolicy" in source || "currency" in source)
   ) {
     throw new Error(`Unsupported Plan field on ${id}: price, replacementPolicy or currency`);
   }
@@ -212,7 +218,12 @@ function validatePlan(input: unknown): Plan {
   return plan;
 }
 
-export const validatePlans: (plans: readonly Plan[]) => readonly Plan[] = decodePlans;
+export function validatePlans<const Plans extends readonly Plan[]>(
+  plans: Plans,
+): DecodedPlans<Plans>;
+export function validatePlans(plans: readonly Plan[]): readonly Plan[] {
+  return decodePlans(plans);
+}
 
 class InvalidCatalog extends Data.TaggedError("InvalidCatalog")<{ cause: unknown }> {}
 

@@ -7,12 +7,9 @@ import type {
 } from "#jazz/bindings/jazz.generated.ts";
 
 import { decodePlansEffect, type Plan } from "./declarations.ts";
-import { findConflictingInclusion, loadVersionInclusions, matchesVersion } from "./versions.ts";
+import { type BillingChoice, compareVersion, sameBillingChoice } from "./versions.ts";
 
 type CatalogTables = Pick<typeof app, "synza_plan_version" | "synza_plan_feature">;
-type BillingChoice =
-  | { readonly interval: "once"; readonly intervalCount?: never }
-  | { readonly interval: "month" | "year"; readonly intervalCount: number };
 
 // Supply a fresh snapshot per transaction attempt. An empty list means no accepted
 // mappings for that version. A missing key means its evidence is unavailable.
@@ -22,17 +19,12 @@ class ReadinessUnavailable extends Data.TaggedError("ReadinessUnavailable")<{
   planVersionId: string;
 }> {}
 
-// @lat: [[catalog#Purchase selection]]
+// @lat: [[catalog#Publish and update Plans#Purchase selection]]
 function coversAllChoices(choices: readonly BillingChoice[], accepted: readonly BillingChoice[]) {
-  return choices.every((choice) =>
-    accepted.some(
-      (mapping) =>
-        mapping.interval === choice.interval && mapping.intervalCount === choice.intervalCount,
-    ),
-  );
+  return choices.every((choice) => accepted.some((mapping) => sameBillingChoice(choice, mapping)));
 }
 
-// @lat: [[catalog#Purchase selection]]
+// @lat: [[catalog#Publish and update Plans#Purchase selection]]
 const selectVersion = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: CatalogTables,
@@ -44,10 +36,8 @@ const selectVersion = Effect.fnUntraced(function* (
     tables.synza_plan_version.where({ planId: plan.id }).orderBy("version", "desc"),
   );
   for (const version of versions) {
-    const inclusions = yield* loadVersionInclusions(tx, tables, version.id);
-
-    if (!matchesVersion(plan, currency, { ...version, inclusions })) continue;
-    if (Option.isSome(findConflictingInclusion(plan, inclusions))) continue;
+    const comparison = yield* compareVersion(tx, tables, plan, currency, version);
+    if (comparison !== "match") continue;
 
     if (plan.prices) {
       const accepted = mappings?.get(version.id);
@@ -67,7 +57,7 @@ const selectVersion = Effect.fnUntraced(function* (
   return Option.none();
 });
 
-// @lat: [[catalog#Purchase selection]]
+// @lat: [[catalog#Publish and update Plans#Purchase selection]]
 export const selectOffer = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: CatalogTables,

@@ -10,12 +10,7 @@ import type {
 } from "#jazz/bindings/jazz.generated.ts";
 
 import { decodePlansEffect, type Inclusion, type Plan } from "./declarations.ts";
-import {
-  conflictsWithFeature,
-  findConflictingInclusion,
-  loadVersionInclusions,
-  matchesVersion,
-} from "./versions.ts";
+import { compareVersion, conflictsWithFeature } from "./versions.ts";
 
 type CatalogApp = Pick<
   typeof app,
@@ -53,13 +48,11 @@ const retainPlanInTransaction = Effect.fnUntraced(function* (
     tables.synza_plan_version.where({ planId: plan.id }).orderBy("version", "desc"),
   );
   if (Option.isSome(latest)) {
-    const inclusions = yield* loadVersionInclusions(tx, tables, latest.value.id);
-    if (matchesVersion(plan, currency, { ...latest.value, inclusions })) {
-      // A competing publisher can define a Feature after catalog preflight.
-      const conflict = findConflictingInclusion(plan, inclusions);
-      if (Option.isSome(conflict))
-        return yield* new FeatureConflict({ featureId: conflict.value.id });
-      return latest.value;
+    const comparison = yield* compareVersion(tx, tables, plan, currency, latest.value);
+    if (comparison === "match") return latest.value;
+    // A competing publisher can define a Feature after catalog preflight.
+    if (comparison !== "different") {
+      return yield* new FeatureConflict({ featureId: comparison.conflictingFeatureId });
     }
   }
 

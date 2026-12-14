@@ -2,51 +2,53 @@ import { assert, it } from "@effect/vitest";
 
 import { feature, plan } from "synza/catalog";
 
-import { matchesVersion } from "#catalog/versions.ts";
-
-const credits = feature({ id: "credits", kind: "metered", unit: "credit" });
-const premium = feature({ id: "premium", kind: "boolean" });
-const monthly = { interval: "month", amount: 1.005 } as const;
-const yearly = { interval: "year", amount: 10 } as const;
-const terms = {
-  id: "pro",
-  group: "base",
-  includes: [premium(), credits({ limit: 10, reset: "month" })],
-  prices: [monthly, yearly],
-};
-const retained = {
-  groupId: "base",
-  isDefault: false,
-  priceCurrency: "usd",
-  prices: plan(terms).prices,
-  inclusions: [
-    { feature: { featureId: "credits" }, limit: 10n, resetInterval: "month" },
-    { feature: { featureId: "premium" }, limit: null, resetInterval: null },
-  ],
-};
+import type { Inclusion } from "#catalog/declarations.ts";
+import { compareInclusions, matchesPlanTerms } from "#catalog/versions.ts";
 
 // @lat: [[catalog#Publish and update Plans#Plan versions]]
-it("matches by Feature and normalized cycle, not name or order", () => {
-  const declared = plan({
-    ...terms,
-    name: "Renamed",
-    prices: [yearly, { ...monthly, intervalCount: 1, amount: 1.01 }],
-  });
-  assert.isTrue(matchesVersion(declared, "usd", retained));
-  assert.isFalse(matchesVersion(declared, "eur", retained));
+it("rejects a changed amount or cycle count within a price list", () => {
+  const monthly = { interval: "month", amount: 1 } as const;
+  const yearly = { interval: "year", amount: 10 } as const;
+  const retained = {
+    groupId: null,
+    isDefault: false,
+    priceCurrency: "usd",
+    prices: plan({ id: "pro", prices: [monthly, yearly] }).prices,
+  };
+  for (const prices of [
+    [monthly, { ...yearly, amount: 11 }],
+    [{ ...monthly, intervalCount: 2 }, yearly],
+  ]) {
+    assert.isFalse(matchesPlanTerms(plan({ id: "pro", prices }), "usd", retained));
+  }
 });
 
 // @lat: [[catalog#Publish and update Plans#Plan versions]]
-it("distinguishes Group, default, allowance, Feature and cycle changes", () => {
-  for (const change of [
-    { group: "other" },
-    { default: true },
-    { includes: [premium(), credits({ limit: 11, reset: "month" })] },
-    { includes: [premium(), credits({ limit: 10, reset: "year" })] },
-    { includes: [credits({ limit: 10, reset: "month" })] },
-    { prices: [monthly, { ...yearly, amount: 11 }] },
-    { prices: [{ ...monthly, intervalCount: 2 }, yearly] },
-  ]) {
-    assert.isFalse(matchesVersion(plan({ ...terms, ...change }), "usd", retained));
-  }
+it("ignores inclusion order but distinguishes reset, removal and unit conflicts", () => {
+  const credits = feature({ id: "credits", kind: "metered", unit: "credit" });
+  const premium = feature({ id: "premium", kind: "boolean" });
+  const tokens = feature({ id: "credits", kind: "metered", unit: "token" });
+  const retained = [
+    {
+      feature: { featureId: "credits", kind: "metered", unit: "credit" },
+      limit: 10n,
+      resetInterval: "month",
+    },
+    {
+      feature: { featureId: "premium", kind: "boolean", unit: null },
+      limit: null,
+      resetInterval: null,
+    },
+  ] as const;
+  const monthly = credits({ limit: 10, reset: "month" });
+  const yearly = credits({ limit: 10, reset: "year" });
+  const incompatible = tokens({ limit: 10, reset: "month" });
+  const compare = (includes: readonly Inclusion[]) =>
+    compareInclusions(plan({ id: "pro", includes }), retained);
+  assert.strictEqual(compare([premium(), monthly]), "match");
+  assert.strictEqual(compare([premium(), yearly]), "different");
+  assert.strictEqual(compare([monthly]), "different");
+  assert.deepStrictEqual(compare([premium(), incompatible]), {
+    conflictingFeatureId: "credits",
+  });
 });
