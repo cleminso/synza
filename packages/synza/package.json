@@ -19,7 +19,7 @@
     "./error": "./src/errors/index.ts",
     "./jazz": "./src/jazz/index.ts",
     "./http": "./src/transport/index.ts",
-    "./plugin": "./src/setup/synza.plugin.ts"
+    "./plugin": "./src/setup/plugin.ts"
   },
   "devDependencies": {
     "effect": "catalog:",
