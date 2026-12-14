@@ -2,7 +2,17 @@ import { Data, Result } from "effect";
 
 import type { SynzaPlanFeatureResetInterval } from "#jazz/bindings/jazz.generated.ts";
 
-export class InvalidAllowancePeriod extends Data.TaggedError("InvalidAllowancePeriod") {}
+type PeriodField = "activatedAt" | "nextResetAt" | "now";
+
+export class InvalidAllowancePeriod extends Data.TaggedError("InvalidAllowancePeriod")<{
+  entitlementId?: string;
+  field: PeriodField;
+  message: string;
+}> {}
+
+function invalid(field: PeriodField, message: string) {
+  return Result.fail(new InvalidAllowancePeriod({ field, message }));
+}
 
 const utcDay = (date: Date) => Math.floor(date.getTime() / 86_400_000);
 
@@ -44,7 +54,7 @@ export function firstResetAt(
   const resetAt = boundary(activatedAt, interval, 1);
   return resetAt > activatedAt
     ? Result.succeed(resetAt)
-    : Result.fail(new InvalidAllowancePeriod());
+    : invalid("activatedAt", "Use an activation date with a representable first reset.");
 }
 
 // @lat: [[allowance#Stored period marker]]
@@ -53,18 +63,36 @@ export function currentPeriod(
   interval: SynzaPlanFeatureResetInterval,
   nextResetAt: Date,
   now: Date,
-): Result.Result<{ readonly resetAt: Date; readonly resetDue: boolean }, InvalidAllowancePeriod> {
-  if (!(now >= activatedAt && nextResetAt > activatedAt)) {
-    return Result.fail(new InvalidAllowancePeriod());
-  }
+): Result.Result<
+  { readonly start: Date; readonly resetAt: Date; readonly resetDue: boolean },
+  InvalidAllowancePeriod
+> {
+  if (Number.isNaN(activatedAt.getTime()))
+    return invalid("activatedAt", "Restore the accepted activation date.");
+  if (!(now >= activatedAt))
+    return invalid("now", "Check the billing clock against the activation date.");
   const storedIndex = boundaryIndex(activatedAt, interval, nextResetAt);
-  if (boundary(activatedAt, interval, storedIndex).getTime() !== nextResetAt.getTime()) {
-    return Result.fail(new InvalidAllowancePeriod());
+  if (
+    !(nextResetAt > activatedAt) ||
+    boundary(activatedAt, interval, storedIndex).getTime() !== nextResetAt.getTime()
+  ) {
+    return invalid(
+      "nextResetAt",
+      "Restore the stored period's exact reset boundary after activation.",
+    );
   }
 
   const index = boundaryIndex(activatedAt, interval, now);
   const candidate = boundary(activatedAt, interval, index);
-  const resetAt = candidate > now ? candidate : boundary(activatedAt, interval, index + 1);
-  if (!(nextResetAt <= resetAt)) return Result.fail(new InvalidAllowancePeriod());
-  return Result.succeed({ resetAt, resetDue: nextResetAt < resetAt });
+  const upcoming = candidate > now;
+  const resetAt = upcoming ? candidate : boundary(activatedAt, interval, index + 1);
+  if (Number.isNaN(resetAt.getTime()))
+    return invalid("now", "Check that the billing clock permits a representable next reset.");
+  if (nextResetAt > resetAt)
+    return invalid(
+      "nextResetAt",
+      "Stored period is ahead. Verify the billing clock before retrying. Do not rewind accounting.",
+    );
+  const start = upcoming ? boundary(activatedAt, interval, index - 1) : candidate;
+  return Result.succeed({ start, resetAt, resetDue: nextResetAt < resetAt });
 }

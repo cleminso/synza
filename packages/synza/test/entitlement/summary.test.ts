@@ -130,53 +130,60 @@ it.effect("uses accepted eligibility and stops access at the cutoff and after as
 );
 
 // @lat: [[entitlement#Check Feature access]]
-for (const scenario of [
-  "duplicate assignment allocation",
-  "one-time assignment",
-  "missing activation",
-  "invalid Boolean unit",
-]) {
-  it.effect(`rejects ${scenario}`, () =>
+for (const [scenario, field, eligibility = "eligible"] of [
+  ["duplicate assignment allocation", "featureId"],
+  ["one-time assignment", "prices"],
+  ["one-time assignment", "prices", "ineligible"],
+  ["missing activation", "activatedAt"],
+  ["invalid Boolean unit", "unit"],
+] as const) {
+  it.effect(`rejects ${scenario} (${eligibility})`, () =>
     Effect.gen(function* () {
       const { db, customerId, freeId, planVersionId, flag, read } = yield* fixture;
-      yield* billingTransaction(db, (tx) =>
+      const ids = yield* billingTransaction(db, (tx) =>
         Effect.gen(function* () {
           const assignment = yield* tx.insert(app.synza_subscription, {
             customerId,
             planVersionId: scenario === "one-time assignment" ? planVersionId : freeId,
             phase: "accepted",
-            eligibility: "eligible",
+            eligibility,
             activatedAt: scenario === "missing activation" ? null : now,
           });
           const allocation = { customerId, subscriptionId: assignment.id, featureId: flag.id };
-          yield* tx.insert(app.synza_entitlement, allocation);
-          if (scenario === "duplicate assignment allocation")
-            yield* tx.insert(app.synza_entitlement, allocation);
+          const first = yield* tx.insert(app.synza_entitlement, allocation);
+          if (scenario === "duplicate assignment allocation") {
+            const second = yield* tx.insert(app.synza_entitlement, allocation);
+            return [first.id, second.id];
+          }
           if (scenario === "invalid Boolean unit")
             yield* tx.update(app.synza_feature, flag.id, { unit: "credit" });
+          return [first.id];
         }),
       );
       const error = yield* Effect.flip(read);
-      assert.strictEqual(
-        error._tag,
+      const tag =
         scenario === "invalid Boolean unit"
           ? "InvalidEntitlementAccounting"
-          : "InvalidEntitlementSource",
-      );
+          : "InvalidEntitlementSource";
+      assert.ok(error._tag === tag);
+      assert.include(ids, error.entitlementId);
+      assert.strictEqual(error.field, field);
+      if (scenario === "duplicate assignment allocation")
+        assert.match(error.message, /one allocation/);
     }),
   );
 }
 
 // @lat: [[entitlement#Check Feature access]]
-for (const scenario of [
-  "missing",
-  "dual",
-  "unaccepted",
-  "foreign",
-  "duplicate",
-  "wrong version",
-  "ambiguous inclusion",
-]) {
+for (const [scenario, field] of [
+  ["missing", "subscriptionId/purchaseId"],
+  ["dual", "subscriptionId/purchaseId"],
+  ["unaccepted", "acceptedAt"],
+  ["foreign", "customerId"],
+  ["duplicate", "featureId"],
+  ["wrong version", "featureId"],
+  ["ambiguous inclusion", "featureId"],
+] as const) {
   it.effect(`rejects ${scenario} allocation evidence`, () =>
     Effect.gen(function* () {
       const { db, customerId, planVersionId, freeId, accessPackId, flag, credit, read } =
@@ -227,33 +234,34 @@ for (const scenario of [
         }),
       );
       const error = yield* Effect.flip(read);
-      assert.strictEqual(error._tag, "InvalidEntitlementSource");
+      assert.ok(error._tag === "InvalidEntitlementSource");
+      assert.strictEqual(error.field, field);
     }),
   );
 }
 
 // @lat: [[allowance#Stored period marker]]
-for (const fields of [
-  { limit: 10n, balance: 11n },
-  { limit: 10n, balance: -1n },
-  { limit: 11n, balance: 5n },
-  { limit: 10n, balance: null },
-  { limit: 10n, balance: 5n, nextResetAt: now },
-  { limit: null, balance: 0n },
-]) {
+for (const [fields, field] of [
+  [{ limit: 10n, balance: 11n }, "balance"],
+  [{ limit: 10n, balance: -1n }, "balance"],
+  [{ limit: 11n, balance: 5n }, "limit"],
+  [{ limit: 10n, balance: null }, "balance"],
+  [{ limit: 10n, balance: 5n, nextResetAt: now }, "nextResetAt"],
+  [{ limit: null, balance: 0n }, "balance"],
+] as const) {
   it.effect(
-    `rejects purchase accounting: limit ${fields.limit}, balance ${fields.balance}, reset ${!!fields.nextResetAt}`,
+    `rejects purchase accounting: limit ${fields.limit}, balance ${fields.balance}, reset ${"nextResetAt" in fields}`,
     () =>
       Effect.gen(function* () {
         const { db, customerId, planVersionId, flag, credit, read } = yield* fixture;
-        yield* billingTransaction(db, (tx) =>
+        const allocation = yield* billingTransaction(db, (tx) =>
           Effect.gen(function* () {
             const purchase = yield* tx.insert(app.synza_purchase, {
               customerId,
               planVersionId,
               acceptedAt: now,
             });
-            yield* tx.insert(app.synza_entitlement, {
+            return yield* tx.insert(app.synza_entitlement, {
               customerId,
               purchaseId: purchase.id,
               featureId: fields.limit === null ? flag.id : credit.id,
@@ -262,7 +270,10 @@ for (const fields of [
           }),
         );
         const error = yield* Effect.flip(read);
-        assert.strictEqual(error._tag, "InvalidEntitlementAccounting");
+        assert.ok(error._tag === "InvalidEntitlementAccounting");
+        assert.strictEqual(error.entitlementId, allocation.id);
+        assert.strictEqual(error.field, field);
+        if (fields.balance === 11n) assert.match(error.message, /zero.*limit/);
       }),
   );
 }

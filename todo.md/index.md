@@ -76,11 +76,11 @@ Choose the capability in scope. The groups show ownership, not implementation or
 - [ ] [Feature access checks](../lat.md/domain/entitlement.md#check-feature-access)
 - [ ] [Usage reporting](../lat.md/domain/entitlement.md#report-access-or-usage)
 - [ ] [Recurring resets](../lat.md/domain/entitlement.md#reset-recurring-allowances)
-  - [ ] Apply [period evaluation](../packages/synza/src/entitlement/period.ts) to usage reports.
+  - [x] Apply [period evaluation](../packages/synza/src/entitlement/period.ts) to usage reports.
 - [ ] [Allowance changes across subscription transitions](../lat.md/domain/entitlement.md#handle-subscription-changes)
 - [ ] Verification
-  - [ ] Check concurrent usage reports at reset boundaries.
-  - [Period tests](../packages/synza/test/entitlement/period.test.ts) exclude usage.
+  - [x] Check concurrent usage reports at reset boundaries with [two clients on one local Jazz server](../packages/synza/test/entitlement/authority.test.ts).
+  - [ ] Verify Check and Report through the Promise and Effect APIs.
 
 ### Invoices
 

@@ -21,6 +21,8 @@ For `check()`, evaluate eligibility, terms, balances, and due resets together. I
 
 Read Customer identity, source eligibility, applicable cutoffs, retained terms, and allocation accounting through the accounting transaction. Boolean reports use the same eligibility checks but change no accounting.
 
+For subscription access, use the assignment's accepted eligibility and Feature inclusion. Do not repeat [[subscription#New subscriptions#Billing cycle selection|billing cycle selection]] during checks or reports.
+
 Skip balance and reset checks for confirmed ineligible sources. Do not treat missing or conflicting [[entitlement#Check Feature access|source facts]] as proof of ineligibility.
 
 Use one decision instant for eligibility and due periods in each acceptance attempt. Read UTC time from the [[deployment#Synza deployment#Supported targets|executing backend]] during the attempt. Do not use the caller's timestamp or request arrival time.
@@ -37,7 +39,7 @@ Return an accepted result only after authority confirmation. Retry confirmed con
 
 ## Allocation ordering
 
-[[entitlement#Combine subscription and purchased units]] owns recurring-first spending. Use a stable order within each source type.
+[[entitlement#Combine subscription and purchased units]] owns recurring-first spending. Use a stable order within each source type. If two grants reset together and one ends, the spending order affects how many units remain on the other grant.
 
 - Recurring: earliest next reset, then earliest current-period start, then Entitlement ID in ascending lexical order.
 - Purchased: Entitlement ID in ascending lexical order.

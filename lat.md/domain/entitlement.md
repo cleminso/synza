@@ -25,6 +25,8 @@ Effective access comes from eligible Entitlements and their source terms.
 
 Trusted server calls require an existing Customer. Promise and Effect surfaces share inputs, results, validation, and acceptance rules. Validate request shape on every invocation. The host authenticates, resolves the Customer, and authorizes each invocation under [[authorization#Host boundary]].
 
+Reject unexpected own enumerable fields with `INVALID_INPUT` before evaluating access or deducting units. Both calls accept `customerId` and `featureId`. Only `check` accepts `required`. Only `report` accepts `amount`.
+
 - Combined access and balance are derived from source allocations, not stored as a second authoritative allocation.
 - Each Entitlement has exactly one source: a Subscription or an accepted Purchase. Reject missing or dual sources and mismatched Customer ownership.
 - Preserve the Feature identity. A Customer can hold several allocations for the same Feature; do not require Customer/Feature uniqueness.

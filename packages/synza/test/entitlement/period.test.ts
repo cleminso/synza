@@ -12,14 +12,17 @@ const march = at("2024-03-31");
 it("keeps the stored period until the exact clamped boundary, then restores the anchor day", () => {
   const before = new Date(february.getTime() - 1);
   assert.deepStrictEqual(Result.getOrThrow(currentPeriod(january, "month", february, before)), {
+    start: january,
     resetAt: february,
     resetDue: false,
   });
   assert.deepStrictEqual(Result.getOrThrow(currentPeriod(january, "month", february, february)), {
+    start: february,
     resetAt: march,
     resetDue: true,
   });
   assert.deepStrictEqual(Result.getOrThrow(currentPeriod(january, "month", march, february)), {
+    start: february,
     resetAt: march,
     resetDue: false,
   });
@@ -28,7 +31,11 @@ it("keeps the stored period until the exact clamped boundary, then restores the 
 // @lat: [[entitlement#Reset recurring allowances]]
 it("skips missed years and returns to leap day", () => {
   const period = currentPeriod(february, "year", at("2025-02-28"), at("2028-02-28"));
-  assert.deepStrictEqual(Result.getOrThrow(period), { resetAt: at("2028-02-29"), resetDue: true });
+  assert.deepStrictEqual(Result.getOrThrow(period), {
+    start: at("2027-02-28"),
+    resetAt: at("2028-02-29"),
+    resetDue: true,
+  });
 });
 
 // @lat: [[entitlement#Reset recurring allowances]]
@@ -36,8 +43,16 @@ it("uses one and seven UTC days from activation across missed periods", () => {
   const now = at("2024-03-13");
   const daily = currentPeriod(january, "day", at("2024-02-01"), now);
   const weekly = currentPeriod(january, "week", at("2024-02-07"), now);
-  assert.deepStrictEqual(Result.getOrThrow(daily), { resetAt: at("2024-03-14"), resetDue: true });
-  assert.deepStrictEqual(Result.getOrThrow(weekly), { resetAt: at("2024-03-20"), resetDue: true });
+  assert.deepStrictEqual(Result.getOrThrow(daily), {
+    start: now,
+    resetAt: at("2024-03-14"),
+    resetDue: true,
+  });
+  assert.deepStrictEqual(Result.getOrThrow(weekly), {
+    start: now,
+    resetAt: at("2024-03-20"),
+    resetDue: true,
+  });
 });
 
 // @lat: [[allowance#Stored period marker]]
