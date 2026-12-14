@@ -110,6 +110,27 @@ Start with a fresh billing store or a compatible store from a supported release.
 
 Reuse one `billing` instance across requests. Synza checks readiness before it runs a billing operation. Startup does not publish the catalogue.
 
+Target execution flow, not a file layout or implementation status. Construction acquires no resources. Calls share one runtime and retain their own context. See [[boundaries#Application composition]].
+
+```text
+createSynza(options) — once per instance
+├── Resolve configuration and plugin declarations
+├── Prepare deferred startup from the resolved definition
+├── Bind shared billing operations without running them
+└── Return billing
+
+First billing method, HTTP handler call, or billing.ready()
+└── startRuntime() — private
+    ├── Acquire dependencies
+    ├── Await Jazz readiness and verify billing compatibility
+    └── Provide BillingContext
+
+billing.close() or Effect scope closure
+├── Stop accepting calls
+├── Interrupt pending startup or finish active local work
+└── Release resources owned by Synza
+```
+
 | Entry point                               | Result                                                                                                          |
 | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | `createSynza(options)`                    | Validate declarations synchronously and return `billing`. Open no storage.                                      |
@@ -117,8 +138,8 @@ Reuse one `billing` instance across requests. Synza checks readiness before it r
 | `generate`                                | Read declarations without storage or generated Jazz files.                                                      |
 | `status`                                  | Report available checks without initializing storage.                                                           |
 | `push`                                    | Initialize authorized storage for catalogue publication independently of the server.                            |
-| `await billing.ready()`                   | Start explicitly to detect failures before serving requests. Wait for Jazz readiness and billing compatibility. |
-| First billing method or HTTP handler call | Start if needed. Wait for the same readiness checks before execution.                                           |
+| First billing method or HTTP handler call | Start automatically if needed. Wait for Jazz readiness and billing compatibility before execution.              |
+| `await billing.ready()`                   | Optional. Run the same startup checks without calling a billing operation.                                      |
 | `await billing.close()`                   | Stop accepting calls and wait for shutdown.                                                                     |
 
 Concurrent calls share one startup attempt. Cancelling a caller stops only that caller's wait. It does not interrupt startup. In both management modes, Jazz controls store opening, retries, and backoff.
@@ -133,7 +154,9 @@ The host owns its HTTP server, request cancellation, application work, and proce
 
 ### Synza lifecycle
 
-Once shutdown starts, the instance rejects new calls permanently. Await `billing.close()` outside billing operations so shutdown cannot wait for itself. Closing the host's Effect scope runs the same shutdown.
+For graceful shutdown, await `billing.close()` unless the host closes the owning Effect scope. Both paths run the same shutdown. If startup never began, no resources need cleanup.
+
+Once shutdown starts, the instance rejects new calls permanently. Await `billing.close()` outside billing operations so shutdown cannot wait for itself.
 
 | When `billing.close()` runs  | Host-managed Jazz                                                   | Synza-managed Jazz                                                                        |
 | ---------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |

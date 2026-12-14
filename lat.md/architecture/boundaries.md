@@ -27,11 +27,9 @@ HTTP identification resolves the Customer. For trusted server calls, Synza relie
 HTTP transport, billing execution, and storage are separate layers. The host can choose the browser client and server router independently of Effect.
 
 ```text
-Browser SDK
-   → HTTP request
-   → Synza HTTP handler
-   → shared billing operation
-   → Jazz / payment provider
+Browser SDK → HTTP handler ─┐
+Promise method ─────────────┼→ Shared Effect operation → Jazz or payment provider as needed
+Effect method ──────────────┘
 ```
 
 | Layer               | Role                                                                             |
@@ -42,7 +40,7 @@ Browser SDK
 | Jazz                | Accept authoritative local state changes.                                        |
 | Payment integration | Verify provider facts and request remote billing work.                           |
 
-Trusted server calls bypass HTTP. The Promise and Effect APIs use the same Effect operations and transactions. See [[billingApi]] for calling rules, [[runtime]] for startup and resource lifetime, and [[deployment]] for execution targets.
+Trusted server calls bypass HTTP. Effect methods return the operation for the caller to compose. Promise methods run it. HTTP handlers adapt requests and results for supported commands. All paths use the same readiness checks and transaction rules. See [[billingApi#Execution surfaces]], [[runtime#Runtime lifetime]] and [[deployment]].
 
 Core owns Customer and Subscription operations. Integrations supply provider capabilities without replacing core commands. Direct Stripe subscription entry points delegate shared orchestration to core.
 
@@ -86,12 +84,27 @@ An observation can refresh local facts. Specify the direction of each synchroniz
 Organize code around complete operations. Separate business decisions, dependencies, provider evidence, and local acceptance.
 
 - Core owns commercial terms, Customer lifecycle, purchase transitions, selection intent, occupancy, assignments, accounting, and complete core acceptance.
+- Payment plugins supply provider capabilities to shared billing operations. They do not define or replace public billing methods or HTTP endpoints.
 - Adapters own provider mappings and associations, Checkout and schedule references, request execution, evidence verification, and incoming provider work. They supply normalized provider facts and transaction-local contributions. Core uses no provider SDK types, credentials, or notification variants.
 - Entry points adapt authorized inputs and results for shared operations. Trusted calls do not depend on automatic HTTP setup.
 - Pure functions return decisions or refusals from supplied facts. Effect obtains facts, reads the relevant clock, generates identities, and coordinates I/O. Keep provider calls outside database-only retries.
 - Decode the required facts. Check ownership, settlement, eligibility, and freshness separately from data format. Distinguish unknown values from absent values. Keep omission, preservation, replacement, and clearing distinct.
 
-Acquire stable dependencies in one scope. Pass each call's facts, transactions, evidence, and mutable progress explicitly. Keep them out of singletons. Preserve the call's tracing, interruption, and execution context.
+For operations that use provider facts, the retry boundary is local. Each operation defines when provider work is required.
+
+```text
+Provider work outside the database retry
+└── Supply verified facts for local acceptance
+    ├── Serializable transaction: read fresh local facts, decide, and write
+    └── Await authority acceptance
+        ├── Accepted → return the accepted outcome
+        ├── Confirmed conflict → retry only the transaction
+        └── Other rejection or uncertain outcome → follow the operation's failure rules
+```
+
+A database retry cannot refresh provider facts. See [[storage#Jazz transaction acceptance]].
+
+The [[runtime#Runtime lifetime|runtime]] acquires stable dependencies in one scope. The private `BillingContext` makes them available to shared operations. Pass each call's facts, transactions, evidence, and mutable progress explicitly. Keep them out of shared state. Preserve the call's tracing, interruption, and execution context.
 
 Keep dependencies acyclic. Core completion does not call selection; provider synchronization reads accepted Customer facts rather than invoking Save. Notifications use read-only summaries rather than maintenance queries or configured facades.
 

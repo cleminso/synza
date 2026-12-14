@@ -55,7 +55,7 @@ For SQLite in a container, mount a persistent volume. Follow [[storage#Store opt
 
 The host awaits [[webhookProcessing|webhook processing]] before responding. It monitors failures and handles interruptions that require redelivery or operator action.
 
-To detect startup failures before serving requests, await `billing.ready()`. Otherwise, the first billing call starts Synza. See [[runtime#Runtime lifetime]] for startup and shutdown.
+The first billing call starts Synza automatically. To detect startup failures before serving requests, the host can await `billing.ready()`. See [[runtime#Runtime lifetime]].
 
 A frontend on Vercel can use a long-running backend elsewhere. This does not require a Vercel adapter.
 

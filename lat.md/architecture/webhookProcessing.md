@@ -99,6 +99,19 @@ Retain processed `invoice.deleted` receipts as [[invoice#Synchronize invoice obs
 
 Normalization prepares operation-specific facts. Receipt claims control which worker can accept effects and completion.
 
+```text
+Verify delivery of a supported event
+├── Already processed → skip business effects
+├── Active claim → return a retryable failure
+└── Eligible for processing → await acceptance of the claim
+    ├── Obtain required facts outside database retries
+    ├── Recheck the current claim token and billing state in the transaction
+    ├── Accept required effects and receipt completion atomically
+    └── Return success after authority acceptance
+```
+
+On failure, follow [[webhookProcessing#Failure and continuation]]. Unknown acceptance does not permit a failed receipt. See [[webhookProcessing#Processing protocol#Receipt transitions]] for claim and completion rules.
+
 ### Event normalization
 
 The Stripe adapter decodes the authenticated incoming event and normalizes the facts each operation needs.
