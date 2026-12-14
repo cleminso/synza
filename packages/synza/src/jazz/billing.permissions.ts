@@ -6,6 +6,7 @@ export const billingPermissions = {
   synza_plan_version: denyAll,
   synza_plan_feature: denyAll,
   synza_subscription: denyAll,
+  synza_purchase: denyAll,
   synza_entitlement: denyAll,
   synza_activity_log: denyAll,
 };

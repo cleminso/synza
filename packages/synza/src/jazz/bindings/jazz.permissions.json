@@ -1,0 +1,42 @@
+{
+  "$schema": "https://jazz.tools/schemas/jazz.permissions.v1.json",
+  "$generated": {
+    "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
+    "sha256": "e219a13ad42b66457fe674051cae52bdf57da67561d954b67e329599c6d3d899"
+  },
+  "tables": {
+    "synza_activity_log": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_customer": { "read": "false", "insert": "false", "update": "false", "delete": "false" },
+    "synza_entitlement": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_feature": { "read": "false", "insert": "false", "update": "false", "delete": "false" },
+    "synza_plan_feature": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_plan_version": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_purchase": { "read": "false", "insert": "false", "update": "false", "delete": "false" },
+    "synza_subscription": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    }
+  }
+}

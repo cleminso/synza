@@ -1,0 +1,458 @@
+{
+  "synza_activity_log": {
+    "columns": [
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "customerId",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "subscriptionId",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "purchaseId",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "planVersionId",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "kind",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Timestamp"
+        },
+        "name": "effectiveAt",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Timestamp"
+        },
+        "name": "recordedAt",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "schema": {
+            "type": "object"
+          },
+          "type": "Json"
+        },
+        "name": "details",
+        "nullable": false
+      }
+    ],
+    "indexed_columns": ["customerId", "subscriptionId"]
+  },
+  "synza_customer": {
+    "columns": [
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "customerId",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "email",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "name",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Json"
+        },
+        "name": "metadata",
+        "nullable": true
+      }
+    ],
+    "indexed_columns": ["customerId"]
+  },
+  "synza_entitlement": {
+    "columns": [
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "customerId",
+        "nullable": false,
+        "references": "synza_customer"
+      },
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "subscriptionId",
+        "nullable": true,
+        "references": "synza_subscription"
+      },
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "purchaseId",
+        "nullable": true,
+        "references": "synza_purchase"
+      },
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "featureId",
+        "nullable": false,
+        "references": "synza_feature"
+      },
+      {
+        "column_type": {
+          "type": "BigInt"
+        },
+        "name": "limit",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "BigInt"
+        },
+        "name": "balance",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Timestamp"
+        },
+        "name": "nextResetAt",
+        "nullable": true
+      }
+    ],
+    "composite_indexes": [
+      ["customerId", "featureId"],
+      ["purchaseId", "featureId"],
+      ["subscriptionId", "featureId"]
+    ],
+    "indexed_columns": ["customerId", "subscriptionId", "purchaseId"],
+    "relations": {
+      "customer": {
+        "kind": "forward",
+        "table": "synza_customer",
+        "column": "customerId"
+      },
+      "subscription": {
+        "kind": "forward",
+        "table": "synza_subscription",
+        "column": "subscriptionId"
+      },
+      "purchase": {
+        "kind": "forward",
+        "table": "synza_purchase",
+        "column": "purchaseId"
+      },
+      "feature": {
+        "kind": "forward",
+        "table": "synza_feature",
+        "column": "featureId"
+      }
+    }
+  },
+  "synza_feature": {
+    "columns": [
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "featureId",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Enum",
+          "variants": ["boolean", "metered"]
+        },
+        "name": "kind",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "unit",
+        "nullable": true
+      }
+    ],
+    "indexed_columns": ["featureId"]
+  },
+  "synza_plan_feature": {
+    "columns": [
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "featureId",
+        "nullable": false,
+        "references": "synza_feature"
+      },
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "planVersionId",
+        "nullable": false,
+        "references": "synza_plan_version"
+      },
+      {
+        "column_type": {
+          "type": "BigInt"
+        },
+        "name": "limit",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Enum",
+          "variants": ["day", "week", "month", "year"]
+        },
+        "name": "resetInterval",
+        "nullable": true
+      }
+    ],
+    "indexed_columns": ["planVersionId"],
+    "relations": {
+      "planVersion": {
+        "kind": "forward",
+        "table": "synza_plan_version",
+        "column": "planVersionId"
+      },
+      "feature": {
+        "kind": "forward",
+        "table": "synza_feature",
+        "column": "featureId"
+      }
+    }
+  },
+  "synza_plan_version": {
+    "columns": [
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "planId",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "BigInt"
+        },
+        "name": "version",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Boolean"
+        },
+        "default": {
+          "type": "Boolean",
+          "value": false
+        },
+        "name": "isDefault",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "name",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "groupId",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Json"
+        },
+        "name": "prices",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Enum",
+          "variants": ["usd", "eur"]
+        },
+        "name": "priceCurrency",
+        "nullable": true
+      }
+    ],
+    "composite_indexes": [["planId", "version"]]
+  },
+  "synza_purchase": {
+    "columns": [
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "customerId",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "planVersionId",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Timestamp"
+        },
+        "name": "acceptedAt",
+        "nullable": true
+      }
+    ],
+    "composite_indexes": [["customerId", "acceptedAt"]]
+  },
+  "synza_subscription": {
+    "columns": [
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "customerId",
+        "nullable": false,
+        "references": "synza_customer"
+      },
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "planVersionId",
+        "nullable": false,
+        "references": "synza_plan_version"
+      },
+      {
+        "column_type": {
+          "type": "Enum",
+          "variants": ["month", "year"]
+        },
+        "name": "billingInterval",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Integer"
+        },
+        "name": "billingIntervalCount",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Enum",
+          "variants": ["pending", "scheduled", "accepted", "closed"]
+        },
+        "name": "phase",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Uuid"
+        },
+        "name": "sourceAssignmentId",
+        "nullable": true,
+        "references": "synza_subscription"
+      },
+      {
+        "column_type": {
+          "type": "Enum",
+          "variants": ["immediate", "periodEnd"]
+        },
+        "name": "timing",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Timestamp"
+        },
+        "name": "boundaryAt",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Timestamp"
+        },
+        "name": "activatedAt",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Enum",
+          "variants": ["eligible", "ineligible"]
+        },
+        "name": "eligibility",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Timestamp"
+        },
+        "name": "accessEndsAt",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Timestamp"
+        },
+        "name": "endedAt",
+        "nullable": true
+      }
+    ],
+    "composite_indexes": [["customerId", "phase"]],
+    "indexed_columns": ["customerId", "planVersionId", "sourceAssignmentId"],
+    "relations": {
+      "customer": {
+        "kind": "forward",
+        "table": "synza_customer",
+        "column": "customerId"
+      },
+      "planVersion": {
+        "kind": "forward",
+        "table": "synza_plan_version",
+        "column": "planVersionId"
+      },
+      "sourceAssignment": {
+        "kind": "forward",
+        "table": "synza_subscription",
+        "column": "sourceAssignmentId"
+      }
+    }
+  }
+}
