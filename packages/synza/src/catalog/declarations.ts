@@ -111,7 +111,7 @@ function normalizePrice({ amount, interval = "once", intervalCount }: PriceInput
   return { amountCents, interval, intervalCount: intervalCount === undefined ? 1 : intervalCount };
 }
 
-// @lat: [[stripe#Catalogue publication]]
+// @lat: [[stripe#Catalog publication]]
 function validatePrices(prices: readonly Price[]): void {
   const cycles = new Set<string>();
   for (const { interval, intervalCount } of prices) {

@@ -28,12 +28,12 @@ Separate resource management, store choice, and authority acceptance from billin
 
 The mode identifies who manages the Jazz instance. It does not change data ownership, store placement, or the billing method contract.
 
-| Concern               | Host-managed Jazz                                                                                           | Synza-managed Jazz                                                                   |
-| --------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Instance              | Host supplies its existing Jazz instance.                                                                   | Host supplies inline storage options. Synza creates the Jazz instance.              |
-| Schema and migrations | Host supplies the complete generated app and owns its whole-app migration history.                          | Synza supplies its complete generated billing app and owns its migration history.    |
-| Permissions           | Host composes generated billing deny rules with its app permissions, preserving server-only billing access. | Synza manages server-only billing permissions.                                       |
-| Startup and cleanup   | Host manages the instance lifecycle. Synza does not close it.                                               | Synza initializes and closes the resources it creates.                               |
+| Concern               | Host-managed Jazz                                                                                           | Synza-managed Jazz                                                                |
+| --------------------- | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Instance              | Host supplies its existing Jazz instance.                                                                   | Host supplies inline storage options. Synza creates the Jazz instance.            |
+| Schema and migrations | Host supplies the complete generated app and owns its whole-app migration history.                          | Synza supplies its complete generated billing app and owns its migration history. |
+| Permissions           | Host composes generated billing deny rules with its app permissions, preserving server-only billing access. | Synza manages server-only billing permissions.                                    |
+| Startup and cleanup   | Host manages the instance lifecycle. Synza does not close it.                                               | Synza initializes and closes the resources it creates.                            |
 
 Both modes keep billing database access server-side. Billing HTTP commands do not require mounting Jazz's browser transport. [[authorization#Native data access]] owns direct-query denials and host exposure of server results.
 
@@ -98,11 +98,11 @@ The separate billing databases contain billing tables, not the host application'
 
 Synza maps the host's [[runtime#Integration configuration and lifecycle#Store examples|inline configuration]] to a native Jazz store. Jazz factories are internal to Synza-managed storage.
 
-| `storage.type` | Internal Jazz call | Constraint |
-| --- | --- | --- |
-| `sqlite` | `sqlite({ path, blobs: "sqlite" })` | Keep large values in SQLite. Only one process can open the directory. |
-| `memory` | `memory()` | Each store has its own temporary data and identity. |
-| `remote` | `remote({ url, appId, secret })` or `remote({ url, appId, backendCredential })` | Pass the selected credential to Jazz. |
+| `storage.type` | Internal Jazz call                                                              | Constraint                                                            |
+| -------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `sqlite`       | `sqlite({ path, blobs: "sqlite" })`                                             | Keep large values in SQLite. Only one process can open the directory. |
+| `memory`       | `memory()`                                                                      | Each store has its own temporary data and identity.                   |
+| `remote`       | `remote({ url, appId, secret })` or `remote({ url, appId, backendCredential })` | Pass the selected credential to Jazz.                                 |
 
 Reuse native Jazz option types and validation. Synza supplies the SQLite default and manages the [[runtime#Runtime lifetime|instance lifetime]]. Loading configuration does not open storage.
 
@@ -122,7 +122,7 @@ Production restore support requires a verified recovery procedure before [[runti
 
 ## Billing state
 
-Synza retains catalogue terms, Customers, selections, Purchases, provider references, accepted assignments, Entitlements, and selected activity.
+Synza retains catalog terms, Customers, selections, Purchases, provider references, accepted assignments, Entitlements, and selected activity.
 
 Core assignments and Entitlements also exist for Free Plans without a provider subscription. Provider-specific records do not replace core access or accounting authority.
 
@@ -138,12 +138,12 @@ Wait for the Jazz authority to accept a transaction before reporting success.
 
 Jazz runs the callback once. Synza handles the result as follows:
 
-| Result | Action |
-| --- | --- |
-| Accepted | Return the accepted outcome. |
+| Result                                                       | Action                                                                                                                     |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| Accepted                                                     | Return the accepted outcome.                                                                                               |
 | Confirmed `serialization_conflict` or `transaction_conflict` | Retry only the database work. Read fresh facts and evaluate the decision again. Do not repeat provider calls or host work. |
-| Other rejection | Propagate the failure. Do not retry. |
-| Timeout or unknown outcome | Follow the operation's recovery rules. A timeout neither cancels the transaction nor proves rejection. |
+| Other rejection                                              | Propagate the failure. Do not retry.                                                                                       |
+| Timeout or unknown outcome                                   | Follow the operation's recovery rules. A timeout neither cancels the transaction nor proves rejection.                     |
 
 Check the rejection code on `PersistedWriteRejectedError` (Promise) or `JazzWriteRejected` (Effect). A conflict alone is not a business refusal. Store opening follows [[runtime#Runtime lifetime]], not transaction retry rules.
 
@@ -182,7 +182,7 @@ Workflow topics define atomic groups and continuation. The following safeguards 
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Save                   | [[customerLifecycle#Save acceptance]] accepts uniqueness, profile, defaults, assignments, and allocations together. Ordinary indexes alone do not prove uniqueness.                                                              |
 | Delete                 | [[customerLifecycle#Delete acceptance]] confirms provider cleanup, then atomically deletes local operational records. Logical deletion proves no physical purge from history or backups.                                         |
-| Publication            | [[cataloguePublication#Acceptance boundaries]] separates terms, mappings, and readiness without a transaction across Stripe.                                                                                                     |
+| Publication            | [[catalogPublication#Acceptance boundaries]] separates terms, mappings, and readiness without a transaction across Stripe.                                                                                                       |
 | Selection              | Check eligibility and occupancy under [[subscription#New subscriptions#Plan selection]]. Confirm pre-dispatch acceptance under [[subscription#Pending payments and unknown outcomes]]. No durable admission journal is required. |
 | Selection completion   | Recheck eligibility and conflicts; accept related assignment, end, allowance, and required activity together. [[subscription#Replace a scheduled change#Scheduled activation]] owns delayed activation.                          |
 | Consume and Reset      | [[allowance]] validates eligibility and effective current-period balances when accepting full-or-zero deductions.                                                                                                                |

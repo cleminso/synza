@@ -107,7 +107,7 @@ const goPlus = plan({
 });
 ```
 
-Recurring cycles use `month` or `year`. `intervalCount` is a positive integer, defaulting to `1`. Apply the [[stripe#Catalogue publication|Stripe cycle limits]]. Each `(interval, intervalCount)` pair selects one price. The amount covers the full cycle.
+Recurring cycles use `month` or `year`. `intervalCount` is a positive integer, defaulting to `1`. Apply the [[stripe#Catalog publication|Stripe cycle limits]]. Each `(interval, intervalCount)` pair selects one price. The amount covers the full cycle.
 
 Reject singular `price` input, empty `prices`, and duplicate cycle pairs after applying the default count. Multiple choices require explicit [[subscription#New subscriptions#Billing cycle selection|cycle selection]]. Billing cycles and allowance resets are independent.
 
@@ -115,7 +115,7 @@ Paid amounts use major currency units, must be finite and positive, and must not
 
 Normalize amounts to cents before version matching, selection, or provider requests. Round to nearest, with exact positive ties upward: `1.005` becomes 101 cents. Reject positive inputs that round to zero. Retain and compare normalized amounts.
 
-A valid catalogue amount can fall below [[stripe#Catalogue publication|Stripe's minimum charge]].
+A valid catalog amount can fall below [[stripe#Catalog publication|Stripe's minimum charge]].
 
 Price `interval` defaults to `once`. One-time Plans have one price and no `intervalCount`. Recurring and one-time offers use separate Plans.
 
@@ -172,11 +172,11 @@ Validate declarations synchronously without opening storage. Throw on invalid in
 - Check identifiers, prices, inclusion limits, reset intervals, and defaults.
 - Reject `replacementPolicy`; replacement and renewal policies are fixed.
 
-During publication, compare declared Features with retained Features before catalogue writes or provider work. Reject conflicting kinds or units. Preserve existing balances.
+During publication, compare declared Features with retained Features before catalog writes or provider work. Reject conflicting kinds or units. Preserve existing balances.
 
 ## Publish and update Plans
 
-Run `push` to publish declared offers. [[publishCatalog]] owns the sequence and results; [[cataloguePublication]] owns local acceptance and concurrency; [[stripe#Catalogue publication]] owns provider verification.
+Run `push` to publish declared offers. [[publishCatalog]] owns the sequence and results; [[catalogPublication]] owns local acceptance and concurrency; [[stripe#Catalog publication]] owns provider verification.
 
 ### Plan versions
 
@@ -213,11 +213,11 @@ Different published terms cannot substitute for the host's declared offer.
 | Input or state                                                                                                              | Expected result                                                                                                                                    |
 | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Prices `1.005`, `1.01`, and `0.001`                                                                                         | The first two normalize to 101 cents and share price identity. Refuse the last before writes.                                                      |
-| Duplicate Plan, repeated inclusion, invalid terms, or two declared defaults in one Group                                    | Refuse before catalogue or provider writes.                                                                                                        |
-| The `credits` unit changes from `credit` to `token` under the same ID | Reject publication. Preserve balances. |
-| Publish terms A → B → A for one Plan | Retain versions 1, 2, and 3. Publishing A again reuses version 3. |
-| Versions 1 and 3 match the declaration. Version 1 is ready. | Select version 1 until version 3 is ready. Then select version 3 for new work only. |
-| Two publishers submit identical new terms concurrently | Accept one version. Record `catalog.plan_version_published` once when it becomes ready. |
+| Duplicate Plan, repeated inclusion, invalid terms, or two declared defaults in one Group                                    | Refuse before catalog or provider writes.                                                                                                          |
+| The `credits` unit changes from `credit` to `token` under the same ID                                                       | Reject publication. Preserve balances.                                                                                                             |
+| Publish terms A → B → A for one Plan                                                                                        | Retain versions 1, 2, and 3. Publishing A again reuses version 3.                                                                                  |
+| Versions 1 and 3 match the declaration. Version 1 is ready.                                                                 | Select version 1 until version 3 is ready. Then select version 3 for new work only.                                                                |
+| Two publishers submit identical new terms concurrently                                                                      | Accept one version. Record `catalog.plan_version_published` once when it becomes ready.                                                            |
 | Inclusion order changes; then limits change with equal billing terms                                                        | Order alone creates no version. Changed limits create distinct local terms, even if a Price is shared.                                             |
 | Declared terms have no stored match, or only different older terms are ready                                                | Refuse until matching terms are published; do not substitute older terms. Preserve existing assignments and captured work.                         |
 | Hosts declare different terms or one omits the Plan                                                                         | Each host uses its own matching terms. Omission blocks only that host's new purchases/defaults; existing billing and captured work stay unchanged. |

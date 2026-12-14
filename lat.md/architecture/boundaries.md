@@ -61,20 +61,20 @@ Use these questions to choose the building blocks an operation needs. They do no
 
 | Concept                 | Use in Synza                                                                                                                                                                                                     |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Model                   | Domain types, invariants, and decisions in business terms. |
-| Command                 | A request to change state. |
-| Aggregate               | The facts and rules that must stay consistent to preserve an invariant. |
-| Event                   | An accepted business fact. Keep it separate from provider notifications ([[webhook]]) and host callbacks ([[webhook#Register handlers]]). |
-| View or query           | A result derived from accepted billing state. |
-| Projection              | A stored read model derived from accepted changes. Add one only for a specific read requirement. Specify replay and delivery guarantees separately. |
-| Policy                  | A business rule. Use pure functions for decisions. Handle event-triggered execution separately. |
+| Model                   | Domain types, invariants, and decisions in business terms.                                                                                                                                                       |
+| Command                 | A request to change state.                                                                                                                                                                                       |
+| Aggregate               | The facts and rules that must stay consistent to preserve an invariant.                                                                                                                                          |
+| Event                   | An accepted business fact. Keep it separate from provider notifications ([[webhook]]) and host callbacks ([[webhook#Register handlers]]).                                                                        |
+| View or query           | A result derived from accepted billing state.                                                                                                                                                                    |
+| Projection              | A stored read model derived from accepted changes. Add one only for a specific read requirement. Specify replay and delivery guarantees separately.                                                              |
+| Policy                  | A business rule. Use pure functions for decisions. Handle event-triggered execution separately.                                                                                                                  |
 | API                     | Caller-facing input, result, and error contracts over shared operations. Domain topics own operation contracts; [[billingApi]] owns shared calling rules.                                                        |
 | Observation             | Obtain and record selected provider facts without requesting a provider mutation. Identity and ownership checks do not make an observation proof of settlement or access. See [[invoice]] and [[paymentMethod]]. |
 | Evidence                | Facts used to establish a specific claim, such as applied terms or an accepted provider payment outcome. [[stripe#Verification by operation]] owns Stripe evidence requirements.                                 |
 | Verification            | Check whether evidence establishes the required claim. Observations also require verification of identity, ownership, and completeness.                                                                          |
 | Reconciliation          | Compare provider facts with local billing state and determine permitted local changes. See [[stripe#Remote execution and local acceptance]] and [[webhookProcessing]].                                           |
 | Acceptance              | Confirm related local changes at the Jazz authority after checking the relevant conditions. Provider calls stay outside database-only retries. See [[storage#Jazz transaction acceptance]].                      |
-| Orchestration           | Coordinate facts, decisions, provider work, and local acceptance in the order the operation requires. |
+| Orchestration           | Coordinate facts, decisions, provider work, and local acceptance in the order the operation requires.                                                                                                            |
 | Storage and persistence | Read and retain required billing state. Persistence alone proves neither authority acceptance nor production durability. [[storage]] owns database access and resource ownership.                                |
 
 An observation can refresh local facts. Specify the direction of each synchronization. For example, [[stripe#Customer synchronization]] sends accepted local profile details to the provider.
@@ -116,7 +116,7 @@ Declaration entry points preserve the same declaration meaning under [[catalog]]
 
 Core selects the billing result. Integrations verify provider facts and check whether the provider supports the request. Never substitute a different billing outcome for an unsupported request.
 
-Catalogue continuation follows [[cataloguePublication#Continuation and concurrency]]. Customer synchronization and removal follow [[customerLifecycle]] and [[stripe#Customer synchronization]].
+Catalog continuation follows [[catalogPublication#Continuation and concurrency]]. Customer synchronization and removal follow [[customerLifecycle]] and [[stripe#Customer synchronization]].
 
 Paid Start supports direct payment and Checkout. [[stripe#Payment route selection]] owns route selection. Changes use direct updates or schedules. Verify applied target facts before local activation.
 
@@ -128,7 +128,7 @@ Recheck current ownership, source and target assignments, and relevant state dur
 
 Provider calls and local acceptance are separate. An unknown remote outcome can require operator or provider correction. Existing stored evidence requires an approved transition before removal.
 
-[[cataloguePublication]] owns publisher coordination, [[customerLifecycle]] owns Customer creation and removal, and [[webhookProcessing]] owns receipt claims and delivery-driven processing.
+[[catalogPublication]] owns publisher coordination, [[customerLifecycle]] owns Customer creation and removal, and [[webhookProcessing]] owns receipt claims and delivery-driven processing.
 
 ## Failures and diagnostics
 

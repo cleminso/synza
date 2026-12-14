@@ -38,7 +38,7 @@ Omitted or undefined profile fields preserve their values. Supplied email and na
 
 The call returns Customer state after local acceptance. Repeated or concurrent calls do not duplicate Customers or default assignments, refill allowances, or restart reset schedules.
 
-With the [[catalog#Register Plans|example catalogue]] published, a new `org_123` starts on Free with 100 daily credits and no premium model access.
+With the [[catalog#Register Plans|example catalog]] published, a new `org_123` starts on Free with 100 daily credits and no premium model access.
 
 [[customerLifecycle#Save acceptance]] defines atomic acceptance.
 
@@ -184,7 +184,7 @@ Return `{ success: true }` only after confirmed local deletion. If provider clea
 
 Each `deleteCustomer({ id })` call targets the Customer that owns the public ID when the call resolves it. A new call is a new deletion request, not a replay. The host must prevent ID reuse until deletion is resolved and outstanding retries have stopped.
 
-Remove the profile, assignments, entitlements, purchases, and Customer-owned provider records. Preserve the shared catalogue, webhook receipts, unrelated Customers, and selected activity under [[activity#Retention and deletion]].
+Remove the profile, assignments, entitlements, purchases, and Customer-owned provider records. Preserve the shared catalog, webhook receipts, unrelated Customers, and selected activity under [[activity#Retention and deletion]].
 
 Billing calls are not paused during deletion. Remote work may finish during cleanup and is not reversed. Cleanup covers the linked Stripe Customer and its active subscriptions, not unlinked Stripe Customers, refunds, or invoice settlement.
 
@@ -210,11 +210,11 @@ Trusted server billing commands bypass `identify`. Supply an authorized `custome
 
 Failures can leave accepted local state or completed provider work. Verify these cases with the internal checks in [[customerLifecycle#Verification]].
 
-| Request and state                                                           | Required result                                                                                                    |
-| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Call `upsertCustomer` after consuming allowance in the same period          | Keep the assignment, remaining units, and allowance clocks.                                                        |
-| Exhaust the 100 daily Free credits. Read the Customer after a reset, before any new usage. | Get, list, and `check` show 100 credits even if the stored balance is still zero. |
-| Stripe creation succeeds but the response or saved Stripe link is uncertain | Report uncertainty. A later call can create another Stripe Customer; accept at most one authoritative Stripe link. |
-| Provider cleanup succeeds, then local deletion fails | Report failure. An otherwise eligible assignment still grants access. Retry only while the public ID identifies the original Customer. |
-| Delete response is lost | Prevent ID reuse. If the Customer is absent, a new call returns not found, not proof of the earlier outcome. |
-| Call `upsertCustomer` with a public ID reused after completed deletion      | Create a new internal Customer record. Delayed old work changes nothing on that record.                            |
+| Request and state                                                                          | Required result                                                                                                                        |
+| ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Call `upsertCustomer` after consuming allowance in the same period                         | Keep the assignment, remaining units, and allowance clocks.                                                                            |
+| Exhaust the 100 daily Free credits. Read the Customer after a reset, before any new usage. | Get, list, and `check` show 100 credits even if the stored balance is still zero.                                                      |
+| Stripe creation succeeds but the response or saved Stripe link is uncertain                | Report uncertainty. A later call can create another Stripe Customer; accept at most one authoritative Stripe link.                     |
+| Provider cleanup succeeds, then local deletion fails                                       | Report failure. An otherwise eligible assignment still grants access. Retry only while the public ID identifies the original Customer. |
+| Delete response is lost                                                                    | Prevent ID reuse. If the Customer is absent, a new call returns not found, not proof of the earlier outcome.                           |
+| Call `upsertCustomer` with a public ID reused after completed deletion                     | Create a new internal Customer record. Delayed old work changes nothing on that record.                                                |

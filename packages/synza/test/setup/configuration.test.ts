@@ -28,7 +28,7 @@ it("collects core, payment provider and non-payment plugin tables", () => {
   expect(tables.audit).toBe(audit);
 });
 
-it("preserves catalogue, plugin and storage literals", () => {
+it("preserves catalog, plugin and storage literals", () => {
   const billing = createSynza(options);
   expectTypeOf(billing.options.plans[0].id).toEqualTypeOf<"free">();
   expectTypeOf(billing.options.plans[0].includes[0].id).toEqualTypeOf<"access">();

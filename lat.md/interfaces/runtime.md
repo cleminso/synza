@@ -50,11 +50,11 @@ export const billing = createSynza({
 });
 ```
 
-| Synza-managed `storage` | Host supplies |
-| --- | --- |
-| `{ type: "sqlite", path }` | A durable directory. |
-| `{ type: "memory" }` | No credentials or path. |
-| `{ type: "remote", url, appId, secret }` | The core URL, app ID, and server-side secret. |
+| Synza-managed `storage`                             | Host supplies                                                                      |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `{ type: "sqlite", path }`                          | A durable directory.                                                               |
+| `{ type: "memory" }`                                | No credentials or path.                                                            |
+| `{ type: "remote", url, appId, secret }`            | The core URL, app ID, and server-side secret.                                      |
 | `{ type: "remote", url, appId, backendCredential }` | The core URL, app ID, and a callback that returns a token or a Promise of a token. |
 
 Choose one credential for Remote. See [[storage#Store options]] for defaults and store constraints.
@@ -74,9 +74,9 @@ Standalone `push` can read `billing.options`. It opens storage for publication w
 
 Publication waits for readiness and compatibility checks. On success, failure, or interruption, release only resources created for publication. Never close supplied Jazz or undo accepted work.
 
-For Memory, publish programmatically through the same Jazz instance that serves billing calls. A standalone `push` opens a separate store. It cannot prepare the server's catalogue.
+For Memory, publish programmatically through the same Jazz instance that serves billing calls. A standalone `push` opens a separate store. It cannot prepare the server's catalog.
 
-Release a SQLite directory from the application before standalone publication opens it. Do not open a second handle to an active SQLite directory. A catalogue preview can initialize the prepared app and migrations under [[cli#Storage authorization and preview]].
+Release a SQLite directory from the application before standalone publication opens it. Do not open a second handle to an active SQLite directory. A catalog preview can initialize the prepared app and migrations under [[cli#Storage authorization and preview]].
 
 ## Package-integration interfaces
 
@@ -108,7 +108,7 @@ Start with a fresh billing store or a compatible store from a supported release.
 
 ## Runtime lifetime
 
-Reuse one `billing` instance across requests. Synza checks readiness before it runs a billing operation. Startup does not publish the catalogue.
+Reuse one `billing` instance across requests. Synza checks readiness before it runs a billing operation. Startup does not publish the catalog.
 
 Target execution flow, not a file layout or implementation status. Construction acquires no resources. Calls share one runtime and retain their own context. See [[boundaries#Application composition]].
 
@@ -131,20 +131,20 @@ billing.close() or Effect scope closure
 └── Release resources owned by Synza
 ```
 
-| Entry point                               | Result                                                                                                          |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `createSynza(options)`                    | Validate declarations synchronously and return `billing`. Open no storage.                                      |
-| `billing.options`                         | Read configuration without starting the runtime.                                                                |
-| `generate`                                | Read declarations without storage or generated Jazz files.                                                      |
-| `status`                                  | Report available checks without initializing storage.                                                           |
-| `push`                                    | Initialize authorized storage for catalogue publication independently of the server.                            |
-| First billing method or HTTP handler call | Start automatically if needed. Wait for Jazz readiness and billing compatibility before execution.              |
-| `await billing.ready()`                   | Optional. Run the same startup checks without calling a billing operation.                                      |
-| `await billing.close()`                   | Stop accepting calls and wait for shutdown.                                                                     |
+| Entry point                               | Result                                                                                             |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `createSynza(options)`                    | Validate declarations synchronously and return `billing`. Open no storage.                         |
+| `billing.options`                         | Read configuration without starting the runtime.                                                   |
+| `generate`                                | Read declarations without storage or generated Jazz files.                                         |
+| `status`                                  | Report available checks without initializing storage.                                              |
+| `push`                                    | Initialize authorized storage for catalog publication independently of the server.                 |
+| First billing method or HTTP handler call | Start automatically if needed. Wait for Jazz readiness and billing compatibility before execution. |
+| `await billing.ready()`                   | Optional. Run the same startup checks without calling a billing operation.                         |
+| `await billing.close()`                   | Stop accepting calls and wait for shutdown.                                                        |
 
 Concurrent calls share one startup attempt. Cancelling a caller stops only that caller's wait. It does not interrupt startup. In both management modes, Jazz controls store opening, retries, and backoff.
 
-| Situation                                                                | Synza behaviour                                                                                                                       |
+| Situation                                                                | Synza behavior                                                                                                                        |
 | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
 | Jazz fails to open the store                                             | Report the error to waiting callers. Keep the same Jazz instance. Do not run or replay their billing operations.                      |
 | A later `billing.ready()`, billing method, or HTTP request needs storage | Await `jazz.ready()` again. Jazz decides whether to retry or return the error. Synza adds no retry loop.                              |

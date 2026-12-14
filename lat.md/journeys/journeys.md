@@ -6,7 +6,7 @@ This view connects actors' goals to billing outcomes. It answers: what happens a
 
 The topic contracts own end-to-end flows.
 
-- [[publishCatalog|Publish the catalogue]] — Host publication outcomes and internal concurrency checks.
+- [[publishCatalog|Publish the catalog]] — Host publication outcomes and internal concurrency checks.
 - [[reportUsage|Report usage]] — Per-call consumption, due resets, refusal, and uncertain outcomes.
 - [[openCustomerPortal|Open the customer portal]] — Authorized navigation, session uncertainty, and confirmed billing changes.
 - [Create or update a Customer](../domain/customer.md#create-or-update-a-customer) — Local profile/default acceptance and optional provider synchronization.

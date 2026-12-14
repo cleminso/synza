@@ -6,7 +6,7 @@ This view defines contracts across calling boundaries, including internal HTTP, 
 
 The topic contracts own integration requirements.
 
-- [[stripe|Stripe]] — Catalogue publication, Customers, subscription lifecycle, payment routes, portal settings, and ordinary continuation.
+- [[stripe|Stripe]] — Catalog publication, Customers, subscription lifecycle, payment routes, portal settings, and ordinary continuation.
 - [[webhook|Webhooks and host handlers]] — Webhook processing, billing synchronization, handler registration, and delivery.
 - [[webhookDelivery|Webhook delivery]] — Hosted delivery, authenticated replay, delivery results, and local test replay.
 - [[billingApi|Calling Synza]] — Shared execution, HTTP, identity, destinations, and errors.

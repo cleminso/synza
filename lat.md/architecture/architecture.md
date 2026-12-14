@@ -6,7 +6,7 @@ This view assigns responsibilities and explains execution guarantees. It answers
 
 The topic contracts own architecture decisions and their rationale.
 
-- [[cataloguePublication|Catalogue publication]] — Ownership, atomic acceptance, continuation, and host-relative configuration.
+- [[catalogPublication|Catalog publication]] — Ownership, atomic acceptance, continuation, and host-relative configuration.
 - [[customerLifecycle|Customer lifecycle]] — Atomic Save, creation protection, and verified Delete.
 - [[allowance|Allowance accounting]] — Atomic consumption/reset, lifecycle predicates, and uncertain outcomes.
 - [[webhookProcessing|Webhook processing]] — Awaited handling, atomic business effects, concurrency, and redelivery.

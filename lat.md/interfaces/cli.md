@@ -23,8 +23,8 @@ Manual integration remains supported.
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `synza init`                      | Scaffold configuration, declarations, credential placeholders, and route wiring. Offer installation of missing dependencies with confirmation. In host-managed mode, also generate the initial billing definitions. |
 | `synza generate`                  | Regenerate billing tables and deny permissions without rewriting integration files.                                                                                                                                 |
-| `synza status`                    | Check configuration, Jazz connectivity and pending migrations, catalogue sync, and configured Stripe connectivity and webhook registration.                                                                         |
-| `synza push`                      | Initialize storage using the prepared Jazz bundle, then preview and publish the catalogue.                                                                                                                          |
+| `synza status`                    | Check configuration, Jazz connectivity and pending migrations, catalog sync, and configured Stripe connectivity and webhook registration.                                                                           |
+| `synza push`                      | Initialize storage using the prepared Jazz bundle, then preview and publish the catalog.                                                                                                                            |
 | `synza listen`                    | Configure the dedicated Stripe endpoint and receive retained and new deliveries through the hosted relay.                                                                                                           |
 | `synza listen enable`             | Configure collection, then exit without listening.                                                                                                                                                                  |
 | `synza listen retry <deliveryId>` | Deliver one retained delivery once, record its result, then exit.                                                                                                                                                   |
@@ -34,7 +34,7 @@ Manual integration remains supported.
 
 `init` and `generate` reuse one generation implementation. Initial setup does not require both commands.
 
-`init` does not deploy storage or publish the catalogue. `generate` writes definitions, not migrations or database state.
+`init` does not deploy storage or publish the catalog. `generate` writes definitions, not migrations or database state.
 
 `status` is read-only. Use only checks that can run without initializing storage or changing Stripe resources. If Jazz cannot inspect a store without opening it for initialization, report the affected checks as unavailable. A valid generated app does not prove live storage readiness.
 
@@ -150,17 +150,17 @@ generate → review/create whole-app migrations when required
          → jazz-tools generate → push
 ```
 
-Ordinary catalogue changes require `push`, not schema generation, unless table definitions also changed. [[runtime#Storage support and compatibility]] owns supported stores and readiness.
+Ordinary catalog changes require `push`, not schema generation, unless table definitions also changed. [[runtime#Storage support and compatibility]] owns supported stores and readiness.
 
 ## Storage authorization and preview
 
-Storage deployment authorization precedes initialization. Catalogue confirmation does not authorize earlier storage changes.
+Storage deployment authorization precedes initialization. Catalog confirmation does not authorize earlier storage changes.
 
 `push` uses prepared artifacts. It does not author host migrations. Synza adds no separate migration runner. For Memory, use [[runtime#Integration configuration and lifecycle#Catalog publication configuration|programmatic publication]] instead.
 
 Native Jazz initialization publishes the prepared schema, permissions, and migrations. Retry interrupted initialization with the same prepared bundle. Failure does not prove that storage preparation was undone.
 
-A catalogue-only preview follows [[stripe#Configuration and preview]]. It can still publish the prepared Jazz schema, permissions, and migrations. Disclose possible storage writes before invocation. Catalogue cancellation does not undo storage preparation.
+A catalog-only preview follows [[stripe#Configuration and preview]]. It can still publish the prepared Jazz schema, permissions, and migrations. Disclose possible storage writes before invocation. Catalog cancellation does not undo storage preparation.
 
 ## Non-interactive approval
 
@@ -170,9 +170,9 @@ A catalogue-only preview follows [[stripe#Configuration and preview]]. It can st
 | ---------------- | ------------------------------------------------------------------------------------------------- |
 | `init --yes`     | Selected dependency installation and scaffold writes, including explicitly approved replacements. |
 | `generate --yes` | Replacement of generated output.                                                                  |
-| `push --yes`     | Storage preparation and catalogue publication, within the selected mode.                          |
+| `push --yes`     | Storage preparation and catalog publication, within the selected mode.                            |
 
-Prior host storage authorization applies with or without `--yes`, including catalogue-only preview. `--yes` is not mandatory for storage preparation or preview.
+Prior host storage authorization applies with or without `--yes`, including catalog-only preview. `--yes` is not mandatory for storage preparation or preview.
 
 No additional approval command or mandatory separate prompt is required.
 
@@ -180,18 +180,18 @@ No additional approval command or mandatory separate prompt is required.
 
 These scenarios distinguish command boundaries.
 
-| Scenario                                                                        | Required observation                                                                                                                                                                                          |
-| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Run `init` for host-managed Jazz with credential placeholders                   | Write integration files and initial billing definitions without requiring working provider credentials. Deploy no storage and publish no catalogue. No separate `generate` is needed before host composition. |
-| Run `generate` after changing plugin table definitions                          | Update billing tables and deny permissions. Preserve integration files and database state; author no migrations.                                                                                              |
-| Generate before host-managed app artifacts exist                                | Read declarations and plugin definitions without resolving the app or opening storage.                                                                                                                        |
-| Run `status` before storage is ready                                            | Report what can be checked without preparing storage. Do not report unverified catalogue sync as success.                                                                                                     |
-| The same variable exists in the inherited environment, `.env.local`, and `.env` | Configuration imports see the inherited value. Without an inherited value, `.env.local` wins.                                                                                                                 |
-| Setup encounters a host-edited integration file or unchanged generated output   | Preserve the host file without replacement approval. Leave identical generated output unchanged.                                                                                                              |
-| Run catalogue-only preview with `--yes` under prior storage authorization       | Make no catalogue or Stripe writes. The prepared Jazz schema, permissions, and migrations can still be published.                                                                                             |
-| Decline catalogue publication after authorized storage initialization           | Publish no catalogue changes. Do not undo the authorized storage initialization.                                                                                                                              |
-| Start `listen` again for the same device, account, and mode | Reuse the authorized relay and its compatible endpoint if the relay has the signing secret. |
-| Run `listen enable`                                                             | Configure collection and exit without listening or delivering events.                                                                                                                                         |
-| Either process exits during `listen -- <command...>`                            | Stop the other process. Follow listener shutdown without disabling collection.                                                                                                                                |
-| Stop the listener with pending relay deliveries                                 | Stop local delivery and preserve offline collection. Do not delete the Stripe endpoint or close supplied billing resources.                                                                                   |
-| Disable the relay but endpoint deletion fails or is uncertain                   | Report the relay and endpoint results separately. Do not claim complete remote disablement.                                                                                                                   |
+| Scenario                                                                        | Required observation                                                                                                                                                                                        |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Run `init` for host-managed Jazz with credential placeholders                   | Write integration files and initial billing definitions without requiring working provider credentials. Deploy no storage and publish no catalog. No separate `generate` is needed before host composition. |
+| Run `generate` after changing plugin table definitions                          | Update billing tables and deny permissions. Preserve integration files and database state; author no migrations.                                                                                            |
+| Generate before host-managed app artifacts exist                                | Read declarations and plugin definitions without resolving the app or opening storage.                                                                                                                      |
+| Run `status` before storage is ready                                            | Report what can be checked without preparing storage. Do not report unverified catalog sync as success.                                                                                                     |
+| The same variable exists in the inherited environment, `.env.local`, and `.env` | Configuration imports see the inherited value. Without an inherited value, `.env.local` wins.                                                                                                               |
+| Setup encounters a host-edited integration file or unchanged generated output   | Preserve the host file without replacement approval. Leave identical generated output unchanged.                                                                                                            |
+| Run catalog-only preview with `--yes` under prior storage authorization         | Make no catalog or Stripe writes. The prepared Jazz schema, permissions, and migrations can still be published.                                                                                             |
+| Decline catalog publication after authorized storage initialization             | Publish no catalog changes. Do not undo the authorized storage initialization.                                                                                                                              |
+| Start `listen` again for the same device, account, and mode                     | Reuse the authorized relay and its compatible endpoint if the relay has the signing secret.                                                                                                                 |
+| Run `listen enable`                                                             | Configure collection and exit without listening or delivering events.                                                                                                                                       |
+| Either process exits during `listen -- <command...>`                            | Stop the other process. Follow listener shutdown without disabling collection.                                                                                                                              |
+| Stop the listener with pending relay deliveries                                 | Stop local delivery and preserve offline collection. Do not delete the Stripe endpoint or close supplied billing resources.                                                                                 |
+| Disable the relay but endpoint deletion fails or is uncertain                   | Report the relay and endpoint results separately. Do not claim complete remote disablement.                                                                                                                 |

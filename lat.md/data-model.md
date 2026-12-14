@@ -62,7 +62,7 @@ Plans retain exact versions and inclusion terms. Customers receive Entitlements 
 | Plan and Plan version          | Logical offer and retained exact terms. [[catalog#Publish and update Plans#Plan versions]] owns version identity and changes.                                                                                   |
 | Feature and Plan feature terms | Reusable capability and version-specific inclusion terms. [[catalog#Define Features]] and [[catalog#Include Features in Plans]] own kind, units, limits, and resets.                                            |
 | Group                          | Optional alternatives among Plans, not a required storage entity. [[catalog#Group Plans]] owns subscription exclusivity; [[catalog#Choose default Plans]] owns defaults. Purchases occupy no subscription slot. |
-| Subscription                   | A selection becomes a Customer assignment to one exact Plan version at activation. [[subscription]] owns activation, eligibility, replacement, and ending.                                                     |
+| Subscription                   | A selection becomes a Customer assignment to one exact Plan version at activation. [[subscription]] owns activation, eligibility, replacement, and ending.                                                      |
 | Purchase                       | One-time Plan purchase without a Subscription. [[purchase]] owns captured terms, accepted payment, and grants.                                                                                                  |
 | Entitlement                    | Allocation from exactly one Subscription or accepted Purchase, with matching Customer ownership. [[entitlement#Check Feature access]] owns source and Feature constraints.                                      |
 
@@ -93,7 +93,7 @@ Provider associations, mappings, observations, and receipts support core billing
 | Responsibility                                                                 | Owning contract                                                           |
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
 | Customer association and profile synchronization                               | [[customer#Synchronize with Stripe]], [[stripe#Customer synchronization]] |
-| Exact-version catalogue mapping and shared external Prices                     | [[stripe#Catalogue publication]], [[cataloguePublication]]                |
+| Exact-version catalog mapping and shared external Prices                       | [[stripe#Catalog publication]], [[catalogPublication]]                    |
 | Provider subscription, payment, Checkout, schedule, and assignment correlation | [[stripe#Subscription operations]], [[stripe#Verification by operation]]  |
 | Invoice observations, with no required assignment link                         | [[invoice#Synchronize invoice observations]]                              |
 | Saved payment-method observations and terminal detachment                      | [[paymentMethod#Synchronize saved payment methods]]                       |

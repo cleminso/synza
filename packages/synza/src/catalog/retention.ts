@@ -13,12 +13,12 @@ import type {
 import { decodePlans, type Inclusion, type Plan } from "./declarations.ts";
 import { matchesVersion } from "./versions.ts";
 
-type CatalogueApp = Pick<
+type CatalogApp = Pick<
   typeof app,
   "synza_feature" | "synza_plan_version" | "synza_plan_feature" | "synza_activity_log"
 >;
 
-class InvalidCatalogue extends Data.TaggedError("InvalidCatalogue")<{ cause: unknown }> {}
+class InvalidCatalog extends Data.TaggedError("InvalidCatalog")<{ cause: unknown }> {}
 class FeatureConflict extends Data.TaggedError("FeatureConflict")<{ featureId: string }> {}
 class UncertainRetention extends Data.TaggedError("UncertainRetention")<{
   planId: string;
@@ -34,7 +34,7 @@ function conflictsWithFeature(item: Inclusion, feature: SynzaFeature) {
 
 const findFeature = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: CatalogueApp,
+  tables: CatalogApp,
   item: Inclusion,
 ) {
   const row = yield* tx.one(tables.synza_feature.where({ featureId: item.id }));
@@ -44,10 +44,10 @@ const findFeature = Effect.fnUntraced(function* (
   return row;
 });
 
-// @lat: [[cataloguePublication#Acceptance boundaries]]
+// @lat: [[catalogPublication#Acceptance boundaries]]
 const retainPlan = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: CatalogueApp,
+  tables: CatalogApp,
   plan: Plan,
   currency: Currency,
 ) {
@@ -61,7 +61,7 @@ const retainPlan = Effect.fnUntraced(function* (
         .include({ feature: true }),
     );
     if (matchesVersion(plan, currency, { ...latest.value, inclusions })) {
-      // A competing publisher can define a Feature after catalogue preflight.
+      // A competing publisher can define a Feature after catalog preflight.
       for (const item of plan.includes) {
         const feature = inclusions.find((row) => row.feature?.featureId === item.id)?.feature;
         if (feature && conflictsWithFeature(item, feature)) {
@@ -117,15 +117,15 @@ const retainPlan = Effect.fnUntraced(function* (
 });
 
 // @lat: [[publishCatalog#Publish offers]]
-export const retainCatalogue = Effect.fnUntraced(function* (
+export const retainCatalog = Effect.fnUntraced(function* (
   db: JazzDb,
-  tables: CatalogueApp,
+  tables: CatalogApp,
   declarations: readonly Plan[],
   currency: Currency,
 ) {
   const plans = yield* Effect.try({
     try: () => decodePlans(declarations),
-    catch: (cause) => new InvalidCatalogue({ cause }),
+    catch: (cause) => new InvalidCatalog({ cause }),
   });
   yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {

@@ -10,7 +10,7 @@ Choose the capability in scope. The groups show ownership, not implementation or
 
 ## Business capabilities
 
-### Catalogue
+### Catalog
 
 - [x] [Declaration validation and identifier inference](../lat.md/domain/catalog.md#validate-declarations)
 - [x] [Plan version retention](../lat.md/domain/catalog.md#plan-versions)
@@ -19,8 +19,8 @@ Choose the capability in scope. The groups show ownership, not implementation or
 - [ ] [Publication preview and approval](../lat.md/interfaces/stripe.md#configuration-and-preview)
 - [ ] [Free Plan publication](../lat.md/journeys/publishCatalog.md#publish-offers)
   - Retention accepts Free readiness and publication activity together. The host publication path remains open.
-- [ ] [Paid Plan publication](../lat.md/interfaces/stripe.md#catalogue-publication)
-- [ ] [Publication recovery and concurrency](../lat.md/architecture/cataloguePublication.md#continuation-and-concurrency)
+- [ ] [Paid Plan publication](../lat.md/interfaces/stripe.md#catalog-publication)
+- [ ] [Publication recovery and concurrency](../lat.md/architecture/catalogPublication.md#continuation-and-concurrency)
   - Local version conflicts and uncertain acceptance are covered above. Provider coordination remains open.
 
 ### Customers
@@ -127,7 +127,7 @@ Choose the capability in scope. The groups show ownership, not implementation or
 - [ ] [Integration scaffolding](../lat.md/interfaces/cli.md#configuration-and-files)
 - [ ] [Host-managed schema generation](../lat.md/interfaces/cli.md#host-managed-generation)
 - [ ] [Integration status](../lat.md/interfaces/cli.md#commands)
-- [ ] [Storage preparation, migrations, and catalogue push](../lat.md/interfaces/cli.md#storage-authorization-and-preview)
+- [ ] [Storage preparation, migrations, and catalog push](../lat.md/interfaces/cli.md#storage-authorization-and-preview)
 - [ ] [Webhook listener configuration](../lat.md/interfaces/cli.md#listener-configuration)
 - [ ] [Local test replay](../lat.md/interfaces/webhookDelivery.md#local-test-replay)
 

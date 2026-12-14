@@ -121,7 +121,7 @@ Current counts use current records. Historical counts use retained occurrences w
 
 Do not infer payment, access, or an accepted change from a webhook count. A receipt's latest failure state does not count all past failures. Its claim count does not count deliveries.
 
-No metric catalogue or stored aggregates are selected. Basic metrics do not reintroduce financial-growth reporting.
+No metric catalog or stored aggregates are selected. Basic metrics do not reintroduce financial-growth reporting.
 
 ## Retention and deletion
 

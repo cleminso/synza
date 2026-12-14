@@ -63,7 +63,7 @@ it("requires safe positive limits and a reset only for Free and recurring Plans"
   );
 });
 
-// @lat: [[stripe#Catalogue publication]]
+// @lat: [[stripe#Catalog publication]]
 it.each([
   ["month", 36],
   ["year", 3],
@@ -156,7 +156,7 @@ it("rejects a replacement policy on a Plan", () => {
 });
 
 // @lat: [[catalog#Validate declarations]]
-it("rejects repeated Features both at declaration and during catalogue validation", () => {
+it("rejects repeated Features both at declaration and during catalog validation", () => {
   const input = { id: "free", includes: [access(), access()] };
   expect(() => plan(input)).toThrow(/Repeated Feature/);
   expect(() => validatePlans([input])).toThrow(/Repeated Feature/);
