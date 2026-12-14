@@ -186,7 +186,7 @@ Each `push` compares the declaration with the latest retained version of that Pl
 
 Internal retries keep the version captured by that `push`. A new invocation compares terms again, even after a lost response.
 
-Compare Group, default status, pricing choices, normalized amounts, currency, billing intervals/counts, included Features, and inclusion terms.
+Compare Group, default status, pricing choices, normalized amounts, currency, included Features, and inclusion terms. Match recurring prices by `(interval, intervalCount)` and compare the normalized amount for each cycle. Reordering recurring prices does not create a version.
 
 Inclusion order, name-only changes, and normalized-equivalent prices do not create versions. Display metadata can change independently. Publication does not prune stored versions.
 

@@ -91,6 +91,7 @@ const Price = Schema.Union([
   }),
 ]);
 type Price = typeof Price.Type;
+export const isPriceList = Schema.is(Schema.Array(Price));
 type PriceInput = { readonly amount: number } & (
   | { readonly interval?: "once"; readonly intervalCount?: never }
   | { readonly interval: typeof RecurringInterval.Type; readonly intervalCount?: number }
