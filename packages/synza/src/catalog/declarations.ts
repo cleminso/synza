@@ -1,4 +1,4 @@
-import { BigDecimal, Schema } from "effect";
+import { BigDecimal, Data, Effect, Schema } from "effect";
 
 // @lat: [[catalog#Define Features]]
 const CatalogId = Schema.String.check(Schema.isPattern(/^[a-z0-9_-]{1,64}$/));
@@ -213,6 +213,15 @@ function validatePlan(input: unknown): Plan {
 }
 
 export const validatePlans: (plans: readonly Plan[]) => readonly Plan[] = decodePlans;
+
+class InvalidCatalog extends Data.TaggedError("InvalidCatalog")<{ cause: unknown }> {}
+
+export function decodePlansEffect(declarations: readonly Plan[]) {
+  return Effect.try({
+    try: () => decodePlans(declarations),
+    catch: (cause) => new InvalidCatalog({ cause }),
+  });
+}
 
 // @lat: [[catalog#Validate declarations]]
 export function decodePlans(plans: readonly unknown[]): readonly Plan[] {

@@ -16,6 +16,7 @@ Choose the capability in scope. The groups show ownership, not implementation or
 - [x] [Plan version retention](../lat.md/domain/catalog.md#plan-versions)
   - [Internal operation](../packages/synza/src/catalog/retention.ts). [Term matching](../packages/synza/test/catalog/versions.test.ts) and [Jazz Memory acceptance](../packages/synza/test/catalog/retention.test.ts) cover competing writes and injected response loss with the [core billing fixture](../packages/synza/test/jazz/memory.ts). Durable and Remote storage remain unverified.
 - [ ] [Selection of published offers and defaults](../lat.md/domain/catalog.md#purchase-selection)
+  - [Internal selection](../packages/synza/src/catalog/selection.ts) and [Jazz Memory tests](../packages/synza/test/catalog/selection.test.ts) cover exact versions and Free defaults. Paid readiness uses supplied accepted mappings. Production Stripe mapping reads remain open.
 - [ ] [Publication preview and approval](../lat.md/interfaces/stripe.md#configuration-and-preview)
 - [ ] [Free Plan publication](../lat.md/journeys/publishCatalog.md#publish-offers)
   - Retention accepts Free readiness and publication activity together. The host publication path remains open.

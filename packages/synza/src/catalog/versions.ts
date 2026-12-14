@@ -1,6 +1,37 @@
-import type { SynzaPlanVersionPriceCurrency as Currency } from "#jazz/bindings/jazz.generated.ts";
+import { Array } from "effect";
+import type { JazzTransaction } from "jazz-tools/effect";
 
-import { isPriceList, type Plan } from "./declarations.ts";
+import type {
+  app,
+  SynzaFeature,
+  SynzaPlanVersionPriceCurrency as Currency,
+} from "#jazz/bindings/jazz.generated.ts";
+
+import { isPriceList, type Inclusion, type Plan } from "./declarations.ts";
+
+export function loadVersionInclusions(
+  tx: JazzTransaction,
+  tables: Pick<typeof app, "synza_plan_feature">,
+  planVersionId: string,
+) {
+  return tx.all(tables.synza_plan_feature.where({ planVersionId }).include({ feature: true }));
+}
+
+// @lat: [[catalog#Define Features]]
+export function conflictsWithFeature(item: Inclusion, feature: SynzaFeature) {
+  return feature.kind !== item.kind || feature.unit !== (item.unit ?? null);
+}
+
+// @lat: [[catalog#Define Features]]
+export function findConflictingInclusion(
+  plan: Plan,
+  inclusions: readonly { readonly feature: SynzaFeature | null }[],
+) {
+  return Array.findFirst(plan.includes, (item) => {
+    const feature = inclusions.find((row) => row.feature?.featureId === item.id)?.feature;
+    return !!feature && conflictsWithFeature(item, feature);
+  });
+}
 
 // @lat: [[catalog#Publish and update Plans#Plan versions]]
 export function matchesVersion(
