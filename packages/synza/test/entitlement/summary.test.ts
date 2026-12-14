@@ -1,0 +1,268 @@
+import { assert, it } from "@effect/vitest";
+import { Effect, Result } from "effect";
+
+import { feature, plan } from "synza/catalog";
+
+import { retainCatalog } from "#catalog/retention.ts";
+import { entitlementSummaries } from "#entitlement/summary.ts";
+import { billingTransaction } from "#jazz/billingTransaction.ts";
+
+import { app, database } from "../jazz/memory.ts";
+
+const access = feature({ id: "access", kind: "boolean" });
+const credits = feature({ id: "credits", kind: "metered", unit: "credit" });
+const pack = plan({
+  id: "pack",
+  prices: [{ amount: 1 }],
+  includes: [access(), credits({ limit: 10 })],
+});
+const free = plan({ id: "free", includes: [access()] });
+const accessPack = plan({ id: "access-pack", prices: [{ amount: 1 }], includes: [access()] });
+const paid = plan({ id: "paid", prices: [{ amount: 1, interval: "month" }], includes: [access()] });
+const now = new Date("2025-04-10T00:00:00Z");
+
+const fixture = Effect.gen(function* () {
+  const db = yield* database;
+  const retained = yield* retainCatalog(db, app, [pack, free, accessPack, paid], "usd");
+  const [purchase, recurring, accessOnly, monthly] = retained.map(Result.getOrThrow);
+  const [flag, credit] = yield* db.all(app.synza_feature.orderBy("featureId"));
+  const customer = yield* billingTransaction(db, (tx) =>
+    tx.insert(app.synza_customer, { customerId: "alice" }),
+  );
+  const customerId = customer.id;
+  const read = billingTransaction(db, (tx) =>
+    Effect.gen(function* () {
+      const rows = yield* tx.all(app.synza_subscription.where({ customerId }));
+      return yield* entitlementSummaries(tx, app, customerId, rows, now);
+    }),
+  );
+  return {
+    db,
+    customerId,
+    read,
+    flag,
+    credit,
+    planVersionId: purchase.planVersionId,
+    freeId: recurring.planVersionId,
+    accessPackId: accessOnly.planVersionId,
+    paidId: monthly.planVersionId,
+  };
+});
+
+// @lat: [[customer#Customer summaries]]
+it.effect(
+  "keeps separate purchases and exhausted units without exposing source or reset fields",
+  () =>
+    Effect.gen(function* () {
+      const { db, customerId, planVersionId, flag, credit, read } = yield* fixture;
+      yield* billingTransaction(db, (tx) =>
+        Effect.gen(function* () {
+          for (const balance of [0n, 7n]) {
+            const { id: purchaseId } = yield* tx.insert(app.synza_purchase, {
+              customerId,
+              planVersionId,
+              acceptedAt: now,
+            });
+            yield* tx.insert(app.synza_entitlement, { customerId, purchaseId, featureId: flag.id });
+            yield* tx.insert(app.synza_entitlement, {
+              customerId,
+              purchaseId,
+              featureId: credit.id,
+              limit: 10n,
+              balance,
+            });
+          }
+        }),
+      );
+      const summaries = yield* read;
+      assert.sameDeepMembers(summaries, [
+        { featureId: "access", kind: "boolean" },
+        { featureId: "access", kind: "boolean" },
+        { featureId: "credits", kind: "metered", limit: 10n, remaining: 0n },
+        { featureId: "credits", kind: "metered", limit: 10n, remaining: 7n },
+      ]);
+    }),
+);
+
+// @lat: [[entitlement#Check Feature access]]
+it.effect("uses accepted eligibility and stops access at the cutoff and after assignment end", () =>
+  Effect.gen(function* () {
+    const { db, customerId, paidId, flag, read } = yield* fixture;
+    const assignment = yield* billingTransaction(db, (tx) =>
+      Effect.gen(function* () {
+        const row = yield* tx.insert(app.synza_subscription, {
+          customerId,
+          planVersionId: paidId,
+          billingInterval: "month",
+          billingIntervalCount: 1,
+          phase: "accepted",
+          eligibility: "eligible",
+          activatedAt: new Date(now.getTime() + 1),
+        });
+        yield* tx.insert(app.synza_entitlement, {
+          customerId,
+          subscriptionId: row.id,
+          featureId: flag.id,
+        });
+        return row;
+      }),
+    );
+    const update = (
+      fields: Partial<
+        Pick<typeof assignment, "eligibility" | "accessEndsAt" | "endedAt" | "activatedAt">
+      >,
+    ) => billingTransaction(db, (tx) => tx.update(app.synza_subscription, assignment.id, fields));
+    const beforeActivation = yield* read;
+    assert.deepStrictEqual(beforeActivation, []);
+    yield* update({ activatedAt: now, accessEndsAt: new Date(now.getTime() + 1) });
+    const active = yield* read;
+    assert.deepStrictEqual(active, [{ featureId: "access", kind: "boolean" }]);
+    yield* update({ eligibility: "ineligible" });
+    const ineligible = yield* read;
+    assert.deepStrictEqual(ineligible, []);
+    yield* update({ eligibility: "eligible", accessEndsAt: now });
+    const atCutoff = yield* read;
+    assert.deepStrictEqual(atCutoff, []);
+    yield* update({ accessEndsAt: null, endedAt: now });
+    const ended = yield* read;
+    assert.deepStrictEqual(ended, []);
+  }),
+);
+
+// @lat: [[entitlement#Check Feature access]]
+for (const scenario of [
+  "duplicate assignment allocation",
+  "one-time assignment",
+  "missing activation",
+  "invalid Boolean unit",
+]) {
+  it.effect(`rejects ${scenario}`, () =>
+    Effect.gen(function* () {
+      const { db, customerId, freeId, planVersionId, flag, read } = yield* fixture;
+      yield* billingTransaction(db, (tx) =>
+        Effect.gen(function* () {
+          const assignment = yield* tx.insert(app.synza_subscription, {
+            customerId,
+            planVersionId: scenario === "one-time assignment" ? planVersionId : freeId,
+            phase: "accepted",
+            eligibility: "eligible",
+            activatedAt: scenario === "missing activation" ? null : now,
+          });
+          const allocation = { customerId, subscriptionId: assignment.id, featureId: flag.id };
+          yield* tx.insert(app.synza_entitlement, allocation);
+          if (scenario === "duplicate assignment allocation")
+            yield* tx.insert(app.synza_entitlement, allocation);
+          if (scenario === "invalid Boolean unit")
+            yield* tx.update(app.synza_feature, flag.id, { unit: "credit" });
+        }),
+      );
+      const error = yield* Effect.flip(read);
+      assert.strictEqual(
+        error._tag,
+        scenario === "invalid Boolean unit"
+          ? "InvalidEntitlementAccounting"
+          : "InvalidEntitlementSource",
+      );
+    }),
+  );
+}
+
+// @lat: [[entitlement#Check Feature access]]
+for (const scenario of [
+  "missing",
+  "dual",
+  "unaccepted",
+  "foreign",
+  "duplicate",
+  "wrong version",
+  "ambiguous inclusion",
+]) {
+  it.effect(`rejects ${scenario} allocation evidence`, () =>
+    Effect.gen(function* () {
+      const { db, customerId, planVersionId, freeId, accessPackId, flag, credit, read } =
+        yield* fixture;
+      yield* billingTransaction(db, (tx) =>
+        Effect.gen(function* () {
+          let owner = customerId;
+          if (scenario === "foreign") {
+            const other = yield* tx.insert(app.synza_customer, { customerId: "bob" });
+            owner = other.id;
+          }
+          const purchase = yield* tx.insert(app.synza_purchase, {
+            customerId: owner,
+            planVersionId: scenario === "wrong version" ? accessPackId : planVersionId,
+            acceptedAt: scenario === "unaccepted" ? null : now,
+          });
+          if (scenario === "dual") {
+            const assignment = yield* tx.insert(app.synza_subscription, {
+              customerId,
+              planVersionId: freeId,
+              phase: "accepted",
+              eligibility: "eligible",
+              activatedAt: now,
+            });
+            yield* tx.insert(app.synza_entitlement, {
+              customerId,
+              featureId: flag.id,
+              purchaseId: purchase.id,
+              subscriptionId: assignment.id,
+            });
+            return;
+          }
+          const allocation = {
+            customerId,
+            featureId: credit.id,
+            limit: 10n,
+            balance: 5n,
+            purchaseId: scenario === "missing" ? null : purchase.id,
+          };
+          yield* tx.insert(app.synza_entitlement, allocation);
+          if (scenario === "duplicate") yield* tx.insert(app.synza_entitlement, allocation);
+          if (scenario === "ambiguous inclusion")
+            yield* tx.insert(app.synza_plan_feature, {
+              planVersionId,
+              featureId: credit.id,
+              limit: 10n,
+            });
+        }),
+      );
+      const error = yield* Effect.flip(read);
+      assert.strictEqual(error._tag, "InvalidEntitlementSource");
+    }),
+  );
+}
+
+// @lat: [[allowance#Stored period marker]]
+for (const fields of [
+  { limit: 10n, balance: 11n },
+  { limit: 10n, balance: -1n },
+  { limit: 11n, balance: 5n },
+  { limit: 10n, balance: null },
+  { limit: 10n, balance: 5n, nextResetAt: now },
+  { limit: null, balance: 0n },
+]) {
+  it.effect(
+    `rejects purchase accounting: limit ${fields.limit}, balance ${fields.balance}, reset ${!!fields.nextResetAt}`,
+    () =>
+      Effect.gen(function* () {
+        const { db, customerId, planVersionId, flag, credit, read } = yield* fixture;
+        yield* billingTransaction(db, (tx) =>
+          Effect.gen(function* () {
+            const purchase = yield* tx.insert(app.synza_purchase, {
+              customerId,
+              planVersionId,
+              acceptedAt: now,
+            });
+            yield* tx.insert(app.synza_entitlement, {
+              customerId,
+              purchaseId: purchase.id,
+              featureId: fields.limit === null ? flag.id : credit.id,
+              ...fields,
+            });
+          }),
+        );
+        const error = yield* Effect.flip(read);
+        assert.strictEqual(error._tag, "InvalidEntitlementAccounting");
+      }),
+  );
+}
