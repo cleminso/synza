@@ -14,29 +14,40 @@ Choose the capability in scope. The groups show ownership, not implementation or
 
 - [x] [Declaration validation and identifier inference](../lat.md/domain/catalog.md#validate-declarations)
 - [x] [Plan version retention](../lat.md/domain/catalog.md#plan-versions)
-  - [Internal operation](../packages/synza/src/catalog/retention.ts). [Term matching](../packages/synza/test/catalog/versions.test.ts) and [Jazz Memory acceptance](../packages/synza/test/catalog/retention.test.ts) cover competing writes and injected response loss with the [core billing fixture](../packages/synza/test/jazz/memory.ts). Durable and Remote storage remain unverified.
+  - [Retention](../packages/synza/src/catalog/retention.ts) verified for [term matching](../packages/synza/test/catalog/versions.test.ts) and [Jazz Memory acceptance](../packages/synza/test/catalog/retention.test.ts).
 - [ ] [Selection of published offers and defaults](../lat.md/domain/catalog.md#purchase-selection)
-  - [Internal selection](../packages/synza/src/catalog/selection.ts) and [Jazz Memory tests](../packages/synza/test/catalog/selection.test.ts) cover exact versions and Free defaults. Paid readiness uses supplied accepted mappings. Production Stripe mapping reads remain open.
+  - [ ] Read accepted Stripe mappings during [offer selection](../packages/synza/src/catalog/selection.ts).
+  - [Jazz Memory tests](../packages/synza/test/catalog/selection.test.ts) supply the mappings.
 - [ ] [Publication preview and approval](../lat.md/interfaces/stripe.md#configuration-and-preview)
 - [ ] [Free Plan publication](../lat.md/journeys/publishCatalog.md#publish-offers)
-  - Retention accepts Free readiness and publication activity together. The host publication path remains open.
+  - [ ] Expose Free Plan publication to the host.
 - [ ] [Paid Plan publication](../lat.md/interfaces/stripe.md#catalog-publication)
 - [ ] [Publication recovery and concurrency](../lat.md/architecture/catalogPublication.md#continuation-and-concurrency)
-  - Local version conflicts and uncertain acceptance are covered above. Provider coordination remains open.
+  - [ ] Coordinate competing publication attempts with Stripe.
 
 ### Customers
 
+[Save](../packages/synza/src/customer/save.ts), [Get and List](../packages/synza/src/customer/read.ts), and [Delete](../packages/synza/src/customer/delete.ts) are internal. See [runtime](#application-setup-and-runtime) for public APIs.
+
 - [ ] [Creation and updates](../lat.md/domain/customer.md#create-or-update-a-customer)
 - [ ] [Free defaults](../lat.md/domain/customer.md#free-defaults)
+  - [ ] Dispatch [`customer.updated`](../lat.md/interfaces/webhook.md#when-handlers-run) when Save accepts new defaults.
 - [ ] [Stripe synchronization](../lat.md/domain/customer.md#synchronize-with-stripe)
+  - [ ] Connect the [Stripe adapter](../packages/stripe/src/customer/provider.ts) to the runtime.
 - [ ] [Customer lookup and summaries](../lat.md/domain/customer.md#get-a-customer)
 - [ ] [Customer listing](../lat.md/domain/customer.md#list-customers)
 - [ ] [Deletion](../lat.md/domain/customer.md#delete-a-customer)
+- [ ] [Verification](../lat.md/architecture/customerLifecycle.md#verification)
+  - [ ] Verify Customer methods through the Promise and Effect APIs.
+  - [ ] Verify synchronization and deletion against live Stripe.
+  - [Save tests](../packages/synza/test/customer/save.test.ts) and [read tests](../packages/synza/test/customer/read.test.ts) call internal operations. [Stripe tests](../packages/stripe/test/customer/lifecycle.test.ts) use an HTTP double.
 
 ### Subscriptions
 
 - [ ] [Plan selection and occupancy](../lat.md/domain/subscription.md#plan-selection)
+  - [ ] Apply occupancy checks to explicit selections.
 - [ ] [Free activation](../lat.md/domain/subscription.md#new-subscriptions)
+  - [ ] Use [Free activation](../packages/synza/src/subscription/activation.ts) for explicit Start.
 - [ ] [Paid Start and activation](../lat.md/domain/subscription.md#activation)
 - [ ] [Immediate Change](../lat.md/domain/subscription.md#change-a-plan)
 - [ ] [Scheduled Change and replacement](../lat.md/domain/subscription.md#replace-a-scheduled-change)
@@ -47,6 +58,9 @@ Choose the capability in scope. The groups show ownership, not implementation or
 - [ ] [Trial access](../lat.md/domain/subscription.md#trial-access)
 - [ ] [Payment continuation](../lat.md/domain/subscription.md#pending-payments-and-unknown-outcomes)
 - [ ] [Currency changes](../lat.md/domain/subscription.md#change-currency)
+- [ ] Verification
+  - [ ] Check Free grants through explicit Start.
+  - [Activation tests](../packages/synza/test/subscription/activation.test.ts) call the internal operation.
 
 ### One-time purchases
 
@@ -61,7 +75,11 @@ Choose the capability in scope. The groups show ownership, not implementation or
 - [ ] [Feature access checks](../lat.md/domain/entitlement.md#check-feature-access)
 - [ ] [Usage reporting](../lat.md/domain/entitlement.md#report-access-or-usage)
 - [ ] [Recurring resets](../lat.md/domain/entitlement.md#reset-recurring-allowances)
+  - [ ] Apply [period evaluation](../packages/synza/src/entitlement/period.ts) to usage reports.
 - [ ] [Allowance changes across subscription transitions](../lat.md/domain/entitlement.md#handle-subscription-changes)
+- [ ] Verification
+  - [ ] Check concurrent usage reports at reset boundaries.
+  - [Period tests](../packages/synza/test/entitlement/period.test.ts) exclude usage.
 
 ### Invoices
 
@@ -77,10 +95,12 @@ Choose the capability in scope. The groups show ownership, not implementation or
 ### Activity
 
 - [ ] [Activity capture](../lat.md/domain/activity.md#activity-kinds)
-  - Verified `catalog.plan_version_published` for Free versions only. See Plan version retention.
+  - Implemented for Free Plan publication, Customer creation and deletion, and Free defaults only.
 - [ ] [Retention after deletion](../lat.md/domain/activity.md#retention-and-deletion)
 - [ ] [Activity inspection](../lat.md/domain/activity.md#activity-inspection)
 - [ ] [Operational metrics](../lat.md/domain/activity.md#activity-metrics)
+- [ ] Verification
+  - [ ] Check activity retention through `deleteCustomer`.
 
 ## Integration capabilities
 
@@ -89,6 +109,7 @@ Choose the capability in scope. The groups show ownership, not implementation or
 - [ ] [Application configuration and plugin composition](../lat.md/interfaces/runtime.md#plugin-configuration)
 - [ ] [Readiness and shutdown](../lat.md/interfaces/runtime.md#runtime-lifetime)
 - [ ] [Promise and Effect APIs](../lat.md/interfaces/billingApi.md#execution-surfaces)
+  - [ ] Expose [Customer methods](#customers) through both APIs.
 - [ ] [Publication through the serving Memory instance](../lat.md/interfaces/runtime.md#catalog-publication-configuration)
 
 ### Storage
@@ -98,7 +119,10 @@ Choose the capability in scope. The groups show ownership, not implementation or
 - [ ] [Billing data permissions](../lat.md/architecture/authorization.md#native-data-access)
 - [ ] [Storage compatibility and upgrades](../lat.md/interfaces/runtime.md#storage-support-and-compatibility)
 - [ ] [Jazz transaction acceptance](../lat.md/architecture/storage.md#jazz-transaction-acceptance)
-  - Verified through Plan version retention on Memory, not across billing operations.
+- [ ] Verification
+  - [ ] Check [Plan version retention](#catalog) and [Customer operations](#customers) on SQLite.
+  - [ ] Check Plan version retention and Customer operations on Remote.
+  - Local tests use Jazz Memory.
 
 ### Stripe
 
@@ -143,4 +167,8 @@ Choose the capability in scope. The groups show ownership, not implementation or
 
 Follow the linked contract and [architecture boundaries](../lat.md/architecture/boundaries.md). Identify dependencies for the active capability only. Integrate shared behavior with its first consumer.
 
-Check the box after verification through the intended interface. Link the implementation and evidence once. Distinguish local checks and test doubles from live provider results. Record only concrete blockers or remaining gaps.
+Use a checkbox for each capability. Add sub-checkboxes only for known tasks that can be completed independently. Use plain bullets for context, blockers, and verification limits.
+
+Mention completed work only when it clarifies what remains. Link the implementation and evidence once. Do not repeat contracts or list test cases.
+
+Track verification in a separate checklist item. Do not expand implementation scope to close a verification gap. Distinguish local checks and test doubles from live provider results. Check the capability box only after verification through the intended interface.
