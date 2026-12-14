@@ -5,6 +5,28 @@ import { feature, plan, validatePlans } from "synza/catalog";
 const access = feature({ id: "access", kind: "boolean" });
 const credits = feature({ id: "credits", kind: "metered", unit: "credit" });
 
+// @lat: [[catalog#Define Features]]
+it("returns decoded Features without host fields", () => {
+  const flag = feature({ id: "access", kind: "boolean", label: "Access" })();
+  expect(flag).not.toHaveProperty("label");
+  expectTypeOf(flag).not.toHaveProperty("label");
+  expectTypeOf(flag.id).toEqualTypeOf<"access">();
+  const usage = feature({ id: "usage", kind: "metered", unit: "gb", label: "Usage" });
+  expect(usage({ limit: 1 })).not.toHaveProperty("label");
+});
+
+// @lat: [[catalog#Validate declarations]]
+it("returns decoded Plan inclusions rather than caller-owned values", () => {
+  const inclusion = { ...credits({ limit: 5, reset: "day" }), label: "Credits" };
+  const offer = plan({ id: "free", includes: [inclusion] });
+  inclusion.limit = -1;
+  const [configured] = offer.includes;
+  expect(configured.limit).toBe(5);
+  expect(configured).not.toHaveProperty("label");
+  expectTypeOf(configured).not.toHaveProperty("label");
+  expectTypeOf(configured.unit).toEqualTypeOf<"credit">();
+});
+
 // @lat: [[catalog#Validate declarations]]
 it("rejects non-Plan entries at compile time and at runtime", () => {
   // @ts-expect-error The public validator accepts Plan declarations only.

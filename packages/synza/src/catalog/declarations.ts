@@ -9,7 +9,11 @@ const BooleanFeatureSchema = Schema.Struct({
   limit: Schema.optionalKey(Schema.Never),
   reset: Schema.optionalKey(Schema.Never),
 });
-interface BooleanFeature extends Schema.Struct.Type<typeof BooleanFeatureSchema.fields> {}
+interface BooleanFeature<Id extends string = string> extends Schema.Struct.Type<
+  typeof BooleanFeatureSchema.fields
+> {
+  readonly id: Id;
+}
 
 const MeteredFeatureSchema = Schema.Struct({
   id: CatalogId,
@@ -50,20 +54,19 @@ const validateFeature = Schema.decodeSync(
 );
 const validateAllowance = Schema.decodeSync(AllowanceSchema);
 
-export function feature<const F extends BooleanFeature>(value: F): () => F;
+export function feature<const F extends BooleanFeature>(value: F): () => BooleanFeature<F["id"]>;
 export function feature<const F extends MeteredFeatureInput>(
   value: F,
 ): (terms: Allowance) => MeteredInclusion<F["id"], F["unit"]>;
 export function feature(input: BooleanFeature | MeteredFeature) {
-  const value = { ...input };
-  validateFeature(value);
+  const value = validateFeature(input);
   if (value.kind === "boolean") {
     return (...args: unknown[]) => {
       if (args.length) throw new Error("Boolean Features accept no allowance");
       return { ...value };
     };
   }
-  if ("limit" in value || "reset" in value) {
+  if ("limit" in input || "reset" in input) {
     throw new Error("Allowances belong to Plan inclusions");
   }
   return (terms: Allowance) => ({ ...validateAllowance(terms), ...value });
@@ -143,11 +146,11 @@ interface PlanInput extends Omit<Plan, "prices" | "includes"> {
 type DeclaredPlan<Id extends string, Includes extends readonly Inclusion[]> = Omit<
   Plan,
   "id" | "includes"
-> & { readonly id: Id; readonly includes: Includes };
+> & { readonly id: Id; readonly includes: DecodedInclusions<Includes> };
 
 type DecodedInclusion<F extends Inclusion> = F extends MeteredInclusion
   ? MeteredInclusion<F["id"], F["unit"]>
-  : BooleanFeature & { readonly id: F["id"] };
+  : BooleanFeature<F["id"]>;
 
 type DecodedInclusions<Includes extends readonly Inclusion[]> = {
   readonly [I in keyof Includes]: DecodedInclusion<Includes[I]>;
@@ -155,10 +158,7 @@ type DecodedInclusions<Includes extends readonly Inclusion[]> = {
 
 // Schema strips host fields. Keep identifier literals, not the input object types.
 export type DecodedPlans<Plans extends readonly Plan[]> = {
-  readonly [I in keyof Plans]: DeclaredPlan<
-    Plans[I]["id"],
-    DecodedInclusions<Plans[I]["includes"]>
-  >;
+  readonly [I in keyof Plans]: DeclaredPlan<Plans[I]["id"], Plans[I]["includes"]>;
 };
 
 // @lat: [[catalog#Register Plans]]
@@ -173,13 +173,11 @@ export function plan<
 ): DeclaredPlan<Id, Includes | readonly []>;
 export function plan(input: PlanInput): Plan {
   const { prices, includes = [], ...fields } = input;
-  const result = {
+  return validatePlan({
     ...fields,
     includes,
     ...(prices === undefined ? {} : { prices: prices.map(normalizePrice) }),
-  };
-  validatePlan(result);
-  return result;
+  });
 }
 
 // @lat: [[catalog#Validate declarations]]
