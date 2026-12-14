@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { createJazz, memory } from "jazz-tools/backend";
+import { createJazz, type CreateJazzOptions, memory } from "jazz-tools/backend";
 import { Jazz } from "jazz-tools/effect";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
@@ -7,11 +7,15 @@ import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "jso
 
 export { app };
 
-export const database = Effect.gen(function* () {
+export const memoryDatabase = Effect.fnUntraced(function* (
+  options: Pick<CreateJazzOptions, "app" | "permissions">,
+) {
   const jazz = yield* Effect.acquireRelease(
-    Effect.sync(() => createJazz({ app, permissions, store: memory() })),
+    Effect.sync(() => createJazz({ ...options, store: memory() })),
     (backend) => Effect.promise(() => backend.close()),
   );
   yield* Effect.promise(() => jazz.ready());
   return Jazz.fromDb(jazz.db);
 });
+
+export const database = memoryDatabase({ app, permissions });

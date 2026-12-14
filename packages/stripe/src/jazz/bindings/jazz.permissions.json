@@ -1,0 +1,84 @@
+{
+  "$schema": "https://jazz.tools/schemas/jazz.permissions.v1.json",
+  "$generated": {
+    "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
+    "sha256": "0880e3fcbce91951a2a12b2cdce829c6056abc759d2ddfef217a4f389a6fe616"
+  },
+  "tables": {
+    "synza_activity_log": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_customer": { "read": "false", "insert": "false", "update": "false", "delete": "false" },
+    "synza_entitlement": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_feature": { "read": "false", "insert": "false", "update": "false", "delete": "false" },
+    "synza_plan_feature": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_plan_version": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_purchase": { "read": "false", "insert": "false", "update": "false", "delete": "false" },
+    "synza_stripe_customer": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_stripe_invoice": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_stripe_payment_method": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_stripe_plan": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_stripe_purchase": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_stripe_subscription": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_stripe_webhook_event": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    },
+    "synza_subscription": {
+      "read": "false",
+      "insert": "false",
+      "update": "false",
+      "delete": "false"
+    }
+  }
+}
