@@ -13,12 +13,15 @@ Choose the capability in scope. The groups show ownership, not implementation or
 ### Catalogue
 
 - [x] [Declaration validation and identifier inference](../lat.md/domain/catalog.md#validate-declarations)
-- [ ] [Plan version retention](../lat.md/domain/catalog.md#plan-versions)
+- [x] [Plan version retention](../lat.md/domain/catalog.md#plan-versions)
+  - [Internal operation](../packages/synza/src/catalog/retention.ts). [Term matching](../packages/synza/test/catalog/versions.test.ts) and [Jazz Memory acceptance](../packages/synza/test/catalog/retention.test.ts) cover competing writes and injected response loss with the [core billing fixture](../packages/synza/test/jazz/memory.ts). Durable and Remote storage remain unverified.
 - [ ] [Selection of published offers and defaults](../lat.md/domain/catalog.md#purchase-selection)
 - [ ] [Publication preview and approval](../lat.md/interfaces/stripe.md#configuration-and-preview)
 - [ ] [Free Plan publication](../lat.md/journeys/publishCatalog.md#publish-offers)
+  - Retention accepts Free readiness and publication activity together. The host publication path remains open.
 - [ ] [Paid Plan publication](../lat.md/interfaces/stripe.md#catalogue-publication)
 - [ ] [Publication recovery and concurrency](../lat.md/architecture/cataloguePublication.md#continuation-and-concurrency)
+  - Local version conflicts and uncertain acceptance are covered above. Provider coordination remains open.
 
 ### Customers
 
@@ -73,6 +76,7 @@ Choose the capability in scope. The groups show ownership, not implementation or
 ### Activity
 
 - [ ] [Activity capture](../lat.md/domain/activity.md#activity-kinds)
+  - Verified `catalog.plan_version_published` for Free versions only. See Plan version retention.
 - [ ] [Retention after deletion](../lat.md/domain/activity.md#retention-and-deletion)
 - [ ] [Activity inspection](../lat.md/domain/activity.md#activity-inspection)
 - [ ] [Operational metrics](../lat.md/domain/activity.md#activity-metrics)
@@ -93,6 +97,7 @@ Choose the capability in scope. The groups show ownership, not implementation or
 - [ ] [Billing data permissions](../lat.md/architecture/authorization.md#native-data-access)
 - [ ] [Storage compatibility and upgrades](../lat.md/interfaces/runtime.md#storage-support-and-compatibility)
 - [ ] [Jazz transaction acceptance](../lat.md/architecture/storage.md#jazz-transaction-acceptance)
+  - Verified through Plan version retention on Memory, not across billing operations.
 
 ### Stripe
 

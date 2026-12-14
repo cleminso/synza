@@ -8,3 +8,5 @@ Apply each trait to its stated subject. Examples illustrate the rule; they do no
 - Preserve public error contracts. Distinguish failure reasons when callers need different responses. Keep absence, access failure and uncertain outcomes distinct.
 - When defaults affect inference, compare inferred results with runtime behavior for omitted, explicitly `undefined` and conditional inputs where allowed.
 - Prefer native Schema checks over equivalent guards. Keep each rule where the required facts are available. Avoid repeating checks on the same validated values.
+- Review shared guarantees across affected paths, not only changed lines. Verify that reuse preserves each operation's contract.
+- Confirm findings against repository evidence. Check related paths for the same defect before recommending corrections.

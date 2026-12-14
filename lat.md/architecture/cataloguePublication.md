@@ -28,7 +28,7 @@ Accept complete version terms and inclusions atomically. Provider success alone 
 
 Accept exact-version/cycle mappings without replacing accepted mappings. Readiness can be derived from accepted facts; no dedicated field or separate transaction is required.
 
-Recheck the invoking host's affected Groups and matching declarations during readiness acceptance, including Group moves and default handoffs, under [[catalog#Choose default Plans]].
+Apply [[catalog#Choose default Plans]] to the invoking host's affected Groups, including Group moves and default handoffs. When readiness uses the same validated declarations, no second uniqueness check is needed. Effective defaults are a subset of declared defaults.
 
 A default handoff may temporarily leave no effective default; existing assignments stay unchanged. Introducing a second effective default must refuse. This is not a globally atomic offer release.
 
@@ -53,7 +53,7 @@ Response loss must not replace an accepted version or mapping.
 | Fault or ordering | Expected result |
 | --- | --- |
 | One paid mapping completes, then another Plan fails alongside independent Free versions | Accept readiness for versions whose checks pass. Preserve prior readiness and provider progress; report the failed or uncertain versions without claiming complete publication. |
-| A default moves from Plan A to Plan B, or a Plan changes Group | Recheck affected effective sets during acceptance. Permit a temporary absence of a default, refuse ambiguity, and preserve retained occupancy. Accept related changes together only when their invariant requires it. |
+| A default moves from Plan A to Plan B, or a Plan changes Group | Permit a temporary absence of a default, refuse ambiguity, and preserve retained occupancy. Accept related changes together only when their invariant requires it. |
 | Product/Price response is lost and the process restarts | Check accepted mappings and verify usable resources. Complete missing mappings under the catalogue retry rules; preserve Product identity and captured terms. |
 | Mapping/readiness acceptance response is lost | Within that `push`, verify acceptance or report uncertainty. Do not allocate a replacement version or overwrite mappings. |
 | Host A loses the response for version 1. Host B publishes different terms as version 2. | An internal retry by A keeps version 1. A new `push` of A's terms creates version 3 under [[catalog#Publish and update Plans#Plan versions]]. |

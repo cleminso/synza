@@ -27,7 +27,8 @@ Start with [Lat](lat.md/lat.md) for approved behavior and [Todo](todo.md/index.m
 - Implement by responsibility. Verify through workflows. Before planning, follow the [responsibility map](lat.md/domain/domain.md#responsibility-map) to the owning contracts. Assign code and tests by those contracts and actual dependencies.
 - Resolve engineering details within approved scope. When implementation reveals gaps in Lat, clarify existing rules, add examples, or document verified technical constraints without changing approved behavior.
 - Get approval before changing scope, resolving conflicting business rules, or introducing or changing business behavior. Record the decision in the owning Lat contract before writing tests or code for it. Never change a contract solely to justify an implementation.
-- Treat guarantees as outcomes. Prefer types, data ownership, transaction boundaries, and native APIs. Add runtime checks where these mechanisms are insufficient.
+- For each guarantee, trace every materially different path to success, including creation, reuse, early returns, retries, and recovery where applicable. Identify what enforces the guarantee on each path.
+- Prefer types, data ownership, transaction boundaries, and native APIs. Add runtime checks only where these mechanisms are insufficient.
 - Read [Domain building blocks](lat.md/architecture/boundaries.md#domain-building-blocks) before choosing abstractions. Avoid temporary wrappers, speculative compatibility layers, and one module per concept.
 
 ## Design and code
@@ -38,7 +39,7 @@ Start with [Lat](lat.md/lat.md) for approved behavior and [Todo](todo.md/index.m
 - Use [named package APIs](lat.md/interfaces/runtime.md#package-integration-interfaces) for cross-package production imports and re-exports. In Synza and Stripe, replace parent-relative source imports with `#folder/file.ts`. Keep `./`, test fixtures, and filesystem paths relative. Use `synza/effect` for host-facing Effect imports.
 - Before broad restructuring, present a move-or-keep map for source, tests, fixtures, generated files, exports, configuration, and documentation links. Move files rather than recreate them. Use working-tree moves unless `git mv` is explicitly approved. Never disturb staged entries.
 - For moves alone, preserve scenarios, assertions, fixture exports, and generated data. Update imports, discovery, diagnostics, and evidence links together.
-- Trace affected callers before completion. Identify unused code, duplicate logic, and redundant wrappers. Explain what a simplification removes; moving code alone is not simplification.
+- Review the complete diff before requesting independent review. Trace affected callers. Identify unused code, unnecessary abstractions, duplicate logic, redundant checks, and unreachable failures. Explain what each simplification removes; moving code alone is not simplification.
 
 ## Effect and Jazz
 
@@ -46,6 +47,7 @@ Start with [Lat](lat.md/lat.md) for approved behavior and [Todo](todo.md/index.m
 - Keep pure decisions separate from I/O. Use `Effect.fn` or `Effect.fnUntraced` for reusable generators and `Effect.gen` for effect values and inline callbacks.
 - Before writing validation, guards, retries, or resource management, inspect project utilities and installed APIs. Prefer native behavior when null handling, types, failures, identity, interruption, and ownership match.
 - Follow Lat for authorization, transaction acceptance, remote effects, and uncertain outcomes.
+- Identify which facts can change between validation and acceptance. Recheck those facts at the authoritative boundary. Reuse validation results for facts that cannot change.
 
 ## Testing
 
@@ -54,6 +56,7 @@ Start with [Lat](lat.md/lat.md) for approved behavior and [Todo](todo.md/index.m
 - Reuse fixtures. New harnesses, dependencies, and broad backfills require approval.
 - For bugs, confirm the contract violation and write a failing regression check first. Distinguish defects from wrong expectations and invalid fixtures. Change production only for confirmed in-scope defects.
 - Review expectations independently. Assert agreed outcomes, preserved state, and forbidden effects, not private call sequences. Avoid production abstractions solely for mocks.
+- Look for counterexamples where one path passes but another violates the same guarantee. Vary only the conditions that distinguish those paths.
 - Test limits at the stage the contract specifies. When uniqueness depends on normalization, test distinct inputs that normalize to the same value.
 - Use real Jazz for storage, acceptance, and replay. For recovery, inject failures between dependent steps and during evidence persistence. Control ordering with gates and virtual clocks. Verify reentry and operation identity.
 - Run `pnpm check` from the root. It excludes demo code and skips Stripe schema generation. Verify changed imports in affected builds or runtimes.

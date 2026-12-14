@@ -47,7 +47,7 @@ type MeteredInclusion<
 };
 
 const InclusionSchema = Schema.Union([BooleanFeatureSchema, MeteredInclusionSchema]);
-type Inclusion = BooleanFeature | MeteredInclusion;
+export type Inclusion = BooleanFeature | MeteredInclusion;
 
 const validateFeature = Schema.decodeSync(
   Schema.Union([BooleanFeatureSchema, MeteredFeatureSchema]),
