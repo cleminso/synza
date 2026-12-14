@@ -3,6 +3,7 @@ import type { JazzError, JazzTransaction } from "jazz-tools/effect";
 
 import type {
   app,
+  SynzaPlanVersion,
   SynzaPlanVersionPriceCurrency as Currency,
 } from "#jazz/bindings/jazz.generated.ts";
 
@@ -60,6 +61,12 @@ export const mappingReadiness = Effect.fnUntraced(function* (
   return missing.length === 0;
 });
 
+interface VersionSelection {
+  readonly latest: Option.Option<SynzaPlanVersion>;
+  readonly latestMatches: boolean;
+  readonly offer: Option.Option<Offer>;
+}
+
 // @lat: [[catalog#Publish and update Plans#Purchase selection]]
 export const selectVersion = Effect.fnUntraced(function* <E>(
   tx: JazzTransaction,
@@ -67,7 +74,7 @@ export const selectVersion = Effect.fnUntraced(function* <E>(
   plan: Plan,
   currency: Currency,
   isReady: (planVersionId: string) => Effect.Effect<boolean, E>,
-) {
+): Effect.fn.Return<VersionSelection, JazzError | E> {
   const versions = yield* tx.all(
     tables.synza_plan_version.where({ planId: plan.id }).orderBy("version", "desc"),
   );

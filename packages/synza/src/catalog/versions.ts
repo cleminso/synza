@@ -68,10 +68,12 @@ export function compareInclusions(
   return "match";
 }
 
+type VersionTables = Pick<typeof app, "synza_plan_feature">;
+
 // @lat: [[catalog#Publish and update Plans#Plan versions]]
 export const compareVersion = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: Pick<typeof app, "synza_plan_feature">,
+  tables: VersionTables,
   plan: Plan,
   currency: Currency,
   version: SynzaPlanVersion,

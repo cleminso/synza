@@ -69,18 +69,20 @@ export interface CatalogProvider {
   >;
 }
 
+interface PlanPreview {
+  readonly plan: Plan;
+  readonly change: "create" | "reuse" | "refuse";
+  readonly retainedVersion: bigint | null;
+  readonly selectableVersion: bigint | null;
+  readonly ready: boolean;
+  readonly refusals: readonly string[];
+}
+
 interface CatalogPreview {
   readonly storage: StorageIdentity;
   readonly destination: string;
   readonly currency: Currency;
-  readonly plans: readonly {
-    readonly plan: Plan;
-    readonly change: "create" | "reuse" | "refuse";
-    readonly retainedVersion: bigint | null;
-    readonly selectableVersion: bigint | null;
-    readonly ready: boolean;
-    readonly refusals: readonly string[];
-  }[];
+  readonly plans: readonly PlanPreview[];
 }
 
 class ApprovalFailed extends Data.TaggedError("ApprovalFailed")<{ cause: unknown }> {}
@@ -157,7 +159,7 @@ export const publishCatalog = Effect.fnUntraced(function* (
   const plans = yield* decodePlansEffect(declarations);
   const preview = yield* billingTransaction(db, (tx) =>
     Effect.forEach(plans, (plan) =>
-      Effect.gen(function* () {
+      Effect.gen(function* (): Effect.gen.Return<PlanPreview, JazzError> {
         const refusals: string[] = [];
         if (plan.prices && !provider)
           refusals.push(`Plan "${plan.id}" requires a payment provider.`);
@@ -170,7 +172,8 @@ export const publishCatalog = Effect.fnUntraced(function* (
           );
         }
         const isReady = (id: string) => {
-          if (!plan.prices || !provider) return Effect.succeed(!plan.prices);
+          if (!plan.prices) return Effect.succeed(true);
+          if (!provider) return Effect.succeed(false);
           return mappingReadiness(tx, id, plan.prices, provider.mappings).pipe(
             Effect.catchTag("MappingConflict", (error) => {
               refusals.push(`Plan "${plan.id}": ${error.message}`);
@@ -185,19 +188,15 @@ export const publishCatalog = Effect.fnUntraced(function* (
           currency,
           isReady,
         );
+        const retainedVersion = previewVersion(latest);
         const selectableVersion = previewVersion(offer);
-        const ready = Option.exists(latest, (row) => row.version === selectableVersion);
         return {
           plan,
           refusals,
-          ready,
+          retainedVersion,
           selectableVersion,
-          retainedVersion: previewVersion(latest),
-          change: refusals.length
-            ? ("refuse" as const)
-            : latestMatches
-              ? ("reuse" as const)
-              : ("create" as const),
+          ready: retainedVersion !== null && retainedVersion === selectableVersion,
+          change: refusals.length ? "refuse" : latestMatches ? "reuse" : "create",
         };
       }),
     ),
@@ -219,19 +218,21 @@ export const publishCatalog = Effect.fnUntraced(function* (
   // @lat: [[publishCatalog#Handle partial results and retry]]
   const retained = yield* retainValidatedPlans(db, tables, plans, currency);
   const versions = yield* Effect.forEach(retained, (result, index) =>
-    Effect.gen(function* (): Effect.fn.Return<PublicationVersion> {
+    Effect.gen(function* (): Effect.gen.Return<PublicationVersion> {
       const { id: planId, name, prices } = plans[index];
       if (Result.isFailure(result)) {
         const error = result.failure;
         if (error._tag !== "UncertainRetention")
           return { planId, ready: "unknown", status: "failed", reason: failureReason(error) };
+
+        const { version, planVersionId } = error;
         return {
           planId,
-          version: error.version,
-          planVersionId: error.planVersionId,
+          version,
+          planVersionId,
           ready: "unknown",
           status: "uncertain",
-          reason: `Plan "${planId}": verify version ${error.version} before retrying publication.`,
+          reason: `Plan "${planId}": verify version ${version} before retrying publication.`,
         };
       }
 

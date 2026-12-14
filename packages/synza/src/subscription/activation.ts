@@ -1,20 +1,22 @@
 import { DateTime, Effect } from "effect";
-import type { JazzTransaction } from "jazz-tools/effect";
+import type { JazzError, JazzTransaction } from "jazz-tools/effect";
 
-import { firstResetAt } from "#entitlement/period.ts";
-import type { app } from "#jazz/bindings/jazz.generated.ts";
+import { firstResetAt, type InvalidAllowancePeriod } from "#entitlement/period.ts";
+import type { app, SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
+
+type ActivationTables = Pick<
+  typeof app,
+  "synza_subscription" | "synza_plan_feature" | "synza_entitlement" | "synza_activity_log"
+>;
 
 // @lat: [[customerLifecycle#Save acceptance]]
 export const activateFree = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: Pick<
-    typeof app,
-    "synza_subscription" | "synza_plan_feature" | "synza_entitlement" | "synza_activity_log"
-  >,
+  tables: ActivationTables,
   customerId: string,
   planVersionId: string,
   activatedAt: Date,
-) {
+): Effect.fn.Return<SynzaSubscription, InvalidAllowancePeriod | JazzError> {
   const assignment = yield* tx.insert(tables.synza_subscription, {
     customerId,
     planVersionId,
