@@ -1,4 +1,4 @@
-import { BigDecimal, Data, Effect, Schema } from "effect";
+import { BigDecimal, Data, Effect, Result, Schema } from "effect";
 
 // @lat: [[catalog#Define Features]]
 const CatalogId = Schema.String.check(Schema.isPattern(/^[a-z0-9_-]{1,64}$/));
@@ -104,7 +104,7 @@ const Price = Schema.Union([
     intervalCount: Schema.Int.check(Schema.isGreaterThan(0)),
   }),
 ]);
-type Price = typeof Price.Type;
+export type Price = typeof Price.Type;
 export const isPriceList = Schema.is(Schema.Array(Price));
 type PriceInput = { readonly amount: number } & (
   | { readonly interval?: "once"; readonly intervalCount?: never }
@@ -131,18 +131,24 @@ function normalizePrice(
 }
 
 // @lat: [[stripe#Catalog publication]]
-function validatePrices(prices: readonly Price[]): void {
+function validatePrices(id: string, prices: readonly Price[]): void {
   const cycles = new Set<string>();
   for (const { interval, intervalCount } of prices) {
     if (interval === "once") {
-      if (prices.length !== 1) throw new Error("Expected a single one-time price");
+      if (prices.length !== 1)
+        throw new InvalidCatalog({ message: `Plan "${id}": Expected a single one-time price.` });
       continue;
     }
-    if (intervalCount > (interval === "month" ? 36 : 3)) {
-      throw new Error(`Invalid billing cycle: ${interval}/${intervalCount}`);
-    }
+    const max = interval === "month" ? 36 : 3;
+    if (intervalCount > max)
+      throw new InvalidCatalog({
+        message: `Plan "${id}": use an intervalCount from 1 to ${max} for ${interval}.`,
+      });
     const cycle = `${interval}/${intervalCount}`;
-    if (cycles.has(cycle)) throw new Error(`Duplicate billing cycle: ${cycle}`);
+    if (cycles.has(cycle))
+      throw new InvalidCatalog({
+        message: `Plan "${id}": Duplicate billing cycle: ${cycle}. Keep one price per cycle.`,
+      });
     cycles.add(cycle);
   }
 }
@@ -156,7 +162,7 @@ const PlanSchema = Schema.Struct({
   prices: Schema.optional(Schema.Array(Price).check(Schema.isNonEmpty())),
 });
 export interface Plan extends Schema.Struct.Type<typeof PlanSchema.fields> {}
-const validatePlanShape = Schema.decodeUnknownSync(PlanSchema);
+const validatePlanShape = Schema.decodeUnknownResult(PlanSchema);
 
 interface PlanInput extends Omit<Plan, "prices" | "includes"> {
   readonly includes?: readonly Inclusion[];
@@ -209,31 +215,40 @@ export function plan(input: PlanInput): Plan {
 }
 
 // @lat: [[catalog#Validate declarations]]
-function validatePlan(input: unknown, source = input): Plan {
-  const plan = validatePlanShape(input);
+function validatePlan(input: unknown, source = input, index?: number): Plan {
+  const decoded = validatePlanShape(input);
+  if (Result.isFailure(decoded))
+    throw new InvalidCatalog({
+      cause: decoded.failure,
+      message: `${index === undefined ? "Plan" : `plans[${index}]`}: ${decoded.failure.message}`,
+    });
+  const plan = decoded.success;
   const { id, group, includes, prices } = plan;
-  if (
-    typeof source === "object" &&
-    source !== null &&
-    ("price" in source || "replacementPolicy" in source || "currency" in source)
-  ) {
-    throw new Error(`Unsupported Plan field on ${id}: price, replacementPolicy or currency`);
+  if (typeof source === "object" && source !== null) {
+    for (const field of ["price", "replacementPolicy", "currency"]) {
+      if (field in source)
+        throw new InvalidCatalog({ message: `Unsupported Plan field on ${id}: remove ${field}.` });
+    }
   }
   // @lat: [[catalog#Choose default Plans]]
-  if (plan.default && !group) throw new Error(`Default Plan ${id} requires a Group`);
-  if (prices !== undefined) validatePrices(prices);
+  if (plan.default && !group)
+    throw new InvalidCatalog({ message: `Default Plan ${id} requires a Group` });
+  if (prices !== undefined) validatePrices(id, prices);
   const isOneTime = prices?.[0].interval === "once";
   const included = new Set<string>();
   for (const inclusion of includes) {
     if (inclusion.kind === "metered") {
       if (isOneTime && inclusion.reset !== undefined) {
-        throw new Error(`Plan ${id} forbids a reset for ${inclusion.id}`);
+        throw new InvalidCatalog({ message: `Plan ${id} forbids a reset for ${inclusion.id}` });
       }
       if (!isOneTime && inclusion.reset === undefined) {
-        throw new Error(`Plan ${id} requires a reset for ${inclusion.id}`);
+        throw new InvalidCatalog({ message: `Plan ${id} requires a reset for ${inclusion.id}` });
       }
     }
-    if (included.has(inclusion.id)) throw new Error(`Repeated Feature ${inclusion.id} in ${id}`);
+    if (included.has(inclusion.id))
+      throw new InvalidCatalog({
+        message: `Repeated Feature ${inclusion.id} in ${id}. Keep one inclusion.`,
+      });
     included.add(inclusion.id);
   }
   return plan;
@@ -246,12 +261,55 @@ export function validatePlans(plans: readonly Plan[]): readonly Plan[] {
   return decodePlans(plans);
 }
 
-class InvalidCatalog extends Data.TaggedError("InvalidCatalog")<{ cause: unknown }> {}
+export class InvalidCatalog extends Data.TaggedError("InvalidCatalog")<{
+  message: string;
+  cause?: unknown;
+}> {}
+
+export class FeatureConflict extends Data.TaggedError("FeatureConflict")<{
+  planId: string;
+  featureId: string;
+  field: "kind" | "unit";
+  retainedValue: string | null;
+}> {
+  override get message() {
+    return `Plan "${this.planId}": Conflicting Feature "${this.featureId}": set ${this.field} to ${JSON.stringify(this.retainedValue)} or use a new Feature ID.`;
+  }
+}
+
+// @lat: [[catalog#Define Features]]
+export function compareFeature(
+  item: Inclusion,
+  feature: { readonly kind: Inclusion["kind"]; readonly unit?: string | null | undefined },
+  planId: string,
+) {
+  if (feature.kind !== item.kind)
+    return new FeatureConflict({
+      planId,
+      featureId: item.id,
+      field: "kind",
+      retainedValue: feature.kind,
+    });
+  if ((feature.unit ?? null) !== (item.unit ?? null))
+    return new FeatureConflict({
+      planId,
+      featureId: item.id,
+      field: "unit",
+      retainedValue: feature.unit ?? null,
+    });
+  return "match" as const;
+}
 
 export function decodePlansEffect(declarations: readonly Plan[]) {
   return Effect.try({
     try: () => decodePlans(declarations),
-    catch: (cause) => new InvalidCatalog({ cause }),
+    catch: (cause) => {
+      if (cause instanceof InvalidCatalog) return cause;
+      return new InvalidCatalog({
+        cause,
+        message: cause instanceof FeatureConflict ? cause.message : "Check the Plan declarations.",
+      });
+    },
   });
 }
 
@@ -262,25 +320,27 @@ export function decodePlans(plans: readonly unknown[]): readonly Plan[] {
   const defaults = new Map<string, string>();
   const features = new Map<string, Inclusion>();
   for (const input of plans) {
-    const plan = validatePlan(input);
+    const plan = validatePlan(input, input, validated.length);
     validated.push(plan);
     const { id, group, includes } = plan;
-    if (ids.has(id)) throw new Error(`Duplicate Plan: ${id}`);
+    if (ids.has(id))
+      throw new InvalidCatalog({ message: `Duplicate Plan: ${id}. Use a unique Plan ID.` });
     ids.add(id);
     // @lat: [[catalog#Choose default Plans]]
     if (plan.default && group !== undefined) {
       const previous = defaults.get(group);
       if (previous !== undefined) {
-        throw new Error(
-          `Duplicate default for Group ${JSON.stringify(group)}: "${previous}" and "${id}"`,
-        );
+        throw new InvalidCatalog({
+          message: `Duplicate default for Group ${JSON.stringify(group)}: "${previous}" and "${id}". Select one default.`,
+        });
       }
       defaults.set(group, id);
     }
     for (const inclusion of includes) {
       const previous = features.get(inclusion.id);
-      if (previous && (previous.kind !== inclusion.kind || previous.unit !== inclusion.unit)) {
-        throw new Error(`Conflicting Feature: ${inclusion.id}`);
+      if (previous) {
+        const comparison = compareFeature(inclusion, previous, id);
+        if (comparison !== "match") throw comparison;
       }
       features.set(inclusion.id, inclusion);
     }

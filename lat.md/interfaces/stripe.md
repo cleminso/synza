@@ -57,7 +57,7 @@ Keep provider SDK fields out of domain policy. [[customer]], [[catalog]], [[subs
 
 Publication receives the host's declarations, configured currency, prepared billing storage, and the bound Stripe integration for paid work. One Stripe account and test/live destination per store remains supported integration scope.
 
-Preview identifies the storage and destination, normalized proposed changes, retained versions, and known readiness or refusal reasons. It distinguishes accepted local evidence from a fresh provider verification; it does not promise remote-drift detection.
+Preview identifies the storage and destination, normalized proposed changes, retained versions, and known readiness or refusal reasons. Readiness describes accepted local mappings, not current Stripe availability.
 
 Catalog-only preview makes no catalog or Stripe writes. Storage preparation follows [[cli#Storage authorization and preview]].
 
@@ -71,19 +71,19 @@ Versions can become ready independently. [[publishCatalog#Handle partial results
 
 [[catalog#Validate declarations]] owns declaration refusal. Invalid configuration or declarations cause clear refusal before catalog writes or Stripe mutation. Storage/schema preparation is a separate prerequisite, not proof of publication.
 
-Free versions require no Stripe resources. Paid versions require an accepted mapping to a usable Product and Price through the configured Stripe client.
+Free versions require no Stripe resources. Paid versions require an accepted Product and Price mapping for each billing choice.
 
 Stripe limits [recurring Prices](https://docs.stripe.com/api/prices/create) to three years. During declaration validation, require `intervalCount` of 1–36 for `month` or 1–3 for `year`.
 
 Stripe's [minimum charge](https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts) depends on settlement currency and payment method. Do not apply a fixed minimum to catalog prices.
 
-Verify Product identity and association, Product usability, active Price, normalized fixed amount, and currency. For recurring choices, match the declared interval and count; for one-time pricing, require a non-recurring Price. Accept only the supported per-unit shape, without tiers, quantity transforms, metered billing, or trial terms that change the offer.
+Synza creates fixed per-unit Prices for the Plan's Product with the declared amount and currency. Send the interval and count only for recurring choices. Trust successful Stripe creation and retain the returned ID. A missing ID cannot establish a mapping.
 
-Retain one verified mapping row per exact local version and selectable cycle. Subscription-specific payment proofs below do not define one-time fulfillment; [[purchase]] records that boundary.
+Trust accepted mappings. Do not fetch Prices or audit remote terms during publication. An archived resource can prevent a purchase even when the local version is ready. Publication never proves payment. [[stripe#Verification by operation]] and [[purchase]] still apply.
 
-Multiple local versions can share a verified Price when their provider billing terms match. Their inclusion terms and exact-version mappings remain distinct. Provider Price identity alone cannot select local terms.
+Multiple local versions can share a Price when their provider billing terms match. Their inclusion terms and exact-version mappings remain distinct. Provider Price identity alone cannot select local terms.
 
-An incompatible resource, unavailable required verification, conflicting mapping, or unsafe concurrent acceptance blocks new readiness. It does not revoke prior readiness. A provider success followed by uncertain local acceptance is not a confirmed failure and does not authorize rewriting accepted state.
+Missing or conflicting mappings and unsafe concurrent acceptance block new readiness. They do not revoke prior readiness. A provider success followed by uncertain local acceptance does not authorize rewriting accepted state.
 
 Preserve ready versions and completed provider progress when another Plan fails. Identify accepted, failed, and uncertain versions explicitly; partial publication is not complete success.
 
@@ -91,30 +91,30 @@ Preserve ready versions and completed provider progress when another Plan fails.
 
 Rerunning `push` can finish incomplete synchronization even when declarations are unchanged. This is part of publication, not a separate recovery command or operator workflow.
 
-Check accepted mappings before continuing. Reuse matching resources or create missing ones. Verify logical Plan/Product identity and supported base terms through the configured client before accepting a mapping. Original-create metadata and exact display-name equality are not prerequisites.
+Reuse the Product ID from the Plan's accepted mappings. Without a mapping, create a Product and let Stripe assign its ID. Never infer identity from a name.
 
-Unused duplicate Prices may remain. Do not replace an accepted exact-version mapping, reinterpret captured purchases, or accept incomplete offers when verification is unavailable.
+Create Prices only for missing cycles. Interrupted or competing attempts may leave unused Products and Prices. Do not replace an accepted exact-version mapping or reinterpret captured purchases.
 
 A rerun need not replay each original publication request. New attempts may use new request identities where duplicate-resource policy permits. Same-key retries keep identical parameters. A lost response alone does not prove noncreation.
 
-[[catalogPublication#Continuation and concurrency]] owns shared Product coordination and atomic mapping acceptance.
+[[catalogPublication#Continuation and concurrency]] defines how competing publishers accept mappings.
 
 ### Verification examples
 
-These examples cover resource verification and same-key retries inside `push`.
+These examples cover mapping acceptance and retries inside `push`.
 
 | Provider state or fault                                                                                         | Expected result                                                                                                                                                                            |
 | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Inactive or incompatible Price, wrong Product identity, amount, currency, recurrence, or pricing shape          | Refuse each mismatch without accepting a mapping or readiness. A matching display name does not establish identity.                                                                        |
-| Matching usable resources have different display names, no original-create metadata, or unused duplicate Prices | Accept only after Plan/Product identity and base-term verification through the configured client. Those differences alone do not block ordinary retry; unused duplicate Prices may remain. |
+| An accepted Price was archived in Stripe | Reuse its mapping without a Price read or replacement. |
+| Stripe returns a Price ID without echoing the terms | Accept the ID for the requested version and cycle if local acceptance succeeds. |
 | Retry a catalog request with the same idempotency key                                                           | Keep identical parameters. A new attempt follows the resource-identity and duplicate-resource rules above.                                                                                 |
-| Required evidence is unavailable or a late result arrives after accepted progress                               | Keep uncertainty explicit or recognize accepted state. Preserve independently ready versions; do not replace accepted mappings or report unverified complete success.                      |
+| A create response is lost or arrives after another publisher succeeds | Report uncertainty or recognize accepted state. Never overwrite accepted mappings. |
 
 ## Display metadata
 
 Product display-name synchronization is separate from commercial readiness. Names do not establish resource identity or immutable offer terms.
 
-Name-only changes create no Plan version or replacement Price. Synchronization must respect provider coordination, but display-name equality is not required for mapping verification or an interrupted push.
+Send the declared name directly to the established Product without reading it first. Name-only changes create no Plan version or replacement Price.
 
 Report display synchronization failures separately; do not treat them as missing commercial terms or silently replace an accepted mapping. This contract promises no latest-name ordering across hosts.
 
@@ -122,7 +122,7 @@ Report display synchronization failures separately; do not treat them as missing
 
 Verify the facts required for the intended operation. Payment, target application, lifecycle restrictions, and restoration need different evidence.
 
-Publication verification follows [[stripe#Catalog publication]]. Downstream checks require exact Price identity and accepted exact-version mappings. Mapping preservation follows [[catalog#Publish and update Plans#Plan versions]].
+Publication follows [[stripe#Catalog publication]]. Downstream checks require exact Price identity and accepted exact-version mappings. Mapping preservation follows [[catalog#Publish and update Plans#Plan versions]].
 
 For activation, verify Customer ownership, selected local version, bound Subscription, supported item, exact Price, quantity, and currency.
 

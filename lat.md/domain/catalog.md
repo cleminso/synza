@@ -25,7 +25,7 @@ Declarations define offers; publication makes matching versions available.
 | Action                     | Business result                                                                               | Owning contract                                                                           |
 | -------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Declare offers             | Define valid Features, Plans, prices, and inclusions.                                         | [[catalog#Define Features]], [[catalog#Validate declarations]]                            |
-| Publish offers             | Retain exact versions and make verified terms available; report partial or uncertain results. | [[catalog#Publish and update Plans]], [[publishCatalog]]                                  |
+| Publish offers             | Retain exact versions and make ready terms available; report partial or uncertain results. | [[catalog#Publish and update Plans]], [[publishCatalog]]                                  |
 | Select offers and defaults | Use matching ready terms without changing existing billing.                                   | [[catalog#Publish and update Plans#Purchase selection]], [[catalog#Choose default Plans]] |
 
 ## Define Features
@@ -176,7 +176,7 @@ During publication, compare declared Features with retained Features before cata
 
 ## Publish and update Plans
 
-Run `push` to publish declared offers. [[publishCatalog]] owns the sequence and results; [[catalogPublication]] owns local acceptance and concurrency; [[stripe#Catalog publication]] owns provider verification.
+Run `push` to publish declared offers. [[publishCatalog]] owns the sequence and results; [[catalogPublication]] owns local acceptance and concurrency; [[stripe#Catalog publication]] owns provider synchronization.
 
 ### Plan versions
 
@@ -198,7 +198,7 @@ For new purchases and Free defaults, select the highest-numbered ready version t
 
 If none matches, refuse the purchase or grant no default. Never substitute different terms.
 
-Free versions need complete valid local terms. Paid versions also need verified accepted provider mappings for their declared billing choices. Each version can become ready independently, subject to default validity; publication may be partial.
+Free versions need complete valid local terms. Paid versions also need accepted provider mappings for their declared billing choices. Each version can become ready independently, subject to default validity; publication may be partial.
 
 Match versioned terms, not display names or inclusion order. Capture the exact version and selected cycle before provider purchase work.
 

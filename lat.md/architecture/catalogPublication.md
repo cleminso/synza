@@ -20,7 +20,7 @@ The host authorizes publication against one Stripe destination per billing store
 | Host               | Supply declarations, storage, destination credentials, and publication approval.                                                          |
 | Catalog domain     | Validate terms, assign stable version numbers, retain exact terms, and evaluate readiness and eligible defaults under [[catalog]].        |
 | Jazz authority     | Accept related local terms, mappings, and readiness at their required atomic boundaries.                                                  |
-| Stripe integration | Submit remote work, verify resource identity and supported terms, and coordinate mapping acceptance under [[stripe#Catalog publication]]. |
+| Stripe integration | Create missing resources and coordinate mapping acceptance under [[stripe#Catalog publication]]. |
 
 ## Acceptance boundaries
 
@@ -38,13 +38,11 @@ Failure preserves accepted progress and stored readiness. It does not roll back 
 
 ## Continuation and concurrency
 
-Rerunning `push` checks missing mappings and verifies usable resources. Competing publishers must not accept conflicting mappings or replace accepted mappings.
+Rerunning `push` completes missing mappings. Competing publishers must not accept conflicting mappings or replace accepted mappings.
 
-Coordinate shared Product work at billing-store, Stripe-destination, and logical-Plan scope across exact versions. Cover creation and display updates, including dependent Price work. This establishes no cross-run queue, dispatch order, or latest-name guarantee.
+The first accepted mapping establishes the Product ID for a logical Plan across versions in the same billing store and Stripe destination. Reject competing mappings for another Product. Use the established ID for display updates and new Prices. This establishes no cross-run queue, dispatch order, or latest-name guarantee.
 
 Preserve established logical Plan/Product identity and accept exact-version mappings atomically. [[stripe#Catalog publication#Interrupted push]] owns resource matching and retry conditions.
-
-Provider verification and retry rules follow [[stripe#Catalog publication]].
 
 ## Verification examples
 
@@ -54,7 +52,7 @@ Response loss must not replace an accepted version or mapping.
 | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | One paid mapping completes, then another Plan fails alongside independent Free versions | Accept readiness for versions whose checks pass. Preserve prior readiness and provider progress; report the failed or uncertain versions without claiming complete publication. |
 | A default moves from Plan A to Plan B, or a Plan changes Group                          | Permit a temporary absence of a default, refuse ambiguity, and preserve retained occupancy. Accept related changes together only when their invariant requires it.              |
-| Product/Price response is lost and the process restarts                                 | Check accepted mappings and verify usable resources. Complete missing mappings under the catalog retry rules; preserve Product identity and captured terms.                     |
+| Product/Price response is lost and the process restarts                                 | Complete missing mappings under the catalog retry rules; preserve established Product identity and captured terms. |
 | Mapping/readiness acceptance response is lost                                           | Within that `push`, verify acceptance or report uncertainty. Do not allocate a replacement version or overwrite mappings.                                                       |
 | Host A loses the response for version 1. Host B publishes different terms as version 2. | An internal retry by A keeps version 1. A new `push` of A's terms creates version 3 under [[catalog#Publish and update Plans#Plan versions]].                                   |
 | Competing publishers overlap and stale results arrive                                   | Accept no conflicting mappings. Later results cannot replace an accepted mapping or change established Product identity.                                                        |

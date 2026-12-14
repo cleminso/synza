@@ -8,7 +8,7 @@ import type {
   SynzaPlanVersionPriceCurrency as Currency,
 } from "#jazz/bindings/jazz.generated.ts";
 
-import { isPriceList, type Inclusion, type Plan } from "./declarations.ts";
+import { compareFeature, type FeatureConflict, isPriceList, type Plan } from "./declarations.ts";
 
 export type BillingChoice =
   | { readonly interval: "once"; readonly intervalCount?: never }
@@ -16,14 +16,6 @@ export type BillingChoice =
 
 export function sameBillingChoice(a: BillingChoice, b: BillingChoice) {
   return a.interval === b.interval && a.intervalCount === b.intervalCount;
-}
-
-// @lat: [[catalog#Define Features]]
-export function conflictsWithFeature(
-  item: Inclusion,
-  feature: Pick<SynzaFeature, "kind" | "unit">,
-) {
-  return feature.kind !== item.kind || feature.unit !== (item.unit ?? null);
 }
 
 // @lat: [[catalog#Publish and update Plans#Plan versions]]
@@ -60,12 +52,13 @@ export function compareInclusions(
     readonly limit: bigint | null;
     readonly resetInterval: string | null;
   }[],
-): "match" | "different" | { readonly conflictingFeatureId: string } {
+): "match" | "different" | FeatureConflict {
   if (inclusions.length !== plan.includes.length) return "different";
   for (const item of plan.includes) {
     const row = inclusions.find((row) => row.feature?.featureId === item.id);
     if (!row?.feature) return "different";
-    if (conflictsWithFeature(item, row.feature)) return { conflictingFeatureId: item.id };
+    const comparison = compareFeature(item, row.feature, plan.id);
+    if (comparison !== "match") return comparison;
     if (
       row.limit !== (item.kind === "metered" ? BigInt(item.limit) : null) ||
       row.resetInterval !== (item.reset ?? null)

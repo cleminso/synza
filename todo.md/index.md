@@ -12,18 +12,19 @@ Choose the capability in scope. The groups show ownership, not implementation or
 
 ### Catalog
 
+[Internal publication](../packages/synza/src/catalog/publication.ts) previews and publishes Free, recurring paid, and one-time Plans. The [Stripe adapter](../packages/stripe/src/catalog/provider.ts) reuses accepted mappings and creates Prices only for missing cycles. Host publication remains open.
+
 - [x] [Declaration validation and identifier inference](../lat.md/domain/catalog.md#validate-declarations)
 - [x] [Plan version retention](../lat.md/domain/catalog.md#plan-versions)
   - [Retention](../packages/synza/src/catalog/retention.ts) verified for [term matching](../packages/synza/test/catalog/versions.test.ts) and [Jazz Memory acceptance](../packages/synza/test/catalog/retention.test.ts).
 - [ ] [Selection of published offers and defaults](../lat.md/domain/catalog.md#purchase-selection)
-  - [ ] Read accepted Stripe mappings during [offer selection](../packages/synza/src/catalog/selection.ts).
-  - [Jazz Memory tests](../packages/synza/test/catalog/selection.test.ts) supply the mappings.
 - [ ] [Publication preview and approval](../lat.md/interfaces/stripe.md#configuration-and-preview)
 - [ ] [Free Plan publication](../lat.md/journeys/publishCatalog.md#publish-offers)
-  - [ ] Expose Free Plan publication to the host.
 - [ ] [Paid Plan publication](../lat.md/interfaces/stripe.md#catalog-publication)
 - [ ] [Publication recovery and concurrency](../lat.md/architecture/catalogPublication.md#continuation-and-concurrency)
-  - [ ] Coordinate competing publication attempts with Stripe.
+- [ ] Verification
+  - [Mixed publication, selection and Customer defaults](../packages/stripe/test/catalog/publication.test.ts) and [competing publishers and recovery](../packages/stripe/test/catalog/recovery.test.ts) use Jazz Memory and a Stripe HTTP double.
+  - [ ] Verify paid publication, interrupted requests, and competing publishers against live Stripe.
 
 ### Customers
 
@@ -95,7 +96,7 @@ Choose the capability in scope. The groups show ownership, not implementation or
 ### Activity
 
 - [ ] [Activity capture](../lat.md/domain/activity.md#activity-kinds)
-  - Implemented for Free Plan publication, Customer creation and deletion, and Free defaults only.
+  - Implemented for catalog publication, Customer creation and deletion, and Free defaults only.
 - [ ] [Retention after deletion](../lat.md/domain/activity.md#retention-and-deletion)
 - [ ] [Activity inspection](../lat.md/domain/activity.md#activity-inspection)
 - [ ] [Operational metrics](../lat.md/domain/activity.md#activity-metrics)

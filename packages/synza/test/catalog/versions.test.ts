@@ -48,7 +48,10 @@ it("ignores inclusion order but distinguishes reset, removal and unit conflicts"
   assert.strictEqual(compare([premium(), monthly]), "match");
   assert.strictEqual(compare([premium(), yearly]), "different");
   assert.strictEqual(compare([monthly]), "different");
-  assert.deepStrictEqual(compare([premium(), incompatible]), {
-    conflictingFeatureId: "credits",
+  assert.deepInclude(compare([premium(), incompatible]), {
+    _tag: "FeatureConflict",
+    featureId: "credits",
+    field: "unit",
+    retainedValue: "credit",
   });
 });

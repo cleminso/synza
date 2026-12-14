@@ -9,15 +9,14 @@ import type {
   SynzaPlanVersionPriceCurrency as Currency,
 } from "#jazz/bindings/jazz.generated.ts";
 
-import { decodePlansEffect, type Inclusion, type Plan } from "./declarations.ts";
-import { compareVersion, conflictsWithFeature } from "./versions.ts";
+import { compareFeature, decodePlansEffect, type Inclusion, type Plan } from "./declarations.ts";
+import { compareVersion } from "./versions.ts";
 
-type CatalogApp = Pick<
+export type CatalogApp = Pick<
   typeof app,
   "synza_feature" | "synza_plan_version" | "synza_plan_feature" | "synza_activity_log"
 >;
 
-class FeatureConflict extends Data.TaggedError("FeatureConflict")<{ featureId: string }> {}
 class UncertainRetention extends Data.TaggedError("UncertainRetention")<{
   planId: string;
   planVersionId: string;
@@ -25,14 +24,16 @@ class UncertainRetention extends Data.TaggedError("UncertainRetention")<{
   cause: JazzError;
 }> {}
 
-const findFeature = Effect.fnUntraced(function* (
+export const findFeature = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: CatalogApp,
   item: Inclusion,
+  planId: string,
 ) {
   const row = yield* tx.one(tables.synza_feature.where({ featureId: item.id }));
-  if (Option.isSome(row) && conflictsWithFeature(item, row.value)) {
-    return yield* new FeatureConflict({ featureId: item.id });
+  if (Option.isSome(row)) {
+    const comparison = compareFeature(item, row.value, planId);
+    if (comparison !== "match") return yield* comparison;
   }
   return row;
 });
@@ -51,9 +52,7 @@ const retainPlanInTransaction = Effect.fnUntraced(function* (
     const comparison = yield* compareVersion(tx, tables, plan, currency, latest.value);
     if (comparison === "match") return latest.value;
     // A competing publisher can define a Feature after catalog preflight.
-    if (comparison !== "different") {
-      return yield* new FeatureConflict({ featureId: comparison.conflictingFeatureId });
-    }
+    if (comparison !== "different") return yield* comparison;
   }
 
   const prices = plan.prices?.map(({ interval, amountCents, intervalCount }): JsonValue => {
@@ -71,36 +70,41 @@ const retainPlanInTransaction = Effect.fnUntraced(function* (
     prices: prices ?? null,
   });
   for (const item of plan.includes) {
-    const existing = yield* findFeature(tx, tables, item);
-    let featureId: string;
-    if (Option.isSome(existing)) {
-      featureId = existing.value.id;
-    } else {
-      const feature = yield* tx.insert(tables.synza_feature, {
-        featureId: item.id,
-        kind: item.kind,
-        unit: item.unit ?? null,
-      });
-      featureId = feature.id;
-    }
+    const existing = yield* findFeature(tx, tables, item, plan.id);
+    const feature = yield* Option.match(existing, {
+      onSome: Effect.succeed,
+      onNone: () =>
+        tx.insert(tables.synza_feature, {
+          featureId: item.id,
+          kind: item.kind,
+          unit: item.unit ?? null,
+        }),
+    });
     yield* tx.insert(tables.synza_plan_feature, {
       planVersionId: version.id,
-      featureId,
+      featureId: feature.id,
       limit: item.kind === "metered" ? BigInt(item.limit) : null,
       resetInterval: item.reset ?? null,
     });
   }
   // @lat: [[storage#Activity acceptance]]
-  if (!plan.prices) {
-    const recordedAt = yield* DateTime.nowAsDate;
-    yield* tx.insert(tables.synza_activity_log, {
-      planVersionId: version.id,
-      kind: "catalog.plan_version_published",
-      recordedAt,
-      details: {},
-    });
-  }
+  if (!plan.prices) yield* recordPublication(tx, tables, version.id);
   return version;
+});
+
+// @lat: [[activity#Activity kinds]]
+export const recordPublication = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: CatalogApp,
+  planVersionId: string,
+) {
+  const recordedAt = yield* DateTime.nowAsDate;
+  yield* tx.insert(tables.synza_activity_log, {
+    planVersionId,
+    kind: "catalog.plan_version_published",
+    recordedAt,
+    details: {},
+  });
 });
 
 // @lat: [[storage#Jazz transaction acceptance]]
@@ -151,10 +155,20 @@ export const retainCatalog = Effect.fnUntraced(function* (
   currency: Currency,
 ) {
   const plans = yield* decodePlansEffect(declarations);
+  return yield* retainValidatedPlans(db, tables, plans, currency);
+});
+
+// @lat: [[catalog#Validate declarations]]
+export const retainValidatedPlans = Effect.fnUntraced(function* (
+  db: JazzDb,
+  tables: CatalogApp,
+  plans: readonly Plan[],
+  currency: Currency,
+) {
   yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       for (const plan of plans) {
-        for (const item of plan.includes) yield* findFeature(tx, tables, item);
+        for (const item of plan.includes) yield* findFeature(tx, tables, item, plan.id);
       }
     }),
   );

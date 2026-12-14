@@ -5,6 +5,10 @@ import { billingTables } from "#jazz/billing.schema.ts";
 import { resolveOptions, type ResolvedOptions } from "./options.ts";
 
 export type { SynzaPlugin } from "./options.ts";
+export type { Price } from "#catalog/declarations.ts";
+export type { CatalogProvider, OnReady, PublicationTarget } from "#catalog/publication.ts";
+export { MappingConflict } from "#catalog/selection.ts";
+export type { BillingChoice } from "#catalog/versions.ts";
 
 export interface BillingDefinitions {
   readonly options: ResolvedOptions;

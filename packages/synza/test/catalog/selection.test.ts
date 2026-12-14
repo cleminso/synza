@@ -6,6 +6,7 @@ import { feature, plan } from "synza/catalog";
 
 import { retainCatalog } from "#catalog/retention.ts";
 import { selectFreeDefaults, selectOffer } from "#catalog/selection.ts";
+import type { BillingChoice } from "#catalog/versions.ts";
 
 import { app, database } from "../jazz/memory.ts";
 
@@ -19,6 +20,9 @@ const free = plan({
 const month = { interval: "month", intervalCount: 1 } as const;
 const quarter = { interval: "month", intervalCount: 3 } as const;
 const year = { interval: "year", intervalCount: 1 } as const;
+const evidence =
+  (accepted: ReadonlyMap<string, readonly BillingChoice[]>) => (_tx: unknown, id: string) =>
+    Effect.succeed(accepted.get(id) ?? []);
 const pro = plan({
   id: "pro",
   prices: [
@@ -121,10 +125,10 @@ it.effect(
             [second, [month, quarter, year]],
             [third, [year, quarter]],
           ]);
-          const older = yield* selectOffer(tx, app, [pro], "usd", pro.id, partial);
+          const older = yield* selectOffer(tx, app, [pro], "usd", pro.id, evidence(partial));
           assert.strictEqual(Option.getOrThrow(older).planVersionId, first);
           const complete = new Map(partial).set(third, [month, quarter, year]);
-          const latest = yield* selectOffer(tx, app, [pro], "usd", pro.id, complete);
+          const latest = yield* selectOffer(tx, app, [pro], "usd", pro.id, evidence(complete));
           assert.deepStrictEqual(Option.getOrThrow(latest), {
             planVersionId: third,
             version: 3n,
@@ -133,10 +137,6 @@ it.effect(
           });
           const wrongCurrency = yield* selectOffer(tx, app, [pro], "eur", pro.id);
           assert.isTrue(Option.isNone(wrongCurrency));
-          const unavailable = yield* Effect.flip(
-            selectOffer(tx, app, [pro], "usd", pro.id, new Map([[first, [month, quarter, year]]])),
-          );
-          assert.deepInclude(unavailable, { _tag: "ReadinessUnavailable", planVersionId: third });
         }),
       );
     }),
@@ -154,10 +154,10 @@ it.effect("distinguishes unavailable evidence, missing mappings and accepted one
         const failure = yield* Effect.flip(selectOffer(tx, app, [pack], "usd", pack.id));
         assert.deepInclude(failure, { _tag: "ReadinessUnavailable", planVersionId });
         const missing = new Map([[planVersionId, []]]);
-        const unmapped = yield* selectOffer(tx, app, [pack], "usd", pack.id, missing);
+        const unmapped = yield* selectOffer(tx, app, [pack], "usd", pack.id, evidence(missing));
         assert.isTrue(Option.isNone(unmapped));
         const accepted = new Map([[planVersionId, [{ interval: "once" } as const]]]);
-        const offer = yield* selectOffer(tx, app, [pack], "usd", pack.id, accepted);
+        const offer = yield* selectOffer(tx, app, [pack], "usd", pack.id, evidence(accepted));
         assert.strictEqual(Option.getOrThrow(offer).planVersionId, planVersionId);
       }),
     );
