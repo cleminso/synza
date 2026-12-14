@@ -18,7 +18,9 @@ interface BooleanFeature<Id extends string = string> extends Schema.Struct.Type<
 const MeteredFeatureSchema = Schema.Struct({
   id: CatalogId,
   kind: Schema.Literal("metered"),
-  unit: Schema.String.check(Schema.isPattern(/\S/)),
+  unit: Schema.String.check(
+    Schema.isPattern(/\S/, { message: "Expected a non-blank accounting unit" }),
+  ),
 });
 type MeteredFeature = typeof MeteredFeatureSchema.Type;
 
@@ -54,6 +56,15 @@ const validateFeature = Schema.decodeSync(
 );
 const validateAllowance = Schema.decodeSync(AllowanceSchema);
 
+function withContext<A>(context: string, decode: () => A): A {
+  try {
+    return decode();
+  } catch (cause) {
+    if (!Schema.isSchemaError(cause)) throw cause;
+    throw new Error(`${context}: ${cause.message}`, { cause });
+  }
+}
+
 export function feature<const F extends BooleanFeature>(value: F): () => BooleanFeature<F["id"]>;
 export function feature<const F extends MeteredFeatureInput>(
   value: F,
@@ -62,14 +73,17 @@ export function feature(input: BooleanFeature | MeteredFeature) {
   const value = validateFeature(input);
   if (value.kind === "boolean") {
     return (...args: unknown[]) => {
-      if (args.length) throw new Error("Boolean Features accept no allowance");
+      if (args.length) throw new Error(`Boolean Feature "${value.id}" accepts no allowance`);
       return { ...value };
     };
   }
   if ("limit" in input || "reset" in input) {
-    throw new Error("Allowances belong to Plan inclusions");
+    throw new Error(`Feature "${value.id}": Allowances belong to Plan inclusions`);
   }
-  return (terms: Allowance) => ({ ...validateAllowance(terms), ...value });
+  return (terms: Allowance) => ({
+    ...withContext(`Feature "${value.id}"`, () => validateAllowance(terms)),
+    ...value,
+  });
 }
 
 // @lat: [[catalog#Set prices and billing cycles]]
@@ -97,8 +111,13 @@ type PriceInput = { readonly amount: number } & (
   | { readonly interval: typeof RecurringInterval.Type; readonly intervalCount?: number }
 );
 
-function normalizePrice({ amount, interval = "once", intervalCount }: PriceInput): Price {
-  validateAmount(amount);
+function normalizePrice(
+  { amount, interval = "once", intervalCount }: PriceInput,
+  id: string,
+  index: number,
+): Price {
+  const plan = typeof id === "string" ? `Plan ${JSON.stringify(id)}` : "Plan";
+  withContext(`${plan} at prices[${index}].amount`, () => validateAmount(amount));
   const rounded = BigDecimal.round(BigDecimal.fromNumberUnsafe(amount), {
     scale: 2,
     mode: "half-ceil",
@@ -173,15 +192,17 @@ export function plan<
   input: PlanInput & { readonly id: Id; readonly includes?: Includes },
 ): DeclaredPlan<Id, NoInfer<Includes> | readonly []>;
 export function plan(input: PlanInput): Plan {
-  const { prices, includes = [] } = input;
+  const { prices, includes = [], id } = input;
   return validatePlan(
     {
-      id: input.id,
+      id,
       ...("name" in input && { name: input.name }),
       ...("group" in input && { group: input.group }),
       ...("default" in input && { default: input.default }),
       includes,
-      ...(prices === undefined ? {} : { prices: prices.map(normalizePrice) }),
+      ...(prices === undefined
+        ? {}
+        : { prices: prices.map((price, index) => normalizePrice(price, id, index)) }),
     },
     input,
   );
@@ -238,7 +259,7 @@ export function decodePlansEffect(declarations: readonly Plan[]) {
 export function decodePlans(plans: readonly unknown[]): readonly Plan[] {
   const validated: Plan[] = [];
   const ids = new Set<string>();
-  const defaults = new Set<string>();
+  const defaults = new Map<string, string>();
   const features = new Map<string, Inclusion>();
   for (const input of plans) {
     const plan = validatePlan(input);
@@ -248,8 +269,13 @@ export function decodePlans(plans: readonly unknown[]): readonly Plan[] {
     ids.add(id);
     // @lat: [[catalog#Choose default Plans]]
     if (plan.default && group !== undefined) {
-      if (defaults.has(group)) throw new Error(`Duplicate default for Group ${group}`);
-      defaults.add(group);
+      const previous = defaults.get(group);
+      if (previous !== undefined) {
+        throw new Error(
+          `Duplicate default for Group ${JSON.stringify(group)}: "${previous}" and "${id}"`,
+        );
+      }
+      defaults.set(group, id);
     }
     for (const inclusion of includes) {
       const previous = features.get(inclusion.id);

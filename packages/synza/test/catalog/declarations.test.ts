@@ -1,4 +1,5 @@
 import { expect, expectTypeOf, it } from "@effect/vitest";
+import { Schema } from "effect";
 
 import { feature, plan, validatePlans } from "synza/catalog";
 
@@ -44,13 +45,18 @@ it("rejects invalid IDs, blank units, and forbidden Boolean fields", () => {
 // @lat: [[catalog#Include Features in Plans]]
 it("rejects allowances on Boolean inclusions", () => {
   // @ts-expect-error Boolean Features take no arguments.
-  expect(() => access({ limit: 1 })).toThrow(/no allowance/);
+  expect(() => access({ limit: 1 })).toThrow(/access.*no allowance/);
 });
 
 // @lat: [[catalog#Include Features in Plans]]
 it("requires safe positive limits and a reset only for Free and recurring Plans", () => {
   for (const limit of [0, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
-    expect(() => credits({ limit })).toThrow();
+    expect(() => credits({ limit })).toThrow(
+      expect.objectContaining({
+        message: expect.stringMatching(/credits[\s\S]*limit/),
+        cause: expect.any(Schema.SchemaError),
+      }),
+    );
   }
   const pack = credits({ limit: 1 });
   const recurring = credits({ limit: 1, reset: "month" });
@@ -178,7 +184,7 @@ it("rejects an ungrouped default even if the default getter changes", () => {
 it("rejects a second default in the same Group", () => {
   const free = plan({ id: "free", group: "base", default: true });
   const pro = plan({ id: "pro", group: "base", default: true });
-  expect(() => validatePlans([free, pro])).toThrow(/Duplicate default/);
+  expect(() => validatePlans([free, pro])).toThrow(/Duplicate default.*base.*free.*pro/);
 });
 
 // @lat: [[catalog#Validate declarations]]
@@ -256,7 +262,16 @@ it("rounds decimal ties up and enforces the amount bounds before rounding", () =
   expect(price(1.004)?.amountCents).toBe("100");
   expect(price(10)?.amountCents).toBe("1000");
   expect(price(999999.99)?.amountCents).toBe("99999999");
-  expect(() => price(0.004)).toThrow();
+  const prices = [
+    { amount: 1, interval: "month" },
+    { amount: 0.004, interval: "year" },
+  ] as const;
+  expect(() => plan({ id: "pro", prices })).toThrow(
+    expect.objectContaining({
+      message: expect.stringMatching(/pro.*prices\[1\]\.amount.*0\.005/),
+      cause: expect.any(Schema.SchemaError),
+    }),
+  );
   expect(() => price(999999.991)).toThrow();
 });
 
