@@ -17,6 +17,10 @@ One local acceptance covers Customer uniqueness, profile changes, default occupa
 
 Use [[storage#Jazz transaction acceptance|serializable authority acceptance]]. Concurrent Save must not duplicate Customers or defaults. Confirm acceptance before optional [[stripe#Customer synchronization]]; uncertain acceptance is not rollback.
 
+Bind Save to the first existing native Customer it resolves. On conflict retry, return `CONFLICT` if that Customer is missing or replaced. Do not recreate it or modify its replacement.
+
+If Save initially finds no Customer, a retry after a confirmed conflict may use the Customer a competing Save created for the same public ID.
+
 ## Delete acceptance
 
 Delete confirms provider cleanup before local deletion. No local transaction spans Stripe work.

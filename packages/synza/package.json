@@ -12,7 +12,6 @@
     "./effect": "./src/effect.ts",
     "./schema": "./src/schema.ts",
     "./catalog": "./src/catalog/index.ts",
-    "./customer": "./src/customers/index.ts",
     "./subscription": "./src/subscriptions/index.ts",
     "./entitlement": "./src/allowances/index.ts",
     "./billing": "./src/billing/index.ts",
