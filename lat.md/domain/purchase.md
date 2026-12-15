@@ -107,6 +107,8 @@ Both reads require an existing Customer and host authorization. Promise and Effe
 
 `getPurchase` uses [[purchase#Purchase results]] for continuation. Reauthorize navigation under [[billingApi#Return destinations]]. Reads create no payment or grants.
 
+If Stripe confirms settlement before local acceptance, `getPurchase` returns `pending`. Only `purchase` or webhook processing can complete fulfillment.
+
 Listing uses [[billingApi#Financial query pagination]]. These are purchase reads, not general payment history. They add no browser read method or HTTP read endpoint.
 
 The host reads accepted purchases for licensing and deduplicates its work by `purchaseId`. Optional [[webhook#Handler delivery|host handlers]] do not guarantee fulfillment. [[customer#Customer summaries]] owns purchased Entitlement summaries.

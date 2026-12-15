@@ -1,3 +1,4 @@
+/* Resolve host and plugin tables into one billing definition. */
 import type { schema as s } from "jazz-tools";
 
 import { billingTables } from "#jazz/billing.schema.ts";
@@ -9,6 +10,7 @@ export type { Price } from "#catalog/declarations.ts";
 export type { CatalogProvider, OnReady, PublicationTarget } from "#catalog/publication.ts";
 export { MappingConflict } from "#catalog/selection.ts";
 export type { BillingChoice } from "#catalog/versions.ts";
+export { purchaseTerms, type PaymentState, type PurchaseTerms } from "#purchase/terms.ts";
 
 export interface BillingDefinitions {
   readonly options: ResolvedOptions;

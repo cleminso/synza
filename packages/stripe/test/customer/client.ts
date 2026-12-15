@@ -7,10 +7,11 @@ export function stripeClient(
     maxNetworkRetries: 0,
     httpClient: Stripe.createFetchHttpClient(async (input, init) => {
       const request = new Request(input, init);
+      const url = new URL(request.url);
       return respond(
         request.method,
-        new URL(request.url).pathname,
-        new URLSearchParams(await request.text()),
+        url.pathname,
+        request.method === "GET" ? url.searchParams : new URLSearchParams(await request.text()),
       );
     }),
   });
