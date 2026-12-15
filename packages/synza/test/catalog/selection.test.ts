@@ -20,6 +20,7 @@ const free = plan({
 const month = { interval: "month", intervalCount: 1 } as const;
 const quarter = { interval: "month", intervalCount: 3 } as const;
 const year = { interval: "year", intervalCount: 1 } as const;
+const noMappings = () => Effect.die("Unexpected mapping read");
 const evidence =
   (accepted: ReadonlyMap<string, readonly BillingChoice[]>) => (_tx: unknown, id: string) =>
     Effect.succeed(accepted.get(id) ?? []);
@@ -48,14 +49,14 @@ it.effect("selects the host's exact terms in shared history without publishing c
           [free, first],
           [moved, second],
         ] as const) {
-          const offer = yield* selectOffer(tx, app, [declaration], "usd", free.id);
+          const offer = yield* selectOffer(tx, app, [declaration], "usd", free.id, noMappings);
           assert.strictEqual(
             Option.getOrThrow(offer).planVersionId,
             Result.getOrThrow(result).planVersionId,
           );
         }
         for (const plans of [[], [incompatible], [{ ...free, default: false }]]) {
-          const offer = yield* selectOffer(tx, app, plans, "usd", free.id);
+          const offer = yield* selectOffer(tx, app, plans, "usd", free.id, noMappings);
           assert.isTrue(Option.isNone(offer));
         }
       }),
@@ -90,12 +91,12 @@ it.effect("selects identical Free offers by Plan ID without making either a defa
           [basic, first],
           [starter, second],
         ] as const) {
-          const offer = yield* selectOffer(tx, app, plans, "usd", requested.id);
+          const offer = yield* selectOffer(tx, app, plans, "usd", requested.id, noMappings);
           const selected = Option.getOrThrow(offer);
           assert.strictEqual(selected.plan.id, requested.id);
           assert.strictEqual(selected.planVersionId, Result.getOrThrow(result).planVersionId);
         }
-        const omitted = yield* selectOffer(tx, app, [basic], "usd", starter.id);
+        const omitted = yield* selectOffer(tx, app, [basic], "usd", starter.id, noMappings);
         assert.isTrue(Option.isNone(omitted));
         const defaults = yield* selectFreeDefaults(tx, app, plans, "usd");
         assert.isEmpty(defaults);
@@ -133,9 +134,8 @@ it.effect(
             planVersionId: third,
             version: 3n,
             plan: pro,
-            priceCurrency: "usd",
           });
-          const wrongCurrency = yield* selectOffer(tx, app, [pro], "eur", pro.id);
+          const wrongCurrency = yield* selectOffer(tx, app, [pro], "eur", pro.id, noMappings);
           assert.isTrue(Option.isNone(wrongCurrency));
         }),
       );
@@ -143,7 +143,7 @@ it.effect(
 );
 
 // @lat: [[catalog#Publish and update Plans#Purchase selection]]
-it.effect("distinguishes unavailable evidence, missing mappings and accepted one-time terms", () =>
+it.effect("selects one-time terms only with an accepted mapping", () =>
   Effect.gen(function* () {
     const db = yield* database;
     const pack = plan({ id: "pack", prices: [{ amount: 2 }] });
@@ -151,8 +151,6 @@ it.effect("distinguishes unavailable evidence, missing mappings and accepted one
     const { planVersionId } = Result.getOrThrow(result);
     yield* db.serializableTransaction((tx) =>
       Effect.gen(function* () {
-        const failure = yield* Effect.flip(selectOffer(tx, app, [pack], "usd", pack.id));
-        assert.deepInclude(failure, { _tag: "ReadinessUnavailable", planVersionId });
         const missing = new Map([[planVersionId, []]]);
         const unmapped = yield* selectOffer(tx, app, [pack], "usd", pack.id, evidence(missing));
         assert.isTrue(Option.isNone(unmapped));

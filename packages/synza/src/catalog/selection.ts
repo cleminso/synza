@@ -1,3 +1,4 @@
+/* Select retained offers that match the host's terms and accepted mappings. */
 import { Array, Data, Effect, Option, Result } from "effect";
 import type { JazzError, JazzTransaction } from "jazz-tools/effect";
 
@@ -7,7 +8,7 @@ import type {
   SynzaPlanVersionPriceCurrency as Currency,
 } from "#jazz/bindings/jazz.generated.ts";
 
-import { decodePlansEffect, type InvalidCatalog, type Plan } from "./declarations.ts";
+import { decodePlansEffect, type Plan } from "./declarations.ts";
 import { type BillingChoice, compareVersion, sameBillingChoice } from "./versions.ts";
 
 type CatalogTables = Pick<typeof app, "synza_plan_version" | "synza_plan_feature">;
@@ -25,10 +26,6 @@ export type AcceptedMappings = (
   tx: JazzTransaction,
   planVersionId: string,
 ) => Effect.Effect<readonly BillingChoice[], JazzError | MappingConflict>;
-
-class ReadinessUnavailable extends Data.TaggedError("ReadinessUnavailable")<{
-  planVersionId: string;
-}> {}
 
 // @lat: [[catalog#Publish and update Plans#Purchase selection]]
 export function missingChoices<A extends BillingChoice>(
@@ -95,7 +92,6 @@ export const selectVersion = Effect.fnUntraced(function* <E>(
         planVersionId: version.id,
         version: version.version,
         plan,
-        priceCurrency: version.priceCurrency,
       }),
     };
   }
@@ -106,49 +102,26 @@ interface Offer {
   readonly planVersionId: string;
   readonly version: bigint;
   readonly plan: Plan;
-  readonly priceCurrency: Currency | null;
 }
 
-type Selection<E> = Effect.Effect<Option.Option<Offer>, InvalidCatalog | JazzError | E>;
-
-type OfferQuery = [
+// @lat: [[catalog#Publish and update Plans#Purchase selection]]
+export const selectOffer = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: CatalogTables,
   declarations: readonly Plan[],
   currency: Currency,
   planId: string,
-];
-
-// @lat: [[catalog#Publish and update Plans#Purchase selection]]
-export function selectOffer(
-  ...args: [...OfferQuery, mappings: AcceptedMappings]
-): Selection<MappingConflict>;
-export function selectOffer(
-  ...args: [...OfferQuery, mappings?: undefined]
-): Selection<ReadinessUnavailable>;
-export function selectOffer(
-  ...args: [...OfferQuery, mappings?: AcceptedMappings]
-): Selection<MappingConflict | ReadinessUnavailable>;
-export function selectOffer(
-  ...[tx, tables, declarations, currency, planId, mappings]: [
-    ...OfferQuery,
-    mappings?: AcceptedMappings,
-  ]
+  mappings: AcceptedMappings,
 ) {
-  return Effect.gen(function* () {
-    const plans = yield* decodePlansEffect(declarations);
-    const found = Array.findFirst(plans, (item) => item.id === planId);
-    if (Option.isNone(found)) return Option.none<Offer>();
-    const { prices } = found.value;
-    const isReady = Effect.fnUntraced(function* (planVersionId: string) {
-      if (!prices) return true;
-      if (!mappings) return yield* new ReadinessUnavailable({ planVersionId });
-      return yield* mappingReadiness(tx, planVersionId, prices, mappings);
-    });
-    const { offer } = yield* selectVersion(tx, tables, found.value, currency, isReady);
-    return offer;
-  });
-}
+  const plans = yield* decodePlansEffect(declarations);
+  const found = Array.findFirst(plans, (item) => item.id === planId);
+  if (Option.isNone(found)) return Option.none<Offer>();
+  const { prices } = found.value;
+  const { offer } = yield* selectVersion(tx, tables, found.value, currency, (id) =>
+    prices ? mappingReadiness(tx, id, prices, mappings) : Effect.succeed(true),
+  );
+  return offer;
+});
 
 // @lat: [[catalog#Choose default Plans]]
 export const selectFreeDefaults = Effect.fnUntraced(function* (

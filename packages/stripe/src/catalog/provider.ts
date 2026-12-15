@@ -3,13 +3,13 @@ import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
 import { billingTransaction } from "synza/jazz";
-import {
-  type BillingChoice,
-  type CatalogProvider,
-  MappingConflict,
-  type OnReady,
-  type Price,
-  type PublicationTarget,
+import { MappingConflict } from "synza/plugin"
+import type {
+ BillingChoice,
+ CatalogProvider,
+ OnReady,
+ Price,
+ PublicationTarget,
 } from "synza/plugin";
 
 import type { app, SynzaStripePlan } from "#jazz/bindings/jazz.generated.ts";
@@ -25,7 +25,7 @@ function hasProductConflict(rows: readonly SynzaStripePlan[]) {
 }
 
 // @lat: [[catalog#Publish and update Plans#Purchase selection]]
-export const readMappings = Effect.fnUntraced(function* (
+export const validatedMappings = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: Tables,
   planVersionId: string,
@@ -33,8 +33,12 @@ export const readMappings = Effect.fnUntraced(function* (
   const rows = yield* tx.all(tables.synza_stripe_plan.where({ planVersionId }));
   if (hasProductConflict(rows))
     return yield* new MappingConflict({ planVersionId, field: "stripeProductId" });
-  return yield* Effect.fromResult(billingChoices(rows));
+  const choices = yield* Effect.fromResult(billingChoices(rows));
+  return { rows, choices };
 });
+
+export const readMappings = (tx: JazzTransaction, tables: Tables, planVersionId: string) =>
+  Effect.map(validatedMappings(tx, tables, planVersionId), ({ choices }) => choices);
 
 function billingChoices(
   rows: readonly SynzaStripePlan[],
