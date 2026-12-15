@@ -3,8 +3,10 @@ import { Result, Schema, SchemaIssue } from "effect";
 import type { schema as s } from "jazz-tools";
 import type { BackendCredential } from "jazz-tools/backend";
 
-import { destinationOrigin, type Destinations } from "#api/destinations.ts";
-import { decodePlans, type DecodedPlans, type Plan } from "#catalog/declarations.ts";
+import { destinationOrigin } from "#api/destinations.ts";
+import type { Destinations } from "#api/destinations.ts";
+import { decodePlans } from "#catalog/declarations.ts";
+import type { DecodedPlans, Plan } from "#catalog/declarations.ts";
 
 const nonBlank = Schema.String.check(Schema.isPattern(/\S/));
 const remote = { type: Schema.Literal("remote"), url: nonBlank, appId: nonBlank };

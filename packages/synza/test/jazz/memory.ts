@@ -1,5 +1,6 @@
 import { Effect } from "effect";
-import { createJazz, type CreateJazzOptions, memory } from "jazz-tools/backend";
+import { createJazz, memory } from "jazz-tools/backend";
+import type { CreateJazzOptions } from "jazz-tools/backend";
 import { Jazz } from "jazz-tools/effect";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";

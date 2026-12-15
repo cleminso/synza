@@ -45,7 +45,7 @@ Start with [Lat](lat.md/lat.md) for approved behavior and [Todo](todo.md/index.m
 
 ## Effect and Jazz
 
-- For changed TypeScript, [select the relevant review questions](.agents/review.md) and [apply the matching traits](.agents/README.md). [Oxlint rules](oxlint/rules.json) cover only the listed checks. Report confirmed violations and justified exceptions.
+- For changed TypeScript, [select the relevant review questions](.agents/review.md) and [apply the matching traits](.agents/README.md). The [Oxlint rules](vite.config.mts) cover only part of these traits. Report confirmed violations and justified exceptions.
 - Keep pure decisions separate from I/O. Use `Effect.fn` or `Effect.fnUntraced` for reusable generators and `Effect.gen` for effect values and inline callbacks.
 - Before writing validation, guards, retries, or resource management, inspect project utilities and installed APIs. Prefer native behavior when null handling, types, failures, identity, interruption, and ownership match.
 - Follow Lat for authorization, transaction acceptance, remote effects, and uncertain outcomes.

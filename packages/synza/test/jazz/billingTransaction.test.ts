@@ -1,5 +1,6 @@
 import { expectTypeOf, it } from "@effect/vitest";
-import { Effect, type Scope } from "effect";
+import { Effect } from "effect";
+import type { Scope } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 
 import { billingTransaction } from "synza/jazz";

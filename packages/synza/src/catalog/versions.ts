@@ -8,7 +8,8 @@ import type {
   SynzaPlanVersionPriceCurrency as Currency,
 } from "#jazz/bindings/jazz.generated.ts";
 
-import { compareFeature, type FeatureConflict, isPriceList, type Plan } from "./declarations.ts";
+import { compareFeature, isPriceList } from "./declarations.ts";
+import type { FeatureConflict, Plan } from "./declarations.ts";
 
 export type BillingChoice =
   | { readonly interval: "once"; readonly intervalCount?: never }

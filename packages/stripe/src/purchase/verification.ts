@@ -12,11 +12,8 @@ import {
   readIntent,
   readLineItems,
   sessionLinks,
-  type InvalidStripeResponse,
-  type Links,
-  type Payment,
-  type Resources,
 } from "./requests.ts";
+import type { InvalidStripeResponse, Links, Payment, Resources } from "./requests.ts";
 
 // @lat: [[stripe#Verification by operation#Purchase payments]]
 export const observe = Effect.fnUntraced(function* (

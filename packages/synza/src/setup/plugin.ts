@@ -3,7 +3,8 @@ import type { schema as s } from "jazz-tools";
 
 import { billingTables } from "#jazz/billing.schema.ts";
 
-import { resolveOptions, type ResolvedOptions } from "./options.ts";
+import { resolveOptions } from "./options.ts";
+import type { ResolvedOptions } from "./options.ts";
 
 export type { SynzaPlugin } from "./options.ts";
 export type { Price } from "#catalog/declarations.ts";

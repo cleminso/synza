@@ -1,7 +1,8 @@
 import { expect, expectTypeOf, it } from "@effect/vitest";
 import { schema as s } from "jazz-tools";
 
-import { createSynza, type SynzaOptions } from "synza";
+import { createSynza } from "synza";
+import type { SynzaOptions } from "synza";
 import { feature, plan } from "synza/catalog";
 import { resolveSynzaDefinition } from "synza/plugin";
 
@@ -60,10 +61,6 @@ it("collects core, payment provider and non-payment plugin tables", () => {
   expect(tables.synza_customer).toBeDefined();
   expect(tables.payments).toBe(table);
   expect(tables.audit).toBe(audit);
-});
-
-it("preserves catalog, plugin and storage literals", () => {
-  const billing = createSynza(options);
   expectTypeOf(billing.options.plans[0].id).toEqualTypeOf<"free">();
   expectTypeOf(billing.options.plans[0].includes[0].id).toEqualTypeOf<"access">();
   expectTypeOf(billing.options.plugins[0].id).toEqualTypeOf<"payments">();

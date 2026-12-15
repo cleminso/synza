@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Result } from "effect";
-import { type JazzDb, JazzError } from "jazz-tools/effect";
+import { JazzError } from "jazz-tools/effect";
+import type { JazzDb } from "jazz-tools/effect";
 
 import { feature, plan } from "synza/catalog";
 

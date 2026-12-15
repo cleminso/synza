@@ -5,7 +5,8 @@ import Stripe from "stripe";
 
 import { apiVersion } from "#setup/protocol.ts";
 
-import { processWebhook, type WebhookTables } from "./processing.ts";
+import { processWebhook } from "./processing.ts";
+import type { WebhookTables } from "./processing.ts";
 
 class InvalidWebhookSignature extends Data.TaggedError("InvalidWebhookSignature") {}
 class InvalidDelivery extends Data.TaggedError("InvalidWebhookPayload")<{
