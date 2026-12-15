@@ -12,46 +12,59 @@ Choose the capability in scope. The groups show ownership, not implementation or
 
 ### Catalog
 
-[Internal publication](../packages/synza/src/catalog/publication.ts) previews and publishes Free, recurring paid, and one-time Plans. The [Stripe adapter](../packages/stripe/src/catalog/provider.ts) reuses accepted mappings and creates Prices only for missing cycles. Host publication remains open.
+[Internal publication](../packages/synza/src/catalog/publication.ts) · [Offer selection](../packages/synza/src/catalog/selection.ts) · [Stripe adapter](../packages/stripe/src/catalog/provider.ts)
 
 - [x] [Declaration validation and identifier inference](../lat.md/domain/catalog.md#validate-declarations)
 - [x] [Plan version retention](../lat.md/domain/catalog.md#plan-versions)
-  - [Retention](../packages/synza/src/catalog/retention.ts) verified for [term matching](../packages/synza/test/catalog/versions.test.ts) and [Jazz Memory acceptance](../packages/synza/test/catalog/retention.test.ts).
-- [ ] [Selection of published offers and defaults](../lat.md/domain/catalog.md#purchase-selection)
-- [ ] [Publication preview and approval](../lat.md/interfaces/stripe.md#configuration-and-preview)
-- [ ] [Free Plan publication](../lat.md/journeys/publishCatalog.md#publish-offers)
-- [ ] [Paid Plan publication](../lat.md/interfaces/stripe.md#catalog-publication)
-- [ ] [Publication recovery and concurrency](../lat.md/architecture/catalogPublication.md#continuation-and-concurrency)
+- [x] [Select matching ready offers and declared Free defaults](../lat.md/domain/catalog.md#purchase-selection).
+- [x] [Preview without writes and recheck terms after approval](../lat.md/interfaces/stripe.md#configuration-and-preview).
+- [x] [Publish and reuse Free Plans without Stripe](../lat.md/journeys/publishCatalog.md#publish-offers).
+- [x] [Publish recurring and one-time Prices and reuse accepted mappings](../lat.md/interfaces/stripe.md#catalog-publication).
+- [x] [Update Product names without revoking readiness](../lat.md/interfaces/stripe.md#display-metadata).
+- [x] [Preserve accepted mappings across partial publication and competing publishers](../lat.md/architecture/catalogPublication.md#continuation-and-concurrency).
+- [ ] Public integration: resolve [shared publication configuration](../lat.md/interfaces/runtime.md#catalog-publication-configuration) without starting the server.
 - [ ] Verification
-  - [Mixed publication, selection and Customer defaults](../packages/stripe/test/catalog/publication.test.ts) and [competing publishers and recovery](../packages/stripe/test/catalog/recovery.test.ts) use Jazz Memory and a Stripe HTTP double.
+  - [x] [Declaration checks and inference](../packages/synza/test/catalog/declarations.test.ts)
+  - [x] [Plan retention](../packages/synza/src/catalog/retention.ts): [term matching](../packages/synza/test/catalog/versions.test.ts) and [Jazz Memory acceptance](../packages/synza/test/catalog/retention.test.ts)
+  - [x] [Free publication](../packages/synza/test/catalog/publication.test.ts) and [selection](../packages/synza/test/catalog/selection.test.ts) with Jazz Memory
+  - [x] [Mixed publication and Customer defaults](../packages/stripe/test/catalog/publication.test.ts) and [competing publishers and recovery](../packages/stripe/test/catalog/recovery.test.ts) with Jazz Memory and a Stripe HTTP double
+  - [ ] Verify published offers through the serving [Memory instance](#application-setup-and-runtime) and [CLI push](#cli).
   - [ ] Verify paid publication, interrupted requests, and competing publishers against live Stripe.
 
 ### Customers
 
-[Save](../packages/synza/src/customer/save.ts), [Get and List](../packages/synza/src/customer/read.ts), and [Delete](../packages/synza/src/customer/delete.ts) are internal. See [runtime](#application-setup-and-runtime) for public APIs.
+[Internal Save](../packages/synza/src/customer/save.ts) · [Get and List](../packages/synza/src/customer/read.ts) · [Delete](../packages/synza/src/customer/delete.ts) · [Stripe adapter](../packages/stripe/src/customer/provider.ts)
 
-- [ ] [Creation and updates](../lat.md/domain/customer.md#create-or-update-a-customer)
-- [ ] [Free defaults](../lat.md/domain/customer.md#free-defaults)
+- [x] [Create and update profiles without overwriting omitted fields](../lat.md/domain/customer.md#create-or-update-a-customer).
+- [x] [Fill vacant Groups without restoring consumed units](../lat.md/domain/customer.md#free-defaults).
+- [x] [Synchronize on request and reuse the accepted Stripe association](../lat.md/domain/customer.md#synchronize-with-stripe).
+- [x] [Read local Customer summaries](../lat.md/domain/customer.md#get-a-customer).
+- [x] [Filter and page Customers](../lat.md/domain/customer.md#list-customers).
+- [x] [Delete owned records after confirmed provider cleanup](../lat.md/domain/customer.md#delete-a-customer).
+- [ ] Public integration
+  - [ ] Bind the Stripe adapter to Customer operations in the [runtime](#application-setup-and-runtime).
+  - [ ] Expose `upsertCustomer`, `getCustomer`, `listCustomers`, and `deleteCustomer` through both server APIs.
   - [ ] Dispatch [`customer.updated`](../lat.md/interfaces/webhook.md#when-handlers-run) when Save accepts new defaults.
-- [ ] [Stripe synchronization](../lat.md/domain/customer.md#synchronize-with-stripe)
-  - [ ] Connect the [Stripe adapter](../packages/stripe/src/customer/provider.ts) to the runtime.
-- [ ] [Customer lookup and summaries](../lat.md/domain/customer.md#get-a-customer)
-- [ ] [Customer listing](../lat.md/domain/customer.md#list-customers)
-- [ ] [Deletion](../lat.md/domain/customer.md#delete-a-customer)
 - [ ] [Verification](../lat.md/architecture/customerLifecycle.md#verification)
+  - [x] Internal [Save](../packages/synza/test/customer/save.test.ts) and [reads](../packages/synza/test/customer/read.test.ts) with Jazz Memory
+  - [x] [Synchronization, deletion, and recovery](../packages/stripe/test/customer/lifecycle.test.ts) with Jazz Memory and a Stripe HTTP double
+  - [x] [Customer requests](../packages/stripe/test/customer/requests.test.ts) retain [private causes](../lat.md/architecture/boundaries.md#failures-and-diagnostics) without exposing Stripe errors in JSON.
+  - [ ] Verify late notifications cannot recreate a deleted Customer or affect its replacement.
   - [ ] Verify Customer methods through the Promise and Effect APIs.
   - [ ] Verify synchronization and deletion against live Stripe.
-  - [Save tests](../packages/synza/test/customer/save.test.ts) and [read tests](../packages/synza/test/customer/read.test.ts) call internal operations. [Stripe tests](../packages/stripe/test/customer/lifecycle.test.ts) use an HTTP double.
 
 ### Subscriptions
 
-- [ ] [Plan selection and occupancy](../lat.md/domain/subscription.md#plan-selection)
-  - [ ] Apply occupancy checks to explicit selections.
-- [ ] [Free activation](../lat.md/domain/subscription.md#new-subscriptions)
-  - [ ] Use [Free activation](../packages/synza/src/subscription/activation.ts) for explicit Start.
+[Customer Save](#customers) uses [Free activation](../packages/synza/src/subscription/activation.ts). It does not implement explicit Start.
+
+- [x] [Activate a Free default and grant its exact version's allowances](../lat.md/domain/subscription.md#activation).
+- [ ] [Select a Plan and cycle and check occupancy for explicit requests](../lat.md/domain/subscription.md#plan-selection).
+- [ ] [Activate Free Plans through explicit Start](../lat.md/domain/subscription.md#new-subscriptions).
 - [ ] [Paid Start and activation](../lat.md/domain/subscription.md#activation)
 - [ ] [Immediate Change](../lat.md/domain/subscription.md#change-a-plan)
-- [ ] [Scheduled Change and replacement](../lat.md/domain/subscription.md#replace-a-scheduled-change)
+- [ ] [Schedule and replace future Changes](../lat.md/domain/subscription.md#replace-a-scheduled-change).
+- [ ] [Activate a scheduled replacement at its boundary](../lat.md/domain/subscription.md#scheduled-activation).
+- [ ] [Handle selection of the current Plan without new charges or grants](../lat.md/domain/subscription.md#select-the-current-plan).
 - [ ] [Billing-cycle changes](../lat.md/domain/subscription.md#change-the-billing-cycle)
 - [ ] [Cancellation and Free fallback](../lat.md/domain/subscription.md#cancel-and-move-to-free)
 - [ ] [Resume](../lat.md/domain/subscription.md#resume)
@@ -59,110 +72,215 @@ Choose the capability in scope. The groups show ownership, not implementation or
 - [ ] [Trial access](../lat.md/domain/subscription.md#trial-access)
 - [ ] [Payment continuation](../lat.md/domain/subscription.md#pending-payments-and-unknown-outcomes)
 - [ ] [Currency changes](../lat.md/domain/subscription.md#change-currency)
+- [ ] Public integration
+  - [ ] Expose `subscribe`, `cancel`, and `resume` through both server APIs.
+  - [ ] Expose `subscribe` through the [browser SDK](#http-and-browser-sdk).
 - [ ] Verification
+  - [x] [Internal Free activation, grants, and reset anchors](../packages/synza/test/subscription/activation.test.ts) with Jazz Memory
   - [ ] Check Free grants through explicit Start.
-  - [Activation tests](../packages/synza/test/subscription/activation.test.ts) call the internal operation.
+  - [ ] Verify [command decisions](../lat.md/domain/subscription.md#subscription-command-decisions) and accepted lifecycle results through public calls.
 
 ### One-time purchases
 
-- [ ] [Purchase selection](../lat.md/domain/purchase.md#buy-a-plan)
-- [ ] [Payment acceptance and grants](../lat.md/domain/purchase.md#accept-payment)
-- [ ] [Payment continuation](../lat.md/domain/purchase.md#handle-uncertain-payment)
-- [ ] [Purchase lookup and listing](../lat.md/domain/purchase.md#read-purchases)
+[Internal operations](../packages/synza/src/purchase/operations.ts) · [Stripe adapter](../packages/stripe/src/purchase/provider.ts) · [Webhook processing](../packages/stripe/src/webhook/processing.ts)
+
+- [x] [Purchase selection and preparation](../lat.md/domain/purchase.md#buy-a-plan)
+- [x] [Payment verification, acceptance, and grants](../lat.md/domain/purchase.md#accept-payment)
+- [x] [Payment continuation and recovery](../lat.md/domain/purchase.md#handle-uncertain-payment)
+- [x] [Purchase lookup and listing](../lat.md/domain/purchase.md#read-purchases)
+- [x] [Direct Stripe payments and Checkout](../lat.md/interfaces/stripe.md#payment-route-selection)
+- [x] [Purchase webhook processing](../lat.md/architecture/webhookProcessing.md#processing-protocol)
+- [ ] Public integration
+  - [ ] [Promise and Effect APIs](../lat.md/interfaces/billingApi.md#execution-surfaces)
+  - [ ] [Browser purchase command](../lat.md/interfaces/billingApi.md#client-commands) and [authorization](../lat.md/interfaces/billingApi.md#customer-resolution)
+  - [ ] [Public error translation](../lat.md/interfaces/billingApi.md#shared-errors)
+- [ ] Verification
+  - [x] [Internal workflows](../packages/stripe/test/purchase/payment.test.ts) with Jazz Memory and a Stripe HTTP double
+  - [ ] Public commands and reads
+  - [ ] Live Stripe payment and recovery
 
 ### Entitlements and usage
 
-- [ ] [Allocation and combined balances](../lat.md/domain/entitlement.md#combine-subscription-and-purchased-units)
-- [ ] [Feature access checks](../lat.md/domain/entitlement.md#check-feature-access)
-- [ ] [Usage reporting](../lat.md/domain/entitlement.md#report-access-or-usage)
-- [ ] [Recurring resets](../lat.md/domain/entitlement.md#reset-recurring-allowances)
-  - [x] Apply [period evaluation](../packages/synza/src/entitlement/period.ts) to usage reports.
+[Allocations](../packages/synza/src/entitlement/summary.ts) · [Internal Check and Report](../packages/synza/src/entitlement/usage.ts) · [Period evaluation](../packages/synza/src/entitlement/period.ts)
+
+- [x] [Source eligibility, exact combined balances, and spending order](../lat.md/domain/entitlement.md#combine-subscription-and-purchased-units)
+- [x] [Boolean and metered access checks without consumption](../lat.md/domain/entitlement.md#check-feature-access)
+- [x] [Boolean reports and all-or-nothing deductions](../lat.md/domain/entitlement.md#report-access-or-usage)
+- [x] [Recurring period evaluation on Check and reset with Report](../lat.md/domain/entitlement.md#reset-recurring-allowances)
 - [ ] [Allowance changes across subscription transitions](../lat.md/domain/entitlement.md#handle-subscription-changes)
+- [ ] Public integration: expose `check` and `report` through both [server APIs](../lat.md/interfaces/billingApi.md#execution-surfaces).
 - [ ] Verification
+  - [x] [Allocation summaries](../packages/synza/test/entitlement/summary.test.ts) and [usage workflows](../packages/synza/test/entitlement/usage.test.ts) with Jazz Memory and injected failures
   - [x] Check concurrent usage reports at reset boundaries with [two clients on one local Jazz server](../packages/synza/test/entitlement/authority.test.ts).
   - [ ] Verify Check and Report through the Promise and Effect APIs.
 
 ### Invoices
 
-- [ ] [Invoice synchronization](../lat.md/domain/invoice.md#synchronize-invoice-observations)
-- [ ] [Invoice listing](../lat.md/domain/invoice.md#list-invoices)
-- [ ] [Payments requiring attention](../lat.md/domain/invoice.md#payment-attention)
+- [ ] [Accept coherent invoice observations independently of payment decisions](../lat.md/domain/invoice.md#synchronize-invoice-observations).
+- [ ] [Preserve draft deletion across delayed observations](../lat.md/architecture/webhookProcessing.md#retention-and-removal).
+- [ ] [Page local Customer invoice summaries](../lat.md/domain/invoice.md#list-invoices).
+- [ ] [Expose payment continuation and finalization errors in the affected operation](../lat.md/domain/invoice.md#payment-attention).
+- [ ] Public integration: expose `listInvoices` through both server APIs.
+- [ ] [Verification](../lat.md/domain/invoice.md#acceptance-scenarios)
+  - [ ] Verify deletion ordering and billing acceptance when display conversion fails.
+  - [ ] Verify Customer-scoped pages through both APIs without Stripe requests.
 
 ### Payment methods
 
-- [ ] [Saved method synchronization and detachment](../lat.md/domain/paymentMethod.md#synchronize-saved-payment-methods)
-- [ ] [Payment method listing](../lat.md/domain/paymentMethod.md#list-payment-methods)
+- [ ] [Verify ownership and accept coherent saved method summaries](../lat.md/domain/paymentMethod.md#synchronize-saved-payment-methods).
+- [ ] Apply verified Customer defaults across known methods.
+- [ ] Preserve terminal detachment even if attachment arrives later.
+- [ ] [Page local Customer summaries without detached methods](../lat.md/domain/paymentMethod.md#list-payment-methods).
+- [ ] Public integration: expose `listPaymentMethods` through both server APIs.
+- [ ] [Verification](../lat.md/domain/paymentMethod.md#acceptance-scenarios)
+  - [ ] Verify concurrent updates, ownership changes, and delayed attachment.
+  - [ ] Verify Customer-scoped pages through both APIs without Stripe requests.
 
 ### Activity
 
 - [ ] [Activity capture](../lat.md/domain/activity.md#activity-kinds)
-  - Implemented for catalog publication, Customer creation and deletion, and Free defaults only.
-- [ ] [Retention after deletion](../lat.md/domain/activity.md#retention-and-deletion)
-- [ ] [Activity inspection](../lat.md/domain/activity.md#activity-inspection)
-- [ ] [Operational metrics](../lat.md/domain/activity.md#activity-metrics)
+  - [x] Record [Plan version publication](#catalog) once across recovery.
+  - [x] Record [Customer creation, Free default activation, and deletion](#customers).
+  - [x] Record [purchase acceptance](#one-time-purchases) once across replay.
+  - [ ] Record remaining subscription transitions and changes to future intent.
+  - [ ] Record verified invoice attention independently of display updates.
+  - [ ] Record confirmed processing failures per receipt claim.
+    - [Purchase webhook processing](#one-time-purchases) writes failure records. Retention across retries is unverified.
+- [x] [Retain creation, activation, and deletion records under the original native Customer ID](../lat.md/domain/activity.md#retention-and-deletion).
+- [ ] [Define inspection filters, ordering, and pagination](../lat.md/domain/activity.md#activity-inspection).
+- [ ] [Define metric populations, sources, and windows](../lat.md/domain/activity.md#activity-metrics).
+- [ ] Host integration: provide authorized server-side inspection of retained activity and metrics.
+  - No method signatures are selected.
 - [ ] Verification
-  - [ ] Check activity retention through `deleteCustomer`.
+  - [x] Retention through internal `deleteCustomer` in [Customer lifecycle tests](#customers)
+  - [ ] Verify historical details and isolation after public ID reuse.
+  - [ ] Verify failure history after successful retry and no failure record for uncertain acceptance.
+  - [ ] Verify inspection reports missing coverage instead of zero.
 
 ## Integration capabilities
 
 ### Application setup and runtime
 
-- [ ] [Application configuration and plugin composition](../lat.md/interfaces/runtime.md#plugin-configuration)
-- [ ] [Readiness and shutdown](../lat.md/interfaces/runtime.md#runtime-lifetime)
-- [ ] [Promise and Effect APIs](../lat.md/interfaces/billingApi.md#execution-surfaces)
-  - [ ] Expose [Customer methods](#customers) through both APIs.
+[createSynza](../packages/synza/src/setup/createSynza.ts) returns resolved options only. [Plugin composition](../packages/synza/src/setup/plugin.ts) collects table definitions.
+
+- [x] [Validate one payment provider and reject plugin and table collisions](../lat.md/interfaces/runtime.md#plugin-configuration).
+- [ ] [Share startup and readiness across calls](../lat.md/interfaces/runtime.md#runtime-lifetime).
+- [ ] Stop new calls, finish active work, and release owned resources on shutdown.
 - [ ] [Publication through the serving Memory instance](../lat.md/interfaces/runtime.md#catalog-publication-configuration)
+- [ ] Public integration
+  - [x] Resolve Plan declarations, configuration defaults, and `basePath` through `createSynza`.
+  - [ ] Bind shared operations to the [Promise and Effect APIs](../lat.md/interfaces/billingApi.md#execution-surfaces).
+  - [ ] Expose `ready()`, `close()`, and Effect scope cleanup.
+- [ ] Verification
+  - [x] [Configuration and inferred types](../packages/synza/test/setup/configuration.test.ts) with plugin fixtures, without starting Jazz
+  - [ ] Verify concurrent startup, cancellation, and shutdown in both storage modes.
+  - [ ] Verify [package entry points](../lat.md/interfaces/runtime.md#package-integration-interfaces) outside workspace aliases.
 
 ### Storage
 
-- [ ] [Synza-managed stores](../lat.md/architecture/storage.md#store-options)
-- [ ] [Host-managed Jazz](../lat.md/architecture/storage.md#storage-modes)
+- [x] Reject missing storage, missing SQLite paths, and conflicting Remote credentials in [configuration](#application-setup-and-runtime).
+- [ ] [Open Synza-managed stores](../lat.md/architecture/storage.md#store-options)
+  - [ ] Memory
+  - [ ] SQLite
+  - [ ] Remote
+- [ ] [Use host-managed Jazz without closing it](../lat.md/architecture/storage.md#storage-modes).
+  - The [deferred loader signature](../lat.md/interfaces/runtime.md#plugin-configuration) is open.
 - [ ] [Billing data permissions](../lat.md/architecture/authorization.md#native-data-access)
-- [ ] [Storage compatibility and upgrades](../lat.md/interfaces/runtime.md#storage-support-and-compatibility)
-- [ ] [Jazz transaction acceptance](../lat.md/architecture/storage.md#jazz-transaction-acceptance)
+- [ ] [Check billing definitions and store readiness](../lat.md/interfaces/runtime.md#storage-support-and-compatibility).
+- [ ] [Preserve accepted state and unfinished work across upgrades](../lat.md/interfaces/runtime.md#upgrade-preservation).
+- [x] Retry confirmed [transaction conflicts](../packages/synza/src/jazz/billingTransaction.ts) with fresh allowance facts. See [usage verification](#entitlements-and-usage).
+- [ ] Public integration: require [authority acceptance](../lat.md/architecture/storage.md#jazz-transaction-acceptance) before reporting success.
 - [ ] Verification
+  - [ ] Verify native access denials and upgrade preservation.
+  - [ ] Review [accounting and provider query plans](../lat.md/architecture/storage.md#accounting-query-constraints).
   - [ ] Check [Plan version retention](#catalog) and [Customer operations](#customers) on SQLite.
   - [ ] Check Plan version retention and Customer operations on Remote.
-  - Local tests use Jazz Memory.
+  - Local Plan retention and Customer tests use Jazz Memory, not managed runtime startup.
 
 ### Stripe
 
-- [ ] [Provider configuration](../lat.md/interfaces/stripe.md#integration-scope-and-api-version)
-- [ ] [Direct payment and Checkout routing](../lat.md/interfaces/stripe.md#payment-route-selection)
-- [ ] [Payment and selection correlation](../lat.md/interfaces/stripe.md#operation-identity-and-correlation)
-- [ ] [Provider verification and recovery](../lat.md/interfaces/stripe.md#remote-execution-and-local-acceptance)
-- [ ] [Customer billing portal](../lat.md/journeys/openCustomerPortal.md)
+[Stripe plugin](../packages/stripe/src/setup/stripe.ts) declares tables. [Catalog](#catalog), [Customers](#customers), and [One-time purchases](#one-time-purchases) own their adapter work.
+
+- [ ] [Route paid subscription Start to direct payment or Checkout](../lat.md/interfaces/stripe.md#payment-route-selection).
+- [ ] [Correlate subscription selections, payments, and provider resources](../lat.md/interfaces/stripe.md#operation-identity-and-correlation).
+- [ ] [Execute subscription changes and verify applied terms](../lat.md/interfaces/stripe.md#subscription-operations).
+- [ ] [Recover uncertain subscription requests without repeating charges](../lat.md/interfaces/stripe.md#remote-execution-and-local-acceptance).
+- [ ] [Create independent portal sessions for the verified Customer](../lat.md/interfaces/stripe.md#billing-portal).
+- [ ] Public integration
+  - [ ] Bind the [configured client and webhook secret](../lat.md/interfaces/stripe.md#integration-scope-and-api-version) to the runtime.
+  - [ ] Expose [customerPortal](../lat.md/journeys/openCustomerPortal.md) through both server APIs and the browser command.
+- [ ] Verification
+  - [x] [Pinned API version](../packages/stripe/src/setup/protocol.ts) and unchanged idempotency key on Customer creation and SDK retry with the [Customer HTTP double](#customers)
+  - [ ] Verify [portal authorization, return URLs, and independent retries](../lat.md/journeys/openCustomerPortal.md#acceptance-scenarios) through public calls.
+  - [ ] Verify subscription routing, recovery, and portal sessions against live Stripe.
 
 ### HTTP and browser SDK
 
-- [ ] [Billing routes and client commands](../lat.md/interfaces/billingApi.md#client-commands)
-- [ ] [Customer identification and authorization](../lat.md/interfaces/billingApi.md#customer-resolution)
-- [ ] [Return destinations](../lat.md/interfaces/billingApi.md#return-destinations)
-- [ ] [Error handling across APIs](../lat.md/interfaces/billingApi.md#shared-errors)
+- [x] [Validate approved origins, relative paths, and loopback HTTP](../packages/synza/src/api/destinations.ts).
+- [ ] Apply [return policy](../lat.md/interfaces/billingApi.md#return-destinations) before writes and when reusing links.
+- [ ] Enforce [request origin and cookie controls](../lat.md/architecture/authorization.md#http-controls).
+- [ ] [Identify and authorize each command before Customer writes](../lat.md/interfaces/billingApi.md#customer-resolution).
+- [ ] [Initialize the authorized Customer and check identity on reuse](../lat.md/domain/customer.md#identify-http-requests).
+- [ ] Public integration
+  - [ ] Mount [billing.handler](../lat.md/interfaces/billingApi.md#client-commands) at the configured root.
+  - [ ] Provide `createSynzaClient` with typed commands, root validation, and credentialed requests.
+  - [ ] Distinguish transport failures from invalid responses without retrying mutations.
+  - [ ] Share [public error handling](../lat.md/interfaces/billingApi.md#shared-errors) across server APIs, HTTP, and the SDK.
+- [ ] Verification
+  - [x] [Destination helper](../packages/synza/test/api/destinations.test.ts) and [configuration](#application-setup-and-runtime), not browser navigation
+  - [ ] Verify browser requests, denied calls without side effects, and public error responses.
 
 ### Webhook processing
 
-- [ ] [Delivery verification](../lat.md/architecture/webhookProcessing.md#delivery-verification)
-- [ ] [Event routing](../lat.md/interfaces/webhook.md#supported-events)
-- [ ] [Receipt claims and recovery](../lat.md/architecture/webhookProcessing.md#processing-protocol)
-- [ ] [Host notifications](../lat.md/interfaces/webhook.md#handler-delivery)
-- [ ] [Hosted delivery and replay](../lat.md/interfaces/webhookDelivery.md#hosted-delivery)
+[Internal Stripe event dispatch](../packages/stripe/src/webhook/events.ts) handles [purchases](#one-time-purchases) only.
+
+- [x] Accept [signed purchase deliveries](../lat.md/architecture/webhookProcessing.md#delivery-verification) in the internal handler.
+- [x] [Process purchase redeliveries](../lat.md/architecture/webhookProcessing.md#processing-protocol) without repeating grants.
+- [ ] [Route remaining supported events](../lat.md/interfaces/webhook.md#supported-events)
+  - [ ] Subscription Checkout, lifecycle, and schedules
+  - [ ] Invoices
+  - [ ] Saved payment methods
+- [ ] [Authenticate and retain hosted deliveries](../lat.md/interfaces/webhookDelivery.md#stored-delivery-authentication).
+- [ ] [Track delivery attempts and replay results](../lat.md/interfaces/webhookDelivery.md#delivery-results-and-replay).
+- [ ] Public integration
+  - [ ] Process the raw request through the [webhook route](../lat.md/interfaces/webhook.md#webhook-route) before acknowledging delivery.
+  - [ ] Register and invoke [named and wildcard handlers](../lat.md/interfaces/webhook.md#handler-delivery) after acceptance.
+- [ ] Verification
+  - [x] Signed purchase redelivery after a mismatch and duplicate delivery without refilling credits. [Purchase tests](#one-time-purchases) use SDK-generated signatures and an HTTP double.
+  - [ ] Verify rejection of invalid signatures and foreign destinations before receipt creation.
+  - [ ] Verify processed receipts skip provider work on redelivery.
+  - [ ] Verify competing claims, stale claim recovery, and [atomic receipt and effect acceptance](../lat.md/architecture/webhookProcessing.md#receipt-and-effect-acceptance).
+  - [ ] Verify rejection and uncertain completion through HTTP.
+  - [ ] Verify host handler failures do not undo accepted changes.
+  - [ ] Verify [relay authentication and replay](../lat.md/interfaces/webhookDelivery.md#transport-scenarios).
 
 ### CLI
 
-- [ ] [Integration scaffolding](../lat.md/interfaces/cli.md#configuration-and-files)
-- [ ] [Host-managed schema generation](../lat.md/interfaces/cli.md#host-managed-generation)
-- [ ] [Integration status](../lat.md/interfaces/cli.md#commands)
-- [ ] [Storage preparation, migrations, and catalog push](../lat.md/interfaces/cli.md#storage-authorization-and-preview)
-- [ ] [Webhook listener configuration](../lat.md/interfaces/cli.md#listener-configuration)
-- [ ] [Local test replay](../lat.md/interfaces/webhookDelivery.md#local-test-replay)
+- [ ] [Load project configuration and protect existing files](../lat.md/interfaces/cli.md#configuration-and-files).
+- [ ] [Limit `--yes` to the selected command and mode](../lat.md/interfaces/cli.md#non-interactive-approval).
+- [ ] [Public commands](../lat.md/interfaces/cli.md#commands)
+  - [ ] `init`
+  - [ ] [`generate`](../lat.md/interfaces/cli.md#host-managed-generation)
+  - [ ] `status`
+  - [ ] [`push`](../lat.md/interfaces/cli.md#storage-authorization-and-preview)
+  - [ ] [`listen` and child commands](../lat.md/interfaces/cli.md#listener-configuration)
+  - [ ] `listen enable` and `listen disable`
+  - [ ] `listen retry`
+  - [ ] [`replay`](../lat.md/interfaces/webhookDelivery.md#local-test-replay)
+- [ ] [Verification](../lat.md/interfaces/cli.md#acceptance-scenarios)
+  - [ ] Verify file preservation, read-only status, and approval boundaries in both setup modes.
+  - [ ] Verify listener lifecycle and isolated local replay through the CLI.
 
 ### Simulation
 
-- [ ] [Test Customer and clock creation](../lat.md/interfaces/simulation.md#create-a-test-customer)
-- [ ] [Clock inspection](../lat.md/interfaces/simulation.md#inspect-the-clock)
-- [ ] [Billing time advancement](../lat.md/interfaces/simulation.md#advance-billing-time)
+- [ ] [Create a test Customer and establish billing time before defaults](../lat.md/interfaces/simulation.md#create-a-test-customer).
+- [ ] [Inspect the clock without changing billing state](../lat.md/interfaces/simulation.md#inspect-the-clock).
+- [ ] [Accept the exact confirmed target and separate billing from operational time](../lat.md/interfaces/simulation.md#advance-billing-time).
 - [ ] [Interrupted advance recovery](../lat.md/interfaces/simulation.md#retry-an-interrupted-advance)
+- [ ] Public integration: restrict [simulation](../lat.md/interfaces/simulation.md#before-you-start) to authorized, explicitly enabled, isolated test calls.
+- [ ] [Verification](../lat.md/interfaces/simulation.md#acceptance-scenarios)
+  - [ ] Verify rejected calls and recovery on the original Stripe test clock.
+  - [ ] Verify accepted lifecycle changes and lazy resets, not clock readiness alone.
 
 ## Work method
 
@@ -172,4 +290,4 @@ Use a checkbox for each capability. Add sub-checkboxes only for known tasks that
 
 Mention completed work only when it clarifies what remains. Link the implementation and evidence once. Do not repeat contracts or list test cases.
 
-Track verification in a separate checklist item. Do not expand implementation scope to close a verification gap. Distinguish local checks and test doubles from live provider results. Check the capability box only after verification through the intended interface.
+Check each item after verification at its own boundary. Track internal implementation, public integration, and verification separately. Distinguish local checks and test doubles from live provider results. Do not expand implementation scope to close a verification gap.
