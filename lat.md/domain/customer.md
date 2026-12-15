@@ -184,7 +184,7 @@ Return `{ success: true }` only after confirmed local deletion. If provider clea
 
 Each `deleteCustomer({ id })` call targets the Customer that owns the public ID when the call resolves it. A new call is a new deletion request, not a replay. The host must prevent ID reuse until deletion is resolved and outstanding retries have stopped.
 
-Remove the profile, assignments, entitlements, purchases, and Customer-owned provider records. Preserve the shared catalog, webhook receipts, unrelated Customers, and selected activity under [[activity#Retention and deletion]].
+Remove the profile, assignments, entitlements, purchases, and Customer-owned provider records. Preserve [[webhookProcessing#Retention and removal|webhook receipts]] for duplicate detection and terminal protections. Keep the shared catalog, unrelated Customers, and selected activity under [[activity#Retention and deletion]].
 
 Billing calls are not paused during deletion. Remote work may finish during cleanup and is not reversed. Cleanup covers the linked Stripe Customer and its active subscriptions, not unlinked Stripe Customers, refunds, or invoice settlement.
 

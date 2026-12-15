@@ -148,7 +148,9 @@ Verify retained purchase terms and Stripe settlement before accepting a one-time
 | Direct payment | The bound PaymentIntent belongs to the intended Customer, uses the captured currency and amount, is `succeeded`, and has `amount_received` equal to that amount.                                                  |
 | Checkout       | The bound Session has `mode: "payment"`, the intended Customer and currency, `status: "complete"`, and `payment_status: "paid"` or `"no_payment_required"`. For `no_payment_required`, require `amount_total: 0`. |
 
-For Checkout, retrieve all line items, including additional pages. Match the exact mapped Price, currency, and quantity; reject missing or extra items. Use Stripe's final total after its discounts and adjustments, not catalog-total equality. Verify linked PaymentIntent ownership when present.
+For Checkout, accept only an exact match on the mapped Price, currency, and quantity, with no missing or extra items. A clear mismatch needs no further reads. For example, if the expected item matches but `has_more` is true, an extra item exists.
+
+Use Stripe's final total after its discounts and adjustments, not catalog-total equality. Verify linked PaymentIntent ownership when present.
 
 When observed, record `PaymentIntent.amount_received`, preserving zero. A verified no-payment-required Checkout without a PaymentIntent records zero. Otherwise, leave the observed amount absent.
 

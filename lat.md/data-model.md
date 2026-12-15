@@ -49,7 +49,7 @@ Each row has a native UUID (`id`). Public IDs are strings. For example, `synza_c
 - `synza_purchase` stores Customer and Plan-version UUIDs without declaring those relations.
 - `synza_stripe_purchase` stores a Purchase UUID and provider payment references without declaring relations.
 - `synza_activity_log` retains optional historical UUIDs without requiring live related records.
-- `synza_stripe_webhook_event` is standalone. Event and resource identity, verified payload, processing claims, and results belong to the receipt; correlation fields declare no relations.
+- `synza_stripe_webhook_event` is standalone. It records event and resource identity, processing claims, and results. The normalized `payload` and `attemptCount` are diagnostic fields. Correlation fields declare no relations.
 - `synza_plan_version` stores `planId`, optional `groupId`, and price choices. Versions of the same Plan share `planId`. Each version has its own native UUID.
 
 ## Core relationships
@@ -109,7 +109,7 @@ Stripe `status` and item period dates record observations. Synza applies [[subsc
 
 [[paymentMethod#Synchronize saved payment methods]] requires terminal detachment. The `synza_stripe_payment_method` schema describes saved methods. It does not prove that delayed observations cannot restore a detached method.
 
-A webhook receipt is not a universal request foreign key. [[webhookProcessing#Retention and removal]] separates receipt processing evidence from payloads kept for diagnosis. [[webhookDelivery#Stored delivery authentication]] separately owns authenticated request bytes for relay delivery and replay.
+A webhook receipt is not a universal request foreign key. [[webhookProcessing#Retention and removal]] defines receipt evidence. [[webhookDelivery#Stored delivery authentication]] owns authenticated request bytes for relay delivery and replay.
 
 ## Activity records
 

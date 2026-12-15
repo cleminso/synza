@@ -187,7 +187,7 @@ export const stripeTables = {
       /** Stripe ID from Event.data.object.id. */
       stripeResourceId: s.string(),
       status: s.enum("processing", "processed", "failed"),
-      /** Full verified Stripe Event JSON. */
+      /** Selected, normalized event fields for diagnosis. */
       payload: s.json(),
       /**
        * Number of accepted processing claims, including reclaims.

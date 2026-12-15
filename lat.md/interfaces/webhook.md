@@ -84,7 +84,7 @@ Stripe's `customer.updated` reports a changed provider Customer. Synza's named c
 
 The catch-all handler (`*`) receives `{ event: { name, payload } }` for every defined Synza notification.
 
-The named and catch-all handlers receive the same payload object, built once per dispatch. [[webhook#Handler execution]] defines ordering and waiting.
+For each dispatch, the named and catch-all handlers receive the same payload values. They need not receive the same object. [[webhook#Handler execution]] defines ordering and waiting.
 
 ## When handlers run
 

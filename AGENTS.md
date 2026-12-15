@@ -27,7 +27,8 @@ Start with [Lat](lat.md/lat.md) for approved behavior and [Todo](todo.md/index.m
 - Implement by responsibility. Verify through workflows. Before planning, follow the [responsibility map](lat.md/domain/domain.md#responsibility-map) to the owning contracts. Assign code and tests by those contracts and actual dependencies.
 - Resolve engineering details within approved scope. When implementation reveals gaps in Lat, clarify existing rules, add examples, or document verified technical constraints without changing approved behavior.
 - Get approval before changing scope, resolving conflicting business rules, or introducing or changing business behavior. Record the decision in the owning Lat contract before writing tests or code for it. Never change a contract solely to justify an implementation.
-- For each guarantee, trace every materially different path to success, including creation, reuse, early returns, retries, and recovery where applicable. Identify what enforces the guarantee on each path.
+- Before implementing a guarantee, name the business failure it prevents. Verify what Stripe, Jazz, and existing Synza operations already enforce on each relevant path, including creation, reuse, early returns, retries, and recovery.
+- Implement only the missing protection. If a Lat requirement adds work without preventing a concrete failure, explain the trade-off and ask for approval before changing the contract or adding that work.
 - Prefer types, data ownership, transaction boundaries, and native APIs. Add runtime checks only where these mechanisms are insufficient.
 - Read [Domain building blocks](lat.md/architecture/boundaries.md#domain-building-blocks) before choosing abstractions. Avoid temporary wrappers, speculative compatibility layers, and one module per concept.
 

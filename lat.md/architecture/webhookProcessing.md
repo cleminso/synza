@@ -85,7 +85,7 @@ Redelivery verifies current facts and preserves accepted business effects. It do
 
 Keep business identities and terminal protections required for duplicate-safe accounting and financial mirrors. This does not require permanent retention of every event.
 
-Billing receipts retain event and resource identity, processing ownership, outcomes, and full verified Event JSON for manual inspection and debugging. The payload records provider input, not accepted billing outcomes.
+Billing receipts retain event and resource identity, processing ownership, outcomes, and a normalized `payload` for diagnosis. The payload records provider input, not accepted billing outcomes.
 
 Redelivery supplies authenticated input again; receipt payloads are not a replay source. No receipt inspection API is selected. [[authorization#Native data access]] owns access.
 
@@ -116,8 +116,8 @@ On failure, follow [[webhookProcessing#Failure and continuation]]. Unknown accep
 
 The Stripe adapter decodes the authenticated incoming event and normalizes the facts each operation needs.
 
-- Keep the full verified Event JSON unchanged as `payload`. Decode required facts separately.
 - Dispatch by Stripe event type. Validate required handler fields with Effect Schema.
+- Select normalized fields for the receipt `payload` by event type. Omit raw Stripe objects and unnecessary Customer data.
 - Map verified inputs to operation-specific, provider-neutral facts with pure TypeScript functions.
 - Use Effect for provider reads, typed failures, and local acceptance. Invoice display and saved-method processing stay in the adapter.
 

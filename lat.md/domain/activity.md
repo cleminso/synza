@@ -66,7 +66,7 @@ One activity record describes one selected occurrence, not the latest state of a
 - Corrections distinguish what Synza accepted from later evidence. Their representation remains unselected; they do not backdate access or repeat billing.
 - Reentry must not duplicate one occurrence. A separate processing attempt is not necessarily a duplicate occurrence.
 - Deduplicate the actual accepted transition, verified source occurrence, or receipt claim. Repeated eligibility changes and future intents remain distinct occurrences; `(kind, resource)` is not unique.
-- Keep raw provider payloads and credentials out of activity details. [[webhookProcessing#Retention and removal]] owns provider input retained in receipts for diagnosis.
+- Keep raw provider payloads and credentials out of activity details. [[webhookProcessing#Retention and removal]] defines receipt diagnostics.
 
 The selected kinds do not include every profile update, usage deduction, read, or processing attempt.
 
@@ -119,7 +119,7 @@ Define each metric from an explicit population, source, and window before adding
 
 Current counts use current records. Historical counts use retained occurrences with known capture coverage. Missing history is not zero.
 
-Do not infer payment, access, or an accepted change from a webhook count. A receipt's latest failure state does not count all past failures. Its claim count does not count deliveries.
+Use `attemptCount` only for diagnosis. It counts accepted claims, not deliveries or failures. The latest failure state is not a failure history. No webhook count proves payment, access, or an accepted change.
 
 No metric catalog or stored aggregates are selected. Basic metrics do not reintroduce financial-growth reporting.
 
