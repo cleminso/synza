@@ -117,8 +117,6 @@ export const stripeTables = {
       stripePaymentIntentId: s.string().optional(),
       /** Collected amount in Stripe minor units (cents for USD/EUR); absent when unknown. */
       amount: s.bigint().optional(),
-      currency: s.string(),
-      observedAt: s.timestamp(),
     })
     .indexOnly(["purchaseId", "stripeCheckoutSessionId", "stripePaymentIntentId"]),
 

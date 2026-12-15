@@ -648,20 +648,6 @@
         },
         "name": "amount",
         "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Text"
-        },
-        "name": "currency",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "observedAt",
-        "nullable": false
       }
     ],
     "indexed_columns": ["purchaseId", "stripeCheckoutSessionId", "stripePaymentIntentId"]

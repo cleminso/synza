@@ -251,8 +251,6 @@ it.effect(
             yield* tx.insert(app.synza_stripe_purchase, {
               purchaseId: purchase.id,
               paymentRoute: "direct",
-              currency: "usd",
-              observedAt: new Date(0),
             });
             yield* tx.insert(app.synza_stripe_subscription, {
               stripeCustomerMappingId: mappingId,
