@@ -55,13 +55,14 @@ Choose the capability in scope. The groups show ownership, not implementation or
 
 ### Subscriptions
 
-[Customer Save](#customers) uses [Free activation](../packages/synza/src/subscription/activation.ts). It does not implement explicit Start.
+[Internal Free selection](../packages/synza/src/subscription/start.ts) and [Customer Save](#customers) share [occupancy and Free activation](../packages/synza/src/subscription/activation.ts).
 
 - [x] [Activate a Free default and grant its exact version's allowances](../lat.md/domain/subscription.md#activation).
 - [ ] [Select a Plan and cycle and check occupancy for explicit requests](../lat.md/domain/subscription.md#plan-selection).
-- [ ] [Activate Free Plans through explicit Start](../lat.md/domain/subscription.md#new-subscriptions).
+- [x] [Start a Free Plan in a vacant scope](../lat.md/domain/subscription.md#new-subscriptions) or [keep the current Free assignment](../lat.md/domain/subscription.md#select-the-current-plan).
+- [x] [Replace a Free Plan with another Free Plan](../lat.md/domain/subscription.md#replacement-allowances) and record [one replacement](../lat.md/domain/activity.md#activity-kinds).
 - [ ] [Paid Start and activation](../lat.md/domain/subscription.md#activation)
-- [ ] [Immediate Change](../lat.md/domain/subscription.md#change-a-plan)
+- [ ] [Immediate paid Change](../lat.md/domain/subscription.md#change-a-plan)
 - [ ] [Schedule and replace future Changes](../lat.md/domain/subscription.md#replace-a-scheduled-change).
 - [ ] [Activate a scheduled replacement at its boundary](../lat.md/domain/subscription.md#scheduled-activation).
 - [ ] [Handle selection of the current Plan without new charges or grants](../lat.md/domain/subscription.md#select-the-current-plan).
@@ -77,7 +78,8 @@ Choose the capability in scope. The groups show ownership, not implementation or
   - [ ] Expose `subscribe` through the [browser SDK](#http-and-browser-sdk).
 - [ ] Verification
   - [x] [Internal Free activation, grants, and reset anchors](../packages/synza/test/subscription/activation.test.ts) with Jazz Memory
-  - [ ] Check Free grants through explicit Start.
+  - [x] [Free Start, no-op and replacement](../packages/synza/test/subscription/start.test.ts) with Jazz Memory, including competing selections and Customer ID reuse.
+  - [x] [Report and Free replacement in both acceptance orders](../packages/synza/test/entitlement/authority.test.ts) with two clients on one local Jazz server.
   - [ ] Verify [command decisions](../lat.md/domain/subscription.md#subscription-command-decisions) and accepted lifecycle results through public calls.
 
 ### One-time purchases

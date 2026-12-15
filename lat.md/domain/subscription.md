@@ -40,6 +40,8 @@ If direct payment needs authentication, return its invoice or action. Continue t
 
 For a paid subscription, `subscribe` selects a recurring Plan and a declared billing cycle. Free subscription selection remains supported.
 
+For a Free Plan, reject `interval`, `intervalCount`, or `forceCheckout: true` with `INVALID_INPUT`, including when selecting the current Plan. Omit `forceCheckout` or set it to `false`. [[billingApi#Return destinations]] applies even when no Checkout is needed.
+
 Select quarterly [[catalog#Set prices and billing cycles|Go]] for the workspace. The $28.50 charge covers three months. Credits reset monthly.
 
 ```ts
