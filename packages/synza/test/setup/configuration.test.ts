@@ -15,6 +15,40 @@ const options = {
   storage: { type: "memory" },
 } as const;
 
+// @lat: [[billingApi#Return destinations]]
+it("requires explicit approval for the frontend base", () => {
+  expect(createSynza(options).options.approvedReturnOrigins).toEqual([]);
+  const returnUrlBase = "https://shop.test/app";
+  expect(() => createSynza({ ...options, returnUrlBase })).toThrow(/returnUrlBase/);
+  expect(() =>
+    createSynza({ ...options, returnUrlBase, approvedReturnOrigins: ["https://other.test"] }),
+  ).toThrow(/returnUrlBase/);
+  const approvedReturnOrigins = ["https://shop.test", "http://localhost:3000"];
+  const billing = createSynza({ ...options, returnUrlBase, approvedReturnOrigins });
+  expect(billing.options).toMatchObject({ returnUrlBase, approvedReturnOrigins });
+  expect(() => resolveSynzaDefinition(billing.options)).not.toThrow();
+});
+
+// @lat: [[billingApi#Return destinations]]
+it("rejects unsafe bases and URLs that are not origins", () => {
+  for (const origin of [
+    "http://shop.test",
+    "https://shop.test/path",
+    "https://user@shop.test",
+    "/",
+  ]) {
+    expect(() => createSynza({ ...options, approvedReturnOrigins: [origin] })).toThrow(
+      /approvedReturnOrigins/,
+    );
+  }
+  const approvedReturnOrigins = ["https://shop.test"];
+  for (const returnUrlBase of ["https://user@shop.test", "https://shop.test/\\bad", "/app"]) {
+    expect(() => createSynza({ ...options, approvedReturnOrigins, returnUrlBase })).toThrow(
+      /returnUrlBase/,
+    );
+  }
+});
+
 // @lat: [[runtime#Integration configuration and lifecycle#Plugin configuration]]
 it("collects core, payment provider and non-payment plugin tables", () => {
   const audit = s.table({ event: s.string() });

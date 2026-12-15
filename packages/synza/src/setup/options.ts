@@ -1,7 +1,9 @@
+/* Validate the host configuration and apply Synza defaults. */
 import { Result, Schema, SchemaIssue } from "effect";
 import type { schema as s } from "jazz-tools";
 import type { BackendCredential } from "jazz-tools/backend";
 
+import { destinationOrigin, type Destinations } from "#api/destinations.ts";
 import { decodePlans, type DecodedPlans, type Plan } from "#catalog/declarations.ts";
 
 const nonBlank = Schema.String.check(Schema.isPattern(/\S/));
@@ -44,6 +46,13 @@ const Configuration = Schema.Struct({
   plans: Schema.Array(Schema.Unknown),
   plugins: Schema.Array(Plugin),
   storage: Storage,
+  // @lat: [[billingApi#Return destinations]]
+  returnUrlBase: Schema.optional(Schema.String),
+  approvedReturnOrigins: Schema.optional(
+    Schema.Array(
+      Schema.String.check(Schema.makeFilter((origin) => destinationOrigin(origin) === origin)),
+    ),
+  ),
   currency: Schema.optional(Schema.Literals(["usd", "eur"])),
   basePath: Schema.optional(
     Schema.String.check(
@@ -58,19 +67,14 @@ export interface SynzaOptions extends Schema.Struct.Type<typeof Configuration.fi
   readonly plugins: readonly SynzaPlugin[];
 }
 
-interface ConfiguredPlugin<Id extends string> extends SynzaPlugin {
-  readonly id: Id;
-}
-
 type DecodedPlugins<Plugins extends readonly SynzaPlugin[]> = {
-  readonly [I in keyof Plugins]: Plugins[I] extends { readonly payment: true }
-    ? ConfiguredPlugin<Plugins[I]["id"]> & { readonly payment: true }
-    : ConfiguredPlugin<Plugins[I]["id"]>;
+  readonly [I in keyof Plugins]: SynzaPlugin &
+    Pick<Plugins[I], keyof Plugins[I] & ("id" | "payment")>;
 };
 
 type Currency<C> = C extends undefined ? "usd" : C;
 
-export interface ResolvedOptions<Options extends SynzaOptions = SynzaOptions> {
+export interface ResolvedOptions<Options extends SynzaOptions = SynzaOptions> extends Destinations {
   readonly plans: DecodedPlans<Options["plans"]>;
   readonly plugins: DecodedPlugins<Options["plugins"]>;
   readonly storage: Extract<typeof Storage.Type, { type: Options["storage"]["type"] }>;
@@ -95,9 +99,22 @@ export function resolveOptions(input: unknown) {
       path ? `Invalid Synza configuration at ${path}` : "Invalid Synza configuration",
     );
   }
-  const { plans, basePath = "/synza", currency = "usd", ...options } = result.success;
+  const {
+    plans,
+    basePath = "/synza",
+    currency = "usd",
+    approvedReturnOrigins = [],
+    ...options
+  } = result.success;
+  // @lat: [[billingApi#Return destinations]]
+  if (options.returnUrlBase !== undefined) {
+    const origin = destinationOrigin(options.returnUrlBase);
+    if (!origin || !approvedReturnOrigins.includes(origin))
+      throw new Error("Invalid Synza configuration at returnUrlBase");
+  }
   return {
     ...options,
+    approvedReturnOrigins,
     plans: decodePlans(plans),
     currency,
     basePath: basePath.replace(/\/+$/, "") || "/",
