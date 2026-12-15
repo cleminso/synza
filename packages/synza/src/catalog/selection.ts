@@ -8,8 +8,9 @@ import type {
   SynzaPlanVersionPriceCurrency as Currency,
 } from "#jazz/bindings/jazz.generated.ts";
 
-import { decodePlansEffect, type Plan } from "./declarations.ts";
-import { type BillingChoice, compareVersion, sameBillingChoice } from "./versions.ts";
+import type { Plan } from "./declarations.ts";
+import { compareVersion, sameBillingChoice } from "./versions.ts";
+import type { BillingChoice } from "./versions.ts";
 
 type CatalogTables = Pick<typeof app, "synza_plan_version" | "synza_plan_feature">;
 
@@ -108,12 +109,11 @@ interface Offer {
 export const selectOffer = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: CatalogTables,
-  declarations: readonly Plan[],
+  plans: readonly Plan[],
   currency: Currency,
   planId: string,
   mappings: AcceptedMappings,
 ) {
-  const plans = yield* decodePlansEffect(declarations);
   const found = Array.findFirst(plans, (item) => item.id === planId);
   if (Option.isNone(found)) return Option.none<Offer>();
   const { prices } = found.value;
@@ -127,10 +127,9 @@ export const selectOffer = Effect.fnUntraced(function* (
 export const selectFreeDefaults = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: CatalogTables,
-  declarations: readonly Plan[],
+  plans: readonly Plan[],
   currency: Currency,
 ) {
-  const plans = yield* decodePlansEffect(declarations);
   const defaults = plans.filter((plan) => plan.default && !plan.prices);
   const offers = yield* Effect.forEach(defaults, (plan) =>
     selectVersion(tx, tables, plan, currency, () => Effect.succeed(true)),

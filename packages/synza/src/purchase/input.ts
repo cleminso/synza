@@ -21,7 +21,13 @@ export type PurchaseKey = typeof key.Type;
 export type PurchasePage = typeof page.Type;
 export type Command = typeof command.Type;
 
-export const readCommand = (raw: unknown) => decode(command, raw);
+// @lat: [[purchase#Handle uncertain payment]]
+export const readCommand = Effect.fnUntraced(function* (raw: unknown) {
+  const { customerId, planId, purchaseId, ...checkout } = yield* decode(command, raw);
+  if (purchaseId && !planId) return { customerId, purchaseId, ...checkout } as const;
+  if (planId && !purchaseId) return { customerId, planId, ...checkout } as const;
+  return yield* new InvalidPurchaseInput({ reason: { _tag: "PurchaseSelection", customerId } });
+});
 export const readKey = (raw: unknown) => decode(key, raw);
 export const readPage = (raw: unknown) => decode(page, raw);
 

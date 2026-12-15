@@ -4,18 +4,16 @@ import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
 import { billingTransaction } from "synza/jazz";
-import { purchaseTerms, type PaymentState, type PurchaseTerms } from "synza/plugin";
+import { purchaseTerms } from "synza/plugin";
+import type { PaymentState, PurchaseTerms } from "synza/plugin";
 
 import { readMappings, validatedMappings } from "#catalog/provider.ts";
-import { customerMapping, ensureCustomerLink, type SyncTables } from "#customer/provider.ts";
+import { customerMapping, ensureCustomerLink } from "#customer/provider.ts";
+import type { SyncTables } from "#customer/provider.ts";
 import type { app, SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
 
-import {
-  defaultCard,
-  dispatch,
-  locate,
-} from "./requests.ts";
-import type { Payment, DispatchRoute, Links } from "./requests.ts"
+import { defaultCard, dispatch, locate } from "./requests.ts";
+import type { Payment, DispatchRoute, Links } from "./requests.ts";
 import { observe, PaymentMismatch } from "./verification.ts";
 
 export function purchaseProvider(db: JazzDb, tables: Tables, client: Stripe) {
@@ -50,19 +48,18 @@ export function purchaseProvider(db: JazzDb, tables: Tables, client: Stripe) {
           reason: owner.stripeCustomerId ? "Changed" : "Missing",
           customerId,
         });
-      const payment =
-        route.route === "direct"
-          ? route
-          : {
-              ...route,
-              stripePriceId: yield* priceFor(tx, tables, terms.planVersionId),
-            };
+      let payment: Payment & DispatchRoute;
+      if (route.route === "direct") payment = { terms, ...route };
+      else {
+        const stripePriceId = yield* priceFor(tx, tables, terms.planVersionId);
+        payment = { terms, ...route, stripePriceId };
+      }
       yield* tx.insert(tables.synza_stripe_purchase, {
         purchaseId,
         paymentRoute: route.route,
       });
       // Only the creator receives this effect, and only after preparation commits.
-      return sendPayment({ terms, ...payment });
+      return { send: sendPayment(payment) };
     });
 
   const sendPayment = Effect.fnUntraced(function* (payment: Payment & DispatchRoute) {
@@ -73,10 +70,7 @@ export function purchaseProvider(db: JazzDb, tables: Tables, client: Stripe) {
           new PaymentLinksFailed({
             purchaseId: payment.terms.purchaseId,
             links,
-            outcome:
-              error._tag === "JazzError" && error.operation === "serializableTransaction"
-                ? "unknown"
-                : "not_saved",
+            outcome: error._tag === "AcceptanceUnknown" ? "unknown" : "not_saved",
             cause: Redacted.make(error),
           }),
       ),
@@ -144,6 +138,7 @@ export function purchaseProvider(db: JazzDb, tables: Tables, client: Stripe) {
     const source = yield* locate(client, kind, id);
     return yield* verify(source);
   });
+
   // @lat: [[stripe#Operation identity and correlation]]
   const reconcile = Effect.fnUntraced(function* (
     tx: JazzTransaction,

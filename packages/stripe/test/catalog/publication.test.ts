@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Effect, Option } from "effect";
+import { Effect, Option, Redacted } from "effect";
 
 import { plan } from "synza/catalog";
 
@@ -180,6 +180,15 @@ it.effect("a rename only updates the mapped Product and cannot revoke readiness"
         approve,
       });
       assert.strictEqual(renamed.status, "complete");
+      // @lat: [[boundaries#Failures and diagnostics]]
+      if (status !== 200) {
+        const version = renamed.versions[0];
+        assert("displayCause" in version);
+        const cause = version.displayCause;
+        assert(Redacted.isRedacted(cause));
+        assert.deepInclude(Redacted.value(cause), { statusCode: status });
+        assert.notInclude(JSON.stringify(cause), "Rejected");
+      }
       assert.deepInclude(renamed.versions[0], {
         planVersionId: mapping.planVersionId,
         ready: true,
@@ -216,6 +225,11 @@ it.effect("keeps independent offers ready and records each publication once acro
     prices.delete("1200");
     const partial = yield* publishCatalog(ctx, plans, "usd", { approve });
     assert.strictEqual(partial.status, "partial");
+    // @lat: [[boundaries#Failures and diagnostics]]
+    const failed = partial.versions.find((v) => v.planId === go.id);
+    assert(failed && "cause" in failed && Redacted.isRedacted(failed.cause));
+    assert.deepInclude(Redacted.value(failed.cause), { statusCode: 400 });
+    assert.notInclude(JSON.stringify(failed.cause), "Rejected");
     assert.deepInclude(
       partial.versions.find((v) => v.planId === go.id),
       { status: "failed", ready: false },

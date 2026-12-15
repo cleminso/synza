@@ -1,7 +1,8 @@
+/* Resolve eligible allocations and summarize balances without consuming them. */
 import { Data, Effect, Result } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
-import { isPriceList } from "#catalog/declarations.ts";
+import { isPriceList, oneTimePrice } from "#catalog/declarations.ts";
 import type {
   app,
   SynzaEntitlement,
@@ -38,6 +39,46 @@ type EffectiveAllocation = { readonly id: string } & Result.Result.Success<
   ReturnType<typeof evaluate>
 >;
 export type MeteredAllocation = Extract<EffectiveAllocation, { kind: "metered" }>;
+
+// @lat: [[customer#Customer summaries]]
+export const entitlementSummaries = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: AllocationTables,
+  customerId: string,
+  subscriptions: readonly SynzaSubscription[],
+  now: Date,
+) {
+  const rows = yield* effectiveAllocations(tx, tables, customerId, subscriptions, now);
+  return rows.map((row): EntitlementSummary => {
+    const { id: _id, start: _start, ...summary } = row;
+    return summary;
+  });
+});
+
+export const effectiveAllocations = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: AllocationTables,
+  customerId: string,
+  subscriptions: readonly SynzaSubscription[],
+  now: Date,
+  featureId?: string,
+) {
+  const filter = featureId === undefined ? { customerId } : { customerId, featureId };
+  const allocations = yield* tx.all(
+    tables.synza_entitlement.where(filter).include({ purchase: true }),
+  );
+  if (!allocations.length) return [];
+  const versions = new Set(subscriptions.map((row) => row.planVersionId));
+  for (const { purchase } of allocations) {
+    if (purchase) versions.add(purchase.planVersionId);
+  }
+  const inclusions = yield* tx.all(
+    tables.synza_plan_feature
+      .where({ planVersionId: { in: [...versions] } })
+      .include({ feature: true, planVersion: true }),
+  );
+  return yield* Effect.fromResult(resolveAllocations(allocations, subscriptions, inclusions, now));
+});
 
 type SourceField =
   | "subscriptionId/purchaseId"
@@ -234,7 +275,7 @@ function resolveAllocations(
           return yield* invalid("eligibility", "Restore the recorded Subscription eligibility.");
         if (source.activatedAt > now || source.eligibility === "ineligible") continue;
       } else {
-        if (!isPriceList(prices) || prices.length !== 1 || prices[0].interval !== "once")
+        if (!oneTimePrice(prices))
           return yield* invalid(
             "prices",
             "Restore the Purchase Plan version with one one-time price.",
@@ -255,43 +296,3 @@ function resolveAllocations(
     return effective;
   });
 }
-
-export const effectiveAllocations = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: AllocationTables,
-  customerId: string,
-  subscriptions: readonly SynzaSubscription[],
-  now: Date,
-  featureId?: string,
-) {
-  const filter = featureId === undefined ? { customerId } : { customerId, featureId };
-  const allocations = yield* tx.all(
-    tables.synza_entitlement.where(filter).include({ purchase: true }),
-  );
-  if (!allocations.length) return [];
-  const versions = new Set(subscriptions.map((row) => row.planVersionId));
-  for (const { purchase } of allocations) {
-    if (purchase) versions.add(purchase.planVersionId);
-  }
-  const inclusions = yield* tx.all(
-    tables.synza_plan_feature
-      .where({ planVersionId: { in: [...versions] } })
-      .include({ feature: true, planVersion: true }),
-  );
-  return yield* Effect.fromResult(resolveAllocations(allocations, subscriptions, inclusions, now));
-});
-
-// @lat: [[customer#Customer summaries]]
-export const entitlementSummaries = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: AllocationTables,
-  customerId: string,
-  subscriptions: readonly SynzaSubscription[],
-  now: Date,
-) {
-  const rows = yield* effectiveAllocations(tx, tables, customerId, subscriptions, now);
-  return rows.map((row): EntitlementSummary => {
-    const { id: _id, start: _start, ...summary } = row;
-    return summary;
-  });
-});

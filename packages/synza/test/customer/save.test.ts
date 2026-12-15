@@ -1,7 +1,8 @@
 import { assert, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Result } from "effect";
 import { TestClock } from "effect/testing";
-import { type JazzDb, JazzError } from "jazz-tools/effect";
+import { JazzError } from "jazz-tools/effect";
+import type { JazzDb } from "jazz-tools/effect";
 
 import { plan } from "synza/catalog";
 
@@ -84,7 +85,7 @@ it.effect("rejects non-record metadata without changing or synchronizing the Cus
       const error = yield* Effect.flip(
         upsertCustomer(db, app, [], "usd", input, () => Effect.die("Unexpected Customer sync")),
       );
-      assert.strictEqual(error._tag, "INVALID_INPUT");
+      assert.strictEqual(error._tag, "InvalidCustomerInput");
       assert.include(error.message, "org");
       assert.include(error.message, "metadata");
       assert.include(error.message, "record");
@@ -100,7 +101,7 @@ it.effect("identifies the invalid metadata entry without disclosing its value", 
     const error = yield* Effect.flip(
       saveCustomer(db, app, [], "usd", { id: "org", metadata: { tier: ["private-value"] } }),
     );
-    assert.strictEqual(error._tag, "INVALID_INPUT");
+    assert.strictEqual(error._tag, "InvalidCustomerInput");
     for (const detail of ["org", "metadata", "tier", "string"])
       assert.include(error.message, detail);
     assert.notInclude(JSON.stringify(error), "private-value");
@@ -118,7 +119,7 @@ it.effect("rejects empty IDs and null profile fields before writes", () =>
       { ...profile, metadata: null },
     ]) {
       const failure = yield* Effect.flip(saveCustomer(db, app, [], "usd", input));
-      assert.strictEqual(failure._tag, "INVALID_INPUT");
+      assert.strictEqual(failure._tag, "InvalidCustomerInput");
     }
     const { customers, activity } = yield* billingState(db);
     assert.isEmpty(customers);
@@ -165,7 +166,7 @@ it.effect.each([false, true])("refuses a retry after removal (replacement=%s)", 
     yield* gate.resume;
     const failure = yield* Fiber.join(first);
     const after = yield* billingState(db);
-    assert.strictEqual(failure._tag, "CONFLICT");
+    assert.strictEqual(failure._tag, "CustomerConflict");
     assert.deepStrictEqual(after, expected);
   }),
 );
@@ -314,12 +315,11 @@ it.effect.each(["pending", "activation"] as const)(
 );
 
 // @lat: [[catalog#Choose default Plans]]
-it.effect("refuses ambiguous defaults without accepting a profile", () =>
+it.effect("refuses competing Free and paid defaults without accepting a profile", () =>
   Effect.gen(function* () {
     const db = yield* database;
-    const failure = yield* Effect.flip(
-      saveCustomer(db, app, [free, { ...free, id: "other" }], "usd", profile),
-    );
+    const paid = plan({ id: "paid", group: "base", default: true, prices: [{ amount: 1 }] });
+    const failure = yield* Effect.flip(saveCustomer(db, app, [free, paid], "usd", profile));
     assert.strictEqual(failure._tag, "InvalidCatalog");
     const { customers, activity } = yield* billingState(db);
     assert.isEmpty(customers);
@@ -423,7 +423,7 @@ it.effect("reports uncertainty when confirmation itself fails", () =>
           ),
     };
     const failure = yield* Effect.flip(saveCustomer(lost, app, [], "usd", profile));
-    assert.strictEqual(failure._tag, "OUTCOME_UNKNOWN");
+    assert.strictEqual(failure._tag, "UncertainSave");
     const customers = yield* db.all(app.synza_customer);
     assert.lengthOf(customers, 1);
   }),
@@ -491,7 +491,7 @@ it.effect.each(["profile", "identity", "free", "extra"] as const)(
         ),
       );
       const failure = yield* Effect.flip(saveCustomer(lost, app, plans, "usd", profile));
-      assert.strictEqual(failure._tag, "OUTCOME_UNKNOWN");
+      assert.strictEqual(failure._tag, "UncertainSave");
       yield* assertPreserved;
     }),
 );

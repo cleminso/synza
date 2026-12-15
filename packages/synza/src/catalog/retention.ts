@@ -1,15 +1,18 @@
+/* Retain exact Plan versions and record their first publication. */
 import { Data, DateTime, Effect, Option } from "effect";
 import type { JsonValue } from "jazz-tools";
-import type { JazzDb, JazzError, JazzTransaction } from "jazz-tools/effect";
+import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
 import { billingTransaction } from "#jazz/billingTransaction.ts";
+import type { AcceptanceUnknown } from "#jazz/billingTransaction.ts";
 import type {
   app,
   SynzaPlanVersion,
   SynzaPlanVersionPriceCurrency as Currency,
 } from "#jazz/bindings/jazz.generated.ts";
 
-import { compareFeature, decodePlansEffect, type Inclusion, type Plan } from "./declarations.ts";
+import { compareFeature, decodePlansEffect } from "./declarations.ts";
+import type { Inclusion, Plan } from "./declarations.ts";
 import { compareVersion } from "./versions.ts";
 
 export type CatalogApp = Pick<
@@ -21,8 +24,39 @@ class UncertainRetention extends Data.TaggedError("UncertainRetention")<{
   planId: string;
   planVersionId: string;
   version: bigint;
-  cause: JazzError;
+  cause: AcceptanceUnknown["cause"];
 }> {}
+
+// @lat: [[publishCatalog#Publish offers]]
+export const retainCatalog = Effect.fnUntraced(function* (
+  db: JazzDb,
+  tables: CatalogApp,
+  declarations: readonly Plan[],
+  currency: Currency,
+) {
+  const plans = yield* decodePlansEffect(declarations);
+  return yield* retainValidatedPlans(db, tables, plans, currency);
+});
+
+// @lat: [[catalog#Validate declarations]]
+export const retainValidatedPlans = Effect.fnUntraced(function* (
+  db: JazzDb,
+  tables: CatalogApp,
+  plans: readonly Plan[],
+  currency: Currency,
+) {
+  yield* billingTransaction(db, (tx) =>
+    Effect.gen(function* () {
+      for (const plan of plans) {
+        for (const item of plan.includes) yield* findFeature(tx, tables, item, plan.id);
+      }
+    }),
+  );
+
+  return yield* Effect.forEach(plans, (plan) =>
+    retainPlanVersion(db, tables, plan, currency).pipe(Effect.result),
+  );
+});
 
 export const findFeature = Effect.fnUntraced(function* (
   tx: JazzTransaction,
@@ -125,17 +159,18 @@ const retainPlanVersion = Effect.fnUntraced(function* (
       return version;
     }),
   ).pipe(
-    Effect.mapError((cause) => {
-      if (
-        cause._tag !== "JazzError" ||
-        cause.operation !== "serializableTransaction" ||
-        Option.isNone(attempted)
-      ) {
-        return cause;
+    Effect.mapError((error) => {
+      if (error._tag !== "AcceptanceUnknown" || Option.isNone(attempted)) {
+        return error;
       }
 
       const { id, version } = attempted.value;
-      return new UncertainRetention({ planId: plan.id, planVersionId: id, version, cause });
+      return new UncertainRetention({
+        planId: plan.id,
+        planVersionId: id,
+        version,
+        cause: error.cause,
+      });
     }),
   );
 
@@ -145,35 +180,4 @@ const retainPlanVersion = Effect.fnUntraced(function* (
     version: row.version,
     status: plan.prices ? ("retained" as const) : ("ready" as const),
   };
-});
-
-// @lat: [[publishCatalog#Publish offers]]
-export const retainCatalog = Effect.fnUntraced(function* (
-  db: JazzDb,
-  tables: CatalogApp,
-  declarations: readonly Plan[],
-  currency: Currency,
-) {
-  const plans = yield* decodePlansEffect(declarations);
-  return yield* retainValidatedPlans(db, tables, plans, currency);
-});
-
-// @lat: [[catalog#Validate declarations]]
-export const retainValidatedPlans = Effect.fnUntraced(function* (
-  db: JazzDb,
-  tables: CatalogApp,
-  plans: readonly Plan[],
-  currency: Currency,
-) {
-  yield* billingTransaction(db, (tx) =>
-    Effect.gen(function* () {
-      for (const plan of plans) {
-        for (const item of plan.includes) yield* findFeature(tx, tables, item, plan.id);
-      }
-    }),
-  );
-
-  return yield* Effect.forEach(plans, (plan) =>
-    retainPlanVersion(db, tables, plan, currency).pipe(Effect.result),
-  );
 });

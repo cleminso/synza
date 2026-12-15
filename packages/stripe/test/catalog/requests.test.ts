@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Exit, Result } from "effect";
 
-import { createPrice, createProduct } from "#catalog/requests.ts";
+import { createPrice, createProduct, syncProductName } from "#catalog/requests.ts";
 
 import { stripeClient } from "../customer/client.ts";
 
@@ -16,6 +16,22 @@ const rejected = (_method: string, path: string) =>
     },
     { status: 400 },
   );
+
+// @lat: [[boundaries#Failures and diagnostics]]
+it.effect.each(["create", "update"] as const)("preserves a Product %s defect", (operation) =>
+  Effect.gen(function* () {
+    const client = stripeClient(rejected);
+    const defect = new TypeError("unexpected SDK failure");
+    client.products[operation] = async () => {
+      throw defect;
+    };
+    const exit: Exit.Exit<unknown, unknown> =
+      operation === "create"
+        ? yield* Effect.exit(createProduct(client, "Team"))
+        : yield* Effect.exit(syncProductName(client, "prod_team", "Team"));
+    assert.strictEqual(Result.getOrThrow(Exit.findDefect(exit)), defect);
+  }),
+);
 
 // @lat: [[stripe#Catalog publication]]
 it.effect("distinguishes Product refusal from a lost response", () =>

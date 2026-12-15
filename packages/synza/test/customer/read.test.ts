@@ -99,7 +99,7 @@ it.effect("filters on current assignments before counting and paging by public I
       { offset: Number.MAX_SAFE_INTEGER + 1 },
     ]) {
       const error = yield* Effect.flip(listCustomers(db, app, invalid));
-      assert.strictEqual(error._tag, "INVALID_INPUT");
+      assert.strictEqual(error._tag, "InvalidCustomerInput");
     }
   }),
 );

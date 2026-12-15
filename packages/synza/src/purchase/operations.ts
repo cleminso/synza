@@ -1,13 +1,14 @@
 /* Decide what happens to a purchase. */
-import { DateTime, Effect, Option, Redacted } from "effect";
-import { JazzError } from "jazz-tools/effect"
+import { DateTime, Effect, Option, Predicate, Redacted } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
 import { approve, approveCheckout } from "#api/destinations.ts";
 import type { CheckoutDestinations, Destinations } from "#api/destinations.ts";
+import { decodePlansEffect } from "#catalog/declarations.ts";
 import type { Plan } from "#catalog/declarations.ts";
-import { selectOffer, type AcceptedMappings } from "#catalog/selection.ts";
-import { billingTransaction } from "#jazz/billingTransaction.ts";
+import { selectOffer } from "#catalog/selection.ts";
+import type { AcceptedMappings } from "#catalog/selection.ts";
+import { AcceptanceUnknown, billingTransaction } from "#jazz/billingTransaction.ts";
 import type {
   app,
   SynzaCustomer,
@@ -17,7 +18,8 @@ import type {
 
 import * as Errors from "./errors.ts";
 import * as Input from "./input.ts";
-import { InvalidPurchase, purchaseTerms, type PaymentState, type PurchaseTerms } from "./terms.ts";
+import { InvalidPurchase, purchaseTerms } from "./terms.ts";
+import type { PaymentState, PurchaseTerms } from "./terms.ts";
 
 export function purchases<RouteErr, PrepareErr, SendErr, VerifyErr, ReconcileErr>(
   db: JazzDb,
@@ -30,22 +32,39 @@ export function purchases<RouteErr, PrepareErr, SendErr, VerifyErr, ReconcileErr
   // @lat: [[purchase#Buy a Plan]]
   const purchase = Effect.fnUntraced(function* (raw: Input.Command) {
     const input = yield* Input.readCommand(raw);
-    const { customerId, planId, purchaseId: existingId, forceCheckout = false } = input;
     const destinations = yield* approveCheckout(policy, input);
-    if (existingId && !planId) return yield* resumePurchase({ customerId, purchaseId: existingId });
-    if (!planId || existingId)
-      return yield* new Input.InvalidPurchaseInput({
-        reason: { _tag: "PurchaseSelection", customerId },
-      });
+    if ("purchaseId" in input) return yield* resumePurchase(input);
+    const { customerId, planId, forceCheckout = false } = input;
 
     // @lat: [[billingApi#Return destinations]]
     const missingDestinations = () =>
       new Input.InvalidPurchaseInput({ reason: { _tag: "CheckoutDestinations", customerId } });
     if (forceCheckout && Option.isNone(destinations)) return yield* missingDestinations();
-    const { owner, planVersionId, amount } = yield* billingTransaction(db, (tx) =>
+    const offer = yield* selectPurchaseOffer(customerId, planId);
+    const route = yield* provider.selectRoute(offer.owner, forceCheckout, destinations);
+    const prepare = yield* Effect.fromOption(route, missingDestinations);
+    const { send, purchaseId } = yield* preparePurchase(offer, prepare);
+
+    // Dispatch only after acceptance. Keep the new ID when a failure lacks it.
+    return yield* send.pipe(
+      Effect.andThen(verifyPurchase(customerId, purchaseId)),
+      Effect.mapError((cause) => withPurchaseId(purchaseId, cause)),
+    );
+  });
+
+  const selectPurchaseOffer = Effect.fnUntraced(function* (customerId: string, planId: string) {
+    const catalog = yield* decodePlansEffect(plans);
+    return yield* billingTransaction(db, (tx) =>
       Effect.gen(function* () {
         const owner = yield* customer(tx, customerId);
-        const selected = yield* selectOffer(tx, tables, plans, currency, planId, provider.mappings);
+        const selected = yield* selectOffer(
+          tx,
+          tables,
+          catalog,
+          currency,
+          planId,
+          provider.mappings,
+        );
         const offer = yield* Effect.fromOption(
           selected,
           () => new Errors.PurchaseResourceNotFound({ reason: { _tag: "Plan", planId } }),
@@ -54,38 +73,55 @@ export function purchases<RouteErr, PrepareErr, SendErr, VerifyErr, ReconcileErr
         if (price?.interval !== "once")
           return yield* new Input.InvalidPurchaseInput({ reason: { _tag: "OneTimePlan", planId } });
         // @lat: [[catalog#Publish and update Plans#Plan versions]]
-        return { owner, planVersionId: offer.planVersionId, amount: BigInt(price.amountCents) };
+        return {
+          owner,
+          planId,
+          planVersionId: offer.planVersionId,
+          amount: BigInt(price.amountCents),
+        };
       }),
     );
-    const selected = yield* provider.selectRoute(owner, forceCheckout, destinations);
-    const prepare = yield* Effect.fromOption(selected, missingDestinations);
-    const { send, purchaseId } = yield* accept(
-      (cause) => new Errors.PreparationUnknown({ customerId, planId, cause }),
-      (tx) =>
-        Effect.gen(function* () {
-          const current = yield* customer(tx, customerId);
-          if (current.id !== owner.id) return yield* new Errors.ChangedCustomer({ customerId });
-          const { id: purchaseId } = yield* tx.insert(tables.synza_purchase, {
-            customerId: owner.id,
-            planVersionId,
-          });
-          const terms = {
-            purchaseId,
-            customerId: owner.id,
-            planId,
-            planVersionId,
-            amount,
-            currency,
-          };
-          const send = yield* prepare(tx, terms);
-          return { send, purchaseId };
-        }),
-    );
-    return yield* send.pipe(
-      Effect.andThen(verifyPurchase(customerId, purchaseId)),
-      Effect.mapError(
-        (cause) =>
-          new Errors.PurchaseContinuationFailed({ purchaseId, cause: Redacted.make(cause) }),
+  });
+
+  // @lat: [[purchase#Buy a Plan]]
+  const preparePurchase = Effect.fnUntraced(function* (
+    { owner, planId, planVersionId, amount }: PurchaseOffer,
+    prepare: PreparePayment<PrepareErr, SendErr>,
+  ) {
+    const { customerId } = owner;
+    // Jazz can lose the verdict after the callback has assigned the purchase ID.
+    let attemptedId: string | undefined;
+    return yield* billingTransaction(db, (tx) =>
+      Effect.gen(function* () {
+        attemptedId = undefined;
+        const current = yield* customer(tx, customerId);
+        if (current.id !== owner.id) return yield* new Errors.ChangedCustomer({ customerId });
+        const { id: purchaseId } = yield* tx.insert(tables.synza_purchase, {
+          customerId: owner.id,
+          planVersionId,
+        });
+        const terms = {
+          purchaseId,
+          customerId: owner.id,
+          planId,
+          planVersionId,
+          amount,
+          currency,
+        };
+        const { send } = yield* prepare(tx, terms);
+        attemptedId = purchaseId;
+        return { send, purchaseId };
+      }),
+    ).pipe(
+      Effect.mapError((error) =>
+        error instanceof AcceptanceUnknown
+          ? new Errors.PreparationUnknown({
+              customerId,
+              planId,
+              purchaseId: attemptedId,
+              cause: error.cause,
+            })
+          : error,
       ),
     );
   });
@@ -108,9 +144,12 @@ export function purchases<RouteErr, PrepareErr, SendErr, VerifyErr, ReconcileErr
   // @lat: [[purchase#Accept payment]]
   const verifyPurchase = Effect.fnUntraced(function* (customerId: string, purchaseId: string) {
     const evidence = yield* provider.verify(purchaseId);
-    const completed = yield* accept(
-      (cause) => new Errors.AcceptanceUnknown({ customerId, purchaseId, cause }),
-      (tx) => complete(tx, evidence),
+    const completed = yield* billingTransaction(db, (tx) => complete(tx, evidence)).pipe(
+      Effect.mapError((error) =>
+        error instanceof AcceptanceUnknown
+          ? new Errors.AcceptanceUnknown({ customerId, purchaseId, cause: error.cause })
+          : error,
+      ),
     );
     if (completed) return accepted(purchaseId);
     return yield* continuation(policy, purchaseId, evidence.state);
@@ -256,21 +295,12 @@ export function purchases<RouteErr, PrepareErr, SendErr, VerifyErr, ReconcileErr
     );
   });
 
-  // @lat: [[storage#Jazz transaction acceptance]]
-  function accept<A, E, E2>(
-    uncertain: (cause: Redacted.Redacted<JazzError>) => E2,
-    body: (tx: JazzTransaction) => Effect.Effect<A, E>,
-  ) {
-    return billingTransaction(db, body).pipe(
-      Effect.mapError((error) =>
-        error instanceof JazzError && error.operation === "serializableTransaction"
-          ? uncertain(Redacted.make(error))
-          : error,
-      ),
-    );
-  }
-
   return { purchase, getPurchase, listPurchases, complete };
+}
+
+function withPurchaseId<E>(purchaseId: string, cause: E) {
+  if (Predicate.hasProperty(cause, "purchaseId") && cause.purchaseId === purchaseId) return cause;
+  return new Errors.PurchaseContinuationFailed({ purchaseId, cause: Redacted.make(cause) });
 }
 
 const accepted = (purchaseId: string) =>
@@ -308,6 +338,12 @@ type Tables = Pick<
   | "synza_entitlement"
   | "synza_activity_log"
 >;
+interface PurchaseOffer {
+  readonly owner: SynzaCustomer;
+  readonly planId: string;
+  readonly planVersionId: string;
+  readonly amount: bigint;
+}
 interface PaymentEvidence<E> {
   readonly terms: PurchaseTerms;
   readonly state: PaymentState;
@@ -317,10 +353,14 @@ interface PaymentEvidence<E> {
   ) => Effect.Effect<void, E>;
 }
 
+interface PreparedPayment<SendErr> {
+  readonly send: Effect.Effect<void, SendErr>;
+}
+
 type PreparePayment<PrepareErr, SendErr> = (
   tx: JazzTransaction,
   terms: PurchaseTerms,
-) => Effect.Effect<Effect.Effect<void, SendErr>, PrepareErr>;
+) => Effect.Effect<PreparedPayment<SendErr>, PrepareErr>;
 
 interface Provider<RouteErr, PrepareErr, SendErr, VerifyErr, ReconcileErr> {
   readonly mappings: AcceptedMappings;

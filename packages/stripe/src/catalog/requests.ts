@@ -1,14 +1,18 @@
 /* Publish Stripe Products and Prices for declared Plans. */
-import { Data, Effect } from "effect";
-import Stripe from "stripe";
+import { Data, Effect, Redacted } from "effect";
+import type Stripe from "stripe";
 
 import type { Price } from "synza/plugin";
 
-import { apiVersion } from "#setup/protocol.ts";
+import { apiVersion, stripeError } from "#setup/protocol.ts";
 
-class ResourceInvalid extends Data.TaggedError("ResourceInvalid")<{ readonly reason: string }> {}
+class ResourceInvalid extends Data.TaggedError("ResourceInvalid")<{
+  readonly reason: string;
+  readonly cause: Redacted.Redacted<Stripe.errors.StripeError>;
+}> {}
 class PublicationUnknown extends Data.TaggedError("PublicationUnknown")<{
   readonly reason: string;
+  readonly cause?: Redacted.Redacted<Stripe.errors.StripeError>;
 }> {}
 
 // @lat: [[stripe#Integration scope and API version]]
@@ -17,13 +21,17 @@ const options = { apiVersion } satisfies Stripe.RequestOptions;
 // @lat: [[stripe#Display metadata]]
 export function syncProductName(client: Stripe, id: string, name: string) {
   return Effect.match(
-    Effect.tryPromise(() => client.products.update(id, { name }, options)),
+    Effect.tryPromise({
+      try: () => client.products.update(id, { name }, options),
+      catch: stripeError,
+    }),
     {
-      onSuccess: () => "synced" as const,
-      onFailure: ({ cause }): "failed" | "uncertain" => {
-        const status = cause instanceof Stripe.errors.StripeError ? cause.statusCode : undefined;
-        return status === 400 || status === 404 ? "failed" : "uncertain";
-      },
+      onSuccess: () => ({ display: "synced" }) as const,
+      onFailure: (error) =>
+        ({
+          display: error.statusCode === 400 || error.statusCode === 404 ? "failed" : "uncertain",
+          displayCause: Redacted.make(error),
+        }) as const,
     },
   );
 }
@@ -34,14 +42,15 @@ const createResource = Effect.fnUntraced(function* (
   resource: string,
   fallback: string,
 ) {
-  const unknown = () =>
-    new PublicationUnknown({ reason: `Cannot confirm ${resource}. Retry publication.` });
+  const unknown = (cause?: Redacted.Redacted<Stripe.errors.StripeError>) =>
+    new PublicationUnknown({ reason: `Cannot confirm ${resource}. Retry publication.`, cause });
   const { id } = yield* Effect.tryPromise({
     try: create,
-    catch: (cause) => {
-      if (!(cause instanceof Stripe.errors.StripeError) || cause.statusCode !== 400)
-        return unknown();
-      const { param } = cause;
+    catch: (failure) => {
+      const error = stripeError(failure);
+      const cause = Redacted.make(error);
+      if (error.statusCode !== 400) return unknown(cause);
+      const { param } = error;
       const fields = [
         "name",
         "product",
@@ -51,7 +60,7 @@ const createResource = Effect.fnUntraced(function* (
         "recurring[interval_count]",
       ];
       const field = param && fields.includes(param) ? param : fallback;
-      return new ResourceInvalid({ reason: `Stripe refused ${resource}. Check ${field}.` });
+      return new ResourceInvalid({ reason: `Stripe refused ${resource}. Check ${field}.`, cause });
     },
   });
   if (typeof id !== "string" || !id.trim()) return yield* unknown();

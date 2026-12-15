@@ -1,8 +1,49 @@
-import { DateTime, Effect } from "effect";
+/* Select vacant Free defaults and activate their exact allowances. */
+import { Data, DateTime, Effect, Option } from "effect";
 import type { JazzError, JazzTransaction } from "jazz-tools/effect";
 
-import { firstResetAt, type InvalidAllowancePeriod } from "#entitlement/period.ts";
-import type { app, SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
+import type { Plan } from "#catalog/declarations.ts";
+import { selectFreeDefaults } from "#catalog/selection.ts";
+import { firstResetAt } from "#entitlement/period.ts";
+import type { InvalidAllowancePeriod } from "#entitlement/period.ts";
+import type {
+  app,
+  SynzaSubscription,
+  SynzaPlanVersionPriceCurrency as Currency,
+} from "#jazz/bindings/jazz.generated.ts";
+
+class MissingAssignmentTerms extends Data.TaggedError("MissingAssignmentTerms")<{
+  planVersionId: string;
+}> {}
+
+// @lat: [[subscription#New subscriptions#Plan selection]]
+export const vacantDefaults = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: Pick<typeof app, "synza_subscription" | "synza_plan_version" | "synza_plan_feature">,
+  customerId: Option.Option<string>,
+  declarations: readonly Plan[],
+  currency: Currency,
+) {
+  const offers = yield* selectFreeDefaults(tx, tables, declarations, currency);
+  if (!offers.length || Option.isNone(customerId)) return offers;
+  const rows = yield* tx.all(
+    tables.synza_subscription
+      .where({ customerId: customerId.value })
+      .include({ planVersion: true }),
+  );
+  const plans = new Set<string>();
+  const groups = new Set<string>();
+  for (const row of rows) {
+    if (row.phase === "closed" || row.endedAt !== null) continue;
+    if (!row.planVersion)
+      return yield* new MissingAssignmentTerms({ planVersionId: row.planVersionId });
+    plans.add(row.planVersion.planId);
+    if (row.planVersion.groupId !== null) groups.add(row.planVersion.groupId);
+  }
+  return offers.filter(
+    ({ plan }) => !plans.has(plan.id) && !(plan.group && groups.has(plan.group)),
+  );
+});
 
 type ActivationTables = Pick<
   typeof app,

@@ -1,16 +1,14 @@
 /* Confirm provider cleanup before deleting the bound Customer and local records. */
 import { Data, DateTime, Effect, Option, Result } from "effect";
-import { JazzError } from "jazz-tools/effect"
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
-import { billingTransaction } from "#jazz/billingTransaction.ts";
+import { AcceptanceUnknown, billingTransaction } from "#jazz/billingTransaction.ts";
 import type { app } from "#jazz/bindings/jazz.generated.ts";
 
 import { decodeCustomerId } from "./input.ts";
 
-class MissingCustomer extends Data.TaggedError("NOT_FOUND") {}
-class ChangedCustomer extends Data.TaggedError("CONFLICT") {}
-class UncertainDelete extends Data.TaggedError("OUTCOME_UNKNOWN")<{ cause: JazzError }> {}
+class MissingCustomer extends Data.TaggedError("MissingCustomer") {}
+class ChangedCustomer extends Data.TaggedError("ChangedCustomer") {}
 
 type DeleteTables = Pick<
   typeof app,
@@ -97,13 +95,11 @@ export const deleteCustomer = Effect.fnUntraced(function* <CleanupError, RecordE
   );
   if (Result.isFailure(result)) {
     const cause = result.failure;
-    if (!(cause instanceof JazzError) || cause.operation !== "serializableTransaction")
-      return yield* Effect.fail(cause);
+    if (!(cause instanceof AcceptanceUnknown)) return yield* Effect.fail(cause);
     const confirmation = yield* Effect.result(
       billingTransaction(db, (tx) => tx.one(tables.synza_customer.where({ id: customerId }))),
     );
-    if (Result.isFailure(confirmation) || Option.isSome(confirmation.success))
-      return yield* new UncertainDelete({ cause });
+    if (Result.isFailure(confirmation) || Option.isSome(confirmation.success)) return yield* cause;
   }
   return { success: true } as const;
 });

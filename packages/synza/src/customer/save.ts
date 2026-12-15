@@ -1,17 +1,18 @@
 /* Accept a Customer profile and Free defaults before optional synchronization. */
 import { Data, DateTime, Effect, Equal, Option, Record, Result, Schema } from "effect";
-import type { JazzDb, JazzError, JazzTransaction } from "jazz-tools/effect";
+import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
+import { decodePlansEffect } from "#catalog/declarations.ts";
 import type { Plan } from "#catalog/declarations.ts";
-import { selectFreeDefaults } from "#catalog/selection.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
+import type { AcceptanceUnknown } from "#jazz/billingTransaction.ts";
 import type {
   app,
   SynzaCustomer,
   SynzaSubscription,
   SynzaPlanVersionPriceCurrency as Currency,
 } from "#jazz/bindings/jazz.generated.ts";
-import { activateFree } from "#subscription/activation.ts";
+import { activateFree, vacantDefaults } from "#subscription/activation.ts";
 
 import { customerId, customerInput, metadata } from "./input.ts";
 
@@ -29,13 +30,10 @@ const decodeUpsert = customerInput(
     upsertProviderCustomer: Schema.optional(Schema.Boolean),
   }),
 );
-class CustomerConflict extends Data.TaggedError("CONFLICT")<{ customerId: string }> {}
-class MissingAssignmentTerms extends Data.TaggedError("MissingAssignmentTerms")<{
-  planVersionId: string;
-}> {}
-class UncertainSave extends Data.TaggedError("OUTCOME_UNKNOWN")<{
+class CustomerConflict extends Data.TaggedError("CustomerConflict")<{ customerId: string }> {}
+class UncertainSave extends Data.TaggedError("UncertainSave")<{
   customerId: string;
-  cause: JazzError;
+  cause: AcceptanceUnknown;
 }> {}
 
 type SaveTables = Pick<
@@ -71,36 +69,8 @@ export const saveCustomer = Effect.fnUntraced(function* (
   currency: Currency,
   input: unknown,
 ) {
-  return yield* acceptCustomer(db, tables, plans, currency, yield* decodeProfile(input));
-});
-
-// @lat: [[subscription#New subscriptions#Plan selection]]
-const vacantDefaults = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: SaveTables,
-  current: Option.Option<SynzaCustomer>,
-  declarations: readonly Plan[],
-  currency: Currency,
-) {
-  const offers = yield* selectFreeDefaults(tx, tables, declarations, currency);
-  if (!offers.length || Option.isNone(current)) return offers;
-  const rows = yield* tx.all(
-    tables.synza_subscription
-      .where({ customerId: current.value.id })
-      .include({ planVersion: true }),
-  );
-  const plans = new Set<string>();
-  const groups = new Set<string>();
-  for (const row of rows) {
-    if (row.phase === "closed" || row.endedAt !== null) continue;
-    if (!row.planVersion)
-      return yield* new MissingAssignmentTerms({ planVersionId: row.planVersionId });
-    plans.add(row.planVersion.planId);
-    if (row.planVersion.groupId !== null) groups.add(row.planVersion.groupId);
-  }
-  return offers.filter(
-    ({ plan }) => !plans.has(plan.id) && !(plan.group && groups.has(plan.group)),
-  );
+  const profile = yield* decodeProfile(input);
+  return yield* acceptCustomer(db, tables, plans, currency, profile);
 });
 
 // @lat: [[customer#Create or update a Customer]]
@@ -171,6 +141,7 @@ const acceptCustomer = Effect.fnUntraced(function* (
   currency: Currency,
   profile: typeof Profile.Type,
 ) {
+  const plans = yield* decodePlansEffect(declarations);
   let bound = Option.none<string>();
   let attempted = Option.none<SaveAttempt>();
   const result = yield* Effect.result(
@@ -183,7 +154,7 @@ const acceptCustomer = Effect.fnUntraced(function* (
         }
         // A staged insert is not an existing identity. A competing creation can win.
         bound = Option.map(current, (row) => row.id);
-        const offers = yield* vacantDefaults(tx, tables, current, declarations, currency);
+        const offers = yield* vacantDefaults(tx, tables, bound, plans, currency);
         const now = yield* DateTime.nowAsDate;
         const customer = yield* saveProfile(tx, tables, profile, current, now);
         const defaults = yield* Effect.forEach(offers, (offer) =>
@@ -197,11 +168,7 @@ const acceptCustomer = Effect.fnUntraced(function* (
   );
   if (Result.isSuccess(result)) return result.success;
   const cause = result.failure;
-  if (
-    cause._tag !== "JazzError" ||
-    cause.operation !== "serializableTransaction" ||
-    Option.isNone(attempted)
-  ) {
+  if (cause._tag !== "AcceptanceUnknown" || Option.isNone(attempted)) {
     return yield* cause;
   }
   const attempt = attempted.value;

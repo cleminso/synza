@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Result } from "effect";
-import { type JazzDb, JazzError } from "jazz-tools/effect";
+import { JazzError } from "jazz-tools/effect";
+import type { JazzDb } from "jazz-tools/effect";
 
 import { feature, plan } from "synza/catalog";
 
@@ -169,7 +170,7 @@ it.effect("rejects a link established after an unlinked Delete resolves its targ
     );
     const customers = yield* db.all(app.synza_customer);
     const links = yield* db.all(app.synza_stripe_customer);
-    assert.strictEqual(failure._tag, "CONFLICT");
+    assert.strictEqual(failure._tag, "CustomerMappingConflict");
     assert.deepStrictEqual(customers, [customer]);
     assert.deepStrictEqual(
       links.map((row) => row.stripeCustomerId),
@@ -207,7 +208,8 @@ it.effect(
             ),
       };
       const failure = yield* Effect.flip(customerProvider(lost, app, client).sync(customer));
-      assert.strictEqual(failure._tag, "OUTCOME_UNKNOWN");
+      assert.strictEqual(failure._tag, "AcceptanceUnknown");
+      assert.notInclude(JSON.stringify(failure), "lost");
       yield* customerProvider(db, app, client).sync(customer);
       const links = yield* db.all(app.synza_stripe_customer);
       assert.deepStrictEqual(
@@ -323,7 +325,7 @@ it.effect(
       const absent = yield* Effect.flip(
         deleteCustomer(db, app, { id: "org" }, provider.prepareDelete),
       );
-      assert.strictEqual(absent._tag, "NOT_FOUND");
+      assert.strictEqual(absent._tag, "MissingCustomer");
       assert.deepStrictEqual(requests, ["POST /v1/customers", "DELETE /v1/customers/cus_a"]);
     }),
 );
@@ -390,7 +392,7 @@ it.effect("attributes local observations only to the bound assignment and Stripe
       tx.update(app.synza_stripe_customer, link.stripeCustomerMappingId, { customerId: other.id }),
     );
     const failure = yield* Effect.flip(read);
-    assert.strictEqual(failure._tag, "CONFLICT");
+    assert.strictEqual(failure._tag, "CustomerMappingConflict");
   }),
 );
 
@@ -417,7 +419,7 @@ it.effect(
         }),
       );
       const rejected = yield* Effect.flip(provider.sync(other));
-      assert.strictEqual(rejected._tag, "CONFLICT");
+      assert.strictEqual(rejected._tag, "CustomerMappingConflict");
       const links = yield* db.all(app.synza_stripe_customer);
       assert.deepStrictEqual(links, [accepted]);
       yield* link(other.id);
@@ -425,8 +427,8 @@ it.effect(
       const deletion = yield* Effect.flip(
         deleteCustomer(db, app, { id: "owner" }, provider.prepareDelete),
       );
-      assert.strictEqual(sync._tag, "CONFLICT");
-      assert.strictEqual(deletion._tag, "CONFLICT");
+      assert.strictEqual(sync._tag, "CustomerMappingConflict");
+      assert.strictEqual(deletion._tag, "CustomerMappingConflict");
       assert.deepStrictEqual(requests, ["POST"]);
     }),
 );
@@ -491,7 +493,14 @@ it.effect.each(["failure", "relink", "replacement"] as const)(
           : Response.json({ id: "cus_a", object: "customer", deleted: true }),
       );
       const error = yield* Fiber.join(deletion);
-      assert.strictEqual(error._tag, race === "failure" ? "OUTCOME_UNKNOWN" : "CONFLICT");
+      assert.strictEqual(
+        error._tag,
+        race === "failure"
+          ? "StripeCustomerOutcomeUnknown"
+          : race === "relink"
+            ? "CustomerMappingConflict"
+            : "ChangedCustomer",
+      );
       const after = yield* snapshot;
       assert.deepStrictEqual(after, expected);
       assert.deepStrictEqual(

@@ -4,7 +4,7 @@ import Stripe from "stripe";
 
 import type { PurchaseTerms } from "synza/plugin";
 
-import { options } from "#setup/protocol.ts";
+import { options, stripeError } from "#setup/protocol.ts";
 
 // @lat: [[stripe#Payment route selection]]
 export const defaultCard = Effect.fnUntraced(function* (client: Stripe, customer: string) {
@@ -38,10 +38,8 @@ export const dispatch = Effect.fnUntraced(function* (
   const { stripeCustomerId: customer } = payment;
   const metadata = { synza_purchase_id: purchaseId };
   const create = { ...options, idempotencyKey: `purchase:${purchaseId}` };
-  const failed = (cause: unknown) => {
-    if (!(cause instanceof Stripe.errors.StripeError)) throw cause;
-    return new PaymentDispatchUnknown({ purchaseId, resource, cause: Redacted.make(cause) });
-  };
+  const failed = (cause: unknown) =>
+    new PaymentDispatchUnknown({ purchaseId, resource, cause: Redacted.make(stripeError(cause)) });
   if (payment.route === "checkout") {
     const session = yield* Effect.tryPromise({
       try: () =>
@@ -59,7 +57,11 @@ export const dispatch = Effect.fnUntraced(function* (
         ),
       catch: failed,
     });
-    if (session?.object !== "checkout.session" || !session.id)
+    if (
+      session?.object !== "checkout.session" ||
+      typeof session.id !== "string" ||
+      !session.id.trim()
+    )
       return yield* new PaymentDispatchUnknown({ purchaseId, resource });
     return yield* Effect.fromResult(sessionLinks(session));
   }
@@ -86,7 +88,7 @@ export const dispatch = Effect.fnUntraced(function* (
         }),
     catch: failed,
   });
-  if (intent?.object !== "payment_intent" || !intent.id)
+  if (intent?.object !== "payment_intent" || typeof intent.id !== "string" || !intent.id.trim())
     return yield* new PaymentDispatchUnknown({ purchaseId, resource });
   return { sessionId: Option.none(), intentId: Option.some(intent.id) };
 });
@@ -250,8 +252,8 @@ const unique = Effect.fnUntraced(function* <A extends { id: string }>(
 function read<A>(resourceId: string, operation: string, request: () => PromiseLike<A>) {
   return Effect.tryPromise({
     try: request,
-    catch(cause) {
-      if (!(cause instanceof Stripe.errors.StripeError)) throw cause;
+    catch(failure) {
+      const cause = stripeError(failure);
       // Stripe wraps JSON parse failures in StripeAPIError. The exception can contain the raw body.
       if (
         cause instanceof Stripe.errors.StripeAPIError &&

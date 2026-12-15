@@ -1,14 +1,14 @@
 /* Synchronize and remove Stripe Customers. */
 import { Data, Effect, Redacted, Result, Schema } from "effect";
-import Stripe from "stripe";
+import type Stripe from "stripe";
 
-import { options } from "#setup/protocol.ts";
+import { options, stripeError } from "#setup/protocol.ts";
 
-class InvalidMetadata extends Data.TaggedError("INVALID_INPUT")<{
+class InvalidMetadata extends Data.TaggedError("InvalidMetadata")<{
   customerId: string;
   message: string;
 }> {}
-class OutcomeUnknown extends Data.TaggedError("OUTCOME_UNKNOWN")<{
+class OutcomeUnknown extends Data.TaggedError("StripeCustomerOutcomeUnknown")<{
   cause?: Redacted.Redacted<unknown>;
 }> {}
 
@@ -55,10 +55,7 @@ export const synchronize = Effect.fnUntraced(function* (
             options,
           )
         : client.customers.update(stripeCustomerId, { ...fields, metadata: entries }, options),
-    catch: (cause) => {
-      if (!(cause instanceof Stripe.errors.StripeError)) throw cause;
-      return new OutcomeUnknown({ cause: Redacted.make(cause) });
-    },
+    catch: (cause) => new OutcomeUnknown({ cause: Redacted.make(stripeError(cause)) }),
   });
   if (
     result.object !== "customer" ||
@@ -74,9 +71,8 @@ export const synchronize = Effect.fnUntraced(function* (
   return result.id;
 });
 
-function missingCustomer(error: unknown) {
+function missingCustomer(error: Stripe.errors.StripeError) {
   return (
-    error instanceof Stripe.errors.StripeError &&
     error.statusCode === 404 &&
     error.code === "resource_missing" &&
     (error.param === "id" || error.param === "customer")
@@ -86,20 +82,26 @@ function missingCustomer(error: unknown) {
 // @lat: [[stripe#Customer deletion]]
 export const remove = Effect.fnUntraced(function* (client: Stripe, stripeCustomerId: string) {
   const deletion = yield* Effect.result(
-    Effect.tryPromise(() => client.customers.del(stripeCustomerId, {}, options)),
+    Effect.tryPromise({
+      try: () => client.customers.del(stripeCustomerId, {}, options),
+      catch: stripeError,
+    }),
   );
   let result: Stripe.Customer | Stripe.DeletedCustomer;
   if (Result.isFailure(deletion)) {
     const verification = yield* Effect.result(
-      Effect.tryPromise(() => client.customers.retrieve(stripeCustomerId, {}, options)),
+      Effect.tryPromise({
+        try: () => client.customers.retrieve(stripeCustomerId, {}, options),
+        catch: stripeError,
+      }),
     );
     if (Result.isFailure(verification)) {
-      const { cause } = verification.failure;
+      const cause = verification.failure;
       if (missingCustomer(cause)) return;
       return yield* new OutcomeUnknown({
         cause: Redacted.make(
           new AggregateError(
-            [deletion.failure.cause, cause],
+            [deletion.failure, cause],
             "Customer deletion and verification failed",
           ),
         ),
@@ -111,7 +113,7 @@ export const remove = Effect.fnUntraced(function* (client: Stripe, stripeCustome
   }
   if (result.object !== "customer" || result.id !== stripeCustomerId || result.deleted !== true) {
     return yield* new OutcomeUnknown(
-      Result.isFailure(deletion) ? { cause: Redacted.make(deletion.failure.cause) } : {},
+      Result.isFailure(deletion) ? { cause: Redacted.make(deletion.failure) } : {},
     );
   }
 });

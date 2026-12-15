@@ -1,15 +1,16 @@
+/* Accept Stripe mappings without replacing an established Product or Price. */
 import { Array, Effect, Option, Result } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
 import { billingTransaction } from "synza/jazz";
-import { MappingConflict } from "synza/plugin"
+import { MappingConflict } from "synza/plugin";
 import type {
- BillingChoice,
- CatalogProvider,
- OnReady,
- Price,
- PublicationTarget,
+  BillingChoice,
+  CatalogProvider,
+  OnReady,
+  Price,
+  PublicationTarget,
 } from "synza/plugin";
 
 import type { app, SynzaStripePlan } from "#jazz/bindings/jazz.generated.ts";
@@ -125,7 +126,7 @@ const syncProduct = Effect.fnUntraced(function* (
   if (Option.isSome(establishedId)) {
     const productId = establishedId.value;
     const display = yield* syncProductName(client, productId, name);
-    return { productId, display };
+    return { productId, ...display };
   }
   const productId = yield* createProduct(client, name);
   return { productId, display: "synced" } as const;
@@ -143,7 +144,7 @@ const synchronize = Effect.fnUntraced(
     const { productId: establishedId, missing } = yield* billingTransaction(db, (tx) =>
       productState(tx, tables, target),
     );
-    const { productId, display } = yield* syncProduct(client, establishedId, target.name);
+    const { productId, ...display } = yield* syncProduct(client, establishedId, target.name);
     const publish = Effect.gen(function* () {
       for (const price of missing) {
         const stripePriceId = yield* createPrice(client, productId, target.currency, price);
@@ -153,8 +154,8 @@ const synchronize = Effect.fnUntraced(
       }
     });
     return yield* Effect.match(publish, {
-      onSuccess: () => ({ display }),
-      onFailure: (error) => ({ display, error }),
+      onSuccess: () => display,
+      onFailure: (error) => ({ ...display, error }),
     });
   },
   Effect.orElseSucceed((error) => ({ error })),

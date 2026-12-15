@@ -1,6 +1,7 @@
+/* Decode Customer identifiers and profile fields without rereading rejected input. */
 import { Data, Effect, Schema } from "effect";
 
-class InvalidCustomerInput extends Data.TaggedError("INVALID_INPUT")<{
+class InvalidCustomerInput extends Data.TaggedError("InvalidCustomerInput")<{
   cause: Schema.SchemaError;
   message: string;
 }> {}

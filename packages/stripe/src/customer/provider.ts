@@ -1,6 +1,5 @@
 /* Bind Stripe Customers to native Customers and coordinate removal. */
-import { Data, Effect, Option, Redacted } from "effect";
-import { JazzError } from "jazz-tools/effect"
+import { Data, Effect, Option } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
@@ -10,10 +9,7 @@ import type { app, SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
 
 import { remove, synchronize } from "./requests.ts";
 
-class CustomerMappingConflict extends Data.TaggedError("CONFLICT") {}
-class UncertainCustomerMapping extends Data.TaggedError("OUTCOME_UNKNOWN")<{
-  cause: Redacted.Redacted<JazzError>;
-}> {}
+class CustomerMappingConflict extends Data.TaggedError("CustomerMappingConflict") {}
 type CustomerMappingTable = Pick<typeof app, "synza_stripe_customer">;
 export type SyncTables = Pick<typeof app, "synza_customer" | "synza_stripe_customer">;
 type CustomerTables = SyncTables &
@@ -90,12 +86,6 @@ const synchronizeAndBind = Effect.fnUntraced(function* (
         yield* tx.insert(tables.synza_stripe_customer, { customerId, stripeCustomerId });
       }
     }),
-  ).pipe(
-    Effect.mapError((cause) =>
-      cause instanceof JazzError && cause.operation === "serializableTransaction"
-        ? new UncertainCustomerMapping({ cause: Redacted.make(cause) })
-        : cause,
-    ),
   );
   return stripeCustomerId;
 });

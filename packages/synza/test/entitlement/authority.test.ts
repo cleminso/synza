@@ -2,7 +2,8 @@ import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { createJazz, remote } from "jazz-tools/backend";
-import { Jazz, type JazzDb } from "jazz-tools/effect";
+import { Jazz } from "jazz-tools/effect";
+import type { JazzDb } from "jazz-tools/effect";
 import { startLocalJazzServer } from "jazz-tools/testing";
 
 import { feature, plan } from "synza/catalog";
@@ -136,7 +137,7 @@ it.effect("a competing Customer deletion prevents a stale deduction", () =>
       }),
     ).pipe(Effect.asVoid);
     const error = yield* Effect.flip(report(beforeFirstCommit(left, remove), app, [], target));
-    assert.strictEqual(error._tag, "NOT_FOUND");
+    assert.strictEqual(error._tag, "MissingCustomer");
     const entitlements = yield* right.all(app.synza_entitlement);
     assert.deepStrictEqual(entitlements, []);
   }),

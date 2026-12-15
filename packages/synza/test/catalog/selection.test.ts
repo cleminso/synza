@@ -163,7 +163,7 @@ it.effect("selects one-time terms only with an accepted mapping", () =>
 );
 
 // @lat: [[catalog#Choose default Plans]]
-it.effect("selects only declared matching Free defaults and refuses ambiguous Groups", () =>
+it.effect("selects only declared matching Free defaults", () =>
   Effect.gen(function* () {
     const db = yield* database;
     const replacement = plan({ id: "replacement", group: "base", default: true });
@@ -182,10 +182,6 @@ it.effect("selects only declared matching Free defaults and refuses ambiguous Gr
         );
         const moved = yield* selectFreeDefaults(tx, app, [{ ...replacement, group: "new" }], "usd");
         assert.isEmpty(moved);
-        const failure = yield* Effect.flip(
-          selectFreeDefaults(tx, app, [free, { ...paid, group: free.group }], "usd"),
-        );
-        assert.strictEqual(failure._tag, "InvalidCatalog");
       }),
     );
   }),

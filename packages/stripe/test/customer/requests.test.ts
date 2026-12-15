@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Effect, Redacted } from "effect";
+import { Effect, Exit, Redacted, Result } from "effect";
 import Stripe from "stripe";
 
 import { remove, synchronize } from "#customer/requests.ts";
@@ -100,7 +100,7 @@ it.effect("refuses invalid and reserved metadata before either mutation", () =>
     ]) {
       for (const id of [null, customer.id]) {
         const error = yield* Effect.flip(synchronize(client, { ...profile, metadata }, id));
-        assert.equal(error._tag, "INVALID_INPUT");
+        assert.equal(error._tag, "InvalidMetadata");
         assert.notInclude(JSON.stringify(error), "private-value");
         if ("synza_other" in metadata) {
           assert.include(error.message, "synza_other");
@@ -117,42 +117,42 @@ it.effect("refuses invalid and reserved metadata before either mutation", () =>
 it.effect("leaves metadata key length limits to Stripe", () =>
   Effect.gen(function* () {
     const key = "a".repeat(41);
-    let sent: string | null = null;
-    const client = stripeClient((_, __, body) => {
-      sent = body.get(`metadata[${key}]`);
+    const requests: [string, string | null][] = [];
+    const client = stripeClient((method, _, body) => {
+      requests.push([method, body.get(`metadata[${key}]`)]);
       return rejection();
     });
     const error = yield* Effect.flip(
       synchronize(client, { ...profile, metadata: { [key]: "x" } }, null),
     );
-    assert.equal(error._tag, "OUTCOME_UNKNOWN");
+    assert.equal(error._tag, "StripeCustomerOutcomeUnknown");
     assert.deepInclude(privateCause(error), { statusCode: 400 });
-    assert.equal(sent, "x");
+    assert.notInclude(JSON.stringify(error), "Rejected");
+    assert.deepEqual(requests, [["POST", "x"]]);
   }),
 );
 
 // @lat: [[stripe#Remote execution and local acceptance]]
 it.effect.each([
   {
+    target: null,
     status: 409,
     error: { type: "invalid_request_error", code: "idempotency_key_in_use", message: "In use" },
   },
-  { status: 429, error: { type: "rate_limit_error" } },
-])("keeps a lost POST uncertain after a $status retry response", ({ status, error }) =>
+  { target: customer.id, status: 429, error: { type: "rate_limit_error" } },
+])("keeps a lost POST uncertain after a $status retry response", ({ target, status, error }) =>
   Effect.gen(function* () {
-    for (const id of [null, customer.id]) {
-      let attempts = 0;
-      const client = stripeClient(() => {
-        if (++attempts === 1) throw new Error("response lost");
-        return Response.json({ error }, { status });
-      });
-      const failure = yield* Effect.flip(synchronize(client, profile, id));
-      assert.equal(failure._tag, "OUTCOME_UNKNOWN");
-      const cause = privateCause(failure);
-      assert.deepInclude(cause, { statusCode: status });
-      if (status === 409) assert.deepInclude(cause, { code: "idempotency_key_in_use" });
-      assert.equal(attempts, 2);
-    }
+    let attempts = 0;
+    const client = stripeClient(() => {
+      if (++attempts === 1) throw new Error("response lost");
+      return Response.json({ error }, { status });
+    });
+    const failure = yield* Effect.flip(synchronize(client, profile, target));
+    assert.equal(failure._tag, "StripeCustomerOutcomeUnknown");
+    const cause = privateCause(failure);
+    assert.deepInclude(cause, { statusCode: status });
+    if (status === 409) assert.deepInclude(cause, { code: "idempotency_key_in_use" });
+    assert.equal(attempts, 2);
   }),
 );
 
@@ -166,11 +166,29 @@ it.effect("requires creation evidence and rejects a different update target", ()
     ]) {
       const client = stripeClient(() => Response.json(result));
       const creationError = yield* Effect.flip(synchronize(client, profile, null));
-      assert.equal(creationError._tag, "OUTCOME_UNKNOWN");
+      assert.equal(creationError._tag, "StripeCustomerOutcomeUnknown");
     }
     const client = stripeClient(() => Response.json(customer));
     const updateError = yield* Effect.flip(synchronize(client, profile, "cus_other"));
-    assert.equal(updateError._tag, "OUTCOME_UNKNOWN");
+    assert.equal(updateError._tag, "StripeCustomerOutcomeUnknown");
+  }),
+);
+
+// @lat: [[boundaries#Failures and diagnostics]]
+it.effect.each(["del", "retrieve"] as const)("preserves a Customer %s defect", (operation) =>
+  Effect.gen(function* () {
+    const defect = new TypeError("unexpected SDK failure");
+    const requests: string[] = [];
+    const client = stripeClient((method) => {
+      requests.push(method);
+      return method === "DELETE" ? rejection() : Response.json(deleted);
+    });
+    client.customers[operation] = () => {
+      throw defect;
+    };
+    const exit = yield* Effect.exit(remove(client, customer.id));
+    assert.strictEqual(Result.getOrThrow(Exit.findDefect(exit)), defect);
+    assert.deepEqual(requests, operation === "del" ? [] : ["DELETE"]);
   }),
 );
 
@@ -208,7 +226,7 @@ it.effect("confirms deletion only for the recorded identity", () =>
     for (const result of [customer, { ...deleted, id: "cus_other" }]) {
       const wrong = stripeClient(() => Response.json(result));
       const error = yield* Effect.flip(remove(wrong, customer.id));
-      assert.equal(error._tag, "OUTCOME_UNKNOWN");
+      assert.equal(error._tag, "StripeCustomerOutcomeUnknown");
     }
   }),
 );
@@ -221,7 +239,7 @@ it.effect("preserves both errors when verification fails after DELETE response l
       return rejection();
     });
     const failure = yield* Effect.flip(remove(client, customer.id));
-    assert.equal(failure._tag, "OUTCOME_UNKNOWN");
+    assert.equal(failure._tag, "StripeCustomerOutcomeUnknown");
     const cause = privateCause(failure);
     assert.instanceOf(cause, AggregateError);
     assert.lengthOf(cause.errors, 2);
@@ -247,7 +265,7 @@ it.effect.each(["deleted", "id", "account"])(
       });
       if (result === "account") {
         const error = yield* Effect.flip(remove(client, customer.id));
-        assert.equal(error._tag, "OUTCOME_UNKNOWN");
+        assert.equal(error._tag, "StripeCustomerOutcomeUnknown");
       } else {
         yield* remove(client, customer.id);
       }
@@ -264,25 +282,21 @@ it.effect("keeps a Stripe server error uncertain after bounded creation retries"
       return Response.json({ error: { type: "api_error" } }, { status: 500 });
     });
     const error = yield* Effect.flip(synchronize(client, profile, null));
-    assert.equal(error._tag, "OUTCOME_UNKNOWN");
+    assert.equal(error._tag, "StripeCustomerOutcomeUnknown");
     assert.equal(calls, 2);
   }),
 );
 
 // @lat: [[stripe#Customer deletion]]
-it.effect("keeps failed mutations uncertain and verifies only DELETE", () =>
+it.effect("verifies a rejected DELETE even without a lost response", () =>
   Effect.gen(function* () {
     const methods: string[] = [];
     const client = stripeClient((method) => {
       methods.push(method);
       return rejection();
     });
-    const creationError = yield* Effect.flip(synchronize(client, profile, null));
-    assert.equal(creationError._tag, "OUTCOME_UNKNOWN");
-    assert.deepInclude(privateCause(creationError), { statusCode: 400 });
-    assert.notInclude(JSON.stringify(creationError), "Rejected");
     const deletionError = yield* Effect.flip(remove(client, customer.id));
-    assert.equal(deletionError._tag, "OUTCOME_UNKNOWN");
-    assert.deepEqual(methods, ["POST", "DELETE", "GET"]);
+    assert.equal(deletionError._tag, "StripeCustomerOutcomeUnknown");
+    assert.deepEqual(methods, ["DELETE", "GET"]);
   }),
 );

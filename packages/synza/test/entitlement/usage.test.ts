@@ -1,7 +1,8 @@
 import { assert, it } from "@effect/vitest";
 import { Effect, Result } from "effect";
 import { TestClock } from "effect/testing";
-import { type JazzDb, JazzError } from "jazz-tools/effect";
+import { JazzError } from "jazz-tools/effect";
+import type { JazzDb } from "jazz-tools/effect";
 
 import { feature, plan } from "synza/catalog";
 
@@ -170,7 +171,7 @@ it.effect("a lost confirmation does not replay the deduction or identify a later
     };
     const input = { ...target, amount: 3 };
     const error = yield* Effect.flip(report(lost, app, [], input));
-    assert.strictEqual(error._tag, "OUTCOME_UNKNOWN");
+    assert.strictEqual(error._tag, "AcceptanceUnknown");
     const afterLostConfirmation = yield* check(db, app, [], target);
     assert.deepStrictEqual(afterLostConfirmation, {
       allowed: true,
@@ -279,13 +280,13 @@ it.effect("distinguishes declared, unknown, missing and retained access", () =>
       balance: null,
     });
     const unknown = yield* Effect.flip(check(db, app, [], target));
-    assert.include(unknown, { _tag: "INVALID_INPUT", field: "featureId", featureId: "credits" });
+    assert.include(unknown, { _tag: "UnknownFeature", field: "featureId", featureId: "credits" });
     assert.match(unknown.message, /\bdeclared\b/i);
     assert.match(unknown.message, /\bretained\b/i);
     const missing = yield* Effect.flip(
       check(db, app, [free], { ...target, customerId: "missing" }),
     );
-    assert.strictEqual(missing._tag, "NOT_FOUND");
+    assert.strictEqual(missing._tag, "MissingCustomer");
     yield* retainCatalog(db, app, [free], "usd");
     yield* saveCustomer(db, app, [free], "usd", { id: "org" });
     const retained = yield* check(db, app, [], { ...target, required: 11 });
@@ -314,7 +315,7 @@ it.effect("rejects unexpected fields and identifies invalid values without deduc
       const error = yield* operation === check
         ? Effect.flip(check(db, app, [], input))
         : Effect.flip(report(db, app, [], input));
-      assert.include(error, { _tag: "INVALID_INPUT", field });
+      assert.include(error, { _tag: "InvalidUsageInput", field });
       assert.include(error.message, field);
       assert.match(error.message, correction);
     }
@@ -374,10 +375,10 @@ it.effect("validates both quantities even for Boolean access and never charges i
     const flag = { ...target, featureId: "access" };
     const before = yield* db.all(app.synza_entitlement);
     const checkError = yield* Effect.flip(check(db, app, [], { ...flag, required: 2 ** 53 }));
-    assert.strictEqual(checkError._tag, "INVALID_INPUT");
+    assert.strictEqual(checkError._tag, "InvalidUsageInput");
     for (const amount of [0, -1, Infinity, 2 ** 53, "1", null]) {
       const reportError = yield* Effect.flip(report(db, app, [], { ...flag, amount }));
-      assert.strictEqual(reportError._tag, "INVALID_INPUT");
+      assert.strictEqual(reportError._tag, "InvalidUsageInput");
     }
     const access = yield* check(db, app, [], flag);
     assert.deepStrictEqual(access, { allowed: true, balance: null });

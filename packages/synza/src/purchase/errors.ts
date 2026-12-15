@@ -1,5 +1,6 @@
 /* Describe purchase failures and preserve the information needed to retry. */
-import { Data, type Redacted } from "effect";
+import { Data } from "effect";
+import type { Redacted } from "effect";
 import type { JazzError } from "jazz-tools/effect";
 
 type MissingResource =
@@ -16,6 +17,7 @@ export class PaymentRequired extends Data.TaggedError("PaymentRequired")<{ purch
 export class PreparationUnknown extends Data.TaggedError("PurchaseOutcomeUnknown")<{
   customerId: string;
   planId: string;
+  purchaseId: string | undefined;
   cause: Redacted.Redacted<JazzError>;
 }> {
   readonly stage = "preparation";

@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { Effect, Option, Redacted } from "effect";
-import { JazzWriteRejected } from "jazz-tools/effect";
+import { JazzError, JazzWriteRejected } from "jazz-tools/effect";
 
 import { feature, plan } from "synza/catalog";
 
@@ -68,6 +68,7 @@ function stripeShop() {
     items,
     card: true,
     loseResponse: false,
+    failIntentRead: false,
     payments: new Array<Record<string, string>>(),
   };
   const client = stripeClient((method, path, body) => {
@@ -101,6 +102,11 @@ function stripeShop() {
         session.client_reference_id = body.get("client_reference_id") ?? "";
         return Response.json(shop.loseResponse ? {} : session);
       case "GET /v1/payment_intents/pi_pack":
+        if (shop.failIntentRead)
+          return Response.json(
+            { error: { type: "api_error", message: "Private read failure" } },
+            { status: 503 },
+          );
         return Response.json(intent);
       case "GET /v1/payment_intents":
         return Response.json({ object: "list", data: [intent], has_more: false });
@@ -255,6 +261,93 @@ it.effect("duplicate deliveries and command replay never refill spent credits", 
   }),
 );
 
+// @lat: [[purchase#Handle uncertain payment]]
+it.effect("a lost preparation verdict identifies the purchase without dispatch", () =>
+  Effect.gen(function* () {
+    const { db, plans, client, shop, access } = yield* store();
+    const ops = purchases(
+      {
+        ...db,
+        serializableTransaction: (body) =>
+          db.serializableTransaction(body).pipe(
+            Effect.tap(() =>
+              Effect.gen(function* () {
+                if ((yield* db.all(app.synza_purchase)).length)
+                  return yield* new JazzError({
+                    operation: "serializableTransaction",
+                    cause: "lost",
+                  });
+              }),
+            ),
+          ),
+      },
+      app,
+      plans,
+      "usd",
+      purchaseProvider(db, app, client),
+      { approvedReturnOrigins: [] },
+    );
+    const failure = yield* Effect.flip(ops.purchase(buy));
+    const rows = yield* db.all(app.synza_purchase);
+    assert.lengthOf(rows, 1);
+    assert.deepInclude(failure, {
+      _tag: "PurchaseOutcomeUnknown",
+      stage: "preparation",
+      purchaseId: rows[0].id,
+      ...buy,
+    });
+    assert.isEmpty(shop.payments);
+    assert.isFalse((yield* access).allowed);
+  }),
+);
+
+// @lat: [[purchase#Handle uncertain payment]]
+it.effect(
+  "a failed payment read preserves the purchase ID for recovery without another charge",
+  () =>
+    Effect.gen(function* () {
+      const { purchase, shop, access } = yield* store();
+      shop.failIntentRead = true;
+      const failure = yield* Effect.flip(purchase(buy));
+      if (failure._tag !== "PurchaseContinuationFailed")
+        return assert.fail("Expected a recoverable purchase failure");
+      assert.strictEqual(failure.purchaseId, shop.intent.metadata.synza_purchase_id);
+      assert.strictEqual(Redacted.value(failure.cause)._tag, "StripeReadFailed");
+      assert.notInclude(JSON.stringify(failure), "Private read failure");
+      assert.isFalse((yield* access).allowed);
+
+      shop.failIntentRead = false;
+      shop.intent.status = "succeeded";
+      shop.intent.amount_received = 200;
+      const result = yield* purchase({ ...buyer, purchaseId: failure.purchaseId });
+      assert.deepInclude(result, { purchaseId: failure.purchaseId, status: "accepted" });
+      assert.lengthOf(shop.payments, 1);
+      assert.isTrue((yield* access).allowed);
+    }),
+);
+
+// @lat: [[stripe#Operation identity and correlation]]
+it.effect.each(["direct", "checkout"] as const)("does not retain a blank %s payment ID", (route) =>
+  Effect.gen(function* () {
+    const { db, purchase, shop, access } = yield* store();
+    const resource = route === "direct" ? shop.intent : shop.session;
+    resource.id = " ";
+    const failure = yield* Effect.flip(purchase(route === "direct" ? buy : checkout));
+    if (failure._tag !== "PaymentDispatchUnknown")
+      return assert.fail("Expected an uncertain dispatch");
+    const bindings = yield* db.all(app.synza_stripe_purchase);
+    assert.lengthOf(bindings, 1);
+    assert.deepInclude(bindings[0], {
+      purchaseId: failure.purchaseId,
+      paymentRoute: route,
+      stripeCheckoutSessionId: null,
+      stripePaymentIntentId: null,
+    });
+    assert.lengthOf(shop.payments, 1);
+    assert.isFalse((yield* access).allowed);
+  }),
+);
+
 // @lat: [[purchase#Buy a Plan]]
 it.effect("a rejected link write keeps the Stripe ID without repeating payment", () =>
   Effect.gen(function* () {
@@ -275,12 +368,11 @@ it.effect("a rejected link write keeps the Stripe ID without repeating payment",
     );
     const ops = purchases(db, app, plans, "usd", provider, { approvedReturnOrigins: [] });
     const failure = yield* Effect.flip(ops.purchase(buy));
-    if (failure._tag !== "PurchaseContinuationFailed") return assert.fail("Expected a purchase ID");
-    const cause = Redacted.value(failure.cause);
-    if (cause._tag !== "PaymentLinksFailed") return assert.fail("Expected a link write failure");
-    assert.strictEqual(cause.outcome, "not_saved");
-    assert.deepStrictEqual(cause.links.intentId, Option.some("pi_pack"));
-    assert.strictEqual(Redacted.value(cause.cause), rejection);
+    if (failure._tag !== "PaymentLinksFailed") return assert.fail("Expected a link write failure");
+    assert.strictEqual(failure.outcome, "not_saved");
+    assert.deepStrictEqual(failure.links.intentId, Option.some("pi_pack"));
+    assert.strictEqual(Redacted.value(failure.cause), rejection);
+    assert.notInclude(JSON.stringify(failure), "denied");
     assert.lengthOf(shop.payments, 1);
     assert.isFalse((yield* access).allowed);
   }),
@@ -295,7 +387,7 @@ it.effect.each(["direct", "checkout"] as const)(
       shop.loseResponse = true;
       shop.card = route === "direct";
       const failure = yield* Effect.flip(purchase({ ...checkout, forceCheckout: false }));
-      if (failure._tag !== "PurchaseContinuationFailed")
+      if (failure._tag !== "PaymentDispatchUnknown")
         return assert.fail("Expected a recoverable purchase");
       const { purchaseId } = failure;
       shop.card = !shop.card;
@@ -318,7 +410,7 @@ it.effect("conflicting claims on one PaymentIntent grant neither purchase", () =
     const first = yield* purchase(buy);
     // Stripe returns the existing Intent with a different purchase reference.
     const second = yield* Effect.flip(purchase(buy));
-    if (second._tag !== "PurchaseContinuationFailed") return assert.fail("Expected a purchase ID");
+    if (second._tag !== "PaymentLinksFailed") return assert.fail("Expected a link conflict");
     assert.notStrictEqual(second.purchaseId, first.purchaseId);
     Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
     const [original, duplicate] = yield* Effect.forEach(

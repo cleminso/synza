@@ -1,11 +1,18 @@
-import { Effect, Predicate } from "effect";
+/* Retry rejected conflicts and distinguish a lost authority verdict from a local failure. */
+import { Data, Effect, Predicate, Redacted } from "effect";
+import { JazzError } from "jazz-tools/effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
+
+export class AcceptanceUnknown extends Data.TaggedError("AcceptanceUnknown")<{
+  cause: Redacted.Redacted<JazzError>;
+}> {}
 
 /**
  * Runs a serializable transaction and retries confirmed Jazz conflicts.
  * Read fresh facts on each attempt. Keep provider calls and host side
  * effects outside the callback because it can run multiple times.
  */
+// @lat: [[storage#Jazz transaction acceptance]]
 export function billingTransaction<A, E, R>(
   db: JazzDb,
   body: (tx: JazzTransaction) => Effect.Effect<A, E, R>,
@@ -19,5 +26,10 @@ export function billingTransaction<A, E, R>(
         "code" in error &&
         (error.code === "serialization_conflict" || error.code === "transaction_conflict"),
     }),
+    Effect.mapError((error) =>
+      error instanceof JazzError && error.operation === "serializableTransaction"
+        ? new AcceptanceUnknown({ cause: Redacted.make(error) })
+        : error,
+    ),
   );
 }

@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber } from "effect";
+import { Deferred, Effect, Exit, Fiber, Result, Schema } from "effect";
 
 import { feature, plan } from "synza/catalog";
 
@@ -19,6 +19,25 @@ const context = Effect.gen(function* () {
   };
 });
 const approve = () => true;
+
+// @lat: [[boundaries#Failures and diagnostics]]
+it.effect("preserves a declaration defect instead of reporting invalid terms", () =>
+  Effect.gen(function* () {
+    const ctx = yield* context;
+    const schemaDefect = yield* Effect.flip(Schema.decodeUnknownEffect(Schema.String)(42));
+    for (const defect of [new TypeError("broken declaration"), schemaDefect]) {
+      const broken = {
+        ...free,
+        get id(): string {
+          throw defect;
+        },
+      };
+      const exit = yield* Effect.exit(publishCatalog(ctx, [broken], "usd", { approve }));
+      assert.strictEqual(Result.getOrThrow(Exit.findDefect(exit)), defect);
+    }
+    assert.isEmpty(yield* ctx.db.all(app.synza_plan_version));
+  }),
+);
 
 // @lat: [[stripe#Configuration and preview]]
 it.effect("refuses a mixed catalog without a provider before publishing the Free Plan", () =>
@@ -77,7 +96,13 @@ it.effect("identifies the Plan, Feature and conflicting unit without overwriting
     const tokens = feature({ id: "credits", kind: "metered", unit: "token" });
     const other = plan({ id: "other", includes: [tokens({ limit: 1, reset: "day" })] });
     const invalid = yield* Effect.flip(publishCatalog(ctx, [free, other], "usd", { approve }));
-    assert.equal(invalid._tag, "InvalidCatalog");
+    assert.deepInclude(invalid, {
+      _tag: "FeatureConflict",
+      planId: "other",
+      featureId: "credits",
+      field: "unit",
+      retainedValue: "credit",
+    });
     assert.match(invalid.message, /other.*credits.*unit.*credit/);
     const result = yield* publishCatalog(ctx, [other], "usd", { approve });
     assert(result.status === "refused");

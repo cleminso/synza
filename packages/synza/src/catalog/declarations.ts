@@ -1,4 +1,5 @@
-import { BigDecimal, Data, Effect, Result, Schema } from "effect";
+/* Validate catalog declarations and normalize prices for publication and selection. */
+import { BigDecimal, Cause, Data, Effect, Exit, Result, Schema } from "effect";
 
 // @lat: [[catalog#Define Features]]
 const CatalogId = Schema.String.check(Schema.isPattern(/^[a-z0-9_-]{1,64}$/));
@@ -106,6 +107,11 @@ const Price = Schema.Union([
 ]);
 export type Price = typeof Price.Type;
 export const isPriceList = Schema.is(Schema.Array(Price));
+
+// @lat: [[catalog#Set prices and billing cycles]]
+export function oneTimePrice(prices: unknown) {
+  if (isPriceList(prices) && prices.length === 1 && prices[0].interval === "once") return prices[0];
+}
 type PriceInput = { readonly amount: number } & (
   | { readonly interval?: "once"; readonly intervalCount?: never }
   | { readonly interval: typeof RecurringInterval.Type; readonly intervalCount?: number }
@@ -162,7 +168,7 @@ const PlanSchema = Schema.Struct({
   prices: Schema.optional(Schema.Array(Price).check(Schema.isNonEmpty())),
 });
 export interface Plan extends Schema.Struct.Type<typeof PlanSchema.fields> {}
-const validatePlanShape = Schema.decodeUnknownResult(PlanSchema);
+const validatePlanShape = Schema.decodeUnknownExit(PlanSchema);
 
 interface PlanInput extends Omit<Plan, "prices" | "includes"> {
   readonly includes?: readonly Inclusion[];
@@ -215,14 +221,18 @@ export function plan(input: PlanInput): Plan {
 }
 
 // @lat: [[catalog#Validate declarations]]
-function validatePlan(input: unknown, source = input, index?: number): Plan {
+function validatePlan(input: unknown, source: unknown, index?: number): Plan {
   const decoded = validatePlanShape(input);
-  if (Result.isFailure(decoded))
+  if (Exit.isFailure(decoded)) {
+    const failure = Cause.findError(decoded.cause);
+    if (Result.isFailure(failure)) throw Cause.squash(failure.failure);
+    const cause = failure.success;
     throw new InvalidCatalog({
-      cause: decoded.failure,
-      message: `${index === undefined ? "Plan" : `plans[${index}]`}: ${decoded.failure.message}`,
+      cause,
+      message: `${index === undefined ? "Plan" : `plans[${index}]`}: ${cause.message}`,
     });
-  const plan = decoded.success;
+  }
+  const plan = decoded.value;
   const { id, group, includes, prices } = plan;
   if (typeof source === "object" && source !== null) {
     for (const field of ["price", "replacementPolicy", "currency"]) {
@@ -304,11 +314,8 @@ export function decodePlansEffect(declarations: readonly Plan[]) {
   return Effect.try({
     try: () => decodePlans(declarations),
     catch: (cause) => {
-      if (cause instanceof InvalidCatalog) return cause;
-      return new InvalidCatalog({
-        cause,
-        message: cause instanceof FeatureConflict ? cause.message : "Check the Plan declarations.",
-      });
+      if (cause instanceof InvalidCatalog || cause instanceof FeatureConflict) return cause;
+      throw cause;
     },
   });
 }

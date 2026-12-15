@@ -1,9 +1,11 @@
 import { assert, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber } from "effect";
-import { type JazzDb, JazzError } from "jazz-tools/effect";
+import { Deferred, Effect, Fiber, Redacted } from "effect";
+import { JazzError } from "jazz-tools/effect";
+import type { JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
-import { plan, type Plan } from "synza/catalog";
+import { plan } from "synza/catalog";
+import type { Plan } from "synza/catalog";
 
 import { catalogProvider } from "#catalog/provider.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
@@ -158,54 +160,89 @@ it.effect("an activity insert failure rejects the final mapping, not the retaine
 );
 
 // @lat: [[catalogPublication#Verification examples]]
-it.effect("losing the mapping verdict does not authorize a replacement on restart", () =>
-  Effect.gen(function* () {
-    const db = yield* database;
-    const lost: JazzDb = {
-      ...db,
-      serializableTransaction: (body) =>
-        db.serializableTransaction(body).pipe(
-          Effect.tap(() =>
-            Effect.gen(function* () {
-              const mappings = yield* db.all(app.synza_stripe_plan);
-              if (mappings.length)
-                return yield* new JazzError({
-                  operation: "serializableTransaction",
-                  cause: "lost",
-                });
-            }),
+it.effect.each(["retention", "mapping"] as const)(
+  "losing the %s verdict preserves private evidence and prevents replacement",
+  (stage) =>
+    Effect.gen(function* () {
+      const db = yield* database;
+      const failure = new JazzError({
+        operation: "serializableTransaction",
+        cause: "private verdict detail",
+      });
+      let injected = false;
+      const lost: JazzDb = {
+        ...db,
+        serializableTransaction: (body) =>
+          db.serializableTransaction(body).pipe(
+            Effect.tap(() =>
+              Effect.gen(function* () {
+                if (injected)
+                  return yield* new JazzError({
+                    operation: "serializableTransaction",
+                    cause: "readiness check lost",
+                  });
+                const readRows =
+                  stage === "retention"
+                    ? db.all(app.synza_plan_version)
+                    : db.all(app.synza_stripe_plan);
+                const rows = yield* readRows;
+                if (!rows.length) return;
+                injected = true;
+                return yield* failure;
+              }),
+            ),
           ),
-        ),
-    };
-    let productCreates = 0;
-    const priceProducts: string[] = [];
-    const client = stripeClient((method, path, body) => {
-      if (path === "/v1/products") return Response.json({ id: `prod_${++productCreates}` });
-      if (path === "/v1/products/prod_1") return Response.json({ id: "prod_1", name: "pack" });
-      if (method === "POST") priceProducts.push(body.get("product")!);
-      return Response.json({ id: "accepted" });
-    });
-    const interrupted = yield* push(lost, client);
-    assert.strictEqual(interrupted.status, "uncertain");
-    const accepted = yield* db.all(app.synza_stripe_plan);
-    const activity = yield* db.all(app.synza_activity_log);
-    assert.lengthOf(accepted, 1);
-    assert.lengthOf(activity, 1);
-    assert.deepInclude(accepted[0], {
-      stripePriceId: "accepted",
-      stripeProductId: "prod_1",
-    });
-    assert.deepInclude(activity[0], {
-      planVersionId: accepted[0].planVersionId,
-      kind: "catalog.plan_version_published",
-    });
-    const retried = yield* push(db, client);
-    assert.strictEqual(retried.status, "complete");
-    assert.strictEqual(productCreates, 1);
-    assert.deepStrictEqual(priceProducts, ["prod_1"]);
-    const after = yield* db.all(app.synza_stripe_plan);
-    const events = yield* db.all(app.synza_activity_log);
-    assert.deepStrictEqual(after, accepted);
-    assert.deepStrictEqual(events, activity);
-  }),
+      };
+      let productCreates = 0;
+      const priceProducts: string[] = [];
+      const client = stripeClient((method, path, body) => {
+        if (path === "/v1/products") return Response.json({ id: `prod_${++productCreates}` });
+        if (path === "/v1/products/prod_1") return Response.json({ id: "prod_1", name: "pack" });
+        if (method === "POST") priceProducts.push(body.get("product")!);
+        return Response.json({ id: "accepted" });
+      });
+      const interrupted = yield* push(lost, client);
+      assert.strictEqual(interrupted.status, "uncertain");
+      // @lat: [[boundaries#Failures and diagnostics]]
+      const [version] = interrupted.versions;
+      assert(version.status === "uncertain" && Redacted.isRedacted(version.cause));
+      assert.strictEqual(Redacted.value(version.cause), failure);
+      assert.strictEqual(version.ready, "unknown");
+      assert.notInclude(
+        JSON.stringify(version, (_, value) => (typeof value === "bigint" ? String(value) : value)),
+        "private verdict detail",
+      );
+      const retained = yield* db.all(app.synza_plan_version);
+      assert.lengthOf(retained, 1);
+      assert.strictEqual(version.planVersionId, retained[0].id);
+      const accepted = yield* db.all(app.synza_stripe_plan);
+      const activity = yield* db.all(app.synza_activity_log);
+      if (stage === "retention") {
+        assert.strictEqual(productCreates, 0);
+        assert.isEmpty(priceProducts);
+        assert.isEmpty(accepted);
+        assert.isEmpty(activity);
+      } else {
+        assert.lengthOf(accepted, 1);
+        assert.lengthOf(activity, 1);
+        assert.deepInclude(accepted[0], {
+          planVersionId: version.planVersionId,
+          stripePriceId: "accepted",
+          stripeProductId: "prod_1",
+        });
+        assert.deepInclude(activity[0], {
+          planVersionId: version.planVersionId,
+          kind: "catalog.plan_version_published",
+        });
+      }
+      const retried = yield* push(db, client);
+      assert.strictEqual(retried.status, "complete");
+      assert.deepInclude(retried.versions[0], { planVersionId: version.planVersionId });
+      assert.strictEqual(productCreates, 1);
+      assert.deepStrictEqual(priceProducts, ["prod_1"]);
+      if (stage === "mapping") {
+        assert.deepStrictEqual(yield* db.all(app.synza_stripe_plan), accepted);
+        assert.deepStrictEqual(yield* db.all(app.synza_activity_log), activity);
+      }
+    }),
 );
