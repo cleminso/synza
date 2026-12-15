@@ -35,7 +35,8 @@ Start with [Lat](lat.md/lat.md) for approved behavior and [Todo](todo.md/index.m
 ## Design and code
 
 - Use one domain term per concept. Name IDs by role and amounts by unit. Use folder-relative filenames, descriptive exports, and `<name>.<kind>.ts` where useful.
-- Keep related behavior together. Use inline comments for local technical constraints and trade-offs, not to repeat billing rules.
+- In every package, [group code by business responsibility](.agents/traits/organize-by-business-responsibility.md) and [show the main workflow before supporting details](.agents/traits/order-code-top-down.md).
+- [Start each hand-written source file with one sentence about its purpose](.agents/traits/explain-file-purpose.md). Skip tests and generated files. Use inline comments for local technical constraints and trade-offs.
 - Derive schema fields, relations, and indexes from required operations and guarantees. Reuse existing facts. See [Storage](lat.md/architecture/storage.md#billing-state).
 - Use [named package APIs](lat.md/interfaces/runtime.md#package-integration-interfaces) for cross-package production imports and re-exports. In Synza and Stripe, replace parent-relative source imports with `#folder/file.ts`. Keep `./`, test fixtures, and filesystem paths relative. Use `synza/effect` for host-facing Effect imports.
 - Before broad restructuring, present a move-or-keep map for source, tests, fixtures, generated files, exports, configuration, and documentation links. Move files rather than recreate them. Use working-tree moves unless `git mv` is explicitly approved. Never disturb staged entries.
@@ -44,7 +45,7 @@ Start with [Lat](lat.md/lat.md) for approved behavior and [Todo](todo.md/index.m
 
 ## Effect and Jazz
 
-- Review changed TypeScript against applicable [traits](.agents/traits/) with [Synza's review guidance](.agents/README.md). [Oxlint rules](oxlint/rules.json) cover only the listed checks. Report confirmed violations and justified exceptions.
+- For changed TypeScript, [select the relevant review questions](.agents/review.md) and [apply the matching traits](.agents/README.md). [Oxlint rules](oxlint/rules.json) cover only the listed checks. Report confirmed violations and justified exceptions.
 - Keep pure decisions separate from I/O. Use `Effect.fn` or `Effect.fnUntraced` for reusable generators and `Effect.gen` for effect values and inline callbacks.
 - Before writing validation, guards, retries, or resource management, inspect project utilities and installed APIs. Prefer native behavior when null handling, types, failures, identity, interruption, and ownership match.
 - Follow Lat for authorization, transaction acceptance, remote effects, and uncertain outcomes.

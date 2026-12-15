@@ -134,6 +134,12 @@ Provider calls and local acceptance are separate. An unknown remote outcome can 
 
 Keep the facts the owning operation needs to decide whether to continue. Preserve recovery evidence when mapping failures to public errors.
 
+Use distinct internal Effect tags when callers must respond differently. Group checks that require the same response. Carry identifiers and recovery facts in typed fields. Derive messages from those fields. Never use message text to select recovery.
+
+Translate recognized external failures at the integration boundary. Validate returned data separately. A malformed response is not evidence of an outage. Keep unexpected exceptions as defects and interruption as interruption. Retain relevant causes privately.
+
+Map internal failures to [[billingApi#Shared errors]] only at the public boundary. Different internal failures can share one public code. Do not expose private details to distinguish them.
+
 | Evidence                                                  | Required distinction                                                                                             |
 | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | Confirmed authority rejection                             | Only confirmed conflicts permit database reevaluation under [[storage#Jazz transaction acceptance]].             |
