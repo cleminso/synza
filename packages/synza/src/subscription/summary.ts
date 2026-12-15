@@ -1,46 +1,9 @@
+/* Summarize assigned and scheduled subscriptions with their billing status. */
 import { Data, Effect } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import { isPriceList } from "#catalog/declarations.ts";
 import type { SynzaPlanVersion, SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
-
-interface Observation {
-  readonly billingStatus: string | null;
-  readonly currentPeriodStart: Date | null;
-  readonly currentPeriodEnd: Date | null;
-}
-
-export interface SubscriptionSummary extends Observation {
-  readonly planId: string;
-  readonly phase: "assigned" | "scheduled";
-  readonly interval: "month" | "year" | null;
-  readonly intervalCount: number | null;
-  readonly scheduledFor: Date | null;
-  readonly cancellationScheduledFor: Date | null;
-}
-
-export type Observations<E> = (
-  tx: JazzTransaction,
-  customerId: string,
-  assignmentId: string,
-) => Effect.Effect<Observation, E>;
-
-class InvalidSubscription extends Data.TaggedError("InvalidSubscription")<{
-  subscriptionId: string;
-}> {}
-
-type Selection = SynzaSubscription & { readonly planVersion: SynzaPlanVersion | null };
-
-function validCycle(row: SynzaSubscription, { prices }: SynzaPlanVersion) {
-  if (prices === null) return row.billingInterval === null && row.billingIntervalCount === null;
-  return (
-    isPriceList(prices) &&
-    prices.some(
-      (price) =>
-        price.interval === row.billingInterval && price.intervalCount === row.billingIntervalCount,
-    )
-  );
-}
 
 // @lat: [[customer#Customer summaries]]
 export const subscriptionSummaries = Effect.fnUntraced(function* <E>(
@@ -87,3 +50,41 @@ export const subscriptionSummaries = Effect.fnUntraced(function* <E>(
   }
   return summaries;
 });
+
+function validCycle(row: SynzaSubscription, { prices }: SynzaPlanVersion) {
+  if (prices === null) return row.billingInterval === null && row.billingIntervalCount === null;
+  return (
+    isPriceList(prices) &&
+    prices.some(
+      (price) =>
+        price.interval === row.billingInterval && price.intervalCount === row.billingIntervalCount,
+    )
+  );
+}
+
+interface Observation {
+  readonly billingStatus: string | null;
+  readonly currentPeriodStart: Date | null;
+  readonly currentPeriodEnd: Date | null;
+}
+
+export interface SubscriptionSummary extends Observation {
+  readonly planId: string;
+  readonly phase: "assigned" | "scheduled";
+  readonly interval: "month" | "year" | null;
+  readonly intervalCount: number | null;
+  readonly scheduledFor: Date | null;
+  readonly cancellationScheduledFor: Date | null;
+}
+
+export type Observations<E> = (
+  tx: JazzTransaction,
+  customerId: string,
+  assignmentId: string,
+) => Effect.Effect<Observation, E>;
+
+class InvalidSubscription extends Data.TaggedError("InvalidSubscription")<{
+  subscriptionId: string;
+}> {}
+
+type Selection = SynzaSubscription & { readonly planVersion: SynzaPlanVersion | null };

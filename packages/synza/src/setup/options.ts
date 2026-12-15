@@ -8,6 +8,40 @@ import type { Destinations } from "#api/destinations.ts";
 import { decodePlans } from "#catalog/declarations.ts";
 import type { DecodedPlans, Plan } from "#catalog/declarations.ts";
 
+// @lat: [[runtime#Integration configuration and lifecycle#Plugin configuration]]
+export function resolveOptions(input: unknown) {
+  const result = decode(input);
+  if (Result.isFailure(result)) {
+    // Schema messages can include credentials. Report the field path only.
+    const path = formatIssue(result.failure.issue)
+      .issues[0]?.path?.map((part) => String(typeof part === "object" ? part.key : part))
+      .join(".");
+    throw new Error(
+      path ? `Invalid Synza configuration at ${path}` : "Invalid Synza configuration",
+    );
+  }
+  const {
+    plans,
+    basePath = "/synza",
+    currency = "usd",
+    approvedReturnOrigins = [],
+    ...options
+  } = result.success;
+  // @lat: [[billingApi#Return destinations]]
+  if (options.returnUrlBase !== undefined) {
+    const origin = destinationOrigin(options.returnUrlBase);
+    if (!origin || !approvedReturnOrigins.includes(origin))
+      throw new Error("Invalid Synza configuration at returnUrlBase");
+  }
+  return {
+    ...options,
+    approvedReturnOrigins,
+    plans: decodePlans(plans),
+    currency,
+    basePath: basePath.replace(/\/+$/, "") || "/",
+  };
+}
+
 const nonBlank = Schema.String.check(Schema.isPattern(/\S/));
 const remote = { type: Schema.Literal("remote"), url: nonBlank, appId: nonBlank };
 
@@ -88,37 +122,3 @@ export interface ResolvedOptions<Options extends SynzaOptions = SynzaOptions> ex
 
 const decode = Schema.decodeUnknownResult(Configuration, { onExcessProperty: "error" });
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
-
-// @lat: [[runtime#Integration configuration and lifecycle#Plugin configuration]]
-export function resolveOptions(input: unknown) {
-  const result = decode(input);
-  if (Result.isFailure(result)) {
-    // Schema messages can include credentials. Report the field path only.
-    const path = formatIssue(result.failure.issue)
-      .issues[0]?.path?.map((part) => String(typeof part === "object" ? part.key : part))
-      .join(".");
-    throw new Error(
-      path ? `Invalid Synza configuration at ${path}` : "Invalid Synza configuration",
-    );
-  }
-  const {
-    plans,
-    basePath = "/synza",
-    currency = "usd",
-    approvedReturnOrigins = [],
-    ...options
-  } = result.success;
-  // @lat: [[billingApi#Return destinations]]
-  if (options.returnUrlBase !== undefined) {
-    const origin = destinationOrigin(options.returnUrlBase);
-    if (!origin || !approvedReturnOrigins.includes(origin))
-      throw new Error("Invalid Synza configuration at returnUrlBase");
-  }
-  return {
-    ...options,
-    approvedReturnOrigins,
-    plans: decodePlans(plans),
-    currency,
-    basePath: basePath.replace(/\/+$/, "") || "/",
-  };
-}

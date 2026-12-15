@@ -7,55 +7,6 @@ import type { app } from "#jazz/bindings/jazz.generated.ts";
 
 import { decodeCustomerId } from "./input.ts";
 
-class MissingCustomer extends Data.TaggedError("MissingCustomer") {}
-class ChangedCustomer extends Data.TaggedError("ChangedCustomer") {}
-
-type DeleteTables = Pick<
-  typeof app,
-  | "synza_customer"
-  | "synza_subscription"
-  | "synza_purchase"
-  | "synza_entitlement"
-  | "synza_activity_log"
->;
-
-type RemoveRecords<E> = (
-  tx: JazzTransaction,
-  purchaseIds: readonly string[],
-) => Effect.Effect<void, E>;
-interface Removal<CleanupError, RecordError> {
-  readonly customerMapping: string | null;
-  readonly cleanup: Effect.Effect<void, CleanupError>;
-  readonly removeRecords: RemoveRecords<RecordError>;
-}
-
-// @lat: [[customer#Delete a Customer]]
-const removeLocal = Effect.fnUntraced(function* <E>(
-  tx: JazzTransaction,
-  tables: DeleteTables,
-  customerId: string,
-  removeRecords: RemoveRecords<E>,
-) {
-  const grants = yield* tx.all(tables.synza_entitlement.where({ customerId }));
-  const selections = yield* tx.all(tables.synza_subscription.where({ customerId }));
-  const purchases = yield* tx.all(tables.synza_purchase.where({ customerId }));
-  yield* removeRecords(
-    tx,
-    purchases.map((row) => row.id),
-  );
-  for (const row of grants) yield* tx.delete(tables.synza_entitlement, row.id);
-  for (const row of selections) yield* tx.delete(tables.synza_subscription, row.id);
-  for (const row of purchases) yield* tx.delete(tables.synza_purchase, row.id);
-  yield* tx.delete(tables.synza_customer, customerId);
-  const recordedAt = yield* DateTime.nowAsDate;
-  yield* tx.insert(tables.synza_activity_log, {
-    customerId,
-    kind: "customer.deleted",
-    recordedAt,
-    details: {},
-  });
-});
-
 // @lat: [[customerLifecycle#Delete acceptance]]
 export const deleteCustomer = Effect.fnUntraced(function* <CleanupError, RecordError, PrepareError>(
   db: JazzDb,
@@ -103,3 +54,52 @@ export const deleteCustomer = Effect.fnUntraced(function* <CleanupError, RecordE
   }
   return { success: true } as const;
 });
+
+// @lat: [[customer#Delete a Customer]]
+const removeLocal = Effect.fnUntraced(function* <E>(
+  tx: JazzTransaction,
+  tables: DeleteTables,
+  customerId: string,
+  removeRecords: RemoveRecords<E>,
+) {
+  const grants = yield* tx.all(tables.synza_entitlement.where({ customerId }));
+  const selections = yield* tx.all(tables.synza_subscription.where({ customerId }));
+  const purchases = yield* tx.all(tables.synza_purchase.where({ customerId }));
+  yield* removeRecords(
+    tx,
+    purchases.map((row) => row.id),
+  );
+  for (const row of grants) yield* tx.delete(tables.synza_entitlement, row.id);
+  for (const row of selections) yield* tx.delete(tables.synza_subscription, row.id);
+  for (const row of purchases) yield* tx.delete(tables.synza_purchase, row.id);
+  yield* tx.delete(tables.synza_customer, customerId);
+  const recordedAt = yield* DateTime.nowAsDate;
+  yield* tx.insert(tables.synza_activity_log, {
+    customerId,
+    kind: "customer.deleted",
+    recordedAt,
+    details: {},
+  });
+});
+
+class MissingCustomer extends Data.TaggedError("MissingCustomer") {}
+class ChangedCustomer extends Data.TaggedError("ChangedCustomer") {}
+
+type DeleteTables = Pick<
+  typeof app,
+  | "synza_customer"
+  | "synza_subscription"
+  | "synza_purchase"
+  | "synza_entitlement"
+  | "synza_activity_log"
+>;
+
+type RemoveRecords<E> = (
+  tx: JazzTransaction,
+  purchaseIds: readonly string[],
+) => Effect.Effect<void, E>;
+interface Removal<CleanupError, RecordError> {
+  readonly customerMapping: string | null;
+  readonly cleanup: Effect.Effect<void, CleanupError>;
+  readonly removeRecords: RemoveRecords<RecordError>;
+}

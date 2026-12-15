@@ -4,16 +4,6 @@ import type Stripe from "stripe";
 
 import { options, stripeError } from "#setup/protocol.ts";
 
-class InvalidMetadata extends Data.TaggedError("InvalidMetadata")<{
-  customerId: string;
-  message: string;
-}> {}
-class OutcomeUnknown extends Data.TaggedError("StripeCustomerOutcomeUnknown")<{
-  cause?: Redacted.Redacted<unknown>;
-}> {}
-
-const decodeMetadata = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.String));
-
 // @lat: [[stripe#Customer synchronization]]
 export const synchronize = Effect.fnUntraced(function* (
   client: Stripe,
@@ -71,14 +61,6 @@ export const synchronize = Effect.fnUntraced(function* (
   return result.id;
 });
 
-function missingCustomer(error: Stripe.errors.StripeError) {
-  return (
-    error.statusCode === 404 &&
-    error.code === "resource_missing" &&
-    (error.param === "id" || error.param === "customer")
-  );
-}
-
 // @lat: [[stripe#Customer deletion]]
 export const remove = Effect.fnUntraced(function* (client: Stripe, stripeCustomerId: string) {
   const deletion = yield* Effect.result(
@@ -117,3 +99,21 @@ export const remove = Effect.fnUntraced(function* (client: Stripe, stripeCustome
     );
   }
 });
+
+function missingCustomer(error: Stripe.errors.StripeError) {
+  return (
+    error.statusCode === 404 &&
+    error.code === "resource_missing" &&
+    (error.param === "id" || error.param === "customer")
+  );
+}
+
+const decodeMetadata = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.String));
+
+class InvalidMetadata extends Data.TaggedError("InvalidMetadata")<{
+  customerId: string;
+  message: string;
+}> {}
+class OutcomeUnknown extends Data.TaggedError("StripeCustomerOutcomeUnknown")<{
+  cause?: Redacted.Redacted<unknown>;
+}> {}

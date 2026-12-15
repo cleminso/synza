@@ -16,36 +16,6 @@ import { activateFree, vacantDefaults } from "#subscription/activation.ts";
 
 import { customerId, customerInput, metadata } from "./input.ts";
 
-const Profile = Schema.Struct({
-  ...customerId.fields,
-  name: Schema.optional(Schema.String),
-  email: Schema.optional(Schema.String),
-  metadata: Schema.optional(metadata),
-  upsertProviderCustomer: Schema.optional(Schema.Literal(false)),
-});
-const decodeProfile = customerInput(Profile);
-const decodeUpsert = customerInput(
-  Schema.Struct({
-    ...Profile.fields,
-    upsertProviderCustomer: Schema.optional(Schema.Boolean),
-  }),
-);
-class CustomerConflict extends Data.TaggedError("CustomerConflict")<{ customerId: string }> {}
-class UncertainSave extends Data.TaggedError("UncertainSave")<{
-  customerId: string;
-  cause: AcceptanceUnknown;
-}> {}
-
-type SaveTables = Pick<
-  typeof app,
-  | "synza_customer"
-  | "synza_activity_log"
-  | "synza_subscription"
-  | "synza_entitlement"
-  | "synza_plan_version"
-  | "synza_plan_feature"
->;
-
 // @lat: [[customer#Synchronize with Stripe]]
 export const upsertCustomer = Effect.fnUntraced(function* <E>(
   db: JazzDb,
@@ -71,66 +41,6 @@ export const saveCustomer = Effect.fnUntraced(function* (
 ) {
   const profile = yield* decodeProfile(input);
   return yield* acceptCustomer(db, tables, plans, currency, profile);
-});
-
-// @lat: [[customer#Create or update a Customer]]
-const saveProfile = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: SaveTables,
-  input: typeof Profile.Type,
-  current: Option.Option<SynzaCustomer>,
-  now: Date,
-) {
-  const previous = Option.getOrUndefined(current);
-  const fields = {
-    name: (input.name ?? previous?.name) || null,
-    email: (input.email ?? previous?.email) || null,
-    metadata:
-      input.metadata === undefined
-        ? (previous?.metadata ?? null)
-        : Record.isEmptyReadonlyRecord(input.metadata)
-          ? null
-          : input.metadata,
-  };
-  if (previous) {
-    const updated = { ...previous, ...fields };
-    if (!Equal.equals(previous, updated))
-      yield* tx.update(tables.synza_customer, previous.id, fields);
-    return updated;
-  }
-  const customer = yield* tx.insert(tables.synza_customer, { customerId: input.id, ...fields });
-  yield* tx.insert(tables.synza_activity_log, {
-    kind: "customer.created",
-    customerId: customer.id,
-    recordedAt: now,
-    details: {},
-  });
-  return customer;
-});
-
-interface SaveAttempt {
-  readonly customer: SynzaCustomer;
-  readonly defaults: readonly SynzaSubscription[];
-}
-
-// @lat: [[storage#Operation acceptance owners]]
-const confirmSave = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: SaveTables,
-  { customer, defaults }: SaveAttempt,
-) {
-  const current = yield* tx.one(tables.synza_customer.where({ customerId: customer.customerId }));
-  if (!Option.contains(current, customer)) return false;
-  if (!defaults.length) return true;
-  const assignments = yield* tx.all(tables.synza_subscription.where({ customerId: customer.id }));
-  return defaults.every((expected) =>
-    assignments.some(
-      (row) =>
-        row.id === expected.id &&
-        row.planVersionId === expected.planVersionId &&
-        row.activatedAt !== null,
-    ),
-  );
 });
 
 // @lat: [[customerLifecycle#Save acceptance]]
@@ -178,3 +88,94 @@ const acceptCustomer = Effect.fnUntraced(function* (
   if (Result.isSuccess(confirmation) && confirmation.success) return attempt;
   return yield* new UncertainSave({ customerId: profile.id, cause });
 });
+
+// @lat: [[customer#Create or update a Customer]]
+const saveProfile = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: SaveTables,
+  input: typeof Profile.Type,
+  current: Option.Option<SynzaCustomer>,
+  now: Date,
+) {
+  const previous = Option.getOrUndefined(current);
+  const fields = {
+    name: (input.name ?? previous?.name) || null,
+    email: (input.email ?? previous?.email) || null,
+    metadata:
+      input.metadata === undefined
+        ? (previous?.metadata ?? null)
+        : Record.isEmptyReadonlyRecord(input.metadata)
+          ? null
+          : input.metadata,
+  };
+  if (previous) {
+    const updated = { ...previous, ...fields };
+    if (!Equal.equals(previous, updated))
+      yield* tx.update(tables.synza_customer, previous.id, fields);
+    return updated;
+  }
+  const customer = yield* tx.insert(tables.synza_customer, { customerId: input.id, ...fields });
+  yield* tx.insert(tables.synza_activity_log, {
+    kind: "customer.created",
+    customerId: customer.id,
+    recordedAt: now,
+    details: {},
+  });
+  return customer;
+});
+
+// @lat: [[storage#Operation acceptance owners]]
+const confirmSave = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: SaveTables,
+  { customer, defaults }: SaveAttempt,
+) {
+  const current = yield* tx.one(tables.synza_customer.where({ customerId: customer.customerId }));
+  if (!Option.contains(current, customer)) return false;
+  if (!defaults.length) return true;
+  const assignments = yield* tx.all(tables.synza_subscription.where({ customerId: customer.id }));
+  return defaults.every((expected) =>
+    assignments.some(
+      (row) =>
+        row.id === expected.id &&
+        row.planVersionId === expected.planVersionId &&
+        row.activatedAt !== null,
+    ),
+  );
+});
+
+const Profile = Schema.Struct({
+  ...customerId.fields,
+  name: Schema.optional(Schema.String),
+  email: Schema.optional(Schema.String),
+  metadata: Schema.optional(metadata),
+  upsertProviderCustomer: Schema.optional(Schema.Literal(false)),
+});
+const decodeProfile = customerInput(Profile);
+const decodeUpsert = customerInput(
+  Schema.Struct({
+    ...Profile.fields,
+    upsertProviderCustomer: Schema.optional(Schema.Boolean),
+  }),
+);
+
+class CustomerConflict extends Data.TaggedError("CustomerConflict")<{ customerId: string }> {}
+class UncertainSave extends Data.TaggedError("UncertainSave")<{
+  customerId: string;
+  cause: AcceptanceUnknown;
+}> {}
+
+type SaveTables = Pick<
+  typeof app,
+  | "synza_customer"
+  | "synza_activity_log"
+  | "synza_subscription"
+  | "synza_entitlement"
+  | "synza_plan_version"
+  | "synza_plan_feature"
+>;
+
+interface SaveAttempt {
+  readonly customer: SynzaCustomer;
+  readonly defaults: readonly SynzaSubscription[];
+}

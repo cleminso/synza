@@ -15,18 +15,6 @@ import { compareFeature, decodePlansEffect } from "./declarations.ts";
 import type { Inclusion, Plan } from "./declarations.ts";
 import { compareVersion } from "./versions.ts";
 
-export type CatalogApp = Pick<
-  typeof app,
-  "synza_feature" | "synza_plan_version" | "synza_plan_feature" | "synza_activity_log"
->;
-
-class UncertainRetention extends Data.TaggedError("UncertainRetention")<{
-  planId: string;
-  planVersionId: string;
-  version: bigint;
-  cause: AcceptanceUnknown["cause"];
-}> {}
-
 // @lat: [[publishCatalog#Publish offers]]
 export const retainCatalog = Effect.fnUntraced(function* (
   db: JazzDb,
@@ -58,18 +46,45 @@ export const retainValidatedPlans = Effect.fnUntraced(function* (
   );
 });
 
-export const findFeature = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
+// @lat: [[storage#Jazz transaction acceptance]]
+const retainPlanVersion = Effect.fnUntraced(function* (
+  db: JazzDb,
   tables: CatalogApp,
-  item: Inclusion,
-  planId: string,
+  plan: Plan,
+  currency: Currency,
 ) {
-  const row = yield* tx.one(tables.synza_feature.where({ featureId: item.id }));
-  if (Option.isSome(row)) {
-    const comparison = compareFeature(item, row.value, planId);
-    if (comparison !== "match") return yield* comparison;
-  }
-  return row;
+  // Jazz returns the callback value only after the authority verdict. Keep
+  // the attempted identity if the wait fails, without resubmitting it.
+  let attempted = Option.none<SynzaPlanVersion>();
+  const row = yield* billingTransaction(db, (tx) =>
+    Effect.gen(function* () {
+      attempted = Option.none();
+      const version = yield* retainPlanInTransaction(tx, tables, plan, currency);
+      attempted = Option.some(version);
+      return version;
+    }),
+  ).pipe(
+    Effect.mapError((error) => {
+      if (error._tag !== "AcceptanceUnknown" || Option.isNone(attempted)) {
+        return error;
+      }
+
+      const { id, version } = attempted.value;
+      return new UncertainRetention({
+        planId: plan.id,
+        planVersionId: id,
+        version,
+        cause: error.cause,
+      });
+    }),
+  );
+
+  return {
+    planId: row.planId,
+    planVersionId: row.id,
+    version: row.version,
+    status: plan.prices ? ("retained" as const) : ("ready" as const),
+  };
 });
 
 // @lat: [[catalogPublication#Acceptance boundaries]]
@@ -126,6 +141,20 @@ const retainPlanInTransaction = Effect.fnUntraced(function* (
   return version;
 });
 
+export const findFeature = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: CatalogApp,
+  item: Inclusion,
+  planId: string,
+) {
+  const row = yield* tx.one(tables.synza_feature.where({ featureId: item.id }));
+  if (Option.isSome(row)) {
+    const comparison = compareFeature(item, row.value, planId);
+    if (comparison !== "match") return yield* comparison;
+  }
+  return row;
+});
+
 // @lat: [[activity#Activity kinds]]
 export const recordPublication = Effect.fnUntraced(function* (
   tx: JazzTransaction,
@@ -141,43 +170,14 @@ export const recordPublication = Effect.fnUntraced(function* (
   });
 });
 
-// @lat: [[storage#Jazz transaction acceptance]]
-const retainPlanVersion = Effect.fnUntraced(function* (
-  db: JazzDb,
-  tables: CatalogApp,
-  plan: Plan,
-  currency: Currency,
-) {
-  // Jazz returns the callback value only after the authority verdict. Keep
-  // the attempted identity if the wait fails, without resubmitting it.
-  let attempted = Option.none<SynzaPlanVersion>();
-  const row = yield* billingTransaction(db, (tx) =>
-    Effect.gen(function* () {
-      attempted = Option.none();
-      const version = yield* retainPlanInTransaction(tx, tables, plan, currency);
-      attempted = Option.some(version);
-      return version;
-    }),
-  ).pipe(
-    Effect.mapError((error) => {
-      if (error._tag !== "AcceptanceUnknown" || Option.isNone(attempted)) {
-        return error;
-      }
+export type CatalogApp = Pick<
+  typeof app,
+  "synza_feature" | "synza_plan_version" | "synza_plan_feature" | "synza_activity_log"
+>;
 
-      const { id, version } = attempted.value;
-      return new UncertainRetention({
-        planId: plan.id,
-        planVersionId: id,
-        version,
-        cause: error.cause,
-      });
-    }),
-  );
-
-  return {
-    planId: row.planId,
-    planVersionId: row.id,
-    version: row.version,
-    status: plan.prices ? ("retained" as const) : ("ready" as const),
-  };
-});
+class UncertainRetention extends Data.TaggedError("UncertainRetention")<{
+  planId: string;
+  planVersionId: string;
+  version: bigint;
+  cause: AcceptanceUnknown["cause"];
+}> {}

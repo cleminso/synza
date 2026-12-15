@@ -6,17 +6,30 @@ import type { Price } from "synza/plugin";
 
 import { apiVersion, stripeError } from "#setup/protocol.ts";
 
-class ResourceInvalid extends Data.TaggedError("ResourceInvalid")<{
-  readonly reason: string;
-  readonly cause: Redacted.Redacted<Stripe.errors.StripeError>;
-}> {}
-class PublicationUnknown extends Data.TaggedError("PublicationUnknown")<{
-  readonly reason: string;
-  readonly cause?: Redacted.Redacted<Stripe.errors.StripeError>;
-}> {}
+export function createProduct(client: Stripe, name: string) {
+  return createResource(
+    () => client.products.create({ name }, options),
+    "Product creation",
+    "the Product name",
+  );
+}
 
-// @lat: [[stripe#Integration scope and API version]]
-const options = { apiVersion } satisfies Stripe.RequestOptions;
+// @lat: [[stripe#Catalog publication]]
+export function createPrice(client: Stripe, productId: string, currency: string, price: Price) {
+  const params: Stripe.PriceCreateParams = {
+    product: productId,
+    unit_amount: Number(price.amountCents),
+    currency,
+  };
+  if (price.interval !== "once")
+    params.recurring = { interval: price.interval, interval_count: price.intervalCount };
+  const cycle = price.interval === "once" ? "once" : `${price.interval}/${price.intervalCount}`;
+  return createResource(
+    () => client.prices.create(params, options),
+    `Price creation for ${productId} (${cycle})`,
+    "the declared terms",
+  );
+}
 
 // @lat: [[stripe#Display metadata]]
 export function syncProductName(client: Stripe, id: string, name: string) {
@@ -67,27 +80,14 @@ const createResource = Effect.fnUntraced(function* (
   return id;
 });
 
-export function createProduct(client: Stripe, name: string) {
-  return createResource(
-    () => client.products.create({ name }, options),
-    "Product creation",
-    "the Product name",
-  );
-}
+// @lat: [[stripe#Integration scope and API version]]
+const options = { apiVersion } satisfies Stripe.RequestOptions;
 
-// @lat: [[stripe#Catalog publication]]
-export function createPrice(client: Stripe, productId: string, currency: string, price: Price) {
-  const params: Stripe.PriceCreateParams = {
-    product: productId,
-    unit_amount: Number(price.amountCents),
-    currency,
-  };
-  if (price.interval !== "once")
-    params.recurring = { interval: price.interval, interval_count: price.intervalCount };
-  const cycle = price.interval === "once" ? "once" : `${price.interval}/${price.intervalCount}`;
-  return createResource(
-    () => client.prices.create(params, options),
-    `Price creation for ${productId} (${cycle})`,
-    "the declared terms",
-  );
-}
+class ResourceInvalid extends Data.TaggedError("ResourceInvalid")<{
+  readonly reason: string;
+  readonly cause: Redacted.Redacted<Stripe.errors.StripeError>;
+}> {}
+class PublicationUnknown extends Data.TaggedError("PublicationUnknown")<{
+  readonly reason: string;
+  readonly cause?: Redacted.Redacted<Stripe.errors.StripeError>;
+}> {}

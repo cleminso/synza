@@ -1,3 +1,4 @@
+/* Resolve the host configuration without starting the billing runtime. */
 import type { ResolvedOptions, SynzaOptions } from "./options.ts";
 import { resolveSynzaDefinition } from "./plugin.ts";
 

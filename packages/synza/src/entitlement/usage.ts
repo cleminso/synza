@@ -19,90 +19,6 @@ import type { app } from "#jazz/bindings/jazz.generated.ts";
 import { effectiveAllocations } from "./summary.ts";
 import type { MeteredAllocation } from "./summary.ts";
 
-type Tables = Pick<
-  typeof app,
-  | "synza_customer"
-  | "synza_feature"
-  | "synza_subscription"
-  | "synza_entitlement"
-  | "synza_plan_feature"
->;
-
-class InvalidUsageInput extends Data.TaggedError("InvalidUsageInput")<{
-  cause: Schema.SchemaError;
-  field: string;
-  message: string;
-}> {}
-class UnknownFeature extends Data.TaggedError("UnknownFeature")<{ featureId: string }> {
-  readonly field = "featureId";
-  override readonly message = "Unknown featureId. Use a declared or retained Feature ID.";
-}
-class MissingCustomer extends Data.TaggedError("MissingCustomer")<{ customerId: string }> {}
-
-const target = { customerId: Schema.NonEmptyString, featureId: Schema.NonEmptyString };
-const quantity = Schema.optional(Schema.Int.check(Schema.isGreaterThan(0)));
-const strict = { onExcessProperty: "error" } as const;
-const decodeCheck = Schema.decodeUnknownEffect(
-  Schema.Struct({ ...target, required: quantity }),
-  strict,
-);
-const decodeReport = Schema.decodeUnknownEffect(
-  Schema.Struct({ ...target, amount: quantity }),
-  strict,
-);
-const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
-
-function invalid(quantityField: "amount" | "required") {
-  return (cause: Schema.SchemaError) => {
-    const key = formatIssue(cause.issue).issues[0]?.path?.[0];
-    const field = String(typeof key === "object" ? key.key : (key ?? "input"));
-    const error = (message: string) => new InvalidUsageInput({ cause, field, message });
-    if (key === undefined) return error("Supply an object with customerId and featureId.");
-    if (field === quantityField) return error(`Use a positive safe integer for ${field}.`);
-    if (Object.hasOwn(target, field)) return error(`Use a non-empty string for ${field}.`);
-    return error(`Remove unexpected field ${field}.`);
-  };
-}
-
-// @lat: [[allowance#Atomic acceptance]]
-const allowance = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: Tables,
-  plans: readonly Plan[],
-  request: { readonly customerId: string; readonly featureId: string },
-) {
-  const { customerId, featureId } = request;
-  const now = yield* DateTime.nowAsDate;
-  const customer = yield* tx.one(tables.synza_customer.where({ customerId }));
-  if (Option.isNone(customer)) return yield* new MissingCustomer({ customerId });
-  const feature = yield* tx.one(tables.synza_feature.where({ featureId }));
-  if (Option.isNone(feature)) {
-    const declared = Array.findFirst(plans, (plan) =>
-      Array.findFirst(plan.includes, (item) => item.id === featureId),
-    );
-    if (Option.isNone(declared)) return yield* new UnknownFeature({ featureId });
-    return { kind: declared.value.kind, hasAllocation: false, units: [], remaining: 0n };
-  }
-  const id = customer.value.id;
-  const subscriptions = yield* tx.all(tables.synza_subscription.where({ customerId: id }));
-  const allocations = yield* effectiveAllocations(
-    tx,
-    tables,
-    id,
-    subscriptions,
-    now,
-    feature.value.id,
-  );
-  const units: MeteredAllocation[] = [];
-  let remaining = 0n;
-  for (const row of allocations) {
-    if (row.kind !== "metered" || row.remaining === 0n) continue;
-    units.push(row);
-    remaining += row.remaining;
-  }
-  return { kind: feature.value.kind, hasAllocation: allocations.length > 0, units, remaining };
-});
-
 // @lat: [[entitlement#Check Feature access]]
 export const check = Effect.fnUntraced(function* (
   db: JazzDb,
@@ -117,13 +33,6 @@ export const check = Effect.fnUntraced(function* (
   if (!hasAllocation) return { allowed: false, balance: null };
   if (kind === "boolean") return { allowed: true, balance: null };
   return { allowed: remaining >= BigInt(request.required ?? 1), balance: { remaining } };
-});
-
-// @lat: [[allowance#Allocation ordering]]
-const recurringOrder = Order.Struct({
-  resetAt: Order.Date,
-  start: Order.Date,
-  id: Order.String,
 });
 
 // @lat: [[entitlement#Report access or usage]]
@@ -166,3 +75,94 @@ export const report = Effect.fnUntraced(function* (
     }),
   );
 });
+
+// @lat: [[allowance#Atomic acceptance]]
+const allowance = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: Tables,
+  plans: readonly Plan[],
+  request: { readonly customerId: string; readonly featureId: string },
+) {
+  const { customerId, featureId } = request;
+  const now = yield* DateTime.nowAsDate;
+  const customer = yield* tx.one(tables.synza_customer.where({ customerId }));
+  if (Option.isNone(customer)) return yield* new MissingCustomer({ customerId });
+  const feature = yield* tx.one(tables.synza_feature.where({ featureId }));
+  if (Option.isNone(feature)) {
+    const declared = Array.findFirst(plans, (plan) =>
+      Array.findFirst(plan.includes, (item) => item.id === featureId),
+    );
+    if (Option.isNone(declared)) return yield* new UnknownFeature({ featureId });
+    return { kind: declared.value.kind, hasAllocation: false, units: [], remaining: 0n };
+  }
+  const id = customer.value.id;
+  const subscriptions = yield* tx.all(tables.synza_subscription.where({ customerId: id }));
+  const allocations = yield* effectiveAllocations(
+    tx,
+    tables,
+    id,
+    subscriptions,
+    now,
+    feature.value.id,
+  );
+  const units: MeteredAllocation[] = [];
+  let remaining = 0n;
+  for (const row of allocations) {
+    if (row.kind !== "metered" || row.remaining === 0n) continue;
+    units.push(row);
+    remaining += row.remaining;
+  }
+  return { kind: feature.value.kind, hasAllocation: allocations.length > 0, units, remaining };
+});
+
+// @lat: [[allowance#Allocation ordering]]
+const recurringOrder = Order.Struct({
+  resetAt: Order.Date,
+  start: Order.Date,
+  id: Order.String,
+});
+
+const target = { customerId: Schema.NonEmptyString, featureId: Schema.NonEmptyString };
+const quantity = Schema.optional(Schema.Int.check(Schema.isGreaterThan(0)));
+const strict = { onExcessProperty: "error" } as const;
+const decodeCheck = Schema.decodeUnknownEffect(
+  Schema.Struct({ ...target, required: quantity }),
+  strict,
+);
+const decodeReport = Schema.decodeUnknownEffect(
+  Schema.Struct({ ...target, amount: quantity }),
+  strict,
+);
+const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
+
+function invalid(quantityField: "amount" | "required") {
+  return (cause: Schema.SchemaError) => {
+    const key = formatIssue(cause.issue).issues[0]?.path?.[0];
+    const field = String(typeof key === "object" ? key.key : (key ?? "input"));
+    const error = (message: string) => new InvalidUsageInput({ cause, field, message });
+    if (key === undefined) return error("Supply an object with customerId and featureId.");
+    if (field === quantityField) return error(`Use a positive safe integer for ${field}.`);
+    if (Object.hasOwn(target, field)) return error(`Use a non-empty string for ${field}.`);
+    return error(`Remove unexpected field ${field}.`);
+  };
+}
+
+type Tables = Pick<
+  typeof app,
+  | "synza_customer"
+  | "synza_feature"
+  | "synza_subscription"
+  | "synza_entitlement"
+  | "synza_plan_feature"
+>;
+
+class InvalidUsageInput extends Data.TaggedError("InvalidUsageInput")<{
+  cause: Schema.SchemaError;
+  field: string;
+  message: string;
+}> {}
+class UnknownFeature extends Data.TaggedError("UnknownFeature")<{ featureId: string }> {
+  readonly field = "featureId";
+  override readonly message = "Unknown featureId. Use a declared or retained Feature ID.";
+}
+class MissingCustomer extends Data.TaggedError("MissingCustomer")<{ customerId: string }> {}

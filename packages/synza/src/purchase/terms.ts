@@ -9,50 +9,6 @@ import type {
   SynzaPurchase,
 } from "#jazz/bindings/jazz.generated.ts";
 
-type PurchaseFailure =
-  | { readonly _tag: "MissingPlanVersion" }
-  | { readonly _tag: "InvalidPlanTerms"; readonly field: "prices" | "priceCurrency" }
-  | { readonly _tag: "MissingOwner" | "MissingPurchase"; readonly customerId: string }
-  | { readonly _tag: "MissingFeature"; readonly featureId: string };
-
-export class InvalidPurchase extends Data.TaggedError("InvalidPurchase")<{
-  purchaseId: string;
-  planVersionId: string;
-  reason: PurchaseFailure;
-}> {}
-type PurchaseTables = Pick<typeof app, "synza_plan_version">;
-
-type PaymentAction =
-  | {
-      readonly _tag: "Checkout";
-      readonly paymentUrl: string;
-      readonly successUrl: string;
-      readonly cancelUrl: string;
-    }
-  | {
-      readonly _tag: "Authentication";
-      readonly requiredAction: {
-        readonly type: "use_stripe_sdk";
-        readonly paymentIntentId: string;
-        readonly clientSecret: string;
-      };
-    };
-
-export type PaymentState =
-  | { readonly status: "settled" }
-  | { readonly status: "pending" }
-  | { readonly status: "payment_required" }
-  | { readonly status: "interaction_required"; readonly continuation: PaymentAction };
-
-export interface PurchaseTerms {
-  readonly purchaseId: string;
-  readonly customerId: string;
-  readonly planVersionId: string;
-  readonly planId: string;
-  readonly amount: bigint;
-  readonly currency: SynzaPlanVersionPriceCurrency;
-}
-
 // @lat: [[purchase#Handle uncertain payment]]
 export const purchaseTerms = Effect.fnUntraced(function* (
   tx: JazzTransaction,
@@ -90,3 +46,47 @@ export const purchaseTerms = Effect.fnUntraced(function* (
     currency,
   };
 });
+
+export interface PurchaseTerms {
+  readonly purchaseId: string;
+  readonly customerId: string;
+  readonly planVersionId: string;
+  readonly planId: string;
+  readonly amount: bigint;
+  readonly currency: SynzaPlanVersionPriceCurrency;
+}
+
+type PaymentAction =
+  | {
+      readonly _tag: "Checkout";
+      readonly paymentUrl: string;
+      readonly successUrl: string;
+      readonly cancelUrl: string;
+    }
+  | {
+      readonly _tag: "Authentication";
+      readonly requiredAction: {
+        readonly type: "use_stripe_sdk";
+        readonly paymentIntentId: string;
+        readonly clientSecret: string;
+      };
+    };
+
+export type PaymentState =
+  | { readonly status: "settled" }
+  | { readonly status: "pending" }
+  | { readonly status: "payment_required" }
+  | { readonly status: "interaction_required"; readonly continuation: PaymentAction };
+
+type PurchaseFailure =
+  | { readonly _tag: "MissingPlanVersion" }
+  | { readonly _tag: "InvalidPlanTerms"; readonly field: "prices" | "priceCurrency" }
+  | { readonly _tag: "MissingOwner" | "MissingPurchase"; readonly customerId: string }
+  | { readonly _tag: "MissingFeature"; readonly featureId: string };
+
+export class InvalidPurchase extends Data.TaggedError("InvalidPurchase")<{
+  purchaseId: string;
+  planVersionId: string;
+  reason: PurchaseFailure;
+}> {}
+type PurchaseTables = Pick<typeof app, "synza_plan_version">;

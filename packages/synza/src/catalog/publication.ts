@@ -51,137 +51,6 @@ export const publishCatalog = Effect.fnUntraced(function* (
   return { status: "partial", versions };
 });
 
-interface StorageIdentity {
-  readonly type: string;
-  readonly appId: string;
-}
-
-interface Context {
-  readonly db: JazzDb;
-  readonly tables: CatalogApp;
-  readonly storage: StorageIdentity;
-  readonly destination: string;
-  readonly provider?: CatalogProvider;
-}
-
-interface DisplayResult {
-  readonly display: "synced" | "failed" | "uncertain";
-  readonly displayCause?: Redacted.Redacted<unknown>;
-}
-type PublicationError =
-  | AcceptanceUnknown
-  | JazzError
-  | JazzWriteRejected
-  | MappingConflict
-  | {
-      readonly _tag: "ResourceInvalid" | "PublicationUnknown";
-      readonly reason: string;
-      readonly cause?: Redacted.Redacted<unknown>;
-    };
-
-export interface PublicationTarget {
-  readonly planId: string;
-  readonly planVersionId: string;
-  readonly name: string;
-  readonly missingPrices: (
-    accepted: readonly BillingChoice[],
-  ) => Result.Result<readonly Price[], MappingConflict>;
-  readonly currency: Currency;
-}
-
-export type OnReady = (tx: JazzTransaction) => Effect.Effect<void, JazzError>;
-
-export interface CatalogProvider {
-  readonly mappings: AcceptedMappings;
-  readonly synchronize: (
-    db: JazzDb,
-    target: PublicationTarget,
-    onReady: OnReady,
-  ) => Effect.Effect<
-    DisplayResult | (Partial<DisplayResult> & { readonly error: PublicationError })
-  >;
-}
-
-interface PlanPreview {
-  readonly plan: Plan;
-  readonly change: "create" | "reuse" | "refuse";
-  readonly retainedVersion: bigint | null;
-  readonly selectableVersion: bigint | null;
-  readonly ready: boolean;
-  readonly refusals: readonly string[];
-}
-
-interface CatalogPreview {
-  readonly storage: StorageIdentity;
-  readonly destination: string;
-  readonly currency: Currency;
-  readonly plans: readonly PlanPreview[];
-}
-
-class ApprovalFailed extends Data.TaggedError("ApprovalFailed")<{
-  cause: Redacted.Redacted<unknown>;
-}> {}
-
-// @lat: [[publishCatalog#Handle partial results and retry]]
-interface PublishedVersion extends Partial<DisplayResult> {
-  readonly planId: string;
-  readonly planVersionId: string;
-  readonly version: bigint;
-}
-
-interface ReadyVersion extends PublishedVersion {
-  readonly status: "ready";
-  readonly ready: true;
-}
-
-type PublicationVersion =
-  | ReadyVersion
-  | (PublishedVersion & {
-      readonly status: "failed" | "uncertain";
-      readonly ready: boolean | "unknown";
-      readonly reason: string;
-      readonly cause?: Redacted.Redacted<unknown>;
-    })
-  | {
-      readonly planId: string;
-      readonly status: "failed";
-      readonly display?: never;
-      readonly ready: "unknown";
-      readonly reason: string;
-    };
-
-type PublicationResult =
-  | {
-      readonly status: "refused";
-      readonly refusals: readonly string[];
-      readonly versions: readonly [];
-    }
-  | { readonly status: "declined"; readonly versions: readonly [] }
-  | { readonly status: "complete"; readonly versions: readonly ReadyVersion[] }
-  | { readonly status: "partial" | "uncertain"; readonly versions: readonly PublicationVersion[] };
-
-function previewVersion(row: Option.Option<{ readonly version: bigint }>) {
-  return Option.getOrNull(Option.map(row, (item) => item.version));
-}
-
-function failureReason(error: PublicationError | FeatureConflict) {
-  switch (error._tag) {
-    case "AcceptanceUnknown":
-      return "Verify stored mappings before retrying publication.";
-    case "ResourceInvalid":
-    case "PublicationUnknown":
-      return error.reason;
-    case "MappingConflict":
-    case "FeatureConflict":
-      return error.message;
-    case "JazzWriteRejected":
-    case "JazzError": {
-      const detail = error._tag === "JazzError" ? error.operation : error.code;
-      return `Check storage before retrying publication (${detail}).`;
-    }
-  }
-}
-
 function previewPlans(
   { db, tables, provider }: Context,
   plans: readonly Plan[],
@@ -298,3 +167,134 @@ const publishVersions = Effect.fnUntraced(function* (
     }),
   );
 });
+
+function previewVersion(row: Option.Option<{ readonly version: bigint }>) {
+  return Option.getOrNull(Option.map(row, (item) => item.version));
+}
+
+function failureReason(error: PublicationError | FeatureConflict) {
+  switch (error._tag) {
+    case "AcceptanceUnknown":
+      return "Verify stored mappings before retrying publication.";
+    case "ResourceInvalid":
+    case "PublicationUnknown":
+      return error.reason;
+    case "MappingConflict":
+    case "FeatureConflict":
+      return error.message;
+    case "JazzWriteRejected":
+    case "JazzError": {
+      const detail = error._tag === "JazzError" ? error.operation : error.code;
+      return `Check storage before retrying publication (${detail}).`;
+    }
+  }
+}
+
+interface StorageIdentity {
+  readonly type: string;
+  readonly appId: string;
+}
+
+interface Context {
+  readonly db: JazzDb;
+  readonly tables: CatalogApp;
+  readonly storage: StorageIdentity;
+  readonly destination: string;
+  readonly provider?: CatalogProvider;
+}
+
+interface DisplayResult {
+  readonly display: "synced" | "failed" | "uncertain";
+  readonly displayCause?: Redacted.Redacted<unknown>;
+}
+type PublicationError =
+  | AcceptanceUnknown
+  | JazzError
+  | JazzWriteRejected
+  | MappingConflict
+  | {
+      readonly _tag: "ResourceInvalid" | "PublicationUnknown";
+      readonly reason: string;
+      readonly cause?: Redacted.Redacted<unknown>;
+    };
+
+export interface PublicationTarget {
+  readonly planId: string;
+  readonly planVersionId: string;
+  readonly name: string;
+  readonly missingPrices: (
+    accepted: readonly BillingChoice[],
+  ) => Result.Result<readonly Price[], MappingConflict>;
+  readonly currency: Currency;
+}
+
+export type OnReady = (tx: JazzTransaction) => Effect.Effect<void, JazzError>;
+
+export interface CatalogProvider {
+  readonly mappings: AcceptedMappings;
+  readonly synchronize: (
+    db: JazzDb,
+    target: PublicationTarget,
+    onReady: OnReady,
+  ) => Effect.Effect<
+    DisplayResult | (Partial<DisplayResult> & { readonly error: PublicationError })
+  >;
+}
+
+interface PlanPreview {
+  readonly plan: Plan;
+  readonly change: "create" | "reuse" | "refuse";
+  readonly retainedVersion: bigint | null;
+  readonly selectableVersion: bigint | null;
+  readonly ready: boolean;
+  readonly refusals: readonly string[];
+}
+
+interface CatalogPreview {
+  readonly storage: StorageIdentity;
+  readonly destination: string;
+  readonly currency: Currency;
+  readonly plans: readonly PlanPreview[];
+}
+
+class ApprovalFailed extends Data.TaggedError("ApprovalFailed")<{
+  cause: Redacted.Redacted<unknown>;
+}> {}
+
+// @lat: [[publishCatalog#Handle partial results and retry]]
+interface PublishedVersion extends Partial<DisplayResult> {
+  readonly planId: string;
+  readonly planVersionId: string;
+  readonly version: bigint;
+}
+
+interface ReadyVersion extends PublishedVersion {
+  readonly status: "ready";
+  readonly ready: true;
+}
+
+type PublicationVersion =
+  | ReadyVersion
+  | (PublishedVersion & {
+      readonly status: "failed" | "uncertain";
+      readonly ready: boolean | "unknown";
+      readonly reason: string;
+      readonly cause?: Redacted.Redacted<unknown>;
+    })
+  | {
+      readonly planId: string;
+      readonly status: "failed";
+      readonly display?: never;
+      readonly ready: "unknown";
+      readonly reason: string;
+    };
+
+type PublicationResult =
+  | {
+      readonly status: "refused";
+      readonly refusals: readonly string[];
+      readonly versions: readonly [];
+    }
+  | { readonly status: "declined"; readonly versions: readonly [] }
+  | { readonly status: "complete"; readonly versions: readonly ReadyVersion[] }
+  | { readonly status: "partial" | "uncertain"; readonly versions: readonly PublicationVersion[] };

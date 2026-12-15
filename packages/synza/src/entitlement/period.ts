@@ -1,50 +1,7 @@
+/* Calculate recurring allowance periods from the activation date. */
 import { Data, Result } from "effect";
 
 import type { SynzaPlanFeatureResetInterval } from "#jazz/bindings/jazz.generated.ts";
-
-type PeriodField = "activatedAt" | "nextResetAt" | "now";
-
-export class InvalidAllowancePeriod extends Data.TaggedError("InvalidAllowancePeriod")<{
-  entitlementId?: string;
-  field: PeriodField;
-  message: string;
-}> {}
-
-function invalid(field: PeriodField, message: string) {
-  return Result.fail(new InvalidAllowancePeriod({ field, message }));
-}
-
-const utcDay = (date: Date) => Math.floor(date.getTime() / 86_400_000);
-
-function boundaryIndex(anchor: Date, interval: SynzaPlanFeatureResetInterval, date: Date) {
-  switch (interval) {
-    case "day":
-      return utcDay(date) - utcDay(anchor);
-    case "week":
-      return Math.floor((utcDay(date) - utcDay(anchor)) / 7);
-    case "month":
-      return (
-        (date.getUTCFullYear() - anchor.getUTCFullYear()) * 12 +
-        date.getUTCMonth() -
-        anchor.getUTCMonth()
-      );
-    case "year":
-      return date.getUTCFullYear() - anchor.getUTCFullYear();
-  }
-}
-
-// @lat: [[entitlement#Reset recurring allowances]]
-function boundary(anchor: Date, interval: SynzaPlanFeatureResetInterval, index: number) {
-  const date = new Date(anchor);
-  if (interval === "day" || interval === "week") {
-    date.setUTCDate(anchor.getUTCDate() + index * (interval === "day" ? 1 : 7));
-  } else {
-    date.setUTCMonth(anchor.getUTCMonth() + index * (interval === "year" ? 12 : 1));
-    // A missing day rolls into the following month. Day zero restores the intended month end.
-    if (date.getUTCDate() !== anchor.getUTCDate()) date.setUTCDate(0);
-  }
-  return date;
-}
 
 // @lat: [[allowance#Stored period marker]]
 export function firstResetAt(
@@ -96,3 +53,47 @@ export function currentPeriod(
   const start = upcoming ? boundary(activatedAt, interval, index - 1) : candidate;
   return Result.succeed({ start, resetAt, resetDue: nextResetAt < resetAt });
 }
+
+// @lat: [[entitlement#Reset recurring allowances]]
+function boundary(anchor: Date, interval: SynzaPlanFeatureResetInterval, index: number) {
+  const date = new Date(anchor);
+  if (interval === "day" || interval === "week") {
+    date.setUTCDate(anchor.getUTCDate() + index * (interval === "day" ? 1 : 7));
+  } else {
+    date.setUTCMonth(anchor.getUTCMonth() + index * (interval === "year" ? 12 : 1));
+    // A missing day rolls into the following month. Day zero restores the intended month end.
+    if (date.getUTCDate() !== anchor.getUTCDate()) date.setUTCDate(0);
+  }
+  return date;
+}
+
+function boundaryIndex(anchor: Date, interval: SynzaPlanFeatureResetInterval, date: Date) {
+  switch (interval) {
+    case "day":
+      return utcDay(date) - utcDay(anchor);
+    case "week":
+      return Math.floor((utcDay(date) - utcDay(anchor)) / 7);
+    case "month":
+      return (
+        (date.getUTCFullYear() - anchor.getUTCFullYear()) * 12 +
+        date.getUTCMonth() -
+        anchor.getUTCMonth()
+      );
+    case "year":
+      return date.getUTCFullYear() - anchor.getUTCFullYear();
+  }
+}
+
+const utcDay = (date: Date) => Math.floor(date.getTime() / 86_400_000);
+
+function invalid(field: PeriodField, message: string) {
+  return Result.fail(new InvalidAllowancePeriod({ field, message }));
+}
+
+type PeriodField = "activatedAt" | "nextResetAt" | "now";
+
+export class InvalidAllowancePeriod extends Data.TaggedError("InvalidAllowancePeriod")<{
+  entitlementId?: string;
+  field: PeriodField;
+  message: string;
+}> {}

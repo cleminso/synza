@@ -1,3 +1,4 @@
+/* Register Stripe as the payment provider with its billing tables. */
 import type { SynzaPlugin } from "synza/plugin";
 
 import { stripeTables } from "#jazz/stripe.schema.ts";

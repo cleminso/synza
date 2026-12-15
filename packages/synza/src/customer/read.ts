@@ -1,3 +1,4 @@
+/* Read Customer profiles with their current subscriptions and entitlements. */
 import { DateTime, Effect, Option, Schema } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
@@ -9,57 +10,6 @@ import { subscriptionSummaries } from "#subscription/summary.ts";
 import type { Observations, SubscriptionSummary } from "#subscription/summary.ts";
 
 import { customerInput, decodeCustomerId, metadata } from "./input.ts";
-
-export interface CustomerSummary {
-  readonly id: string;
-  readonly name?: string | undefined;
-  readonly email?: string | undefined;
-  readonly metadata?: Readonly<Record<string, string>> | undefined;
-  readonly subscriptions: readonly SubscriptionSummary[];
-  readonly entitlements: readonly EntitlementSummary[];
-}
-
-type ReadTables = Pick<
-  typeof app,
-  | "synza_customer"
-  | "synza_subscription"
-  | "synza_plan_version"
-  | "synza_plan_feature"
-  | "synza_entitlement"
->;
-const decodeList = customerInput(
-  Schema.Struct({
-    limit: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
-    offset: Schema.optional(Schema.Natural),
-    planIds: Schema.optional(Schema.Array(Schema.String)),
-  }),
-);
-const decodeMetadata = Schema.decodeUnknownEffect(Schema.NullOr(metadata));
-
-// @lat: [[customer#Customer summaries]]
-const summary = Effect.fnUntraced(function* <E>(
-  tx: JazzTransaction,
-  tables: ReadTables,
-  customer: SynzaCustomer,
-  now: Date,
-  observations?: Observations<E>,
-) {
-  const entries = yield* decodeMetadata(customer.metadata);
-  const rows = yield* tx.all(
-    tables.synza_subscription.where({ customerId: customer.id }).include({ planVersion: true }),
-  );
-  const subscriptions = yield* subscriptionSummaries(tx, rows, observations);
-  const entitlements = yield* entitlementSummaries(tx, tables, customer.id, rows, now);
-  const result: CustomerSummary = {
-    id: customer.customerId,
-    ...(customer.name !== null && { name: customer.name }),
-    ...(customer.email !== null && { email: customer.email }),
-    ...(entries !== null && { metadata: entries }),
-    subscriptions,
-    entitlements,
-  };
-  return result;
-});
 
 // @lat: [[customer#Get a Customer]]
 export const getCustomer = Effect.fnUntraced(function* <E = never>(
@@ -118,3 +68,55 @@ export const listCustomers = Effect.fnUntraced(function* <E = never>(
     }),
   );
 });
+
+// @lat: [[customer#Customer summaries]]
+const summary = Effect.fnUntraced(function* <E>(
+  tx: JazzTransaction,
+  tables: ReadTables,
+  customer: SynzaCustomer,
+  now: Date,
+  observations?: Observations<E>,
+) {
+  const entries = yield* decodeMetadata(customer.metadata);
+  const rows = yield* tx.all(
+    tables.synza_subscription.where({ customerId: customer.id }).include({ planVersion: true }),
+  );
+  const subscriptions = yield* subscriptionSummaries(tx, rows, observations);
+  const entitlements = yield* entitlementSummaries(tx, tables, customer.id, rows, now);
+  const result: CustomerSummary = {
+    id: customer.customerId,
+    ...(customer.name !== null && { name: customer.name }),
+    ...(customer.email !== null && { email: customer.email }),
+    ...(entries !== null && { metadata: entries }),
+    subscriptions,
+    entitlements,
+  };
+  return result;
+});
+
+const decodeList = customerInput(
+  Schema.Struct({
+    limit: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+    offset: Schema.optional(Schema.Natural),
+    planIds: Schema.optional(Schema.Array(Schema.String)),
+  }),
+);
+const decodeMetadata = Schema.decodeUnknownEffect(Schema.NullOr(metadata));
+
+export interface CustomerSummary {
+  readonly id: string;
+  readonly name?: string | undefined;
+  readonly email?: string | undefined;
+  readonly metadata?: Readonly<Record<string, string>> | undefined;
+  readonly subscriptions: readonly SubscriptionSummary[];
+  readonly entitlements: readonly EntitlementSummary[];
+}
+
+type ReadTables = Pick<
+  typeof app,
+  | "synza_customer"
+  | "synza_subscription"
+  | "synza_plan_version"
+  | "synza_plan_feature"
+  | "synza_entitlement"
+>;

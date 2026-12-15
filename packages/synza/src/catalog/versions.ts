@@ -1,3 +1,4 @@
+/* Compare retained Plan versions with declared terms and billing choices. */
 import { Effect } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
@@ -11,13 +12,20 @@ import type {
 import { compareFeature, isPriceList } from "./declarations.ts";
 import type { FeatureConflict, Plan } from "./declarations.ts";
 
-export type BillingChoice =
-  | { readonly interval: "once"; readonly intervalCount?: never }
-  | { readonly interval: "month" | "year"; readonly intervalCount: number };
-
-export function sameBillingChoice(a: BillingChoice, b: BillingChoice) {
-  return a.interval === b.interval && a.intervalCount === b.intervalCount;
-}
+// @lat: [[catalog#Publish and update Plans#Plan versions]]
+export const compareVersion = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: VersionTables,
+  plan: Plan,
+  currency: Currency,
+  version: SynzaPlanVersion,
+) {
+  if (!matchesPlanTerms(plan, currency, version)) return "different" as const;
+  const inclusions = yield* tx.all(
+    tables.synza_plan_feature.where({ planVersionId: version.id }).include({ feature: true }),
+  );
+  return compareInclusions(plan, inclusions);
+});
 
 // @lat: [[catalog#Publish and update Plans#Plan versions]]
 export function matchesPlanTerms(
@@ -69,19 +77,12 @@ export function compareInclusions(
   return "match";
 }
 
-type VersionTables = Pick<typeof app, "synza_plan_feature">;
+export function sameBillingChoice(a: BillingChoice, b: BillingChoice) {
+  return a.interval === b.interval && a.intervalCount === b.intervalCount;
+}
 
-// @lat: [[catalog#Publish and update Plans#Plan versions]]
-export const compareVersion = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: VersionTables,
-  plan: Plan,
-  currency: Currency,
-  version: SynzaPlanVersion,
-) {
-  if (!matchesPlanTerms(plan, currency, version)) return "different" as const;
-  const inclusions = yield* tx.all(
-    tables.synza_plan_feature.where({ planVersionId: version.id }).include({ feature: true }),
-  );
-  return compareInclusions(plan, inclusions);
-});
+export type BillingChoice =
+  | { readonly interval: "once"; readonly intervalCount?: never }
+  | { readonly interval: "month" | "year"; readonly intervalCount: number };
+
+type VersionTables = Pick<typeof app, "synza_plan_feature">;

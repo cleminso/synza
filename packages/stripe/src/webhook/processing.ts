@@ -8,21 +8,6 @@ import { AcceptanceUnknown, billingTransaction } from "synza/jazz";
 
 import type { app } from "#jazz/bindings/jazz.generated.ts";
 
-export type WebhookTables = Pick<typeof app, "synza_stripe_webhook_event" | "synza_activity_log">;
-
-class InvalidReceipt extends Data.TaggedError("InvalidReceipt")<{
-  eventId: string;
-  reason:
-    | { readonly _tag: "DuplicateReceipts" }
-    | { readonly _tag: "ReceiptMismatch"; readonly field: string };
-}> {}
-class ActiveClaim extends Data.TaggedError("ActiveClaim")<{ eventId: string }> {}
-class LostClaim extends Data.TaggedError("LostClaim")<{ eventId: string }> {}
-class UnknownAcceptance extends Data.TaggedError("WebhookAcceptanceUnknown")<{
-  eventId: string;
-  cause: Redacted.Redacted<JazzError>;
-}> {}
-
 // @lat: [[webhookProcessing#Processing protocol#Receipt transitions]]
 export const processWebhook = Effect.fnUntraced(function* <A, E, F>(
   db: JazzDb,
@@ -148,3 +133,18 @@ export const processWebhook = Effect.fnUntraced(function* <A, E, F>(
     };
   }
 });
+
+export type WebhookTables = Pick<typeof app, "synza_stripe_webhook_event" | "synza_activity_log">;
+
+class InvalidReceipt extends Data.TaggedError("InvalidReceipt")<{
+  eventId: string;
+  reason:
+    | { readonly _tag: "DuplicateReceipts" }
+    | { readonly _tag: "ReceiptMismatch"; readonly field: string };
+}> {}
+class ActiveClaim extends Data.TaggedError("ActiveClaim")<{ eventId: string }> {}
+class LostClaim extends Data.TaggedError("LostClaim")<{ eventId: string }> {}
+class UnknownAcceptance extends Data.TaggedError("WebhookAcceptanceUnknown")<{
+  eventId: string;
+  cause: Redacted.Redacted<JazzError>;
+}> {}
