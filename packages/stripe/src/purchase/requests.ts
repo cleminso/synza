@@ -1,32 +1,13 @@
 /* Communicate with Stripe and interpret responses. */
-import { Data, Effect, Option, Predicate, Redacted, Result } from "effect";
+import { Data, Effect, Option, Redacted, Result } from "effect";
 import Stripe from "stripe";
 
 import type { PurchaseTerms } from "synza/plugin";
 
+import type { DispatchRoute } from "#payment-method/route.ts";
 import { options, stripeError } from "#setup/protocol.ts";
-
-// @lat: [[stripe#Payment route selection]]
-export const defaultCard = Effect.fnUntraced(function* (client: Stripe, customer: string) {
-  const result = yield* read(customer, "default card read", () =>
-    client.customers.retrieve(
-      customer,
-      { expand: ["invoice_settings.default_payment_method"] },
-      options,
-    ),
-  );
-  if (result?.object !== "customer" || result.deleted || result.id !== customer) {
-    return yield* invalidResponse(customer, "Customer identity");
-  }
-  const method = result.invoice_settings?.default_payment_method;
-  if (method === null) return Option.none<string>();
-  if (!method || typeof method === "string" || method.object !== "payment_method" || !method.id) {
-    return yield* invalidResponse(customer, "invoice_settings.default_payment_method");
-  }
-  return method.type === "card" && id(method.customer) === customer
-    ? Option.some(method.id)
-    : Option.none<string>();
-});
+import { id, invalidResponse, read } from "#setup/read.ts";
+import type { InvalidStripeResponse } from "#setup/read.ts";
 
 // @lat: [[stripe#Operation identity and correlation]]
 export const dispatch = Effect.fnUntraced(function* (
@@ -248,32 +229,6 @@ const unique = Effect.fnUntraced(function* <A extends { id: string }>(
   }
 });
 
-// @lat: [[boundaries#Failures and diagnostics]]
-function read<A>(resourceId: string, operation: string, request: () => PromiseLike<A>) {
-  return Effect.tryPromise({
-    try: request,
-    catch(failure) {
-      const cause = stripeError(failure);
-      // Stripe wraps JSON parse failures in StripeAPIError. The exception can contain the raw body.
-      if (
-        cause instanceof Stripe.errors.StripeAPIError &&
-        Predicate.hasProperty(cause.raw, "exception") &&
-        cause.raw.exception instanceof SyntaxError
-      )
-        return new InvalidStripeResponse({
-          resourceId,
-          field: "JSON",
-          cause: Redacted.make(cause),
-        });
-      return new StripeReadFailed({ operation, resourceId, cause: Redacted.make(cause) });
-    },
-  });
-}
-
-export function id(value: string | { id: string } | null) {
-  return typeof value === "string" ? value : (value?.id ?? null);
-}
-
 export function sessionLinks(
   session: Stripe.Checkout.Session,
 ): Result.Result<Links, InvalidStripeResponse> {
@@ -291,15 +246,6 @@ export interface Links {
   readonly intentId: Option.Option<string>;
 }
 
-export type DispatchRoute =
-  | { readonly route: "direct"; readonly stripeCustomerId: string; readonly cardId: string }
-  | {
-      readonly route: "checkout";
-      readonly stripeCustomerId: string;
-      readonly successUrl: string;
-      readonly cancelUrl: string;
-    };
-
 export type Payment = {
   readonly terms: PurchaseTerms;
   readonly stripeCustomerId: string;
@@ -313,25 +259,12 @@ class PaymentDispatchUnknown extends Data.TaggedError("PaymentDispatchUnknown")<
   PaymentResource & { cause?: Redacted.Redacted<Stripe.errors.StripeError> }
 > {}
 class PaymentNotLocated extends Data.TaggedError("PaymentNotLocated")<PaymentResource> {}
-export class InvalidStripeResponse extends Data.TaggedError("InvalidStripeResponse")<{
-  resourceId: string;
-  field: string;
-  cause?: Redacted.Redacted<Stripe.errors.StripeAPIError>;
-}> {}
 type PaymentReference = { purchaseId: string } | { intentId: string };
 
 class MultiplePaymentMatches extends Data.TaggedError("MultiplePaymentMatches")<{
   resources: "Checkout Sessions" | "PaymentIntents";
   reference: PaymentReference;
 }> {}
-class StripeReadFailed extends Data.TaggedError("StripeReadFailed")<{
-  resourceId: string;
-  operation: string;
-  cause: Redacted.Redacted<Stripe.errors.StripeError>;
-}> {}
-
-export const invalidResponse = (resourceId: string, field: string) =>
-  new InvalidStripeResponse({ resourceId, field });
 
 export interface Resources {
   readonly intent?: Stripe.PaymentIntent;

@@ -256,6 +256,7 @@ it.effect(
             });
             yield* tx.insert(app.synza_stripe_subscription, {
               stripeCustomerMappingId: mappingId,
+              paymentRoute: "direct",
               stripeSubscriptionId: `sub_${suffix}`,
             });
             yield* tx.insert(app.synza_stripe_payment_method, {
@@ -364,6 +365,7 @@ it.effect("attributes local observations only to the bound assignment and Stripe
         });
         return yield* tx.insert(app.synza_stripe_subscription, {
           stripeCustomerMappingId: mapping.id,
+          paymentRoute: "direct",
           currentAssignmentId: assignment.id,
           stripeSubscriptionId: "sub_a",
           status: "active",

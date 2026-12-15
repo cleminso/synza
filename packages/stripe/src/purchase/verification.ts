@@ -4,16 +4,11 @@ import type Stripe from "stripe";
 
 import type { PaymentState } from "synza/plugin";
 
-import {
-  findIntent,
-  findSession,
-  id,
-  invalidResponse,
-  readIntent,
-  readLineItems,
-  sessionLinks,
-} from "./requests.ts";
-import type { InvalidStripeResponse, Links, Payment, Resources } from "./requests.ts";
+import { id, invalidResponse } from "#setup/read.ts";
+import type { InvalidStripeResponse } from "#setup/read.ts";
+
+import { findIntent, findSession, readIntent, readLineItems, sessionLinks } from "./requests.ts";
+import type { Links, Payment, Resources } from "./requests.ts";
 
 // @lat: [[stripe#Verification by operation#Purchase payments]]
 export const observe = Effect.fnUntraced(function* (

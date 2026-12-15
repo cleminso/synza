@@ -48,6 +48,8 @@ export const stripeTables = {
       {
         /** Native `synza_stripe_customer.id`. */
         stripeCustomerMappingId: s.uuid(),
+        /** The accepted Start route survives a lost creation response. */
+        paymentRoute: s.enum("direct", "checkout"),
         /** External ID; absent before provider creation completes. */
         stripeSubscriptionId: s.string().optional(),
         /**

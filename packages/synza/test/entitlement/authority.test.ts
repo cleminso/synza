@@ -1,10 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
-import { createJazz, remote } from "jazz-tools/backend";
-import { Jazz } from "jazz-tools/effect";
 import type { JazzDb } from "jazz-tools/effect";
-import { startLocalJazzServer } from "jazz-tools/testing";
 
 import { feature, plan } from "synza/catalog";
 
@@ -15,6 +12,7 @@ import { check, report } from "#entitlement/usage.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 import { selectFreePlan } from "#subscription/start.ts";
 
+import { authorityClients } from "../jazz/authority.ts";
 import { beforeFirstCommit } from "../jazz/beforeFirstCommit.ts";
 import { app } from "../jazz/memory.ts";
 
@@ -27,26 +25,7 @@ const free = plan({
 });
 const target = { customerId: "org", featureId: "credits" };
 const clients = Effect.gen(function* () {
-  const core = yield* Effect.acquireRelease(
-    Effect.promise(() => startLocalJazzServer({ schema: app, permissions, inMemory: true })),
-    (server) => Effect.promise(() => server.stop()),
-  );
-  const open = Effect.gen(function* () {
-    const backend = yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        createJazz({
-          app,
-          permissions,
-          store: remote({ url: core.url, appId: core.appId, secret: core.adminSecret }),
-        }),
-      ),
-      (jazz) => Effect.promise(() => jazz.close()),
-    );
-    yield* Effect.promise(() => backend.ready());
-    return Jazz.fromDb(backend.db);
-  });
-  const left = yield* open;
-  const right = yield* open;
+  const { left, right } = yield* authorityClients({ app, permissions });
   yield* retainCatalog(left, app, [free], "usd");
   yield* saveCustomer(left, app, [free], "usd", { id: "org" });
   return { left, right };

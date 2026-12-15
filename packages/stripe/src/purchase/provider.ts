@@ -11,9 +11,11 @@ import { readMappings, validatedMappings } from "#catalog/provider.ts";
 import { customerMapping, ensureCustomerLink } from "#customer/provider.ts";
 import type { SyncTables } from "#customer/provider.ts";
 import type { app, SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
+import { paymentRoute } from "#payment-method/route.ts";
+import type { DispatchRoute } from "#payment-method/route.ts";
 
-import { defaultCard, dispatch, locate } from "./requests.ts";
-import type { Payment, DispatchRoute, Links } from "./requests.ts";
+import { dispatch, locate } from "./requests.ts";
+import type { Payment, Links } from "./requests.ts";
 import { observe, PaymentMismatch } from "./verification.ts";
 
 export function purchaseProvider(db: JazzDb, tables: Tables, client: Stripe) {
@@ -26,16 +28,8 @@ export function purchaseProvider(db: JazzDb, tables: Tables, client: Stripe) {
     destinations: Option.Option<{ readonly successUrl: string; readonly cancelUrl: string }>,
   ) {
     const stripeCustomerId = yield* ensureCustomerLink(db, tables, client, customer);
-    if (!forceCheckout) {
-      const card = yield* defaultCard(client, stripeCustomerId);
-      if (Option.isSome(card))
-        return Option.some(
-          preparePayment({ route: "direct", stripeCustomerId, cardId: card.value }),
-        );
-    }
-    return Option.map(destinations, (urls) =>
-      preparePayment({ route: "checkout", stripeCustomerId, ...urls }),
-    );
+    const route = yield* paymentRoute(client, stripeCustomerId, forceCheckout, destinations);
+    return Option.map(route, preparePayment);
   });
 
   // @lat: [[purchase#Buy a Plan]]

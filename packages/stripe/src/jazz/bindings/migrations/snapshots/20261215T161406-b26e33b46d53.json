@@ -664,6 +664,14 @@
       },
       {
         "column_type": {
+          "type": "Enum",
+          "variants": ["direct", "checkout"]
+        },
+        "name": "paymentRoute",
+        "nullable": false
+      },
+      {
+        "column_type": {
           "type": "Text"
         },
         "name": "stripeSubscriptionId",

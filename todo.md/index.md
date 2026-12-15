@@ -62,6 +62,8 @@ Choose the capability in scope. The groups show ownership, not implementation or
 - [x] [Start a Free Plan in a vacant scope](../lat.md/domain/subscription.md#new-subscriptions) or [keep the current Free assignment](../lat.md/domain/subscription.md#select-the-current-plan).
 - [x] [Replace a Free Plan with another Free Plan](../lat.md/domain/subscription.md#replacement-allowances) and record [one replacement](../lat.md/domain/activity.md#activity-kinds).
 - [ ] [Paid Start and activation](../lat.md/domain/subscription.md#activation)
+  - [x] [Capture a recurring selection](../packages/synza/src/subscription/paidStart.ts) and [bind one payment route](../packages/stripe/src/subscription/preparation.ts). Only the confirmed creator receives dispatch permission.
+  - [ ] Create and verify Direct and Checkout payments. Resolve webhook responsibilities before Direct implementation.
 - [ ] [Immediate paid Change](../lat.md/domain/subscription.md#change-a-plan)
 - [ ] [Schedule and replace future Changes](../lat.md/domain/subscription.md#replace-a-scheduled-change).
 - [ ] [Activate a scheduled replacement at its boundary](../lat.md/domain/subscription.md#scheduled-activation).
@@ -80,6 +82,7 @@ Choose the capability in scope. The groups show ownership, not implementation or
   - [x] [Internal Free activation, grants, and reset anchors](../packages/synza/test/subscription/activation.test.ts) with Jazz Memory
   - [x] [Free Start, no-op and replacement](../packages/synza/test/subscription/start.test.ts) with Jazz Memory, including competing selections and Customer ID reuse.
   - [x] [Report and Free replacement in both acceptance orders](../packages/synza/test/entitlement/authority.test.ts) with two clients on one local Jazz server.
+  - [x] [Paid Start preparation](../packages/stripe/test/subscription/preparation.test.ts) with Jazz Memory, two local authority clients and a Stripe HTTP double. Covers competing currencies, exclusive permission and lost acceptance results. No payment creation.
   - [ ] Verify [command decisions](../lat.md/domain/subscription.md#subscription-command-decisions) and accepted lifecycle results through public calls.
 
 ### One-time purchases

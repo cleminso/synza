@@ -344,6 +344,8 @@ Confirm [[storage#Jazz transaction acceptance|storage acceptance]] of the captur
 
 Concurrent Start calls for the same Customer, Plan, and cycle share one selection. Only one caller may initiate payment, even across backend instances. Other callers continue that selection without starting another payment. Keep its [[stripe#Payment route selection|payment route]].
 
+An authorized caller can retry preparation for the same selection until Synza accepts its payment binding. Only the caller that receives confirmation of creating that binding can initiate payment. Never transfer this permission. Uncertain acceptance grants no permission.
+
 Authorize each call under [[billingApi#Customer resolution]] and reauthorize navigation before returning it under [[billingApi#Return destinations]]. A stale submission after an assignment ends can become a new purchase: calls do not promise historical replay.
 
 Synza verifies required local and provider facts through commands or webhooks. Customer summaries omit unresolved targets. Before authorizing another purchase after an uncertain outcome, an authorized host operator must:
@@ -393,5 +395,7 @@ Known local acceptance remains accepted if later provider work fails. Payment, a
 End the conflicting subscription, verify its termination, then Start in the other currency. A period-end cancellation request is insufficient.
 
 Refuse unrelated currency conflicts across Groups and add-ons; do not cancel those subscriptions automatically. [[stripe#Currency changes]] defines provider checks and optional payment-method preparation.
+
+Concurrent Starts in different currencies must not block each other before either has a payment binding. Accept at most one currency for pending payment work on the same Stripe Customer.
 
 There can be a service gap. Failed target payment does not restore the canceled source. No automatic FX credit is provided.
