@@ -1,5 +1,7 @@
-import { Data, Effect, Option } from "effect";
-import { type JazzDb, JazzError, type JazzTransaction } from "jazz-tools/effect";
+/* Bind Stripe Customers to native Customers and coordinate removal. */
+import { Data, Effect, Option, Redacted } from "effect";
+import { JazzError } from "jazz-tools/effect"
+import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
 import { billingTransaction } from "synza/jazz";
@@ -8,81 +10,115 @@ import type { app, SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
 
 import { remove, synchronize } from "./requests.ts";
 
-class AssociationConflict extends Data.TaggedError("CONFLICT") {}
-class UncertainAssociation extends Data.TaggedError("OUTCOME_UNKNOWN")<{ cause: JazzError }> {}
-type Tables = Pick<
-  typeof app,
-  | "synza_customer"
-  | "synza_stripe_customer"
-  | "synza_stripe_subscription"
-  | "synza_stripe_purchase"
-  | "synza_stripe_invoice"
-  | "synza_stripe_payment_method"
->;
+class CustomerMappingConflict extends Data.TaggedError("CONFLICT") {}
+class UncertainCustomerMapping extends Data.TaggedError("OUTCOME_UNKNOWN")<{
+  cause: Redacted.Redacted<JazzError>;
+}> {}
+type CustomerMappingTable = Pick<typeof app, "synza_stripe_customer">;
+export type SyncTables = Pick<typeof app, "synza_customer" | "synza_stripe_customer">;
+type CustomerTables = SyncTables &
+  Pick<
+    typeof app,
+    | "synza_stripe_subscription"
+    | "synza_stripe_purchase"
+    | "synza_stripe_invoice"
+    | "synza_stripe_payment_method"
+  >;
 
 // @lat: [[stripe#Customer synchronization]]
-const association = Effect.fnUntraced(function* (
+export const customerMapping = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: Tables,
+  tables: CustomerMappingTable,
   customerId: string,
 ) {
   const rows = yield* tx.all(tables.synza_stripe_customer.where({ customerId }));
-  if (rows.length > 1) return yield* new AssociationConflict();
+  if (rows.length > 1) return yield* new CustomerMappingConflict();
   const [row] = rows;
   if (!row) return { mappingId: null, stripeCustomerId: null };
   const { stripeCustomerId } = row;
   if (stripeCustomerId !== null) {
     const owners = yield* tx.all(tables.synza_stripe_customer.where({ stripeCustomerId }));
     if (!stripeCustomerId.trim() || owners.length !== 1 || owners[0].id !== row.id)
-      return yield* new AssociationConflict();
+      return yield* new CustomerMappingConflict();
   }
   return { mappingId: row.id, stripeCustomerId };
 });
 
-export function customerProvider(db: JazzDb, tables: Tables, client: Stripe) {
+// @lat: [[stripe#Customer synchronization]]
+export const ensureCustomerLink = Effect.fnUntraced(function* (
+  db: JazzDb,
+  tables: SyncTables,
+  client: Stripe,
+  customer: SynzaCustomer,
+) {
+  const { stripeCustomerId } = yield* billingTransaction(db, (tx) =>
+    readLink(tx, tables, customer.id),
+  );
+  if (stripeCustomerId) return stripeCustomerId;
+  return yield* synchronizeAndBind(db, tables, client, customer, null);
+});
+
+const readLink = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: SyncTables,
+  customerId: string,
+) {
+  const current = yield* tx.one(tables.synza_customer.where({ id: customerId }));
+  if (Option.isNone(current)) return yield* new CustomerMappingConflict();
+  return yield* customerMapping(tx, tables, customerId);
+});
+
+const synchronizeAndBind = Effect.fnUntraced(function* (
+  db: JazzDb,
+  tables: SyncTables,
+  client: Stripe,
+  customer: SynzaCustomer,
+  previousId: string | null,
+) {
+  const customerId = customer.id;
+  const stripeCustomerId = yield* synchronize(client, customer, previousId);
+  yield* billingTransaction(db, (tx) =>
+    Effect.gen(function* () {
+      const current = yield* readLink(tx, tables, customerId);
+      if (current.stripeCustomerId === stripeCustomerId) return;
+      if (previousId || current.stripeCustomerId) return yield* new CustomerMappingConflict();
+      const owner = yield* tx.one(tables.synza_stripe_customer.where({ stripeCustomerId }));
+      if (Option.isSome(owner)) return yield* new CustomerMappingConflict();
+      if (current.mappingId) {
+        yield* tx.update(tables.synza_stripe_customer, current.mappingId, { stripeCustomerId });
+      } else {
+        yield* tx.insert(tables.synza_stripe_customer, { customerId, stripeCustomerId });
+      }
+    }),
+  ).pipe(
+    Effect.mapError((cause) =>
+      cause instanceof JazzError && cause.operation === "serializableTransaction"
+        ? new UncertainCustomerMapping({ cause: Redacted.make(cause) })
+        : cause,
+    ),
+  );
+  return stripeCustomerId;
+});
+
+export function customerProvider(db: JazzDb, tables: CustomerTables, client: Stripe) {
   // @lat: [[stripe#Customer synchronization]]
-  const sync = Effect.fnUntraced(function* (customer: SynzaCustomer) {
-    const customerId = customer.id;
-    const readLink = Effect.fnUntraced(function* (tx: JazzTransaction) {
-      const current = yield* tx.one(tables.synza_customer.where({ id: customerId }));
-      if (Option.isNone(current)) return yield* new AssociationConflict();
-      return yield* association(tx, tables, customerId);
-    });
-    const link = yield* billingTransaction(db, readLink);
-    const stripeCustomerId = yield* synchronize(client, customer, link.stripeCustomerId);
-    yield* billingTransaction(db, (tx) =>
-      Effect.gen(function* () {
-        const current = yield* readLink(tx);
-        if (current.stripeCustomerId === stripeCustomerId) return;
-        if (link.stripeCustomerId || current.stripeCustomerId)
-          return yield* new AssociationConflict();
-        const owner = yield* tx.one(tables.synza_stripe_customer.where({ stripeCustomerId }));
-        if (Option.isSome(owner)) return yield* new AssociationConflict();
-        if (current.mappingId) {
-          yield* tx.update(tables.synza_stripe_customer, current.mappingId, { stripeCustomerId });
-        } else {
-          yield* tx.insert(tables.synza_stripe_customer, { customerId, stripeCustomerId });
-        }
-      }),
-    ).pipe(
-      Effect.mapError((cause) =>
-        cause instanceof JazzError && cause.operation === "serializableTransaction"
-          ? new UncertainAssociation({ cause })
-          : cause,
-      ),
+  const syncCustomer = Effect.fnUntraced(function* (customer: SynzaCustomer) {
+    const { stripeCustomerId } = yield* billingTransaction(db, (tx) =>
+      readLink(tx, tables, customer.id),
     );
+    return yield* synchronizeAndBind(db, tables, client, customer, stripeCustomerId);
   });
 
   // @lat: [[customerLifecycle#Delete acceptance]]
   const prepareDelete = Effect.fnUntraced(function* (tx: JazzTransaction, customerId: string) {
-    const { mappingId, stripeCustomerId } = yield* association(tx, tables, customerId);
+    const { mappingId, stripeCustomerId } = yield* customerMapping(tx, tables, customerId);
     const removeRecords = Effect.fnUntraced(function* (
       tx: JazzTransaction,
       purchaseIds: readonly string[],
     ) {
-      const current = yield* association(tx, tables, customerId);
+      const current = yield* customerMapping(tx, tables, customerId);
       if (current.mappingId !== mappingId || current.stripeCustomerId !== stripeCustomerId)
-        return yield* new AssociationConflict();
+        return yield* new CustomerMappingConflict();
       const invoices = yield* tx.all(tables.synza_stripe_invoice.where({ customerId }));
       const methods = yield* tx.all(tables.synza_stripe_payment_method.where({ customerId }));
       for (const row of invoices) yield* tx.delete(tables.synza_stripe_invoice, row.id);
@@ -102,7 +138,7 @@ export function customerProvider(db: JazzDb, tables: Tables, client: Stripe) {
       }
     });
     return {
-      association: stripeCustomerId,
+      customerMapping: stripeCustomerId,
       cleanup: stripeCustomerId ? remove(client, stripeCustomerId) : Effect.void,
       removeRecords,
     };
@@ -118,19 +154,19 @@ export function customerProvider(db: JazzDb, tables: Tables, client: Stripe) {
     if (!rows.length)
       return { billingStatus: null, currentPeriodStart: null, currentPeriodEnd: null };
     const [row] = rows;
-    const link = yield* association(tx, tables, customerId);
+    const link = yield* customerMapping(tx, tables, customerId);
     if (
       rows.length !== 1 ||
       !link.stripeCustomerId ||
       link.mappingId !== row.stripeCustomerMappingId ||
       !row.stripeSubscriptionId
     ) {
-      return yield* new AssociationConflict();
+      return yield* new CustomerMappingConflict();
     }
     const owners = yield* tx.all(
       tables.synza_stripe_subscription.where({ stripeSubscriptionId: row.stripeSubscriptionId }),
     );
-    if (owners.length !== 1) return yield* new AssociationConflict();
+    if (owners.length !== 1) return yield* new CustomerMappingConflict();
     return {
       billingStatus: row.status,
       currentPeriodStart: row.stripeSubscriptionItemId ? row.currentPeriodStartAt : null,
@@ -138,5 +174,9 @@ export function customerProvider(db: JazzDb, tables: Tables, client: Stripe) {
     };
   });
 
-  return { sync, prepareDelete, observations };
+  return {
+    sync: syncCustomer,
+    prepareDelete,
+    observations,
+  };
 }

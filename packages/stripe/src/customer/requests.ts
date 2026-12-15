@@ -1,17 +1,16 @@
-import { Data, Effect, Result, Schema } from "effect";
+/* Synchronize and remove Stripe Customers. */
+import { Data, Effect, Redacted, Result, Schema } from "effect";
 import Stripe from "stripe";
+
+import { options } from "#setup/protocol.ts";
 
 class InvalidMetadata extends Data.TaggedError("INVALID_INPUT")<{
   customerId: string;
   message: string;
 }> {}
-class OutcomeUnknown extends Data.TaggedError("OUTCOME_UNKNOWN")<{ cause?: unknown }> {}
-
-// @lat: [[stripe#Integration scope and API version]]
-const options = {
-  apiVersion: "2026-11-18.endive",
-  maxNetworkRetries: 1,
-} satisfies Stripe.RequestOptions;
+class OutcomeUnknown extends Data.TaggedError("OUTCOME_UNKNOWN")<{
+  cause?: Redacted.Redacted<unknown>;
+}> {}
 
 const decodeMetadata = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.String));
 
@@ -56,7 +55,10 @@ export const synchronize = Effect.fnUntraced(function* (
             options,
           )
         : client.customers.update(stripeCustomerId, { ...fields, metadata: entries }, options),
-    catch: (cause) => new OutcomeUnknown({ cause }),
+    catch: (cause) => {
+      if (!(cause instanceof Stripe.errors.StripeError)) throw cause;
+      return new OutcomeUnknown({ cause: Redacted.make(cause) });
+    },
   });
   if (
     result.object !== "customer" ||
@@ -95,9 +97,11 @@ export const remove = Effect.fnUntraced(function* (client: Stripe, stripeCustome
       const { cause } = verification.failure;
       if (missingCustomer(cause)) return;
       return yield* new OutcomeUnknown({
-        cause: new AggregateError(
-          [deletion.failure.cause, cause],
-          "Customer deletion and verification failed",
+        cause: Redacted.make(
+          new AggregateError(
+            [deletion.failure.cause, cause],
+            "Customer deletion and verification failed",
+          ),
         ),
       });
     }
@@ -106,8 +110,8 @@ export const remove = Effect.fnUntraced(function* (client: Stripe, stripeCustome
     result = deletion.success;
   }
   if (result.object !== "customer" || result.id !== stripeCustomerId || result.deleted !== true) {
-    return yield* new OutcomeUnknown({
-      cause: Result.isFailure(deletion) ? deletion.failure.cause : undefined,
-    });
+    return yield* new OutcomeUnknown(
+      Result.isFailure(deletion) ? { cause: Redacted.make(deletion.failure.cause) } : {},
+    );
   }
 });

@@ -130,7 +130,7 @@ it.effect("a competing Customer deletion prevents a stale deduction", () =>
     const { left, right } = yield* clients;
     const remove = deleteCustomer(right, app, { id: "org" }, () =>
       Effect.succeed({
-        association: null,
+        customerMapping: null,
         cleanup: Effect.void,
         removeRecords: () => Effect.void,
       }),

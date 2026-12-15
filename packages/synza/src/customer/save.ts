@@ -1,3 +1,4 @@
+/* Accept a Customer profile and Free defaults before optional synchronization. */
 import { Data, DateTime, Effect, Equal, Option, Record, Result, Schema } from "effect";
 import type { JazzDb, JazzError, JazzTransaction } from "jazz-tools/effect";
 
@@ -19,11 +20,16 @@ const Profile = Schema.Struct({
   name: Schema.optional(Schema.String),
   email: Schema.optional(Schema.String),
   metadata: Schema.optional(metadata),
-  upsertProviderCustomer: Schema.optional(Schema.Boolean),
+  upsertProviderCustomer: Schema.optional(Schema.Literal(false)),
 });
 const decodeProfile = customerInput(Profile);
+const decodeUpsert = customerInput(
+  Schema.Struct({
+    ...Profile.fields,
+    upsertProviderCustomer: Schema.optional(Schema.Boolean),
+  }),
+);
 class CustomerConflict extends Data.TaggedError("CONFLICT")<{ customerId: string }> {}
-class MissingCustomerProvider extends Data.TaggedError("MissingCustomerProvider") {}
 class MissingAssignmentTerms extends Data.TaggedError("MissingAssignmentTerms")<{
   planVersionId: string;
 }> {}
@@ -41,6 +47,32 @@ type SaveTables = Pick<
   | "synza_plan_version"
   | "synza_plan_feature"
 >;
+
+// @lat: [[customer#Synchronize with Stripe]]
+export const upsertCustomer = Effect.fnUntraced(function* <E>(
+  db: JazzDb,
+  tables: SaveTables,
+  plans: readonly Plan[],
+  currency: Currency,
+  input: unknown,
+  sync: (customer: SynzaCustomer) => Effect.Effect<unknown, E>,
+) {
+  const { upsertProviderCustomer, ...profile } = yield* decodeUpsert(input);
+  const accepted = yield* acceptCustomer(db, tables, plans, currency, profile);
+  if (upsertProviderCustomer) yield* sync(accepted.customer);
+  return accepted;
+});
+
+// @lat: [[customer#Create or update a Customer]]
+export const saveCustomer = Effect.fnUntraced(function* (
+  db: JazzDb,
+  tables: SaveTables,
+  plans: readonly Plan[],
+  currency: Currency,
+  input: unknown,
+) {
+  return yield* acceptCustomer(db, tables, plans, currency, yield* decodeProfile(input));
+});
 
 // @lat: [[subscription#New subscriptions#Plan selection]]
 const vacantDefaults = Effect.fnUntraced(function* (
@@ -178,22 +210,4 @@ const acceptCustomer = Effect.fnUntraced(function* (
   );
   if (Result.isSuccess(confirmation) && confirmation.success) return attempt;
   return yield* new UncertainSave({ customerId: profile.id, cause });
-});
-
-// @lat: [[customer#Synchronize with Stripe]]
-export const saveCustomer = Effect.fnUntraced(function* <E = never>(
-  db: JazzDb,
-  tables: SaveTables,
-  declarations: readonly Plan[],
-  currency: Currency,
-  input: unknown,
-  sync?: (customer: SynzaCustomer) => Effect.Effect<void, E>,
-) {
-  const profile = yield* decodeProfile(input);
-  const accepted = yield* acceptCustomer(db, tables, declarations, currency, profile);
-  if (profile.upsertProviderCustomer) {
-    if (!sync) return yield* new MissingCustomerProvider();
-    yield* sync(accepted.customer);
-  }
-  return accepted;
 });

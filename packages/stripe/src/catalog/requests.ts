@@ -1,7 +1,10 @@
+/* Publish Stripe Products and Prices for declared Plans. */
 import { Data, Effect } from "effect";
 import Stripe from "stripe";
 
 import type { Price } from "synza/plugin";
+
+import { apiVersion } from "#setup/protocol.ts";
 
 class ResourceInvalid extends Data.TaggedError("ResourceInvalid")<{ readonly reason: string }> {}
 class PublicationUnknown extends Data.TaggedError("PublicationUnknown")<{
@@ -9,7 +12,7 @@ class PublicationUnknown extends Data.TaggedError("PublicationUnknown")<{
 }> {}
 
 // @lat: [[stripe#Integration scope and API version]]
-const options = { apiVersion: "2026-11-18.endive" } satisfies Stripe.RequestOptions;
+const options = { apiVersion } satisfies Stripe.RequestOptions;
 
 // @lat: [[stripe#Display metadata]]
 export function syncProductName(client: Stripe, id: string, name: string) {

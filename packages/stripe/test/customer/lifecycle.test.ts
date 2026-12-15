@@ -11,7 +11,7 @@ import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "jso
 import { retainCatalog } from "../../../synza/src/catalog/retention.ts";
 import { deleteCustomer } from "../../../synza/src/customer/delete.ts";
 import { getCustomer } from "../../../synza/src/customer/read.ts";
-import { saveCustomer } from "../../../synza/src/customer/save.ts";
+import { saveCustomer, upsertCustomer } from "../../../synza/src/customer/save.ts";
 import { free as dailyFree } from "../../../synza/test/customer/free.ts";
 import { memoryDatabase } from "../../../synza/test/jazz/memory.ts";
 import { stripeClient } from "./client.ts";
@@ -36,7 +36,7 @@ it.effect("sends the accepted profile even if a local Save precedes the Stripe r
     );
     for (const name of ["First", "Second"]) {
       const input = { ...profile, name, metadata: { tag: name } };
-      yield* saveCustomer(db, app, [], "usd", input, (accepted) =>
+      yield* upsertCustomer(db, app, [], "usd", input, (accepted) =>
         Effect.gen(function* () {
           yield* saveCustomer(db, app, [], "usd", {
             id: "org",
@@ -81,7 +81,7 @@ it.effect(
           return remote("cus_one", nativeId);
         }),
       );
-      const save = (input: unknown) => saveCustomer(db, app, [], "usd", input, provider.sync);
+      const save = (input: unknown) => upsertCustomer(db, app, [], "usd", input, provider.sync);
       const { customer: created } = yield* save({ id: "org" });
       assert.isEmpty(paths);
       yield* Effect.flip(save(profile));
@@ -295,7 +295,7 @@ it.effect(
       const expected = yield* records;
       const {
         customer: { id: customerId },
-      } = yield* saveCustomer(db, app, [free], "usd", profile, provider.sync);
+      } = yield* upsertCustomer(db, app, [free], "usd", profile, provider.sync);
       const [mapping] = yield* db.all(app.synza_stripe_customer.where({ customerId }));
       yield* seed(customerId, mapping.id, "a");
       yield* db.serializableTransaction((tx) =>

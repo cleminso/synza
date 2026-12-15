@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import Stripe from "stripe";
 
 import { remove, synchronize } from "#customer/requests.ts";
@@ -11,6 +11,11 @@ const customer = { object: "customer", id: "cus_1", metadata: { synza_customer_i
 const deleted = { object: "customer", id: customer.id, deleted: true };
 const rejection = () =>
   Response.json({ error: { type: "invalid_request_error", message: "Rejected" } }, { status: 400 });
+
+function privateCause(error: Error) {
+  if (!Redacted.isRedacted(error.cause)) return assert.fail("Expected a private cause");
+  return Redacted.value(error.cause);
+}
 
 // @lat: [[stripe#Customer synchronization]]
 it.effect("retries creation with the same native correlation, parameters and key", () =>
@@ -121,7 +126,7 @@ it.effect("leaves metadata key length limits to Stripe", () =>
       synchronize(client, { ...profile, metadata: { [key]: "x" } }, null),
     );
     assert.equal(error._tag, "OUTCOME_UNKNOWN");
-    assert.deepInclude(error.cause, { statusCode: 400 });
+    assert.deepInclude(privateCause(error), { statusCode: 400 });
     assert.equal(sent, "x");
   }),
 );
@@ -143,8 +148,9 @@ it.effect.each([
       });
       const failure = yield* Effect.flip(synchronize(client, profile, id));
       assert.equal(failure._tag, "OUTCOME_UNKNOWN");
-      assert.deepInclude(failure.cause, { statusCode: status });
-      if (status === 409) assert.deepInclude(failure.cause, { code: "idempotency_key_in_use" });
+      const cause = privateCause(failure);
+      assert.deepInclude(cause, { statusCode: status });
+      if (status === 409) assert.deepInclude(cause, { code: "idempotency_key_in_use" });
       assert.equal(attempts, 2);
     }
   }),
@@ -214,8 +220,9 @@ it.effect("preserves both errors when verification fails after DELETE response l
       if (method === "DELETE") throw new Error("response lost");
       return rejection();
     });
-    const { cause, _tag } = yield* Effect.flip(remove(client, customer.id));
-    assert.equal(_tag, "OUTCOME_UNKNOWN");
+    const failure = yield* Effect.flip(remove(client, customer.id));
+    assert.equal(failure._tag, "OUTCOME_UNKNOWN");
+    const cause = privateCause(failure);
     assert.instanceOf(cause, AggregateError);
     assert.lengthOf(cause.errors, 2);
     assert.instanceOf(cause.errors[0], Stripe.errors.StripeConnectionError);
@@ -272,7 +279,8 @@ it.effect("keeps failed mutations uncertain and verifies only DELETE", () =>
     });
     const creationError = yield* Effect.flip(synchronize(client, profile, null));
     assert.equal(creationError._tag, "OUTCOME_UNKNOWN");
-    assert.deepInclude(creationError.cause, { statusCode: 400 });
+    assert.deepInclude(privateCause(creationError), { statusCode: 400 });
+    assert.notInclude(JSON.stringify(creationError), "Rejected");
     const deletionError = yield* Effect.flip(remove(client, customer.id));
     assert.equal(deletionError._tag, "OUTCOME_UNKNOWN");
     assert.deepEqual(methods, ["POST", "DELETE", "GET"]);

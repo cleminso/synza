@@ -1,5 +1,7 @@
+/* Confirm provider cleanup before deleting the bound Customer and local records. */
 import { Data, DateTime, Effect, Option, Result } from "effect";
-import { type JazzDb, JazzError, type JazzTransaction } from "jazz-tools/effect";
+import { JazzError } from "jazz-tools/effect"
+import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 import type { app } from "#jazz/bindings/jazz.generated.ts";
@@ -19,26 +21,27 @@ type DeleteTables = Pick<
   | "synza_activity_log"
 >;
 
-interface Removal<E, F> {
-  readonly association: string | null;
-  readonly cleanup: Effect.Effect<void, E>;
-  readonly removeRecords: (
-    tx: JazzTransaction,
-    purchaseIds: readonly string[],
-  ) => Effect.Effect<void, F>;
+type RemoveRecords<E> = (
+  tx: JazzTransaction,
+  purchaseIds: readonly string[],
+) => Effect.Effect<void, E>;
+interface Removal<CleanupError, RecordError> {
+  readonly customerMapping: string | null;
+  readonly cleanup: Effect.Effect<void, CleanupError>;
+  readonly removeRecords: RemoveRecords<RecordError>;
 }
 
 // @lat: [[customer#Delete a Customer]]
-const removeLocal = Effect.fnUntraced(function* <E, F>(
+const removeLocal = Effect.fnUntraced(function* <E>(
   tx: JazzTransaction,
   tables: DeleteTables,
   customerId: string,
-  removal: Removal<E, F>,
+  removeRecords: RemoveRecords<E>,
 ) {
   const grants = yield* tx.all(tables.synza_entitlement.where({ customerId }));
   const selections = yield* tx.all(tables.synza_subscription.where({ customerId }));
   const purchases = yield* tx.all(tables.synza_purchase.where({ customerId }));
-  yield* removal.removeRecords(
+  yield* removeRecords(
     tx,
     purchases.map((row) => row.id),
   );
@@ -56,14 +59,17 @@ const removeLocal = Effect.fnUntraced(function* <E, F>(
 });
 
 // @lat: [[customerLifecycle#Delete acceptance]]
-export const deleteCustomer = Effect.fnUntraced(function* <E, F, G>(
+export const deleteCustomer = Effect.fnUntraced(function* <CleanupError, RecordError, PrepareError>(
   db: JazzDb,
   tables: DeleteTables,
   input: unknown,
-  prepareDelete: (tx: JazzTransaction, customerId: string) => Effect.Effect<Removal<E, F>, G>,
+  prepareDelete: (
+    tx: JazzTransaction,
+    customerId: string,
+  ) => Effect.Effect<Removal<CleanupError, RecordError>, PrepareError>,
 ) {
   const { id } = yield* decodeCustomerId(input);
-  let bound = Option.none<{ customerId: string; association: string | null }>();
+  let bound = Option.none<{ customerId: string; customerMapping: string | null }>();
   const { customerId, removal } = yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const customer = yield* tx.one(tables.synza_customer.where({ customerId: id }));
@@ -72,9 +78,9 @@ export const deleteCustomer = Effect.fnUntraced(function* <E, F, G>(
       if (Option.isSome(bound) && customerId !== bound.value.customerId)
         return yield* new ChangedCustomer();
       const removal = yield* prepareDelete(tx, customerId);
-      if (Option.isSome(bound) && removal.association !== bound.value.association)
+      if (Option.isSome(bound) && removal.customerMapping !== bound.value.customerMapping)
         return yield* new ChangedCustomer();
-      bound = Option.some({ customerId, association: removal.association });
+      bound = Option.some({ customerId, customerMapping: removal.customerMapping });
       return { customerId, removal };
     }),
   );
@@ -85,7 +91,7 @@ export const deleteCustomer = Effect.fnUntraced(function* <E, F, G>(
         const customer = yield* tx.one(tables.synza_customer.where({ customerId: id }));
         if (Option.isNone(customer) || customer.value.id !== customerId)
           return yield* new ChangedCustomer();
-        yield* removeLocal(tx, tables, customerId, removal);
+        yield* removeLocal(tx, tables, customerId, removal.removeRecords);
       }),
     ),
   );
