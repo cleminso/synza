@@ -145,7 +145,7 @@ Choose the capability in scope. The groups show ownership, not implementation or
   - [ ] Record remaining subscription transitions and changes to future intent.
   - [ ] Record verified invoice attention independently of display updates.
   - [ ] Record confirmed processing failures per receipt claim.
-    - [Purchase webhook processing](#one-time-purchases) writes failure records. Retention across retries is unverified.
+    - [Purchase webhook tests](#webhook-processing) verify retention after a rejected completion and successful retry.
 - [x] [Retain creation, activation, and deletion records under the original native Customer ID](../lat.md/domain/activity.md#retention-and-deletion).
 - [ ] [Define inspection filters, ordering, and pagination](../lat.md/domain/activity.md#activity-inspection).
 - [ ] [Define metric populations, sources, and windows](../lat.md/domain/activity.md#activity-metrics).
@@ -247,9 +247,9 @@ Choose the capability in scope. The groups show ownership, not implementation or
   - [ ] Register and invoke [named and wildcard handlers](../lat.md/interfaces/webhook.md#handler-delivery) after acceptance.
 - [ ] Verification
   - [x] Signed purchase redelivery after a mismatch and duplicate delivery without refilling credits. [Purchase tests](#one-time-purchases) use SDK-generated signatures and an HTTP double.
-  - [ ] Verify rejection of invalid signatures and foreign destinations before receipt creation.
-  - [ ] Verify processed receipts skip provider work on redelivery.
-  - [ ] Verify competing claims, stale claim recovery, and [atomic receipt and effect acceptance](../lat.md/architecture/webhookProcessing.md#receipt-and-effect-acceptance).
+  - [x] Reject invalid signatures and foreign destinations before receipt creation or Stripe reads.
+  - [x] Skip Stripe requests on redelivery of processed events.
+  - [x] Verify competing claims, stale claim recovery, and [atomic receipt and effect acceptance](../lat.md/architecture/webhookProcessing.md#receipt-and-effect-acceptance) in [purchase tests](../packages/stripe/test/purchase/payment.test.ts) with Jazz Memory.
   - [ ] Verify rejection and uncertain completion through HTTP.
   - [ ] Verify host handler failures do not undo accepted changes.
   - [ ] Verify [relay authentication and replay](../lat.md/interfaces/webhookDelivery.md#transport-scenarios).

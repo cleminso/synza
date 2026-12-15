@@ -1,10 +1,10 @@
 /* Claim a Stripe event and commit its effects with the receipt. */
-import { Cause, Data, DateTime, Effect, Option, Redacted } from "effect";
+import { Cause, Data, DateTime, Effect, Option } from "effect";
+import type { Redacted } from "effect";
 import { SecureRandom } from "effect/crypto";
-import { JazzError } from "jazz-tools/effect"
-import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
+import type { JazzDb, JazzError, JazzTransaction } from "jazz-tools/effect";
 
-import { billingTransaction } from "synza/jazz";
+import { AcceptanceUnknown, billingTransaction } from "synza/jazz";
 
 import type { app } from "#jazz/bindings/jazz.generated.ts";
 
@@ -23,11 +23,6 @@ class UnknownAcceptance extends Data.TaggedError("WebhookAcceptanceUnknown")<{
   cause: Redacted.Redacted<JazzError>;
 }> {}
 
-function acceptanceError<E>(eventId: string, cause: E) {
-  return cause instanceof JazzError && cause.operation === "serializableTransaction"
-    ? new UnknownAcceptance({ eventId, cause: Redacted.make(cause) })
-    : cause;
-}
 // @lat: [[webhookProcessing#Processing protocol#Receipt transitions]]
 export const processWebhook = Effect.fnUntraced(function* <A, E, F>(
   db: JazzDb,
@@ -44,8 +39,36 @@ export const processWebhook = Effect.fnUntraced(function* <A, E, F>(
     // @effect-diagnostics-next-line unstableApiUsage:off
     Effect.provide(SecureRandom.layerWebCrypto),
   );
-  const id = yield* billingTransaction(db, (tx) =>
+  const claimed = yield* billingTransaction(db, claimReceipt).pipe(
+    Effect.mapError(acceptanceError),
+  );
+  if (claimed === null) return;
+  const id = claimed;
+
+  const evidence = yield* read.pipe(
+    Effect.onErrorFilter(Cause.findError, failure("PROVIDER_READ")),
+  );
+  yield* withClaim((tx) =>
     Effect.gen(function* () {
+      yield* complete(tx, evidence);
+      const processedAt = yield* DateTime.nowAsDate;
+      yield* tx.update(receipts, id, {
+        status: "processed",
+        processedAt,
+        claimId: null,
+        lastFailureCode: null,
+      });
+    }),
+  ).pipe(Effect.onErrorFilter(Cause.findError, failure("LOCAL_ACCEPTANCE")));
+
+  function acceptanceError<G>(error: G) {
+    return error instanceof AcceptanceUnknown
+      ? new UnknownAcceptance({ eventId: event.id, cause: error.cause })
+      : error;
+  }
+
+  function claimReceipt(tx: JazzTransaction) {
+    return Effect.gen(function* () {
       const rows = yield* tx.all(receipts.where({ stripeEventId: event.id }));
       const [row] = rows;
       const claimedAt = yield* DateTime.nowAsDate;
@@ -84,12 +107,11 @@ export const processWebhook = Effect.fnUntraced(function* <A, E, F>(
         processedAt: null,
       });
       return row.id;
-    }),
-  ).pipe(Effect.mapError((cause) => acceptanceError(event.id, cause)));
-  if (id === null) return;
+    });
+  }
 
-  const withClaim = <G>(work: (tx: JazzTransaction) => Effect.Effect<void, G>) =>
-    billingTransaction(db, (tx) =>
+  function withClaim<G>(work: (tx: JazzTransaction) => Effect.Effect<void, G>) {
+    return billingTransaction(db, (tx) =>
       Effect.gen(function* () {
         const row = yield* tx.one(receipts.where({ id }));
         if (
@@ -100,42 +122,29 @@ export const processWebhook = Effect.fnUntraced(function* <A, E, F>(
           return yield* new LostClaim({ eventId: event.id });
         yield* work(tx);
       }),
-    ).pipe(Effect.mapError((cause) => acceptanceError(event.id, cause)));
+    ).pipe(Effect.mapError(acceptanceError));
+  }
 
   // @lat: [[webhookProcessing#Failure and continuation]]
-  const failure = (code: "PROVIDER_READ" | "LOCAL_ACCEPTANCE") => (error: unknown) => {
-    if (error instanceof UnknownAcceptance || error instanceof LostClaim) return Effect.void;
-    return withClaim((tx) =>
-      Effect.gen(function* () {
-        yield* tx.update(receipts, id, {
-          status: "failed",
-          claimId: null,
-          processedAt: null,
-          lastFailureCode: code,
-        });
-        const recordedAt = yield* DateTime.nowAsDate;
-        yield* tx.insert(tables.synza_activity_log, {
-          kind: "webhook.processing_failed",
-          recordedAt,
-          details: { receiptId: id, claimId, code },
-        });
-      }),
-    );
-  };
-
-  const evidence = yield* read.pipe(
-    Effect.onErrorFilter(Cause.findError, failure("PROVIDER_READ")),
-  );
-  yield* withClaim((tx) =>
-    Effect.gen(function* () {
-      yield* complete(tx, evidence);
-      const processedAt = yield* DateTime.nowAsDate;
-      yield* tx.update(receipts, id, {
-        status: "processed",
-        processedAt,
-        claimId: null,
-        lastFailureCode: null,
-      });
-    }),
-  ).pipe(Effect.onErrorFilter(Cause.findError, failure("LOCAL_ACCEPTANCE")));
+  function failure(code: "PROVIDER_READ" | "LOCAL_ACCEPTANCE") {
+    return (error: unknown) => {
+      if (error instanceof UnknownAcceptance || error instanceof LostClaim) return Effect.void;
+      return withClaim((tx) =>
+        Effect.gen(function* () {
+          yield* tx.update(receipts, id, {
+            status: "failed",
+            claimId: null,
+            processedAt: null,
+            lastFailureCode: code,
+          });
+          const recordedAt = yield* DateTime.nowAsDate;
+          yield* tx.insert(tables.synza_activity_log, {
+            kind: "webhook.processing_failed",
+            recordedAt,
+            details: { receiptId: id, claimId, code },
+          });
+        }),
+      );
+    };
+  }
 });
