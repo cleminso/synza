@@ -8,17 +8,10 @@
   },
   "exports": {
     ".": "./src/index.ts",
-    "./client": "./src/client.ts",
     "./effect": "./src/effect.ts",
-    "./schema": "./src/schema.ts",
     "./catalog": "./src/catalog/index.ts",
-    "./subscription": "./src/subscriptions/index.ts",
-    "./entitlement": "./src/allowances/index.ts",
-    "./billing": "./src/billing/index.ts",
-    "./error": "./src/errors/index.ts",
-    "./jazz": "./src/jazz/index.ts",
-    "./http": "./src/transport/index.ts",
-    "./plugin": "./src/setup/plugin.ts"
+    "./schema": "./src/schema.ts",
+    "./provider": "./src/provider.ts"
   },
   "devDependencies": {
     "effect": "catalog:",

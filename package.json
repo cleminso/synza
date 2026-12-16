@@ -15,7 +15,7 @@
   "type": "module",
   "scripts": {
     "check": "pnpm fmt:check && pnpm check:bindings && tsrs --noEmit && effect-tsgo diagnostics --project tsconfig.json --strict && pnpm lint && vp test --run --exclude 'demo/**' && lat check",
-    "check:bindings": "pnpm --dir packages/synza exec jazz-tools generate --check --schema-dir src/jazz/bindings",
+    "check:bindings": "pnpm --dir packages/synza exec jazz-tools generate --check --schema-dir src/jazz/bindings && pnpm --dir packages/stripe exec jazz-tools generate --check --schema-dir src/jazz/bindings",
     "test": "vp test",
     "fmt": "vp fmt",
     "fmt:check": "vp fmt --check . '!demo/**'",

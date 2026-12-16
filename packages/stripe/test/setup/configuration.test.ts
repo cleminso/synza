@@ -1,18 +1,25 @@
 import { expect, expectTypeOf, it } from "@effect/vitest";
-import { schema as s } from "jazz-tools";
 
+import { stripe } from "@synza/stripe";
 import { createSynza } from "synza";
 import type { SynzaOptions } from "synza";
 import { feature, plan } from "synza/catalog";
-import { resolveSynzaDefinition } from "synza/plugin";
+
+import { resolveOptions } from "../../../synza/src/setup/options.ts";
+import { stripeClient } from "../customer/client.ts";
 
 const access = feature({ id: "access", kind: "boolean" });
 const free = plan({ id: "free", includes: [access()] });
-const table = s.table({ reference: s.string() });
-const provider = { id: "payments", payment: true, tables: { payments: table } } as const;
 const options = {
   plans: [free],
-  plugins: [provider],
+  provider: stripe({
+    client: stripeClient(() => {
+      throw new Error("Unexpected Stripe request");
+    }),
+    webhookSecret: "whsec_test",
+    account: "acct_test",
+    livemode: false,
+  }),
   storage: { type: "memory" },
 } as const;
 
@@ -27,7 +34,7 @@ it("requires explicit approval for the frontend base", () => {
   const approvedReturnOrigins = ["https://shop.test", "http://localhost:3000"];
   const billing = createSynza({ ...options, returnUrlBase, approvedReturnOrigins });
   expect(billing.options).toMatchObject({ returnUrlBase, approvedReturnOrigins });
-  expect(() => resolveSynzaDefinition(billing.options)).not.toThrow();
+  expect(() => resolveOptions(billing.options)).not.toThrow();
 });
 
 // @lat: [[billingApi#Return destinations]]
@@ -50,22 +57,19 @@ it("rejects unsafe bases and URLs that are not origins", () => {
   }
 });
 
-// @lat: [[runtime#Integration configuration and lifecycle#Plugin configuration]]
-it("collects core, payment provider and non-payment plugin tables", () => {
-  const audit = s.table({ event: s.string() });
-  const billing = createSynza({
-    ...options,
-    plugins: [provider, { id: "audit", tables: { audit } }],
-  });
-  const { tables } = resolveSynzaDefinition(billing.options);
-  expect(tables.synza_customer).toBeDefined();
-  expect(tables.payments).toBe(table);
-  expect(tables.audit).toBe(audit);
+// @lat: [[runtime#Integration configuration and lifecycle#Application configuration]]
+it("retains declared identifiers and storage without opening Jazz", () => {
+  const billing = createSynza(options);
   expectTypeOf(billing.options.plans[0].id).toEqualTypeOf<"free">();
   expectTypeOf(billing.options.plans[0].includes[0].id).toEqualTypeOf<"access">();
-  expectTypeOf(billing.options.plugins[0].id).toEqualTypeOf<"payments">();
-  expectTypeOf(billing.options.plugins[0].payment).toEqualTypeOf<true>();
   expectTypeOf(billing.options.storage.type).toEqualTypeOf<"memory">();
+  // @lat: [[catalog#Register Plans]]
+  type PlanId = Parameters<typeof billing.subscribe>[0]["planId"];
+  type FeatureId = Parameters<typeof billing.check>[0]["featureId"];
+  expectTypeOf<Extract<PlanId, "free">>().toEqualTypeOf<"free">();
+  expectTypeOf<Extract<FeatureId, "access">>().toEqualTypeOf<"access">();
+  expectTypeOf<string>().toExtend<PlanId>();
+  expectTypeOf<string>().toExtend<FeatureId>();
 });
 
 // @lat: [[catalog#Include Features in Plans]]
@@ -84,23 +88,22 @@ it("preserves metered Feature units and explicit configuration choices", () => {
   expect(billing.options.storage.path).toBe("./billing");
 });
 
-// @lat: [[runtime#Integration configuration and lifecycle#Plugin configuration]]
-it("requires exactly one payment provider even for Free Plans", () => {
-  expect(() => createSynza({ ...options, plugins: [] })).toThrow(/one payment provider/);
-  const second = { ...provider, id: "other", tables: {} };
-  expect(() => createSynza({ ...options, plugins: [provider, second] })).toThrow(
-    /one payment provider/,
-  );
-});
-
-// @lat: [[runtime#Integration configuration and lifecycle#Plugin configuration]]
-it("rejects duplicate plugins and table names before merging", () => {
-  const add = (id: string, tables: s.SchemaTables) =>
-    createSynza({ ...options, plugins: [provider, { id, tables }] });
-  expect(() => add(provider.id, {})).toThrow(/Duplicate plugin/);
-  expect(() => add("extra", { payments: table })).toThrow(/payments/);
-  expect(() => add("extra", { synza_customer: table })).toThrow(/synza_customer/);
-  expect(() => add("extra", { " ": table })).toThrow(/plugins/);
+// @lat: [[runtime#Integration configuration and lifecycle#Application configuration]]
+it("rejects unusable webhook settings without leaking the secret", () => {
+  const configure = () =>
+    createSynza({
+      ...options,
+      provider: stripe({
+        client: stripeClient(() => {
+          throw new Error("Unexpected request");
+        }),
+        account: " ",
+        webhookSecret: "whsec_test",
+        livemode: false,
+      }),
+    });
+  expect(configure).toThrow(/stripe.account/);
+  expect(configure).not.toThrow("whsec_test");
 });
 
 // @lat: [[catalog#Validate declarations]]
@@ -127,7 +130,7 @@ it("exposes only decoded Plan and inclusion fields", () => {
   expectTypeOf(configured.includes[0]).not.toHaveProperty("label");
 });
 
-// @lat: [[runtime#Integration configuration and lifecycle#Plugin configuration]]
+// @lat: [[runtime#Integration configuration and lifecycle#Application configuration]]
 it("applies defaults to omitted and undefined options", () => {
   const omitted = createSynza(options);
   expect(omitted.options).toMatchObject({ basePath: "/synza", currency: "usd" });
@@ -141,13 +144,13 @@ it("applies defaults to omitted and undefined options", () => {
   expect(configure("eur").options.currency).toBe("eur");
 });
 
-// @lat: [[runtime#Integration configuration and lifecycle#Plugin configuration]]
+// @lat: [[runtime#Integration configuration and lifecycle#Application configuration]]
 it("removes trailing slashes but preserves the HTTP root", () => {
   expect(createSynza({ ...options, basePath: "/" }).options.basePath).toBe("/");
   expect(createSynza({ ...options, basePath: "/billing///" }).options.basePath).toBe("/billing");
 });
 
-// @lat: [[runtime#Integration configuration and lifecycle#Plugin configuration]]
+// @lat: [[runtime#Integration configuration and lifecycle#Application configuration]]
 it("rejects invalid HTTP roots", () => {
   const invalid = ["", "billing", "//host", "/a?b", "/a#b", "/%2f", "/a/.", "/../a", "/a\\b"];
   for (const basePath of invalid) {
@@ -161,10 +164,10 @@ const secret = "private-credential";
 // @lat: [[runtime#Integration configuration and lifecycle#Store examples]]
 it("rejects missing or invalid storage and conflicting Remote credentials", () => {
   for (const storage of [undefined, {}, { type: "unknown" }, { type: "sqlite" }, remote]) {
-    expect(() => resolveSynzaDefinition({ ...options, storage })).toThrow(/storage/i);
+    expect(() => resolveOptions({ ...options, storage })).toThrow(/storage/i);
   }
   const storage = { ...remote, secret, backendCredential: () => "token" };
-  const resolve = () => resolveSynzaDefinition({ ...options, storage });
+  const resolve = () => resolveOptions({ ...options, storage });
   expect(resolve).toThrow(/storage/i);
   expect(resolve).not.toThrow(secret);
 });

@@ -3,15 +3,11 @@ import { Array, Effect, Option, Result } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
-import { billingTransaction } from "synza/jazz";
-import { MappingConflict } from "synza/plugin";
-import type {
-  BillingChoice,
-  CatalogProvider,
-  OnReady,
-  Price,
-  PublicationTarget,
-} from "synza/plugin";
+import { billingTransaction } from "synza/provider";
+import type { Price } from "synza/provider";
+import type { CatalogProvider, OnReady, PublicationTarget } from "synza/provider";
+import { MappingConflict } from "synza/provider";
+import type { BillingChoice } from "synza/provider";
 
 import type { app, SynzaStripePlan } from "#jazz/bindings/jazz.generated.ts";
 

@@ -69,7 +69,7 @@ it("requires safe positive limits and a reset only for Free and recurring Plans"
   );
 });
 
-// @lat: [[stripe#Catalog publication]]
+// @lat: [[catalog#Set prices and billing cycles]]
 it.each([
   ["month", 36],
   ["year", 3],

@@ -8,11 +8,9 @@
   },
   "exports": {
     ".": "./src/index.ts",
-    "./effect": "./src/effect.ts",
     "./schema": "./src/schema.ts"
   },
   "dependencies": {
-    "stripe": "^23.3.0",
     "synza": "workspace:*"
   },
   "devDependencies": {

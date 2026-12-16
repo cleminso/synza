@@ -5,16 +5,19 @@ import type { JazzDb } from "jazz-tools/effect";
 
 import { feature, plan } from "synza/catalog";
 
-import { retainCatalog } from "#catalog/retention.ts";
-import { deleteCustomer } from "#customer/delete.ts";
-import { saveCustomer } from "#customer/save.ts";
-import { check, report } from "#entitlement/usage.ts";
+import { catalogProvider } from "#catalog/provider.ts";
+import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
+import { subscriptionProvider } from "#subscription/preparation.ts";
 
-import { selectFreePlan } from "../customer/free.ts";
-import { authorityClients } from "../jazz/authority.ts";
-import { beforeFirstCommit } from "../jazz/beforeFirstCommit.ts";
-import { app } from "../jazz/memory.ts";
+import { retainCatalog } from "../../../synza/src/catalog/retention.ts";
+import { deleteCustomer } from "../../../synza/src/customer/delete.ts";
+import { saveCustomer } from "../../../synza/src/customer/save.ts";
+import { check, report } from "../../../synza/src/entitlement/usage.ts";
+import { subscribe } from "../../../synza/src/subscription/start.ts";
+import { authorityClients } from "../../../synza/test/jazz/authority.ts";
+import { beforeFirstCommit } from "../../../synza/test/jazz/beforeFirstCommit.ts";
+import { stripeClient } from "../customer/client.ts";
 
 const credits = feature({ id: "credits", kind: "metered", unit: "credit" });
 const free = plan({
@@ -152,12 +155,19 @@ it.effect.each(["replacement", "report"] as const)(
       yield* retainCatalog(right, app, [next], "usd");
       const [original] = yield* right.all(app.synza_entitlement);
       const replace = Effect.fnUntraced(function* (db: JazzDb) {
-        const result = yield* selectFreePlan(
-          db,
-          app,
-          [next],
-          "usd",
-          { approvedReturnOrigins: [] },
+        const stripe = stripeClient(() => assert.fail("Unexpected Stripe request"));
+        const result = yield* subscribe(
+          {
+            db,
+            tables: app,
+            plans: [next],
+            currency: "usd",
+            provider: {
+              catalog: catalogProvider(app, stripe),
+              subscription: subscriptionProvider({ db, tables: app, stripe }),
+            },
+            destinations: { approvedReturnOrigins: [], returnUrlBase: undefined },
+          },
           {
             customerId: "org",
             planId: next.id,

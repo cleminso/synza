@@ -173,7 +173,7 @@ export function oneTimePrice(prices: unknown) {
   if (isPriceList(prices) && prices.length === 1 && prices[0].interval === "once") return prices[0];
 }
 
-// @lat: [[stripe#Catalog publication]]
+// @lat: [[catalog#Set prices and billing cycles]]
 function validatePrices(id: string, prices: readonly Price[]): void {
   const cycles = new Set<string>();
   for (const { interval, intervalCount } of prices) {

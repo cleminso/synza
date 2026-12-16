@@ -42,9 +42,7 @@ Effect method ──────────────┘
 
 Trusted server calls bypass HTTP. Effect methods return the operation for the caller to compose. Promise methods run it. HTTP handlers adapt requests and results for supported commands. All paths use the same readiness checks and transaction rules. See [[billingApi#Execution surfaces]], [[runtime#Runtime lifetime]] and [[deployment]].
 
-Core owns Customer and Subscription operations. Integrations supply provider capabilities without replacing core commands. Direct Stripe subscription entry points delegate shared orchestration to core.
-
-Customer binding follows `Synza → Synza setup → Stripe provider operations`. Not every command requires setup. Provider work is optional.
+The application coordinates Customer, Subscription and Purchase operations. Core owns their provider-independent decisions and local acceptance rules. Only operations that require Stripe call it.
 
 Domain contracts own decisions. [[storage#Jazz transaction acceptance|Storage]] owns authority acceptance and conflict handling.
 
@@ -83,9 +81,9 @@ An observation can refresh local facts. Specify the direction of each synchroniz
 
 Organize code around complete operations. Separate business decisions, dependencies, provider evidence, and local acceptance.
 
-- Core owns commercial terms, Customer lifecycle, purchase transitions, selection intent, occupancy, assignments, accounting, and complete core acceptance.
-- Payment plugins supply provider capabilities to shared billing operations. They do not define or replace public billing methods or HTTP endpoints.
-- Adapters own provider mappings and associations, Checkout and schedule references, request execution, evidence verification, and incoming provider work. They supply normalized provider facts and transaction-local contributions. Core uses no provider SDK types, credentials, or notification variants.
+- `synza` owns public methods, HTTP ingress, application workflows, billing decisions and Jazz acceptance. Its billing rules use no provider SDK types, credentials, or notification variants.
+- The host supplies one payment provider. `synza` defines operation contracts and does not import an integration. `@synza/stripe` uses `synza/provider` and owns Stripe requests, verification, webhook processing and provider records.
+- The integration combines the table declarations. The coordinator passes one Jazz transaction to billing and provider operations for [[storage#Acceptance composition]]. Neither participant opens a nested transaction.
 - Entry points adapt authorized inputs and results for shared operations. Trusted calls do not depend on automatic HTTP setup.
 - Pure functions return decisions or refusals from supplied facts. Effect obtains facts, reads the relevant clock, generates identities, and coordinates I/O. Keep provider calls outside database-only retries.
 - Decode the required facts. Check ownership, settlement, eligibility, and freshness separately from data format. Distinguish unknown values from absent values. Keep omission, preservation, replacement, and clearing distinct.

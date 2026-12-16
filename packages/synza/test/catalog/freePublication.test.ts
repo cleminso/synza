@@ -39,7 +39,7 @@ it.effect("preserves a declaration defect instead of reporting invalid terms", (
   }),
 );
 
-// @lat: [[stripe#Configuration and preview]]
+// @lat: [[publishCatalog#Before push]]
 it.effect("refuses a mixed catalog without a provider before publishing the Free Plan", () =>
   Effect.gen(function* () {
     const ctx = yield* context;
@@ -118,7 +118,7 @@ it.effect("identifies the Plan, Feature and conflicting unit without overwriting
   }),
 );
 
-// @lat: [[stripe#Configuration and preview]]
+// @lat: [[publishCatalog#Before push]]
 it.effect("rechecks retained Features after approval without accepting conflicting terms", () =>
   Effect.gen(function* () {
     const ctx = yield* context;

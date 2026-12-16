@@ -98,7 +98,7 @@ type RemoveRecords<E> = (
   tx: JazzTransaction,
   purchaseIds: readonly string[],
 ) => Effect.Effect<void, E>;
-interface Removal<CleanupError, RecordError> {
+export interface Removal<CleanupError, RecordError> {
   readonly customerMapping: string | null;
   readonly cleanup: Effect.Effect<void, CleanupError>;
   readonly removeRecords: RemoveRecords<RecordError>;

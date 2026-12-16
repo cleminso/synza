@@ -4,14 +4,13 @@ import { JazzError } from "jazz-tools/effect";
 import type { JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
+import { apiVersion } from "@synza/stripe";
+
 import { invoiceObservations } from "#invoice/observation.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
-import { purchaseProvider } from "#purchase/provider.ts";
-import { apiVersion } from "#setup/protocol.ts";
-import { webhooks } from "#webhook/events.ts";
+import { handleWebhook } from "#webhook/events.ts";
 
-import { purchases } from "../../../synza/src/purchase/operations.ts";
 import { memoryDatabase } from "../../../synza/test/jazz/memory.ts";
 import { stripeClient } from "../customer/client.ts";
 
@@ -287,8 +286,6 @@ const setup = Effect.fnUntraced(function* () {
   const client = stripeClient(() => {
     throw new Error("Invoice display must not call Stripe");
   });
-  const provider = purchaseProvider(db, app, client);
-  const ops = purchases(db, app, [], "usd", provider, { approvedReturnOrigins: [] });
   const deliver = (type: string, changes: Partial<Stripe.Invoice> = {}, storage = db) => {
     const secret = "whsec_invoice";
     const body = JSON.stringify({
@@ -300,13 +297,16 @@ const setup = Effect.fnUntraced(function* () {
       data: { object: { ...invoice, ...changes } },
     });
     const signature = client.webhooks.generateTestHeaderString({ payload: body, secret });
-    return webhooks(
-      storage,
-      app,
-      client,
-      { secret, livemode: false, account: "acct_one" },
-      { event: provider.event, complete: ops.complete },
-    ).handleWebhook(body, signature);
+    return handleWebhook(
+      {
+        db: storage,
+        tables: app,
+        stripe: client,
+        webhook: { secret, livemode: false, account: "acct_one" },
+      },
+      body,
+      signature,
+    );
   };
   return { db, customerId, mapping, observe, deliver };
 });

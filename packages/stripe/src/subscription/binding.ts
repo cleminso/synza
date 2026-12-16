@@ -2,7 +2,7 @@
 import { Array, Data, Effect } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
-import { paidStartSelection, StaleObservation } from "synza/plugin";
+import { paidStartSelection, StaleObservation } from "synza/provider";
 
 import { validatedMappings } from "#catalog/provider.ts";
 import { customerMapping } from "#customer/provider.ts";

@@ -4,8 +4,8 @@ import type { Redacted } from "effect";
 import { SecureRandom } from "effect/crypto";
 import type { JazzDb, JazzError, JazzTransaction, JazzWriteRejected } from "jazz-tools/effect";
 
-import { AcceptanceUnknown, billingTransaction } from "synza/jazz";
-import { StaleObservation } from "synza/plugin";
+import { AcceptanceUnknown, billingTransaction } from "synza/provider";
+import { StaleObservation } from "synza/provider";
 
 import type { app } from "#jazz/bindings/jazz.generated.ts";
 

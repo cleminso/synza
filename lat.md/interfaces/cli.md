@@ -62,11 +62,11 @@ Generate billing definitions before composing the host's complete Jazz app. Keep
 
 `synza generate --config ./billingOptions.ts --output ./schemaBilling.ts` reads shared options. Paths are working-directory relative; defaults are `./billingOptions.ts` and `./billingSchemas.ts`.
 
-Generation reads declarations and plugin definitions without resolving storage or generated app artifacts. To use a single `billing` export, pass `--config ./billing.ts`. Read `billing.options` without calling `ready()`. The module must load before the generated Jazz app exists.
+Generation reads declarations and Stripe declarations without resolving storage or generated app artifacts. To use a single `billing` export, pass `--config ./billing.ts`. Read `billing.options` without calling `ready()`. The module must load before the generated Jazz app exists.
 
 Select named `billingOptions`, then named `billing`, then the default export. An invalid selected export fails without fallback. Missing files, failed imports, or invalid configuration must not replace output. Do not import `billing.ts` as a fallback.
 
-Output imports Jazz schema builders and exports collected core/plugin `tables` and explicit deny `permissions`. It creates no second app or migration history. Preserve supported native table semantics; reject unsupported definitions before replacing output.
+Output imports Jazz schema builders and exports collected Core and Stripe `tables` and explicit deny `permissions`. It creates no second app or migration history. Preserve supported native table semantics; reject unsupported definitions before replacing output.
 
 ```ts
 import { schema as s } from "jazz-tools";
@@ -143,7 +143,7 @@ init → manually compose tables and permissions
 
 The host retains one complete app and migration history. Preserve generated billing permission denials during composition.
 
-After a schema-affecting package or plugin change in host-managed setup:
+After a schema-affecting package or Stripe integration change in host-managed setup:
 
 ```text
 generate → review/create whole-app migrations when required
@@ -183,8 +183,8 @@ These scenarios distinguish command boundaries.
 | Scenario                                                                        | Required observation                                                                                                                                                                                        |
 | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Run `init` for host-managed Jazz with credential placeholders                   | Write integration files and initial billing definitions without requiring working provider credentials. Deploy no storage and publish no catalog. No separate `generate` is needed before host composition. |
-| Run `generate` after changing plugin table definitions                          | Update billing tables and deny permissions. Preserve integration files and database state; author no migrations.                                                                                            |
-| Generate before host-managed app artifacts exist                                | Read declarations and plugin definitions without resolving the app or opening storage.                                                                                                                      |
+| Run `generate` after changing Stripe table definitions                          | Update billing tables and deny permissions. Preserve integration files and database state; author no migrations.                                                                                            |
+| Generate before host-managed app artifacts exist                                | Read declarations and Stripe declarations without resolving the app or opening storage.                                                                                                                      |
 | Run `status` before storage is ready                                            | Report what can be checked without preparing storage. Do not report unverified catalog sync as success.                                                                                                     |
 | The same variable exists in the inherited environment, `.env.local`, and `.env` | Configuration imports see the inherited value. Without an inherited value, `.env.local` wins.                                                                                                               |
 | Setup encounters a host-edited integration file or unchanged generated output   | Preserve the host file without replacement approval. Leave identical generated output unchanged.                                                                                                            |
