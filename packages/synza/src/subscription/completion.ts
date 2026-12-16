@@ -17,11 +17,12 @@ export const completePaidStart = Effect.fnUntraced(function* <Action, E>(
 ) {
   const { target, record } = yield* evidence.recheck(tx);
   const outcome = yield* applyPayment(tx, tables, target, evidence.terms, evidence.facts);
+  const activated = target.phase === "pending" && outcome._tag === "Accepted";
   // @lat: [[subscription#Pending payments and unknown outcomes]]
   // Late settlement preserves attribution, not permission to reopen a closed selection.
   if (target.phase === "pending" || (target.phase === "closed" && evidence.facts._tag === "Paid"))
-    yield* record(outcome._tag === "Accepted");
-  return outcome;
+    yield* record(activated);
+  return { outcome, activated };
 });
 
 const applyPayment = Effect.fnUntraced(function* <Action>(
@@ -230,7 +231,7 @@ export type InvoiceProblem =
       readonly condition: "authentication_required";
       readonly action: "hosted_invoice" | "authenticate" | "payment_required";
     };
-interface HostedInvoice {
+export interface HostedInvoice {
   readonly invoiceId: string;
   readonly currency: string;
   readonly status: "open";

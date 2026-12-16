@@ -155,7 +155,7 @@ Changing defaults does not change existing assignments. A selected Free replacem
 
 ## Register Plans
 
-Supply the declared Plans through the shared configuration's `plans` field. [[runtime#Integration configuration and lifecycle#Plugin configuration]] owns configuration assembly.
+Supply the declared Plans through the shared configuration's `plans` field. [[runtime#Integration configuration and lifecycle#Application configuration]] owns configuration assembly.
 
 ```ts
 const plans = [free, go, goPlus, creditPack];

@@ -3,17 +3,17 @@ import { Data, Effect, Option } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
-import { billingTransaction } from "synza/jazz";
-import { completePaidStart } from "synza/plugin";
+import { billingTransaction, completePaidStart } from "synza/provider";
 
 import type { invoiceObservations } from "#invoice/observation.ts";
+import type { StripeContext } from "#setup/context.ts";
 import { id, validId } from "#setup/read.ts";
 import { processWebhook } from "#webhook/processing.ts";
 import type { WebhookTables, WithClaim } from "#webhook/processing.ts";
 
 import { startBinding } from "./binding.ts";
 import type { StartBinding } from "./binding.ts";
-import { CheckoutLinkFailed, verifyCheckout } from "./checkout.ts";
+import { CheckoutLinkFailed, verifyCheckout } from "./checkoutPayments.ts";
 import { DirectLinksFailed, resolvePayment } from "./direct.ts";
 import type { DirectTables } from "./direct.ts";
 import { readCheckout, readInvoice, readSubscription } from "./requests.ts";
@@ -25,6 +25,7 @@ export function subscriptionEvents(
   tables: DirectTables & WebhookTables,
   client: Stripe,
   displayInvoice: ReturnType<typeof invoiceObservations>["displayInvoice"],
+  notify?: StripeContext["notify"],
 ) {
   // @lat: [[webhook#Supported events]]
   const startEvent = Effect.fnUntraced(function* (
@@ -51,7 +52,9 @@ export function subscriptionEvents(
           ),
         ),
       (tx, observation) =>
-        completePaidStart(tx, tables, observation.evidence).pipe(Effect.as(observation)),
+        completePaidStart(tx, tables, observation.evidence).pipe(
+          Effect.map(({ activated }) => ({ ...observation, activated })),
+        ),
       (error) => {
         if (!(error instanceof DirectLinksFailed || error instanceof CheckoutLinkFailed))
           return "PROVIDER_READ";
@@ -59,7 +62,8 @@ export function subscriptionEvents(
       },
     );
     if (Option.isNone(completed)) return;
-    const { original, invoice } = completed.value;
+    const { original, invoice, activated } = completed.value;
+    if (activated && notify) yield* notify(original.terms.customerId);
     const owner = {
       customerId: original.terms.customerId,
       stripeCustomerId: original.stripeCustomerId,
@@ -97,7 +101,7 @@ export function subscriptionEvents(
       requiresLifecycleProcessing(original, { ...links, accessEndsAt: verified.accessEndsAt })
     )
       return yield* new UnresolvedEvent({ resourceId: resource.id });
-    const evidence = yield* resolvePayment(client, verified, tables, withClaim);
+    const evidence = yield* resolvePayment(client, original, verified, tables, withClaim);
     return { evidence, original, invoice: verified.invoice };
   });
 

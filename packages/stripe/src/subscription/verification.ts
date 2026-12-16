@@ -6,8 +6,25 @@ import { resolveInvoicePayment } from "#invoice/payment.ts";
 import { id, invalidResponse, validId, validPage } from "#setup/read.ts";
 import type { InvalidStripeResponse } from "#setup/read.ts";
 
-import type { StartBinding } from "./binding.ts";
 import { findInitialInvoice, findSubscription, readInvoice, readSubscription } from "./requests.ts";
+
+export interface StartBinding {
+  readonly stripeCustomerId: string;
+  readonly stripePriceId: string;
+  readonly terms: {
+    readonly subscriptionId: string;
+    readonly currency: string;
+    readonly interval: "month" | "year";
+    readonly intervalCount: number;
+  };
+  readonly binding: {
+    readonly paymentRoute: "direct" | "checkout";
+    readonly stripeCheckoutSessionId: string | null;
+    readonly stripeSubscriptionId: string | null;
+    readonly stripeSubscriptionItemId: string | null;
+    readonly stripeInvoiceId: string | null;
+  };
+}
 
 // @lat: [[stripe#Verification by operation]]
 export const verifyInitial = Effect.fnUntraced(function* (client: Stripe, original: StartBinding) {
@@ -24,7 +41,6 @@ export const verifyInitial = Effect.fnUntraced(function* (client: Stripe, origin
   const invoice = yield* initialInvoice(client, original, subscription);
   yield* Effect.fromResult(verifyInitialInvoice(original, invoice, stripeSubscriptionId));
   return {
-    original,
     invoice,
     accessEndsAt,
     links: { ...applied, stripeInvoiceId: invoice.id },

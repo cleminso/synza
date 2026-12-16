@@ -3,7 +3,7 @@ import { Cause, Data, Effect, Redacted, Result } from "effect";
 import type { JazzDb, JazzError, JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
-import { AcceptanceUnknown, billingTransaction } from "synza/jazz";
+import { AcceptanceUnknown, billingTransaction } from "synza/provider";
 
 import type { app } from "#jazz/bindings/jazz.generated.ts";
 import { invalidResponse } from "#setup/read.ts";
@@ -48,7 +48,7 @@ export function directPayments(db: JazzDb, tables: BindingTables, client: Stripe
     function* (original: StartBinding) {
       if (original.target.phase === "accepted") return accepted;
       const verified = yield* verifyInitial(client, original);
-      return yield* resolvePayment(client, verified, tables, (work) =>
+      return yield* resolvePayment(client, original, verified, tables, (work) =>
         billingTransaction(db, work),
       );
     },
@@ -76,13 +76,14 @@ export function directPayments(db: JazzDb, tables: BindingTables, client: Stripe
 // @lat: [[subscription#Pending payments and unknown outcomes]]
 export const resolvePayment = Effect.fnUntraced(function* <E>(
   client: Stripe,
+  original: StartBinding,
   verified: VerifiedInitial,
   tables: BindingTables,
   persist: (
     work: (tx: JazzTransaction) => ReturnType<typeof saveDirectLinks>,
   ) => Effect.Effect<StartBinding, E>,
 ) {
-  const { invoice, links, original } = verified;
+  const { invoice, links } = verified;
   const { binding, stripeCustomerId, stripePriceId, terms } = original;
   const payment = yield* Effect.result(
     initialPayment(client, invoice, stripeCustomerId, links.status),
@@ -95,7 +96,7 @@ export const resolvePayment = Effect.fnUntraced(function* <E>(
         payment.success._tag === "Paid"
           ? { ...payment.success, accessEndsAt: verified.accessEndsAt }
           : { ...payment.success, invoiceId: links.stripeInvoiceId },
-      recheck: (tx: JazzTransaction) => checkObservation(tx, tables, verified),
+      recheck: (tx: JazzTransaction) => checkObservation(tx, tables, original, links),
     } as const;
   // Successful observations save these links with acceptance. A failed payment
   // read must not force recovery through mutable metadata again.
@@ -136,7 +137,8 @@ function linksFailed<E>(
 const checkObservation = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: BindingTables,
-  { original, links }: VerifiedInitial,
+  original: StartBinding,
+  links: VerifiedInitial["links"],
 ) {
   const current = yield* recheckStart(tx, tables, original);
   yield* checkLinks(tx, tables, current, links.stripeSubscriptionId, links.stripeInvoiceId);

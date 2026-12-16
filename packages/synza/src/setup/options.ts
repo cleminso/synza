@@ -1,14 +1,18 @@
 /* Validate the host configuration and apply Synza defaults. */
-import { Result, Schema, SchemaIssue } from "effect";
-import type { schema as s } from "jazz-tools";
-import type { BackendCredential } from "jazz-tools/backend";
+import { Predicate, Result, Schema, SchemaIssue } from "effect";
+import type { BackendCredential, Jazz } from "jazz-tools/backend";
 
 import { destinationOrigin } from "#api/destinations.ts";
-import type { Destinations } from "#api/destinations.ts";
+import type { Identify } from "#api/http.ts";
 import { decodePlans } from "#catalog/declarations.ts";
 import type { DecodedPlans, Plan } from "#catalog/declarations.ts";
+import type { CustomerHandlers } from "#customer/notifications.ts";
+import type { app } from "#jazz/bindings/jazz.generated.ts";
+import type { PaymentProvider } from "#provider.ts";
 
-// @lat: [[runtime#Integration configuration and lifecycle#Plugin configuration]]
+// @lat: [[runtime#Integration configuration and lifecycle#Application configuration]]
+export function resolveOptions<const O extends SynzaOptions>(input: O): ResolvedOptions<O>;
+export function resolveOptions(input: unknown): ResolvedOptions;
 export function resolveOptions(input: unknown) {
   const result = decode(input);
   if (Result.isFailure(result)) {
@@ -25,6 +29,7 @@ export function resolveOptions(input: unknown) {
     basePath = "/synza",
     currency = "usd",
     approvedReturnOrigins = [],
+    approvedRequestOrigins = [],
     ...options
   } = result.success;
   // @lat: [[billingApi#Return destinations]]
@@ -36,6 +41,7 @@ export function resolveOptions(input: unknown) {
   return {
     ...options,
     approvedReturnOrigins,
+    approvedRequestOrigins,
     plans: decodePlans(plans),
     currency,
     basePath: basePath.replace(/\/+$/, "") || "/",
@@ -44,9 +50,21 @@ export function resolveOptions(input: unknown) {
 
 const nonBlank = Schema.String.check(Schema.isPattern(/\S/));
 const remote = { type: Schema.Literal("remote"), url: nonBlank, appId: nonBlank };
+// Jazz query types are invariant in extra columns. Check the generated definitions on load.
+export type HostApp = Pick<typeof app, "wasmSchema"> & {
+  readonly [K in keyof typeof app & `synza_${string}`]: Pick<(typeof app)[K], "_table"> & {
+    readonly where: unknown;
+  };
+};
+type HostStorage = { readonly jazz: Jazz; readonly app: HostApp };
+type LoadStorage = () => HostStorage | Promise<HostStorage>;
 
 // @lat: [[runtime#Integration configuration and lifecycle#Store examples]]
 const Storage = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("host"),
+    load: Schema.declare((value): value is LoadStorage => typeof value === "function"),
+  }),
   Schema.Struct({ type: Schema.Literal("memory") }),
   Schema.Struct({ type: Schema.Literal("sqlite"), path: nonBlank }),
   Schema.Struct({
@@ -63,32 +81,50 @@ const Storage = Schema.Union([
   }),
 ]);
 
-const Table = Schema.declare(
-  (value): value is s.SchemaTables[string] =>
-    typeof value === "object" &&
-    value !== null &&
-    "__jazzTableDefinition" in value &&
-    value.__jazzTableDefinition === true,
+const origins = Schema.Array(
+  Schema.String.check(Schema.makeFilter((origin) => destinationOrigin(origin) === origin)),
 );
-const Plugin = Schema.Struct({
-  id: nonBlank,
-  payment: Schema.optional(Schema.Literal(true)),
-  tables: Schema.Record(nonBlank, Table),
-});
-export interface SynzaPlugin extends Schema.Struct.Type<typeof Plugin.fields> {}
 
-// @lat: [[runtime#Integration configuration and lifecycle#Plugin configuration]]
+// @lat: [[runtime#Integration configuration and lifecycle#Application configuration]]
 const Configuration = Schema.Struct({
   plans: Schema.Array(Schema.Unknown),
-  plugins: Schema.Array(Plugin),
+  provider: Schema.declare(
+    (value): value is PaymentProvider =>
+      Predicate.hasProperty(value, "connect") &&
+      typeof value.connect === "function" &&
+      Predicate.hasProperty(value, "app") &&
+      Predicate.hasProperty(value.app, "wasmSchema") &&
+      Predicate.hasProperty(value, "permissions") &&
+      Predicate.isObject(value.permissions) &&
+      Predicate.hasProperty(value, "destination") &&
+      typeof value.destination === "string" &&
+      value.destination.trim() !== "" &&
+      Predicate.hasProperty(value, "errorCode") &&
+      typeof value.errorCode === "function",
+  ),
+  on: Schema.optional(
+    Schema.Struct({
+      "customer.updated": Schema.optional(
+        Schema.declare(
+          (value): value is NonNullable<CustomerHandlers["customer.updated"]> =>
+            typeof value === "function",
+        ),
+      ),
+      "*": Schema.optional(
+        Schema.declare(
+          (value): value is NonNullable<CustomerHandlers["*"]> => typeof value === "function",
+        ),
+      ),
+    }),
+  ),
+  identify: Schema.optional(
+    Schema.declare((value): value is Identify => typeof value === "function"),
+  ),
+  approvedRequestOrigins: Schema.optional(origins),
   storage: Storage,
   // @lat: [[billingApi#Return destinations]]
   returnUrlBase: Schema.optional(Schema.String),
-  approvedReturnOrigins: Schema.optional(
-    Schema.Array(
-      Schema.String.check(Schema.makeFilter((origin) => destinationOrigin(origin) === origin)),
-    ),
-  ),
+  approvedReturnOrigins: Schema.optional(origins),
   currency: Schema.optional(Schema.Literals(["usd", "eur"])),
   basePath: Schema.optional(
     Schema.String.check(
@@ -100,19 +136,17 @@ const Configuration = Schema.Struct({
 
 export interface SynzaOptions extends Schema.Struct.Type<typeof Configuration.fields> {
   readonly plans: readonly Plan[];
-  readonly plugins: readonly SynzaPlugin[];
 }
 
-type DecodedPlugins<Plugins extends readonly SynzaPlugin[]> = {
-  readonly [I in keyof Plugins]: SynzaPlugin &
-    Pick<Plugins[I], keyof Plugins[I] & ("id" | "payment")>;
-};
-
 type Currency<C> = C extends undefined ? "usd" : C;
+export type ActionOf<O extends SynzaOptions> =
+  O["provider"] extends PaymentProvider<infer Action> ? Action : never;
 
-export interface ResolvedOptions<Options extends SynzaOptions = SynzaOptions> extends Destinations {
+export interface ResolvedOptions<Options extends SynzaOptions = SynzaOptions> extends SynzaOptions {
+  readonly provider: PaymentProvider<ActionOf<Options>>;
   readonly plans: DecodedPlans<Options["plans"]>;
-  readonly plugins: DecodedPlugins<Options["plugins"]>;
+  readonly approvedRequestOrigins: readonly string[];
+  readonly approvedReturnOrigins: readonly string[];
   readonly storage: Extract<typeof Storage.Type, { type: Options["storage"]["type"] }>;
   readonly currency: Options extends { readonly currency?: SynzaOptions["currency"] }
     ? Currency<Options["currency"]>

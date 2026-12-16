@@ -7,7 +7,7 @@ import type { JazzDb } from "jazz-tools/effect";
 import { plan } from "synza/catalog";
 
 import { retainCatalog } from "#catalog/retention.ts";
-import { saveCustomer, upsertCustomer } from "#customer/save.ts";
+import { saveCustomer } from "#customer/save.ts";
 
 import { app, database } from "../jazz/memory.ts";
 import { free } from "./free.ts";
@@ -75,16 +75,14 @@ it.effect("preserves omitted fields, replaces metadata and clears supplied field
 );
 
 // @lat: [[customer#Create or update a Customer]]
-it.effect("rejects non-record metadata without changing or synchronizing the Customer", () =>
+it.effect("rejects non-record metadata without changing the Customer", () =>
   Effect.gen(function* () {
     const db = yield* database;
     yield* saveCustomer(db, app, [], "usd", profile);
     const before = yield* billingState(db);
     for (const metadata of [new Map([["a", "b"]]), []]) {
-      const input = { id: "org", name: "Changed", metadata, upsertProviderCustomer: true };
-      const error = yield* Effect.flip(
-        upsertCustomer(db, app, [], "usd", input, () => Effect.die("Unexpected Customer sync")),
-      );
+      const input = { id: "org", name: "Changed", metadata };
+      const error = yield* Effect.flip(saveCustomer(db, app, [], "usd", input));
       assert.strictEqual(error._tag, "InvalidCustomerInput");
       assert.include(error.message, "org");
       assert.include(error.message, "metadata");

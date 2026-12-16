@@ -20,15 +20,15 @@ For host-managed storage, supply an existing Jazz backend instance and its compl
 
 For Synza-managed storage, pass an inline configuration object. The host imports neither Jazz nor storage factories.
 
-### Plugin configuration
+### Application configuration
 
 Runtime and publication use one shared configuration. Loading it starts no server or storage and does not require generated artifacts. Resolve host-managed app artifacts only when acquiring storage.
 
-Configuration includes Plans, plugins, optional `on` callbacks, return policy, HTTP settings, and storage selection. The signature for loading host-managed Jazz on demand remains open. [[catalog]], [[webhook#Register handlers|host handlers]], and [[billingApi]] own their behavior.
+Configuration includes Plans, one payment provider, optional `on` callbacks, return policy, HTTP settings, and storage selection. Host-managed storage supplies a deferred loader for its backend and complete app. [[catalog]], [[webhook#Register handlers|host handlers]], and [[billingApi]] own their behavior.
 
-Require exactly one payment provider, even for Free Plans. Schema generation needs its table definitions. [[publishCatalog|Free-only publication]] creates no Stripe resources.
+The provider supplies a prepared app with billing and provider tables, even for Free Plans. [[publishCatalog|Free-only publication]] creates no provider resources. Stripe uses the client for requests and the webhook secret, account and mode for [[webhookProcessing#Delivery verification]].
 
-Reject duplicate plugin identifiers and table collisions. Plugin factories declare contributions without opening storage or requesting provider work. [[boundaries#Application composition]] owns core and integration responsibilities.
+Compose the two sets of declarations without opening storage or requesting provider work. [[boundaries#Application composition]] owns core and integration responsibilities.
 
 HTTP configuration uses `basePath`, `identify`, and `approvedRequestOrigins`. `basePath` defaults to `/synza`; require a root-relative path without query, fragment, encoded segments, or dot segments. Remove trailing slashes. `/` mounts commands below `/api` and webhooks at `/webhook`.
 
@@ -42,10 +42,11 @@ Both modes can export one `billing` instance. A separate `billingOptions` export
 
 ```ts
 import { createSynza } from "synza";
+import { stripe } from "@synza/stripe";
 
 export const billing = createSynza({
   plans,
-  plugins,
+  provider: stripe({ client, webhookSecret, account, livemode }),
   storage: { type: "sqlite", path: "./data/billing" },
 });
 ```
@@ -80,7 +81,7 @@ Release a SQLite directory from the application before standalone publication op
 
 ## Package-integration interfaces
 
-Integration packages use named APIs from the [export map](../../packages/synza/package.json), not cross-package source imports. `synza/http` is server-only.
+Integration packages use `synza/provider` from the [export map](../../packages/synza/package.json). The server instance owns HTTP ingress. `synza/schema` exposes billing tables and permissions. `@synza/stripe/schema` combines them with Stripe tables and permissions.
 
 Binding and runtime internals remain private. Test aliases are not package APIs or plain-Node aliases. Production uses native package resolution; workspace resolution does not prove installed-package compatibility.
 
@@ -92,7 +93,7 @@ Checking the generated app does not prove that the store is ready.
 
 | Check                   | Owner | Responsibility                                                                                                                                |
 | ----------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Billing declarations    | Synza | Validate Plans and plugin declarations.                                                                                                       |
+| Billing declarations    | Synza | Validate Plans and the provider contract. Each provider validates its own settings. |
 | Billing definitions     | Synza | Check the required billing tables and columns in the generated app. Extra billing columns must allow inserts through nullability or defaults. |
 | Schema and migrations   | Jazz  | Apply the prepared app and its migrations during initialization.                                                                              |
 | Storage readiness       | Jazz  | Report when the store is ready. Synza waits for readiness before accepting calls.                                                             |
@@ -114,7 +115,7 @@ Target execution flow, not a file layout or implementation status. Construction 
 
 ```text
 createSynza(options) — once per instance
-├── Resolve configuration and plugin declarations
+├── Resolve configuration
 ├── Prepare deferred startup from the resolved definition
 ├── Bind shared billing operations without running them
 └── Return billing

@@ -4,9 +4,10 @@ import { Effect } from "effect";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 
+import { report } from "../../../synza/src/entitlement/usage.ts";
 import { authorityClients } from "../../../synza/test/jazz/authority.ts";
 import { beforeFirstCommit } from "../../../synza/test/jazz/beforeFirstCommit.ts";
-import { fixture, free, go, setup } from "./fixture.ts";
+import { fixture, free, go, setup, usage } from "./fixture.ts";
 
 const basic = { ...free, default: false };
 const checkoutRequest = {
@@ -100,12 +101,14 @@ it.effect(
   "keeps an active paid assignment and refuses unsupported changes without Stripe work",
   () =>
     Effect.gen(function* () {
-      const { db, subscribe, state } = yield* fixture;
+      const { db, subscribe, state, customerId, notifications } = yield* fixture;
       const current = yield* subscribe({ planId: go.id });
       assert.strictEqual(current.status, "accepted");
       const requests = state.requests;
+      assert.deepStrictEqual(yield* report(db, app, [], usage), { success: true, consumed: 4n });
       const assignments = yield* db.all(app.synza_subscription);
       const grants = yield* db.all(app.synza_entitlement);
+      assert.strictEqual(grants[0].balance, 26n);
       assert.deepStrictEqual(yield* subscribe({ planId: go.id }, db, []), current);
       for (const plan of [basic, { ...go, id: "other" }]) {
         const error = yield* Effect.flip(subscribe({ planId: plan.id }, db, [plan]));
@@ -114,5 +117,6 @@ it.effect(
       assert.deepStrictEqual(yield* db.all(app.synza_subscription), assignments);
       assert.deepStrictEqual(yield* db.all(app.synza_entitlement), grants);
       assert.strictEqual(state.requests, requests);
+      assert.deepStrictEqual(notifications, [customerId]);
     }),
 );

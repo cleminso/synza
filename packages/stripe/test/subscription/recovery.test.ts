@@ -265,25 +265,26 @@ it.effect.each(["invoice.paid", "invoice.payment_action_required"] as const)(
 it.effect("lost activation verdict reuses the accepted assignment and deductions", () =>
   Effect.gen(function* () {
     const { db, state, start } = yield* fixture;
+    const verdict = new JazzError({ operation: "serializableTransaction", cause: "lost" });
     const lost: JazzDb = {
       ...db,
       serializableTransaction: (body) =>
         db.serializableTransaction(body).pipe(
           Effect.tap(() =>
             Effect.gen(function* () {
-              if ((yield* db.all(app.synza_entitlement)).length)
-                return yield* new JazzError({
-                  operation: "serializableTransaction",
-                  cause: "lost",
-                });
+              if ((yield* db.all(app.synza_entitlement)).length) return yield* verdict;
             }),
           ),
         ),
     };
-    assert.strictEqual((yield* Effect.flip(start(lost)))._tag, "DirectAcceptanceUnknown");
+    const failure = yield* Effect.flip(start(lost));
+    if (failure._tag !== "PaymentAcceptanceUnknown") return assert.fail("Expected a lost verdict");
+    assert.strictEqual(Redacted.value(failure.cause), verdict);
     yield* report(db, app, [], usage);
     const [owner] = yield* db.all(app.synza_customer);
     const [assignment] = yield* db.all(app.synza_subscription);
+    assert.strictEqual(failure.route, "direct");
+    assert.strictEqual(failure.subscriptionId, assignment.id);
     const [consumed] = yield* db.all(app.synza_entitlement);
     assert.deepInclude(assignment, { customerId: owner.id, phase: "accepted" });
     assert.deepInclude(consumed, { subscriptionId: assignment.id, balance: 26n });
@@ -299,7 +300,7 @@ it.effect.each(["not_saved", "unknown"] as const)(
   "keeps Direct payment links after %s persistence",
   (outcome) =>
     Effect.gen(function* () {
-      const { db, start, state, metadata } = yield* fixture;
+      const { db, start, state, metadata, customerId, planVersionId } = yield* fixture;
       const error = new JazzError({
         operation: outcome === "unknown" ? "serializableTransaction" : "update",
         cause: "private failure",
@@ -331,6 +332,23 @@ it.effect.each(["not_saved", "unknown"] as const)(
       });
       assert.isEmpty(yield* db.all(app.synza_entitlement));
       assert.strictEqual((yield* start()).status, "accepted");
+      const [assignment] = yield* db.all(app.synza_subscription);
+      assert.deepInclude(assignment, {
+        id: failure.subscriptionId,
+        customerId,
+        planVersionId,
+        phase: "accepted",
+      });
+      const [recovered] = yield* db.all(app.synza_stripe_subscription);
+      assert.deepInclude(recovered, {
+        id: binding.id,
+        currentAssignmentId: assignment.id,
+        pendingSubscriptionId: null,
+        ...failure.links,
+      });
+      const grants = yield* db.all(app.synza_entitlement);
+      assert.lengthOf(grants, 1);
+      assert.deepInclude(grants[0], { customerId, subscriptionId: assignment.id, balance: 30n });
       assert.strictEqual(state.creates, 1);
     }),
 );

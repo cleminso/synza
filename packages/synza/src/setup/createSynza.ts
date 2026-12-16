@@ -1,14 +1,159 @@
-/* Resolve the host configuration without starting the billing runtime. */
-import type { ResolvedOptions, SynzaOptions } from "./options.ts";
-import { resolveSynzaDefinition } from "./plugin.ts";
+/* Bind both server interfaces to the same scoped billing operations. */
+import { Effect } from "effect";
+import type { Scope } from "effect";
 
-export interface Billing<Options extends SynzaOptions> {
-  readonly options: ResolvedOptions<Options>;
+import { failure, SynzaError, toSynzaError } from "#api/error.ts";
+import { handleRequest } from "#api/http.ts";
+import { publishCatalog } from "#catalog/publication.ts";
+import type { PublicationApproval } from "#catalog/publication.ts";
+import type { CustomerQuery } from "#customer/operations.ts";
+import {
+  deleteCustomer,
+  getCustomer,
+  listCustomers,
+  upsertCustomer,
+} from "#customer/operations.ts";
+import type { CustomerInput } from "#customer/save.ts";
+import { check, report } from "#entitlement/usage.ts";
+import type { PurchaseKey, PurchasePage } from "#purchase/input.ts";
+import { getPurchase, listPurchases, purchase } from "#purchase/operations.ts";
+import type {
+  PurchaseInput,
+  PurchaseResult,
+  PurchaseSummary,
+  PurchaseList,
+} from "#purchase/operations.ts";
+import { subscribe } from "#subscription/start.ts";
+import type { SubscribeInput, SubscribeResult } from "#subscription/start.ts";
+
+import type { BillingContext } from "./context.ts";
+import { resolveOptions } from "./options.ts";
+import type { ActionOf, ResolvedOptions, SynzaOptions } from "./options.ts";
+import { createRuntime } from "./runtime.ts";
+
+// @lat: [[billingApi#Execution surfaces]]
+export function createSynza<const O extends SynzaOptions>(options: O): Billing<O> {
+  return promises(application(options));
+}
+
+export interface Billing<O extends SynzaOptions = SynzaOptions> extends ReturnType<
+  typeof promises<O>
+> {
+  readonly options: ResolvedOptions<O>;
+}
+
+function promises<O extends SynzaOptions>(billing: EffectBilling<O>) {
+  return {
+    options: billing.options,
+    ready: promise(billing.ready),
+    close: promise(billing.close),
+    publishCatalog: promise(billing.publishCatalog),
+    upsertCustomer: promise(billing.upsertCustomer),
+    getCustomer: promise(billing.getCustomer),
+    listCustomers: promise(billing.listCustomers),
+    deleteCustomer: promise(billing.deleteCustomer),
+    subscribe: promise(billing.subscribe),
+    purchase: promise(billing.purchase),
+    getPurchase: promise(billing.getPurchase),
+    listPurchases: promise(billing.listPurchases),
+    check: promise(billing.check),
+    report: promise(billing.report),
+    handler: (request: Request) =>
+      Effect.runPromise(billing.handler(request), { signal: request.signal }),
+  };
+}
+
+function promise<Args extends unknown[], A>(
+  operation: (...args: Args) => Effect.Effect<A, SynzaError>,
+) {
+  return (...args: Args) => Effect.runPromise(operation(...args));
 }
 
 // @lat: [[runtime#Runtime lifetime]]
-export function createSynza<const Options extends SynzaOptions>(options: Options): Billing<Options>;
-export function createSynza(options: SynzaOptions) {
-  const definition = resolveSynzaDefinition(options);
-  return { options: definition.options };
+export function createScopedSynza<const O extends SynzaOptions>(
+  options: O,
+): Effect.Effect<EffectBilling<O>, SynzaError, Scope.Scope> {
+  return Effect.acquireRelease(
+    Effect.try({
+      try: () => application(options),
+      catch: (cause) => failure("INVALID_INPUT", cause),
+    }),
+    (billing) => Effect.orDie(billing.close()),
+  );
+}
+
+export interface EffectBilling<O extends SynzaOptions = SynzaOptions> extends ReturnType<
+  typeof application<O>
+> {
+  readonly options: ResolvedOptions<O>;
+}
+
+function application<const O extends SynzaOptions>(input: O) {
+  type Plan = O["plans"][number];
+  type PlanId = CatalogId<Plan["id"]>;
+  type FeatureId = CatalogId<Plan["includes"][number]["id"]>;
+  const options = resolveOptions(input);
+  const runtime = createRuntime(options);
+  function run<A, E>(body: (ctx: BillingContext<O>) => Effect.Effect<A, E>) {
+    return runtime.run(body).pipe(
+      Effect.mapError((error) => toSynzaError(error, options.provider.errorCode)),
+      Effect.catchDefect((cause) => Effect.fail(failure("INTERNAL_ERROR", cause))),
+    );
+  }
+  return {
+    options,
+    ready: () => runtime.ready,
+    close: () => runtime.close,
+    publishCatalog: (approval: PublicationApproval) =>
+      run((ctx) =>
+        publishCatalog(
+          {
+            db: ctx.db,
+            tables: ctx.tables,
+            storage: ctx.storage,
+            destination: ctx.destination,
+            provider: ctx.provider.catalog,
+          },
+          ctx.plans,
+          ctx.currency,
+          approval,
+        ),
+      ),
+    upsertCustomer: (input: CustomerInput) => run((ctx) => upsertCustomer(ctx, input)),
+    getCustomer: (input: { readonly id: string }) => run((ctx) => getCustomer(ctx, input)),
+    listCustomers: (input?: CustomerQuery) => run((ctx) => listCustomers(ctx, input)),
+    deleteCustomer: (input: { readonly id: string }) => run((ctx) => deleteCustomer(ctx, input)),
+    subscribe: (
+      input: SubscribeInput<PlanId>,
+    ): Effect.Effect<SubscribeResult<ActionOf<O>>, SynzaError> =>
+      run((ctx) => subscribe(ctx, input)),
+    purchase: (
+      input: PurchaseInput<PlanId>,
+    ): Effect.Effect<PurchaseResult<ActionOf<O>>, SynzaError> => run((ctx) => purchase(ctx, input)),
+    getPurchase: (
+      input: PurchaseKey,
+    ): Effect.Effect<PurchaseSummary<ActionOf<O>> | null, SynzaError> =>
+      run((ctx) => getPurchase(ctx, input)),
+    listPurchases: (input: PurchasePage): Effect.Effect<PurchaseList, SynzaError> =>
+      run((ctx) => listPurchases(ctx, input)),
+    check: (input: Usage<FeatureId> & { readonly required?: number }) =>
+      run((ctx) => check(ctx.db, ctx.tables, ctx.plans, input)),
+    report: (input: Usage<FeatureId> & { readonly amount?: number }) =>
+      run((ctx) => report(ctx.db, ctx.tables, ctx.plans, input)),
+    handler: (request: Request) =>
+      run((ctx) => handleRequest(ctx, request)).pipe(
+        Effect.catch(({ code, message, status }) =>
+          Effect.succeed(Response.json({ code, message }, { status })),
+        ),
+      ),
+  };
+}
+
+// @lat: [[billingApi#Shared representations]]
+// Keep literal completions without excluding historical IDs.
+type CatalogId<Id extends string> = Id | (string & {});
+
+interface Usage<FeatureId> {
+  readonly customerId: string;
+  readonly featureId: FeatureId;
 }

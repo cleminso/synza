@@ -1,1 +1,66 @@
-export { stripe, type StripePlugin } from "./setup/stripe.ts";
+/* Bind Stripe to the host's billing database without starting storage or calling the provider. */
+import { Result, Schema, SchemaIssue } from "effect";
+import Stripe from "stripe";
+
+import type { PaymentProvider } from "synza/provider";
+
+import { catalogProvider } from "#catalog/provider.ts";
+import { customerProvider } from "#customer/provider.ts";
+import { app } from "#jazz/bindings/jazz.generated.ts";
+import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
+import type { StripeAuthenticationAction } from "#payment-method/authentication.ts";
+import { purchaseProvider } from "#purchase/provider.ts";
+import { errorCode } from "#setup/error.ts";
+import { subscriptionProvider } from "#subscription/preparation.ts";
+import { webhookRequest } from "#webhook/events.ts";
+
+export type { StripeAuthenticationAction };
+export { apiVersion } from "#setup/protocol.ts";
+
+// @lat: [[runtime#Integration configuration and lifecycle#Application configuration]]
+export function stripe(options: StripeOptions): PaymentProvider<StripeAuthenticationAction> {
+  const decoded = decode(options);
+  if (Result.isFailure(decoded)) {
+    const field = SchemaIssue.makeFormatterStandardSchemaV1()(decoded.failure.issue).issues[0]
+      ?.path?.[0];
+    throw new Error(
+      typeof field === "string"
+        ? `Invalid Stripe configuration at stripe.${field}`
+        : "Invalid Stripe configuration",
+    );
+  }
+  const { client, account, livemode, webhookSecret } = decoded.success;
+  const webhook = { account, livemode, secret: webhookSecret };
+  return {
+    app,
+    permissions,
+    errorCode,
+    destination: `${account}:${livemode ? "live" : "test"}`,
+    connect(db, tables) {
+      if (!isStripeApp(tables)) throw new Error("Expected the Stripe billing app");
+      const ctx = { db, tables, stripe: client };
+      return {
+        catalog: catalogProvider(tables, client),
+        customer: customerProvider(ctx),
+        purchase: purchaseProvider(ctx),
+        subscription: subscriptionProvider(ctx),
+        webhook: (request, notify) => webhookRequest({ ...ctx, webhook, notify }, request),
+      };
+    },
+  };
+}
+
+// Synza validates all required handles and columns before connecting a host app.
+function isStripeApp(tables: PaymentProvider["app"]): tables is typeof app {
+  return "synza_stripe_customer" in tables;
+}
+
+const nonBlank = Schema.String.check(Schema.isPattern(/\S/));
+const Options = Schema.Struct({
+  client: Schema.instanceOf(Stripe),
+  account: nonBlank,
+  livemode: Schema.Boolean,
+  webhookSecret: nonBlank,
+});
+export type StripeOptions = typeof Options.Type;
+const decode = Schema.decodeUnknownResult(Options, { onExcessProperty: "error" });

@@ -17,21 +17,6 @@ import { vacantDefaults } from "#subscription/occupancy.ts";
 
 import { customerId, customerInput, metadata } from "./input.ts";
 
-// @lat: [[customer#Synchronize with Stripe]]
-export const upsertCustomer = Effect.fnUntraced(function* <E>(
-  db: JazzDb,
-  tables: SaveTables,
-  plans: readonly Plan[],
-  currency: Currency,
-  input: unknown,
-  sync: (customer: SynzaCustomer) => Effect.Effect<unknown, E>,
-) {
-  const { upsertProviderCustomer, ...profile } = yield* decodeUpsert(input);
-  const accepted = yield* acceptCustomer(db, tables, plans, currency, profile);
-  if (upsertProviderCustomer) yield* sync(accepted.customer);
-  return accepted;
-});
-
 // @lat: [[customer#Create or update a Customer]]
 export const saveCustomer = Effect.fnUntraced(function* (
   db: JazzDb,
@@ -41,18 +26,17 @@ export const saveCustomer = Effect.fnUntraced(function* (
   input: unknown,
 ) {
   const profile = yield* decodeProfile(input);
-  return yield* acceptCustomer(db, tables, plans, currency, profile);
+  return yield* acceptCustomer(db, tables, yield* decodePlansEffect(plans), currency, profile);
 });
 
 // @lat: [[customerLifecycle#Save acceptance]]
-const acceptCustomer = Effect.fnUntraced(function* (
+export const acceptCustomer = Effect.fnUntraced(function* (
   db: JazzDb,
   tables: SaveTables,
-  declarations: readonly Plan[],
+  plans: readonly Plan[],
   currency: Currency,
   profile: typeof Profile.Type,
 ) {
-  const plans = yield* decodePlansEffect(declarations);
   let bound = Option.none<string>();
   let attempted = Option.none<SaveAttempt>();
   const result = yield* Effect.result(
@@ -154,12 +138,12 @@ const Profile = Schema.Struct({
   upsertProviderCustomer: Schema.optional(Schema.Literal(false)),
 });
 const decodeProfile = customerInput(Profile);
-const decodeUpsert = customerInput(
-  Schema.Struct({
-    ...Profile.fields,
-    upsertProviderCustomer: Schema.optional(Schema.Boolean),
-  }),
-);
+const Upsert = Schema.Struct({
+  ...Profile.fields,
+  upsertProviderCustomer: Schema.optional(Schema.Boolean),
+});
+export type CustomerInput = typeof Upsert.Type;
+export const decodeUpsert = customerInput(Upsert);
 
 class CustomerConflict extends Data.TaggedError("CustomerConflict")<{ customerId: string }> {}
 class UncertainSave extends Data.TaggedError("UncertainSave")<{

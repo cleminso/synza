@@ -190,7 +190,7 @@ Workflow topics define atomic groups and continuation. The following safeguards 
 
 Concurrent local selections must not both accept an exclusive slot. Check current assignments and confirmed future intent under [[subscription]]. Local uniqueness alone does not enforce [[subscription#Pending payments and unknown outcomes|single payment initiation for concurrent Start calls]].
 
-Provider-free selection accepts related assignment and accounting changes together. Scheduling records confirmed future intent without early target access or source end. Schedule replacement releases the plugin-owned schedule before the new Change; failure does not restore it.
+Provider-free selection accepts related assignment and accounting changes together. Scheduling records confirmed future intent without early target access or source end. Schedule replacement releases the provider-owned schedule before the new Change; failure does not restore it.
 
 Uncertain Save must confirm the original native/public identity, profile, and attempted default identities before reporting success. It cannot switch Customer identity to retry.
 

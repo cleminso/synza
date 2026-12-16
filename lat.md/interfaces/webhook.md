@@ -107,7 +107,7 @@ Handlers do not report every access or balance change. Access cutoffs and lazy a
 
 Mount `billing.handler(request)` through the host's server route. It handles signed webhook ingress as well as billing commands.
 
-[[runtime#Integration configuration and lifecycle#Plugin configuration]] defines the configured base path; [[cli#Commands]] owns route scaffolding. Forward the original Request so signature verification receives the exact body. The host owns ordinary Stripe endpoint registration under [[stripe#Integration scope and API version]].
+[[runtime#Integration configuration and lifecycle#Application configuration]] defines the configured base path; [[cli#Commands]] owns route scaffolding. Forward the original Request so signature verification receives the exact body. The host owns ordinary Stripe endpoint registration under [[stripe#Integration scope and API version]].
 
 ## Local development and retry
 

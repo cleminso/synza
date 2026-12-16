@@ -17,12 +17,14 @@ export const getCustomer = Effect.fnUntraced(function* <E = never>(
   tables: ReadTables,
   input: unknown,
   observations?: Observations<E>,
+  expectedId?: string,
 ) {
   const { id } = yield* decodeCustomerId(input);
   return yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const customer = yield* tx.one(tables.synza_customer.where({ customerId: id }));
-      if (Option.isNone(customer)) return null;
+      if (Option.isNone(customer) || (expectedId !== undefined && customer.value.id !== expectedId))
+        return null;
       const now = yield* DateTime.nowAsDate;
       return yield* summary(tx, tables, customer.value, now, observations);
     }),

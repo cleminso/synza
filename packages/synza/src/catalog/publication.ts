@@ -14,12 +14,12 @@ import { mappingReadiness, missingChoices, selectVersion } from "./selection.ts"
 import type { AcceptedMappings, MappingConflict } from "./selection.ts";
 import type { BillingChoice } from "./versions.ts";
 
-// @lat: [[stripe#Configuration and preview]]
+// @lat: [[publishCatalog#Before push]]
 export const publishCatalog = Effect.fnUntraced(function* (
   context: Context,
   declarations: readonly Plan[],
   currency: Currency,
-  options: { readonly approve: (preview: CatalogPreview) => boolean | Promise<boolean> },
+  options: PublicationApproval,
 ): Effect.fn.Return<
   PublicationResult,
   | InvalidCatalog
@@ -250,7 +250,10 @@ interface PlanPreview {
   readonly refusals: readonly string[];
 }
 
-interface CatalogPreview {
+export interface PublicationApproval {
+  readonly approve: (preview: CatalogPreview) => boolean | Promise<boolean>;
+}
+export interface CatalogPreview {
   readonly storage: StorageIdentity;
   readonly destination: string;
   readonly currency: Currency;
@@ -289,7 +292,7 @@ type PublicationVersion =
       readonly reason: string;
     };
 
-type PublicationResult =
+export type PublicationResult =
   | {
       readonly status: "refused";
       readonly refusals: readonly string[];

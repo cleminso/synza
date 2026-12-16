@@ -6,17 +6,16 @@ import type { JazzDb } from "jazz-tools/effect";
 import { feature, plan } from "synza/catalog";
 import type { Plan } from "synza/catalog";
 
+import { catalogProvider } from "#catalog/provider.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
-import { purchaseProvider } from "#purchase/provider.ts";
 import { apiVersion } from "#setup/protocol.ts";
 import { subscriptionProvider } from "#subscription/preparation.ts";
-import { webhooks } from "#webhook/events.ts";
+import { handleWebhook } from "#webhook/events.ts";
 
 import { retainCatalog } from "../../../synza/src/catalog/retention.ts";
 import { saveCustomer } from "../../../synza/src/customer/save.ts";
-import { purchases } from "../../../synza/src/purchase/operations.ts";
-import { subscriptions } from "../../../synza/src/subscription/start.ts";
+import { subscribe as subscribePlan } from "../../../synza/src/subscription/start.ts";
 import { memoryDatabase } from "../../../synza/test/jazz/memory.ts";
 import { stripeClient } from "../customer/client.ts";
 
@@ -33,7 +32,6 @@ export const go = plan({
   prices: [{ amount: 4, interval: "month" }],
   includes: [credits({ limit: 30, reset: "week" })],
 });
-const policy = { approvedReturnOrigins: [] };
 export const usage = { customerId: "org", featureId: "credits", amount: 4 };
 export const setup = Effect.fnUntraced(function* (db: JazzDb, plans: readonly Plan[]) {
   const [offer] = yield* retainCatalog(db, app, plans, "usd");
@@ -56,6 +54,7 @@ export const setup = Effect.fnUntraced(function* (db: JazzDb, plans: readonly Pl
     }),
   );
   const metadata = { synza_subscription_id: "" };
+  const invoiceMetadata = { ...metadata };
   const item = {
     object: "subscription_item",
     id: "si_go",
@@ -93,7 +92,7 @@ export const setup = Effect.fnUntraced(function* (db: JazzDb, plans: readonly Pl
     billing_reason: "subscription_create",
     parent: {
       type: "subscription_details",
-      subscription_details: { subscription: "sub_go", metadata },
+      subscription_details: { subscription: "sub_go", metadata: invoiceMetadata },
     },
     status: "paid",
     created: 1,
@@ -184,12 +183,14 @@ export const setup = Effect.fnUntraced(function* (db: JazzDb, plans: readonly Pl
     if (method === "POST" && path === "/v1/subscriptions") {
       state.creates++;
       metadata.synza_subscription_id = body.get("metadata[synza_subscription_id]") ?? "";
+      invoiceMetadata.synza_subscription_id = metadata.synza_subscription_id;
       return state.createResponse();
     }
     if (method === "POST" && path === "/v1/checkout/sessions") {
       checkout.requests.push(body);
       metadata.synza_subscription_id =
         body.get("subscription_data[metadata][synza_subscription_id]") ?? "";
+      invoiceMetadata.synza_subscription_id = metadata.synza_subscription_id;
       session.client_reference_id = body.get("client_reference_id") ?? "";
       return checkout.create();
     }
@@ -207,13 +208,28 @@ export const setup = Effect.fnUntraced(function* (db: JazzDb, plans: readonly Pl
     if (path === "/v1/payment_intents/pi_go") return state.intentResponse();
     throw new Error(`Unexpected ${method} ${path}`);
   });
+  const notifications: string[] = [];
+  const notify = (id: string) =>
+    Effect.sync(() => {
+      notifications.push(id);
+    });
   const subscribe = (input: Record<string, unknown>, database = db, declarations = plans) =>
-    subscriptions(database, app, declarations, "usd", subscriptionProvider(database, app, client), {
-      approvedReturnOrigins: checkout.origins,
-    }).subscribe({ customerId: "org", ...input });
+    subscribePlan(
+      {
+        db: database,
+        tables: app,
+        plans: declarations,
+        currency: "usd",
+        provider: {
+          catalog: catalogProvider(app, client),
+          subscription: subscriptionProvider({ db: database, tables: app, stripe: client }),
+        },
+        destinations: { approvedReturnOrigins: checkout.origins, returnUrlBase: undefined },
+        notify,
+      },
+      { customerId: "org", ...input },
+    );
   const deliver = (id: string, type: string, database = db) => {
-    const provider = purchaseProvider(database, app, client);
-    const ops = purchases(database, app, plans, "usd", provider, policy);
     const secret = "whsec_go";
     const object = type.startsWith("checkout.")
       ? session
@@ -229,16 +245,21 @@ export const setup = Effect.fnUntraced(function* (db: JazzDb, plans: readonly Pl
       data: { object },
     });
     const signature = client.webhooks.generateTestHeaderString({ payload: body, secret });
-    return webhooks(
-      database,
-      app,
-      client,
-      { secret, livemode: false, account: "acct_go" },
-      { event: provider.event, complete: ops.complete },
-    ).handleWebhook(body, signature);
+    return handleWebhook(
+      {
+        db: database,
+        tables: app,
+        stripe: client,
+        webhook: { secret, livemode: false, account: "acct_go" },
+        notify,
+      },
+      body,
+      signature,
+    );
   };
   return {
     db,
+    notifications,
     customerId: owner.id,
     checkout,
     subscribe,

@@ -247,7 +247,16 @@ it.effect.each(["invoice.paid", "customer.subscription.created", "checkout.sessi
   "%s recovers lost Checkout through the original Session",
   (event) =>
     Effect.gen(function* () {
-      const { db, startCheckout, deliver, checkout, subscription, metadata } = yield* fixture;
+      const {
+        db,
+        startCheckout,
+        deliver,
+        checkout,
+        subscription,
+        metadata,
+        notifications,
+        customerId,
+      } = yield* fixture;
       checkout.create = apiError;
       assert.strictEqual(
         (yield* Effect.flip(startCheckout(input)))._tag,
@@ -274,10 +283,13 @@ it.effect.each(["invoice.paid", "customer.subscription.created", "checkout.sessi
       assert.strictEqual((yield* startCheckout({})).status, "pending");
       assert.isEmpty(yield* db.all(app.synza_entitlement));
       subscription.status = "active";
+      assert.isEmpty(notifications);
       yield* deliver("evt_second", "checkout.session.completed");
+      assert.deepStrictEqual(notifications, [customerId]);
       yield* report(db, app, [], usage);
       yield* deliver("evt_third", "invoice.paid");
       yield* deliver("evt_second", "checkout.session.completed");
+      assert.deepStrictEqual(notifications, [customerId]);
       const grants = yield* db.all(app.synza_entitlement);
       assert.lengthOf(grants, 1);
       assert.deepInclude(grants[0], {
@@ -301,17 +313,24 @@ it.effect("missing and ambiguous Session evidence cannot close or restart Checko
   Effect.gen(function* () {
     const { db, startCheckout, checkout } = yield* fixture;
     checkout.create = apiError;
-    yield* Effect.flip(startCheckout(input));
+    assert.strictEqual((yield* Effect.flip(startCheckout(input)))._tag, "CheckoutDispatchUnknown");
     const { session } = checkout;
     for (const matches of [[], [session, { ...session, id: "cs_second" }]]) {
       checkout.list = () => list(matches);
-      yield* Effect.flip(startCheckout({}));
+      assert.deepInclude(yield* Effect.flip(startCheckout({})), {
+        _tag: "UnresolvedCheckout",
+        reason: matches.length ? "ambiguous" : "missing",
+        subscriptionId: session.client_reference_id,
+      });
       assert.lengthOf(yield* db.all(app.synza_subscription.where({ phase: "pending" })), 1);
     }
     checkout.list = () => list([session]);
     session.status = "expired";
     session.payment_status = "paid";
-    yield* Effect.flip(startCheckout({}));
+    assert.deepInclude(yield* Effect.flip(startCheckout({})), {
+      _tag: "InvalidStripeResponse",
+      field: "Checkout settlement",
+    });
     assert.lengthOf(yield* db.all(app.synza_subscription.where({ phase: "pending" })), 1);
     session.payment_status = "unpaid";
     assert.strictEqual((yield* Effect.flip(startCheckout({})))._tag, "ClosedStart");
@@ -385,7 +404,16 @@ it.effect.each([
         session.subscription = null;
         break;
     }
-    yield* Effect.flip(deliver("evt_bad", "invoice.paid"));
+    const mismatch = { _tag: "CheckoutMismatch", field: "Session ownership or selection" } as const;
+    const expected = {
+      owner: mismatch,
+      reference: mismatch,
+      mode: mismatch,
+      "Session Price": { _tag: "CheckoutMismatch", field: "line items" },
+      "applied Price": { _tag: "DirectMismatch", field: "applied terms" },
+      subscription: { _tag: "InvalidStripeResponse", field: "linked Subscription" },
+    } as const;
+    assert.deepInclude(yield* Effect.flip(deliver("evt_bad", "invoice.paid")), expected[field]);
     assert.isEmpty(yield* db.all(app.synza_entitlement));
     assert.isEmpty(yield* db.all(app.synza_stripe_webhook_event.where({ status: "processed" })));
     assert.lengthOf(yield* db.all(app.synza_subscription.where({ phase: "pending" })), 1);

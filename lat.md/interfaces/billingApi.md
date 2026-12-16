@@ -145,7 +145,7 @@ Server results preserve native types. Hosts own JSON encoding for their own rout
 
 Return financial query amounts and allowance quantities as native `bigint` without server-side conversion. [[subscription#Subscription results]] defines the separate JSON-compatible interaction invoice.
 
-For subscriptions and purchases, `interaction_required` means the Customer can continue the original payment. A usable hosted URL or `requiredAction` is sufficient. For Stripe SDK authentication, the action is:
+For subscriptions and purchases, `interaction_required` means the Customer can continue the original payment. A usable hosted URL or `requiredAction` is sufficient. The provider defines the action type. `@synza/stripe` exports this action for Stripe SDK authentication:
 
 ```ts
 type StripeAuthenticationAction = {

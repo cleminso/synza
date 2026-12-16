@@ -1,15 +1,13 @@
 /* Validate purchase commands and read requests. */
-import { Data, Effect, Redacted, Schema } from "effect";
+import { Data, Effect, Redacted, Schema, Struct } from "effect";
+
+import { purchaseFields } from "#api/commands.ts";
 
 const customerId = Schema.NonEmptyString;
-const key = Schema.Struct({ customerId, purchaseId: Schema.String.check(Schema.isUUID()) });
+const key = Schema.Struct({ customerId, purchaseId: purchaseFields.purchaseId });
 const command = Schema.Struct({
   customerId,
-  planId: Schema.optional(Schema.NonEmptyString),
-  purchaseId: Schema.optional(key.fields.purchaseId),
-  forceCheckout: Schema.optional(Schema.Boolean),
-  successUrl: Schema.optional(Schema.String),
-  cancelUrl: Schema.optional(Schema.String),
+  ...Struct.map(purchaseFields, Schema.optional),
 });
 const page = Schema.Struct({
   customerId,

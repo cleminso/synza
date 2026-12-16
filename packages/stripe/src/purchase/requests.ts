@@ -2,8 +2,6 @@
 import { Data, Effect, Option, Redacted, Result } from "effect";
 import Stripe from "stripe";
 
-import type { PurchaseTerms } from "synza/plugin";
-
 import type { DispatchRoute } from "#payment-method/route.ts";
 import { options, stripeError } from "#setup/protocol.ts";
 import { id, invalidResponse, read } from "#setup/read.ts";
@@ -247,7 +245,11 @@ export interface Links {
 }
 
 export type Payment = {
-  readonly terms: PurchaseTerms;
+  readonly terms: {
+    readonly purchaseId: string;
+    readonly currency: string;
+    readonly amount: bigint;
+  };
   readonly stripeCustomerId: string;
 } & ({ readonly route: "direct" } | { readonly route: "checkout"; readonly stripePriceId: string });
 

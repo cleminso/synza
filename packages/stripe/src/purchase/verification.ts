@@ -2,9 +2,8 @@
 import { Array, Data, Effect, Option, Result } from "effect";
 import type Stripe from "stripe";
 
-import type { PaymentState } from "synza/plugin";
-
 import { authenticationAction } from "#payment-method/authentication.ts";
+import type { StripeAuthenticationAction } from "#payment-method/authentication.ts";
 import { id, invalidResponse, paymentUrl } from "#setup/read.ts";
 import type { InvalidStripeResponse } from "#setup/read.ts";
 
@@ -43,7 +42,21 @@ export const observe = Effect.fnUntraced(function* (
 });
 
 type Verification<A> = Result.Result<A, PaymentMismatch | InvalidStripeResponse>;
-export type StripePaymentState = PaymentState<ReturnType<typeof authenticationAction>>;
+export type StripePaymentState =
+  | { readonly status: "settled" }
+  | { readonly status: "pending" }
+  | { readonly status: "payment_required" }
+  | {
+      readonly status: "interaction_required";
+      readonly continuation:
+        | {
+            readonly _tag: "Checkout";
+            readonly paymentUrl: string;
+            readonly successUrl: string;
+            readonly cancelUrl: string;
+          }
+        | { readonly _tag: "Authentication"; readonly requiredAction: StripeAuthenticationAction };
+    };
 
 function directState(
   intent: Stripe.PaymentIntent,

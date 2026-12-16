@@ -5,18 +5,38 @@ import { JazzError } from "jazz-tools/effect";
 import type { JazzDb } from "jazz-tools/effect";
 
 import { feature, plan } from "synza/catalog";
+import type { Plan } from "synza/catalog";
 
 import { retainCatalog } from "#catalog/retention.ts";
 import { getCustomer } from "#customer/read.ts";
 import { saveCustomer } from "#customer/save.ts";
 import { check, report } from "#entitlement/usage.ts";
+import { app } from "#jazz/bindings/jazz.generated.ts";
+import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
+import type { SubscriptionProvider } from "#subscription/paidStart.ts";
+import { subscribe } from "#subscription/start.ts";
 
-import { free, selectFreePlan } from "../customer/free.ts";
+import { free } from "../customer/free.ts";
 import { beforeFirstCommit } from "../jazz/beforeFirstCommit.ts";
-import { app, database } from "../jazz/memory.ts";
+import { memoryDatabase } from "../jazz/memory.ts";
 
-const basic = { ...free, default: false };
+const database = memoryDatabase({ app, permissions });
+const unexpected = (): never => assert.fail("Free Start attempted payment");
+const subscription: SubscriptionProvider<never, never> = {
+  boundRoute: unexpected,
+  prepareRoute: unexpected,
+  continuePayment: unexpected,
+};
+const provider = {
+  catalog: { mappings: () => Effect.succeed([]), synchronize: unexpected },
+  subscription,
+};
+function context(db: JazzDb, plans: readonly Plan[]) {
+  return { db, tables: app, plans, currency: "usd", destinations: policy, provider } as const;
+}
+
 const credits = feature({ id: "credits", kind: "metered", unit: "credit" });
+const basic = { ...free, default: false };
 const next = plan({
   id: "next",
   group: "base",
@@ -24,7 +44,7 @@ const next = plan({
 });
 const request = { customerId: "org", planId: basic.id };
 const usage = { customerId: "org", featureId: "credits" };
-const policy = { approvedReturnOrigins: ["https://app.example"] };
+const policy = { approvedReturnOrigins: ["https://app.example"], returnUrlBase: undefined };
 const fixture = Effect.gen(function* () {
   const db = yield* database;
   const [version] = yield* retainCatalog(db, app, [basic], "usd");
@@ -48,7 +68,7 @@ it.effect(
       const { db, customer, planVersionId } = yield* fixture;
       const moved = { ...basic, group: "other", includes: [] };
       yield* retainCatalog(db, app, [moved], "usd");
-      const accepted = yield* selectFreePlan(db, app, [basic], "usd", policy, {
+      const accepted = yield* subscribe(context(db, [basic]), {
         ...request,
         forceCheckout: false,
         timing: "periodEnd",
@@ -74,7 +94,7 @@ it.effect(
       });
       yield* TestClock.adjust("1 hour");
       for (const plans of [[moved], []]) {
-        const repeated = yield* selectFreePlan(db, app, plans, "usd", policy, request);
+        const repeated = yield* subscribe(context(db, plans), request);
         assert.deepStrictEqual(repeated, accepted);
       }
       const after = yield* state(db);
@@ -89,7 +109,7 @@ it.effect("rejects paid inputs and unapproved navigation on Start and no-op", ()
   Effect.gen(function* () {
     const { db } = yield* fixture;
     for (const current of [false, true]) {
-      if (current) yield* selectFreePlan(db, app, [basic], "usd", policy, request);
+      if (current) yield* subscribe(context(db, [basic]), request);
       const before = yield* state(db);
       for (const input of [
         { interval: "month" },
@@ -97,9 +117,7 @@ it.effect("rejects paid inputs and unapproved navigation on Start and no-op", ()
         { forceCheckout: true },
         { cancelUrl: "https://other.example" },
       ]) {
-        const error = yield* Effect.flip(
-          selectFreePlan(db, app, [basic], "usd", policy, { ...request, ...input }),
-        );
+        const error = yield* Effect.flip(subscribe(context(db, [basic]), { ...request, ...input }));
         assert.strictEqual(
           error._tag,
           "cancelUrl" in input ? "ReturnOriginDenied" : "InvalidFreeSelection",
@@ -116,13 +134,13 @@ it.effect("requires an existing Customer and a matching ready Free offer", () =>
   Effect.gen(function* () {
     const { db } = yield* fixture;
     const missing = yield* Effect.flip(
-      selectFreePlan(db, app, [basic], "usd", policy, { ...request, customerId: "missing" }),
+      subscribe(context(db, [basic]), { ...request, customerId: "missing" }),
     );
     assert.strictEqual(missing._tag, "MissingCustomer");
     const paid = plan({ id: basic.id, prices: [{ amount: 5, interval: "month" }] });
     yield* retainCatalog(db, app, [paid], "usd");
     for (const plans of [[], [paid], [{ ...basic, includes: [] }]]) {
-      const error = yield* Effect.flip(selectFreePlan(db, app, plans, "usd", policy, request));
+      const error = yield* Effect.flip(subscribe(context(db, plans), request));
       assert.strictEqual(error._tag, "UnavailablePlan");
     }
     const after = yield* state(db);
@@ -147,7 +165,7 @@ it.effect("does not start over a current source, pending payment or selected Fre
     );
     const blocked = Effect.gen(function* () {
       const before = yield* state(db);
-      const error = yield* Effect.flip(selectFreePlan(db, app, [basic], "usd", policy, request));
+      const error = yield* Effect.flip(subscribe(context(db, [basic]), request));
       assert.strictEqual(error._tag, "StartConflict");
       const after = yield* state(db);
       assert.deepStrictEqual(after, before);
@@ -178,7 +196,7 @@ it.effect("does not start over a current source, pending payment or selected Fre
     yield* blocked;
     const moved = { ...basic, group: "other" };
     yield* retainCatalog(db, app, [moved], "usd");
-    const fallback = yield* Effect.flip(selectFreePlan(db, app, [moved], "usd", policy, request));
+    const fallback = yield* Effect.flip(subscribe(context(db, [moved]), request));
     assert.strictEqual(fallback._tag, "StartConflict");
   }),
 );
@@ -187,7 +205,7 @@ it.effect("does not start over a current source, pending payment or selected Fre
 it.effect("does not treat a Free source awaiting paid Start as an idle assignment", () =>
   Effect.gen(function* () {
     const { db, customer } = yield* fixture;
-    yield* selectFreePlan(db, app, [basic], "usd", policy, request);
+    yield* subscribe(context(db, [basic]), request);
     const [source] = yield* db.all(app.synza_subscription);
     const paid = plan({ id: "paid", group: "base", prices: [{ amount: 5, interval: "month" }] });
     const [version] = yield* retainCatalog(db, app, [paid, next], "usd");
@@ -203,9 +221,7 @@ it.effect("does not treat a Free source awaiting paid Start as an idle assignmen
     );
     const before = yield* state(db);
     for (const planId of [basic.id, next.id]) {
-      const error = yield* Effect.flip(
-        selectFreePlan(db, app, [next], "usd", policy, { ...request, planId }),
-      );
+      const error = yield* Effect.flip(subscribe(context(db, [next]), { ...request, planId }));
       assert.strictEqual(error._tag, "StartConflict");
     }
     const after = yield* state(db);
@@ -236,8 +252,7 @@ it.effect("ignores closed and ended history and keeps independent ungrouped Plan
     yield* TestClock.adjust("1 hour");
     const plans = [basic, plan({ id: "a" }), plan({ id: "b" })];
     yield* retainCatalog(db, app, plans, "usd");
-    for (const { id } of plans)
-      yield* selectFreePlan(db, app, plans, "usd", policy, { ...request, planId: id });
+    for (const { id } of plans) yield* subscribe(context(db, plans), { ...request, planId: id });
     const summary = yield* getCustomer(db, app, { id: "org" });
     assert.deepStrictEqual(summary?.subscriptions.map((row) => row.planId).sort(), [
       "a",
@@ -258,8 +273,8 @@ it.effect("replaces A → B → A with Fresh grants anchored to each activation"
     });
     const [retained] = yield* retainCatalog(db, app, [next, extra], "usd");
     const nextVersionId = Result.getOrThrow(retained).planVersionId;
-    yield* selectFreePlan(db, app, [basic], "usd", policy, request);
-    yield* selectFreePlan(db, app, [extra], "usd", policy, { ...request, planId: extra.id });
+    yield* subscribe(context(db, [basic]), request);
+    yield* subscribe(context(db, [extra]), { ...request, planId: extra.id });
     const spent = yield* report(db, app, [], { ...usage, amount: 4 });
     assert.deepStrictEqual(spent, { success: true, consumed: 4n });
     const before = yield* state(db);
@@ -274,7 +289,7 @@ it.effect("replaces A → B → A with Fresh grants anchored to each activation"
     assert.notStrictEqual(Result.getOrThrow(published).planVersionId, planVersionId);
     const hour = 3600000;
     yield* TestClock.adjust("1 hour");
-    const changed = yield* selectFreePlan(db, app, [moved, next, extra], "usd", policy, {
+    const changed = yield* subscribe(context(db, [moved, next, extra]), {
       ...request,
       planId: next.id,
     });
@@ -299,7 +314,7 @@ it.effect("replaces A → B → A with Fresh grants anchored to each activation"
     assert.deepStrictEqual(access, { allowed: true, balance: { remaining: 27n } });
 
     yield* TestClock.adjust("1 hour");
-    const back = yield* selectFreePlan(db, app, [basic], "usd", policy, request);
+    const back = yield* subscribe(context(db, [basic]), request);
     assert.deepStrictEqual(back, { status: "accepted", paymentUrl: null });
     const after = yield* state(db);
     assert.deepInclude(after.assignments, unrelated);
@@ -358,25 +373,29 @@ it.effect.each([false, true])(
       const { db } = yield* fixture;
       if (replacement) {
         yield* retainCatalog(db, app, [next], "usd");
-        yield* selectFreePlan(db, app, [next], "usd", policy, { ...request, planId: next.id });
+        yield* subscribe(context(db, [next]), { ...request, planId: next.id });
       }
       let committed: Effect.Success<ReturnType<typeof state>> | undefined;
       const compete = Effect.gen(function* () {
-        const first = yield* selectFreePlan(db, app, [basic], "usd", policy, request);
+        const first = yield* subscribe(context(db, [basic]), request);
         assert.deepStrictEqual(first, { status: "accepted", paymentUrl: null });
         const spent = yield* report(db, app, [], { ...usage, amount: 3 });
         assert.deepStrictEqual(spent, { success: true, consumed: 3n });
         committed = yield* state(db);
       });
-      const result = yield* selectFreePlan(
-        beforeFirstCommit(db, compete),
-        app,
-        [basic],
-        "usd",
-        policy,
+      const notified: string[] = [];
+      const result = yield* subscribe(
+        {
+          ...context(beforeFirstCommit(db, compete), [basic]),
+          notify: (id) =>
+            Effect.sync(() => {
+              notified.push(id);
+            }),
+        },
         request,
       );
       assert.deepStrictEqual(result, { status: "accepted", paymentUrl: null });
+      assert.isEmpty(notified);
       const after = yield* state(db);
       assert.deepStrictEqual(after, committed);
       const { assignments, grants, activity } = after;
@@ -392,23 +411,26 @@ it.effect.each([false, true])(
 // @lat: [[subscription#New subscriptions#Plan selection]]
 it.effect("replaces the current Group assignment after a competing change", () =>
   Effect.gen(function* () {
-    const { db } = yield* fixture;
+    const { db, customer } = yield* fixture;
     const third = plan({ id: "third", group: "base" });
     const [second, last] = yield* retainCatalog(db, app, [next, third], "usd");
-    yield* selectFreePlan(db, app, [basic], "usd", policy, request);
+    yield* subscribe(context(db, [basic]), request);
     const compete = Effect.gen(function* () {
-      const first = yield* selectFreePlan(db, app, [next], "usd", policy, {
+      const first = yield* subscribe(context(db, [next]), {
         ...request,
         planId: next.id,
       });
       assert.deepStrictEqual(first, { status: "accepted", paymentUrl: null });
     });
-    const result = yield* selectFreePlan(
-      beforeFirstCommit(db, compete),
-      app,
-      [third],
-      "usd",
-      policy,
+    const notified: string[] = [];
+    const result = yield* subscribe(
+      {
+        ...context(beforeFirstCommit(db, compete), [third]),
+        notify: (id) =>
+          Effect.sync(() => {
+            notified.push(id);
+          }),
+      },
       {
         ...request,
         planId: third.id,
@@ -416,6 +438,7 @@ it.effect("replaces the current Group assignment after a competing change", () =
     );
     assert.deepStrictEqual(result, { status: "accepted", paymentUrl: null });
     const { assignments, activity } = yield* state(db);
+    assert.deepStrictEqual(notified, [customer.id]);
     const secondVersionId = Result.getOrThrow(second).planVersionId;
     const middle = assignments.find((row) => row.planVersionId === secondVersionId);
     assert.isDefined(middle);
@@ -441,7 +464,7 @@ it.effect("never retries against a different native Customer", () =>
       yield* saveCustomer(db, app, [], "usd", { id: "org" });
     });
     const error = yield* Effect.flip(
-      selectFreePlan(beforeFirstCommit(db, replace), app, [basic], "usd", policy, request),
+      subscribe(context(beforeFirstCommit(db, replace), [basic]), request),
     );
     assert.strictEqual(error._tag, "ChangedCustomer");
     const after = yield* state(db);
@@ -457,7 +480,7 @@ it.effect.each([false, true])(
       const { db } = yield* fixture;
       if (replacement) {
         yield* retainCatalog(db, app, [next], "usd");
-        yield* selectFreePlan(db, app, [next], "usd", policy, { ...request, planId: next.id });
+        yield* subscribe(context(db, [next]), { ...request, planId: next.id });
       }
       const before = yield* state(db);
       const rejection = new JazzError({ operation: "insert", cause: "write failed" });
@@ -474,9 +497,7 @@ it.effect.each([false, true])(
             }),
           ),
       };
-      const failure = yield* Effect.flip(
-        selectFreePlan(failing, app, [basic], "usd", policy, request),
-      );
+      const failure = yield* Effect.flip(subscribe(context(failing, [basic]), request));
       assert.strictEqual(failure, rejection);
       const after = yield* state(db);
       assert.deepStrictEqual(after, before);

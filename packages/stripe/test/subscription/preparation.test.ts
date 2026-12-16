@@ -5,7 +5,8 @@ import type { JazzDb } from "jazz-tools/effect";
 
 import { feature, plan } from "synza/catalog";
 
-import { customerProvider } from "#customer/provider.ts";
+import { catalogProvider } from "#catalog/provider.ts";
+import { prepareDelete } from "#customer/provider.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 import { subscriptionProvider } from "#subscription/preparation.ts";
@@ -14,7 +15,7 @@ import { retainCatalog } from "../../../synza/src/catalog/retention.ts";
 import { deleteCustomer } from "../../../synza/src/customer/delete.ts";
 import { saveCustomer } from "../../../synza/src/customer/save.ts";
 import { check, report } from "../../../synza/src/entitlement/usage.ts";
-import { subscriptions } from "../../../synza/src/subscription/start.ts";
+import { prepareStart } from "../../../synza/src/subscription/start.ts";
 import { authorityClients } from "../../../synza/test/jazz/authority.ts";
 import { beforeFirstCommit } from "../../../synza/test/jazz/beforeFirstCommit.ts";
 import { memoryDatabase } from "../../../synza/test/jazz/memory.ts";
@@ -137,14 +138,20 @@ const setup = Effect.fnUntraced(function* (db: JazzDb) {
     currency: "usd" | "eur" = "usd",
     plans = [go, extra],
   ) =>
-    subscriptions(
-      database,
-      app,
-      plans,
-      currency,
-      subscriptionProvider(database, app, client),
-      policy,
-    ).prepareStart(request);
+    prepareStart(
+      {
+        db: database,
+        tables: app,
+        plans,
+        currency,
+        provider: {
+          catalog: catalogProvider(app, client),
+          subscription: subscriptionProvider({ db: database, tables: app, stripe: client }),
+        },
+        destinations: policy,
+      },
+      request,
+    );
   return { db, remote, start, version, owner, client };
 });
 const fixture = memoryDatabase({ app, permissions }).pipe(Effect.flatMap(setup));
@@ -270,7 +277,7 @@ it.effect("preparation binds the new Stripe Customer to the pending selection", 
     const [old] = yield* db.all(app.synza_stripe_customer);
     yield* db.serializableTransaction((tx) => tx.delete(app.synza_stripe_customer, old.id));
     const result = yield* start(db, input);
-    assert.deepInclude(result, { _tag: "Dispatch", route: "direct" });
+    assert(result._tag === "Dispatch" && result.route === "direct");
     const [mapping] = yield* db.all(app.synza_stripe_customer);
     assert.deepInclude(mapping, { customerId: owner.id, stripeCustomerId: "cus_org" });
     const [binding] = yield* db.all(app.synza_stripe_subscription);
@@ -485,11 +492,8 @@ it.effect.each(["selection", "preparation"] as const)(
     Effect.gen(function* () {
       const { db, start, client, remote, owner } = yield* fixture;
       const replace = Effect.gen(function* () {
-        yield* deleteCustomer(
-          db,
-          app,
-          { id: "org" },
-          customerProvider(db, app, client).prepareDelete,
+        yield* deleteCustomer(db, app, { id: "org" }, (tx, id) =>
+          prepareDelete(tx, app, client, id),
         );
         yield* saveCustomer(db, app, [], "usd", { id: "org" });
       });

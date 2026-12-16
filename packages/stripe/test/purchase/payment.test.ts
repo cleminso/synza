@@ -11,12 +11,14 @@ import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 import { purchaseProvider } from "#purchase/provider.ts";
 import { apiVersion } from "#setup/protocol.ts";
-import { webhooks } from "#webhook/events.ts";
+import { handleWebhook } from "#webhook/events.ts";
 
 import { publishCatalog } from "../../../synza/src/catalog/publication.ts";
 import { saveCustomer } from "../../../synza/src/customer/save.ts";
 import { check, report } from "../../../synza/src/entitlement/usage.ts";
-import { purchases } from "../../../synza/src/purchase/operations.ts";
+import type { PurchaseKey } from "../../../synza/src/purchase/input.ts";
+import { getPurchase, listPurchases, purchase } from "../../../synza/src/purchase/operations.ts";
+import type { PurchaseInput } from "../../../synza/src/purchase/operations.ts";
 import { memoryDatabase } from "../../../synza/test/jazz/memory.ts";
 import { stripeClient } from "../customer/client.ts";
 
@@ -75,62 +77,64 @@ function stripeShop() {
     intentResponse: (): Response | Promise<Response> => Response.json(intent),
     payments: new Array<Record<string, string>>(),
   };
-  const client = stripeClient((method, path, body) => {
-    shop.requests++;
-    switch (`${method} ${path}`) {
-      case "POST /v1/products":
-        return Response.json({ id: "prod_pack" });
-      case "POST /v1/prices":
-        return Response.json({ id: "price_pack" });
-      case "POST /v1/customers":
-        return Response.json({
-          object: "customer",
-          id: "cus_buyer",
-          metadata: { synza_customer_id: body.get("metadata[synza_customer_id]") },
-        });
-      case "GET /v1/customers/cus_buyer":
-        return Response.json({
-          object: "customer",
-          id: "cus_buyer",
-          invoice_settings: {
-            default_payment_method: shop.card
-              ? { object: "payment_method", id: "pm_card", type: "card", customer: "cus_buyer" }
-              : null,
-          },
-        });
-      case "POST /v1/payment_intents":
-        shop.payments.push(Object.fromEntries(body));
-        intent.metadata.synza_purchase_id = body.get("metadata[synza_purchase_id]") ?? "";
-        return Response.json(shop.loseResponse ? {} : intent);
-      case "POST /v1/checkout/sessions":
-        shop.payments.push(Object.fromEntries(body));
-        session.client_reference_id = body.get("client_reference_id") ?? "";
-        return Response.json(shop.loseResponse ? {} : session);
-      case "GET /v1/payment_intents/pi_pack":
-        if (shop.failIntentRead)
-          return Response.json(
-            { error: { type: "api_error", message: "Private read failure" } },
-            { status: 503 },
-          );
-        return shop.intentResponse();
-      case "GET /v1/payment_intents":
-        return Response.json({ object: "list", data: [intent], has_more: false });
-      case "GET /v1/checkout/sessions":
-        return Response.json({ object: "list", data: [session], has_more: false });
-      case "GET /v1/checkout/sessions/cs_pack":
-        return Response.json(session);
-      case "GET /v1/checkout/sessions/cs_pack/line_items":
-        return Response.json(items);
-      default:
-        throw new Error(`Unexpected Stripe request: ${method} ${path}`);
-    }
-  });
-  return { shop, client };
+  const connect = () =>
+    stripeClient((method, path, body) => {
+      shop.requests++;
+      switch (`${method} ${path}`) {
+        case "POST /v1/products":
+          return Response.json({ id: "prod_pack" });
+        case "POST /v1/prices":
+          return Response.json({ id: "price_pack" });
+        case "POST /v1/customers":
+          return Response.json({
+            object: "customer",
+            id: "cus_buyer",
+            metadata: { synza_customer_id: body.get("metadata[synza_customer_id]") },
+          });
+        case "GET /v1/customers/cus_buyer":
+          return Response.json({
+            object: "customer",
+            id: "cus_buyer",
+            invoice_settings: {
+              default_payment_method: shop.card
+                ? { object: "payment_method", id: "pm_card", type: "card", customer: "cus_buyer" }
+                : null,
+            },
+          });
+        case "POST /v1/payment_intents":
+          shop.payments.push(Object.fromEntries(body));
+          intent.metadata.synza_purchase_id = body.get("metadata[synza_purchase_id]") ?? "";
+          return Response.json(shop.loseResponse ? {} : intent);
+        case "POST /v1/checkout/sessions":
+          shop.payments.push(Object.fromEntries(body));
+          session.client_reference_id = body.get("client_reference_id") ?? "";
+          return Response.json(shop.loseResponse ? {} : session);
+        case "GET /v1/payment_intents/pi_pack":
+          if (shop.failIntentRead)
+            return Response.json(
+              { error: { type: "api_error", message: "Private read failure" } },
+              { status: 503 },
+            );
+          return shop.intentResponse();
+        case "GET /v1/payment_intents":
+          return Response.json({ object: "list", data: [intent], has_more: false });
+        case "GET /v1/checkout/sessions":
+          return Response.json({ object: "list", data: [session], has_more: false });
+        case "GET /v1/checkout/sessions/cs_pack":
+          return Response.json(session);
+        case "GET /v1/checkout/sessions/cs_pack/line_items":
+          return Response.json(items);
+        default:
+          throw new Error(`Unexpected Stripe request: ${method} ${path}`);
+      }
+    });
+  return { shop, connect };
 }
 
 const store = Effect.fnUntraced(function* (includes = [credits({ limit: 1000 })]) {
   const db = yield* memoryDatabase({ app, permissions });
-  const { shop, client } = stripeShop();
+  const { shop, connect } = stripeShop();
+  const client = connect();
   const plans = [plan({ id: "pack", prices: [{ amount: 2 }], includes })];
   yield* publishCatalog(
     {
@@ -145,10 +149,19 @@ const store = Effect.fnUntraced(function* (includes = [credits({ limit: 1000 })]
     { approve: () => true },
   );
   yield* saveCustomer(db, app, plans, "usd", { id: buyer.customerId });
-  const provider = purchaseProvider(db, app, client);
-  const ops = purchases(db, app, plans, "usd", provider, {
-    approvedReturnOrigins: ["https://shop.test"],
-  });
+  const context = (db: JazzDb, stripe = client) =>
+    ({
+      db,
+      tables: app,
+      plans,
+      currency: "usd",
+      provider: {
+        catalog: catalogProvider(app, stripe),
+        purchase: purchaseProvider({ db, tables: app, stripe }),
+      },
+      destinations: { approvedReturnOrigins: ["https://shop.test"], returnUrlBase: undefined },
+    }) as const;
+  const ctx = context(db);
   const deliver = (
     id: string,
     type = "payment_intent.succeeded",
@@ -173,25 +186,29 @@ const store = Effect.fnUntraced(function* (includes = [credits({ limit: 1000 })]
       payload: body,
       secret: options.signingSecret ?? secret,
     });
-    return webhooks(
-      options.database ?? db,
-      app,
-      client,
-      { secret, livemode: false, account: "acct_shop" },
-      { event: provider.event, complete: ops.complete },
-    ).handleWebhook(body, signature);
+    return handleWebhook(
+      {
+        tables: app,
+        stripe: client,
+        db: options.database ?? db,
+        webhook: { secret, livemode: false, account: "acct_shop" },
+      },
+      body,
+      signature,
+    );
   };
   return {
-    ...ops,
+    context,
+    connect,
+    purchase: (input: PurchaseInput) => purchase(ctx, input),
+    getPurchase: (input: PurchaseKey) => getPurchase(ctx, input),
     shop,
-    client,
-    plans,
     deliver,
     receipts: db.all(app.synza_stripe_webhook_event),
     db,
     access: check(db, app, plans, usage),
     spend: report(db, app, plans, { ...usage, amount: 30 }),
-    history: ops.listPurchases(buyer),
+    history: listPurchases(ctx, buyer),
     activity: db.all(app.synza_activity_log.where({ kind: "purchase.accepted" })),
     addCustomer: (id: string) => saveCustomer(db, app, plans, "usd", { id }),
   };
@@ -443,30 +460,27 @@ it.effect("duplicate deliveries and command replay never refill spent credits", 
 // @lat: [[purchase#Handle uncertain payment]]
 it.effect("a lost preparation verdict identifies the purchase without dispatch", () =>
   Effect.gen(function* () {
-    const { db, plans, client, shop, access } = yield* store();
-    const ops = purchases(
-      {
-        ...db,
-        serializableTransaction: (body) =>
-          db.serializableTransaction(body).pipe(
-            Effect.tap(() =>
-              Effect.gen(function* () {
-                if ((yield* db.all(app.synza_purchase)).length)
-                  return yield* new JazzError({
-                    operation: "serializableTransaction",
-                    cause: "lost",
-                  });
-              }),
+    const { db, context, shop, access } = yield* store();
+    const failure = yield* Effect.flip(
+      purchase(
+        context({
+          ...db,
+          serializableTransaction: (body) =>
+            db.serializableTransaction(body).pipe(
+              Effect.tap(() =>
+                Effect.gen(function* () {
+                  if ((yield* db.all(app.synza_purchase)).length)
+                    return yield* new JazzError({
+                      operation: "serializableTransaction",
+                      cause: "lost",
+                    });
+                }),
+              ),
             ),
-          ),
-      },
-      app,
-      plans,
-      "usd",
-      purchaseProvider(db, app, client),
-      { approvedReturnOrigins: [] },
+        }),
+        buy,
+      ),
     );
-    const failure = yield* Effect.flip(ops.purchase(buy));
     const rows = yield* db.all(app.synza_purchase);
     assert.lengthOf(rows, 1);
     assert.deepInclude(failure, {
@@ -530,23 +544,22 @@ it.effect.each(["direct", "checkout"] as const)("does not retain a blank %s paym
 // @lat: [[purchase#Buy a Plan]]
 it.effect("a rejected link write keeps the Stripe ID without repeating payment", () =>
   Effect.gen(function* () {
-    const { db, plans, client, shop, access } = yield* store();
+    const { db, context, connect, shop, access, activity } = yield* store();
     const rejection = new JazzWriteRejected({
       transactionId: "tx",
       code: "denied",
       reason: "rejected",
     });
-    const provider = purchaseProvider(
-      {
-        ...db,
-        serializableTransaction: (body) =>
-          shop.payments.length ? Effect.fail(rejection) : db.serializableTransaction(body),
-      },
-      app,
-      client,
+    const failure = yield* Effect.flip(
+      purchase(
+        context({
+          ...db,
+          serializableTransaction: (body) =>
+            shop.payments.length ? Effect.fail(rejection) : db.serializableTransaction(body),
+        }),
+        buy,
+      ),
     );
-    const ops = purchases(db, app, plans, "usd", provider, { approvedReturnOrigins: [] });
-    const failure = yield* Effect.flip(ops.purchase(buy));
     if (failure._tag !== "PaymentLinksFailed") return assert.fail("Expected a link write failure");
     assert.strictEqual(failure.outcome, "not_saved");
     assert.deepStrictEqual(failure.links.intentId, Option.some("pi_pack"));
@@ -554,6 +567,16 @@ it.effect("a rejected link write keeps the Stripe ID without repeating payment",
     assert.notInclude(JSON.stringify(failure), "denied");
     assert.lengthOf(shop.payments, 1);
     assert.isFalse((yield* access).allowed);
+    const { purchaseId } = failure;
+    const bindings = db.all(app.synza_stripe_purchase.where({ purchaseId }));
+    assert.isNull((yield* bindings)[0].stripePaymentIntentId);
+    Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
+    const result = yield* purchase(context(db, connect()), { ...buyer, purchaseId });
+    assert.deepInclude(result, { purchaseId, status: "accepted" });
+    assert.deepInclude((yield* bindings)[0], { stripePaymentIntentId: "pi_pack", amount: 200n });
+    assert.lengthOf(shop.payments, 1);
+    assert.lengthOf(yield* activity, 1);
+    assert.deepStrictEqual((yield* access).balance, { remaining: 1000n });
   }),
 );
 
@@ -562,10 +585,12 @@ it.effect.each(["direct", "checkout"] as const)(
   "lost %s response: concurrent recovery keeps the route",
   (route) =>
     Effect.gen(function* () {
-      const { purchase, shop, activity, access } = yield* store();
+      const { context, connect, shop, activity, access, db } = yield* store();
       shop.loseResponse = true;
       shop.card = route === "direct";
-      const failure = yield* Effect.flip(purchase({ ...checkout, forceCheckout: false }));
+      const failure = yield* Effect.flip(
+        purchase(context(db), { ...checkout, forceCheckout: false }),
+      );
       if (failure._tag !== "PaymentDispatchUnknown")
         return assert.fail("Expected a recoverable purchase");
       const { purchaseId } = failure;
@@ -573,9 +598,22 @@ it.effect.each(["direct", "checkout"] as const)(
       if (route === "direct")
         Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
       else Object.assign(shop.session, { status: "complete", payment_status: "paid" });
-      const resume = purchase({ ...buyer, purchaseId, forceCheckout: route === "direct" });
-      const results = yield* Effect.all([resume, resume], { concurrency: 2 });
+      const resume = { ...buyer, purchaseId, forceCheckout: route === "direct" };
+      const results = yield* Effect.forEach(
+        [connect(), connect()],
+        (stripe) => purchase(context(db, stripe), resume),
+        { concurrency: 2 },
+      );
       for (const result of results) assert.deepInclude(result, { purchaseId, status: "accepted" });
+      const bindings = yield* db.all(app.synza_stripe_purchase);
+      assert.lengthOf(bindings, 1);
+      assert.deepInclude(bindings[0], {
+        purchaseId,
+        paymentRoute: route,
+        stripePaymentIntentId: route === "direct" ? "pi_pack" : null,
+        stripeCheckoutSessionId: route === "checkout" ? "cs_pack" : null,
+        amount: route === "direct" ? 200n : null,
+      });
       assert.lengthOf(shop.payments, 1);
       assert.lengthOf(yield* activity, 1);
       assert.deepStrictEqual((yield* access).balance, { remaining: 1000n });
