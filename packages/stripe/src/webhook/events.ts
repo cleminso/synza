@@ -1,113 +1,97 @@
 /* Verify Stripe deliveries and route supported events. */
-import { Data, Effect, Redacted, Schema } from "effect";
-import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
-import Stripe from "stripe";
+import { Data, Effect, Redacted } from "effect";
+
+import { acceptPayment } from "synza/provider";
 
 import { invoiceObservations } from "#invoice/observation.ts";
-import type { InvoiceTables } from "#invoice/observation.ts";
-import { apiVersion } from "#setup/protocol.ts";
-import type { DirectTables } from "#subscription/direct.ts";
+import { verifyPayment } from "#purchase/provider.ts";
+import { locate } from "#purchase/requests.ts";
+import type { StripeContext } from "#setup/context.ts";
 import { subscriptionEvents } from "#subscription/events.ts";
 
 import { processWebhook } from "./processing.ts";
+import { verifyDelivery, decodeResource, InvalidDelivery } from "./verification.ts";
+import type { Delivery } from "./verification.ts";
 
-export function webhooks<A, E, F>(
-  db: JazzDb,
-  tables: DirectTables & InvoiceTables,
-  client: Stripe,
-  config: { readonly secret: string; readonly livemode: boolean; readonly account: string },
-  purchases: {
-    readonly event: (
-      kind: "payment_intent" | "checkout.session",
-      id: string,
-    ) => Effect.Effect<A, E>;
-    readonly complete: (tx: JazzTransaction, evidence: A) => Effect.Effect<unknown, F>;
-  },
+type Context = StripeContext & {
+  readonly webhook: {
+    readonly secret: string;
+    readonly account: string;
+    readonly livemode: boolean;
+  };
+};
+
+// @lat: [[webhookProcessing#Delivery verification]]
+export const webhookRequest = Effect.fnUntraced(function* (ctx: Context, request: Request) {
+  const signature = request.headers.get("Stripe-Signature") ?? "";
+  const body = yield* Effect.tryPromise({
+    try: async () =>
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+        await request.arrayBuffer(),
+      ),
+    catch: () => new InvalidDelivery({ reason: { _tag: "Body" } }),
+  });
+  yield* handleWebhook(ctx, body, signature);
+});
+
+// @lat: [[webhookProcessing#Delivery verification]]
+export const handleWebhook = Effect.fnUntraced(function* (
+  ctx: Context,
+  body: string,
+  signature: string,
 ) {
-  const { invoiceEvent, displayInvoice } = invoiceObservations(db, tables);
-  const { startEvent } = subscriptionEvents(db, tables, client, displayInvoice);
+  const event = yield* verifyDelivery(ctx.stripe, ctx.webhook, body, signature);
+  return yield* dispatchEvent(ctx, event);
+});
 
-  // @lat: [[webhookProcessing#Delivery verification]]
-  const handleWebhook = Effect.fnUntraced(function* (body: string, signature: string) {
-    const event = yield* verifyDelivery(body, signature);
-    return yield* dispatchEvent(event);
-  });
-
-  const verifyDelivery = Effect.fnUntraced(function* (body: string, signature: string) {
-    const verifier = client.webhooks.signature;
-    if (!verifier) return yield* Effect.die(new Error("Missing Stripe signature verifier"));
-    const verified = yield* Effect.tryPromise({
-      try: () => verifier.verifyHeaderAsync(body, signature, config.secret),
-      catch: (error) => {
-        if (error instanceof Stripe.errors.StripeSignatureVerificationError)
-          return new InvalidWebhookSignature();
-        throw error;
-      },
+// @lat: [[webhook#Supported events]]
+const dispatchEvent = Effect.fnUntraced(function* (ctx: Context, event: Delivery) {
+  const { db, tables, stripe: client } = ctx;
+  const eventId = event.id;
+  const route = responsibility(event.type);
+  if (route.operation === "ignore") return;
+  if (route.operation === "unhandled")
+    return yield* new UnhandledWebhook({ eventId, domain: route.domain });
+  const resource = yield* decodeResource(event.data.object).pipe(
+    Effect.mapError(
+      (cause) =>
+        new InvalidDelivery({
+          reason: { _tag: "ResourceShape", eventId, cause: Redacted.make(cause) },
+        }),
+    ),
+  );
+  if (resource.object !== route.kind)
+    return yield* new InvalidDelivery({
+      reason: { _tag: "ResourceKind", eventId, expected: route.kind },
     });
-    if (!verified) return yield* new InvalidWebhookSignature();
-    const event = yield* decodeEvent(body).pipe(
-      Effect.mapError(
-        (cause) =>
-          new InvalidDelivery({ reason: { _tag: "EventShape", cause: Redacted.make(cause) } }),
+  if (route.operation === "lifecycle")
+    return yield* new UnhandledWebhook({ eventId, domain: route.kind });
+  const { invoiceEvent, displayInvoice } = invoiceObservations(db, tables);
+  if (route.operation === "invoice")
+    return yield* invoiceEvent(event, { object: route.kind, id: resource.id });
+  const { startEvent } = subscriptionEvents(db, tables, client, displayInvoice, ctx.notify);
+  if (route.operation === "start")
+    return yield* startEvent(event, { object: route.kind, id: resource.id });
+  const { kind } = route;
+  if (kind === "checkout.session" && resource.mode !== "payment") {
+    if (resource.mode === "subscription" && event.type === "checkout.session.completed")
+      return yield* startEvent(event, { object: kind, id: resource.id });
+    if (resource.mode === "subscription")
+      return yield* new UnhandledWebhook({ eventId, domain: "subscription" });
+    return yield* new InvalidDelivery({ reason: { _tag: "CheckoutMode", eventId } });
+  }
+  return yield* processWebhook(
+    db,
+    tables,
+    event,
+    { object: kind, id: resource.id },
+    () =>
+      locate(client, kind, resource.id).pipe(
+        Effect.flatMap((source) => verifyPayment(ctx, source)),
       ),
-    );
-    const eventId = event.id;
-    for (const [field, matches] of Object.entries({
-      livemode: event.livemode === config.livemode,
-      account: (event.account ?? config.account) === config.account,
-      context: (event.context ?? config.account) === config.account,
-    }))
-      if (!matches)
-        return yield* new InvalidDelivery({ reason: { _tag: "Destination", eventId, field } });
-
-    return event;
-  });
-
-  // @lat: [[webhook#Supported events]]
-  const dispatchEvent = Effect.fnUntraced(function* (event: typeof Delivery.Type) {
-    const eventId = event.id;
-    const route = responsibility(event.type);
-    if (route.operation === "ignore") return;
-    if (route.operation === "unhandled")
-      return yield* new UnhandledWebhook({ eventId, domain: route.domain });
-    const resource = yield* decodeResource(event.data.object).pipe(
-      Effect.mapError(
-        (cause) =>
-          new InvalidDelivery({
-            reason: { _tag: "ResourceShape", eventId, cause: Redacted.make(cause) },
-          }),
-      ),
-    );
-    if (resource.object !== route.kind)
-      return yield* new InvalidDelivery({
-        reason: { _tag: "ResourceKind", eventId, expected: route.kind },
-      });
-    if (route.operation === "lifecycle")
-      return yield* new UnhandledWebhook({ eventId, domain: route.kind });
-    if (route.operation === "invoice")
-      return yield* invoiceEvent(event, { object: route.kind, id: resource.id });
-    if (route.operation === "start")
-      return yield* startEvent(event, { object: route.kind, id: resource.id });
-    const { kind } = route;
-    if (kind === "checkout.session" && resource.mode !== "payment") {
-      if (resource.mode === "subscription" && event.type === "checkout.session.completed")
-        return yield* startEvent(event, { object: kind, id: resource.id });
-      if (resource.mode === "subscription")
-        return yield* new UnhandledWebhook({ eventId, domain: "subscription" });
-      return yield* new InvalidDelivery({ reason: { _tag: "CheckoutMode", eventId } });
-    }
-    return yield* processWebhook(
-      db,
-      tables,
-      event,
-      { object: kind, id: resource.id },
-      () => purchases.event(kind, resource.id),
-      purchases.complete,
-    ).pipe(Effect.asVoid);
-  });
-
-  return { handleWebhook };
-}
+    (tx, evidence) => acceptPayment(tx, tables, evidence),
+  ).pipe(Effect.asVoid);
+});
 
 // @lat: [[webhook#Supported events]]
 function responsibility(type: string) {
@@ -157,42 +141,6 @@ function responsibility(type: string) {
   }
 }
 
-const identifier = Schema.NonEmptyString.check(Schema.isTrimmed());
-const Delivery = Schema.fromJsonString(
-  Schema.Struct({
-    object: Schema.Literal("event"),
-    id: identifier,
-    type: identifier,
-    account: Schema.optionalKey(Schema.NullOr(Schema.String)),
-    context: Schema.optionalKey(Schema.NullOr(Schema.String)),
-    api_version: Schema.Literal(apiVersion),
-    livemode: Schema.Boolean,
-    data: Schema.Struct({ object: Schema.Unknown }),
-  }),
-);
-const decodeEvent = Schema.decodeUnknownEffect(Delivery);
-
-const decodeResource = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    object: Schema.String,
-    id: identifier,
-    mode: Schema.optionalKey(Schema.String),
-  }),
-);
-
-class InvalidWebhookSignature extends Data.TaggedError("InvalidWebhookSignature") {}
-class InvalidDelivery extends Data.TaggedError("InvalidWebhookPayload")<{
-  reason:
-    | { readonly _tag: "EventShape"; readonly cause: Redacted.Redacted<Schema.SchemaError> }
-    | { readonly _tag: "Destination"; readonly eventId: string; readonly field: string }
-    | {
-        readonly _tag: "ResourceShape";
-        readonly eventId: string;
-        readonly cause: Redacted.Redacted<Schema.SchemaError>;
-      }
-    | { readonly _tag: "ResourceKind"; readonly eventId: string; readonly expected: string }
-    | { readonly _tag: "CheckoutMode"; readonly eventId: string };
-}> {}
 class UnhandledWebhook extends Data.TaggedError("UnhandledWebhook")<{
   eventId: string;
   domain: string;
