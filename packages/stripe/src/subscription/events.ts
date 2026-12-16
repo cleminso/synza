@@ -14,10 +14,9 @@ import type { WebhookTables, WithClaim } from "#webhook/processing.ts";
 import { startBinding } from "./binding.ts";
 import type { StartBinding } from "./binding.ts";
 import { CheckoutLinkFailed, verifyCheckout } from "./checkoutPayments.ts";
-import { DirectLinksFailed, resolvePayment } from "./direct.ts";
+import { DirectLinksFailed, resolvePayment, verifyInitial } from "./direct.ts";
 import type { DirectTables } from "./direct.ts";
 import { readCheckout, readInvoice, readSubscription } from "./requests.ts";
-import { verifyInitial } from "./verification.ts";
 import type { AppliedTerms } from "./verification.ts";
 
 export function subscriptionEvents(
@@ -92,7 +91,7 @@ export function subscriptionEvents(
     }
     if (resource.object === "checkout.session")
       return yield* new UnresolvedEvent({ resourceId: resource.id });
-    const verified = yield* verifyInitial(client, original);
+    const verified = yield* verifyInitial(client, original, tables, withClaim);
     const { links } = verified;
     const verifiedId =
       resource.object === "invoice" ? links.stripeInvoiceId : links.stripeSubscriptionId;

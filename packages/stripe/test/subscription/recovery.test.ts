@@ -63,6 +63,45 @@ it.effect("distinguishes a rejected create from a lost response without redispat
 );
 
 // @lat: [[subscription#Pending payments and unknown outcomes]]
+it.effect.each(["command", "webhook"])(
+  "keeps the recovered Subscription when the %s cannot read the initial invoice",
+  (path) =>
+    Effect.gen(function* () {
+      const { start, deliver, state, db, subscription, invoice, metadata } = yield* fixture;
+      state.createResponse = apiError;
+      assert.strictEqual((yield* Effect.flip(start()))._tag, "DirectDispatchUnknown");
+      state.invoiceResponse = apiError;
+      const webhook = deliver("evt_start", "customer.subscription.created");
+      const failure =
+        path === "command" ? yield* Effect.flip(start()) : yield* Effect.flip(webhook);
+      assert.strictEqual(failure._tag, "StripeReadFailed");
+      const [binding] = yield* db.all(app.synza_stripe_subscription);
+      assert.deepInclude(binding, {
+        pendingSubscriptionId: metadata.synza_subscription_id,
+        stripeSubscriptionId: subscription.id,
+        stripeInvoiceId: null,
+      });
+      assert.isEmpty(yield* db.all(app.synza_entitlement));
+      assert.isEmpty(yield* db.all(app.synza_stripe_webhook_event.where({ status: "processed" })));
+      state.listSubscriptions = () => list([]);
+      state.invoiceResponse = () => Response.json(invoice);
+      if (path === "webhook") {
+        yield* webhook;
+        const [receipt] = yield* db.all(app.synza_stripe_webhook_event);
+        assert.strictEqual(receipt.status, "processed");
+      } else assert.strictEqual((yield* start()).status, "accepted");
+      const [accepted] = yield* db.all(app.synza_stripe_subscription);
+      assert.deepInclude(accepted, {
+        id: binding.id,
+        currentAssignmentId: metadata.synza_subscription_id,
+        stripeInvoiceId: invoice.id,
+      });
+      assert.lengthOf(yield* db.all(app.synza_entitlement), 1);
+      assert.strictEqual(state.creates, 1);
+    }),
+);
+
+// @lat: [[subscription#Pending payments and unknown outcomes]]
 it.effect.each(["command", "invoice"])(
   "keeps recovered links after a failed %s payment read",
   (path) =>

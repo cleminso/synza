@@ -1,5 +1,11 @@
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
+import { createJazz, memory } from "jazz-tools/backend";
+import { Jazz } from "jazz-tools/effect";
+
+import { stripe } from "@synza/stripe";
+import { createSynza } from "synza";
+import { createSynza as createScopedSynza } from "synza/effect";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
@@ -16,6 +22,61 @@ const checkoutRequest = {
   successUrl: "https://app.test/done",
   cancelUrl: "https://app.test/back",
 };
+
+// @lat: [[billingApi#Execution surfaces]]
+it.live.each(["direct", "checkout"])(
+  "shares %s Start and spent units across Promise and Effect",
+  (route) =>
+    Effect.gen(function* () {
+      const jazz = yield* Effect.acquireRelease(
+        Effect.sync(() => createJazz({ app, permissions, store: memory() })),
+        (backend) => Effect.promise(() => backend.close()),
+      );
+      yield* Effect.promise(() => jazz.ready());
+      const { client, state, checkout } = yield* setup(Jazz.fromDb(jazz.db), [go]);
+      const options = {
+        storage: { type: "host", load: () => ({ jazz, app }) },
+        plans: [go],
+        approvedReturnOrigins: checkout.origins,
+        provider: stripe({
+          client,
+          account: "acct_go",
+          livemode: false,
+          webhookSecret: "whsec_go",
+        }),
+      } as const;
+      const promise = yield* Effect.acquireRelease(
+        Effect.sync(() => createSynza(options)),
+        (billing) => Effect.promise(() => billing.close()),
+      );
+      const billing = yield* createScopedSynza(options);
+      const input = { customerId: usage.customerId, planId: go.id };
+      const { customerId, featureId } = usage;
+      if (route === "checkout") {
+        const result = yield* billing.subscribe({ customerId, ...checkoutRequest });
+        assert.deepInclude(result, {
+          status: "interaction_required",
+          paymentUrl: checkout.session.url,
+        });
+        assert.isFalse((yield* billing.check({ customerId, featureId })).allowed);
+        checkout.complete();
+      }
+      assert.strictEqual(
+        (yield* Effect.promise(() => promise.subscribe(input))).status,
+        "accepted",
+      );
+      assert.deepStrictEqual(yield* billing.report(usage), { success: true, consumed: 4n });
+      const requests = state.requests;
+      assert.strictEqual((yield* billing.subscribe(input)).status, "accepted");
+      assert.deepStrictEqual(
+        (yield* Effect.promise(() => promise.check({ customerId, featureId }))).balance,
+        { remaining: 26n },
+      );
+      assert.strictEqual(state.creates, route === "direct" ? 1 : 0);
+      assert.lengthOf(checkout.requests, route === "checkout" ? 1 : 0);
+      assert.strictEqual(state.requests, requests);
+    }),
+);
 
 // @lat: [[subscription#New subscriptions#Plan selection]]
 it.effect.each(["free", "paid"] as const)("rechecks the Group when %s commits first", (first) =>

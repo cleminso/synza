@@ -4,7 +4,9 @@ import { TestClock } from "effect/testing";
 import { JazzError, JazzWriteRejected } from "jazz-tools/effect";
 import type { JazzDb } from "jazz-tools/effect";
 
+import { stripe } from "@synza/stripe";
 import { feature, plan } from "synza/catalog";
+import { createSynza } from "synza/effect";
 
 import { catalogProvider } from "#catalog/provider.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
@@ -109,7 +111,7 @@ function stripeShop() {
           shop.payments.push(Object.fromEntries(body));
           session.client_reference_id = body.get("client_reference_id") ?? "";
           return Response.json(shop.loseResponse ? {} : session);
-        case "GET /v1/payment_intents/pi_pack":
+        case `GET /v1/payment_intents/${intent.id}`:
           if (shop.failIntentRead)
             return Response.json(
               { error: { type: "api_error", message: "Private read failure" } },
@@ -213,6 +215,64 @@ const store = Effect.fnUntraced(function* (includes = [credits({ limit: 1000 })]
     addCustomer: (id: string) => saveCustomer(db, app, plans, "usd", { id }),
   };
 });
+
+// @lat: [[billingApi#Financial query pagination]]
+it.effect("pages accepted purchases by acceptance date and descending ID through Effect", () =>
+  Effect.gen(function* () {
+    const { shop, connect } = stripeShop();
+    const billing = yield* createSynza({
+      storage: { type: "memory" },
+      plans: [plan({ id: "pack", prices: [{ amount: 2 }], includes: [] })],
+      provider: stripe({
+        client: connect(),
+        account: "acct_shop",
+        livemode: false,
+        webhookSecret: "whsec_shop",
+      }),
+    });
+    yield* billing.publishCatalog({ approve: () => true });
+    yield* billing.upsertCustomer({ id: buyer.customerId });
+    Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
+    const first = yield* billing.purchase(buy);
+    yield* TestClock.adjust(1000);
+    shop.intent.id = "pi_second";
+    const second = yield* billing.purchase(buy);
+    shop.intent.id = "pi_third";
+    const third = yield* billing.purchase(buy);
+    shop.intent.id = "pi_pending";
+    Object.assign(shop.intent, { status: "processing", amount_received: 0 });
+    const pending = yield* billing.purchase(buy);
+    assert.strictEqual(pending.status, "pending");
+    const requests = shop.requests;
+    const expected = [second.purchaseId, third.purchaseId].sort().reverse();
+    const page = yield* billing.listPurchases({ ...buyer, limit: 2 });
+    assert.deepStrictEqual(
+      page.data.map((row) => row.purchaseId),
+      expected,
+    );
+    assert.deepInclude(page, { total: 3, offset: 0, limit: 2, hasMore: true });
+    assert.deepStrictEqual(page.data[0].acceptedAt, page.data[1].acceptedAt);
+    const last = yield* billing.listPurchases({ ...buyer, limit: 2, offset: 2 });
+    assert.deepStrictEqual(
+      last.data.map((row) => row.purchaseId),
+      [first.purchaseId],
+    );
+    assert.deepInclude(last, { total: 3, hasMore: false });
+    const past = yield* billing.listPurchases({ ...buyer, offset: 4 });
+    assert.deepInclude(past, { data: [], total: 3, hasMore: false, limit: 50 });
+    const detail = yield* billing.getPurchase({ ...buyer, purchaseId: first.purchaseId });
+    assert.deepInclude(detail, {
+      purchaseId: first.purchaseId,
+      planId: buy.planId,
+      status: "accepted",
+      amount: 200n,
+      currency: "usd",
+      includes: [],
+    });
+    assert.deepStrictEqual(detail, last.data[0]);
+    assert.strictEqual(shop.requests, requests);
+  }),
+);
 
 // @lat: [[purchase#Read purchases]]
 it.effect("a settled payment stays pending until acceptance; only its owner can read it", () =>
@@ -538,6 +598,40 @@ it.effect.each(["direct", "checkout"] as const)("does not retain a blank %s paym
     });
     assert.lengthOf(shop.payments, 1);
     assert.isFalse((yield* access).allowed);
+  }),
+);
+
+// @lat: [[stripe#Payment route selection]]
+it.effect("retains the Checkout Session when creation returns a malformed Intent link", () =>
+  Effect.gen(function* () {
+    const { db, purchase, shop, access, activity } = yield* store();
+    Object.assign(shop.session, { payment_intent: {} });
+    const failure = yield* Effect.flip(purchase(checkout));
+    if (failure._tag !== "PurchaseContinuationFailed") return assert.fail("Expected a purchase ID");
+    const { purchaseId } = failure;
+    assert.deepInclude(Redacted.value(failure.cause), {
+      _tag: "InvalidStripeResponse",
+      field: "payment_intent",
+    });
+    const links = yield* db.all(app.synza_stripe_purchase.where({ purchaseId }));
+    assert.deepInclude(links[0], {
+      stripeCheckoutSessionId: shop.session.id,
+      stripePaymentIntentId: null,
+    });
+    assert.isFalse((yield* access).allowed);
+    assert.isEmpty(yield* activity);
+    Object.assign(shop.session, {
+      payment_intent: null,
+      status: "complete",
+      payment_status: "paid",
+    });
+    assert.deepInclude(yield* purchase({ ...buyer, purchaseId }), {
+      purchaseId,
+      status: "accepted",
+    });
+    assert.deepStrictEqual((yield* access).balance, { remaining: 1000n });
+    assert.lengthOf(shop.payments, 1);
+    assert.lengthOf(yield* activity, 1);
   }),
 );
 

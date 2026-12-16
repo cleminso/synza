@@ -77,7 +77,7 @@ const sendPayment = Effect.fnUntraced(function* (
   { db, tables, stripe: client }: StripeContext,
   payment: Payment & DispatchRoute,
 ) {
-  const links = yield* dispatch(client, payment);
+  const { links, invalidIntent } = yield* dispatch(client, payment);
   yield* billingTransaction(db, (tx) =>
     reconcile(tx, tables, { ...payment, ...links }, "record"),
   ).pipe(
@@ -91,6 +91,7 @@ const sendPayment = Effect.fnUntraced(function* (
         }),
     ),
   );
+  if (invalidIntent) return yield* invalidIntent;
 });
 
 // @lat: [[stripe#Verification by operation#Purchase payments]]

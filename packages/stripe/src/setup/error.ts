@@ -11,6 +11,7 @@ export function errorCode(error: unknown): SynzaErrorCode | undefined {
       return "INVALID_INPUT";
     case "PaymentDispatchUnknown":
     case "PaymentNotLocated":
+    case "MultiplePaymentMatches":
     case "UnresolvedCheckout":
     case "UnresolvedDirectStart":
     case "StripeCustomerOutcomeUnknown":

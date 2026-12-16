@@ -27,7 +27,10 @@ export interface StartBinding {
 }
 
 // @lat: [[stripe#Verification by operation]]
-export const verifyInitial = Effect.fnUntraced(function* (client: Stripe, original: StartBinding) {
+export const verifyDirectSubscription = Effect.fnUntraced(function* (
+  client: Stripe,
+  original: StartBinding,
+) {
   const { binding, terms, stripeCustomerId } = original;
   const stripeSubscriptionId =
     binding.stripeSubscriptionId ??
@@ -35,16 +38,8 @@ export const verifyInitial = Effect.fnUntraced(function* (client: Stripe, origin
   const subscription = yield* readSubscription(client, stripeSubscriptionId, {
     expand: ["latest_invoice"],
   });
-  const { accessEndsAt, ...applied } = yield* Effect.fromResult(
-    verifyAppliedTerms(original, subscription),
-  );
-  const invoice = yield* initialInvoice(client, original, subscription);
-  yield* Effect.fromResult(verifyInitialInvoice(original, invoice, stripeSubscriptionId));
-  return {
-    invoice,
-    accessEndsAt,
-    links: { ...applied, stripeInvoiceId: invoice.id },
-  };
+  const applied = yield* Effect.fromResult(verifyAppliedTerms(original, subscription));
+  return { subscription, applied };
 });
 
 export function verifyAppliedTerms(
@@ -115,7 +110,7 @@ function billingPeriod(
   });
 }
 
-const initialInvoice = Effect.fnUntraced(function* (
+export const initialInvoice = Effect.fnUntraced(function* (
   client: Stripe,
   { binding, stripeCustomerId }: StartBinding,
   subscription: Stripe.Subscription,
@@ -180,7 +175,6 @@ export const initialPayment = Effect.fnUntraced(function* (
     return { _tag: "Pending" } as const;
   return yield* resolveInvoicePayment(client, invoice, stripeCustomerId);
 });
-export type VerifiedInitial = Effect.Success<ReturnType<typeof verifyInitial>>;
 export interface AppliedTerms {
   readonly accessEndsAt: Date | null;
   readonly stripeSubscriptionId: string;

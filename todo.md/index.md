@@ -84,7 +84,8 @@ Choose the capability in scope. The groups show ownership, not implementation or
 - [ ] Verification
   - [x] [Internal Free activation, grants, and reset anchors](../packages/synza/test/subscription/activation.test.ts) with Jazz Memory
   - [x] [Free Start, no-op and replacement](../packages/synza/test/subscription/free.test.ts) with Jazz Memory, including competing selections and Customer ID reuse.
-  - [x] [Unified Start](../packages/stripe/test/subscription/start.test.ts) with Jazz Memory, two local authority clients and a Stripe HTTP double. Covers competing Free and paid selections, retained routes, no-op and unsupported changes.
+  - [x] [Unified Start](../packages/stripe/test/subscription/start.test.ts) with Jazz Memory, two local authority clients and a Stripe HTTP double. Covers competing selections, Direct and Checkout through Promise and Effect, retained routes, no-op and unsupported changes.
+  - [x] [Direct recovery](../packages/stripe/test/subscription/recovery.test.ts) retains the verified Subscription when commands or webhooks cannot read the initial invoice.
   - [x] [Report and Free replacement in both acceptance orders](../packages/stripe/test/entitlement/authority.test.ts) with two clients on one local Jazz server.
   - [x] [Paid Start preparation](../packages/stripe/test/subscription/preparation.test.ts) with Jazz Memory, two local authority clients and a Stripe HTTP double. Covers competing currencies, exclusive permission and lost acceptance results. No payment creation.
   - [x] [Subscription Checkout](../packages/stripe/test/subscription/checkout.test.ts) with Jazz Memory, two local authority clients and a Stripe HTTP double. Covers Session recovery, competing activation, expiry, navigation and reordered deliveries. Rejects conflicting invoices and [retains payment links after read failures or late settlement](../lat.md/domain/subscription.md#pending-payments-and-unknown-outcomes).
@@ -105,8 +106,8 @@ Choose the capability in scope. The groups show ownership, not implementation or
   - [x] [Browser purchase command](../lat.md/interfaces/billingApi.md#client-commands) and [authorization](../lat.md/interfaces/billingApi.md#customer-resolution)
   - [x] [Public error translation](../lat.md/interfaces/billingApi.md#shared-errors)
 - [ ] Verification
-  - [x] [Internal workflows](../packages/stripe/test/purchase/payment.test.ts) with Jazz Memory and a Stripe HTTP double
-  - [x] Public commands and reads
+  - [x] [Internal workflows and Checkout link recovery](../packages/stripe/test/purchase/payment.test.ts) with Jazz Memory and a Stripe HTTP double
+  - [x] [Promise commands, ambiguous recovery and reads](../packages/stripe/test/setup/application.test.ts) and [Effect commands, reads and pagination](../packages/stripe/test/purchase/payment.test.ts)
   - [ ] Live Stripe payment and recovery
 
 ### Entitlements and usage

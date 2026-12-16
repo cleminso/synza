@@ -101,6 +101,7 @@ it.each(["pending", "unconfirmed"])(
       metadata: { synza_purchase_id: "" },
     };
     let creates = 0;
+    let matches: (typeof intent)[] = [];
     const client = stripeClient((method, path, body) => {
       switch (`${method} ${path}`) {
         case "POST /v1/products":
@@ -134,7 +135,7 @@ it.each(["pending", "unconfirmed"])(
         case "GET /v1/payment_intents":
           return Response.json({
             object: "list",
-            data: intent.status === "succeeded" ? [intent] : [],
+            data: matches,
             has_more: false,
           });
         case "GET /v1/payment_intents/pi_1":
@@ -162,13 +163,20 @@ it.each(["pending", "unconfirmed"])(
       else await expect(started).resolves.toMatchObject({ status: "pending" });
       const purchaseId = intent.metadata.synza_purchase_id;
       assert.isNotEmpty(purchaseId);
-      if (response === "unconfirmed")
+      if (response === "unconfirmed") {
         await expect(billing.purchase({ customerId, purchaseId })).rejects.toMatchObject({
           code: "OUTCOME_UNKNOWN",
         });
-      else assert.strictEqual((await started).purchaseId, purchaseId);
+        // @lat: [[stripe#Operation identity and correlation]]
+        const paid = { ...intent, status: "succeeded", amount_received: 200 };
+        matches = [paid, { ...paid, id: "pi_2" }];
+        await expect(billing.purchase({ customerId, purchaseId })).rejects.toMatchObject({
+          code: "OUTCOME_UNKNOWN",
+        });
+      } else assert.strictEqual((await started).purchaseId, purchaseId);
       assert.isFalse((await billing.check(usage)).allowed);
       Object.assign(intent, { status: "succeeded", amount_received: 200 });
+      matches = [intent];
       const deliver = async (id: string) => {
         const body = JSON.stringify({
           id,

@@ -259,6 +259,7 @@ export const setup = Effect.fnUntraced(function* (db: JazzDb, plans: readonly Pl
   };
   return {
     db,
+    client,
     notifications,
     customerId: owner.id,
     checkout,

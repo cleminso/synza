@@ -42,7 +42,14 @@ export const dispatch = Effect.fnUntraced(function* (
       !session.id.trim()
     )
       return yield* new PaymentDispatchUnknown({ purchaseId, resource });
-    return yield* Effect.fromResult(sessionLinks(session));
+    // A malformed Intent reference does not invalidate the Session identity.
+    const links = sessionLinks(session);
+    if (Result.isFailure(links))
+      return {
+        links: { sessionId: Option.some(session.id), intentId: Option.none<string>() },
+        invalidIntent: links.failure,
+      };
+    return { links: links.success };
   }
   const intent = yield* Effect.tryPromise({
     try: () =>
@@ -69,7 +76,7 @@ export const dispatch = Effect.fnUntraced(function* (
   });
   if (intent?.object !== "payment_intent" || typeof intent.id !== "string" || !intent.id.trim())
     return yield* new PaymentDispatchUnknown({ purchaseId, resource });
-  return { sessionId: Option.none(), intentId: Option.some(intent.id) };
+  return { links: { sessionId: Option.none<string>(), intentId: Option.some(intent.id) } };
 });
 
 // @lat: [[stripe#Operation identity and correlation]]
