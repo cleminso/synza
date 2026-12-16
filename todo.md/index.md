@@ -63,7 +63,8 @@ Choose the capability in scope. The groups show ownership, not implementation or
 - [x] [Replace a Free Plan with another Free Plan](../lat.md/domain/subscription.md#replacement-allowances) and record [one replacement](../lat.md/domain/activity.md#activity-kinds).
 - [ ] [Paid Start and activation](../lat.md/domain/subscription.md#activation)
   - [x] [Capture a recurring selection](../packages/synza/src/subscription/paidStart.ts) and [bind one payment route](../packages/stripe/src/subscription/preparation.ts). Only the confirmed creator receives dispatch permission.
-  - [ ] Create and verify Direct and Checkout payments. Resolve webhook responsibilities before Direct implementation.
+  - [x] [Create or recover a Direct payment](../packages/stripe/src/subscription/direct.ts). [Accept activation, Free replacement or terminal closure](../packages/synza/src/subscription/completion.ts) from commands and applicable webhooks.
+  - [ ] Create and verify Checkout payments.
 - [ ] [Immediate paid Change](../lat.md/domain/subscription.md#change-a-plan)
 - [ ] [Schedule and replace future Changes](../lat.md/domain/subscription.md#replace-a-scheduled-change).
 - [ ] [Activate a scheduled replacement at its boundary](../lat.md/domain/subscription.md#scheduled-activation).
@@ -121,13 +122,13 @@ Choose the capability in scope. The groups show ownership, not implementation or
 
 ### Invoices
 
-- [ ] [Accept coherent invoice observations independently of payment decisions](../lat.md/domain/invoice.md#synchronize-invoice-observations).
-- [ ] [Preserve draft deletion across delayed observations](../lat.md/architecture/webhookProcessing.md#retention-and-removal).
+- [x] [Accept coherent invoice observations independently of payment decisions](../lat.md/domain/invoice.md#synchronize-invoice-observations).
+- [x] [Preserve draft deletion across delayed observations](../lat.md/architecture/webhookProcessing.md#retention-and-removal).
 - [ ] [Page local Customer invoice summaries](../lat.md/domain/invoice.md#list-invoices).
 - [ ] [Expose payment continuation and finalization errors in the affected operation](../lat.md/domain/invoice.md#payment-attention).
 - [ ] Public integration: expose `listInvoices` through both server APIs.
 - [ ] [Verification](../lat.md/domain/invoice.md#acceptance-scenarios)
-  - [ ] Verify deletion ordering and billing acceptance when display conversion fails.
+  - [x] Verify [deletion ordering](../packages/stripe/test/invoice/observation.test.ts), [payment continuation without a usable summary](../packages/stripe/test/invoice/attention.test.ts) and [Direct Start attention per invoice condition](../packages/stripe/test/subscription/direct.test.ts).
   - [ ] Verify Customer-scoped pages through both APIs without Stripe requests.
 
 ### Payment methods
@@ -237,7 +238,7 @@ Choose the capability in scope. The groups show ownership, not implementation or
 
 ### Webhook processing
 
-[Internal Stripe event dispatch](../packages/stripe/src/webhook/events.ts) handles [purchases](#one-time-purchases) only.
+[Internal Stripe event dispatch](../packages/stripe/src/webhook/events.ts) handles purchases, applicable Direct Start events, basic invoice observations and invoice deletion.
 
 - [x] Accept [signed purchase deliveries](../lat.md/architecture/webhookProcessing.md#delivery-verification) in the internal handler.
 - [x] [Process purchase redeliveries](../lat.md/architecture/webhookProcessing.md#processing-protocol) without repeating grants.

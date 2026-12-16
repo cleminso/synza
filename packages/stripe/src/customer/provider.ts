@@ -159,6 +159,23 @@ export const customerMapping = Effect.fnUntraced(function* (
   return { mappingId: row.id, stripeCustomerId };
 });
 
+// @lat: [[webhookProcessing#Delivery verification]]
+export const stripeCustomerOwner = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: CustomerMappingTable,
+  stripeCustomerId: string,
+) {
+  const mappings = tables.synza_stripe_customer;
+  const owners = yield* tx.all(mappings.where({ stripeCustomerId }).include({ customer: true }));
+  if (owners.length > 1) return yield* new CustomerMappingConflict();
+  const [owner] = owners;
+  if (!owner?.customer) return Option.none();
+  const { customerId } = owner;
+  const links = yield* tx.all(mappings.where({ customerId }));
+  if (links.length !== 1 || links[0].id !== owner.id) return yield* new CustomerMappingConflict();
+  return Option.some({ customerId, stripeCustomerId });
+});
+
 class CustomerMappingConflict extends Data.TaggedError("CustomerMappingConflict") {}
 type CustomerMappingTable = Pick<typeof app, "synza_stripe_customer">;
 export type SyncTables = Pick<typeof app, "synza_customer" | "synza_stripe_customer">;

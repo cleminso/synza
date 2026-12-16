@@ -7,10 +7,14 @@ import { feature, plan } from "synza/catalog";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
+import { purchaseProvider } from "#purchase/provider.ts";
+import { apiVersion } from "#setup/protocol.ts";
 import { subscriptionProvider } from "#subscription/preparation.ts";
+import { webhooks } from "#webhook/events.ts";
 
 import { retainCatalog } from "../../../synza/src/catalog/retention.ts";
 import { saveCustomer } from "../../../synza/src/customer/save.ts";
+import { purchases } from "../../../synza/src/purchase/operations.ts";
 import { paidStarts } from "../../../synza/src/subscription/paidStart.ts";
 import { memoryDatabase } from "../../../synza/test/jazz/memory.ts";
 import { stripeClient } from "../customer/client.ts";
@@ -167,10 +171,33 @@ export const setup = Effect.fnUntraced(function* (
       subscriptionProvider(database, app, client),
       policy,
     ).startPaidPlan({ customerId: "org", planId: "go" });
+  const deliver = (id: string, type: string, database = db) => {
+    const provider = purchaseProvider(database, app, client);
+    const ops = purchases(database, app, plans, "usd", provider, policy);
+    const secret = "whsec_go";
+    const object = type.startsWith("invoice.") ? invoice : subscription;
+    const body = JSON.stringify({
+      object: "event",
+      type,
+      id,
+      livemode: false,
+      api_version: apiVersion,
+      data: { object },
+    });
+    const signature = client.webhooks.generateTestHeaderString({ payload: body, secret });
+    return webhooks(
+      database,
+      app,
+      client,
+      { secret, livemode: false, account: "acct_go" },
+      { event: provider.event, complete: ops.complete },
+    ).handleWebhook(body, signature);
+  };
   return {
     db,
     customerId: owner.id,
     start,
+    deliver,
     requireAuthentication: () => {
       subscription.status = "incomplete";
       invoice.status = "open";

@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Option, Redacted } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Option, Redacted } from "effect";
 import { TestClock } from "effect/testing";
 import { JazzError, JazzWriteRejected } from "jazz-tools/effect";
 import type { JazzDb } from "jazz-tools/effect";
@@ -11,7 +11,7 @@ import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 import { purchaseProvider } from "#purchase/provider.ts";
 import { apiVersion } from "#setup/protocol.ts";
-import { handleWebhook } from "#webhook/events.ts";
+import { webhooks } from "#webhook/events.ts";
 
 import { publishCatalog } from "../../../synza/src/catalog/publication.ts";
 import { saveCustomer } from "../../../synza/src/customer/save.ts";
@@ -173,15 +173,13 @@ const store = Effect.fnUntraced(function* (includes = [credits({ limit: 1000 })]
       payload: body,
       secret: options.signingSecret ?? secret,
     });
-    return handleWebhook(
+    return webhooks(
       options.database ?? db,
       app,
       client,
       { secret, livemode: false, account: "acct_shop" },
-      body,
-      signature,
       { event: provider.event, complete: ops.complete },
-    );
+    ).handleWebhook(body, signature);
   };
   return {
     ...ops,
@@ -331,39 +329,57 @@ it.effect("only the replacement claim can grant credits after takeover", () =>
   }),
 );
 
+const rejectedCompletion = Effect.fnUntraced(function* (recordingError?: JazzError) {
+  const fixture = yield* store();
+  const { purchase, shop, db } = fixture;
+  yield* purchase(buy);
+  shop.intent.status = "succeeded";
+  shop.intent.amount_received = 200;
+  const rejection = new JazzError({ operation: "update", cause: "receipt write rejected" });
+  let claimId: string | null = null;
+  const database: JazzDb = {
+    ...db,
+    serializableTransaction: (body) =>
+      db.serializableTransaction((tx) =>
+        body({
+          ...tx,
+          update: (table, id, changes) => {
+            if (Object.is(table, app.synza_stripe_webhook_event) && "status" in changes) {
+              if (changes.status === "failed" && recordingError) return Effect.fail(recordingError);
+              if (changes.status === "processed")
+                return Effect.gen(function* () {
+                  const [receipt] = yield* tx.all(app.synza_stripe_webhook_event.where({ id }));
+                  claimId = receipt.claimId;
+                  return yield* rejection;
+                });
+            }
+            return tx.update(table, id, changes);
+          },
+        }),
+      ),
+  };
+  const exit = yield* Effect.exit(fixture.deliver("evt_retry", undefined, { database }));
+  if (Exit.isSuccess(exit)) return assert.fail("Expected receipt rejection");
+  const errors = exit.cause.reasons.filter(Cause.isFailReason).map((reason) => reason.error);
+  return { ...fixture, rejection, claimId, errors };
+});
+
+// @lat: [[webhookProcessing#Failure and continuation]]
+it.effect("a rejected failure write preserves both receipt errors", () =>
+  Effect.gen(function* () {
+    const recordingError = new JazzError({ operation: "update", cause: "failure write rejected" });
+    const { errors, rejection, receipts } = yield* rejectedCompletion(recordingError);
+    assert.deepStrictEqual(errors, [rejection, recordingError]);
+    assert.deepInclude((yield* receipts)[0], { status: "processing", attemptCount: 1 });
+  }),
+);
+
 // @lat: [[webhookProcessing#Receipt and effect acceptance]]
 it.effect("a rejected completion rolls back purchase writes and permits redelivery", () =>
   Effect.gen(function* () {
-    const { purchase, shop, deliver, receipts, access, activity, history, db } = yield* store();
-    yield* purchase(buy);
-    shop.intent.status = "succeeded";
-    shop.intent.amount_received = 200;
-    const rejection = new JazzError({ operation: "update", cause: "receipt write rejected" });
-    let claimId: string | null = null;
-    const database: JazzDb = {
-      ...db,
-      serializableTransaction: (body) =>
-        db.serializableTransaction((tx) =>
-          body({
-            ...tx,
-            update: (table, id, changes) => {
-              if (
-                !Object.is(table, app.synza_stripe_webhook_event) ||
-                !("status" in changes) ||
-                changes.status !== "processed"
-              )
-                return tx.update(table, id, changes);
-              return Effect.gen(function* () {
-                const [receipt] = yield* tx.all(app.synza_stripe_webhook_event.where({ id }));
-                claimId = receipt.claimId;
-                return yield* rejection;
-              });
-            },
-          }),
-        ),
-    };
-    const failure = yield* Effect.flip(deliver("evt_retry", undefined, { database }));
-    assert.strictEqual(failure, rejection);
+    const { deliver, receipts, access, activity, history, db, errors, rejection, claimId } =
+      yield* rejectedCompletion();
+    assert.strictEqual(errors[0], rejection);
     assert.isString(claimId);
     const failed = yield* receipts;
     assert.lengthOf(failed, 1);
@@ -625,11 +641,19 @@ it.effect("Checkout completion waits for payment and an exact single item", () =
   Effect.gen(function* () {
     const { purchase, getPurchase, deliver, shop, access, history } = yield* store();
     const { purchaseId } = yield* purchase(checkout);
-    shop.session.url = "not a URL";
-    assert.strictEqual(
-      (yield* Effect.flip(getPurchase({ ...buyer, purchaseId })))._tag,
-      "PaymentRequired",
-    );
+    // @lat: [[billingApi#Shared representations]]
+    for (const url of [
+      "not a URL",
+      "https://pay.test/a b",
+      "https://pay.test/a\\b",
+      "https://pay.test/pi_secret_value",
+    ]) {
+      shop.session.url = url;
+      assert.strictEqual(
+        (yield* Effect.flip(getPurchase({ ...buyer, purchaseId })))._tag,
+        "PaymentRequired",
+      );
+    }
     assert.deepInclude(shop.payments[0], {
       customer: "cus_buyer",
       mode: "payment",
