@@ -26,6 +26,22 @@ export function read<A>(resourceId: string, operation: string, request: () => Pr
   });
 }
 
+export function validPage(page: { object: string; data: unknown; has_more: boolean }) {
+  return page?.object === "list" && Array.isArray(page.data) && typeof page.has_more === "boolean";
+}
+
+export function validId(value: unknown): value is string {
+  return typeof value === "string" && /^[\w-]+$/.test(value) && !value.includes("_secret_");
+}
+
+// @lat: [[billingApi#Shared representations]]
+export function paymentUrl(value: unknown) {
+  if (typeof value !== "string" || !/^https:\/\//i.test(value) || /[\s\\]|_secret_/i.test(value))
+    return null;
+  const url = URL.parse(value);
+  return url && !url.username && !url.password ? url.href : null;
+}
+
 export function id(value: string | { id: string } | null) {
   return typeof value === "string" ? value : (value?.id ?? null);
 }

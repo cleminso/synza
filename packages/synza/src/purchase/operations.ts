@@ -21,12 +21,12 @@ import * as Input from "./input.ts";
 import { InvalidPurchase, purchaseTerms } from "./terms.ts";
 import type { PaymentState, PurchaseTerms } from "./terms.ts";
 
-export function purchases<RouteErr, PrepareErr, SendErr, VerifyErr, ReconcileErr>(
+export function purchases<Action, RouteErr, PrepareErr, SendErr, VerifyErr, ReconcileErr>(
   db: JazzDb,
   tables: Tables,
   plans: readonly Plan[],
   currency: Currency,
-  provider: Provider<RouteErr, PrepareErr, SendErr, VerifyErr, ReconcileErr>,
+  provider: Provider<Action, RouteErr, PrepareErr, SendErr, VerifyErr, ReconcileErr>,
   policy: Destinations,
 ) {
   // @lat: [[purchase#Buy a Plan]]
@@ -158,7 +158,7 @@ export function purchases<RouteErr, PrepareErr, SendErr, VerifyErr, ReconcileErr
   // @lat: [[purchase#Accept payment]]
   const complete = Effect.fnUntraced(function* (
     tx: JazzTransaction,
-    evidence: PaymentEvidence<ReconcileErr>,
+    evidence: PaymentEvidence<Action, ReconcileErr>,
   ) {
     const { terms, state, reconcile } = evidence;
     const { purchaseId, customerId, planVersionId } = terms;
@@ -307,10 +307,10 @@ const accepted = (purchaseId: string) =>
   ({ purchaseId, status: "accepted", paymentUrl: null }) as const;
 
 // @lat: [[purchase#Purchase results]]
-const continuation = Effect.fnUntraced(function* (
+const continuation = Effect.fnUntraced(function* <Action>(
   policy: Destinations,
   purchaseId: string,
-  state: PaymentState,
+  state: PaymentState<Action>,
 ) {
   if (state.status === "payment_required") return yield* new Errors.PaymentRequired({ purchaseId });
   if (state.status !== "interaction_required")
@@ -344,9 +344,9 @@ interface PurchaseOffer {
   readonly planVersionId: string;
   readonly amount: bigint;
 }
-interface PaymentEvidence<E> {
+interface PaymentEvidence<Action, E> {
   readonly terms: PurchaseTerms;
-  readonly state: PaymentState;
+  readonly state: PaymentState<Action>;
   readonly reconcile: (
     tx: JazzTransaction,
     mode: "validate" | "record" | "backfill",
@@ -362,12 +362,14 @@ type PreparePayment<PrepareErr, SendErr> = (
   terms: PurchaseTerms,
 ) => Effect.Effect<PreparedPayment<SendErr>, PrepareErr>;
 
-interface Provider<RouteErr, PrepareErr, SendErr, VerifyErr, ReconcileErr> {
+interface Provider<Action, RouteErr, PrepareErr, SendErr, VerifyErr, ReconcileErr> {
   readonly mappings: AcceptedMappings;
   readonly selectRoute: (
     customer: SynzaCustomer,
     forceCheckout: boolean,
     destinations: Option.Option<CheckoutDestinations>,
   ) => Effect.Effect<Option.Option<PreparePayment<PrepareErr, SendErr>>, RouteErr>;
-  readonly verify: (purchaseId: string) => Effect.Effect<PaymentEvidence<ReconcileErr>, VerifyErr>;
+  readonly verify: (
+    purchaseId: string,
+  ) => Effect.Effect<PaymentEvidence<Action, ReconcileErr>, VerifyErr>;
 }

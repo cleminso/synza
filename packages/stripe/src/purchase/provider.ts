@@ -5,7 +5,7 @@ import type Stripe from "stripe";
 
 import { billingTransaction } from "synza/jazz";
 import { purchaseTerms } from "synza/plugin";
-import type { PaymentState, PurchaseTerms } from "synza/plugin";
+import type { PurchaseTerms } from "synza/plugin";
 
 import { readMappings, validatedMappings } from "#catalog/provider.ts";
 import { customerMapping, ensureCustomerLink } from "#customer/provider.ts";
@@ -17,6 +17,7 @@ import type { DispatchRoute } from "#payment-method/route.ts";
 import { dispatch, locate } from "./requests.ts";
 import type { Payment, Links } from "./requests.ts";
 import { observe, PaymentMismatch } from "./verification.ts";
+import type { StripePaymentState } from "./verification.ts";
 
 export function purchaseProvider(db: JazzDb, tables: Tables, client: Stripe) {
   const mappings = (tx: JazzTransaction, id: string) => readMappings(tx, tables, id);
@@ -249,7 +250,7 @@ type Reconciliation = "validate" | "record" | "backfill";
 type StripeEvidence = Payment &
   Links & {
     readonly received: Option.Option<bigint>;
-    readonly state: PaymentState;
+    readonly state: StripePaymentState;
   };
 
 function observedAmount(

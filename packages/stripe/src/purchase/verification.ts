@@ -4,7 +4,8 @@ import type Stripe from "stripe";
 
 import type { PaymentState } from "synza/plugin";
 
-import { id, invalidResponse } from "#setup/read.ts";
+import { authenticationAction } from "#payment-method/authentication.ts";
+import { id, invalidResponse, paymentUrl } from "#setup/read.ts";
 import type { InvalidStripeResponse } from "#setup/read.ts";
 
 import { findIntent, findSession, readIntent, readLineItems, sessionLinks } from "./requests.ts";
@@ -42,12 +43,13 @@ export const observe = Effect.fnUntraced(function* (
 });
 
 type Verification<A> = Result.Result<A, PaymentMismatch | InvalidStripeResponse>;
+export type StripePaymentState = PaymentState<ReturnType<typeof authenticationAction>>;
 
 function directState(
   intent: Stripe.PaymentIntent,
   payment: Payment,
   received: Option.Option<bigint>,
-): Verification<PaymentState> {
+): Verification<StripePaymentState> {
   if (!Number.isSafeInteger(intent.amount))
     return Result.fail(invalidResponse(intent.id, "amount"));
   if (BigInt(intent.amount) !== payment.terms.amount)
@@ -66,11 +68,7 @@ function directState(
         return Result.succeed({ status: "payment_required" });
       if (typeof intent.client_secret !== "string" || !intent.client_secret.trim())
         return Result.fail(invalidResponse(intent.id, "client_secret"));
-      const requiredAction = {
-        type: intent.next_action.type,
-        paymentIntentId: intent.id,
-        clientSecret: intent.client_secret,
-      } as const;
+      const requiredAction = authenticationAction(intent.id, intent.client_secret);
       const continuation = { _tag: "Authentication", requiredAction } as const;
       return Result.succeed({ status: "interaction_required", continuation });
     }
@@ -132,13 +130,12 @@ function verifyItems(
 function checkoutState(
   session: Stripe.Checkout.Session,
   intent?: Stripe.PaymentIntent,
-): Result.Result<PaymentState, InvalidStripeResponse> {
-  const { status, url: paymentUrl, success_url: successUrl, cancel_url: cancelUrl } = session;
+): Result.Result<StripePaymentState, InvalidStripeResponse> {
+  const { status, success_url: successUrl, cancel_url: cancelUrl } = session;
   if (status === "open") {
-    const url = typeof paymentUrl === "string" ? URL.parse(paymentUrl) : null;
-    if (url?.protocol !== "https:" || url.username || url.password || !successUrl || !cancelUrl)
-      return Result.succeed({ status: "payment_required" });
-    const continuation = { _tag: "Checkout", paymentUrl: url.href, successUrl, cancelUrl } as const;
+    const url = paymentUrl(session.url);
+    if (!url || !successUrl || !cancelUrl) return Result.succeed({ status: "payment_required" });
+    const continuation = { _tag: "Checkout", paymentUrl: url, successUrl, cancelUrl } as const;
     return Result.succeed({ status: "interaction_required", continuation });
   }
   if (status === "expired") return Result.succeed({ status: "payment_required" });

@@ -56,7 +56,7 @@ export interface PurchaseTerms {
   readonly currency: SynzaPlanVersionPriceCurrency;
 }
 
-type PaymentAction =
+type PaymentAction<Action> =
   | {
       readonly _tag: "Checkout";
       readonly paymentUrl: string;
@@ -65,18 +65,14 @@ type PaymentAction =
     }
   | {
       readonly _tag: "Authentication";
-      readonly requiredAction: {
-        readonly type: "use_stripe_sdk";
-        readonly paymentIntentId: string;
-        readonly clientSecret: string;
-      };
+      readonly requiredAction: Action;
     };
 
-export type PaymentState =
+export type PaymentState<Action> =
   | { readonly status: "settled" }
   | { readonly status: "pending" }
   | { readonly status: "payment_required" }
-  | { readonly status: "interaction_required"; readonly continuation: PaymentAction };
+  | { readonly status: "interaction_required"; readonly continuation: PaymentAction<Action> };
 
 type PurchaseFailure =
   | { readonly _tag: "MissingPlanVersion" }
