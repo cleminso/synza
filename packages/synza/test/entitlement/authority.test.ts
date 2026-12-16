@@ -10,8 +10,8 @@ import { deleteCustomer } from "#customer/delete.ts";
 import { saveCustomer } from "#customer/save.ts";
 import { check, report } from "#entitlement/usage.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
-import { selectFreePlan } from "#subscription/start.ts";
 
+import { selectFreePlan } from "../customer/free.ts";
 import { authorityClients } from "../jazz/authority.ts";
 import { beforeFirstCommit } from "../jazz/beforeFirstCommit.ts";
 import { app } from "../jazz/memory.ts";

@@ -1,9 +1,10 @@
-/* Run Direct Start commands and signed deliveries against Jazz and scripted Stripe responses. */
+/* Run paid Start commands and signed deliveries against Jazz and scripted Stripe responses. */
 import { assert } from "@effect/vitest";
 import { Effect, Result } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 
 import { feature, plan } from "synza/catalog";
+import type { Plan } from "synza/catalog";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
@@ -15,7 +16,7 @@ import { webhooks } from "#webhook/events.ts";
 import { retainCatalog } from "../../../synza/src/catalog/retention.ts";
 import { saveCustomer } from "../../../synza/src/customer/save.ts";
 import { purchases } from "../../../synza/src/purchase/operations.ts";
-import { paidStarts } from "../../../synza/src/subscription/paidStart.ts";
+import { subscriptions } from "../../../synza/src/subscription/start.ts";
 import { memoryDatabase } from "../../../synza/test/jazz/memory.ts";
 import { stripeClient } from "../customer/client.ts";
 
@@ -34,10 +35,7 @@ export const go = plan({
 });
 const policy = { approvedReturnOrigins: [] };
 export const usage = { customerId: "org", featureId: "credits", amount: 4 };
-export const setup = Effect.fnUntraced(function* (
-  db: JazzDb,
-  plans: readonly (typeof go | typeof free)[],
-) {
+export const setup = Effect.fnUntraced(function* (db: JazzDb, plans: readonly Plan[]) {
   const [offer] = yield* retainCatalog(db, app, plans, "usd");
   const planVersionId = Result.getOrThrow(offer).planVersionId;
   yield* saveCustomer(db, app, plans, "usd", { id: "org" });
@@ -122,7 +120,44 @@ export const setup = Effect.fnUntraced(function* (
     client_secret: "pi_go_secret_private",
     latest_charge: "ch_go",
   };
+  const session = {
+    object: "checkout.session",
+    id: "cs_go",
+    mode: "subscription",
+    customer: "cus_org",
+    currency: "usd",
+    client_reference_id: "",
+    status: "open",
+    payment_status: "unpaid",
+    amount_total: 400,
+    url: "https://checkout.stripe.com/c/pay/cs_go",
+    success_url: "https://app.test/done",
+    cancel_url: "https://app.test/back",
+    subscription: null as string | null,
+    invoice: null as string | null,
+    line_items: {
+      object: "list",
+      has_more: false,
+      data: [{ quantity: 1, currency: "usd", price: { id: "price_go", currency: "usd" } }],
+    },
+  };
+  const checkout = {
+    session,
+    requests: [] as URLSearchParams[],
+    origins: ["https://app.test"],
+    create: (): Response | Promise<Response> => Response.json(session),
+    read: (): Response | Promise<Response> => Response.json(session),
+    list: (_query: URLSearchParams) => list([session]),
+    complete: (payment = "paid") =>
+      Object.assign(session, {
+        status: "complete",
+        payment_status: payment,
+        subscription: subscription.id,
+        invoice: invoice.id,
+      }),
+  };
   const state = {
+    requests: 0,
     creates: 0,
     listSubscriptions: (_query: URLSearchParams): Response | Promise<Response> =>
       list(state.creates ? [subscription] : []),
@@ -132,6 +167,7 @@ export const setup = Effect.fnUntraced(function* (
     createResponse: (): Response | Promise<Response> => Response.json(subscription),
   };
   const client = stripeClient(async (method, path, body) => {
+    state.requests++;
     if (path === "/v1/customers/cus_org")
       return Response.json({
         object: "customer",
@@ -150,7 +186,16 @@ export const setup = Effect.fnUntraced(function* (
       metadata.synza_subscription_id = body.get("metadata[synza_subscription_id]") ?? "";
       return state.createResponse();
     }
+    if (method === "POST" && path === "/v1/checkout/sessions") {
+      checkout.requests.push(body);
+      metadata.synza_subscription_id =
+        body.get("subscription_data[metadata][synza_subscription_id]") ?? "";
+      session.client_reference_id = body.get("client_reference_id") ?? "";
+      return checkout.create();
+    }
     assert.strictEqual(method, "GET");
+    if (path === "/v1/checkout/sessions") return checkout.list(body);
+    if (path === "/v1/checkout/sessions/cs_go") return checkout.read();
     if (path === "/v1/subscriptions") {
       assert.strictEqual(body.get("customer"), "cus_org");
       assert.strictEqual(body.get("status"), "all");
@@ -162,20 +207,19 @@ export const setup = Effect.fnUntraced(function* (
     if (path === "/v1/payment_intents/pi_go") return state.intentResponse();
     throw new Error(`Unexpected ${method} ${path}`);
   });
-  const start = (database = db) =>
-    paidStarts(
-      database,
-      app,
-      plans,
-      "usd",
-      subscriptionProvider(database, app, client),
-      policy,
-    ).startPaidPlan({ customerId: "org", planId: "go" });
+  const subscribe = (input: Record<string, unknown>, database = db, declarations = plans) =>
+    subscriptions(database, app, declarations, "usd", subscriptionProvider(database, app, client), {
+      approvedReturnOrigins: checkout.origins,
+    }).subscribe({ customerId: "org", ...input });
   const deliver = (id: string, type: string, database = db) => {
     const provider = purchaseProvider(database, app, client);
     const ops = purchases(database, app, plans, "usd", provider, policy);
     const secret = "whsec_go";
-    const object = type.startsWith("invoice.") ? invoice : subscription;
+    const object = type.startsWith("checkout.")
+      ? session
+      : type.startsWith("invoice.")
+        ? invoice
+        : subscription;
     const body = JSON.stringify({
       object: "event",
       type,
@@ -196,7 +240,11 @@ export const setup = Effect.fnUntraced(function* (
   return {
     db,
     customerId: owner.id,
-    start,
+    checkout,
+    subscribe,
+    startCheckout: (input: Record<string, unknown>, database = db) =>
+      subscribe({ planId: "go", ...input }, database),
+    start: (database = db) => subscribe({ planId: "go" }, database),
     deliver,
     requireAuthentication: () => {
       subscription.status = "incomplete";

@@ -55,20 +55,20 @@ Choose the capability in scope. The groups show ownership, not implementation or
 
 ### Subscriptions
 
-[Internal Free selection](../packages/synza/src/subscription/start.ts) and [Customer Save](#customers) share [occupancy](../packages/synza/src/subscription/occupancy.ts) and [Free activation](../packages/synza/src/subscription/activation.ts).
+[Internal `subscribe`](../packages/synza/src/subscription/start.ts) and [Customer Save](#customers) share [occupancy](../packages/synza/src/subscription/occupancy.ts) and [Free activation](../packages/synza/src/subscription/activation.ts).
 
 - [x] [Activate a Free default and grant its exact version's allowances](../lat.md/domain/subscription.md#activation).
-- [ ] [Select a Plan and cycle and check occupancy for explicit requests](../lat.md/domain/subscription.md#plan-selection).
+- [x] [Select a Plan and cycle and check occupancy for explicit Start requests](../lat.md/domain/subscription.md#plan-selection). Resolve retained terms before current declarations.
 - [x] [Start a Free Plan in a vacant scope](../lat.md/domain/subscription.md#new-subscriptions) or [keep the current Free assignment](../lat.md/domain/subscription.md#select-the-current-plan).
 - [x] [Replace a Free Plan with another Free Plan](../lat.md/domain/subscription.md#replacement-allowances) and record [one replacement](../lat.md/domain/activity.md#activity-kinds).
-- [ ] [Paid Start and activation](../lat.md/domain/subscription.md#activation)
-  - [x] [Capture a recurring selection](../packages/synza/src/subscription/paidStart.ts) and [bind one payment route](../packages/stripe/src/subscription/preparation.ts). Only the confirmed creator receives dispatch permission.
+- [x] [Paid Start and activation](../lat.md/domain/subscription.md#activation)
+  - [x] [Prepare a captured selection](../packages/synza/src/subscription/paidStart.ts) and [bind one payment route](../packages/stripe/src/subscription/preparation.ts). Only the confirmed creator receives dispatch permission.
   - [x] [Create or recover a Direct payment](../packages/stripe/src/subscription/direct.ts). [Accept activation, Free replacement or terminal closure](../packages/synza/src/subscription/completion.ts) from commands and applicable webhooks.
-  - [ ] Create and verify Checkout payments.
+  - [x] [Create and recover subscription Checkout](../packages/stripe/src/subscription/checkout.ts). Reauthorize Session navigation separately from payment acceptance.
 - [ ] [Immediate paid Change](../lat.md/domain/subscription.md#change-a-plan)
 - [ ] [Schedule and replace future Changes](../lat.md/domain/subscription.md#replace-a-scheduled-change).
 - [ ] [Activate a scheduled replacement at its boundary](../lat.md/domain/subscription.md#scheduled-activation).
-- [ ] [Handle selection of the current Plan without new charges or grants](../lat.md/domain/subscription.md#select-the-current-plan).
+- [x] [Keep the current Plan and cycle without new charges or grants when nothing is pending](../lat.md/domain/subscription.md#select-the-current-plan).
 - [ ] [Billing-cycle changes](../lat.md/domain/subscription.md#change-the-billing-cycle)
 - [ ] [Cancellation and Free fallback](../lat.md/domain/subscription.md#cancel-and-move-to-free)
 - [ ] [Resume](../lat.md/domain/subscription.md#resume)
@@ -82,8 +82,10 @@ Choose the capability in scope. The groups show ownership, not implementation or
 - [ ] Verification
   - [x] [Internal Free activation, grants, and reset anchors](../packages/synza/test/subscription/activation.test.ts) with Jazz Memory
   - [x] [Free Start, no-op and replacement](../packages/synza/test/subscription/start.test.ts) with Jazz Memory, including competing selections and Customer ID reuse.
+  - [x] [Unified Start](../packages/stripe/test/subscription/start.test.ts) with Jazz Memory, two local authority clients and a Stripe HTTP double. Covers competing Free and paid selections, retained routes, no-op and unsupported changes.
   - [x] [Report and Free replacement in both acceptance orders](../packages/synza/test/entitlement/authority.test.ts) with two clients on one local Jazz server.
   - [x] [Paid Start preparation](../packages/stripe/test/subscription/preparation.test.ts) with Jazz Memory, two local authority clients and a Stripe HTTP double. Covers competing currencies, exclusive permission and lost acceptance results. No payment creation.
+  - [x] [Subscription Checkout](../packages/stripe/test/subscription/checkout.test.ts) with Jazz Memory, two local authority clients and a Stripe HTTP double. Covers Session recovery, competing activation, expiry, navigation and reordered deliveries. Rejects conflicting invoices and [retains payment links after read failures or late settlement](../lat.md/domain/subscription.md#pending-payments-and-unknown-outcomes).
   - [ ] Verify [command decisions](../lat.md/domain/subscription.md#subscription-command-decisions) and accepted lifecycle results through public calls.
 
 ### One-time purchases
@@ -207,7 +209,7 @@ Choose the capability in scope. The groups show ownership, not implementation or
 
 [Stripe plugin](../packages/stripe/src/setup/stripe.ts) declares tables. [Catalog](#catalog), [Customers](#customers), and [One-time purchases](#one-time-purchases) own their adapter work.
 
-- [ ] [Route paid subscription Start to direct payment or Checkout](../lat.md/interfaces/stripe.md#payment-route-selection).
+- [x] [Route paid subscription Start to direct payment or Checkout](../lat.md/interfaces/stripe.md#payment-route-selection).
 - [ ] [Correlate subscription selections, payments, and provider resources](../lat.md/interfaces/stripe.md#operation-identity-and-correlation).
 - [ ] [Execute subscription changes and verify applied terms](../lat.md/interfaces/stripe.md#subscription-operations).
 - [ ] [Recover uncertain subscription requests without repeating charges](../lat.md/interfaces/stripe.md#remote-execution-and-local-acceptance).
@@ -238,12 +240,13 @@ Choose the capability in scope. The groups show ownership, not implementation or
 
 ### Webhook processing
 
-[Internal Stripe event dispatch](../packages/stripe/src/webhook/events.ts) handles purchases, applicable Direct Start events, basic invoice observations and invoice deletion.
+[Internal Stripe event dispatch](../packages/stripe/src/webhook/events.ts) handles purchases, applicable Direct and Checkout Start events, basic invoice observations and invoice deletion.
 
 - [x] Accept [signed purchase deliveries](../lat.md/architecture/webhookProcessing.md#delivery-verification) in the internal handler.
 - [x] [Process purchase redeliveries](../lat.md/architecture/webhookProcessing.md#processing-protocol) without repeating grants.
 - [ ] [Route remaining supported events](../lat.md/interfaces/webhook.md#supported-events)
-  - [ ] Subscription Checkout, lifecycle, and schedules
+  - [x] Subscription Checkout completion
+  - [ ] Remaining subscription lifecycle and schedules
   - [ ] Invoices
   - [ ] Saved payment methods
 - [ ] [Authenticate and retain hosted deliveries](../lat.md/interfaces/webhookDelivery.md#stored-delivery-authentication).

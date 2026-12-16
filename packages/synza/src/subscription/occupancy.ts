@@ -90,6 +90,16 @@ export function isCurrentStart(target: SynzaSubscription, hasSuccessor: boolean)
   return target.phase === "accepted" && !!target.activatedAt && !target.endedAt && !hasSuccessor;
 }
 
+// @lat: [[subscription#Select the current Plan]]
+export function currentStart(occupied: Occupied, { subscription, version }: Occupied[number]) {
+  const hasSuccessor = occupied.some(
+    ({ subscription: other }) => other.sourceAssignmentId === subscription.id,
+  );
+  return subscription.accessEndsAt || !isCurrentStart(subscription, hasSuccessor)
+    ? Effect.fail(new StartConflict({ planId: version.planId }))
+    : Effect.succeed({ _tag: "Current", subscriptionId: subscription.id } as const);
+}
+
 // @lat: [[subscription#New subscriptions#Plan selection]]
 export function verifySource(
   occupied: Occupied,
@@ -103,7 +113,7 @@ export function verifySource(
     Option.getOrNull(Option.map(source.success, (row) => row.id)) !==
     subscription.sourceAssignmentId
   )
-    return Result.fail(new PaidStartConflict({ planId: version.planId }));
+    return Result.fail(new StartConflict({ planId: version.planId }));
   return source;
 }
 
@@ -111,26 +121,32 @@ export function startSource(
   occupied: Occupied,
   planId: string,
   group: string | null,
-  currency: Currency,
+  currency: Currency | null,
 ) {
   let source = Option.none<SynzaSubscription>();
   for (const { subscription, version } of occupied) {
     if (
+      currency &&
       subscription.phase !== "pending" &&
       version.priceCurrency &&
       version.priceCurrency !== currency
     )
-      return Result.fail(new PaidStartConflict({ planId }));
-    if (version.planId === planId) return Result.fail(new PaidStartConflict({ planId }));
+      return Result.fail(new StartConflict({ planId }));
+    if (version.planId === planId) return Result.fail(new StartConflict({ planId }));
     if (group === null || version.groupId !== group) continue;
-    if (Option.isSome(source) || subscription.phase !== "accepted" || version.prices !== null)
-      return Result.fail(new PaidStartConflict({ planId }));
+    if (
+      Option.isSome(source) ||
+      subscription.phase !== "accepted" ||
+      version.prices !== null ||
+      subscription.accessEndsAt
+    )
+      return Result.fail(new StartConflict({ planId }));
     source = Option.some(subscription);
   }
   return Result.succeed(source);
 }
 
-export class PaidStartConflict extends Data.TaggedError("PaidStartConflict")<{ planId: string }> {}
+export class StartConflict extends Data.TaggedError("StartConflict")<{ planId: string }> {}
 export class MissingAssignmentTerms extends Data.TaggedError("MissingAssignmentTerms")<{
   planVersionId: string;
 }> {}

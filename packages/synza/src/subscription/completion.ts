@@ -7,17 +7,20 @@ import type { app, SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
 
 import { activatePaid } from "./activation.ts";
 import { isCurrentStart, matchesSelection, occupiedPlans, verifySource } from "./occupancy.ts";
-import type { MissingAssignmentTerms, PaidStartConflict, StartTerms } from "./occupancy.ts";
+import type { MissingAssignmentTerms, StartConflict, StartTerms } from "./occupancy.ts";
 
 // @lat: [[storage#Acceptance composition]]
 export const completePaidStart = Effect.fnUntraced(function* <Action, E>(
   tx: JazzTransaction,
   tables: Tables,
-  evidence: DirectEvidence<Action, E>,
+  evidence: StartEvidence<Action, E>,
 ) {
   const { target, record } = yield* evidence.recheck(tx);
   const outcome = yield* applyPayment(tx, tables, target, evidence.terms, evidence.facts);
-  if (target.phase === "pending") yield* record(outcome._tag === "Accepted");
+  // @lat: [[subscription#Pending payments and unknown outcomes]]
+  // Late settlement preserves attribution, not permission to reopen a closed selection.
+  if (target.phase === "pending" || (target.phase === "closed" && evidence.facts._tag === "Paid"))
+    yield* record(outcome._tag === "Accepted");
   return outcome;
 });
 
@@ -28,8 +31,8 @@ const applyPayment = Effect.fnUntraced(function* <Action>(
   terms: StartTerms,
   facts: StartFacts<Action>,
 ): Effect.fn.Return<
-  DirectOutcome<Action>,
-  ChangedStart | InvalidAllowancePeriod | JazzError | MissingAssignmentTerms | PaidStartConflict
+  StartOutcome<Action>,
+  ChangedStart | InvalidAllowancePeriod | JazzError | MissingAssignmentTerms | StartConflict
 > {
   if (!matchesSelection(target, terms))
     return yield* new ChangedStart({ subscriptionId: terms.subscriptionId });
@@ -37,22 +40,29 @@ const applyPayment = Effect.fnUntraced(function* <Action>(
   if (target.phase === "accepted" && target.activatedAt && !target.endedAt)
     return { _tag: "Accepted" } as const;
   const source = yield* pendingSource(tx, tables, target, terms);
+  if (facts._tag === "Checkout" || facts._tag === "Pending") return facts;
   const now = yield* DateTime.nowAsDate;
-  const { payment, invoiceId, accessEndsAt } = facts;
-  if (payment._tag === "Terminal") {
-    yield* closeSelection(tx, tables, target, payment.reason, now);
+  if (facts._tag === "Terminal") {
+    yield* closeSelection(tx, tables, target, facts.reason, now);
     return { _tag: "Closed" };
   }
   // @lat: [[subscription#New subscriptions#Activation]]
-  if (payment._tag === "Paid") {
-    if (!payment.applied || (accessEndsAt && accessEndsAt <= now)) return { _tag: "Pending" };
+  if (facts._tag === "Paid") {
+    const { accessEndsAt } = facts;
+    if (!facts.applied || (accessEndsAt && accessEndsAt <= now)) return { _tag: "Pending" };
     yield* activatePaid(tx, tables, target, now, accessEndsAt, source);
     return { _tag: "Accepted" };
   }
-  if (payment._tag === "Pending") return payment;
-  const problem = invoiceProblem(payment);
-  if (problem) yield* recordInvoiceProblem(tx, tables, target, { ...problem, invoiceId }, now);
-  return { ...payment, invoiceId };
+  const problem = invoiceProblem(facts);
+  if (problem)
+    yield* recordInvoiceProblem(
+      tx,
+      tables,
+      target,
+      { ...problem, invoiceId: facts.invoiceId },
+      now,
+    );
+  return facts;
 });
 
 // @lat: [[invoice#Payment attention]]
@@ -185,7 +195,7 @@ type Tables = Pick<
   typeof app,
   "synza_subscription" | "synza_plan_feature" | "synza_entitlement" | "synza_activity_log"
 >;
-export interface DirectEvidence<Action, E> {
+export interface StartEvidence<Action, E> {
   readonly terms: StartTerms;
   readonly facts: StartFacts<Action>;
   readonly recheck: (tx: JazzTransaction) => Effect.Effect<
@@ -237,16 +247,19 @@ type PaymentAttention<Action> =
     }
   | { readonly _tag: "Authentication"; readonly requiredAction: Action }
   | { readonly _tag: "NoContinuation"; readonly condition: PaymentCondition };
-export type DirectOutcome<Action> =
-  | { readonly _tag: "Accepted" | "Closed" | "Pending" }
-  | (PaymentAttention<Action> & { readonly invoiceId: string });
-interface StartFacts<Action> {
-  readonly accessEndsAt: Date | null;
-  readonly invoiceId: string;
-  readonly payment:
-    | { readonly _tag: "Paid"; readonly applied: boolean }
-    | { readonly _tag: "Pending" }
-    | PaymentAttention<Action>
-    | { readonly _tag: "Terminal"; readonly reason: "expired" | "canceled" };
+interface Checkout {
+  readonly _tag: "Checkout";
+  readonly paymentUrl: string;
+  readonly successUrl: string;
+  readonly cancelUrl: string;
 }
+type Continuation<Action> =
+  | Checkout
+  | { readonly _tag: "Pending" }
+  | (PaymentAttention<Action> & { readonly invoiceId: string });
+export type StartOutcome<Action> = Continuation<Action> | { readonly _tag: "Accepted" | "Closed" };
+type StartFacts<Action> =
+  | Continuation<Action>
+  | { readonly _tag: "Paid"; readonly applied: boolean; readonly accessEndsAt: Date | null }
+  | { readonly _tag: "Terminal"; readonly reason: "expired" | "canceled" };
 class ChangedStart extends Data.TaggedError("ChangedStart")<{ subscriptionId: string }> {}

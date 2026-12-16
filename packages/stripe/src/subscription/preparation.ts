@@ -17,8 +17,9 @@ import type { DispatchRoute } from "#payment-method/route.ts";
 import { options } from "#setup/protocol.ts";
 import { id, invalidResponse, read, validPage } from "#setup/read.ts";
 
-import { recurringPrice } from "./binding.ts";
+import { recurringPrice, StartBindingConflict } from "./binding.ts";
 import type { BindingTables, RecurringPrice } from "./binding.ts";
+import { checkoutPayments } from "./checkout.ts";
 import { directPayments } from "./direct.ts";
 import { SubscriptionStatus } from "./verification.ts";
 
@@ -28,6 +29,7 @@ export function subscriptionProvider(
   client: Stripe,
 ) {
   const { dispatchDirect, continueDirect } = directPayments(db, tables, client);
+  const { dispatchCheckout, continueCheckout } = checkoutPayments(db, tables, client);
   const mappings = (tx: JazzTransaction, planVersionId: string) =>
     readMappings(tx, tables, planVersionId);
 
@@ -94,13 +96,16 @@ export function subscriptionProvider(
       paymentRoute: route.route,
     });
     const stripePriceId = price.stripePriceId;
-    if (route.route === "checkout")
-      return { _tag: "Dispatch", subscriptionId, stripePriceId, ...route } as const;
+    const send = Effect.gen(function* () {
+      if (route.route === "checkout")
+        return yield* dispatchCheckout({ subscriptionId, stripePriceId, ...route });
+      return yield* dispatchDirect({ subscriptionId, stripePriceId, ...route });
+    });
     return {
       _tag: "Dispatch",
       subscriptionId,
-      route: "direct",
-      send: dispatchDirect({ subscriptionId, stripePriceId, ...route }),
+      route: route.route,
+      send,
     } as const;
   });
 
@@ -130,7 +135,14 @@ export function subscriptionProvider(
         return yield* new CurrencyConflict({ stripeCustomerId, currency });
     }
   });
-  return { mappings, binding, prepare, continueDirect };
+  const continueStart = Effect.fnUntraced(function* (
+    subscriptionId: string,
+    route: "direct" | "checkout",
+  ) {
+    if (route === "direct") return yield* continueDirect(subscriptionId);
+    return yield* continueCheckout(subscriptionId);
+  });
+  return { mappings, binding, prepare, continueStart };
 }
 
 // @lat: [[stripe#Currency changes]]
@@ -181,9 +193,6 @@ const isSubscription = Schema.is(
   }),
 );
 
-class StartBindingConflict extends Data.TaggedError("StartBindingConflict")<{
-  subscriptionId: string;
-}> {}
 class CurrencyConflict extends Data.TaggedError("CurrencyConflict")<{
   stripeCustomerId: string;
   currency: Currency;

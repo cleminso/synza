@@ -1,4 +1,4 @@
-/* Correlate Direct Start notifications without giving them dispatch permission. */
+/* Correlate paid Start notifications without giving them dispatch permission. */
 import { Data, Effect, Option } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
@@ -11,12 +11,14 @@ import { id, validId } from "#setup/read.ts";
 import { processWebhook } from "#webhook/processing.ts";
 import type { WebhookTables, WithClaim } from "#webhook/processing.ts";
 
-import { directBinding } from "./binding.ts";
+import { startBinding } from "./binding.ts";
+import type { StartBinding } from "./binding.ts";
+import { CheckoutLinkFailed, verifyCheckout } from "./checkout.ts";
 import { DirectLinksFailed, resolvePayment } from "./direct.ts";
 import type { DirectTables } from "./direct.ts";
-import { readInvoice, readSubscription } from "./requests.ts";
+import { readCheckout, readInvoice, readSubscription } from "./requests.ts";
 import { verifyInitial } from "./verification.ts";
-import type { VerifiedInitial } from "./verification.ts";
+import type { AppliedTerms } from "./verification.ts";
 
 export function subscriptionEvents(
   db: JazzDb,
@@ -25,13 +27,13 @@ export function subscriptionEvents(
   displayInvoice: ReturnType<typeof invoiceObservations>["displayInvoice"],
 ) {
   // @lat: [[webhook#Supported events]]
-  const directEvent = Effect.fnUntraced(function* (
+  const startEvent = Effect.fnUntraced(function* (
     event: {
       readonly id: string;
       readonly type: string;
       readonly data: { readonly object: unknown };
     },
-    resource: DirectResource,
+    resource: StartResource,
   ) {
     const completed = yield* processWebhook(
       db,
@@ -51,7 +53,8 @@ export function subscriptionEvents(
       (tx, observation) =>
         completePaidStart(tx, tables, observation.evidence).pipe(Effect.as(observation)),
       (error) => {
-        if (!(error instanceof DirectLinksFailed)) return "PROVIDER_READ";
+        if (!(error instanceof DirectLinksFailed || error instanceof CheckoutLinkFailed))
+          return "PROVIDER_READ";
         return error.outcome === "unknown" ? "UNKNOWN" : "LOCAL_ACCEPTANCE";
       },
     );
@@ -61,26 +64,56 @@ export function subscriptionEvents(
       customerId: original.terms.customerId,
       stripeCustomerId: original.stripeCustomerId,
     };
-    yield* displayInvoice(invoice.id, invoice, Option.some(owner));
+    if (invoice) yield* displayInvoice(invoice.id, invoice, Option.some(owner));
   });
 
-  const readPayment = Effect.fnUntraced(function* (resource: DirectResource, withClaim: WithClaim) {
+  const readPayment = Effect.fnUntraced(function* (resource: StartResource, withClaim: WithClaim) {
     const original = yield* locateSelection(resource);
+    if (original.binding.paymentRoute === "checkout") {
+      const { sessionId, applied, invoice, evidence } = yield* verifyCheckout(
+        client,
+        tables,
+        original,
+        withClaim,
+        resource.object === "invoice" ? resource.id : undefined,
+      );
+      if (
+        !applied ||
+        requiresLifecycleProcessing(original, applied) ||
+        (resource.object === "checkout.session" && resource.id !== sessionId) ||
+        (resource.object === "subscription" && resource.id !== applied.stripeSubscriptionId)
+      )
+        return yield* new UnresolvedEvent({ resourceId: resource.id });
+      return { original, evidence, invoice };
+    }
+    if (resource.object === "checkout.session")
+      return yield* new UnresolvedEvent({ resourceId: resource.id });
     const verified = yield* verifyInitial(client, original);
     const { links } = verified;
     const verifiedId =
       resource.object === "invoice" ? links.stripeInvoiceId : links.stripeSubscriptionId;
-    if (verifiedId !== resource.id || requiresLifecycleProcessing(verified))
+    if (
+      verifiedId !== resource.id ||
+      requiresLifecycleProcessing(original, { ...links, accessEndsAt: verified.accessEndsAt })
+    )
       return yield* new UnresolvedEvent({ resourceId: resource.id });
     const evidence = yield* resolvePayment(client, verified, tables, withClaim);
     return { evidence, original, invoice: verified.invoice };
   });
 
   // @lat: [[stripe#Operation identity and correlation]]
-  const locateSelection = Effect.fnUntraced(function* (resource: DirectResource) {
+  const locateSelection = Effect.fnUntraced(function* (resource: StartResource) {
     const resourceId = resource.id;
     const byReference = (reference: string) =>
-      billingTransaction(db, (tx) => directBinding(tx, tables, reference));
+      billingTransaction(db, (tx) => startBinding(tx, tables, reference));
+    if (resource.object === "checkout.session") {
+      const known = yield* boundSelection({ stripeCheckoutSessionId: resourceId }, resourceId);
+      if (Option.isSome(known)) return known.value;
+      const session = yield* readCheckout(client, resourceId);
+      if (session.mode !== "subscription" || !validId(session.client_reference_id))
+        return yield* new UnresolvedEvent({ resourceId });
+      return yield* byReference(session.client_reference_id);
+    }
     const selection = yield* boundSelection(
       resource.object === "invoice"
         ? { stripeInvoiceId: resourceId }
@@ -114,7 +147,10 @@ export function subscriptionEvents(
   });
 
   function boundSelection(
-    link: { stripeInvoiceId: string } | { stripeSubscriptionId: string },
+    link:
+      | { stripeInvoiceId: string }
+      | { stripeSubscriptionId: string }
+      | { stripeCheckoutSessionId: string },
     resourceId: string,
   ) {
     return billingTransaction(db, (tx) =>
@@ -123,25 +159,28 @@ export function subscriptionEvents(
         if (!rows.length) return Option.none();
         const selection = rows[0].pendingSubscriptionId ?? rows[0].currentAssignmentId;
         if (rows.length !== 1 || !selection) return yield* new UnresolvedEvent({ resourceId });
-        const binding = yield* directBinding(tx, tables, selection);
+        const binding = yield* startBinding(tx, tables, selection);
         return Option.some(binding);
       }),
     );
   }
 
-  return { directEvent };
+  return { startEvent };
 }
 
-function requiresLifecycleProcessing({ original, links, accessEndsAt }: VerifiedInitial) {
+function requiresLifecycleProcessing(original: StartBinding, links: AppliedTerms) {
   if (original.target.phase !== "accepted") return false;
   const { binding } = original;
   return (
-    accessEndsAt?.getTime() !== original.target.accessEndsAt?.getTime() ||
+    links.accessEndsAt?.getTime() !== original.target.accessEndsAt?.getTime() ||
     links.status !== binding.status ||
     links.currentPeriodStartAt.getTime() !== binding.currentPeriodStartAt?.getTime() ||
     links.currentPeriodEndAt.getTime() !== binding.currentPeriodEndAt?.getTime()
   );
 }
 
-type DirectResource = { readonly id: string; readonly object: "invoice" | "subscription" };
+type StartResource = {
+  readonly id: string;
+  readonly object: "invoice" | "subscription" | "checkout.session";
+};
 class UnresolvedEvent extends Data.TaggedError("UnresolvedEvent")<{ resourceId: string }> {}

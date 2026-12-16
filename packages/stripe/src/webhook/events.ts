@@ -25,7 +25,7 @@ export function webhooks<A, E, F>(
   },
 ) {
   const { invoiceEvent, displayInvoice } = invoiceObservations(db, tables);
-  const { directEvent } = subscriptionEvents(db, tables, client, displayInvoice);
+  const { startEvent } = subscriptionEvents(db, tables, client, displayInvoice);
 
   // @lat: [[webhookProcessing#Delivery verification]]
   const handleWebhook = Effect.fnUntraced(function* (body: string, signature: string) {
@@ -86,10 +86,12 @@ export function webhooks<A, E, F>(
       return yield* new UnhandledWebhook({ eventId, domain: route.kind });
     if (route.operation === "invoice")
       return yield* invoiceEvent(event, { object: route.kind, id: resource.id });
-    if (route.operation === "direct")
-      return yield* directEvent(event, { object: route.kind, id: resource.id });
+    if (route.operation === "start")
+      return yield* startEvent(event, { object: route.kind, id: resource.id });
     const { kind } = route;
     if (kind === "checkout.session" && resource.mode !== "payment") {
+      if (resource.mode === "subscription" && event.type === "checkout.session.completed")
+        return yield* startEvent(event, { object: kind, id: resource.id });
       if (resource.mode === "subscription")
         return yield* new UnhandledWebhook({ eventId, domain: "subscription" });
       return yield* new InvalidDelivery({ reason: { _tag: "CheckoutMode", eventId } });
@@ -121,7 +123,7 @@ function responsibility(type: string) {
     case "customer.subscription.created":
     case "customer.subscription.updated":
     case "customer.subscription.deleted":
-      return { kind: "subscription", operation: "direct" } as const;
+      return { kind: "subscription", operation: "start" } as const;
     case "customer.subscription.paused":
     case "customer.subscription.resumed":
     case "customer.subscription.pending_update_applied":
@@ -138,7 +140,7 @@ function responsibility(type: string) {
     case "invoice.marked_uncollectible":
     case "invoice.payment_action_required":
     case "invoice.finalization_failed":
-      return { kind: "invoice", operation: "direct" } as const;
+      return { kind: "invoice", operation: "start" } as const;
     case "payment_method.attached":
     case "payment_method.updated":
     case "payment_method.automatically_updated":

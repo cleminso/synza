@@ -6,11 +6,11 @@ import { resolveInvoicePayment } from "#invoice/payment.ts";
 import { id, invalidResponse, validId, validPage } from "#setup/read.ts";
 import type { InvalidStripeResponse } from "#setup/read.ts";
 
-import type { DirectBinding } from "./binding.ts";
+import type { StartBinding } from "./binding.ts";
 import { findInitialInvoice, findSubscription, readInvoice, readSubscription } from "./requests.ts";
 
 // @lat: [[stripe#Verification by operation]]
-export const verifyInitial = Effect.fnUntraced(function* (client: Stripe, original: DirectBinding) {
+export const verifyInitial = Effect.fnUntraced(function* (client: Stripe, original: StartBinding) {
   const { binding, terms, stripeCustomerId } = original;
   const stripeSubscriptionId =
     binding.stripeSubscriptionId ??
@@ -31,8 +31,8 @@ export const verifyInitial = Effect.fnUntraced(function* (client: Stripe, origin
   };
 });
 
-function verifyAppliedTerms(
-  original: DirectBinding,
+export function verifyAppliedTerms(
+  original: StartBinding,
   subscription: Stripe.Subscription,
 ): Result.Result<AppliedTerms, DirectMismatch | InvalidStripeResponse> {
   const { binding, terms, stripeCustomerId, stripePriceId } = original;
@@ -101,7 +101,7 @@ function billingPeriod(
 
 const initialInvoice = Effect.fnUntraced(function* (
   client: Stripe,
-  { binding, stripeCustomerId }: DirectBinding,
+  { binding, stripeCustomerId }: StartBinding,
   subscription: Stripe.Subscription,
 ) {
   const stripeInvoiceId =
@@ -119,8 +119,8 @@ const initialInvoice = Effect.fnUntraced(function* (
   return yield* readInvoice(client, stripeInvoiceId);
 });
 
-function verifyInitialInvoice(
-  { binding, terms, stripeCustomerId }: DirectBinding,
+export function verifyInitialInvoice(
+  { binding, terms, stripeCustomerId }: StartBinding,
   invoice: Stripe.Invoice,
   stripeSubscriptionId: string,
 ): Result.Result<void, DirectMismatch | InvalidStripeResponse> {
@@ -165,7 +165,7 @@ export const initialPayment = Effect.fnUntraced(function* (
   return yield* resolveInvoicePayment(client, invoice, stripeCustomerId);
 });
 export type VerifiedInitial = Effect.Success<ReturnType<typeof verifyInitial>>;
-interface AppliedTerms {
+export interface AppliedTerms {
   readonly accessEndsAt: Date | null;
   readonly stripeSubscriptionId: string;
   readonly stripeSubscriptionItemId: string;

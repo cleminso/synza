@@ -4,14 +4,19 @@ import type { JazzDb, JazzError, JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
 import { AcceptanceUnknown, billingTransaction } from "synza/jazz";
-import { StaleObservation } from "synza/plugin";
 
 import type { app } from "#jazz/bindings/jazz.generated.ts";
 import { invalidResponse } from "#setup/read.ts";
 import { LostClaim, UnknownAcceptance } from "#webhook/processing.ts";
 
-import { checkLinks, directBinding, DirectBindingConflict, saveDirectLinks } from "./binding.ts";
-import type { BindingTables, DirectBinding } from "./binding.ts";
+import {
+  checkLinks,
+  directBinding,
+  recheckStart,
+  recordStart,
+  saveDirectLinks,
+} from "./binding.ts";
+import type { BindingTables, StartBinding } from "./binding.ts";
 import { createDirect } from "./requests.ts";
 import type { DirectLinks, DirectPermission } from "./requests.ts";
 import { initialPayment, verifyInitial } from "./verification.ts";
@@ -40,7 +45,7 @@ export function directPayments(db: JazzDb, tables: BindingTables, client: Stripe
 
   // @lat: [[subscription#Pending payments and unknown outcomes]]
   const verifyDirect = Effect.fnUntraced(
-    function* (original: DirectBinding) {
+    function* (original: StartBinding) {
       if (original.target.phase === "accepted") return accepted;
       const verified = yield* verifyInitial(client, original);
       return yield* resolvePayment(client, verified, tables, (work) =>
@@ -75,7 +80,7 @@ export const resolvePayment = Effect.fnUntraced(function* <E>(
   tables: BindingTables,
   persist: (
     work: (tx: JazzTransaction) => ReturnType<typeof saveDirectLinks>,
-  ) => Effect.Effect<DirectBinding, E>,
+  ) => Effect.Effect<StartBinding, E>,
 ) {
   const { invoice, links, original } = verified;
   const { binding, stripeCustomerId, stripePriceId, terms } = original;
@@ -86,11 +91,10 @@ export const resolvePayment = Effect.fnUntraced(function* <E>(
     return {
       _tag: "Verified",
       terms,
-      facts: {
-        payment: payment.success,
-        invoiceId: links.stripeInvoiceId,
-        accessEndsAt: verified.accessEndsAt,
-      },
+      facts:
+        payment.success._tag === "Paid"
+          ? { ...payment.success, accessEndsAt: verified.accessEndsAt }
+          : { ...payment.success, invoiceId: links.stripeInvoiceId },
       recheck: (tx: JazzTransaction) => checkObservation(tx, tables, verified),
     } as const;
   // Successful observations save these links with acceptance. A failed payment
@@ -134,36 +138,9 @@ const checkObservation = Effect.fnUntraced(function* (
   tables: BindingTables,
   { original, links }: VerifiedInitial,
 ) {
-  const { subscriptionId } = original.terms;
-  const current = yield* directBinding(tx, tables, subscriptionId);
-  const { binding } = current;
-  if (
-    binding.id !== original.binding.id ||
-    binding.stripeCustomerMappingId !== original.binding.stripeCustomerMappingId ||
-    current.stripeCustomerId !== original.stripeCustomerId ||
-    current.stripePriceId !== original.stripePriceId
-  )
-    return yield* new DirectBindingConflict({ subscriptionId });
+  const current = yield* recheckStart(tx, tables, original);
   yield* checkLinks(tx, tables, current, links.stripeSubscriptionId, links.stripeInvoiceId);
-  if (
-    binding.observationRevision !== original.binding.observationRevision ||
-    binding.stripeSubscriptionId !== original.binding.stripeSubscriptionId ||
-    binding.stripeInvoiceId !== original.binding.stripeInvoiceId
-  )
-    return yield* new StaleObservation({ subscriptionId });
-  return {
-    target: current.target,
-    record: (activated: boolean) =>
-      tx
-        .update(tables.synza_stripe_subscription, binding.id, {
-          ...links,
-          observationRevision: binding.observationRevision + 1,
-          ...(activated
-            ? { currentAssignmentId: current.target.id, pendingSubscriptionId: null }
-            : {}),
-        })
-        .pipe(Effect.asVoid),
-  };
+  return recordStart(tx, tables, current, links);
 });
 
 export type DirectTables = BindingTables &

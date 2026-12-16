@@ -10,9 +10,8 @@ import { retainCatalog } from "#catalog/retention.ts";
 import { getCustomer } from "#customer/read.ts";
 import { saveCustomer } from "#customer/save.ts";
 import { check, report } from "#entitlement/usage.ts";
-import { selectFreePlan } from "#subscription/start.ts";
 
-import { free } from "../customer/free.ts";
+import { free, selectFreePlan } from "../customer/free.ts";
 import { beforeFirstCommit } from "../jazz/beforeFirstCommit.ts";
 import { app, database } from "../jazz/memory.ts";
 
@@ -124,7 +123,7 @@ it.effect("requires an existing Customer and a matching ready Free offer", () =>
     yield* retainCatalog(db, app, [paid], "usd");
     for (const plans of [[], [paid], [{ ...basic, includes: [] }]]) {
       const error = yield* Effect.flip(selectFreePlan(db, app, plans, "usd", policy, request));
-      assert.strictEqual(error._tag, "UnavailableFreePlan");
+      assert.strictEqual(error._tag, "UnavailablePlan");
     }
     const after = yield* state(db);
     assert.deepStrictEqual(after, { assignments: [], grants: [], activity: [] });
@@ -149,7 +148,7 @@ it.effect("does not start over a current source, pending payment or selected Fre
     const blocked = Effect.gen(function* () {
       const before = yield* state(db);
       const error = yield* Effect.flip(selectFreePlan(db, app, [basic], "usd", policy, request));
-      assert.strictEqual(error._tag, "FreeSelectionConflict");
+      assert.strictEqual(error._tag, "StartConflict");
       const after = yield* state(db);
       assert.deepStrictEqual(after, before);
     });
@@ -180,7 +179,7 @@ it.effect("does not start over a current source, pending payment or selected Fre
     const moved = { ...basic, group: "other" };
     yield* retainCatalog(db, app, [moved], "usd");
     const fallback = yield* Effect.flip(selectFreePlan(db, app, [moved], "usd", policy, request));
-    assert.strictEqual(fallback._tag, "FreeSelectionConflict");
+    assert.strictEqual(fallback._tag, "StartConflict");
   }),
 );
 
@@ -207,7 +206,7 @@ it.effect("does not treat a Free source awaiting paid Start as an idle assignmen
       const error = yield* Effect.flip(
         selectFreePlan(db, app, [next], "usd", policy, { ...request, planId }),
       );
-      assert.strictEqual(error._tag, "FreeSelectionConflict");
+      assert.strictEqual(error._tag, "StartConflict");
     }
     const after = yield* state(db);
     assert.deepStrictEqual(after, before);
