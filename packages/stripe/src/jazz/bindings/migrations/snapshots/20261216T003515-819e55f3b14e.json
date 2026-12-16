@@ -672,6 +672,17 @@
       },
       {
         "column_type": {
+          "type": "Integer"
+        },
+        "default": {
+          "type": "Integer",
+          "value": 0
+        },
+        "name": "observationRevision",
+        "nullable": false
+      },
+      {
+        "column_type": {
           "type": "Text"
         },
         "name": "stripeSubscriptionId",

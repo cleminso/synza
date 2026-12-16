@@ -25,6 +25,8 @@ Keep display conversion separate from payment verification. Optional display fai
 
 Display is best effort. Promise no durable or eventual refresh, complete history, or guaranteed-current view.
 
+Invoice webhooks refresh summaries. Direct Start commands verify payment and return any required interaction without writing a display summary.
+
 At acceptance, recheck native Customer identity, ownership, destination, safe numeric/date representation, and terminal draft deletion. Accept one coherent snapshot. The last accepted coherent snapshot wins, including concurrent display-only updates. Acceptance of another display-only update does not, by itself, require a display revision check or provider refetch.
 
 Preserve draft deletion even when it is the first observation and no invoice row exists. Delayed observations must not restore or create the deleted summary. [[webhookProcessing#Retention and removal]] owns retained deletion evidence.
@@ -68,7 +70,7 @@ Expose the existing usable payment or authentication continuation when available
 
 A failure event does not authorize another purchase, change captured intent, or remove future intent without the required consent. [[subscription#Renewal and payment failure]] separately governs existing access.
 
-Capture verified actionable invoice attention under [[activity#Activity kinds]], independently of best-effort invoice display. Deduplicate its source occurrence and retain a safe reference and action type, not raw navigation URLs.
+Capture each verified actionable condition once per invoice under [[activity#Activity kinds]], independently of best-effort invoice display. Retain the invoice ID and action type, not raw navigation URLs.
 
 ## Acceptance scenarios
 

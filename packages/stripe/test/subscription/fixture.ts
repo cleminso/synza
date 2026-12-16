@@ -1,0 +1,212 @@
+/* Run Direct Start commands and signed deliveries against Jazz and scripted Stripe responses. */
+import { assert } from "@effect/vitest";
+import { Effect, Result } from "effect";
+import type { JazzDb } from "jazz-tools/effect";
+
+import { feature, plan } from "synza/catalog";
+
+import { app } from "#jazz/bindings/jazz.generated.ts";
+import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
+import { subscriptionProvider } from "#subscription/preparation.ts";
+
+import { retainCatalog } from "../../../synza/src/catalog/retention.ts";
+import { saveCustomer } from "../../../synza/src/customer/save.ts";
+import { paidStarts } from "../../../synza/src/subscription/paidStart.ts";
+import { memoryDatabase } from "../../../synza/test/jazz/memory.ts";
+import { stripeClient } from "../customer/client.ts";
+
+const credits = feature({ id: "credits", kind: "metered", unit: "credit" });
+export const free = plan({
+  id: "free",
+  default: true,
+  group: "base",
+  includes: [credits({ limit: 10, reset: "day" })],
+});
+export const go = plan({
+  id: "go",
+  group: "base",
+  prices: [{ amount: 4, interval: "month" }],
+  includes: [credits({ limit: 30, reset: "week" })],
+});
+const policy = { approvedReturnOrigins: [] };
+export const usage = { customerId: "org", featureId: "credits", amount: 4 };
+export const setup = Effect.fnUntraced(function* (
+  db: JazzDb,
+  plans: readonly (typeof go | typeof free)[],
+) {
+  const [offer] = yield* retainCatalog(db, app, plans, "usd");
+  const planVersionId = Result.getOrThrow(offer).planVersionId;
+  yield* saveCustomer(db, app, plans, "usd", { id: "org" });
+  const [owner] = yield* db.all(app.synza_customer);
+  yield* db.serializableTransaction((tx) =>
+    Effect.gen(function* () {
+      yield* tx.insert(app.synza_stripe_customer, {
+        customerId: owner.id,
+        stripeCustomerId: "cus_org",
+      });
+      yield* tx.insert(app.synza_stripe_plan, {
+        planVersionId,
+        billingInterval: "month",
+        billingIntervalCount: 1,
+        stripeProductId: "prod_go",
+        stripePriceId: "price_go",
+      });
+    }),
+  );
+  const metadata = { synza_subscription_id: "" };
+  const item = {
+    object: "subscription_item",
+    id: "si_go",
+    subscription: "sub_go",
+    quantity: 1,
+    current_period_start: 1,
+    current_period_end: 2592001,
+    price: {
+      object: "price",
+      id: "price_go",
+      currency: "usd",
+      recurring: { interval: "month", interval_count: 1 },
+    },
+  };
+  const subscription = {
+    object: "subscription",
+    id: "sub_go",
+    customer: "cus_org",
+    status: "active",
+    currency: "usd",
+    collection_method: "charge_automatically",
+    metadata,
+    latest_invoice: "in_go",
+    cancel_at: null,
+    cancel_at_period_end: false,
+    schedule: null,
+    pending_update: null,
+    items: { object: "list", has_more: false, data: [item] },
+  };
+  const invoice = {
+    object: "invoice",
+    id: "in_go",
+    customer: "cus_org",
+    currency: "usd",
+    billing_reason: "subscription_create",
+    parent: {
+      type: "subscription_details",
+      subscription_details: { subscription: "sub_go", metadata },
+    },
+    status: "paid",
+    created: 1,
+    period_start: 1,
+    period_end: 2592001,
+    total: 400,
+    amount_paid: 400,
+    amount_remaining: 0,
+    number: null,
+    description: null,
+    hosted_invoice_url: null as string | null,
+    attempt_count: 1,
+    attempted: true,
+    last_finalization_error: null,
+    payments: { object: "list", has_more: false, data: [] },
+  };
+  const intent = {
+    object: "payment_intent",
+    id: "pi_go",
+    customer: "cus_org",
+    currency: "usd",
+    status: "requires_action",
+    next_action: { type: "use_stripe_sdk" },
+    client_secret: "pi_go_secret_private",
+    latest_charge: "ch_go",
+  };
+  const state = {
+    creates: 0,
+    listSubscriptions: (_query: URLSearchParams): Response | Promise<Response> =>
+      list(state.creates ? [subscription] : []),
+    readSubscription: (_query: URLSearchParams) => Response.json(subscription),
+    intentResponse: (): Response | Promise<Response> => Response.json(intent),
+    invoiceResponse: (): Response | Promise<Response> => Response.json(invoice),
+    createResponse: (): Response | Promise<Response> => Response.json(subscription),
+  };
+  const client = stripeClient(async (method, path, body) => {
+    if (path === "/v1/customers/cus_org")
+      return Response.json({
+        object: "customer",
+        id: "cus_org",
+        invoice_settings: {
+          default_payment_method: {
+            object: "payment_method",
+            type: "card",
+            id: "pm_org",
+            customer: "cus_org",
+          },
+        },
+      });
+    if (method === "POST" && path === "/v1/subscriptions") {
+      state.creates++;
+      metadata.synza_subscription_id = body.get("metadata[synza_subscription_id]") ?? "";
+      return state.createResponse();
+    }
+    assert.strictEqual(method, "GET");
+    if (path === "/v1/subscriptions") {
+      assert.strictEqual(body.get("customer"), "cus_org");
+      assert.strictEqual(body.get("status"), "all");
+      return state.listSubscriptions(body);
+    }
+    if (path === "/v1/subscriptions/sub_go") return state.readSubscription(body);
+    if (path === "/v1/invoices") return list([invoice]);
+    if (path === "/v1/invoices/in_go") return state.invoiceResponse();
+    if (path === "/v1/payment_intents/pi_go") return state.intentResponse();
+    throw new Error(`Unexpected ${method} ${path}`);
+  });
+  const start = (database = db) =>
+    paidStarts(
+      database,
+      app,
+      plans,
+      "usd",
+      subscriptionProvider(database, app, client),
+      policy,
+    ).startPaidPlan({ customerId: "org", planId: "go" });
+  return {
+    db,
+    customerId: owner.id,
+    start,
+    requireAuthentication: () => {
+      subscription.status = "incomplete";
+      invoice.status = "open";
+      invoice.amount_remaining = 400;
+      invoice.amount_paid = 0;
+      Object.assign(invoice.payments, {
+        data: [
+          {
+            object: "invoice_payment",
+            id: "inpay_go",
+            invoice: invoice.id,
+            currency: "usd",
+            is_default: true,
+            status: "open",
+            payment: { type: "payment_intent", payment_intent: intent.id },
+          },
+        ],
+      });
+    },
+    invoice,
+    subscription,
+    state,
+    item,
+    metadata,
+    planVersionId,
+    intent,
+  };
+});
+export const fixture = memoryDatabase({ app, permissions }).pipe(
+  Effect.flatMap((db) => setup(db, [go])),
+);
+
+export function list(data: object[], hasMore = false) {
+  return Response.json({ object: "list", has_more: hasMore, data });
+}
+
+export function apiError() {
+  return Response.json({ error: { type: "api_error", message: "failed" } }, { status: 400 });
+}

@@ -28,14 +28,10 @@ export const subscriptionSummaries = Effect.fnUntraced(function* <E>(
     const replacing = future.some(
       (target) => target.sourceAssignmentId === row.id && target.billingInterval !== null,
     );
-    let observation: Observation = {
-      billingStatus: null,
-      currentPeriodStart: null,
-      currentPeriodEnd: null,
-    };
-    if (!scheduled && row.billingInterval && observations) {
-      observation = yield* observations(tx, row.customerId, row.id);
-    }
+    const observation =
+      !scheduled && row.billingInterval && observations
+        ? yield* observations(tx, row.customerId, row.id)
+        : noObservation;
     summaries.push({
       planId: row.planVersion.planId,
       phase: scheduled ? "scheduled" : "assigned",
@@ -62,6 +58,7 @@ function validCycle(row: SynzaSubscription, { prices }: SynzaPlanVersion) {
   );
 }
 
+const noObservation = { billingStatus: null, currentPeriodStart: null, currentPeriodEnd: null };
 interface Observation {
   readonly billingStatus: string | null;
   readonly currentPeriodStart: Date | null;

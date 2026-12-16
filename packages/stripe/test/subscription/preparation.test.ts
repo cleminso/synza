@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Effect, Result } from "effect";
+import { Effect, Option, Result } from "effect";
 import { JazzError } from "jazz-tools/effect";
 import type { JazzDb } from "jazz-tools/effect";
 
@@ -14,7 +14,7 @@ import { retainCatalog } from "../../../synza/src/catalog/retention.ts";
 import { deleteCustomer } from "../../../synza/src/customer/delete.ts";
 import { saveCustomer } from "../../../synza/src/customer/save.ts";
 import { check, report } from "../../../synza/src/entitlement/usage.ts";
-import { preparePaidStart } from "../../../synza/src/subscription/paidStart.ts";
+import { paidStarts } from "../../../synza/src/subscription/paidStart.ts";
 import { authorityClients } from "../../../synza/test/jazz/authority.ts";
 import { beforeFirstCommit } from "../../../synza/test/jazz/beforeFirstCommit.ts";
 import { memoryDatabase } from "../../../synza/test/jazz/memory.ts";
@@ -68,9 +68,20 @@ const setup = Effect.fnUntraced(function* (db: JazzDb) {
     }),
   );
   const overrides: { subscription?: object; method?: object } = {};
-  const remote = { requests: 0, card: true, conflict: false, created: 0, overrides };
+  const remote = {
+    requests: 0,
+    card: true,
+    conflict: false,
+    created: 0,
+    overrides,
+    payments: new Array<URLSearchParams>(),
+  };
   const client = stripeClient((method, path, params) => {
     remote.requests++;
+    if (method === "POST" && path === "/v1/subscriptions") {
+      remote.payments.push(params);
+      return Response.json({}, { status: 400 });
+    }
     if (method === "POST" && path === "/v1/customers") {
       remote.created++;
       assert.strictEqual(params.get("metadata[synza_customer_id]"), owner.id);
@@ -126,15 +137,14 @@ const setup = Effect.fnUntraced(function* (db: JazzDb) {
     currency: "usd" | "eur" = "usd",
     plans = [go, extra],
   ) =>
-    preparePaidStart(
+    paidStarts(
       database,
       app,
       plans,
       currency,
       subscriptionProvider(database, app, client),
       policy,
-      request,
-    );
+    ).preparePaidStart(request);
   return { db, remote, start, version, owner, client };
 });
 const fixture = memoryDatabase({ app, permissions }).pipe(Effect.flatMap(setup));
@@ -173,13 +183,7 @@ it.effect(
       const grants = yield* db.all(app.synza_entitlement);
       const activity = yield* db.all(app.synza_activity_log);
       const permission = yield* start(db, input);
-      assert.deepInclude(permission, {
-        _tag: "Dispatch",
-        route: "direct",
-        cardId: "pm_org",
-        stripePriceId: "price_month_3",
-        stripeCustomerId: "cus_org",
-      });
+      assert(permission._tag === "Dispatch" && permission.route === "direct");
       const [pending] = yield* db.all(app.synza_subscription.where({ phase: "pending" }));
       assert.deepInclude(pending, {
         id: permission.subscriptionId,
@@ -207,6 +211,18 @@ it.effect(
         balance: { remaining: 6n },
       });
       assert.deepStrictEqual(yield* db.all(app.synza_activity_log), activity);
+      assert.isEmpty(remote.payments);
+      assert.strictEqual((yield* Effect.flip(permission.send))._tag, "DirectDispatchUnknown");
+      assert.lengthOf(remote.payments, 1);
+      const [payment] = remote.payments;
+      assert.strictEqual(payment.get("customer"), "cus_org");
+      assert.strictEqual(payment.get("default_payment_method"), "pm_org");
+      assert.strictEqual(payment.get("items[0][price]"), "price_month_3");
+      assert.strictEqual(payment.get("items[0][quantity]"), "1");
+      assert.strictEqual(payment.get("payment_behavior"), "allow_incomplete");
+      assert.strictEqual(payment.get("collection_method"), "charge_automatically");
+      assert.strictEqual(payment.get("payment_settings[payment_method_types][0]"), "card");
+      assert.strictEqual(payment.get("metadata[synza_subscription_id]"), pending.id);
     }),
 );
 
@@ -254,7 +270,7 @@ it.effect("preparation binds the new Stripe Customer to the pending selection", 
     const [old] = yield* db.all(app.synza_stripe_customer);
     yield* db.serializableTransaction((tx) => tx.delete(app.synza_stripe_customer, old.id));
     const result = yield* start(db, input);
-    assert.deepInclude(result, { _tag: "Dispatch", stripeCustomerId: "cus_org" });
+    assert.deepInclude(result, { _tag: "Dispatch", route: "direct" });
     const [mapping] = yield* db.all(app.synza_stripe_customer);
     assert.deepInclude(mapping, { customerId: owner.id, stripeCustomerId: "cus_org" });
     const [binding] = yield* db.all(app.synza_stripe_subscription);
@@ -321,12 +337,12 @@ it.effect("rejected binding grants no permission and leaves the same selection r
     assert.sameDeepMembers(yield* db.all(app.synza_subscription), assignments);
     assert.deepStrictEqual(yield* db.all(app.synza_entitlement), grants);
     assert.sameDeepMembers(yield* db.all(app.synza_activity_log), activity);
-    assert.deepInclude(yield* start(db, input), {
-      _tag: "Dispatch",
-      subscriptionId: pending.id,
-      route: "direct",
-      stripePriceId: "price_month_3",
-    });
+    assert.isEmpty(remote.payments);
+    const retry = yield* start(db, input);
+    assert(retry._tag === "Dispatch" && retry.route === "direct");
+    assert.strictEqual(retry.subscriptionId, pending.id);
+    assert.strictEqual((yield* Effect.flip(retry.send))._tag, "DirectDispatchUnknown");
+    assert.strictEqual(remote.payments[0].get("items[0][price]"), "price_month_3");
     assert.lengthOf(yield* db.all(app.synza_stripe_subscription), 1);
   }),
 );
@@ -334,7 +350,7 @@ it.effect("rejected binding grants no permission and leaves the same selection r
 // @lat: [[subscription#Pending payments and unknown outcomes]]
 it.effect("a lost preparation verdict never transfers dispatch permission", () =>
   Effect.gen(function* () {
-    const { db, start } = yield* fixture;
+    const { db, start, remote } = yield* fixture;
     const uncertain: JazzDb = {
       ...db,
       serializableTransaction: (body) =>
@@ -358,6 +374,7 @@ it.effect("a lost preparation verdict never transfers dispatch permission", () =
       stage: "binding",
       subscriptionId: binding.pendingSubscriptionId,
     });
+    assert.isEmpty(remote.payments);
     assert.deepStrictEqual(yield* start(db, input), {
       _tag: "Continue",
       route: "direct",
@@ -436,11 +453,9 @@ it.effect("different currencies compete at binding without mutual exclusion of b
     const request = { customerId: "org", planId: "extra" };
     const competitor = Effect.gen(function* () {
       const first = yield* start(right, request, "eur");
-      assert.deepInclude(first, {
-        _tag: "Dispatch",
-        route: "direct",
-        stripePriceId: "price_year_1",
-      });
+      assert(first._tag === "Dispatch" && first.route === "direct");
+      assert.strictEqual((yield* Effect.flip(first.send))._tag, "DirectDispatchUnknown");
+      assert.strictEqual(remote.payments[0].get("items[0][price]"), "price_year_1");
     });
     const race = beforeFirstCommit(left, competitor);
     const db: JazzDb = {
@@ -499,16 +514,19 @@ it.effect.each(["selection", "preparation"] as const)(
 it.effect("a lost selection verdict prevents provider work and allows preparation on reentry", () =>
   Effect.gen(function* () {
     const { db, start, remote } = yield* fixture;
+    const lost = new JazzError({ operation: "serializableTransaction", cause: "lost" });
+    const beforeSelection = yield* Effect.flip(
+      start({ ...db, serializableTransaction: () => Effect.fail(lost) }, input),
+    );
+    assert.deepInclude(beforeSelection, {
+      _tag: "PaidStartAcceptanceUnknown",
+      stage: "selection",
+      subscriptionId: Option.none(),
+    });
     const uncertain: JazzDb = {
       ...db,
       serializableTransaction: (body) =>
-        db
-          .serializableTransaction(body)
-          .pipe(
-            Effect.andThen(
-              Effect.fail(new JazzError({ operation: "serializableTransaction", cause: "lost" })),
-            ),
-          ),
+        db.serializableTransaction(body).pipe(Effect.andThen(Effect.fail(lost))),
     };
     const first = yield* Effect.flip(start(uncertain, input));
     const [pending] = yield* db.all(app.synza_subscription.where({ phase: "pending" }));
@@ -517,7 +535,7 @@ it.effect("a lost selection verdict prevents provider work and allows preparatio
       assert.deepInclude(error, {
         _tag: "PaidStartAcceptanceUnknown",
         stage: "selection",
-        subscriptionId: pending.id,
+        subscriptionId: Option.some(pending.id),
       });
     }
     assert.strictEqual(remote.requests, 0);

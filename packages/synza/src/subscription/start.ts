@@ -14,7 +14,8 @@ import type {
   SynzaPlanVersionPriceCurrency as Currency,
 } from "#jazz/bindings/jazz.generated.ts";
 
-import { activateFree, occupiedPlans, replaceFree } from "./activation.ts";
+import { activateFree } from "./activation.ts";
+import { occupiedPlans, selectionCustomer } from "./occupancy.ts";
 
 // @lat: [[subscription#New subscriptions#Plan selection]]
 export const selectFreePlan = Effect.fnUntraced(function* (
@@ -34,13 +35,9 @@ export const selectFreePlan = Effect.fnUntraced(function* (
   let bound = Option.none<string>();
   yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
-      const owner = yield* tx.one(tables.synza_customer.where({ customerId }));
-      // A retry must not follow a reused public ID to another Customer.
-      if (Option.isSome(bound) && (Option.isNone(owner) || owner.value.id !== bound.value))
-        return yield* new ChangedCustomer({ customerId });
-      if (Option.isNone(owner)) return yield* new MissingCustomer({ customerId });
-      bound = Option.some(owner.value.id);
-      yield* acceptFreeSelection(tx, tables, owner.value, plans, currency, planId);
+      const owner = yield* selectionCustomer(tx, tables, customerId, bound);
+      bound = Option.some(owner.id);
+      yield* acceptFreeSelection(tx, tables, owner, plans, currency, planId);
     }),
   );
   return { status: "accepted", paymentUrl: null } as const;
@@ -83,11 +80,10 @@ const acceptFreeSelection = Effect.fnUntraced(function* (
   if (Option.isNone(offer)) return yield* new UnavailableFreePlan({ planId });
   const { planVersionId } = offer.value;
   const now = yield* DateTime.nowAsDate;
-  if (Option.isSome(source)) {
-    yield* replaceFree(tx, tables, source.value.subscription, planVersionId, now);
-    return;
-  }
-  yield* activateFree(tx, tables, customer.id, planVersionId, now);
+  const activation = Option.isSome(source)
+    ? ({ _tag: "Replace", source: source.value.subscription } as const)
+    : ({ _tag: "Start", customerId: customer.id } as const);
+  yield* activateFree(tx, tables, activation, planVersionId, now);
 });
 
 // @lat: [[subscription#New subscriptions#Billing cycle selection]]
@@ -116,8 +112,6 @@ type Tables = Pick<
 class InvalidFreeSelection extends Data.TaggedError("InvalidFreeSelection")<{
   cause: Redacted.Redacted<Schema.SchemaError>;
 }> {}
-class MissingCustomer extends Data.TaggedError("MissingCustomer")<{ customerId: string }> {}
-class ChangedCustomer extends Data.TaggedError("ChangedCustomer")<{ customerId: string }> {}
 class UnavailableFreePlan extends Data.TaggedError("UnavailableFreePlan")<{ planId: string }> {}
 class FreeSelectionConflict extends Data.TaggedError("FreeSelectionConflict")<{
   customerId: string;

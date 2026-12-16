@@ -41,7 +41,7 @@ it.effect("allocates only the selected Free terms and anchors resets to activati
     const { planVersionId } = monthly;
     const activatedAt = new Date("2024-01-31T23:45:12.345Z");
     const assignment = yield* billingTransaction(db, (tx) =>
-      activateFree(tx, app, customerId, planVersionId, activatedAt),
+      activateFree(tx, app, { _tag: "Start", customerId }, planVersionId, activatedAt),
     );
     const assignments = yield* db.all(app.synza_subscription);
     assert.deepStrictEqual(assignments, [assignment]);
@@ -100,7 +100,7 @@ it.effect("clamps the first yearly reset from leap day without changing the anch
     const { db, customerId, yearly } = yield* fixture;
     const activatedAt = new Date("2024-02-29T03:04:05.678Z");
     yield* billingTransaction(db, (tx) =>
-      activateFree(tx, app, customerId, yearly.planVersionId, activatedAt),
+      activateFree(tx, app, { _tag: "Start", customerId }, yearly.planVersionId, activatedAt),
     );
     const [assignment] = yield* db.all(app.synza_subscription);
     assert.deepStrictEqual(assignment.activatedAt, new Date("2024-02-29T03:04:05.678Z"));

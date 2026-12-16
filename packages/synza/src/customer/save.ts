@@ -12,7 +12,8 @@ import type {
   SynzaSubscription,
   SynzaPlanVersionPriceCurrency as Currency,
 } from "#jazz/bindings/jazz.generated.ts";
-import { activateFree, vacantDefaults } from "#subscription/activation.ts";
+import { activateFree } from "#subscription/activation.ts";
+import { vacantDefaults } from "#subscription/occupancy.ts";
 
 import { customerId, customerInput, metadata } from "./input.ts";
 
@@ -67,8 +68,9 @@ const acceptCustomer = Effect.fnUntraced(function* (
         const offers = yield* vacantDefaults(tx, tables, bound, plans, currency);
         const now = yield* DateTime.nowAsDate;
         const customer = yield* saveProfile(tx, tables, profile, current, now);
+        const activation = { _tag: "Start", customerId: customer.id } as const;
         const defaults = yield* Effect.forEach(offers, (offer) =>
-          activateFree(tx, tables, customer.id, offer.planVersionId, now),
+          activateFree(tx, tables, activation, offer.planVersionId, now),
         );
         const accepted = { customer, defaults };
         attempted = Option.some(accepted);

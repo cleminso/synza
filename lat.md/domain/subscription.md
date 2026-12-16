@@ -101,6 +101,8 @@ A Checkout URL or browser return does not activate a subscription. Payment alone
 
 Failed or pending activation keeps the source assignment and balances. Its access can still end under its existing status or cutoff.
 
+For Direct Start, verify the current terms, not a future phase or an unapplied update. A scheduled End limits access to the verified [[subscription#Cancel and move to Free|cutoff]]. Do not activate at or after that cutoff.
+
 ## Change a Plan
 
 A different Plan in the same Group replaces the source assignment. Free-to-Free is immediate; Free-to-paid follows [[subscription#New subscriptions]]; paid-to-Free follows [[subscription#Cancel and move to Free]].

@@ -2,7 +2,7 @@
   "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "e8549fdda46839b1a378fd1bd2a5fb579169f80955273c59de4b54883abdf8a7"
+    "sha256": "1f5bd7cbabe7210be03719f18081d0c65faa5f8953b92d9471cfb8621fa82d6c"
   },
   "tables": {
     "synza_activity_log": {
@@ -161,6 +161,7 @@
       "columns": {
         "stripeCustomerMappingId": "uuid",
         "paymentRoute": { "enum": ["direct", "checkout"] },
+        "observationRevision": { "type": "int", "default": 0 },
         "stripeSubscriptionId": "string?",
         "currentAssignmentId": "uuid?",
         "scheduledSubscriptionId": "uuid?",

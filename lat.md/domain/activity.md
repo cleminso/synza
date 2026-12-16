@@ -101,7 +101,7 @@ For [[subscription#Cancel and move to Free]], an explicitly selected Free Plan i
 
 [[storage#Activity acceptance]] owns atomic capture and duplicate safety for selected accepted-change records.
 
-Invoice attention capture is separate from best-effort invoice display. Deduplicate the verified source occurrence, not every later read of the same condition. Store safe references, not raw payment or authentication URLs.
+Invoice attention records the first verified observation of each actionable condition per invoice within retained coverage. A different condition adds a record. Another attempt, action, or recurrence of the same condition does not. This is not a payment attempt history. Store the invoice ID and safe action type, not raw payment or authentication URLs.
 
 [[webhookProcessing#Failure and continuation]] owns conditional failure recording and failure-history limits.
 

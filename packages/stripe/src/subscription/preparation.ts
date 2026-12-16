@@ -1,23 +1,33 @@
 /* Bind one Start route and return dispatch permission only to the binding creator. */
-import { Array as Arr, Data, Effect, Option, Schema } from "effect";
+import { Data, Effect, Option, Schema } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
 import { MappingConflict } from "synza/plugin";
 
-import { readMappings, validatedMappings } from "#catalog/provider.ts";
+import { readMappings } from "#catalog/provider.ts";
 import { customerMapping, ensureCustomerLink } from "#customer/provider.ts";
 import type { SyncTables } from "#customer/provider.ts";
 import type {
-  app,
   SynzaCustomer,
   SynzaPlanVersionPriceCurrency as Currency,
 } from "#jazz/bindings/jazz.generated.ts";
 import { paymentRoute } from "#payment-method/route.ts";
+import type { DispatchRoute } from "#payment-method/route.ts";
 import { options } from "#setup/protocol.ts";
-import { id, invalidResponse, read } from "#setup/read.ts";
+import { id, invalidResponse, read, validPage } from "#setup/read.ts";
 
-export function subscriptionProvider(db: JazzDb, tables: Tables, client: Stripe) {
+import { recurringPrice } from "./binding.ts";
+import type { BindingTables, RecurringPrice } from "./binding.ts";
+import { directPayments } from "./direct.ts";
+import { SubscriptionStatus } from "./verification.ts";
+
+export function subscriptionProvider(
+  db: JazzDb,
+  tables: BindingTables & SyncTables,
+  client: Stripe,
+) {
+  const { dispatchDirect, continueDirect } = directPayments(db, tables, client);
   const mappings = (tx: JazzTransaction, planVersionId: string) =>
     readMappings(tx, tables, planVersionId);
 
@@ -51,51 +61,76 @@ export function subscriptionProvider(db: JazzDb, tables: Tables, client: Stripe)
     const stripeCustomerId = yield* ensureCustomerLink(db, tables, client, customer);
     yield* checkCurrency(client, stripeCustomerId, currency);
     const selected = yield* paymentRoute(client, stripeCustomerId, forceCheckout, destinations);
-    return Option.map(selected, (route) =>
-      Effect.fnUntraced(function* (tx: JazzTransaction, target: Target) {
-        const { subscriptionId, planVersionId } = target;
-        const owner = yield* customerMapping(tx, tables, customer.id);
-        if (!owner.mappingId || owner.stripeCustomerId !== stripeCustomerId)
-          return yield* new StartBindingConflict({ subscriptionId });
-        const stripeCustomerMappingId = owner.mappingId;
-        // @lat: [[subscription#Change currency]]
-        // Unprepared selections cannot reserve a currency against each other.
-        const bindings = yield* tx.all(
-          tables.synza_stripe_subscription
-            .where({ stripeCustomerMappingId })
-            .include({ pendingSubscription: { planVersion: true } }),
-        );
-        for (const row of bindings) {
-          if (
-            row.pendingSubscriptionId &&
-            row.pendingSubscription?.planVersion?.priceCurrency !== currency
-          )
-            return yield* new CurrencyConflict({ stripeCustomerId, currency });
-        }
-        const { rows } = yield* validatedMappings(tx, tables, planVersionId);
-        const price = Arr.findFirst(
-          rows,
-          (row) =>
-            row.billingInterval === target.interval &&
-            row.billingIntervalCount === target.intervalCount,
-        );
-        if (Option.isNone(price))
-          return yield* new MappingConflict({ planVersionId, field: "selected cycle" });
-        yield* tx.insert(tables.synza_stripe_subscription, {
-          stripeCustomerMappingId,
-          pendingSubscriptionId: subscriptionId,
-          paymentRoute: route.route,
-        });
-        return {
-          _tag: "Dispatch",
-          subscriptionId,
-          stripePriceId: price.value.stripePriceId,
-          ...route,
-        } as const;
-      }),
+    return Option.map(
+      selected,
+      (route) =>
+        (tx: JazzTransaction, target: RecurringPrice & { readonly subscriptionId: string }) =>
+          bindPaymentRoute(tx, target, customer.id, currency, route),
     );
   });
-  return { mappings, binding, prepare };
+
+  const bindPaymentRoute = Effect.fnUntraced(function* (
+    tx: JazzTransaction,
+    target: RecurringPrice & { readonly subscriptionId: string },
+    customerId: string,
+    currency: Currency,
+    route: DispatchRoute,
+  ) {
+    const { stripeCustomerId } = route;
+    const { subscriptionId, planVersionId } = target;
+    const owner = yield* customerMapping(tx, tables, customerId);
+    if (!owner.mappingId || owner.stripeCustomerId !== stripeCustomerId)
+      return yield* new StartBindingConflict({ subscriptionId });
+    const stripeCustomerMappingId = owner.mappingId;
+    yield* checkBoundCurrency(tx, stripeCustomerMappingId, stripeCustomerId, currency);
+    const selectedPrice = yield* recurringPrice(tx, tables, target);
+    const price = yield* Effect.fromOption(
+      selectedPrice,
+      () => new MappingConflict({ planVersionId, field: "selected cycle" }),
+    );
+    yield* tx.insert(tables.synza_stripe_subscription, {
+      stripeCustomerMappingId,
+      pendingSubscriptionId: subscriptionId,
+      paymentRoute: route.route,
+    });
+    const stripePriceId = price.stripePriceId;
+    if (route.route === "checkout")
+      return { _tag: "Dispatch", subscriptionId, stripePriceId, ...route } as const;
+    return {
+      _tag: "Dispatch",
+      subscriptionId,
+      route: "direct",
+      send: dispatchDirect({ subscriptionId, stripePriceId, ...route }),
+    } as const;
+  });
+
+  // @lat: [[subscription#Change currency]]
+  // Unprepared selections cannot reserve a currency against each other.
+  const checkBoundCurrency = Effect.fnUntraced(function* (
+    tx: JazzTransaction,
+    stripeCustomerMappingId: string,
+    stripeCustomerId: string,
+    currency: Currency,
+  ) {
+    const bindings = yield* tx.all(
+      tables.synza_stripe_subscription.where({ stripeCustomerMappingId }).include({
+        pendingSubscription: { planVersion: true },
+        currentAssignment: { planVersion: true },
+      }),
+    );
+    for (const row of bindings) {
+      if (
+        (row.pendingSubscriptionId &&
+          row.pendingSubscription?.phase !== "closed" &&
+          row.pendingSubscription?.planVersion?.priceCurrency !== currency) ||
+        (row.currentAssignmentId &&
+          !row.currentAssignment?.endedAt &&
+          row.currentAssignment?.planVersion?.priceCurrency !== currency)
+      )
+        return yield* new CurrencyConflict({ stripeCustomerId, currency });
+    }
+  });
+  return { mappings, binding, prepare, continueDirect };
 }
 
 // @lat: [[stripe#Currency changes]]
@@ -118,8 +153,7 @@ const checkCurrency = Effect.fnUntraced(function* (
         options,
       ),
     );
-    if (page?.object !== "list" || !Array.isArray(page.data) || typeof page.has_more !== "boolean")
-      return yield* invalidResponse(stripeCustomerId, "subscriptions");
+    if (!validPage(page)) return yield* invalidResponse(stripeCustomerId, "subscriptions");
     for (const item of page.data) {
       if (!isSubscription(item) || id(item.customer) !== stripeCustomerId)
         return yield* invalidResponse(stripeCustomerId, "Subscription currency check");
@@ -142,27 +176,11 @@ const isSubscription = Schema.is(
   Schema.Struct({
     object: Schema.Literal("subscription"),
     id: Schema.NonEmptyString.check(Schema.isTrimmed()),
-    status: Schema.Literals([
-      "incomplete",
-      "incomplete_expired",
-      "trialing",
-      "active",
-      "past_due",
-      "canceled",
-      "unpaid",
-      "paused",
-    ]),
+    status: SubscriptionStatus,
     currency: Schema.String.check(Schema.isPattern(/^[a-z]{3}$/u)),
   }),
 );
 
-type Tables = SyncTables & Pick<typeof app, "synza_stripe_subscription" | "synza_stripe_plan">;
-interface Target {
-  readonly subscriptionId: string;
-  readonly planVersionId: string;
-  readonly interval: "month" | "year";
-  readonly intervalCount: number;
-}
 class StartBindingConflict extends Data.TaggedError("StartBindingConflict")<{
   subscriptionId: string;
 }> {}

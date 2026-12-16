@@ -143,8 +143,8 @@ class InvalidReceipt extends Data.TaggedError("InvalidReceipt")<{
     | { readonly _tag: "ReceiptMismatch"; readonly field: string };
 }> {}
 class ActiveClaim extends Data.TaggedError("ActiveClaim")<{ eventId: string }> {}
-class LostClaim extends Data.TaggedError("LostClaim")<{ eventId: string }> {}
-class UnknownAcceptance extends Data.TaggedError("WebhookAcceptanceUnknown")<{
+export class LostClaim extends Data.TaggedError("LostClaim")<{ eventId: string }> {}
+export class UnknownAcceptance extends Data.TaggedError("WebhookAcceptanceUnknown")<{
   eventId: string;
   cause: Redacted.Redacted<JazzError>;
 }> {}

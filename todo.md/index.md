@@ -55,7 +55,7 @@ Choose the capability in scope. The groups show ownership, not implementation or
 
 ### Subscriptions
 
-[Internal Free selection](../packages/synza/src/subscription/start.ts) and [Customer Save](#customers) share [occupancy and Free activation](../packages/synza/src/subscription/activation.ts).
+[Internal Free selection](../packages/synza/src/subscription/start.ts) and [Customer Save](#customers) share [occupancy](../packages/synza/src/subscription/occupancy.ts) and [Free activation](../packages/synza/src/subscription/activation.ts).
 
 - [x] [Activate a Free default and grant its exact version's allowances](../lat.md/domain/subscription.md#activation).
 - [ ] [Select a Plan and cycle and check occupancy for explicit requests](../lat.md/domain/subscription.md#plan-selection).

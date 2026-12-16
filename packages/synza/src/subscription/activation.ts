@@ -1,123 +1,91 @@
-/* Resolve subscription occupancy and activate Free assignments with their exact allowances. */
-import { Data, DateTime, Effect, Option } from "effect";
+/* Activate assignments and grant the exact allowances of the selected version. */
+import { DateTime, Effect, Match, Option } from "effect";
 import type { JazzError, JazzTransaction } from "jazz-tools/effect";
 
-import type { Plan } from "#catalog/declarations.ts";
-import { selectFreeDefaults } from "#catalog/selection.ts";
 import { firstResetAt } from "#entitlement/period.ts";
 import type { InvalidAllowancePeriod } from "#entitlement/period.ts";
-import type {
-  app,
-  SynzaSubscription,
-  SynzaPlanVersionPriceCurrency as Currency,
-} from "#jazz/bindings/jazz.generated.ts";
-
-class MissingAssignmentTerms extends Data.TaggedError("MissingAssignmentTerms")<{
-  planVersionId: string;
-}> {}
-
-// @lat: [[customer#Free defaults]]
-export const vacantDefaults = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: Pick<typeof app, "synza_subscription" | "synza_plan_version" | "synza_plan_feature">,
-  customerId: Option.Option<string>,
-  declarations: readonly Plan[],
-  currency: Currency,
-) {
-  const offers = yield* selectFreeDefaults(tx, tables, declarations, currency);
-  if (!offers.length || Option.isNone(customerId)) return offers;
-  const occupied = yield* occupiedPlans(tx, tables, customerId.value);
-  const plans = new Set(occupied.map(({ version }) => version.planId));
-  const groups = new Set(occupied.map(({ version }) => version.groupId));
-  return offers.filter(
-    ({ plan }) => !plans.has(plan.id) && !(plan.group && groups.has(plan.group)),
-  );
-});
-
-// @lat: [[subscription#New subscriptions#Plan selection]]
-export const occupiedPlans = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: Pick<typeof app, "synza_subscription">,
-  customerId: string,
-) {
-  const rows = yield* tx.all(
-    tables.synza_subscription.where({ customerId }).include({ planVersion: true }),
-  );
-  const occupied = [];
-  for (const row of rows) {
-    if (row.phase === "closed" || row.endedAt !== null) continue;
-    if (!row.planVersion)
-      return yield* new MissingAssignmentTerms({ planVersionId: row.planVersionId });
-    occupied.push({ subscription: row, version: row.planVersion });
-  }
-  return occupied;
-});
+import type { app, SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
 
 type ActivationTables = Pick<
   typeof app,
   "synza_subscription" | "synza_plan_feature" | "synza_entitlement" | "synza_activity_log"
 >;
 
+type FreeActivation =
+  | { readonly _tag: "Start"; readonly customerId: string }
+  | { readonly _tag: "Replace"; readonly source: SynzaSubscription };
+
 // @lat: [[subscription#New subscriptions#Activation]]
+// @lat: [[subscription#Change a Plan#Replacement allowances]]
 export const activateFree = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: ActivationTables,
-  customerId: string,
+  activation: FreeActivation,
   planVersionId: string,
   activatedAt: Date,
 ): Effect.fn.Return<SynzaSubscription, InvalidAllowancePeriod | JazzError> {
+  const { customerId, source } = Match.valueTags(activation, {
+    Start: ({ customerId }) => ({ customerId, source: Option.none<SynzaSubscription>() }),
+    Replace: ({ source }) => ({ customerId: source.customerId, source: Option.some(source) }),
+  });
+  if (Option.isSome(source))
+    yield* tx.update(tables.synza_subscription, source.value.id, { endedAt: activatedAt });
   const assignment = yield* tx.insert(tables.synza_subscription, {
     customerId,
     planVersionId,
+    sourceAssignmentId: Option.getOrNull(Option.map(source, (row) => row.id)),
     phase: "accepted",
     eligibility: "eligible",
     activatedAt,
   });
-  yield* grantAllowances(tx, tables, assignment, activatedAt);
-
-  const recordedAt = yield* DateTime.nowAsDate;
-  yield* tx.insert(tables.synza_activity_log, {
-    customerId,
-    subscriptionId: assignment.id,
-    planVersionId,
-    kind: "subscription.activated",
-    effectiveAt: activatedAt,
-    recordedAt,
-    details: {},
-  });
+  yield* finishActivation(tx, tables, assignment, activatedAt, source);
   return assignment;
 });
 
+// @lat: [[subscription#New subscriptions#Activation]]
 // @lat: [[subscription#Change a Plan#Replacement allowances]]
-export const replaceFree = Effect.fnUntraced(function* (
+export const activatePaid = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: ActivationTables,
-  source: SynzaSubscription,
-  planVersionId: string,
+  target: SynzaSubscription,
   activatedAt: Date,
+  accessEndsAt: Date | null,
+  source: Option.Option<SynzaSubscription>,
 ) {
-  const { customerId } = source;
-  yield* tx.update(tables.synza_subscription, source.id, { endedAt: activatedAt });
-  const assignment = yield* tx.insert(tables.synza_subscription, {
-    customerId,
-    planVersionId,
-    sourceAssignmentId: source.id,
+  if (Option.isSome(source))
+    yield* tx.update(tables.synza_subscription, source.value.id, { endedAt: activatedAt });
+  yield* tx.update(tables.synza_subscription, target.id, {
     phase: "accepted",
     eligibility: "eligible",
     activatedAt,
+    accessEndsAt,
   });
-  yield* grantAllowances(tx, tables, assignment, activatedAt);
+  yield* finishActivation(tx, tables, target, activatedAt, source);
+});
 
-  // @lat: [[activity#Activity kinds]]
+// @lat: [[activity#Activity kinds]]
+const finishActivation = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: ActivationTables,
+  target: SynzaSubscription,
+  activatedAt: Date,
+  source: Option.Option<SynzaSubscription>,
+) {
+  yield* grantAllowances(tx, tables, target, activatedAt);
+  const cycle = target.billingInterval
+    ? { interval: target.billingInterval, intervalCount: target.billingIntervalCount }
+    : {};
   const recordedAt = yield* DateTime.nowAsDate;
   yield* tx.insert(tables.synza_activity_log, {
-    customerId,
-    subscriptionId: assignment.id,
-    planVersionId,
-    kind: "subscription.replaced",
+    kind: Option.isSome(source) ? "subscription.replaced" : "subscription.activated",
+    subscriptionId: target.id,
+    customerId: target.customerId,
+    planVersionId: target.planVersionId,
     effectiveAt: activatedAt,
     recordedAt,
-    details: { sourceAssignmentId: source.id, sourcePlanVersionId: source.planVersionId },
+    details: Option.isSome(source)
+      ? { sourceAssignmentId: source.value.id, sourcePlanVersionId: source.value.planVersionId }
+      : cycle,
   });
 });
 

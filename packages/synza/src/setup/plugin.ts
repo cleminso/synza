@@ -12,6 +12,12 @@ export type { CatalogProvider, OnReady, PublicationTarget } from "#catalog/publi
 export { MappingConflict } from "#catalog/selection.ts";
 export type { BillingChoice } from "#catalog/versions.ts";
 export { purchaseTerms, type PaymentState, type PurchaseTerms } from "#purchase/terms.ts";
+export {
+  completePaidStart,
+  paidStartSelection,
+  StaleObservation,
+  type InvoiceProblem,
+} from "#subscription/completion.ts";
 
 export interface BillingDefinitions {
   readonly options: ResolvedOptions;

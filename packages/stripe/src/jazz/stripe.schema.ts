@@ -50,6 +50,8 @@ export const stripeTables = {
         stripeCustomerMappingId: s.uuid(),
         /** The accepted Start route survives a lost creation response. */
         paymentRoute: s.enum("direct", "checkout"),
+        /** An unchanged lifecycle confirmation also invalidates earlier provider reads. */
+        observationRevision: s.int().default(0),
         /** External ID; absent before provider creation completes. */
         stripeSubscriptionId: s.string().optional(),
         /**
