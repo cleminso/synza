@@ -49,7 +49,7 @@ Each row has a native UUID (`id`). Public IDs are strings. For example, `synza_c
 - `synza_purchase` stores Customer and Plan-version UUIDs without declaring those relations.
 - `synza_stripe_purchase` stores a Purchase UUID and provider payment references without declaring relations.
 - `synza_activity_log` retains optional historical UUIDs without requiring live related records.
-- `synza_stripe_webhook_event` is standalone. It records event and resource identity, processing claims, and results. The normalized `payload` and `attemptCount` are diagnostic fields. Correlation fields declare no relations.
+- `synza_stripe_webhook_event` is standalone. It records the event ID, resource ID and processing result. The normalized `payload` supports diagnosis. Correlation fields declare no relations.
 - `synza_plan_version` stores `planId`, optional `groupId`, and price choices. Versions of the same Plan share `planId`. Each version has its own native UUID.
 
 ## Core relationships
@@ -97,7 +97,7 @@ Provider associations, mappings, observations, and receipts support core billing
 | Provider subscription, payment, Checkout, schedule, and assignment correlation | [[stripe#Subscription operations]], [[stripe#Verification by operation]]  |
 | Invoice observations, with no required assignment link                         | [[invoice#Synchronize invoice observations]]                              |
 | Saved payment-method observations and terminal detachment                      | [[paymentMethod#Synchronize saved payment methods]]                       |
-| Verified webhook identity, correlations, claims, and processing result         | [[webhook]], [[webhookProcessing]]                                        |
+| Verified webhook identity, correlations, and processing result         | [[webhook]], [[webhookProcessing]]                                        |
 
 One Stripe subscription can span several local assignments. `synza_stripe_subscription.currentAssignmentId` is absent before activation. It can still identify the last paid assignment after access ends. Free assignments need no provider subscription.
 

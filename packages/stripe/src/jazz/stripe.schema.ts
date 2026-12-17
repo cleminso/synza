@@ -181,7 +181,7 @@ export const stripeTables = {
     .indexOnly(["stripePaymentMethodId"])
     .compositeIndex(["customerId", "stripePaymentMethodId"]),
 
-  /** Verified Stripe event receipt, processing ownership, and outcome. */
+  /** Verified Stripe event receipt and outcome. */
   synza_stripe_webhook_event: s
     .table({
       stripeEventId: s.string(),
@@ -191,14 +191,9 @@ export const stripeTables = {
       status: s.enum("processing", "processed", "failed"),
       /** Selected, normalized event fields for diagnosis. */
       payload: s.json(),
-      /**
-       * Number of accepted processing claims, including reclaims.
-       * @remarks Does not count webhook deliveries or provider retries.
-       */
+      /** Identifies the current attempt within this receipt. Never reset on retry or takeover. */
       attemptCount: s.int().default(0),
-      /** Required while processing; clear after completion or confirmed failure. */
-      claimId: s.uuid().optional(),
-      /** Last accepted claim time; retain after completion or failure. */
+      /** Start of the latest attempt, used to recover abandoned work. */
       claimedAt: s.timestamp(),
       /** Safe code for the last confirmed processing failure. */
       lastFailureCode: s.string().optional(),

@@ -24,23 +24,11 @@ export function invoiceObservations(db: JazzDb, tables: InvoiceTables & WebhookT
     resource: { readonly id: string; readonly object: string },
   ) {
     if (event.type === "invoice.deleted") {
-      yield* processWebhook(
-        db,
-        tables,
-        event,
-        resource,
-        () => Effect.void,
-        (tx) => deleteInvoice(tx, resource.id),
-      );
+      yield* processWebhook(db, tables, event, resource, (tx) => deleteInvoice(tx, resource.id));
       return;
     }
-    const owner = yield* processWebhook(
-      db,
-      tables,
-      event,
-      resource,
-      () => Effect.void,
-      (tx) => invoiceOwner(tx, resource.id, invoiceCustomerId(event.data.object)),
+    const owner = yield* processWebhook(db, tables, event, resource, (tx) =>
+      invoiceOwner(tx, resource.id, invoiceCustomerId(event.data.object)),
     );
     if (Option.isNone(owner)) return;
     yield* displayInvoice(resource.id, event.data.object, owner);

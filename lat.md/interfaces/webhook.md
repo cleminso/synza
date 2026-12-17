@@ -119,11 +119,11 @@ Relay retry repeats delivery, not the billing operation. An unknown provider out
 
 ## Duplicates, ordering, and retries
 
-Required processing completes before a successful response. A completed duplicate skips business work; an active duplicate claim returns a retryable failure.
+Required processing completes before a successful response. A completed duplicate skips business work. An active claim blocks duplicate processing. After takeover, only the new owner can accept effects.
 
 Stripe recommends a [prompt `2xx` response](https://docs.stripe.com/webhooks). If Stripe does not receive one for `invoice.created`, it can [delay finalization](https://docs.stripe.com/billing/subscriptions/webhooks) of automatic-collection invoices by up to 72 hours. Custom finalization schedules are exempt.
 
-[[webhookProcessing]] owns claims, atomic completion, concurrent processing, and ordinary redelivery. Do not rely on delivery order or event timestamps to establish current resource state.
+[[webhookProcessing]] owns atomic completion, concurrent processing, and ordinary redelivery. Do not rely on delivery order or event timestamps to establish current resource state.
 
 Redelivery or a later lifecycle call can continue unfinished work. Unknown provider outcomes can require operator or provider correction under [[webhookProcessing#Failure and continuation]].
 
@@ -165,7 +165,7 @@ Workspace `org_123` pays for Go. These cases distinguish accepted activation fro
 
 | Situation                                                                                    | Result                                                                                                             |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Backend stops before activation acceptance                                                   | Redelivery can reclaim expired processing and verify the event again.                                              |
+| Backend stops before activation acceptance                                                   | Redelivery can verify the event again.                                              |
 | Backend stops after activation acceptance but before handlers                                | Go remains accepted. The app notification can be lost.                                                             |
 | Stripe redelivers an already processed event                                                 | No second activation or notification attempt is created from that duplicate.                                       |
 | Named handler rejects                                                                        | Billing remains accepted. Synza logs the error without retrying delivery and still attempts the catch-all handler. |

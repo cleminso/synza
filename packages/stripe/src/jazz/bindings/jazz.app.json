@@ -2,7 +2,7 @@
   "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "1f5bd7cbabe7210be03719f18081d0c65faa5f8953b92d9471cfb8621fa82d6c"
+    "sha256": "9af46790e33783173d183b3dfd139eeafa6015f8eb4ae5eb4ef53234284e420f"
   },
   "tables": {
     "synza_activity_log": {
@@ -221,7 +221,6 @@
         "status": { "enum": ["processing", "processed", "failed"] },
         "payload": { "json": true },
         "attemptCount": { "type": "int", "default": 0 },
-        "claimId": "uuid?",
         "claimedAt": "timestamp",
         "lastFailureCode": "string?",
         "processedAt": "timestamp?"
@@ -250,5 +249,253 @@
       },
       "indexes": ["customerId", "planVersionId", "sourceAssignmentId", ["customerId", "phase"]]
     }
-  }
+  },
+  "history": {
+    "819e55f3b14e": {
+      "tables": {
+        "synza_activity_log": {
+          "columns": {
+            "customerId": "uuid?",
+            "subscriptionId": "uuid?",
+            "purchaseId": "uuid?",
+            "planVersionId": "uuid?",
+            "kind": "string",
+            "effectiveAt": "timestamp?",
+            "recordedAt": "timestamp",
+            "details": { "json": { "type": "object" } }
+          },
+          "indexes": ["customerId", "subscriptionId"]
+        },
+        "synza_customer": {
+          "columns": {
+            "customerId": "string",
+            "email": "string?",
+            "name": "string?",
+            "metadata": { "json": true, "optional": true }
+          },
+          "indexes": ["customerId"]
+        },
+        "synza_entitlement": {
+          "columns": {
+            "customerId": { "type": "uuid", "references": "synza_customer" },
+            "subscriptionId": {
+              "type": "uuid",
+              "optional": true,
+              "references": "synza_subscription"
+            },
+            "purchaseId": { "type": "uuid", "optional": true, "references": "synza_purchase" },
+            "featureId": { "type": "uuid", "references": "synza_feature" },
+            "limit": "bigint?",
+            "balance": "bigint?",
+            "nextResetAt": "timestamp?"
+          },
+          "indexes": [
+            "customerId",
+            "subscriptionId",
+            "purchaseId",
+            ["customerId", "featureId"],
+            ["purchaseId", "featureId"],
+            ["subscriptionId", "featureId"]
+          ]
+        },
+        "synza_feature": {
+          "columns": {
+            "featureId": "string",
+            "kind": { "enum": ["boolean", "metered"] },
+            "unit": "string?"
+          },
+          "indexes": ["featureId"]
+        },
+        "synza_plan_feature": {
+          "columns": {
+            "featureId": { "type": "uuid", "references": "synza_feature" },
+            "planVersionId": { "type": "uuid", "references": "synza_plan_version" },
+            "limit": "bigint?",
+            "resetInterval": { "enum": ["day", "week", "month", "year"], "optional": true }
+          },
+          "indexes": ["planVersionId"]
+        },
+        "synza_plan_version": {
+          "columns": {
+            "planId": "string",
+            "version": "bigint",
+            "isDefault": { "type": "boolean", "default": false },
+            "name": "string?",
+            "groupId": "string?",
+            "prices": { "json": true, "optional": true },
+            "priceCurrency": { "enum": ["usd", "eur"], "optional": true }
+          },
+          "indexes": [["planId", "version"]]
+        },
+        "synza_purchase": {
+          "columns": { "customerId": "uuid", "planVersionId": "uuid", "acceptedAt": "timestamp?" },
+          "indexes": [["customerId", "acceptedAt"]]
+        },
+        "synza_stripe_customer": {
+          "columns": {
+            "customerId": { "type": "uuid", "references": "synza_customer" },
+            "stripeCustomerId": "string?",
+            "stripeEmail": "string?",
+            "stripeName": "string?"
+          },
+          "indexes": ["customerId", "stripeCustomerId"]
+        },
+        "synza_stripe_invoice": {
+          "columns": {
+            "customerId": { "type": "uuid", "references": "synza_customer" },
+            "stripeInvoiceId": "string",
+            "createdAt": "timestamp",
+            "periodStartAt": "timestamp",
+            "periodEndAt": "timestamp",
+            "currency": "string",
+            "amount": "bigint",
+            "amountPaid": "bigint",
+            "amountRemaining": "bigint",
+            "number": "string?",
+            "description": "string?",
+            "hostedUrl": "string?",
+            "status": "string?"
+          },
+          "indexes": ["customerId", "stripeInvoiceId", ["customerId", "createdAt"]]
+        },
+        "synza_stripe_payment_method": {
+          "columns": {
+            "customerId": { "type": "uuid", "references": "synza_customer" },
+            "stripePaymentMethodId": "string",
+            "type": "string",
+            "brand": "string?",
+            "last4": "string?",
+            "expMonth": "int?",
+            "expYear": "int?",
+            "isDefault": { "type": "boolean", "default": false }
+          },
+          "indexes": ["stripePaymentMethodId", ["customerId", "stripePaymentMethodId"]]
+        },
+        "synza_stripe_plan": {
+          "columns": {
+            "planVersionId": { "type": "uuid", "references": "synza_plan_version" },
+            "billingInterval": { "enum": ["month", "year", "once"] },
+            "billingIntervalCount": "int?",
+            "stripeProductId": "string",
+            "stripePriceId": "string"
+          },
+          "indexes": [
+            "planVersionId",
+            "stripePriceId",
+            ["planVersionId", "billingInterval", "billingIntervalCount"]
+          ]
+        },
+        "synza_stripe_purchase": {
+          "columns": {
+            "purchaseId": "uuid",
+            "paymentRoute": { "enum": ["direct", "checkout"] },
+            "stripeCheckoutSessionId": "string?",
+            "stripePaymentIntentId": "string?",
+            "amount": "bigint?"
+          },
+          "indexes": ["purchaseId", "stripeCheckoutSessionId", "stripePaymentIntentId"]
+        },
+        "synza_stripe_subscription": {
+          "columns": {
+            "stripeCustomerMappingId": { "type": "uuid", "references": "synza_stripe_customer" },
+            "paymentRoute": { "enum": ["direct", "checkout"] },
+            "observationRevision": { "type": "int", "default": 0 },
+            "stripeSubscriptionId": "string?",
+            "currentAssignmentId": {
+              "type": "uuid",
+              "optional": true,
+              "references": "synza_subscription"
+            },
+            "scheduledSubscriptionId": {
+              "type": "uuid",
+              "optional": true,
+              "references": "synza_subscription"
+            },
+            "pendingSubscriptionId": {
+              "type": "uuid",
+              "optional": true,
+              "references": "synza_subscription"
+            },
+            "stripeSubscriptionItemId": "string?",
+            "stripeSubscriptionScheduleId": "string?",
+            "status": {
+              "enum": [
+                "incomplete",
+                "incomplete_expired",
+                "trialing",
+                "active",
+                "past_due",
+                "canceled",
+                "unpaid",
+                "paused"
+              ],
+              "optional": true
+            },
+            "trialEndsAt": "timestamp?",
+            "currentPeriodStartAt": "timestamp?",
+            "currentPeriodEndAt": "timestamp?",
+            "cancelAtPeriodEnd": "boolean?",
+            "cancelAt": "timestamp?",
+            "endedAt": "timestamp?",
+            "stripeCheckoutSessionId": "string?",
+            "stripeInvoiceId": "string?"
+          },
+          "indexes": [
+            "stripeCustomerMappingId",
+            "stripeSubscriptionId",
+            "currentAssignmentId",
+            "scheduledSubscriptionId",
+            "pendingSubscriptionId",
+            "stripeCheckoutSessionId",
+            "stripeInvoiceId",
+            "stripeSubscriptionScheduleId"
+          ]
+        },
+        "synza_stripe_webhook_event": {
+          "columns": {
+            "stripeEventId": "string",
+            "eventType": "string",
+            "stripeResourceId": "string",
+            "status": { "enum": ["processing", "processed", "failed"] },
+            "payload": { "json": true },
+            "attemptCount": { "type": "int", "default": 0 },
+            "claimId": "uuid?",
+            "claimedAt": "timestamp",
+            "lastFailureCode": "string?",
+            "processedAt": "timestamp?"
+          },
+          "indexes": ["stripeEventId", ["eventType", "stripeResourceId"]]
+        },
+        "synza_subscription": {
+          "columns": {
+            "customerId": { "type": "uuid", "references": "synza_customer" },
+            "planVersionId": { "type": "uuid", "references": "synza_plan_version" },
+            "billingInterval": { "enum": ["month", "year"], "optional": true },
+            "billingIntervalCount": "int?",
+            "phase": { "enum": ["pending", "scheduled", "accepted", "closed"] },
+            "sourceAssignmentId": {
+              "type": "uuid",
+              "optional": true,
+              "references": "synza_subscription"
+            },
+            "timing": { "enum": ["immediate", "periodEnd"], "optional": true },
+            "boundaryAt": "timestamp?",
+            "activatedAt": "timestamp?",
+            "eligibility": { "enum": ["eligible", "ineligible"], "optional": true },
+            "accessEndsAt": "timestamp?",
+            "endedAt": "timestamp?"
+          },
+          "indexes": ["customerId", "planVersionId", "sourceAssignmentId", ["customerId", "phase"]]
+        }
+      }
+    }
+  },
+  "migrations": [
+    {
+      "from": "819e55f3b14e",
+      "migrate": {
+        "synza_stripe_webhook_event": { "claimId": { "drop": "uuid", "backwardsDefault": null } }
+      }
+    }
+  ]
 }

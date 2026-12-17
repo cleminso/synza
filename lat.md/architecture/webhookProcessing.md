@@ -33,7 +33,7 @@ The handler awaits required processing before returning success. Receipt alone d
 
 Authenticate under [[webhookProcessing#Delivery verification]], then obtain required provider facts. Provider calls stay outside database-only retries.
 
-Accept the processing claim at the authority before required work. Only its current owner can accept effects or complete the receipt.
+Claim the event before provider reads. This makes pending work visible and suppresses duplicate work during an active claim. Recheck ownership in the serializable transaction that accepts effects. A claim does not authorize a provider mutation.
 
 Accept required assignment, End, allowance, financial, and activity changes with receipt completion atomically. Invoice display remains [[invoice#Synchronize invoice observations|best effort]]; required payment verification and terminal financial protections remain mandatory. Await [[storage#Jazz transaction acceptance|authority acceptance]] before reporting success.
 
@@ -49,11 +49,7 @@ Repeated, concurrent, and reordered deliveries must not duplicate accepted busin
 
 Recheck native Customer identity, provider ownership, current assignment, and applicable source and target during local acceptance. Read current state rather than treating delivery order or event timestamps as resource freshness.
 
-An already `processed` receipt skips business effects. An unexpired `processing` claim permits no competing processing. Return a retryable failure for that active duplicate; do not acknowledge unfinished supported work as complete.
-
-Redelivery can take over failed or expired work under [[webhookProcessing#Processing protocol#Receipt transitions]]. An active claim is not completed work.
-
-Claim expiry does not stop the previous worker. Only the current token can accept effects, complete processing, or record failure. A replaced worker cannot commit or fail its successor's work.
+Skip effects and host notifications for a `processed` event. Retry failed work immediately. Report contention for an active claim. Redelivery can take over an expired claim.
 
 Before accepting a lifecycle observation from a command or notification, check for conflicting facts accepted since the provider read began. Discard the observation if a conflict exists, even if the newer verification only confirmed the stored state.
 
@@ -69,7 +65,7 @@ Do not swallow required processing failures and return success. Preserve invalid
 
 Safe reads can be repeated. Database conflict retries repeat local decisions, not provider mutations. A timeout or interruption proves neither rollback nor that resubmission is safe.
 
-Only confirmed failure without business acceptance permits a failed receipt. The conditional update must preserve processed receipts and successor claims; [[webhookProcessing#Processing protocol#Receipt transitions]] defines its fields.
+Only confirmed failure without business acceptance permits a failed receipt. The conditional update must preserve processed receipts; [[webhookProcessing#Processing protocol#Receipt transitions]] defines its fields.
 
 Accept required `webhook.processing_failed` activity with that conditional failure update under [[activity#Activity kinds]]. The receipt retains its latest status, not full failure history. Later success does not rewrite retained failure activity.
 
@@ -85,7 +81,7 @@ Redelivery verifies current facts and preserves accepted business effects. It do
 
 Keep business identities and terminal protections required for duplicate-safe accounting and financial mirrors. This does not require permanent retention of every event.
 
-Billing receipts retain event and resource identity, processing ownership, outcomes, and a normalized `payload` for diagnosis. The payload records provider input, not accepted billing outcomes.
+Billing receipts retain event and resource identity, outcomes, and a normalized `payload` for diagnosis. The payload records provider input, not accepted billing outcomes.
 
 Redelivery supplies authenticated input again; receipt payloads are not a replay source. No receipt inspection API is selected. [[authorization#Native data access]] owns access.
 
@@ -97,20 +93,20 @@ Retain processed `invoice.deleted` receipts as [[invoice#Synchronize invoice obs
 
 ## Processing protocol
 
-Normalization prepares operation-specific facts. Receipt claims control which worker can accept effects and completion.
+Normalization prepares operation-specific facts. Receipt completion and required effects share one decision.
 
 ```text
 Verify delivery of a supported event
 ├── Already processed → skip business effects
-├── Active claim → return a retryable failure
-└── Eligible for processing → await acceptance of the claim
+├── Active claim → report retryable contention
+└── Claim new, failed or expired work
     ├── Obtain required facts outside database retries
-    ├── Recheck the current claim token and billing state in the transaction
+    ├── Recheck claim ownership and billing state in the transaction
     ├── Accept required effects and receipt completion atomically
     └── Return success after authority acceptance
 ```
 
-On failure, follow [[webhookProcessing#Failure and continuation]]. Unknown acceptance does not permit a failed receipt. See [[webhookProcessing#Processing protocol#Receipt transitions]] for claim and completion rules.
+On failure, follow [[webhookProcessing#Failure and continuation]]. Unknown acceptance does not permit a failed receipt. See [[webhookProcessing#Processing protocol#Receipt transitions]] for outcome rules.
 
 ### Event normalization
 
@@ -127,14 +123,13 @@ The Stripe adapter decodes the authenticated incoming event and normalizes the f
 
 One receipt identifies one verified Stripe event. These transitions require accepted authority writes.
 
-| Transition        | Required state                                                                                                                                                                                                                                          |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Initial claim     | Insert `processing`, a fresh `claimId`, required `claimedAt`, and `attemptCount: 1`. Accept before processing.                                                                                                                                          |
-| Takeover          | Permit `failed` immediately, or `processing` when its last claim is at least five minutes old. Atomically recheck eligibility, replace the token, set `claimedAt`, increment `attemptCount`, set `processing`, and clear failure and completion fields. |
-| Completion        | Before core completion or financial writes, recheck `processing` and the current token in the acceptance transaction. Accept effects with `processed`, `processedAt`, and cleared token and failure code.                                               |
-| Confirmed failure | Recheck `processing` and the current token. Store safe `lastFailureCode`, set `failed`, clear the token and `processedAt`, and retain `claimedAt`. Include required failure activity in this update.                                                    |
-
-Statuses are `processing`, `processed`, and `failed`. A processing receipt requires a token; completed or failed receipts clear it. Retain the last `claimedAt`; `processedAt` exists only after successful handling. `attemptCount` counts accepted claims, not deliveries or provider retries.
+- Start: record `processing` and the claim start. Clear any previous failure code. A duplicate cannot take over until five minutes have elapsed. Expiry permits takeover; only replacement revokes ownership.
+- Count accepted processing attempts, not Stripe deliveries. Start `attemptCount` at one. Increment it only when a retry or takeover acquires the claim. Blocked and completed duplicates leave it unchanged.
+- The receipt ID and attempt number identify the owner. Before accepting success or failure, verify that the same receipt is still `processing` at that attempt number. Never reset the counter on an existing receipt.
+- Completion: only the current owner can record `processed` and the completion timestamp with the accepted effects.
+- Confirmed failure: only the current owner can record `failed`, a safe failure code and the required activity together. Redelivery can retry immediately.
+- Keep the claim start and attempt count on either outcome for diagnosis.
+- Never replace a completed outcome. An absent receipt or a prior incomplete attempt does not prove failure.
 
 ## Acceptance scenarios
 
@@ -144,11 +139,8 @@ These scenarios cover awaited processing, duplicate delivery, and uncertain outc
 | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | A required provider read or local acceptance fails                    | Report failure to the caller; do not acknowledge required work as completed.                       |
 | Concurrent deliveries or distinct events describe the same activation | Accept assignment and grants once; preserve consumption and successor state.                       |
-| A fresh verified event arrives                                        | Accept the initial claim under the receipt protocol before required work.                          |
-| A duplicate arrives during an unexpired claim                         | Start no competing processing and return a retryable failure, not successful completion.           |
-| The process stops before business acceptance                          | Redelivery can take over after claim expiry and verify facts again.                                |
-| Redelivery takes over a failed or expired receipt                     | Apply the takeover transition atomically; do not retain the old worker's authority.                |
-| The replaced worker reaches acceptance or failure recording           | Reject its stale token before effects; leave the successor's receipt and business state unchanged. |
+| A duplicate arrives during an active claim | Report contention without reading Stripe or changing the receipt. |
+| The process stops before acceptance | Redelivery can replace the expired claim. Late success or failure from the prior owner cannot change the outcome. |
 | Business acceptance succeeds before the response is lost              | Receipt completion is accepted with the effects. Redelivery skips work and does not repeat grants. |
 | Acceptance waiting returns an unknown result                          | Report uncertainty; do not mark failure or overwrite later accepted completion.                    |
 | Required work fails with confirmed nonacceptance                      | Apply the conditional failure transition and permit ordinary redelivery.                           |

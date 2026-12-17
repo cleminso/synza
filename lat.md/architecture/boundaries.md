@@ -134,7 +134,7 @@ Recheck current ownership, source and target assignments, and relevant state dur
 
 Provider calls and local acceptance are separate. An unknown remote outcome can require operator or provider correction. Existing stored evidence requires an approved transition before removal.
 
-[[catalogPublication]] owns publisher coordination, [[customerLifecycle]] owns Customer creation and removal, and [[webhookProcessing]] owns receipt claims and delivery-driven processing.
+[[catalogPublication]] owns publisher coordination, [[customerLifecycle]] owns Customer creation and removal, and [[webhookProcessing]] owns receipt completion and delivery-driven processing.
 
 ## Failures and diagnostics
 

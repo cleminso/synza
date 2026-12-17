@@ -65,7 +65,7 @@ One activity record describes one selected occurrence, not the latest state of a
 - Within retained coverage, a later occurrence adds a record rather than rewriting an earlier outcome.
 - Corrections distinguish what Synza accepted from later evidence. Their representation remains unselected; they do not backdate access or repeat billing.
 - Reentry must not duplicate one occurrence. A separate processing attempt is not necessarily a duplicate occurrence.
-- Deduplicate the actual accepted transition, verified source occurrence, or receipt claim. Repeated eligibility changes and future intents remain distinct occurrences; `(kind, resource)` is not unique.
+- Deduplicate the actual accepted transition, verified source occurrence, or recorded processing failure. Repeated eligibility changes and future intents remain distinct occurrences; `(kind, resource)` is not unique.
 - Keep raw provider payloads and credentials out of activity details. [[webhookProcessing#Retention and removal]] defines receipt diagnostics.
 
 The selected kinds do not include every profile update, usage deduction, read, or processing attempt.
@@ -93,7 +93,7 @@ The first 12 kinds describe accepted core changes. `invoice.attention_required` 
 | `subscription.ended`               | Accept verified terminal ending; retain the assignment and safe terminal reason. `unpaid` and cutoff passage alone are not terminal evidence. Replacement uses its single replacement record.           |
 | `purchase.accepted`                | Accept a verified one-time purchase and its grants once; retain purchase identity, exact version, and accepted terms.                                                                                   |
 | `invoice.attention_required`       | Verify payment failure, required authentication, or finalization failure with an actionable outcome; retain invoice/source reference, condition, and safe action type.                                  |
-| `webhook.processing_failed`        | Accept confirmed failure under the current receipt claim; retain receipt/source reference and safe failure category. Unknown acceptance is not failure.                                                 |
+| `webhook.processing_failed`        | Accept confirmed failure only for an unprocessed event; retain receipt/source reference and safe failure category. Unknown acceptance is not failure.                                                 |
 
 There is no automatic raw-webhook-to-kind map. One delivery can produce no selected occurrence or several distinct accepted changes. Commands and provider-free operations also produce activity.
 
@@ -119,7 +119,7 @@ Define each metric from an explicit population, source, and window before adding
 
 Current counts use current records. Historical counts use retained occurrences with known capture coverage. Missing history is not zero.
 
-Use `attemptCount` only for diagnosis. It counts accepted claims, not deliveries or failures. The latest failure state is not a failure history. No webhook count proves payment, access, or an accepted change.
+Use `attemptCount` to diagnose repeated processing. It counts accepted claims, not deliveries or failures. No webhook count proves payment, access, or an accepted change.
 
 No metric catalog or stored aggregates are selected. Basic metrics do not reintroduce financial-growth reporting.
 
@@ -170,7 +170,7 @@ Activity inspection does not create another billing policy or acceptance path.
 | Customer identity and deletion         | [[customer]], [[customerLifecycle]]                                                                |
 | Assignment and allowance decisions     | [[subscription]], [[entitlement]]                                                                  |
 | Atomic activity capture                | [[storage#Activity acceptance]]                                                                    |
-| Receipt claims and processing outcomes | [[webhookProcessing]]                                                                              |
+| Receipt outcomes | [[webhookProcessing]]                                                                              |
 | Data exposure                          | [[authorization]]                                                                                  |
 
 ## References

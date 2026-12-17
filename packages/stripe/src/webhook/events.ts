@@ -85,11 +85,12 @@ const dispatchEvent = Effect.fnUntraced(function* (ctx: Context, event: Delivery
     tables,
     event,
     { object: kind, id: resource.id },
-    () =>
-      locate(client, kind, resource.id).pipe(
+    {
+      read: locate(client, kind, resource.id).pipe(
         Effect.flatMap((source) => verifyPayment(ctx, source)),
       ),
-    (tx, evidence) => acceptPayment(tx, tables, evidence),
+      accept: (tx, evidence) => acceptPayment(tx, tables, evidence),
+    },
   ).pipe(Effect.asVoid);
 });
 

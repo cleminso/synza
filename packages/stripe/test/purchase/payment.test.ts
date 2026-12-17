@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Cause, Deferred, Effect, Exit, Fiber, Option, Redacted } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Option, Predicate, Redacted } from "effect";
 import { TestClock } from "effect/testing";
 import { JazzError, JazzWriteRejected } from "jazz-tools/effect";
 import type { JazzDb } from "jazz-tools/effect";
@@ -383,10 +383,75 @@ it.effect(
     }),
 );
 
+// @lat: [[webhookProcessing#Failure and continuation]]
+it.effect("a lost claim verdict blocks Stripe reads until takeover", () =>
+  Effect.gen(function* () {
+    const { purchase, shop, deliver, db, receipts, access, activity } = yield* store();
+    yield* purchase(buy);
+    Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
+    const before = shop.requests;
+    const database: JazzDb = {
+      ...db,
+      serializableTransaction: (body) =>
+        db
+          .serializableTransaction(body)
+          .pipe(
+            Effect.andThen(
+              Effect.fail(new JazzError({ operation: "serializableTransaction", cause: "lost" })),
+            ),
+          ),
+    };
+    assert.deepInclude(yield* Effect.flip(deliver("evt_lost", undefined, { database })), {
+      _tag: "WebhookAcceptanceUnknown",
+    });
+    const [claim] = yield* receipts;
+    assert.strictEqual(claim.status, "processing");
+    assert.deepInclude(yield* Effect.flip(deliver("evt_lost")), { _tag: "ActiveClaim" });
+    assert.strictEqual(shop.requests, before);
+    assert.deepStrictEqual(yield* receipts, [claim]);
+    assert.isEmpty(
+      yield* db.all(app.synza_activity_log.where({ kind: "webhook.processing_failed" })),
+    );
+    assert.isFalse((yield* access).allowed);
+    yield* TestClock.adjust(300_000);
+    yield* deliver("evt_lost");
+    assert.deepInclude((yield* receipts)[0], { id: claim.id, status: "processed" });
+    assert.deepStrictEqual((yield* access).balance, { remaining: 1000n });
+    assert.lengthOf(yield* activity, 1);
+  }),
+);
+
 // @lat: [[webhookProcessing#Processing protocol#Receipt transitions]]
-it.effect("only the replacement claim can grant credits after takeover", () =>
+it.effect("expiry alone does not revoke the original worker's claim", () =>
   Effect.gen(function* () {
     const { purchase, shop, deliver, receipts, access, activity } = yield* store();
+    yield* purchase(buy);
+    Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
+    const gate = yield* Deferred.make<(response: Response) => void>();
+    shop.intentResponse = () =>
+      new Promise<Response>((resolve) => {
+        Deferred.doneUnsafe(gate, Effect.succeed(resolve));
+      });
+    const worker = yield* Effect.forkChild(deliver("evt_slow"));
+    const release = yield* Deferred.await(gate);
+    const [claim] = yield* receipts;
+    yield* TestClock.adjust(300_001);
+    release(Response.json(shop.intent));
+    yield* Fiber.join(worker);
+    assert.deepInclude((yield* receipts)[0], {
+      id: claim.id,
+      status: "processed",
+      attemptCount: 1,
+    });
+    assert.deepStrictEqual((yield* access).balance, { remaining: 1000n });
+    assert.lengthOf(yield* activity, 1);
+  }),
+);
+
+// @lat: [[webhookProcessing#Processing protocol#Receipt transitions]]
+it.effect.each(["success", "failure"])("a late %s cannot change the replacement claim", (late) =>
+  Effect.gen(function* () {
+    const { purchase, shop, deliver, receipts, access, activity, db } = yield* store();
     yield* purchase(buy);
     shop.intent.status = "succeeded";
     shop.intent.amount_received = 200;
@@ -395,17 +460,17 @@ it.effect("only the replacement claim can grant credits after takeover", () =>
       new Promise<Response>((resolve) => {
         Deferred.doneUnsafe(gate, Effect.succeed(resolve));
       });
-    const first = yield* Effect.forkChild(Effect.flip(deliver("evt_race")));
+    const first = yield* Effect.forkChild(Effect.result(deliver("evt_race")));
     const release = yield* Deferred.await(gate);
+    const [original] = yield* receipts;
+    assert.strictEqual(original.status, "processing");
+    assert.strictEqual(original.attemptCount, 1);
     shop.intentResponse = () => Response.json(shop.intent);
-    const original = yield* receipts;
-    assert.lengthOf(original, 1);
-    assert.deepInclude(original[0], { status: "processing", attemptCount: 1 });
     const before = shop.requests;
     yield* TestClock.adjust(299_999);
-    assert.strictEqual((yield* Effect.flip(deliver("evt_race")))._tag, "ActiveClaim");
+    assert.deepInclude(yield* Effect.flip(deliver("evt_race")), { _tag: "ActiveClaim" });
     assert.strictEqual(shop.requests, before);
-    assert.deepStrictEqual(yield* receipts, original);
+    assert.deepStrictEqual(yield* receipts, [original]);
     yield* TestClock.adjust(1);
     const takeover = yield* Deferred.make<(response: Response) => void>();
     shop.intentResponse = () =>
@@ -414,18 +479,29 @@ it.effect("only the replacement claim can grant credits after takeover", () =>
       });
     const second = yield* Effect.forkChild(deliver("evt_race"));
     const finish = yield* Deferred.await(takeover);
-    const replacement = yield* receipts;
-    assert.deepInclude(replacement[0], { status: "processing", attemptCount: 2 });
-    assert.notStrictEqual(replacement[0]?.claimId, original[0]?.claimId);
-    release(Response.json(shop.intent));
-    assert.strictEqual((yield* Fiber.join(first))._tag, "LostClaim");
-    assert.deepStrictEqual(yield* receipts, replacement);
+    const [replacement] = yield* receipts;
+    assert.strictEqual(replacement.id, original.id);
+    assert.strictEqual(replacement.attemptCount, 2);
+    assert.strictEqual(replacement.status, "processing");
+    assert.strictEqual(replacement.claimedAt.getTime() - original.claimedAt.getTime(), 300_000);
+    release(Response.json(late === "success" ? shop.intent : { ...shop.intent, id: "pi_wrong" }));
+    const result = yield* Fiber.join(first);
+    assert.ok(result._tag === "Failure");
+    assert.deepInclude(result.failure, {
+      _tag: late === "success" ? "LostClaim" : "InvalidStripeResponse",
+    });
+    assert.isEmpty(
+      yield* db.all(app.synza_activity_log.where({ kind: "webhook.processing_failed" })),
+    );
+    assert.deepStrictEqual(yield* receipts, [replacement]);
     assert.isFalse((yield* access).allowed);
+    assert.isEmpty(yield* activity);
     finish(Response.json(shop.intent));
     yield* Fiber.join(second);
     const completed = yield* receipts;
     assert.lengthOf(completed, 1);
-    assert.deepInclude(completed[0], { status: "processed", attemptCount: 2, claimId: null });
+    assert.deepInclude(completed[0], { id: original.id, status: "processed", attemptCount: 2 });
+    assert.isNotNull(completed[0].processedAt);
     assert.deepStrictEqual((yield* access).balance, { remaining: 1000n });
     assert.lengthOf(yield* activity, 1);
   }),
@@ -438,7 +514,6 @@ const rejectedCompletion = Effect.fnUntraced(function* (recordingError?: JazzErr
   shop.intent.status = "succeeded";
   shop.intent.amount_received = 200;
   const rejection = new JazzError({ operation: "update", cause: "receipt write rejected" });
-  let claimId: string | null = null;
   const database: JazzDb = {
     ...db,
     serializableTransaction: (body) =>
@@ -446,14 +521,12 @@ const rejectedCompletion = Effect.fnUntraced(function* (recordingError?: JazzErr
         body({
           ...tx,
           update: (table, id, changes) => {
-            if (Object.is(table, app.synza_stripe_webhook_event) && "status" in changes) {
+            if (
+              Object.is(table, app.synza_stripe_webhook_event) &&
+              Predicate.hasProperty(changes, "status")
+            ) {
               if (changes.status === "failed" && recordingError) return Effect.fail(recordingError);
-              if (changes.status === "processed")
-                return Effect.gen(function* () {
-                  const [receipt] = yield* tx.all(app.synza_stripe_webhook_event.where({ id }));
-                  claimId = receipt.claimId;
-                  return yield* rejection;
-                });
+              if (changes.status === "processed") return Effect.fail(rejection);
             }
             return tx.update(table, id, changes);
           },
@@ -463,7 +536,7 @@ const rejectedCompletion = Effect.fnUntraced(function* (recordingError?: JazzErr
   const exit = yield* Effect.exit(fixture.deliver("evt_retry", undefined, { database }));
   if (Exit.isSuccess(exit)) return assert.fail("Expected receipt rejection");
   const errors = exit.cause.reasons.filter(Cause.isFailReason).map((reason) => reason.error);
-  return { ...fixture, rejection, claimId, errors };
+  return { ...fixture, rejection, errors };
 });
 
 // @lat: [[webhookProcessing#Failure and continuation]]
@@ -472,23 +545,22 @@ it.effect("a rejected failure write preserves both receipt errors", () =>
     const recordingError = new JazzError({ operation: "update", cause: "failure write rejected" });
     const { errors, rejection, receipts } = yield* rejectedCompletion(recordingError);
     assert.deepStrictEqual(errors, [rejection, recordingError]);
-    assert.deepInclude((yield* receipts)[0], { status: "processing", attemptCount: 1 });
+    assert.strictEqual((yield* receipts)[0].status, "processing");
   }),
 );
 
 // @lat: [[webhookProcessing#Receipt and effect acceptance]]
 it.effect("a rejected completion rolls back purchase writes and permits redelivery", () =>
   Effect.gen(function* () {
-    const { deliver, receipts, access, activity, history, db, errors, rejection, claimId } =
+    const { deliver, receipts, access, activity, history, db, errors, rejection } =
       yield* rejectedCompletion();
     assert.strictEqual(errors[0], rejection);
-    assert.isString(claimId);
     const failed = yield* receipts;
     assert.lengthOf(failed, 1);
     assert.deepInclude(failed[0], {
       status: "failed",
+      attemptCount: 1,
       lastFailureCode: "LOCAL_ACCEPTANCE",
-      claimId: null,
       processedAt: null,
     });
     assert.isFalse((yield* access).allowed);
@@ -499,17 +571,19 @@ it.effect("a rejected completion rolls back purchase writes and permits redelive
     assert.lengthOf(recorded, 1);
     assert.deepStrictEqual(recorded[0].details, {
       receiptId: failed[0].id,
-      claimId,
       code: "LOCAL_ACCEPTANCE",
     });
     yield* deliver("evt_retry");
     const completed = yield* receipts;
     assert.lengthOf(completed, 1);
     assert.deepInclude(completed[0], {
+      id: failed[0].id,
       status: "processed",
       attemptCount: 2,
       lastFailureCode: null,
     });
+    yield* deliver("evt_retry");
+    assert.deepStrictEqual(yield* receipts, completed);
     assert.deepStrictEqual((yield* access).balance, { remaining: 1000n });
     assert.lengthOf(yield* activity, 1);
     assert.deepStrictEqual(yield* failures, recorded);

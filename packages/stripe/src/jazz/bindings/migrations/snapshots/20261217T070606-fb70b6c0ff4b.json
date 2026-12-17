@@ -884,13 +884,6 @@
       },
       {
         "column_type": {
-          "type": "Uuid"
-        },
-        "name": "claimId",
-        "nullable": true
-      },
-      {
-        "column_type": {
           "type": "Timestamp"
         },
         "name": "claimedAt",

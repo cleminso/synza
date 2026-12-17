@@ -162,7 +162,7 @@ Core completion stages the complete core billing change in its supplied transact
 For provider-led completion, the adapter can own the enclosing transaction:
 
 1. Recheck native Customer identity, provider ownership, current source and target, and relevant state.
-2. For notification processing, recheck receipt status and the current claim token before staging core or financial effects.
+2. For notification processing, recheck receipt identity and status before staging core or financial effects.
 3. Call core completion with normalized action-specific evidence.
 4. Stage applicable provider facts using the core result.
 5. Preserve required activity records with the related business change.
@@ -172,7 +172,7 @@ Core rereads Customer identity, source/successor identity, occupancy, timing, an
 
 Transaction-local contributions open no hidden transaction and call no provider. Prepare external evidence outside conflict retries. Reacquire stale evidence when required; rerunning database code does not make an old provider observation fresh.
 
-No local transaction spans Stripe work. Commands and notifications can share verification and acceptance without sharing permission to initiate provider mutations. [[webhookProcessing#Receipt and effect acceptance]] owns atomic receipt completion and token checks; unknown acceptance does not authorize recording failure.
+No local transaction spans Stripe work. Commands and notifications can share verification and acceptance without sharing permission to initiate provider mutations. [[webhookProcessing#Receipt and effect acceptance]] owns atomic receipt completion; unknown acceptance does not authorize recording failure.
 
 ## Operation acceptance owners
 
@@ -186,7 +186,7 @@ Workflow topics define atomic groups and continuation. The following safeguards 
 | Selection              | Check eligibility and occupancy under [[subscription#New subscriptions#Plan selection]]. Confirm pre-dispatch acceptance under [[subscription#Pending payments and unknown outcomes]]. No durable admission journal is required. |
 | Selection completion   | Recheck eligibility and conflicts; accept related assignment, end, allowance, and required activity together. [[subscription#Replace a scheduled change#Scheduled activation]] owns delayed activation.                          |
 | Consume and Reset      | [[allowance]] validates eligibility and effective current-period balances when accepting full-or-zero deductions.                                                                                                                |
-| Provider notifications | [[webhookProcessing]] accepts current-token checks, related local effects, and receipt completion atomically; receipt claims and conditional failures have their own acceptance boundaries.                                      |
+| Provider notifications | [[webhookProcessing]] accepts receipt checks, related local effects, and receipt completion atomically; conditional failures have their own acceptance boundaries.                                      |
 
 Concurrent local selections must not both accept an exclusive slot. Check current assignments and confirmed future intent under [[subscription]]. Local uniqueness alone does not enforce [[subscription#Pending payments and unknown outcomes|single payment initiation for concurrent Start calls]].
 

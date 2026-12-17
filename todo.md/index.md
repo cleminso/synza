@@ -155,7 +155,7 @@ Choose the capability in scope. The groups show ownership, not implementation or
   - [x] Record [purchase acceptance](#one-time-purchases) once across replay.
   - [ ] Record remaining subscription transitions and changes to future intent.
   - [ ] Record verified invoice attention independently of display updates.
-  - [ ] Record confirmed processing failures per receipt claim.
+  - [x] Record [confirmed processing failures](../lat.md/architecture/webhookProcessing.md#failure-and-continuation) without replacing completed receipts.
     - [Purchase webhook tests](#webhook-processing) verify retention after a rejected completion and successful retry.
 - [x] [Retain creation, activation, and deletion records under the original native Customer ID](../lat.md/domain/activity.md#retention-and-deletion).
 - [ ] [Define inspection filters, ordering, and pagination](../lat.md/domain/activity.md#activity-inspection).
@@ -263,7 +263,8 @@ Choose the capability in scope. The groups show ownership, not implementation or
   - [x] Signed purchase redelivery after a mismatch and duplicate delivery without refilling credits. [Purchase tests](#one-time-purchases) use SDK-generated signatures and an HTTP double.
   - [x] Reject invalid signatures and foreign destinations before receipt creation or Stripe reads.
   - [x] Skip Stripe requests on redelivery of processed events.
-  - [x] Verify competing claims, stale claim recovery, and [atomic receipt and effect acceptance](../lat.md/architecture/webhookProcessing.md#receipt-and-effect-acceptance) in [purchase tests](../packages/stripe/test/purchase/payment.test.ts) with Jazz Memory.
+  - [x] Verify active claims, takeover, stale workers and [atomic receipt and effect acceptance](../lat.md/architecture/webhookProcessing.md#receipt-and-effect-acceptance) in [purchase tests](../packages/stripe/test/purchase/payment.test.ts) with Jazz Memory.
+  - [x] Verify [concurrent draft deletion](../packages/stripe/test/invoice/observation.test.ts) with two clients on one local Jazz server.
   - [ ] Verify rejection and uncertain completion through HTTP.
   - [x] Verify host handler failures do not undo accepted changes.
   - [ ] Verify [relay authentication and replay](../lat.md/interfaces/webhookDelivery.md#transport-scenarios).

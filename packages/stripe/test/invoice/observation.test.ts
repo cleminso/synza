@@ -11,6 +11,7 @@ import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 import { handleWebhook } from "#webhook/events.ts";
 
+import { authorityClients } from "../../../synza/test/jazz/authority.ts";
 import { memoryDatabase } from "../../../synza/test/jazz/memory.ts";
 import { stripeClient } from "../customer/client.ts";
 
@@ -69,6 +70,75 @@ it.effect("signed invoice observations update display without subscription or pa
   }),
 );
 
+// @lat: [[webhookProcessing#Receipt and effect acceptance]]
+it.effect("two clients racing to record the same draft deletion leave one receipt", () =>
+  Effect.gen(function* () {
+    const { left, right } = yield* authorityClients({ app, permissions });
+    const { deliver } = yield* setup();
+    const remove = (db: JazzDb) => deliver("invoice.deleted", { status: "draft" }, db);
+    let competed = false;
+    // Race the uncommitted claim against another client.
+    const db: JazzDb = {
+      ...left,
+      serializableTransaction: (body) =>
+        left.serializableTransaction((tx) =>
+          body({
+            ...tx,
+            insert: (table, values) =>
+              tx.insert(table, values).pipe(
+                Effect.tap(() => {
+                  if (competed) return Effect.void;
+                  competed = true;
+                  return remove(right).pipe(Effect.orDie);
+                }),
+              ),
+          }),
+        ),
+    };
+    yield* remove(db);
+    assert.isTrue(competed);
+    const rows = yield* left.serializableTransaction((tx) =>
+      tx.all(app.synza_stripe_webhook_event),
+    );
+    assert.lengthOf(rows, 1);
+    assert.strictEqual(rows[0].status, "processed");
+  }),
+);
+
+// @lat: [[webhookProcessing#Failure and continuation]]
+it.effect("a lost deletion verdict cannot record a failure or undo deletion", () =>
+  Effect.gen(function* () {
+    const { db, deliver, observe } = yield* setup();
+    yield* observe({ status: "draft" });
+    let claimed = false;
+    const lost: JazzDb = {
+      ...db,
+      serializableTransaction: (body) =>
+        db.serializableTransaction(body).pipe(
+          Effect.tap(() => {
+            if (claimed)
+              return Effect.fail(
+                new JazzError({ operation: "serializableTransaction", cause: "lost" }),
+              );
+            claimed = true;
+            return Effect.void;
+          }),
+        ),
+    };
+    const error = yield* Effect.flip(deliver("invoice.deleted", { status: "draft" }, lost));
+    assert.strictEqual(error._tag, "WebhookAcceptanceUnknown");
+    assert.isEmpty(yield* db.all(invoices));
+    assert.isEmpty(
+      yield* db.all(app.synza_activity_log.where({ kind: "webhook.processing_failed" })),
+    );
+    const receipts = yield* db.all(app.synza_stripe_webhook_event);
+    assert.lengthOf(receipts, 1);
+    assert.strictEqual(receipts[0].status, "processed");
+    yield* deliver("invoice.deleted", { status: "draft" });
+    assert.deepStrictEqual(yield* db.all(app.synza_stripe_webhook_event), receipts);
+  }),
+);
+
 // @lat: [[webhookProcessing#Delivery verification]]
 it.effect("unknown invoice ownership stays retryable until a Customer mapping exists", () =>
   Effect.gen(function* () {
@@ -91,7 +161,7 @@ it.effect("unknown invoice ownership stays retryable until a Customer mapping ex
     assert.lengthOf(rows, 1);
     assert.deepInclude(rows[0], { customerId: mapping.customerId, stripeInvoiceId: invoice.id });
     const [retried] = yield* db.all(app.synza_stripe_webhook_event);
-    assert.deepInclude(retried, { id: receipt.id, status: "processed", attemptCount: 2 });
+    assert.deepInclude(retried, { id: receipt.id, status: "processed", lastFailureCode: null });
   }),
 );
 
