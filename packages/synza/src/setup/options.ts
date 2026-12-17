@@ -38,14 +38,25 @@ export function resolveOptions(input: unknown) {
     if (!origin || !approvedReturnOrigins.includes(origin))
       throw new Error("Invalid Synza configuration at returnUrlBase");
   }
-  return {
+  // Public options and the lazy runtime share these decoded declarations.
+  const catalog = decodePlans(plans);
+  for (const plan of catalog) {
+    plan.includes.forEach(Object.freeze);
+    Object.freeze(plan.includes);
+    if (plan.prices) {
+      plan.prices.forEach(Object.freeze);
+      Object.freeze(plan.prices);
+    }
+    Object.freeze(plan);
+  }
+  return Object.freeze({
     ...options,
     approvedReturnOrigins,
     approvedRequestOrigins,
-    plans: decodePlans(plans),
+    plans: Object.freeze(catalog),
     currency,
     basePath: basePath.replace(/\/+$/, "") || "/",
-  };
+  });
 }
 
 const nonBlank = Schema.String.check(Schema.isPattern(/\S/));

@@ -11,23 +11,12 @@ import type {
   SynzaPlanVersionPriceCurrency as Currency,
 } from "#jazz/bindings/jazz.generated.ts";
 
-import { compareFeature, decodePlansEffect } from "./declarations.ts";
+import { compareFeature } from "./declarations.ts";
 import type { Inclusion, Plan } from "./declarations.ts";
 import { compareVersion } from "./versions.ts";
 
 // @lat: [[publishCatalog#Publish offers]]
 export const retainCatalog = Effect.fnUntraced(function* (
-  db: JazzDb,
-  tables: CatalogApp,
-  declarations: readonly Plan[],
-  currency: Currency,
-) {
-  const plans = yield* decodePlansEffect(declarations);
-  return yield* retainValidatedPlans(db, tables, plans, currency);
-});
-
-// @lat: [[catalog#Validate declarations]]
-export const retainValidatedPlans = Effect.fnUntraced(function* (
   db: JazzDb,
   tables: CatalogApp,
   plans: readonly Plan[],

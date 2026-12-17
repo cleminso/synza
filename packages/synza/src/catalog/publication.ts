@@ -6,9 +6,8 @@ import { billingTransaction } from "#jazz/billingTransaction.ts";
 import type { AcceptanceUnknown } from "#jazz/billingTransaction.ts";
 import type { SynzaPlanVersionPriceCurrency as Currency } from "#jazz/bindings/jazz.generated.ts";
 
-import { decodePlansEffect } from "./declarations.ts";
-import type { FeatureConflict, InvalidCatalog, Plan, Price } from "./declarations.ts";
-import { findFeature, recordPublication, retainValidatedPlans } from "./retention.ts";
+import type { FeatureConflict, Plan, Price } from "./declarations.ts";
+import { findFeature, recordPublication, retainCatalog } from "./retention.ts";
 import type { CatalogApp } from "./retention.ts";
 import { mappingReadiness, missingChoices, selectVersion } from "./selection.ts";
 import type { AcceptedMappings, MappingConflict } from "./selection.ts";
@@ -17,20 +16,14 @@ import type { BillingChoice } from "./versions.ts";
 // @lat: [[publishCatalog#Before push]]
 export const publishCatalog = Effect.fnUntraced(function* (
   context: Context,
-  declarations: readonly Plan[],
+  plans: readonly Plan[],
   currency: Currency,
   options: PublicationApproval,
 ): Effect.fn.Return<
   PublicationResult,
-  | InvalidCatalog
-  | ApprovalFailed
-  | FeatureConflict
-  | JazzError
-  | JazzWriteRejected
-  | AcceptanceUnknown
+  ApprovalFailed | FeatureConflict | JazzError | JazzWriteRejected | AcceptanceUnknown
 > {
   const { storage, destination } = context;
-  const plans = yield* decodePlansEffect(declarations);
   const preview = yield* previewPlans(context, plans, currency);
   const request = {
     storage: { type: storage.type, appId: storage.appId },
@@ -60,8 +53,6 @@ function previewPlans(
     Effect.forEach(plans, (plan) =>
       Effect.gen(function* (): Effect.gen.Return<PlanPreview, JazzError> {
         const refusals: string[] = [];
-        if (plan.prices && !provider)
-          refusals.push(`Plan "${plan.id}" requires a payment provider.`);
         for (const inclusion of plan.includes) {
           yield* findFeature(tx, tables, inclusion, plan.id).pipe(
             Effect.catchTag("FeatureConflict", (error) => {
@@ -72,7 +63,6 @@ function previewPlans(
         }
         const isReady = (id: string) => {
           if (!plan.prices) return Effect.succeed(true);
-          if (!provider) return Effect.succeed(false);
           return mappingReadiness(tx, id, plan.prices, provider.mappings).pipe(
             Effect.catchTag("MappingConflict", (error) => {
               refusals.push(`Plan "${plan.id}": ${error.message}`);
@@ -108,7 +98,7 @@ const publishVersions = Effect.fnUntraced(function* (
   plans: readonly Plan[],
   currency: Currency,
 ) {
-  const retained = yield* retainValidatedPlans(db, tables, plans, currency);
+  const retained = yield* retainCatalog(db, tables, plans, currency);
   return yield* Effect.forEach(retained, (result, index) =>
     Effect.gen(function* (): Effect.gen.Return<PublicationVersion> {
       const { id: planId, name, prices } = plans[index];
@@ -132,17 +122,12 @@ const publishVersions = Effect.fnUntraced(function* (
       const { version, planVersionId } = result.success;
       const identity = { planId, version, planVersionId };
       if (!prices) return { ...identity, status: "ready", ready: true };
-      if (!provider) return yield* Effect.die("Missing provider after approval");
-      const outcome = yield* provider.synchronize(
-        db,
-        {
-          planId,
-          planVersionId,
-          name: name ?? planId,
-          currency,
-          missingPrices: (accepted) => missingChoices(planVersionId, prices, accepted),
-        },
-        (tx) => recordPublication(tx, tables, planVersionId),
+      const outcome = yield* publishPrices(
+        { db, tables, provider },
+        identity,
+        name ?? planId,
+        currency,
+        prices,
       );
       if (!("error" in outcome)) return { ...identity, ...outcome, status: "ready", ready: true };
 
@@ -167,6 +152,44 @@ const publishVersions = Effect.fnUntraced(function* (
     }),
   );
 });
+
+// @lat: [[catalogPublication#Acceptance boundaries]]
+const publishPrices = Effect.fnUntraced(
+  function* (
+    { db, tables, provider }: Pick<Context, "db" | "tables" | "provider">,
+    target: PublicationTarget,
+    name: string,
+    currency: Currency,
+    prices: readonly Price[],
+  ) {
+    const { planVersionId } = target;
+    const current = yield* billingTransaction(db, (tx) => provider.productState(tx, target));
+    const missing = yield* Effect.fromResult(
+      missingChoices(planVersionId, prices, current.choices),
+    );
+    const { productId, ...display } = yield* provider.syncProduct(current.productId, name);
+    for (const price of missing) {
+      const result = yield* Effect.result(
+        Effect.gen(function* () {
+          const priceId = yield* provider.createPrice(productId, currency, price);
+          yield* billingTransaction(db, (tx) =>
+            Effect.gen(function* () {
+              const added = yield* provider.recordPrice(tx, target, { productId, priceId, price });
+              if (!added) return;
+              const remaining = yield* Effect.fromResult(
+                missingChoices(planVersionId, prices, added),
+              );
+              if (!remaining.length) yield* recordPublication(tx, tables, planVersionId);
+            }),
+          );
+        }),
+      );
+      if (Result.isFailure(result)) return { ...display, error: result.failure };
+    }
+    return display;
+  },
+  Effect.orElseSucceed((error) => ({ error })),
+);
 
 function previewVersion(row: Option.Option<{ readonly version: bigint }>) {
   return Option.getOrNull(Option.map(row, (item) => item.version));
@@ -200,7 +223,7 @@ interface Context {
   readonly tables: CatalogApp;
   readonly storage: StorageIdentity;
   readonly destination: string;
-  readonly provider?: CatalogProvider;
+  readonly provider: CatalogProvider;
 }
 
 interface DisplayResult {
@@ -221,24 +244,31 @@ type PublicationError =
 export interface PublicationTarget {
   readonly planId: string;
   readonly planVersionId: string;
-  readonly name: string;
-  readonly missingPrices: (
-    accepted: readonly BillingChoice[],
-  ) => Result.Result<readonly Price[], MappingConflict>;
-  readonly currency: Currency;
 }
-
-export type OnReady = (tx: JazzTransaction) => Effect.Effect<void, JazzError>;
 
 export interface CatalogProvider {
   readonly mappings: AcceptedMappings;
-  readonly synchronize: (
-    db: JazzDb,
+  readonly productState: (
+    tx: JazzTransaction,
     target: PublicationTarget,
-    onReady: OnReady,
   ) => Effect.Effect<
-    DisplayResult | (Partial<DisplayResult> & { readonly error: PublicationError })
+    { productId: Option.Option<string>; choices: readonly BillingChoice[] },
+    JazzError | MappingConflict
   >;
+  readonly syncProduct: (
+    id: Option.Option<string>,
+    name: string,
+  ) => Effect.Effect<DisplayResult & { productId: string }, PublicationError>;
+  readonly createPrice: (
+    productId: string,
+    currency: Currency,
+    price: Price,
+  ) => Effect.Effect<string, PublicationError>;
+  readonly recordPrice: (
+    tx: JazzTransaction,
+    target: PublicationTarget,
+    mapping: { productId: string; priceId: string; price: Price },
+  ) => Effect.Effect<readonly BillingChoice[] | undefined, JazzError | MappingConflict>;
 }
 
 interface PlanPreview {

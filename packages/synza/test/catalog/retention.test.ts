@@ -162,36 +162,31 @@ it.effect("refuses retained Feature conflicts before writing any Plan", () =>
 );
 
 // @lat: [[catalog#Choose default Plans]]
-it.effect(
-  "allows host-specific defaults, a gap, handoff and Group move but rejects ambiguity",
-  () =>
-    Effect.gen(function* () {
-      const db = yield* database;
-      const error = yield* Effect.flip(retainCatalog(db, app, [free, other], "usd"));
-      assert.strictEqual(error._tag, "InvalidCatalog");
-      assert.isEmpty(yield* db.all(app.synza_plan_version));
-      const noDefault = { ...free, default: false };
-      const moved = { ...free, group: "second" };
-      for (const plans of [[free], [other], [noDefault], [noDefault, other], [moved, other]]) {
-        const outcomes = yield* retainCatalog(db, app, plans, "usd");
-        assert.deepStrictEqual(
-          outcomes.map((result) => Result.getOrThrow(result).status),
-          plans.map(() => "ready"),
-        );
-      }
-      const versions = yield* db.all(
-        app.synza_plan_version.where({ planId: "free" }).orderBy("version"),
-      );
+it.effect("allows host-specific defaults, a gap, handoff and Group move", () =>
+  Effect.gen(function* () {
+    const db = yield* database;
+    const noDefault = { ...free, default: false };
+    const moved = { ...free, group: "second" };
+    for (const plans of [[free], [other], [noDefault], [noDefault, other], [moved, other]]) {
+      const outcomes = yield* retainCatalog(db, app, plans, "usd");
       assert.deepStrictEqual(
-        versions.map((v) => [v.groupId, v.isDefault]),
-        [
-          ["base", true],
-          ["base", false],
-          ["second", true],
-        ],
+        outcomes.map((result) => Result.getOrThrow(result).status),
+        plans.map(() => "ready"),
       );
-      assert.lengthOf(yield* db.all(app.synza_activity_log), 4);
-    }),
+    }
+    const versions = yield* db.all(
+      app.synza_plan_version.where({ planId: "free" }).orderBy("version"),
+    );
+    assert.deepStrictEqual(
+      versions.map((v) => [v.groupId, v.isDefault]),
+      [
+        ["base", true],
+        ["base", false],
+        ["second", true],
+      ],
+    );
+    assert.lengthOf(yield* db.all(app.synza_activity_log), 4);
+  }),
 );
 
 // @lat: [[storage#Activity acceptance]]

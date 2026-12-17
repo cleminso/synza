@@ -20,13 +20,15 @@ The host authorizes publication against one Stripe destination per billing store
 | Host               | Supply declarations, storage, destination credentials, and publication approval.                                                          |
 | Catalog domain     | Validate terms, assign stable version numbers, retain exact terms, and evaluate readiness and eligible defaults under [[catalog]].        |
 | Jazz authority     | Accept related local terms, mappings, and readiness at their required atomic boundaries.                                                  |
-| Stripe integration | Create missing resources and coordinate mapping acceptance under [[stripe#Catalog publication]]. |
+| Stripe integration | Resolve Product identity, create missing resources and store compatible mappings under [[stripe#Catalog publication]]. |
 
 ## Acceptance boundaries
 
 Accept complete version terms and inclusions atomically. Provider success alone does not establish local acceptance.
 
 Accept exact-version/cycle mappings without replacing accepted mappings. Readiness can be derived from accepted facts; no dedicated field or separate transaction is required.
+
+Core selects missing billing choices. When the final mapping is added, Core records publication in the same transaction. A competing publisher that finds the mapping already accepted must not repeat publication activity.
 
 Apply [[catalog#Choose default Plans]] to the invoking host's affected Groups, including Group moves and default handoffs. When readiness uses the same validated declarations, no second uniqueness check is needed. Effective defaults are a subset of declared defaults.
 

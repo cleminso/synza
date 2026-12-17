@@ -47,7 +47,7 @@ export type { SynzaErrorCode } from "./api/error.ts";
 export { billingTransaction, AcceptanceUnknown } from "./jazz/billingTransaction.ts";
 export { MappingConflict } from "./catalog/selection.ts";
 export type { Price } from "./catalog/declarations.ts";
-export type { CatalogProvider, OnReady, PublicationTarget } from "./catalog/publication.ts";
+export type { CatalogProvider, PublicationTarget } from "./catalog/publication.ts";
 export type { BillingChoice } from "./catalog/versions.ts";
 export type { CheckoutDestinations } from "./api/destinations.ts";
 export { acceptPayment } from "./purchase/acceptance.ts";

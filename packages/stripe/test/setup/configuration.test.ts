@@ -1,4 +1,5 @@
 import { expect, expectTypeOf, it } from "@effect/vitest";
+import { Effect, Exit, Result, Schema } from "effect";
 
 import { stripe } from "@synza/stripe";
 import { createSynza } from "synza";
@@ -106,9 +107,76 @@ it("rejects unusable webhook settings without leaking the secret", () => {
   expect(configure).not.toThrow("whsec_test");
 });
 
+// @lat: [[runtime#Integration configuration and lifecycle#Application configuration]]
+it("requires a provider even for Free Plans", () => {
+  expect(() => resolveOptions({ plans: [free], storage: options.storage })).toThrow(/provider/);
+});
+
 // @lat: [[catalog#Validate declarations]]
-it("rejects duplicate Plans synchronously", () => {
-  expect(() => createSynza({ ...options, plans: [free, free] })).toThrow(/Duplicate Plan/);
+it("rejects duplicate Plans and conflicting Features at setup", () => {
+  expect(() => createSynza({ ...options, plans: [free, free] })).toThrow(/Duplicate Plan: free/);
+  const credit = feature({ id: "credits", kind: "metered", unit: "credit" });
+  const token = feature({ id: "credits", kind: "metered", unit: "token" });
+  const plans = [
+    plan({ id: "first", includes: [credit({ limit: 1, reset: "day" })] }),
+    plan({ id: "other", includes: [token({ limit: 1, reset: "day" })] }),
+  ];
+  expect(() => createSynza({ ...options, plans })).toThrow(
+    expect.objectContaining({
+      _tag: "FeatureConflict",
+      planId: "other",
+      featureId: "credits",
+      field: "unit",
+      retainedValue: "credit",
+      message: expect.stringMatching(/other.*credits.*unit.*credit/),
+    }),
+  );
+});
+
+// @lat: [[catalog#Choose default Plans]]
+it("rejects competing Free and paid defaults before Customer operations", () => {
+  const first = { ...free, group: "base", default: true };
+  const paid = plan({ id: "paid", group: "base", default: true, prices: [{ amount: 1 }] });
+  expect(() => createSynza({ ...options, plans: [first, paid] })).toThrow(
+    /Duplicate default.*base.*free.*paid/,
+  );
+});
+
+// @lat: [[boundaries#Failures and diagnostics]]
+it.effect("preserves declaration defects at setup", () =>
+  Effect.gen(function* () {
+    const schemaDefect = yield* Effect.flip(Schema.decodeUnknownEffect(Schema.String)(42));
+    for (const defect of [new TypeError("broken declaration"), schemaDefect]) {
+      const broken = {
+        ...free,
+        get id(): string {
+          throw defect;
+        },
+      };
+      const exit = yield* Effect.exit(
+        Effect.sync(() => createSynza({ ...options, plans: [broken] })),
+      );
+      expect(Result.getOrThrow(Exit.findDefect(exit))).toBe(defect);
+    }
+  }),
+);
+
+// @lat: [[catalog#Validate declarations]]
+it("protects validated terms from changes through host input and billing options", () => {
+  const declared = plan({ id: "pack", includes: [access()], prices: [{ amount: 1 }] });
+  const billing = createSynza({ ...options, plans: [declared] });
+  const { plans } = billing.options;
+  const [pack] = plans;
+  expect(Reflect.set(declared, "id", "changed")).toBe(true);
+  expect(pack.id).toBe("pack");
+  expect(Reflect.set(billing.options, "plans", [])).toBe(false);
+  expect(Reflect.set(plans, 0, free)).toBe(false);
+  expect(Reflect.set(pack, "id", "changed")).toBe(false);
+  expect(Reflect.set(pack.includes, "length", 0)).toBe(false);
+  expect(Reflect.set(pack.includes[0], "id", "other")).toBe(false);
+  if (!pack.prices) throw new Error("Missing prices");
+  expect(Reflect.set(pack.prices, "length", 0)).toBe(false);
+  expect(Reflect.set(pack.prices[0], "amountCents", "2")).toBe(false);
 });
 
 // @lat: [[catalog#Validate declarations]]

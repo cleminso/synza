@@ -1,11 +1,10 @@
 /* Accept Stripe mappings without replacing an established Product or Price. */
 import { Array, Effect, Option, Result } from "effect";
-import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
+import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
-import { billingTransaction } from "synza/provider";
 import type { Price } from "synza/provider";
-import type { CatalogProvider, OnReady, PublicationTarget } from "synza/provider";
+import type { CatalogProvider, PublicationTarget } from "synza/provider";
 import { MappingConflict } from "synza/provider";
 import type { BillingChoice } from "synza/provider";
 
@@ -15,45 +14,19 @@ import { createPrice, createProduct, syncProductName } from "./requests.ts";
 
 export function catalogProvider(tables: CatalogTables, client: Stripe): CatalogProvider {
   return {
-    synchronize: synchronize.bind(null, tables, client),
+    productState: (tx, target) => productState(tx, tables, target),
+    syncProduct: (id, name) => syncProduct(client, id, name),
+    createPrice: (id, currency, price) => createPrice(client, id, currency, price),
+    recordPrice: (tx, target, mapping) => recordPrice(tx, tables, target, mapping),
     mappings: (tx: JazzTransaction, id: string) => readMappings(tx, tables, id),
   };
 }
-
-// @lat: [[stripe#Catalog publication#Interrupted push]]
-const synchronize = Effect.fnUntraced(
-  function* (
-    tables: CatalogTables,
-    client: Stripe,
-    db: JazzDb,
-    target: PublicationTarget,
-    onReady: OnReady,
-  ) {
-    const { productId: establishedId, missing } = yield* billingTransaction(db, (tx) =>
-      productState(tx, tables, target),
-    );
-    const { productId, ...display } = yield* syncProduct(client, establishedId, target.name);
-    const publish = Effect.gen(function* () {
-      for (const price of missing) {
-        const stripePriceId = yield* createPrice(client, productId, target.currency, price);
-        yield* billingTransaction(db, (tx) =>
-          acceptMapping(tx, tables, target, { productId, stripePriceId, price }, onReady),
-        );
-      }
-    });
-    return yield* Effect.match(publish, {
-      onSuccess: () => display,
-      onFailure: (error) => ({ ...display, error }),
-    });
-  },
-  Effect.orElseSucceed((error) => ({ error })),
-);
 
 // @lat: [[catalogPublication#Continuation and concurrency]]
 const productState = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: CatalogTables,
-  { planId, planVersionId, missingPrices }: PublicationTarget,
+  { planId, planVersionId }: PublicationTarget,
 ) {
   const versions = yield* tx.all(tables.synza_plan_version.where({ planId }));
   if (!versions.some((version) => version.id === planVersionId))
@@ -67,8 +40,8 @@ const productState = Effect.fnUntraced(function* (
     return yield* new MappingConflict({ planVersionId, field: "stripeProductId" });
   const productId = Option.map(Array.head(mappings), (row) => row.stripeProductId);
   const rows = mappings.filter((row) => row.planVersionId === planVersionId);
-  const missing = yield* Effect.fromResult(Result.flatMap(billingChoices(rows), missingPrices));
-  return { productId, rows, missing };
+  const choices = yield* Effect.fromResult(billingChoices(rows));
+  return { productId, rows, choices };
 });
 
 // @lat: [[stripe#Display metadata]]
@@ -87,15 +60,14 @@ const syncProduct = Effect.fnUntraced(function* (
 });
 
 // @lat: [[catalogPublication#Acceptance boundaries]]
-const acceptMapping = Effect.fnUntraced(function* (
+const recordPrice = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: CatalogTables,
   target: PublicationTarget,
-  mapping: { readonly productId: string; readonly stripePriceId: string; readonly price: Price },
-  onReady: OnReady,
+  mapping: { readonly productId: string; readonly priceId: string; readonly price: Price },
 ) {
   const { planVersionId } = target;
-  const { productId, stripePriceId, price } = mapping;
+  const { productId, priceId: stripePriceId, price } = mapping;
   const current = yield* productState(tx, tables, target);
   if (Option.isSome(current.productId) && current.productId.value !== productId)
     return yield* new MappingConflict({ planVersionId, field: "stripeProductId" });
@@ -111,7 +83,7 @@ const acceptMapping = Effect.fnUntraced(function* (
     billingInterval: price.interval,
     billingIntervalCount: price.intervalCount ?? null,
   });
-  if (current.missing.length === 1) yield* onReady(tx);
+  return [...current.choices, price];
 });
 
 export const readMappings = (tx: JazzTransaction, tables: Tables, planVersionId: string) =>
