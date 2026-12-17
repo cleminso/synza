@@ -6,6 +6,52 @@ import { resolveInvoicePayment } from "#invoice/payment.ts";
 
 import { stripeClient } from "../customer/client.ts";
 
+// @lat: [[invoice#Payment attention]]
+it.effect("draft invoices cannot prompt for payment before finalization", () =>
+  Effect.gen(function* () {
+    const client = stripeClient(() => assert.fail("Draft invoices need no payment lookup"));
+    const draft = { status: "draft", payments: undefined, hosted_invoice_url: hostedUrl };
+    assert.deepStrictEqual(yield* resolveInvoicePayment(client, invoice(draft), "cus_owner"), {
+      _tag: "Pending",
+    });
+    const failed = invoice({ ...draft, last_finalization_error: { type: "api_error" } });
+    assert.deepStrictEqual(yield* resolveInvoicePayment(client, failed, "cus_owner"), {
+      _tag: "FinalizationFailed",
+    });
+  }),
+);
+
+// @lat: [[invoice#Payment attention]]
+it.effect("uses the expanded default intent without another Stripe request", () =>
+  Effect.gen(function* () {
+    const client = stripeClient(() => assert.fail("Unexpected Stripe request"));
+    const payments = page([expanded(intent)]);
+    const result = yield* resolveInvoicePayment(client, invoice({ payments }), "cus_owner");
+    assert(result._tag === "Authentication");
+    assert.equal(result.requiredAction.clientSecret, intent.client_secret);
+  }),
+);
+
+// @lat: [[stripe#Verification by operation]]
+it.effect("lists open payments and rejects competing defaults across pages", () =>
+  Effect.gen(function* () {
+    const client = stripeClient((method, path, query) => {
+      assert.equal(method, "GET");
+      assert.equal(path, "/v1/invoice_payments");
+      assert.equal(query.get("invoice"), "in_start");
+      assert.equal(query.get("status"), "open");
+      assert.equal(query.get("expand[0]"), "data.payment.payment_intent");
+      if (!query.has("starting_after")) return Response.json(page([expanded(intent)], true));
+      assert.equal(query.get("starting_after"), payment.id);
+      return Response.json(page([{ ...payment, id: "inpay_second" }]));
+    });
+    const error = yield* Effect.flip(
+      resolveInvoicePayment(client, invoice({ payments: undefined }), "cus_owner"),
+    );
+    assert.equal(error._tag, "InvalidStripeResponse");
+  }),
+);
+
 // @lat: [[billingApi#Shared representations]]
 it.effect("continues only the open default payment across invoice payment pages", () =>
   Effect.gen(function* () {
@@ -56,6 +102,8 @@ it.effect("rejects ambiguous, malformed or foreign evidence even with a hosted U
   Effect.gen(function* () {
     for (const changes of [
       { payments: page([{ ...payment, invoice: "in_other" }]) },
+      { payments: page([expanded({ ...intent, customer: "cus_other" })]) },
+      { payments: page([expanded({ ...intent, currency: "eur" })]) },
       { payments: page([payment, { ...payment, id: "inpay_second" }]) },
       { payments: page([], true) },
       { payments: { object: "list", data: [] } },
@@ -101,6 +149,10 @@ const payment = {
   status: "open",
   payment: { type: "payment_intent", payment_intent: intent.id },
 };
+
+function expanded(value: typeof intent) {
+  return { ...payment, payment: { ...payment.payment, payment_intent: value } };
+}
 
 function page(data: readonly unknown[], hasMore = false) {
   return { object: "list", data, has_more: hasMore };

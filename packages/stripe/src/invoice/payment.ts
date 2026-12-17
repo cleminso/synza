@@ -1,5 +1,5 @@
 /* Resolve the existing payment continuation for a verified unpaid initial invoice. */
-import { Effect, Option, Result, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import type Stripe from "stripe";
 
 import { authenticationAction } from "#payment-method/authentication.ts";
@@ -13,28 +13,23 @@ export const resolveInvoicePayment = Effect.fnUntraced(function* (
   stripeCustomerId: string,
 ) {
   if (!validId(invoice.id)) return yield* invalidResponse("invoice", "invoice identity");
-  if (invoice.status === "draft") {
-    const error = invoice.last_finalization_error;
-    if (error == null) return pending;
-    if (typeof error.type !== "string" || !error.type.trim())
-      return yield* invalidResponse(invoice.id, "last_finalization_error");
-    return { _tag: "FinalizationFailed" } as const;
-  }
-  if (
-    invoice.status !== "open" ||
-    typeof invoice.currency !== "string" ||
-    !/^[a-z]{3}$/.test(invoice.currency)
-  )
-    return yield* invalidResponse(invoice.id, "open invoice");
-
-  const intent = yield* currentIntent(client, invoice, stripeCustomerId);
+  const intent =
+    invoice.status === "open" ? yield* currentIntent(client, invoice, stripeCustomerId) : undefined;
   return yield* Effect.fromResult(continuation(invoice, intent));
 });
 
 // @lat: [[subscription#Subscription results]]
-function continuation(invoice: Stripe.Invoice, current: Option.Option<Stripe.PaymentIntent>) {
+function continuation(invoice: Stripe.Invoice, intent?: Stripe.PaymentIntent) {
   return Result.gen(function* () {
-    const intent = Option.getOrUndefined(current);
+    if (invoice.status === "draft") {
+      const error = invoice.last_finalization_error;
+      if (error == null) return pending;
+      if (typeof error.type !== "string" || !error.type.trim())
+        return yield* Result.fail(invalidResponse(invoice.id, "last_finalization_error"));
+      return { _tag: "FinalizationFailed" } as const;
+    }
+    if (invoice.status !== "open")
+      return yield* Result.fail(invalidResponse(invoice.id, "open invoice"));
     switch (intent?.status) {
       case "processing":
       case "succeeded":
@@ -99,36 +94,46 @@ const currentIntent = Effect.fnUntraced(function* (
   invoice: Stripe.Invoice,
   stripeCustomerId: string,
 ) {
-  const selected = yield* defaultIntentId(client, invoice);
-  if (Option.isNone(selected)) return Option.none<Stripe.PaymentIntent>();
-  const reference = selected.value;
-  const intent = yield* read(invoice.id, "read invoice PaymentIntent", () =>
-    client.paymentIntents.retrieve(reference, {}, options),
-  );
+  if (typeof invoice.currency !== "string" || !/^[a-z]{3}$/.test(invoice.currency))
+    return yield* invalidResponse(invoice.id, "open invoice");
+  const reference = yield* defaultIntent(client, invoice);
+  if (reference === undefined) return;
+  const intent =
+    typeof reference === "string"
+      ? yield* read(invoice.id, "read invoice PaymentIntent", () =>
+          client.paymentIntents.retrieve(reference, {}, options),
+        )
+      : reference;
   if (
     intent?.object !== "payment_intent" ||
-    intent.id !== reference ||
+    intent.id !== id(reference) ||
     id(intent.customer) !== stripeCustomerId ||
     intent.currency !== invoice.currency ||
     typeof intent.status !== "string"
   )
     return yield* invalidResponse(invoice.id, "PaymentIntent binding");
-  return Option.some(intent);
+  return intent;
 });
 
 // Require explicit pagination completion before accepting a unique default payment.
-const defaultIntentId = Effect.fnUntraced(function* (client: Stripe, invoice: Stripe.Invoice) {
+const defaultIntent = Effect.fnUntraced(function* (client: Stripe, invoice: Stripe.Invoice) {
   const seen = new Set<string>();
-  let intentId = Option.none<string>();
+  let selected: string | Stripe.PaymentIntent | undefined;
   let cursor: string | undefined;
   let page = invoice.payments;
   while (true) {
     if (page === undefined) {
-      const params = cursor
-        ? { invoice: invoice.id, starting_after: cursor }
-        : { invoice: invoice.id };
       page = yield* read(invoice.id, "list InvoicePayments", () =>
-        client.invoicePayments.list(params, options),
+        client.invoicePayments.list(
+          {
+            invoice: invoice.id,
+            // An embedded page can end on a canceled or paid payment. Keep its cursor unfiltered.
+            ...(invoice.payments === undefined && { status: "open" }),
+            ...(cursor && { starting_after: cursor }),
+            expand: ["data.payment.payment_intent"],
+          },
+          options,
+        ),
       );
     }
     if (!validPage(page)) return yield* invalidResponse(invoice.id, "InvoicePayments");
@@ -144,12 +149,16 @@ const defaultIntentId = Effect.fnUntraced(function* (client: Stripe, invoice: St
       seen.add(item.id);
       if (!item.is_default || item.status !== "open") continue;
       const payment = item.payment;
-      const reference = payment?.type === "payment_intent" && id(payment.payment_intent ?? null);
-      if (Option.isSome(intentId) || !validId(reference))
+      const reference = payment?.payment_intent;
+      if (
+        selected !== undefined ||
+        payment?.type !== "payment_intent" ||
+        !validId(id(reference ?? null))
+      )
         return yield* invalidResponse(invoice.id, "default InvoicePayment");
-      intentId = Option.some(reference);
+      selected = reference;
     }
-    if (!page.has_more) return intentId;
+    if (!page.has_more) return selected;
     cursor = page.data.at(-1)?.id;
     if (!cursor) return yield* invalidResponse(invoice.id, "InvoicePayments cursor");
     page = undefined;
