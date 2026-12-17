@@ -7,10 +7,10 @@ import type { JazzDb } from "jazz-tools/effect";
 import { plan } from "synza/catalog";
 
 import { retainCatalog } from "#catalog/retention.ts";
-import { saveCustomer } from "#customer/save.ts";
 
 import { app, database } from "../jazz/memory.ts";
 import { free } from "./free.ts";
+import { saveCustomer } from "./save.ts";
 
 const extra = { ...free, id: "extra", group: "extra" };
 const profile = { id: "org", name: "Acme", email: "a@example.org", metadata: { a: "1" } };
@@ -310,19 +310,6 @@ it.effect.each(["pending", "activation"] as const)(
       assert.lengthOf(grants, count);
       assert.lengthOf(activations, count);
     }),
-);
-
-// @lat: [[catalog#Choose default Plans]]
-it.effect("refuses competing Free and paid defaults without accepting a profile", () =>
-  Effect.gen(function* () {
-    const db = yield* database;
-    const paid = plan({ id: "paid", group: "base", default: true, prices: [{ amount: 1 }] });
-    const failure = yield* Effect.flip(saveCustomer(db, app, [free, paid], "usd", profile));
-    assert.strictEqual(failure._tag, "InvalidCatalog");
-    const { customers, activity } = yield* billingState(db);
-    assert.isEmpty(customers);
-    assert.isEmpty(activity);
-  }),
 );
 
 function billingState(db: JazzDb) {

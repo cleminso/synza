@@ -1,11 +1,11 @@
 /* Expose transaction-local billing operations and the payment provider contract. */
 import type { Effect } from "effect";
 import type { CreateJazzOptions } from "jazz-tools/backend";
-import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
+import type { JazzDb } from "jazz-tools/effect";
 
 import type { SynzaErrorCode } from "./api/error.ts";
 import type { CatalogProvider } from "./catalog/publication.ts";
-import type { Removal } from "./customer/delete.ts";
+import type { CustomerDeletion } from "./customer/delete.ts";
 import type { app, SynzaCustomer } from "./jazz/bindings/jazz.generated.ts";
 import type { PurchaseProvider } from "./purchase/operations.ts";
 import type { SubscriptionProvider } from "./subscription/paidStart.ts";
@@ -33,16 +33,13 @@ interface ProviderOperations<Action extends PaymentAction> {
   readonly webhook: (request: Request, notify?: Notify) => Effect.Effect<void, Failure>;
 }
 
-export interface CustomerProvider {
+export interface CustomerProvider extends CustomerDeletion<Failure> {
   readonly sync: (customer: SynzaCustomer) => Effect.Effect<void, Failure>;
   readonly observations: Observations<Failure>;
-  readonly prepareDelete: (
-    tx: JazzTransaction,
-    customerId: string,
-  ) => Effect.Effect<Removal<Failure, Failure>, Failure>;
 }
 
 export type { PurchaseProvider, SubscriptionProvider };
+export type { CustomerLink } from "./customer/delete.ts";
 export type { SynzaErrorCode } from "./api/error.ts";
 export { billingTransaction, AcceptanceUnknown } from "./jazz/billingTransaction.ts";
 export { MappingConflict } from "./catalog/selection.ts";

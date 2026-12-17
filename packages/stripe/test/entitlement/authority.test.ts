@@ -12,9 +12,9 @@ import { subscriptionProvider } from "#subscription/preparation.ts";
 
 import { retainCatalog } from "../../../synza/src/catalog/retention.ts";
 import { deleteCustomer } from "../../../synza/src/customer/delete.ts";
-import { saveCustomer } from "../../../synza/src/customer/save.ts";
 import { check, report } from "../../../synza/src/entitlement/usage.ts";
 import { subscribe } from "../../../synza/src/subscription/start.ts";
+import { saveCustomer } from "../../../synza/test/customer/save.ts";
 import { authorityClients } from "../../../synza/test/jazz/authority.ts";
 import { beforeFirstCommit } from "../../../synza/test/jazz/beforeFirstCommit.ts";
 import { stripeClient } from "../customer/client.ts";
@@ -94,12 +94,15 @@ it.effect("a conflict across reset uses a fresh clock and preserves the new dedu
 it.effect("a competing Customer deletion prevents a stale deduction", () =>
   Effect.gen(function* () {
     const { left, right } = yield* clients;
-    const remove = deleteCustomer(right, app, { id: "org" }, () =>
-      Effect.succeed({
-        customerMapping: null,
-        cleanup: Effect.void,
+    const remove = deleteCustomer(
+      right,
+      app,
+      { id: "org" },
+      {
+        readLink: () => Effect.succeed({ mappingId: null, providerId: null }),
+        deleteRemote: () => Effect.die("Unlinked Customer"),
         removeRecords: () => Effect.void,
-      }),
+      },
     ).pipe(Effect.asVoid);
     const error = yield* Effect.flip(report(beforeFirstCommit(left, remove), app, [], target));
     assert.strictEqual(error._tag, "MissingCustomer");

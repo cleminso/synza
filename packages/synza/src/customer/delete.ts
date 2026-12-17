@@ -8,39 +8,39 @@ import type { app } from "#jazz/bindings/jazz.generated.ts";
 import { decodeCustomerId } from "./input.ts";
 
 // @lat: [[customerLifecycle#Delete acceptance]]
-export const deleteCustomer = Effect.fnUntraced(function* <CleanupError, RecordError, PrepareError>(
+export const deleteCustomer = Effect.fnUntraced(function* <E>(
   db: JazzDb,
   tables: DeleteTables,
   input: unknown,
-  prepareDelete: (
-    tx: JazzTransaction,
-    customerId: string,
-  ) => Effect.Effect<Removal<CleanupError, RecordError>, PrepareError>,
+  provider: CustomerDeletion<E>,
 ) {
   const { id } = yield* decodeCustomerId(input);
-  let bound = Option.none<{ customerId: string; customerMapping: string | null }>();
-  const { customerId, removal } = yield* billingTransaction(db, (tx) =>
+  let bound: CustomerLink | undefined;
+  const link = yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const customer = yield* tx.one(tables.synza_customer.where({ customerId: id }));
       if (Option.isNone(customer)) return yield* new MissingCustomer();
       const customerId = customer.value.id;
-      if (Option.isSome(bound) && customerId !== bound.value.customerId)
+      if (bound && customerId !== bound.customerId) return yield* new ChangedCustomer();
+      const current = yield* provider.readLink(tx, customerId);
+      if (
+        bound &&
+        (current.providerId !== bound.providerId || current.mappingId !== bound.mappingId)
+      )
         return yield* new ChangedCustomer();
-      const removal = yield* prepareDelete(tx, customerId);
-      if (Option.isSome(bound) && removal.customerMapping !== bound.value.customerMapping)
-        return yield* new ChangedCustomer();
-      bound = Option.some({ customerId, customerMapping: removal.customerMapping });
-      return { customerId, removal };
+      bound = { customerId, ...current };
+      return bound;
     }),
   );
-  yield* removal.cleanup;
+  const { customerId, providerId } = link;
+  if (providerId) yield* provider.deleteRemote(providerId);
   const result = yield* Effect.result(
     billingTransaction(db, (tx) =>
       Effect.gen(function* () {
         const customer = yield* tx.one(tables.synza_customer.where({ customerId: id }));
         if (Option.isNone(customer) || customer.value.id !== customerId)
           return yield* new ChangedCustomer();
-        yield* removeLocal(tx, tables, customerId, removal.removeRecords);
+        yield* removeLocal(tx, tables, link, provider);
       }),
     ),
   );
@@ -59,14 +59,16 @@ export const deleteCustomer = Effect.fnUntraced(function* <CleanupError, RecordE
 const removeLocal = Effect.fnUntraced(function* <E>(
   tx: JazzTransaction,
   tables: DeleteTables,
-  customerId: string,
-  removeRecords: RemoveRecords<E>,
+  link: CustomerLink,
+  provider: CustomerDeletion<E>,
 ) {
+  const { customerId } = link;
   const grants = yield* tx.all(tables.synza_entitlement.where({ customerId }));
   const selections = yield* tx.all(tables.synza_subscription.where({ customerId }));
   const purchases = yield* tx.all(tables.synza_purchase.where({ customerId }));
-  yield* removeRecords(
+  yield* provider.removeRecords(
     tx,
+    link,
     purchases.map((row) => row.id),
   );
   for (const row of grants) yield* tx.delete(tables.synza_entitlement, row.id);
@@ -94,12 +96,20 @@ type DeleteTables = Pick<
   | "synza_activity_log"
 >;
 
-type RemoveRecords<E> = (
-  tx: JazzTransaction,
-  purchaseIds: readonly string[],
-) => Effect.Effect<void, E>;
-export interface Removal<CleanupError, RecordError> {
-  readonly customerMapping: string | null;
-  readonly cleanup: Effect.Effect<void, CleanupError>;
-  readonly removeRecords: RemoveRecords<RecordError>;
+export interface CustomerLink {
+  readonly customerId: string;
+  readonly mappingId: string | null;
+  readonly providerId: string | null;
+}
+export interface CustomerDeletion<E> {
+  readonly readLink: (
+    tx: JazzTransaction,
+    customerId: string,
+  ) => Effect.Effect<Omit<CustomerLink, "customerId">, E>;
+  readonly deleteRemote: (providerId: string) => Effect.Effect<void, E>;
+  readonly removeRecords: (
+    tx: JazzTransaction,
+    link: CustomerLink,
+    purchaseIds: readonly string[],
+  ) => Effect.Effect<void, E>;
 }

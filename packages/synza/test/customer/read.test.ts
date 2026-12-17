@@ -6,10 +6,10 @@ import { plan } from "synza/catalog";
 
 import { retainCatalog } from "#catalog/retention.ts";
 import { getCustomer, listCustomers } from "#customer/read.ts";
-import { saveCustomer } from "#customer/save.ts";
 
 import { app, database } from "../jazz/memory.ts";
 import { free } from "./free.ts";
+import { saveCustomer } from "./save.ts";
 
 // @lat: [[customer#Customer summaries]]
 it.effect("get and list show the same effective allowance without writing a reset", () =>

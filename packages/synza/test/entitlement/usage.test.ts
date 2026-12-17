@@ -8,10 +8,10 @@ import { feature, plan } from "synza/catalog";
 
 import { retainCatalog } from "#catalog/retention.ts";
 import { getCustomer } from "#customer/read.ts";
-import { saveCustomer } from "#customer/save.ts";
 import { check, report } from "#entitlement/usage.ts";
 
 import { free } from "../customer/free.ts";
+import { saveCustomer } from "../customer/save.ts";
 import { app, database } from "../jazz/memory.ts";
 
 const target = { customerId: "org", featureId: "credits" };

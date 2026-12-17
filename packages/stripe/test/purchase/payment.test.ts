@@ -16,11 +16,11 @@ import { apiVersion } from "#setup/protocol.ts";
 import { handleWebhook } from "#webhook/events.ts";
 
 import { publishCatalog } from "../../../synza/src/catalog/publication.ts";
-import { saveCustomer } from "../../../synza/src/customer/save.ts";
 import { check, report } from "../../../synza/src/entitlement/usage.ts";
 import type { PurchaseKey } from "../../../synza/src/purchase/input.ts";
 import { getPurchase, listPurchases, purchase } from "../../../synza/src/purchase/operations.ts";
 import type { PurchaseInput } from "../../../synza/src/purchase/operations.ts";
+import { saveCustomer } from "../../../synza/test/customer/save.ts";
 import { memoryDatabase } from "../../../synza/test/jazz/memory.ts";
 import { stripeClient } from "../customer/client.ts";
 

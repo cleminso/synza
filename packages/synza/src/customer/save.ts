@@ -2,7 +2,6 @@
 import { Data, DateTime, Effect, Equal, Option, Record, Result, Schema } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
-import { decodePlansEffect } from "#catalog/declarations.ts";
 import type { Plan } from "#catalog/declarations.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 import type { AcceptanceUnknown } from "#jazz/billingTransaction.ts";
@@ -17,25 +16,13 @@ import { vacantDefaults } from "#subscription/occupancy.ts";
 
 import { customerId, customerInput, metadata } from "./input.ts";
 
-// @lat: [[customer#Create or update a Customer]]
-export const saveCustomer = Effect.fnUntraced(function* (
-  db: JazzDb,
-  tables: SaveTables,
-  plans: readonly Plan[],
-  currency: Currency,
-  input: unknown,
-) {
-  const profile = yield* decodeProfile(input);
-  return yield* acceptCustomer(db, tables, yield* decodePlansEffect(plans), currency, profile);
-});
-
 // @lat: [[customerLifecycle#Save acceptance]]
 export const acceptCustomer = Effect.fnUntraced(function* (
   db: JazzDb,
   tables: SaveTables,
   plans: readonly Plan[],
   currency: Currency,
-  profile: typeof Profile.Type,
+  profile: Profile,
 ) {
   let bound = Option.none<string>();
   let attempted = Option.none<SaveAttempt>();
@@ -79,7 +66,7 @@ export const acceptCustomer = Effect.fnUntraced(function* (
 const saveProfile = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: SaveTables,
-  input: typeof Profile.Type,
+  input: Profile,
   current: Option.Option<SynzaCustomer>,
   now: Date,
 ) {
@@ -130,19 +117,15 @@ const confirmSave = Effect.fnUntraced(function* (
   );
 });
 
-const Profile = Schema.Struct({
+const Upsert = Schema.Struct({
   ...customerId.fields,
   name: Schema.optional(Schema.String),
   email: Schema.optional(Schema.String),
   metadata: Schema.optional(metadata),
-  upsertProviderCustomer: Schema.optional(Schema.Literal(false)),
-});
-const decodeProfile = customerInput(Profile);
-const Upsert = Schema.Struct({
-  ...Profile.fields,
   upsertProviderCustomer: Schema.optional(Schema.Boolean),
 });
 export type CustomerInput = typeof Upsert.Type;
+type Profile = Omit<CustomerInput, "upsertProviderCustomer">;
 export const decodeUpsert = customerInput(Upsert);
 
 class CustomerConflict extends Data.TaggedError("CustomerConflict")<{ customerId: string }> {}

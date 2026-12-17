@@ -49,6 +49,6 @@ export const listCustomers = (ctx: BillingContext, input: CustomerQuery = {}) =>
   list(ctx.db, ctx.tables, input, ctx.provider.customer.observations);
 
 export const deleteCustomer = (ctx: BillingContext, input: { readonly id: string }) =>
-  remove(ctx.db, ctx.tables, input, ctx.provider.customer.prepareDelete);
+  remove(ctx.db, ctx.tables, input, ctx.provider.customer);
 
 class ChangedCustomer extends Data.TaggedError("ChangedCustomer") {}

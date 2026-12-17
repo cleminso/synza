@@ -9,8 +9,8 @@ import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "jso
 
 import { publishCatalog } from "../../../synza/src/catalog/publication.ts";
 import { selectOffer } from "../../../synza/src/catalog/selection.ts";
-import { saveCustomer } from "../../../synza/src/customer/save.ts";
 import { free } from "../../../synza/test/customer/free.ts";
+import { saveCustomer } from "../../../synza/test/customer/save.ts";
 import { memoryDatabase } from "../../../synza/test/jazz/memory.ts";
 import { stripeClient } from "../customer/client.ts";
 

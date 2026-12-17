@@ -5,7 +5,7 @@ import type { JazzDb } from "jazz-tools/effect";
 
 import { feature, plan } from "synza/catalog";
 
-import { customerProvider, syncCustomer, prepareDelete, observations } from "#customer/provider.ts";
+import { customerProvider, syncCustomer, observations } from "#customer/provider.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 
@@ -13,9 +13,9 @@ import { retainCatalog } from "../../../synza/src/catalog/retention.ts";
 import { deleteCustomer } from "../../../synza/src/customer/delete.ts";
 import { upsertCustomer } from "../../../synza/src/customer/operations.ts";
 import { getCustomer } from "../../../synza/src/customer/read.ts";
-import { saveCustomer } from "../../../synza/src/customer/save.ts";
 import type { CustomerInput } from "../../../synza/src/customer/save.ts";
 import { free as dailyFree } from "../../../synza/test/customer/free.ts";
+import { saveCustomer } from "../../../synza/test/customer/save.ts";
 import { memoryDatabase } from "../../../synza/test/jazz/memory.ts";
 import { stripeClient } from "../customer/client.ts";
 
@@ -127,7 +127,12 @@ it.effect.each(["bind", "replace"] as const)(
       const fast = stripeClient(() => remote("cus_winner", original.id));
       if (race === "bind") yield* syncCustomer(db, app, fast, original);
       else {
-        yield* deleteCustomer(db, app, { id: "org" }, (tx, id) => prepareDelete(tx, app, fast, id));
+        yield* deleteCustomer(
+          db,
+          app,
+          { id: "org" },
+          customerProvider({ db, tables: app, stripe: fast }),
+        );
         yield* saveCustomer(db, app, [], "usd", { id: "org" });
       }
       yield* Deferred.succeed(finish, remote("cus_late", original.id));
@@ -161,8 +166,11 @@ it.effect("rejects a link established after an unlinked Delete resolves its targ
           .pipe(Effect.tap(() => Effect.orDie(syncCustomer(db, app, provider, customer)))),
     };
     const failure = yield* Effect.flip(
-      deleteCustomer(competing, app, { id: "org" }, (tx, id) =>
-        prepareDelete(tx, app, provider, id),
+      deleteCustomer(
+        competing,
+        app,
+        { id: "org" },
+        customerProvider({ db: competing, tables: app, stripe: provider }),
       ),
     );
     const customers = yield* db.all(app.synza_customer);
@@ -311,8 +319,11 @@ it.effect(
           claimedAt: new Date(0),
         }),
       );
-      const result = yield* deleteCustomer(db, app, { id: "org" }, (tx, id) =>
-        prepareDelete(tx, app, provider, id),
+      const result = yield* deleteCustomer(
+        db,
+        app,
+        { id: "org" },
+        customerProvider({ db, tables: app, stripe: provider }),
       );
       assert.deepStrictEqual(result, { success: true });
       const remaining = yield* records;
@@ -327,7 +338,12 @@ it.effect(
       assert.lengthOf(receipts, 1);
       assert.lengthOf(versions, 2);
       const absent = yield* Effect.flip(
-        deleteCustomer(db, app, { id: "org" }, (tx, id) => prepareDelete(tx, app, provider, id)),
+        deleteCustomer(
+          db,
+          app,
+          { id: "org" },
+          customerProvider({ db, tables: app, stripe: provider }),
+        ),
       );
       assert.strictEqual(absent._tag, "MissingCustomer");
       assert.deepStrictEqual(requests, ["POST /v1/customers", "DELETE /v1/customers/cus_a"]);
@@ -420,7 +436,12 @@ it.effect(
       yield* link(other.id);
       const sync = yield* Effect.flip(syncCustomer(db, app, provider, owner));
       const deletion = yield* Effect.flip(
-        deleteCustomer(db, app, { id: "owner" }, (tx, id) => prepareDelete(tx, app, provider, id)),
+        deleteCustomer(
+          db,
+          app,
+          { id: "owner" },
+          customerProvider({ db, tables: app, stripe: provider }),
+        ),
       );
       assert.strictEqual(sync._tag, "CustomerMappingConflict");
       assert.strictEqual(deletion._tag, "CustomerMappingConflict");
@@ -453,7 +474,12 @@ it.effect.each(["failure", "relink", "replacement"] as const)(
       });
       const deletion = yield* Effect.forkChild(
         Effect.flip(
-          deleteCustomer(db, app, { id: "org" }, (tx, id) => prepareDelete(tx, app, provider, id)),
+          deleteCustomer(
+            db,
+            app,
+            { id: "org" },
+            customerProvider({ db, tables: app, stripe: provider }),
+          ),
         ),
       );
       yield* Deferred.await(started);
@@ -564,7 +590,12 @@ it.effect.each(["rollback", "response loss"] as const)(
             ),
       };
       const result = yield* Effect.result(
-        deleteCustomer(fault, app, { id: "org" }, (tx, id) => prepareDelete(tx, app, provider, id)),
+        deleteCustomer(
+          fault,
+          app,
+          { id: "org" },
+          customerProvider({ db: fault, tables: app, stripe: provider }),
+        ),
       );
       const customers = yield* db.all(app.synza_customer);
       const links = yield* db.all(app.synza_stripe_customer);
