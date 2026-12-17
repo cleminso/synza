@@ -2,81 +2,98 @@
 import { Data, Effect, Option, Redacted, Result } from "effect";
 import Stripe from "stripe";
 
-import type { DispatchRoute } from "#payment-method/route.ts";
+import type { PaymentRoute } from "synza/provider";
+
 import { options, stripeError } from "#setup/protocol.ts";
 import { id, invalidResponse, read } from "#setup/read.ts";
 import type { InvalidStripeResponse } from "#setup/read.ts";
 
 // @lat: [[stripe#Operation identity and correlation]]
-export const dispatch = Effect.fnUntraced(function* (
+export const createSession = Effect.fnUntraced(function* (
   client: Stripe,
-  payment: Payment & DispatchRoute,
+  payment: Payment & Extract<PaymentRoute, { route: "checkout" }>,
 ) {
-  const resource = payment.route === "checkout" ? "Checkout Session" : "PaymentIntent";
-  const { purchaseId, currency, amount } = payment.terms;
-  const { stripeCustomerId: customer } = payment;
+  const resource = "Checkout Session";
+  const { purchaseId } = payment.terms;
+  const { customerRef: customer } = payment;
   const metadata = { synza_purchase_id: purchaseId };
   const create = { ...options, idempotencyKey: `purchase:${purchaseId}` };
   const failed = (cause: unknown) =>
     new PaymentDispatchUnknown({ purchaseId, resource, cause: Redacted.make(stripeError(cause)) });
-  if (payment.route === "checkout") {
-    const session = yield* Effect.tryPromise({
-      try: () =>
-        client.checkout.sessions.create(
-          {
-            mode: "payment",
-            customer,
-            client_reference_id: purchaseId,
-            payment_intent_data: { metadata },
-            line_items: [{ price: payment.stripePriceId, quantity: 1 }],
-            success_url: payment.successUrl,
-            cancel_url: payment.cancelUrl,
-          },
-          create,
-        ),
-      catch: failed,
-    });
-    if (
-      session?.object !== "checkout.session" ||
-      typeof session.id !== "string" ||
-      !session.id.trim()
-    )
-      return yield* new PaymentDispatchUnknown({ purchaseId, resource });
-    // A malformed Intent reference does not invalidate the Session identity.
-    const links = sessionLinks(session);
-    if (Result.isFailure(links))
-      return {
-        links: { sessionId: Option.some(session.id), intentId: Option.none<string>() },
-        invalidIntent: links.failure,
-      };
-    return { links: links.success };
-  }
+  const session = yield* Effect.tryPromise({
+    try: () =>
+      client.checkout.sessions.create(
+        {
+          mode: "payment",
+          customer,
+          client_reference_id: purchaseId,
+          payment_intent_data: { metadata },
+          expand: ["line_items"],
+          line_items: [{ price: payment.priceId, quantity: 1 }],
+          success_url: payment.successUrl,
+          cancel_url: payment.cancelUrl,
+        },
+        create,
+      ),
+    catch: failed,
+  });
+  if (
+    session?.object !== "checkout.session" ||
+    typeof session.id !== "string" ||
+    !session.id.trim()
+  )
+    return yield* new PaymentDispatchUnknown({ purchaseId, resource });
+  // A malformed Intent reference does not invalidate the Session identity.
+  const links = sessionLinks(session);
+  if (Result.isFailure(links))
+    return {
+      links: { sessionId: Option.some(session.id), intentId: Option.none<string>() },
+      invalidIntent: links.failure,
+    };
+  return { links: links.success, resources: { session } };
+});
+
+// @lat: [[stripe#Operation identity and correlation]]
+export const createIntent = Effect.fnUntraced(function* (
+  client: Stripe,
+  payment: Payment & Extract<PaymentRoute, { route: "direct" }>,
+) {
+  const resource = "PaymentIntent";
+  const { purchaseId, currency, amount } = payment.terms;
   const intent = yield* Effect.tryPromise({
     try: () =>
       client.paymentIntents
         .create(
           {
-            customer,
+            customer: payment.customerRef,
             amount: Number(amount),
             currency,
-            metadata,
+            metadata: { synza_purchase_id: purchaseId },
             payment_method: payment.cardId,
             confirm: true,
             use_stripe_sdk: true,
             automatic_payment_methods: { enabled: true, allow_redirects: "never" },
           },
-          create,
+          { ...options, idempotencyKey: `purchase:${purchaseId}` },
         )
         .catch((error: unknown) => {
           if (error instanceof Stripe.errors.StripeCardError && error.payment_intent)
             return error.payment_intent;
           throw error;
         }),
-    catch: failed,
+    catch: (cause) =>
+      new PaymentDispatchUnknown({
+        purchaseId,
+        resource,
+        cause: Redacted.make(stripeError(cause)),
+      }),
   });
   if (intent?.object !== "payment_intent" || typeof intent.id !== "string" || !intent.id.trim())
     return yield* new PaymentDispatchUnknown({ purchaseId, resource });
-  return { links: { sessionId: Option.none<string>(), intentId: Option.some(intent.id) } };
+  return {
+    links: { sessionId: Option.none<string>(), intentId: Option.some(intent.id) },
+    resources: { intent },
+  };
 });
 
 // @lat: [[stripe#Operation identity and correlation]]
@@ -130,12 +147,12 @@ export const findIntent = Effect.fnUntraced(function* (
 ) {
   const {
     terms: { purchaseId },
-    stripeCustomerId,
+    customerRef,
     intentId,
   } = payment;
   if (Option.isSome(intentId)) return yield* readIntent(client, intentId.value, known);
   const found = yield* unique(
-    (page) => client.paymentIntents.list({ customer: stripeCustomerId, ...page }, options),
+    (page) => client.paymentIntents.list({ customer: customerRef, ...page }, options),
     (item) => item.metadata?.synza_purchase_id === purchaseId,
     "PaymentIntents",
     { purchaseId },
@@ -154,13 +171,13 @@ export const findSession = Effect.fnUntraced(function* (
 ) {
   const {
     terms: { purchaseId },
-    stripeCustomerId,
+    customerRef,
     sessionId,
   } = payment;
   if (Option.isSome(sessionId)) return yield* readSession(client, sessionId.value, known);
   // Without a retained Session, check all Customer matches, not just the incoming Intent.
   const found = yield* unique(
-    (page) => client.checkout.sessions.list({ customer: stripeCustomerId, ...page }, options),
+    (page) => client.checkout.sessions.list({ customer: customerRef, ...page }, options),
     (item) =>
       item.client_reference_id === purchaseId ||
       Option.contains(expectedIntent, id(item.payment_intent)),
@@ -198,7 +215,7 @@ const readSession = Effect.fnUntraced(function* (
 ) {
   if (known?.session?.id === sessionId) return known.session;
   const session = yield* read(sessionId, "read Checkout Session", () =>
-    client.checkout.sessions.retrieve(sessionId, {}, options),
+    client.checkout.sessions.retrieve(sessionId, { expand: ["line_items"] }, options),
   );
   if (session?.object !== "checkout.session" || session.id !== sessionId)
     return yield* invalidResponse(sessionId, "Checkout Session identity");
@@ -257,8 +274,8 @@ export type Payment = {
     readonly currency: string;
     readonly amount: bigint;
   };
-  readonly stripeCustomerId: string;
-} & ({ readonly route: "direct" } | { readonly route: "checkout"; readonly stripePriceId: string });
+  readonly customerRef: string;
+} & ({ readonly route: "direct" } | { readonly route: "checkout"; readonly priceId: string });
 
 interface PaymentResource {
   purchaseId: string;

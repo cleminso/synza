@@ -28,7 +28,7 @@ export const observe = Effect.fnUntraced(function* (
   const expectedIntent = Option.orElse(payment.intentId, () => incoming.intentId);
   const session = yield* findSession(client, payment, expectedIntent, known);
   const links = yield* Effect.fromResult(verifySession(session, payment, expectedIntent));
-  const items = yield* readLineItems(client, session.id);
+  const items = session.line_items ?? (yield* readLineItems(client, session.id));
   yield* Effect.fromResult(verifyItems(items, session.id, payment));
   const intentId = Option.getOrNull(links.intentId);
   const intent = intentId ? yield* readIntent(client, intentId, known) : undefined;
@@ -104,7 +104,7 @@ function verifySession(
   if (session.object !== "checkout.session")
     return Result.fail(mismatch(payment, "Checkout object"));
   if (session.mode !== "payment") return Result.fail(mismatch(payment, "Checkout mode"));
-  if (id(session.customer) !== payment.stripeCustomerId)
+  if (id(session.customer) !== payment.customerRef)
     return Result.fail(mismatch(payment, "Checkout customer"));
   if (session.currency !== currency) return Result.fail(mismatch(payment, "Checkout currency"));
   if (session.client_reference_id != null && session.client_reference_id !== purchaseId)
@@ -130,7 +130,7 @@ function verifyItems(
   if (
     items.has_more !== false ||
     items.data.length !== 1 ||
-    item?.price?.id !== payment.stripePriceId ||
+    item?.price?.id !== payment.priceId ||
     item.price.currency !== payment.terms.currency ||
     item.currency !== payment.terms.currency ||
     item.quantity !== 1
@@ -182,7 +182,7 @@ function verifyIntent(
   const reference = intent.metadata?.synza_purchase_id;
   if (intent.object !== "payment_intent" || !intent.id)
     return Result.fail(mismatch(payment, "PaymentIntent identity"));
-  if (id(intent.customer) !== payment.stripeCustomerId)
+  if (id(intent.customer) !== payment.customerRef)
     return Result.fail(mismatch(payment, "PaymentIntent customer"));
   if (intent.currency !== payment.terms.currency)
     return Result.fail(mismatch(payment, "PaymentIntent currency"));

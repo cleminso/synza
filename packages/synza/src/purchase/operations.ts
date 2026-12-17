@@ -4,7 +4,6 @@ import type { JazzTransaction } from "jazz-tools/effect";
 
 import { approve, approveCheckout } from "#api/destinations.ts";
 import type { CheckoutDestinations, Destinations } from "#api/destinations.ts";
-import { decodePlansEffect } from "#catalog/declarations.ts";
 import type { CatalogProvider } from "#catalog/publication.ts";
 import { selectOffer } from "#catalog/selection.ts";
 import { AcceptanceUnknown, billingTransaction } from "#jazz/billingTransaction.ts";
@@ -43,37 +42,47 @@ export type PurchaseSummary<Action = { readonly type: string }> = NonNullable<
 >;
 export interface PurchaseList extends Effect.Success<ReturnType<typeof listPurchases>> {}
 
-export interface PurchaseProvider<Action, VerifyError, RouteError = VerifyError> {
+type Direct = { readonly route: "direct"; readonly customerRef: string; readonly cardId: string };
+type Checkout = CheckoutDestinations & { readonly route: "checkout"; readonly customerRef: string };
+export type PaymentRoute = Direct | Checkout;
+type PreparedCheckout = Checkout & { readonly priceId: string };
+
+export interface PurchaseProvider<Action, E> {
   readonly selectRoute: (
     owner: SynzaCustomer,
     forceCheckout: boolean,
     destinations: Option.Option<CheckoutDestinations>,
-  ) => Effect.Effect<Option.Option<PreparePayment<RouteError>>, RouteError>;
-  readonly verify: (
-    purchaseId: string,
-  ) => Effect.Effect<PaymentEvidence<Action, VerifyError>, VerifyError>;
+  ) => Effect.Effect<Option.Option<PaymentRoute>, E>;
+  readonly recordRoute: (
+    tx: JazzTransaction,
+    terms: PurchaseTerms,
+    route: PaymentRoute,
+  ) => Effect.Effect<Direct | PreparedCheckout, E>;
+  readonly createDirectPayment: (
+    terms: PurchaseTerms,
+    route: Direct,
+  ) => Effect.Effect<PaymentEvidence<Action, E>, E>;
+  readonly createCheckout: (
+    terms: PurchaseTerms,
+    route: PreparedCheckout,
+  ) => Effect.Effect<PaymentEvidence<Action, E>, E>;
+  readonly verify: (purchaseId: string) => Effect.Effect<PaymentEvidence<Action, E>, E>;
 }
 
-// Prepare in the transaction. Run the returned payment only after acceptance.
-type PreparePayment<E> = (
-  tx: JazzTransaction,
-  terms: PurchaseTerms,
-) => Effect.Effect<{ readonly send: Effect.Effect<void, E> }, E>;
-
-type Context<Action, E, RouteError = unknown> = Pick<
+type Context<Action, E> = Pick<
   BillingContext,
   "db" | "tables" | "plans" | "currency" | "destinations"
 > & {
   readonly provider: {
     readonly catalog: CatalogProvider;
-    readonly purchase: PurchaseProvider<Action, E, RouteError>;
+    readonly purchase: PurchaseProvider<Action, E>;
   };
 };
 type Tables = BillingContext["tables"];
 
 // @lat: [[purchase#Buy a Plan]]
-export const purchase = Effect.fnUntraced(function* <Action, E, RouteError>(
-  ctx: Context<Action, E, RouteError>,
+export const purchase = Effect.fnUntraced(function* <Action, E>(
+  ctx: Context<Action, E>,
   raw: PurchaseInput,
 ) {
   const input = yield* Input.readCommand(raw);
@@ -86,18 +95,18 @@ export const purchase = Effect.fnUntraced(function* <Action, E, RouteError>(
     new Input.InvalidPurchaseInput({ reason: { _tag: "CheckoutDestinations", customerId } });
   if (forceCheckout && Option.isNone(destinations)) return yield* missingDestinations();
   const offer = yield* selectPurchaseOffer(ctx, customerId, planId);
-  const selected = yield* ctx.provider.purchase.selectRoute(
-    offer.owner,
-    forceCheckout,
-    destinations,
-  );
+  const payments = ctx.provider.purchase;
+  const selected = yield* payments.selectRoute(offer.owner, forceCheckout, destinations);
   const route = yield* Effect.fromOption(selected, missingDestinations);
-  const { purchaseId, send } = yield* preparePurchase(ctx, offer, route);
+  const { terms, payment } = yield* preparePurchase(ctx, offer, route);
 
-  // Dispatch only after acceptance. Keep the new ID when a failure lacks it.
-  return yield* send.pipe(
-    Effect.andThen(verifyPurchase(ctx, customerId, purchaseId)),
-    Effect.mapError((cause) => withPurchaseId(purchaseId, cause)),
+  const creation =
+    payment.route === "direct"
+      ? payments.createDirectPayment(terms, payment)
+      : payments.createCheckout(terms, payment);
+  return yield* creation.pipe(
+    Effect.flatMap((evidence) => completePurchase(ctx, customerId, evidence)),
+    Effect.mapError((cause) => withPurchaseId(terms.purchaseId, cause)),
   );
 });
 
@@ -106,14 +115,13 @@ const selectPurchaseOffer = Effect.fnUntraced(function* <Action, E>(
   customerId: string,
   planId: string,
 ) {
-  const catalog = yield* decodePlansEffect(plans);
   return yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const owner = yield* customer(tx, tables, customerId);
       const selected = yield* selectOffer(
         tx,
         tables,
-        catalog,
+        plans,
         currency,
         planId,
         provider.catalog.mappings,
@@ -137,10 +145,10 @@ const selectPurchaseOffer = Effect.fnUntraced(function* <Action, E>(
 });
 
 // @lat: [[purchase#Buy a Plan]]
-const preparePurchase = Effect.fnUntraced(function* <E>(
-  { db, tables, currency }: Pick<BillingContext, "db" | "tables" | "currency">,
+const preparePurchase = Effect.fnUntraced(function* <Action, E>(
+  { db, tables, currency, provider }: Context<Action, E>,
   { owner, planId, planVersionId, amount }: Effect.Success<ReturnType<typeof selectPurchaseOffer>>,
-  preparePayment: PreparePayment<E>,
+  route: PaymentRoute,
 ) {
   const { customerId } = owner;
   // Jazz can lose the verdict after the callback has assigned the purchase ID.
@@ -162,9 +170,9 @@ const preparePurchase = Effect.fnUntraced(function* <E>(
         amount,
         currency,
       };
-      const { send } = yield* preparePayment(tx, terms);
+      const payment = yield* provider.purchase.recordRoute(tx, terms, route);
       attemptedId = purchaseId;
-      return { purchaseId, send };
+      return { terms, payment };
     }),
   ).pipe(
     Effect.mapError((error) =>
@@ -195,16 +203,17 @@ const resumePurchase = Effect.fnUntraced(function* <Action, E>(
       }),
   );
   if (acceptedAt !== null) return accepted(purchaseId);
-  return yield* verifyPurchase(ctx, customerId, purchaseId);
+  const evidence = yield* ctx.provider.purchase.verify(purchaseId);
+  return yield* completePurchase(ctx, customerId, evidence);
 });
 
 // @lat: [[purchase#Accept payment]]
-const verifyPurchase = Effect.fnUntraced(function* <Action, E>(
-  ctx: Context<Action, E>,
+const completePurchase = Effect.fnUntraced(function* <Action, E>(
+  ctx: Pick<BillingContext, "db" | "tables" | "destinations">,
   customerId: string,
-  purchaseId: string,
+  evidence: PaymentEvidence<Action, E>,
 ) {
-  const evidence = yield* ctx.provider.purchase.verify(purchaseId);
+  const { purchaseId } = evidence.terms;
   const completed = yield* billingTransaction(ctx.db, (tx) =>
     acceptPayment(tx, ctx.tables, evidence),
   ).pipe(
@@ -237,7 +246,7 @@ export const getPurchase = Effect.fnUntraced(function* <Action, E>(
   const { acceptedAt } = result.value;
   if (acceptedAt !== null) return { ...result.value, acceptedAt, ...accepted(input.purchaseId) };
   const evidence = yield* ctx.provider.purchase.verify(input.purchaseId);
-  yield* billingTransaction(db, (tx) => evidence.reconcile(tx, "validate"));
+  yield* billingTransaction(db, evidence.checkOwnership);
   const state = yield* continuation(ctx.destinations, evidence.terms.purchaseId, evidence.state);
   return { ...result.value, acceptedAt, ...state };
 });

@@ -2,6 +2,8 @@
 import { Effect, Option, Schema } from "effect";
 import type Stripe from "stripe";
 
+import type { CheckoutDestinations, PaymentRoute } from "synza/provider";
+
 import { options } from "#setup/protocol.ts";
 import { id as resourceId, invalidResponse, read } from "#setup/read.ts";
 
@@ -10,28 +12,23 @@ export const paymentRoute = Effect.fnUntraced(function* (
   client: Stripe,
   stripeCustomerId: string,
   forceCheckout: boolean,
-  destinations: Option.Option<{ readonly successUrl: string; readonly cancelUrl: string }>,
+  destinations: Option.Option<CheckoutDestinations>,
 ) {
   if (!forceCheckout) {
     const card = yield* defaultCard(client, stripeCustomerId);
     if (Option.isSome(card))
-      return Option.some<DispatchRoute>({ route: "direct", stripeCustomerId, cardId: card.value });
+      return Option.some<PaymentRoute>({
+        route: "direct",
+        customerRef: stripeCustomerId,
+        cardId: card.value,
+      });
   }
-  return Option.map(destinations, (urls): DispatchRoute => ({
+  return Option.map(destinations, (urls): PaymentRoute => ({
     route: "checkout",
-    stripeCustomerId,
+    customerRef: stripeCustomerId,
     ...urls,
   }));
 });
-
-export type DispatchRoute =
-  | { readonly route: "direct"; readonly stripeCustomerId: string; readonly cardId: string }
-  | {
-      readonly route: "checkout";
-      readonly stripeCustomerId: string;
-      readonly successUrl: string;
-      readonly cancelUrl: string;
-    };
 
 const defaultCard = Effect.fnUntraced(function* (client: Stripe, customer: string) {
   const result = yield* read(customer, "default card read", () =>

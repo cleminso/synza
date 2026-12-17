@@ -14,7 +14,7 @@ export const acceptPayment = Effect.fnUntraced(function* <E>(
   tables: Tables,
   evidence: PaymentEvidence<unknown, E>,
 ) {
-  const { terms, state, reconcile } = evidence;
+  const { terms, state } = evidence;
   const settled = state.status === "settled";
   const { purchaseId, customerId, planVersionId } = terms;
   const row = yield* tx.one(
@@ -30,11 +30,10 @@ export const acceptPayment = Effect.fnUntraced(function* <E>(
         customerId,
       },
     });
-  if (row.value.acceptedAt !== null) {
-    yield* reconcile(tx, settled ? "backfill" : "validate");
-    return true;
-  }
-  yield* reconcile(tx, "record");
+  const accepted = row.value.acceptedAt !== null;
+  if (accepted && !settled) yield* evidence.checkOwnership(tx);
+  else yield* evidence.record(tx, accepted);
+  if (accepted) return true;
   if (settled) yield* grant(tx, tables, terms);
   return settled;
 });
@@ -72,10 +71,8 @@ const grant = Effect.fnUntraced(function* (
 export interface PaymentEvidence<Action, E> {
   readonly terms: PurchaseTerms;
   readonly state: PaymentState<Action>;
-  readonly reconcile: (
-    tx: JazzTransaction,
-    mode: "validate" | "record" | "backfill",
-  ) => Effect.Effect<void, E>;
+  readonly checkOwnership: (tx: JazzTransaction) => Effect.Effect<void, E>;
+  readonly record: (tx: JazzTransaction, alreadyAccepted: boolean) => Effect.Effect<void, E>;
 }
 
 export type PaymentState<Action> =

@@ -75,6 +75,7 @@ function stripeShop() {
     card: true,
     loseResponse: false,
     failIntentRead: false,
+    failCheckoutRead: false,
     requests: 0,
     intentResponse: (): Response | Promise<Response> => Response.json(intent),
     payments: new Array<Record<string, string>>(),
@@ -110,7 +111,14 @@ function stripeShop() {
         case "POST /v1/checkout/sessions":
           shop.payments.push(Object.fromEntries(body));
           session.client_reference_id = body.get("client_reference_id") ?? "";
-          return Response.json(shop.loseResponse ? {} : session);
+          return Response.json(
+            shop.loseResponse
+              ? {}
+              : {
+                  ...session,
+                  ...(body.get("expand[0]") === "line_items" && { line_items: items }),
+                },
+          );
         case `GET /v1/payment_intents/${intent.id}`:
           if (shop.failIntentRead)
             return Response.json(
@@ -123,8 +131,10 @@ function stripeShop() {
         case "GET /v1/checkout/sessions":
           return Response.json({ object: "list", data: [session], has_more: false });
         case "GET /v1/checkout/sessions/cs_pack":
+          if (shop.failCheckoutRead) return Response.json({}, { status: 400 });
           return Response.json(session);
         case "GET /v1/checkout/sessions/cs_pack/line_items":
+          if (shop.failCheckoutRead) return Response.json({}, { status: 400 });
           return Response.json(items);
         default:
           throw new Error(`Unexpected Stripe request: ${method} ${path}`);
@@ -271,6 +281,21 @@ it.effect("pages accepted purchases by acceptance date and descending ID through
     });
     assert.deepStrictEqual(detail, last.data[0]);
     assert.strictEqual(shop.requests, requests);
+  }),
+);
+
+// @lat: [[purchase#Accept payment]]
+it.effect("accepts a settled creation response once without a follow-up read", () =>
+  Effect.gen(function* () {
+    const { purchase, shop, access, activity } = yield* store();
+    Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
+    shop.failIntentRead = true;
+    const result = yield* purchase(buy);
+    assert.strictEqual(result.status, "accepted");
+    assert.deepStrictEqual(yield* purchase({ ...buyer, purchaseId: result.purchaseId }), result);
+    assert.lengthOf(shop.payments, 1);
+    assert.deepStrictEqual((yield* access).balance, { remaining: 1000n });
+    assert.lengthOf(yield* activity, 1);
   }),
 );
 
@@ -556,24 +581,24 @@ it.effect("a lost preparation verdict identifies the purchase without dispatch",
 
 // @lat: [[purchase#Handle uncertain payment]]
 it.effect(
-  "a failed payment read preserves the purchase ID for recovery without another charge",
+  "creation needs no second Intent read; continuation recovers without another charge",
   () =>
     Effect.gen(function* () {
       const { purchase, shop, access } = yield* store();
       shop.failIntentRead = true;
-      const failure = yield* Effect.flip(purchase(buy));
-      if (failure._tag !== "PurchaseContinuationFailed")
-        return assert.fail("Expected a recoverable purchase failure");
-      assert.strictEqual(failure.purchaseId, shop.intent.metadata.synza_purchase_id);
-      assert.strictEqual(Redacted.value(failure.cause)._tag, "StripeReadFailed");
+      const { purchaseId, status } = yield* purchase(buy);
+      assert.strictEqual(status, "pending");
+      assert.strictEqual(purchaseId, shop.intent.metadata.synza_purchase_id);
+      const failure = yield* Effect.flip(purchase({ ...buyer, purchaseId }));
+      assert.strictEqual(failure._tag, "StripeReadFailed");
       assert.notInclude(JSON.stringify(failure), "Private read failure");
       assert.isFalse((yield* access).allowed);
 
       shop.failIntentRead = false;
       shop.intent.status = "succeeded";
       shop.intent.amount_received = 200;
-      const result = yield* purchase({ ...buyer, purchaseId: failure.purchaseId });
-      assert.deepInclude(result, { purchaseId: failure.purchaseId, status: "accepted" });
+      const result = yield* purchase({ ...buyer, purchaseId });
+      assert.deepInclude(result, { purchaseId, status: "accepted" });
       assert.lengthOf(shop.payments, 1);
       assert.isTrue((yield* access).allowed);
     }),
@@ -772,7 +797,10 @@ it.effect("paid Checkout grants access only after the linked Intent confirms pay
 it.effect("Checkout completion waits for payment and an exact single item", () =>
   Effect.gen(function* () {
     const { purchase, getPurchase, deliver, shop, access, history } = yield* store();
-    const { purchaseId } = yield* purchase(checkout);
+    shop.failCheckoutRead = true;
+    const { purchaseId, paymentUrl } = yield* purchase(checkout);
+    assert.strictEqual(paymentUrl, shop.session.url);
+    shop.failCheckoutRead = false;
     // @lat: [[billingApi#Shared representations]]
     for (const url of [
       "not a URL",

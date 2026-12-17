@@ -141,7 +141,7 @@ Use Stripe-native calculation for [[subscription#Change a Plan#Change charging]]
 
 ### Purchase payments
 
-Verify retained purchase terms and Stripe settlement before accepting a one-time purchase.
+Verify retained purchase terms and Stripe settlement before accepting a one-time purchase. Use the authenticated creation response when sufficient. Read missing facts or refresh the payment on continuation.
 
 | Route          | Required provider facts                                                                                                                                                                                           |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

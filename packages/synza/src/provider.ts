@@ -38,7 +38,8 @@ export interface CustomerProvider extends CustomerDeletion<Failure> {
   readonly observations: Observations<Failure>;
 }
 
-export type { PurchaseProvider, SubscriptionProvider };
+export type { PurchaseProvider, PaymentRoute } from "./purchase/operations.ts";
+export type { SubscriptionProvider };
 export type { CustomerLink } from "./customer/delete.ts";
 export type { SynzaErrorCode } from "./api/error.ts";
 export { billingTransaction, AcceptanceUnknown } from "./jazz/billingTransaction.ts";

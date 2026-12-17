@@ -32,6 +32,8 @@ The Promise, Effect, and browser surfaces share this command. Trusted server cal
 
 Capture the internal purchase identity, exact Plan version, price, currency, and inclusion terms before payment work. Retain known provider links.
 
+Only the command that confirms preparation may create the Direct payment or Checkout Session. Continuation, reads and webhooks use the original route. They never dispatch another payment.
+
 [[stripe#Operation identity and correlation]] owns provider purchase references.
 
 Purchases occupy no subscription slot and replace nothing. Separate purchases and subscriptions can coexist, including in the same Group. A purchase is not a subscription, renewal, or same-Plan subscription no-op.
