@@ -50,6 +50,10 @@ Domain contracts own decisions. [[storage#Jazz transaction acceptance|Storage]] 
 
 Use these questions to choose the building blocks an operation needs. They do not prescribe a file layout.
 
+Start with the required outcome. Specify a technical mechanism only when the guarantee depends on it. Distinct failure causes can require the same billing decision.
+
+For example, a command retry and a second webhook can both confirm the same payment. Both paths check the assignment ID in the transaction that grants allowances. A webhook receipt identifies an event, not an activation. See [[subscription#New subscriptions#Activation]] and [[webhookProcessing#Receipt and effect acceptance]].
+
 | Axis                | Question                           | Examples                                                                |
 | ------------------- | ---------------------------------- | ----------------------------------------------------------------------- |
 | Responsibility      | Who owns these rules and outcomes? | Customers, Catalog, Subscriptions, Allowances                           |
@@ -113,6 +117,10 @@ Declaration entry points preserve the same declaration meaning under [[catalog]]
 ## Provider coordination
 
 Core selects the billing result. Integrations verify provider facts and check whether the provider supports the request. Never substitute a different billing outcome for an unsupported request.
+
+Core calls provider operations explicitly. Preparation returns facts, not a deferred remote operation. Verified evidence can supply a transaction-local writer for provider records. That writer cannot make remote calls or select the business outcome.
+
+Rely on documented provider guarantees for the configured API version and mode. Verify the facts Synza needs to accept a result or recover safely. Add an independent runtime check only when it changes a Synza decision and prevents a concrete business failure.
 
 Catalog continuation follows [[catalogPublication#Continuation and concurrency]]. Customer synchronization and removal follow [[customerLifecycle]] and [[stripe#Customer synchronization]].
 
