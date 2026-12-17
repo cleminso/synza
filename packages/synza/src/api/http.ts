@@ -4,9 +4,8 @@ import { Effect, Schema, Struct } from "effect";
 import { upsertCustomer } from "#customer/operations.ts";
 import { purchase } from "#purchase/operations.ts";
 import type { BillingContext } from "#setup/context.ts";
-import { subscribe } from "#subscription/start.ts";
 
-import { purchaseFields, subscriptionOptions } from "./commands.ts";
+import { purchaseFields } from "./commands.ts";
 import { approveCheckout } from "./destinations.ts";
 import { SynzaError, toSynzaError } from "./error.ts";
 
@@ -17,13 +16,11 @@ type Customer = {
   readonly metadata?: Record<string, string>;
 };
 
-type Command =
-  | { readonly action: "purchase"; readonly input: typeof Purchase.Type }
-  | { readonly action: "subscribe"; readonly input: typeof Subscribe.Type };
-
-export type Identify = (
-  command: Command & { readonly request: Request },
-) => Customer | null | Promise<Customer | null>;
+export type Identify = (command: {
+  readonly request: Request;
+  readonly action: "purchase";
+  readonly input: typeof Purchase.Type;
+}) => Customer | null | Promise<Customer | null>;
 
 // @lat: [[billingApi#Shared errors]]
 export function handleRequest(ctx: BillingContext, request: Request): Effect.Effect<Response> {
@@ -38,8 +35,7 @@ const dispatch = Effect.fnUntraced(function* (ctx: BillingContext, request: Requ
   const url = new URL(request.url);
   const root = ctx.basePath === "/" ? "" : ctx.basePath;
   const webhook = url.pathname === `${root}/webhook`;
-  const isPurchase = url.pathname === `${root}/api/purchase`;
-  if (!webhook && !isPurchase && url.pathname !== `${root}/api/subscribe`)
+  if (!webhook && url.pathname !== `${root}/api/purchase`)
     return yield* Effect.fail(new SynzaError("NOT_FOUND"));
   if (request.method !== "POST") return yield* Effect.fail(new SynzaError("METHOD_NOT_ALLOWED"));
 
@@ -66,14 +62,11 @@ const dispatch = Effect.fnUntraced(function* (ctx: BillingContext, request: Requ
     try: () => request.json(),
     catch: () => new SynzaError("INVALID_INPUT"),
   });
-  const command: Command = isPurchase
-    ? { action: "purchase", input: yield* decode(Purchase, body) }
-    : { action: "subscribe", input: yield* decode(Subscribe, body) };
-  const customerId = yield* authorize(ctx, request, command);
-  const result =
-    command.action === "purchase"
-      ? yield* purchase(ctx, { ...command.input, customerId })
-      : yield* subscribe(ctx, { ...command.input, customerId });
+  const input = yield* Schema.decodeUnknownEffect(Purchase)(body, {
+    onExcessProperty: "error",
+  }).pipe(Effect.mapError(() => new SynzaError("INVALID_INPUT")));
+  const customerId = yield* authorize(ctx, request, input);
+  const result = yield* purchase(ctx, { ...input, customerId });
   return Response.json(result);
 });
 
@@ -81,13 +74,13 @@ const dispatch = Effect.fnUntraced(function* (ctx: BillingContext, request: Requ
 const authorize = Effect.fnUntraced(function* (
   ctx: BillingContext,
   request: Request,
-  command: Command,
+  input: typeof Purchase.Type,
 ) {
   const { identify } = ctx;
   if (!identify) return yield* Effect.fail(new SynzaError("UNAUTHENTICATED"));
-  yield* approveCheckout(ctx.destinations, command.input);
+  yield* approveCheckout(ctx.destinations, input);
   const customer = yield* Effect.tryPromise({
-    try: async () => identify({ request, ...command }),
+    try: async () => identify({ request, action: "purchase", input }),
     catch: (error) =>
       error instanceof SynzaError && error.code === "FORBIDDEN"
         ? new SynzaError("FORBIDDEN")
@@ -95,32 +88,20 @@ const authorize = Effect.fnUntraced(function* (
   });
   if (!customer) return yield* Effect.fail(new SynzaError("UNAUTHENTICATED"));
   const { id, email, name, metadata } = customer;
-  if (command.input.customerId !== undefined && command.input.customerId !== id)
+  if (input.customerId !== undefined && input.customerId !== id)
     return yield* Effect.fail(new SynzaError("FORBIDDEN"));
   yield* upsertCustomer(ctx, { id, email, name, metadata });
   return id;
 });
 
-const customerId = Schema.optionalKey(Schema.NonEmptyString);
 const Purchase = Schema.Struct({
-  customerId,
+  customerId: Schema.optionalKey(Schema.NonEmptyString),
   ...Struct.map(purchaseFields, Schema.optionalKey),
 }).check(
   Schema.makeFilter(
     ({ planId, purchaseId }) => (planId === undefined) !== (purchaseId === undefined),
   ),
 );
-const Subscribe = Schema.Struct({
-  customerId,
-  planId: Schema.NonEmptyString,
-  ...Struct.map(subscriptionOptions, Schema.optionalKey),
-});
-
-function decode<A>(schema: Schema.Decoder<A>, body: unknown) {
-  return Schema.decodeUnknownEffect(schema)(body, { onExcessProperty: "error" }).pipe(
-    Effect.mapError(() => new SynzaError("INVALID_INPUT")),
-  );
-}
 
 function errorResponse(error: SynzaError) {
   const { code, message, status } = error;

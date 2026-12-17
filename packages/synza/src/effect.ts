@@ -12,10 +12,8 @@ export type {
   PurchaseResult,
   PurchaseSummary,
   PurchaseList,
-  SubscribeResult,
   PaymentAction,
   PaymentProvider,
   CustomerSummary,
-  SubscriptionSummary,
   EntitlementSummary,
 } from "./index.ts";

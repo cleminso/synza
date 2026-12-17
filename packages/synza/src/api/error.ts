@@ -49,15 +49,11 @@ function errorCode(
   if (error instanceof SynzaError) return error.code;
   if (!Predicate.hasProperty(error, "_tag")) return "INTERNAL_ERROR";
   switch (error._tag) {
-    case "InvalidBillingCycle":
     case "InvalidCustomerInput":
     case "InvalidMetadata":
     case "InvalidDestination":
-    case "InvalidFreeSelection":
-    case "InvalidSelection":
     case "InvalidUsageInput":
     case "InvalidPurchaseInput":
-    case "MissingCheckoutDestinations":
       return "INVALID_INPUT";
     case "ReturnOriginDenied":
       return "FORBIDDEN";
@@ -65,7 +61,6 @@ function errorCode(
       return "PAYMENT_REQUIRED";
     case "MissingCustomer":
     case "PurchaseResourceNotFound":
-    case "UnavailablePlan":
     case "UnknownFeature":
       return "NOT_FOUND";
     case "PurchaseContinuationFailed":
@@ -75,18 +70,12 @@ function errorCode(
     case "PurchaseOutcomeUnknown":
     case "UncertainSave":
     case "AcceptanceUnknown":
-    case "PaymentAcceptanceUnknown":
-    case "StartAcceptanceUnknown":
       return "OUTCOME_UNKNOWN";
     case "JazzError":
       return "SERVICE_UNAVAILABLE";
     case "ChangedCustomer":
-    case "ChangedStart":
     case "CustomerConflict":
-    case "ClosedStart":
-    case "StartConflict":
     case "MappingConflict":
-    case "StaleObservation":
       return "CONFLICT";
     default:
       return providerCode(error) ?? "INTERNAL_ERROR";

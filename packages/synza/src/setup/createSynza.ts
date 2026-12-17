@@ -23,8 +23,6 @@ import type {
   PurchaseSummary,
   PurchaseList,
 } from "#purchase/operations.ts";
-import { subscribe } from "#subscription/start.ts";
-import type { SubscribeInput, SubscribeResult } from "#subscription/start.ts";
 
 import type { BillingContext } from "./context.ts";
 import { resolveOptions } from "./options.ts";
@@ -52,7 +50,6 @@ function promises<O extends SynzaOptions>(billing: EffectBilling<O>) {
     getCustomer: promise(billing.getCustomer),
     listCustomers: promise(billing.listCustomers),
     deleteCustomer: promise(billing.deleteCustomer),
-    subscribe: promise(billing.subscribe),
     purchase: promise(billing.purchase),
     getPurchase: promise(billing.getPurchase),
     listPurchases: promise(billing.listPurchases),
@@ -123,10 +120,6 @@ function application<const O extends SynzaOptions>(input: O) {
     getCustomer: (input: { readonly id: string }) => run((ctx) => getCustomer(ctx, input)),
     listCustomers: (input?: CustomerQuery) => run((ctx) => listCustomers(ctx, input)),
     deleteCustomer: (input: { readonly id: string }) => run((ctx) => deleteCustomer(ctx, input)),
-    subscribe: (
-      input: SubscribeInput<PlanId>,
-    ): Effect.Effect<SubscribeResult<ActionOf<O>>, SynzaError> =>
-      run((ctx) => subscribe(ctx, input)),
     purchase: (
       input: PurchaseInput<PlanId>,
     ): Effect.Effect<PurchaseResult<ActionOf<O>>, SynzaError> => run((ctx) => purchase(ctx, input)),

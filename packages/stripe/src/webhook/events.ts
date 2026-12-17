@@ -7,7 +7,6 @@ import { invoiceObservations } from "#invoice/observation.ts";
 import { verifyPayment } from "#purchase/provider.ts";
 import { locate } from "#purchase/requests.ts";
 import type { StripeContext } from "#setup/context.ts";
-import { subscriptionEvents } from "#subscription/events.ts";
 
 import { processWebhook } from "./processing.ts";
 import { verifyDelivery, decodeResource, InvalidDelivery } from "./verification.ts";
@@ -66,16 +65,12 @@ const dispatchEvent = Effect.fnUntraced(function* (ctx: Context, event: Delivery
     });
   if (route.operation === "lifecycle")
     return yield* new UnhandledWebhook({ eventId, domain: route.kind });
-  const { invoiceEvent, displayInvoice } = invoiceObservations(db, tables);
-  if (route.operation === "invoice")
+  if (route.operation === "invoice") {
+    const { invoiceEvent } = invoiceObservations(db, tables);
     return yield* invoiceEvent(event, { object: route.kind, id: resource.id });
-  const { startEvent } = subscriptionEvents(db, tables, client, displayInvoice, ctx.notify);
-  if (route.operation === "start")
-    return yield* startEvent(event, { object: route.kind, id: resource.id });
+  }
   const { kind } = route;
   if (kind === "checkout.session" && resource.mode !== "payment") {
-    if (resource.mode === "subscription" && event.type === "checkout.session.completed")
-      return yield* startEvent(event, { object: kind, id: resource.id });
     if (resource.mode === "subscription")
       return yield* new UnhandledWebhook({ eventId, domain: "subscription" });
     return yield* new InvalidDelivery({ reason: { _tag: "CheckoutMode", eventId } });
@@ -107,12 +102,11 @@ function responsibility(type: string) {
       return { kind: "checkout.session", operation: "purchase" } as const;
     case "customer.subscription.created":
     case "customer.subscription.updated":
-    case "customer.subscription.deleted":
-      return { kind: "subscription", operation: "start" } as const;
-    case "customer.subscription.paused":
-    case "customer.subscription.resumed":
     case "customer.subscription.pending_update_applied":
     case "customer.subscription.pending_update_expired":
+    case "customer.subscription.deleted":
+    case "customer.subscription.paused":
+    case "customer.subscription.resumed":
       return { kind: "subscription", operation: "lifecycle" } as const;
     case "invoice.created":
     case "invoice.updated":
@@ -125,7 +119,7 @@ function responsibility(type: string) {
     case "invoice.marked_uncollectible":
     case "invoice.payment_action_required":
     case "invoice.finalization_failed":
-      return { kind: "invoice", operation: "start" } as const;
+      return { kind: "invoice", operation: "lifecycle" } as const;
     case "payment_method.attached":
     case "payment_method.updated":
     case "payment_method.automatically_updated":

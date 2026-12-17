@@ -11,7 +11,6 @@ import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "jso
 import type { StripeAuthenticationAction } from "#payment-method/authentication.ts";
 import { purchaseProvider } from "#purchase/provider.ts";
 import { errorCode } from "#setup/error.ts";
-import { subscriptionProvider } from "#subscription/preparation.ts";
 import { webhookRequest } from "#webhook/events.ts";
 
 export type { StripeAuthenticationAction };
@@ -43,7 +42,6 @@ export function stripe(options: StripeOptions): PaymentProvider<StripeAuthentica
         catalog: catalogProvider(tables, client),
         customer: customerProvider(ctx),
         purchase: purchaseProvider(ctx),
-        subscription: subscriptionProvider(ctx),
         webhook: (request, notify) => webhookRequest({ ...ctx, webhook, notify }, request),
       };
     },

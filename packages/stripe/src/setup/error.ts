@@ -12,15 +12,9 @@ export function errorCode(error: unknown): SynzaErrorCode | undefined {
     case "PaymentDispatchUnknown":
     case "PaymentNotLocated":
     case "MultiplePaymentMatches":
-    case "UnresolvedCheckout":
-    case "UnresolvedDirectStart":
     case "StripeCustomerOutcomeUnknown":
-    case "CheckoutDispatchUnknown":
-    case "DirectDispatchUnknown":
     case "WebhookAcceptanceUnknown":
       return "OUTCOME_UNKNOWN";
-    case "DirectLinksFailed":
-    case "CheckoutLinkFailed":
     case "PaymentLinksFailed":
       return Predicate.hasProperty(error, "outcome") && error.outcome === "unknown"
         ? "OUTCOME_UNKNOWN"
@@ -30,8 +24,6 @@ export function errorCode(error: unknown): SynzaErrorCode | undefined {
     case "StripeReadFailed":
       return "SERVICE_UNAVAILABLE";
     case "CustomerMappingConflict":
-    case "CurrencyConflict":
-    case "StartBindingConflict":
     case "PaymentReferenceConflict":
     case "PurchaseCustomerMappingConflict":
       return "CONFLICT";

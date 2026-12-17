@@ -8,12 +8,12 @@ import { feature, plan } from "synza/catalog";
 import { catalogProvider } from "#catalog/provider.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
-import { subscriptionProvider } from "#subscription/preparation.ts";
+import { subscriptionProvider } from "#subscription/subscription.ts";
 
 import { retainCatalog } from "../../../synza/src/catalog/retention.ts";
 import { deleteCustomer } from "../../../synza/src/customer/delete.ts";
 import { check, report } from "../../../synza/src/entitlement/usage.ts";
-import { subscribe } from "../../../synza/src/subscription/start.ts";
+import { subscribe } from "../../../synza/src/subscription/subscription.ts";
 import { saveCustomer } from "../../../synza/test/customer/save.ts";
 import { authorityClients } from "../../../synza/test/jazz/authority.ts";
 import { beforeFirstCommit } from "../../../synza/test/jazz/beforeFirstCommit.ts";

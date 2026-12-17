@@ -8,7 +8,6 @@ import type { CatalogProvider } from "./catalog/publication.ts";
 import type { CustomerDeletion } from "./customer/delete.ts";
 import type { app, SynzaCustomer } from "./jazz/bindings/jazz.generated.ts";
 import type { PurchaseProvider } from "./purchase/operations.ts";
-import type { SubscriptionProvider } from "./subscription/paidStart.ts";
 import type { Observations } from "./subscription/summary.ts";
 
 export interface PaymentAction {
@@ -29,7 +28,6 @@ interface ProviderOperations<Action extends PaymentAction> {
   readonly catalog: CatalogProvider;
   readonly customer: CustomerProvider;
   readonly purchase: PurchaseProvider<Action, Failure>;
-  readonly subscription: SubscriptionProvider<Action, Failure>;
   readonly webhook: (request: Request, notify?: Notify) => Effect.Effect<void, Failure>;
 }
 
@@ -39,7 +37,6 @@ export interface CustomerProvider extends CustomerDeletion<Failure> {
 }
 
 export type { PurchaseProvider, PaymentRoute } from "./purchase/operations.ts";
-export type { SubscriptionProvider };
 export type { CustomerLink } from "./customer/delete.ts";
 export type { SynzaErrorCode } from "./api/error.ts";
 export { billingTransaction, AcceptanceUnknown } from "./jazz/billingTransaction.ts";
@@ -50,9 +47,3 @@ export type { BillingChoice } from "./catalog/versions.ts";
 export type { CheckoutDestinations } from "./api/destinations.ts";
 export { acceptPayment } from "./purchase/acceptance.ts";
 export { purchaseTerms, type PurchaseTerms } from "./purchase/terms.ts";
-export type { StartTerms } from "./subscription/occupancy.ts";
-export {
-  completePaidStart,
-  paidStartSelection,
-  StaleObservation,
-} from "./subscription/completion.ts";

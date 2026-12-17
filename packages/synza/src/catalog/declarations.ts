@@ -1,5 +1,5 @@
 /* Validate catalog declarations and normalize prices for publication and selection. */
-import { BigDecimal, Cause, Data, Effect, Exit, Result, Schema } from "effect";
+import { BigDecimal, Cause, Data, Exit, Result, Schema } from "effect";
 
 export function feature<const F extends BooleanFeature>(value: F): () => BooleanFeature<F["id"]>;
 export function feature<const F extends MeteredFeatureInput>(
@@ -54,16 +54,6 @@ export function validatePlans<const Plans extends readonly Plan[]>(
 ): DecodedPlans<Plans>;
 export function validatePlans(plans: readonly Plan[]): readonly Plan[] {
   return decodePlans(plans);
-}
-
-export function decodePlansEffect(declarations: readonly Plan[]) {
-  return Effect.try({
-    try: () => decodePlans(declarations),
-    catch: (cause) => {
-      if (cause instanceof InvalidCatalog || cause instanceof FeatureConflict) return cause;
-      throw cause;
-    },
-  });
 }
 
 // @lat: [[catalog#Validate declarations]]
