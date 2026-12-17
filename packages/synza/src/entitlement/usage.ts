@@ -55,21 +55,8 @@ export const report = Effect.fnUntraced(function* (
       if (kind === "boolean") return { success: hasAllocation, consumed: null };
       if (remaining < amount) return { success: false, consumed: 0n } as const;
 
-      units.sort((a, b) => {
-        if (a.resetAt && b.resetAt) return recurringOrder(a, b);
-        if (a.resetAt) return -1;
-        if (b.resetAt) return 1;
-        return Order.String(a.id, b.id);
-      });
-      let outstanding = amount;
-      for (const row of units) {
-        const deduction = BigIntMath.min(row.remaining, outstanding);
-        yield* tx.update(tables.synza_entitlement, row.id, {
-          balance: row.remaining - deduction,
-          ...("resetAt" in row && { nextResetAt: row.resetAt }),
-        });
-        outstanding -= deduction;
-        if (outstanding === 0n) break;
+      for (const { id, changes } of deductions(units, amount)) {
+        yield* tx.update(tables.synza_entitlement, id, changes);
       }
       return { success: true, consumed: amount } as const;
     }),
@@ -95,16 +82,12 @@ const allowance = Effect.fnUntraced(function* (
     if (Option.isNone(declared)) return yield* new UnknownFeature({ featureId });
     return { kind: declared.value.kind, hasAllocation: false, units: [], remaining: 0n };
   }
-  const id = customer.value.id;
-  const subscriptions = yield* tx.all(tables.synza_subscription.where({ customerId: id }));
-  const allocations = yield* effectiveAllocations(
-    tx,
-    tables,
-    id,
-    subscriptions,
-    now,
-    feature.value.id,
+  const grants = yield* tx.all(
+    tables.synza_entitlement
+      .where({ customerId: customer.value.id, featureId: feature.value.id })
+      .include({ subscription: true, purchase: true }),
   );
+  const allocations = yield* effectiveAllocations(tx, tables, grants, now, feature.value);
   const units: MeteredAllocation[] = [];
   let remaining = 0n;
   for (const row of allocations) {
@@ -116,6 +99,28 @@ const allowance = Effect.fnUntraced(function* (
 });
 
 // @lat: [[allowance#Allocation ordering]]
+function* deductions(units: MeteredAllocation[], amount: bigint) {
+  units.sort((a, b) => {
+    if (a.resetAt && b.resetAt) return recurringOrder(a, b);
+    if (a.resetAt) return -1;
+    if (b.resetAt) return 1;
+    return Order.String(a.id, b.id);
+  });
+  let outstanding = amount;
+  for (const row of units) {
+    const spent = BigIntMath.min(row.remaining, outstanding);
+    yield {
+      id: row.id,
+      changes: {
+        balance: row.remaining - spent,
+        ...("resetAt" in row && { nextResetAt: row.resetAt }),
+      },
+    };
+    outstanding -= spent;
+    if (outstanding === 0n) return;
+  }
+}
+
 const recurringOrder = Order.Struct({
   resetAt: Order.Date,
   start: Order.Date,
@@ -149,11 +154,7 @@ function invalid(quantityField: "amount" | "required") {
 
 type Tables = Pick<
   typeof app,
-  | "synza_customer"
-  | "synza_feature"
-  | "synza_subscription"
-  | "synza_entitlement"
-  | "synza_plan_feature"
+  "synza_customer" | "synza_feature" | "synza_entitlement" | "synza_plan_feature"
 >;
 
 class InvalidUsageInput extends Data.TaggedError("InvalidUsageInput")<{

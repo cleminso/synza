@@ -81,6 +81,12 @@ it.effect(
         { featureId: "credits", kind: "metered", limit: 10n, remaining: 0n },
         { featureId: "credits", kind: "metered", limit: 10n, remaining: 7n },
       ]);
+      // @lat: [[allowance#Atomic acceptance]]
+      // A price that no longer decodes cannot invalidate accepted grants.
+      yield* billingTransaction(db, (tx) =>
+        tx.update(app.synza_plan_version, planVersionId, { prices: [] }),
+      );
+      assert.sameDeepMembers(yield* read, summaries);
     }),
 );
 
@@ -130,23 +136,21 @@ it.effect("uses accepted eligibility and stops access at the cutoff and after as
 );
 
 // @lat: [[entitlement#Check Feature access]]
-for (const [scenario, field, eligibility = "eligible"] of [
+for (const [scenario, field] of [
   ["duplicate assignment allocation", "featureId"],
-  ["one-time assignment", "prices"],
-  ["one-time assignment", "prices", "ineligible"],
+  ["missing eligibility", "eligibility"],
   ["missing activation", "activatedAt"],
-  ["invalid Boolean unit", "unit"],
 ] as const) {
-  it.effect(`rejects ${scenario} (${eligibility})`, () =>
+  it.effect(`rejects ${scenario}`, () =>
     Effect.gen(function* () {
-      const { db, customerId, freeId, planVersionId, flag, read } = yield* fixture;
+      const { db, customerId, freeId, flag, read } = yield* fixture;
       const ids = yield* billingTransaction(db, (tx) =>
         Effect.gen(function* () {
           const assignment = yield* tx.insert(app.synza_subscription, {
             customerId,
-            planVersionId: scenario === "one-time assignment" ? planVersionId : freeId,
+            planVersionId: freeId,
             phase: "accepted",
-            eligibility,
+            eligibility: scenario === "missing eligibility" ? null : "eligible",
             activatedAt: scenario === "missing activation" ? null : now,
           });
           const allocation = { customerId, subscriptionId: assignment.id, featureId: flag.id };
@@ -155,17 +159,11 @@ for (const [scenario, field, eligibility = "eligible"] of [
             const second = yield* tx.insert(app.synza_entitlement, allocation);
             return [first.id, second.id];
           }
-          if (scenario === "invalid Boolean unit")
-            yield* tx.update(app.synza_feature, flag.id, { unit: "credit" });
           return [first.id];
         }),
       );
       const error = yield* Effect.flip(read);
-      const tag =
-        scenario === "invalid Boolean unit"
-          ? "InvalidEntitlementAccounting"
-          : "InvalidEntitlementSource";
-      assert.ok(error._tag === tag);
+      assert.ok(error._tag === "InvalidEntitlementSource");
       assert.include(ids, error.entitlementId);
       assert.strictEqual(error.field, field);
       if (scenario === "duplicate assignment allocation")

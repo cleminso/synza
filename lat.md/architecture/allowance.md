@@ -21,7 +21,7 @@ For `check()`, evaluate eligibility, terms, balances, and due resets together. I
 
 Read Customer identity, source eligibility, applicable cutoffs, retained terms, and allocation accounting through the accounting transaction. Boolean reports use the same eligibility checks but change no accounting.
 
-For subscription access, use the assignment's accepted eligibility and Feature inclusion. Do not repeat [[subscription#New subscriptions#Billing cycle selection|billing cycle selection]] during checks or reports.
+Use accepted source eligibility and the exact Feature inclusion. Purchase and Subscription establish the commercial terms when granting access. Do not revalidate prices or repeat [[subscription#New subscriptions#Billing cycle selection|billing cycle selection]] during checks, reports or summaries.
 
 Skip balance and reset checks for confirmed ineligible sources. Do not treat missing or conflicting [[entitlement#Check Feature access|source facts]] as proof of ineligibility.
 

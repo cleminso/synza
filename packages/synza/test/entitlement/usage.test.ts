@@ -187,6 +187,33 @@ it.effect("a lost confirmation does not replay the deduction or identify a later
   }),
 );
 
+// @lat: [[entitlement#Check Feature access]]
+it.effect("rejects a grant linked to another Customer's assignment without deducting", () =>
+  Effect.gen(function* () {
+    const db = yield* setup;
+    const [credit] = yield* db.all(app.synza_feature.where({ featureId: "credits" }));
+    const [grant] = yield* db.all(app.synza_entitlement.where({ featureId: credit.id }));
+    yield* db.serializableTransaction((tx) =>
+      Effect.gen(function* () {
+        const other = yield* tx.insert(app.synza_customer, { customerId: "other" });
+        yield* tx.update(app.synza_entitlement, grant.id, { customerId: other.id });
+      }),
+    );
+    const input = { ...target, customerId: "other" };
+    const expected = {
+      _tag: "InvalidEntitlementSource",
+      entitlementId: grant.id,
+      field: "customerId",
+    } as const;
+    const checkError = yield* Effect.flip(check(db, app, [], input));
+    const reportError = yield* Effect.flip(report(db, app, [], input));
+    assert.deepInclude(checkError, expected);
+    assert.deepInclude(reportError, expected);
+    const [after] = yield* db.all(app.synza_entitlement.where({ id: grant.id }));
+    assert.strictEqual(after.balance, grant.balance);
+  }),
+);
+
 // @lat: [[allowance#Atomic acceptance]]
 for (const defect of ["missing inclusion", "duplicate inclusion"]) {
   it.effect(`rejects an ineligible assignment with ${defect} despite a valid grant`, () =>
