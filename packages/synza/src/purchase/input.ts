@@ -9,14 +9,8 @@ const command = Schema.Struct({
   customerId,
   ...Struct.map(purchaseFields, Schema.optional),
 });
-const page = Schema.Struct({
-  customerId,
-  limit: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
-  offset: Schema.optional(Schema.Natural),
-});
 
 export type PurchaseKey = typeof key.Type;
-export type PurchasePage = typeof page.Type;
 export type Command = typeof command.Type;
 
 // @lat: [[purchase#Handle uncertain payment]]
@@ -27,7 +21,6 @@ export const readCommand = Effect.fnUntraced(function* (raw: unknown) {
   return yield* new InvalidPurchaseInput({ reason: { _tag: "PurchaseSelection", customerId } });
 });
 export const readKey = (raw: unknown) => decode(key, raw);
-export const readPage = (raw: unknown) => decode(page, raw);
 
 function decode<A>(schema: Schema.Decoder<A>, input: unknown) {
   return Schema.decodeUnknownEffect(schema)(input, { onExcessProperty: "error" }).pipe(

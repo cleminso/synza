@@ -4,7 +4,7 @@ How does Synza synchronize saved payment methods and list their local summaries?
 
 ## Contents
 
-Use these tasks for saved-method observations, not default selection or settlement.
+Synza selects a reusable default for new payments. Stripe verifies payment. The host authorizes each use.
 
 - [Synchronize saved payment methods](#synchronize-saved-payment-methods)
 - [List payment methods](#list-payment-methods)
@@ -18,9 +18,13 @@ Synchronize reusable instrument summaries only after verifying scoped identity a
 
 [[webhook#Supported events]] owns event routing. Checkout can refresh an instrument only after verifying its saved association. [[stripe#Verification by operation]] owns provider verification.
 
-Summaries show the last accepted observations. They do not establish current Stripe state or prove that a payment method is a usable default. [[stripe#Payment route selection]] verifies the billing default independently of the display flag.
+At subscription Checkout activation, use the Subscription's current default, which can differ from the original Checkout instrument. Save it as the Customer's Synza default only if it is an attached card and no Synza default exists. Preserve an existing default, including across cancellation. Attachment, one-time Checkout, and Stripe Customer default changes do not select or replace a default.
 
-Refresh default flags from existing verified Customer-default observations, not attachment or a Subscription-specific default. Apply the observed default consistently across the Customer's known methods. This adds no provider read or refresh-event requirement.
+The host must obtain and retain consent for reuse before initiating subscription Checkout. Show the selected card and authorize each subsequent payment under [[authorization#Host boundary]] and [[purchase#Host responsibilities]]. Synza does not collect consent evidence.
+
+Keep at most one default per Customer. Detachment removes the association and clears its default without promoting another card. A decline or authentication request is not detachment. [[stripe#Payment route selection]] governs new charges and continuation.
+
+If Stripe rejects the selected card and confirms it is unavailable for that Customer, clear only that default. A delayed Checkout observation must not undo the clearance. A failed Customer-scoped lookup alone does not establish terminal detachment. Keep the last saved summary until verified detachment.
 
 At acceptance, recheck native Customer identity, ownership, and terminal detachment. Concurrent display-only updates can overwrite earlier values while preserving coherent card fields. They require no display revision check or provider refetch solely because another display update accepted.
 
@@ -42,10 +46,10 @@ Return public instrument observations, not raw provider records, internal revisi
 | ------------------------------------------------------- | ------------------------------------------------------------------- |
 | `paymentMethodId`                                       | External payment-method identifier.                                 |
 | `type`                                                  | Observed instrument type.                                           |
-| `isDefault`                                             | Boolean indicating the last observed Customer default, for display. |
+| `isDefault`                                             | Whether Synza selects this card for new Direct payments. |
 | `cardBrand`, `cardLast4`, `cardExpMonth`, `cardExpYear` | Nullable card details, present together or null together.           |
 
-Keep card fields coherent; do not combine details from different observations. The displayed default may be stale. Summaries do not identify a payment's method and prove neither settlement nor access.
+Keep card fields coherent; do not combine details from different observations. The Synza default can differ from the Stripe Customer default. Summaries do not identify a payment's method and prove neither settlement nor access.
 
 [[billingApi#Shared representations]] defines server types and host JSON encoding.
 

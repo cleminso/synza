@@ -9,6 +9,7 @@ import { customerProvider } from "#customer/provider.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 import type { StripeAuthenticationAction } from "#payment-method/authentication.ts";
+import { paymentMethods } from "#payment-method/methods.ts";
 import { purchaseProvider } from "#purchase/provider.ts";
 import { errorCode } from "#setup/error.ts";
 import { webhookRequest } from "#webhook/events.ts";
@@ -41,6 +42,7 @@ export function stripe(options: StripeOptions): PaymentProvider<StripeAuthentica
       return {
         catalog: catalogProvider(tables, client),
         customer: customerProvider(ctx),
+        paymentMethods: paymentMethods.bind(null, tables),
         purchase: purchaseProvider(ctx),
         webhook: (request, notify) => webhookRequest({ ...ctx, webhook, notify }, request),
       };

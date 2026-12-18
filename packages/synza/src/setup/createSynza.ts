@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import type { Scope } from "effect";
 
 import { failure, SynzaError, toSynzaError } from "#api/error.ts";
+import type { FinancialPage } from "#api/financialPage.ts";
 import { handleRequest } from "#api/http.ts";
 import { publishCatalog } from "#catalog/publication.ts";
 import type { PublicationApproval } from "#catalog/publication.ts";
@@ -15,7 +16,9 @@ import {
 } from "#customer/operations.ts";
 import type { CustomerInput } from "#customer/save.ts";
 import { check, report } from "#entitlement/usage.ts";
-import type { PurchaseKey, PurchasePage } from "#purchase/input.ts";
+import { listPaymentMethods } from "#payment-method/list.ts";
+import type { PaymentMethodList } from "#payment-method/list.ts";
+import type { PurchaseKey } from "#purchase/input.ts";
 import { getPurchase, listPurchases, purchase } from "#purchase/operations.ts";
 import type {
   PurchaseInput,
@@ -53,6 +56,7 @@ function promises<O extends SynzaOptions>(billing: EffectBilling<O>) {
     purchase: promise(billing.purchase),
     getPurchase: promise(billing.getPurchase),
     listPurchases: promise(billing.listPurchases),
+    listPaymentMethods: promise(billing.listPaymentMethods),
     check: promise(billing.check),
     report: promise(billing.report),
     handler: (request: Request) =>
@@ -127,7 +131,9 @@ function application<const O extends SynzaOptions>(input: O) {
       input: PurchaseKey,
     ): Effect.Effect<PurchaseSummary<ActionOf<O>> | null, SynzaError> =>
       run((ctx) => getPurchase(ctx, input)),
-    listPurchases: (input: PurchasePage): Effect.Effect<PurchaseList, SynzaError> =>
+    listPaymentMethods: (input: FinancialPage): Effect.Effect<PaymentMethodList, SynzaError> =>
+      run((ctx) => listPaymentMethods(ctx, input)),
+    listPurchases: (input: FinancialPage): Effect.Effect<PurchaseList, SynzaError> =>
       run((ctx) => listPurchases(ctx, input)),
     check: (input: Usage<FeatureId> & { readonly required?: number }) =>
       run((ctx) => check(ctx.db, ctx.tables, ctx.plans, input)),

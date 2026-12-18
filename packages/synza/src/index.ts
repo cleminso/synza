@@ -6,4 +6,6 @@ export type { SynzaOptions } from "./setup/options.ts";
 export type { PaymentAction, PaymentProvider } from "./provider.ts";
 export type { PurchaseResult, PurchaseSummary, PurchaseList } from "./purchase/operations.ts";
 export type { CustomerSummary } from "#customer/read.ts";
+export type { PaymentMethodList, PaymentMethodSummary } from "#payment-method/list.ts";
+export type { FinancialPage } from "#api/financialPage.ts";
 export type { EntitlementSummary } from "#entitlement/summary.ts";

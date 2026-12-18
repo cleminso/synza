@@ -4,6 +4,7 @@ import { Data, Effect, Redacted } from "effect";
 import { acceptPayment } from "synza/provider";
 
 import { invoiceObservations } from "#invoice/observation.ts";
+import { methodEvent } from "#payment-method/methods.ts";
 import { verifyPayment } from "#purchase/provider.ts";
 import { locate } from "#purchase/requests.ts";
 import type { StripeContext } from "#setup/context.ts";
@@ -63,6 +64,8 @@ const dispatchEvent = Effect.fnUntraced(function* (ctx: Context, event: Delivery
     return yield* new InvalidDelivery({
       reason: { _tag: "ResourceKind", eventId, expected: route.kind },
     });
+  if (route.operation === "method")
+    return yield* methodEvent(ctx, event, { object: route.kind, id: resource.id });
   if (route.operation === "lifecycle")
     return yield* new UnhandledWebhook({ eventId, domain: route.kind });
   if (route.operation === "invoice") {
@@ -124,7 +127,7 @@ function responsibility(type: string) {
     case "payment_method.updated":
     case "payment_method.automatically_updated":
     case "payment_method.detached":
-      return { operation: "unhandled", domain: "payment method" } as const;
+      return { operation: "method", kind: "payment_method" } as const;
     case "subscription_schedule.updated":
     case "subscription_schedule.released":
     case "subscription_schedule.completed":

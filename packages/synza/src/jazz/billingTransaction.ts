@@ -3,6 +3,9 @@ import { Data, Effect, Predicate, Redacted } from "effect";
 import { JazzError } from "jazz-tools/effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
+/** Reads shared by the database and a transaction. The caller chooses the consistency boundary. */
+export type BillingReads = Pick<JazzDb, "all" | "one">;
+
 export class AcceptanceUnknown extends Data.TaggedError("AcceptanceUnknown")<{
   cause: Redacted.Redacted<JazzError>;
 }> {}

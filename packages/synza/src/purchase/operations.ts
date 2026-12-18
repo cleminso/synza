@@ -4,6 +4,8 @@ import type { JazzTransaction } from "jazz-tools/effect";
 
 import { approve, approveCheckout } from "#api/destinations.ts";
 import type { CheckoutDestinations, Destinations } from "#api/destinations.ts";
+import { readPage } from "#api/financialPage.ts";
+import type { FinancialPage } from "#api/financialPage.ts";
 import type { CatalogProvider } from "#catalog/publication.ts";
 import { selectOffer } from "#catalog/selection.ts";
 import { AcceptanceUnknown, billingTransaction } from "#jazz/billingTransaction.ts";
@@ -254,9 +256,9 @@ export const getPurchase = Effect.fnUntraced(function* <Action, E>(
 // @lat: [[billingApi#Financial query pagination]]
 export const listPurchases = Effect.fnUntraced(function* (
   { db, tables }: Pick<BillingContext, "db" | "tables">,
-  raw: Input.PurchasePage,
+  raw: FinancialPage,
 ) {
-  const { customerId, limit = 50, offset = 0 } = yield* Input.readPage(raw);
+  const { customerId, limit, offset } = yield* readPage(raw);
   return yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const owner = yield* customer(tx, tables, customerId);

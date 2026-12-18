@@ -84,7 +84,7 @@ const removeLocal = Effect.fnUntraced(function* <E>(
   });
 });
 
-class MissingCustomer extends Data.TaggedError("MissingCustomer") {}
+export class MissingCustomer extends Data.TaggedError("MissingCustomer") {}
 class ChangedCustomer extends Data.TaggedError("ChangedCustomer") {}
 
 type DeleteTables = Pick<

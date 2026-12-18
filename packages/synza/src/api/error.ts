@@ -53,6 +53,7 @@ function errorCode(
     case "InvalidMetadata":
     case "InvalidDestination":
     case "InvalidUsageInput":
+    case "InvalidFinancialPage":
     case "InvalidPurchaseInput":
       return "INVALID_INPUT";
     case "ReturnOriginDenied":

@@ -4,7 +4,7 @@ import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
 import { billingTransaction } from "synza/provider";
-import type { CustomerLink, CustomerProvider } from "synza/provider";
+import type { BillingReads, CustomerLink, CustomerProvider } from "synza/provider";
 
 import type { app, SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
 import type { StripeContext } from "#setup/context.ts";
@@ -150,7 +150,7 @@ const readLink = Effect.fnUntraced(function* (
 
 // @lat: [[stripe#Customer synchronization]]
 export const customerMapping = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
+  tx: BillingReads,
   tables: CustomerMappingTable,
   customerId: string,
 ) {
@@ -169,7 +169,7 @@ export const customerMapping = Effect.fnUntraced(function* (
 
 // @lat: [[webhookProcessing#Delivery verification]]
 export const stripeCustomerOwner = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
+  tx: BillingReads,
   tables: CustomerMappingTable,
   stripeCustomerId: string,
 ) {
@@ -181,7 +181,7 @@ export const stripeCustomerOwner = Effect.fnUntraced(function* (
   const { customerId } = owner;
   const links = yield* tx.all(mappings.where({ customerId }));
   if (links.length !== 1 || links[0].id !== owner.id) return yield* new CustomerMappingConflict();
-  return Option.some({ customerId, stripeCustomerId });
+  return Option.some({ customerId, stripeCustomerId, mappingId: owner.id });
 });
 
 class CustomerMappingConflict extends Data.TaggedError("CustomerMappingConflict") {}
