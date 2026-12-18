@@ -302,13 +302,15 @@ Paid subscription Start and one-time purchases support direct payment and Checko
 
 Leave purchase payment-method, capture, and discount configuration to Stripe. Synza adds no configuration switches for them.
 
-Use Checkout when `forceCheckout` is true. Otherwise, pay directly when the Stripe Customer has a supported default card in `invoice_settings.default_payment_method`; use Checkout when none exists.
+Use Checkout when `forceCheckout` is true or the Customer has no [[paymentMethod#Synchronize saved payment methods|Synza default card]]. Otherwise, pass the local default card ID explicitly to Stripe. Do not retrieve the Stripe Customer to select a route.
 
 For subscription Start and one-time purchases, accept the route (`direct` or `checkout`) locally before dispatch. Keep it with the selection or purchase even if Stripe returns no resource ID. Changes to the default card or `forceCheckout` do not change that route.
 
 The retained route proves neither dispatch nor payment. It does not authorize a retry.
 
-Verify card ownership and type through Stripe, not local display summaries. Keep known Subscription, invoice, Checkout Session, and payment links with their selection or purchase.
+After a Direct request rejection, check the selected card only when the rejection can indicate an invalid association. A confirmed missing method for that Customer clears the matching [[paymentMethod#Synchronize saved payment methods|Synza default]]. Preserve the original payment outcome and route. An unavailable check or unrelated error does not clear a default.
+
+Verify the attached method's type and owner when saving it. Use the Subscription default at Checkout activation, not the Stripe Customer default. Recheck the local default before accepting Direct work. Keep known Subscription, invoice, Checkout Session, and payment links with their selection or purchase.
 
 Require approved `successUrl` and `cancelUrl` before creating Checkout. Direct payment requires no Checkout destinations. Supplied destinations still follow [[billingApi#Return destinations]].
 
@@ -318,7 +320,7 @@ If direct payment needs authentication or remains incomplete, return its known i
 
 | Scenario                                                                            | Required observation                                                                                                                                                                         |
 | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A cached default disagrees with Stripe during direct Start or Change                | Use verified provider facts, not the cache. Select the supported Start route under [[stripe#Payment route selection]].                                                                       |
+| The Stripe Customer default differs from the Synza default | Use the Synza default for new Direct payments. An existing Subscription update does not select a new route. |
 | The bound PaymentIntent requires Stripe SDK authentication and no hosted URL exists | Return `interaction_required` with the usable action under [[billingApi#Shared representations]]. If no usable continuation exists, return `PAYMENT_REQUIRED`. Do not start another payment. |
 
 ## Currency changes

@@ -1,7 +1,8 @@
 import { assert, it } from "@effect/vitest";
 import { Cause, Deferred, Effect, Exit, Fiber, Option, Predicate, Redacted } from "effect";
 import { TestClock } from "effect/testing";
-import { JazzError, JazzWriteRejected } from "jazz-tools/effect";
+import { createJazz, memory } from "jazz-tools/backend";
+import { Jazz, JazzError, JazzWriteRejected } from "jazz-tools/effect";
 import type { JazzDb } from "jazz-tools/effect";
 
 import { stripe } from "@synza/stripe";
@@ -23,6 +24,7 @@ import type { PurchaseInput } from "../../../synza/src/purchase/operations.ts";
 import { saveCustomer } from "../../../synza/test/customer/save.ts";
 import { memoryDatabase } from "../../../synza/test/jazz/memory.ts";
 import { stripeClient } from "../customer/client.ts";
+import { missingCard, rejectCard, saveCard } from "../payment-method/card.ts";
 
 const credits = feature({ id: "credits", kind: "metered", unit: "credit" });
 const buyer = { customerId: "workspace" };
@@ -72,12 +74,12 @@ function stripeShop() {
     intent,
     session,
     items,
-    card: true,
     loseResponse: false,
     failIntentRead: false,
     failCheckoutRead: false,
     requests: 0,
     intentResponse: (): Response | Promise<Response> => Response.json(intent),
+    rejectedCard: null as "missing" | "attached" | null,
     payments: new Array<Record<string, string>>(),
   };
   const connect = () =>
@@ -94,20 +96,15 @@ function stripeShop() {
             id: "cus_buyer",
             metadata: { synza_customer_id: body.get("metadata[synza_customer_id]") },
           });
-        case "GET /v1/customers/cus_buyer":
-          return Response.json({
-            object: "customer",
-            id: "cus_buyer",
-            invoice_settings: {
-              default_payment_method: shop.card
-                ? { object: "payment_method", id: "pm_card", type: "card", customer: "cus_buyer" }
-                : null,
-            },
-          });
         case "POST /v1/payment_intents":
           shop.payments.push(Object.fromEntries(body));
+          if (shop.rejectedCard) return rejectCard("payment_method");
           intent.metadata.synza_purchase_id = body.get("metadata[synza_purchase_id]") ?? "";
           return Response.json(shop.loseResponse ? {} : intent);
+        case "GET /v1/customers/cus_buyer/payment_methods/pm_card":
+          return shop.rejectedCard === "missing"
+            ? missingCard()
+            : Response.json({ id: "pm_card", object: "payment_method", customer: "cus_buyer" });
         case "POST /v1/checkout/sessions":
           shop.payments.push(Object.fromEntries(body));
           session.client_reference_id = body.get("client_reference_id") ?? "";
@@ -161,6 +158,7 @@ const store = Effect.fnUntraced(function* (includes = [credits({ limit: 1000 })]
     { approve: () => true },
   );
   yield* saveCustomer(db, app, plans, "usd", { id: buyer.customerId });
+  const card = yield* saveCard(db, buyer.customerId);
   const context = (db: JazzDb, stripe = client) =>
     ({
       db,
@@ -210,6 +208,7 @@ const store = Effect.fnUntraced(function* (includes = [credits({ limit: 1000 })]
     );
   };
   return {
+    card,
     context,
     connect,
     purchase: (input: PurchaseInput) => purchase(ctx, input),
@@ -230,8 +229,12 @@ const store = Effect.fnUntraced(function* (includes = [credits({ limit: 1000 })]
 it.effect("pages accepted purchases by acceptance date and descending ID through Effect", () =>
   Effect.gen(function* () {
     const { shop, connect } = stripeShop();
+    const jazz = yield* Effect.acquireRelease(
+      Effect.sync(() => createJazz({ app, permissions, store: memory() })),
+      (j) => Effect.promise(() => j.close()),
+    );
     const billing = yield* createSynza({
-      storage: { type: "memory" },
+      storage: { type: "host", load: () => ({ jazz, app }) },
       plans: [plan({ id: "pack", prices: [{ amount: 2 }], includes: [] })],
       provider: stripe({
         client: connect(),
@@ -242,6 +245,7 @@ it.effect("pages accepted purchases by acceptance date and descending ID through
     });
     yield* billing.publishCatalog({ approve: () => true });
     yield* billing.upsertCustomer({ id: buyer.customerId });
+    yield* saveCard(Jazz.fromDb(jazz.db), buyer.customerId);
     Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
     const first = yield* billing.purchase(buy);
     yield* TestClock.adjust(1000);
@@ -254,6 +258,17 @@ it.effect("pages accepted purchases by acceptance date and descending ID through
     const pending = yield* billing.purchase(buy);
     assert.strictEqual(pending.status, "pending");
     const requests = shop.requests;
+    // @lat: [[paymentMethod#List payment methods]]
+    const methods = yield* billing.listPaymentMethods(buyer);
+    assert.deepInclude(methods.data[0], { paymentMethodId: "pm_card", isDefault: true });
+    assert.strictEqual(
+      (yield* Effect.flip(billing.listPaymentMethods({ customerId: "missing" }))).code,
+      "NOT_FOUND",
+    );
+    assert.strictEqual(
+      (yield* Effect.flip(billing.listPaymentMethods({ ...buyer, limit: 0 }))).code,
+      "INVALID_INPUT",
+    );
     const expected = [second.purchaseId, third.purchaseId].sort().reverse();
     const page = yield* billing.listPurchases({ ...buyer, limit: 2 });
     assert.deepStrictEqual(
@@ -297,6 +312,52 @@ it.effect("accepts a settled creation response once without a follow-up read", (
     assert.deepStrictEqual((yield* access).balance, { remaining: 1000n });
     assert.lengthOf(yield* activity, 1);
   }),
+);
+
+// @lat: [[stripe#Payment route selection]]
+it.effect("rejects a Purchase if the selected card detaches before acceptance", () =>
+  Effect.gen(function* () {
+    const { context, db, deliver, shop } = yield* store();
+    const ctx = context(db);
+    const payments = ctx.provider.purchase;
+    const detach = deliver("evt_detach", "payment_method.detached", {
+      event: { data: { object: { object: "payment_method", id: "pm_card" } } },
+    });
+    const gated = {
+      ...payments,
+      selectRoute: (...args: Parameters<typeof payments.selectRoute>) =>
+        payments.selectRoute(...args).pipe(Effect.tap(() => detach)),
+    };
+    const result = yield* Effect.flip(
+      purchase({ ...ctx, provider: { ...ctx.provider, purchase: gated } }, buy),
+    );
+    assert.strictEqual(result._tag, "PaymentMethodConflict");
+    assert.isEmpty(shop.payments);
+    assert.isEmpty(yield* db.all(app.synza_purchase));
+    assert.isEmpty(yield* db.all(app.synza_stripe_purchase));
+  }),
+);
+
+// @lat: [[stripe#Payment route selection]]
+it.effect.each(["missing", "attached"] as const)(
+  "a rejected Purchase clears only a confirmed stale default: %s",
+  (scenario) =>
+    Effect.gen(function* () {
+      const { purchase, shop, db } = yield* store();
+      shop.rejectedCard = scenario;
+      const error = yield* Effect.flip(purchase(buy));
+      if (error._tag !== "PaymentDispatchUnknown")
+        return assert.fail("Expected the original dispatch failure");
+      assert.lengthOf(shop.payments, 1);
+      const [method] = yield* db.all(app.synza_stripe_payment_method);
+      assert.strictEqual(method.isDefault, scenario !== "missing");
+      const [payment] = yield* db.all(app.synza_stripe_purchase);
+      assert.deepInclude(payment, { purchaseId: error.purchaseId, paymentRoute: "direct" });
+      if (scenario === "missing") {
+        yield* purchase({ ...checkout, forceCheckout: false });
+        assert.strictEqual(shop.payments[1].mode, "payment");
+      }
+    }),
 );
 
 // @lat: [[purchase#Read purchases]]
@@ -778,16 +839,20 @@ it.effect.each(["direct", "checkout"] as const)(
   "lost %s response: concurrent recovery keeps the route",
   (route) =>
     Effect.gen(function* () {
-      const { context, connect, shop, activity, access, db } = yield* store();
+      const { context, connect, shop, activity, access, db, card } = yield* store();
       shop.loseResponse = true;
-      shop.card = route === "direct";
+      const remove = db.serializableTransaction((tx) =>
+        tx.delete(app.synza_stripe_payment_method, card.id),
+      );
+      if (route === "checkout") yield* remove;
       const failure = yield* Effect.flip(
         purchase(context(db), { ...checkout, forceCheckout: false }),
       );
       if (failure._tag !== "PaymentDispatchUnknown")
         return assert.fail("Expected a recoverable purchase");
       const { purchaseId } = failure;
-      shop.card = !shop.card;
+      if (route === "checkout") yield* saveCard(db, buyer.customerId);
+      else yield* remove;
       if (route === "direct")
         Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
       else Object.assign(shop.session, { status: "complete", payment_status: "paid" });

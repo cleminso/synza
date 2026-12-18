@@ -138,14 +138,15 @@ Choose the capability in scope. The groups show ownership, not implementation or
 
 ### Payment methods
 
-- [ ] [Verify ownership and accept coherent saved method summaries](../lat.md/domain/paymentMethod.md#synchronize-saved-payment-methods).
+- [x] [Verify ownership and accept coherent saved method summaries](../lat.md/domain/paymentMethod.md#synchronize-saved-payment-methods).
 - [ ] Apply verified Customer defaults across known methods.
-- [ ] Preserve terminal detachment even if attachment arrives later.
-- [ ] [Page local Customer summaries without detached methods](../lat.md/domain/paymentMethod.md#list-payment-methods).
-- [ ] Public integration: expose `listPaymentMethods` through both server APIs.
+- [x] Clear a [confirmed stale default](../lat.md/domain/paymentMethod.md#synchronize-saved-payment-methods) after Direct rejection without retrying payment.
+- [x] Preserve terminal detachment even if attachment arrives later.
+- [x] [Page local Customer summaries without detached methods](../lat.md/domain/paymentMethod.md#list-payment-methods) through `listPaymentMethods` on both server APIs.
 - [ ] [Verification](../lat.md/domain/paymentMethod.md#acceptance-scenarios)
   - [ ] Verify concurrent updates, ownership changes, and delayed attachment.
   - [ ] Verify Customer-scoped pages through both APIs without Stripe requests.
+  - [x] Verify [Effect pages and Purchase routing](../packages/stripe/test/purchase/payment.test.ts) without remote default reads.
 
 ### Activity
 
@@ -253,7 +254,7 @@ Choose the capability in scope. The groups show ownership, not implementation or
   - [x] Subscription Checkout completion
   - [ ] Remaining subscription lifecycle and schedules
   - [ ] Invoices
-  - [ ] Saved payment methods
+  - [x] [Saved payment methods](#payment-methods)
 - [ ] [Authenticate and retain hosted deliveries](../lat.md/interfaces/webhookDelivery.md#stored-delivery-authentication).
 - [ ] [Track delivery attempts and replay results](../lat.md/interfaces/webhookDelivery.md#delivery-results-and-replay).
 - [x] Public integration

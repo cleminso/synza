@@ -171,7 +171,7 @@ export const stripeTables = {
         last4: s.string().optional(),
         expMonth: s.int().optional(),
         expYear: s.int().optional(),
-        /** Whether this was the Customer's last observed default; display only. */
+        /** Synza's reusable card for new Direct payments, independent of Stripe Customer settings. */
         isDefault: s.boolean().default(false),
       },
       {

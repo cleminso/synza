@@ -3,18 +3,12 @@ import { Data, Effect, Option, Redacted, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import { billingTransaction, purchaseTerms } from "synza/provider";
-import type {
-  CheckoutDestinations,
-  PurchaseProvider,
-  PaymentRoute,
-  PurchaseTerms,
-} from "synza/provider";
+import type { PurchaseProvider, PaymentRoute, PurchaseTerms } from "synza/provider";
 
 import { validatedMappings } from "#catalog/provider.ts";
-import { customerMapping, ensureCustomerLink } from "#customer/provider.ts";
-import type { SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
+import { customerMapping } from "#customer/provider.ts";
 import type { StripeAuthenticationAction } from "#payment-method/authentication.ts";
-import { paymentRoute } from "#payment-method/route.ts";
+import { checkRejectedCard, checkRoute, paymentRoute } from "#payment-method/route.ts";
 import type { StripeContext } from "#setup/context.ts";
 
 import { createIntent, createSession } from "./requests.ts";
@@ -26,19 +20,10 @@ type Tables = StripeContext["tables"];
 type Payment = StripePayment & { readonly terms: PurchaseTerms };
 
 export function purchaseProvider(ctx: StripeContext) {
-  const { db, tables, stripe } = ctx;
-  // @lat: [[stripe#Payment route selection]]
-  const selectRoute = Effect.fnUntraced(function* (
-    owner: SynzaCustomer,
-    forceCheckout: boolean,
-    destinations: Option.Option<CheckoutDestinations>,
-  ) {
-    const customerId = yield* ensureCustomerLink(db, tables, stripe, owner);
-    return yield* paymentRoute(stripe, customerId, forceCheckout, destinations);
-  });
+  const { tables, stripe } = ctx;
   type Failure = Effect.Error<
     ReturnType<
-      | typeof selectRoute
+      | typeof paymentRoute
       | typeof recordRoute
       | typeof createIntent
       | typeof createSession
@@ -48,11 +33,13 @@ export function purchaseProvider(ctx: StripeContext) {
     >
   >;
   const provider: PurchaseProvider<StripeAuthenticationAction, Failure> = {
-    selectRoute,
+    selectRoute: (owner, force, urls) => paymentRoute(ctx, owner, force, urls),
     recordRoute: (tx, terms, route) => recordRoute(tx, tables, terms, route),
     createDirectPayment: Effect.fnUntraced(function* (terms, route) {
       const payment = { terms, ...route };
-      const created = yield* createIntent(stripe, payment);
+      const created = yield* createIntent(stripe, payment).pipe(
+        Effect.tapError((error) => checkRejectedCard(ctx, route, error.cause)),
+      );
       return yield* retainPayment(ctx, payment, created);
     }),
     createCheckout: Effect.fnUntraced(function* (terms, route) {
@@ -79,6 +66,7 @@ const recordRoute = Effect.fnUntraced(function* (
       reason: owner.stripeCustomerId ? "Changed" : "Missing",
       customerId,
     });
+  yield* checkRoute(tx, tables, customerId, route);
   yield* tx.insert(tables.synza_stripe_purchase, {
     purchaseId,
     paymentRoute: route.route,

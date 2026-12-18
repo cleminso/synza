@@ -1,5 +1,7 @@
 import { assert, it, expect } from "@effect/vitest";
 import { Effect } from "effect";
+import { createJazz, memory } from "jazz-tools/backend";
+import { Jazz } from "jazz-tools/effect";
 
 import { stripe } from "@synza/stripe";
 import { apiVersion } from "@synza/stripe";
@@ -7,7 +9,11 @@ import { createSynza, SynzaError } from "synza";
 import { feature, plan } from "synza/catalog";
 import { createSynza as createEffect } from "synza/effect";
 
+import { app } from "#jazz/bindings/jazz.generated.ts";
+import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
+
 import { stripeClient } from "../customer/client.ts";
+import { saveCard } from "../payment-method/card.ts";
 
 const credits = feature({ id: "credits", kind: "metered", unit: "credit" });
 const free = plan({
@@ -114,19 +120,6 @@ it.each(["pending", "unconfirmed"])(
             object: "customer",
             metadata: { synza_customer_id: body.get("metadata[synza_customer_id]") },
           });
-        case "GET /v1/customers/cus_1":
-          return Response.json({
-            id: "cus_1",
-            object: "customer",
-            invoice_settings: {
-              default_payment_method: {
-                object: "payment_method",
-                type: "card",
-                id: "pm_1",
-                customer: "cus_1",
-              },
-            },
-          });
         case "POST /v1/payment_intents":
           creates++;
           intent.metadata.synza_purchase_id = body.get("metadata[synza_purchase_id]") ?? "";
@@ -144,8 +137,9 @@ it.each(["pending", "unconfirmed"])(
           throw new Error(path);
       }
     });
+    const jazz = createJazz({ app, permissions, store: memory() });
     const billing = createSynza({
-      ...options,
+      storage: { type: "host", load: () => ({ jazz, app }) },
       plans: [pack],
       provider: stripe({
         client,
@@ -157,6 +151,7 @@ it.each(["pending", "unconfirmed"])(
     try {
       await billing.publishCatalog({ approve: () => true });
       await billing.upsertCustomer({ id: customerId });
+      await Effect.runPromise(saveCard(Jazz.fromDb(jazz.db), customerId));
       const started = billing.purchase({ customerId, planId: "pack" });
       if (response === "unconfirmed")
         await expect(started).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
@@ -213,6 +208,7 @@ it.each(["pending", "unconfirmed"])(
       assert.strictEqual(creates, 1);
     } finally {
       await billing.close();
+      await jazz.close();
     }
   },
 );
