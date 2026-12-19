@@ -11,7 +11,12 @@ export function firstResetAt(
   const resetAt = boundary(activatedAt, interval, 1);
   return resetAt > activatedAt
     ? Result.succeed(resetAt)
-    : invalid("activatedAt", "Use an activation date with a representable first reset.");
+    : Result.fail(
+        new InvalidAllowancePeriod({
+          field: "activatedAt",
+          message: "Use an activation date with a representable first reset.",
+        }),
+      );
 }
 
 // @lat: [[allowance#Stored period marker]]
@@ -20,10 +25,13 @@ export function currentPeriod(
   interval: SynzaPlanFeatureResetInterval,
   nextResetAt: Date,
   now: Date,
+  entitlementId?: string,
 ): Result.Result<
   { readonly start: Date; readonly resetAt: Date; readonly resetDue: boolean },
   InvalidAllowancePeriod
 > {
+  const invalid = (field: PeriodField, message: string) =>
+    Result.fail(new InvalidAllowancePeriod({ entitlementId, field, message }));
   if (Number.isNaN(activatedAt.getTime()))
     return invalid("activatedAt", "Restore the accepted activation date.");
   if (!(now >= activatedAt))
@@ -85,10 +93,6 @@ function boundaryIndex(anchor: Date, interval: SynzaPlanFeatureResetInterval, da
 }
 
 const utcDay = (date: Date) => Math.floor(date.getTime() / 86_400_000);
-
-function invalid(field: PeriodField, message: string) {
-  return Result.fail(new InvalidAllowancePeriod({ field, message }));
-}
 
 type PeriodField = "activatedAt" | "nextResetAt" | "now";
 

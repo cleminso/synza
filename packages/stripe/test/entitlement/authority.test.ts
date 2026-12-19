@@ -1,23 +1,20 @@
 import { assert, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { TestClock } from "effect/testing";
 import type { JazzDb } from "jazz-tools/effect";
 
 import { feature, plan } from "synza/catalog";
 
-import { catalogProvider } from "#catalog/provider.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
-import { subscriptionProvider } from "#subscription/subscription.ts";
 
 import { retainCatalog } from "../../../synza/src/catalog/retention.ts";
-import { deleteCustomer } from "../../../synza/src/customer/delete.ts";
+import { prepareCatalog } from "../../../synza/src/catalog/versions.ts";
+import { deleteCustomer } from "../../../synza/src/customer/operations.ts";
 import { check, report } from "../../../synza/src/entitlement/usage.ts";
-import { subscribe } from "../../../synza/src/subscription/subscription.ts";
-import { saveCustomer } from "../../../synza/test/customer/save.ts";
+import { saveCustomer, seedAllocation } from "../../../synza/test/customer/save.ts";
 import { authorityClients } from "../../../synza/test/jazz/authority.ts";
 import { beforeFirstCommit } from "../../../synza/test/jazz/beforeFirstCommit.ts";
-import { stripeClient } from "../customer/client.ts";
 
 const credits = feature({ id: "credits", kind: "metered", unit: "credit" });
 const free = plan({
@@ -29,8 +26,9 @@ const free = plan({
 const target = { customerId: "org", featureId: "credits" };
 const clients = Effect.gen(function* () {
   const { left, right } = yield* authorityClients({ app, permissions });
-  yield* retainCatalog(left, app, [free], "usd");
-  yield* saveCustomer(left, app, [free], "usd", { id: "org" });
+  yield* retainCatalog(left, app, prepareCatalog([free], "usd"));
+  const customer = yield* saveCustomer(left, app, { id: "org" });
+  yield* seedAllocation(left, app, customer.id, free.id);
   return { left, right };
 });
 
@@ -99,7 +97,7 @@ it.effect("a competing Customer deletion prevents a stale deduction", () =>
       app,
       { id: "org" },
       {
-        readLink: () => Effect.succeed({ mappingId: null, providerId: null }),
+        readAssociation: () => Effect.succeedNone,
         deleteRemote: () => Effect.die("Unlinked Customer"),
         removeRecords: () => Effect.void,
       },
@@ -146,7 +144,7 @@ it.effect("clients cannot overspend or grant access after accepted revocation", 
 
 // @lat: [[allowance#Reset and lifecycle ordering]]
 it.effect.each(["replacement", "report"] as const)(
-  "serializes a replacement and report with %s first",
+  "accounts for a concurrent allocation change with %s first",
   (first) =>
     Effect.gen(function* () {
       const { left, right } = yield* clients;
@@ -155,29 +153,31 @@ it.effect.each(["replacement", "report"] as const)(
         group: "base",
         includes: [credits({ limit: 5, reset: "day" })],
       });
-      yield* retainCatalog(right, app, [next], "usd");
+      const [version] = yield* retainCatalog(right, app, prepareCatalog([next], "usd"));
+      const { planVersionId } = Result.getOrThrow(version);
       const [original] = yield* right.all(app.synza_entitlement);
-      const replace = Effect.fnUntraced(function* (db: JazzDb) {
-        const stripe = stripeClient(() => assert.fail("Unexpected Stripe request"));
-        const result = yield* subscribe(
-          {
-            db,
-            tables: app,
-            plans: [next],
-            currency: "usd",
-            provider: {
-              catalog: catalogProvider(app, stripe),
-              subscription: subscriptionProvider({ db, tables: app, stripe }),
-            },
-            destinations: { approvedReturnOrigins: [], returnUrlBase: undefined },
-          },
-          {
-            customerId: "org",
-            planId: next.id,
-          },
+      const [source] = yield* right.all(app.synza_subscription);
+      const replace = (db: JazzDb) =>
+        db.serializableTransaction((tx) =>
+          Effect.gen(function* () {
+            yield* tx.update(app.synza_subscription, source.id, { endedAt: new Date(0) });
+            const assignment = yield* tx.insert(app.synza_subscription, {
+              customerId: source.customerId,
+              planVersionId,
+              phase: "accepted",
+              eligibility: "eligible",
+              activatedAt: new Date(0),
+            });
+            yield* tx.insert(app.synza_entitlement, {
+              customerId: source.customerId,
+              featureId: original.featureId,
+              subscriptionId: assignment.id,
+              limit: 5n,
+              balance: 5n,
+              nextResetAt: original.nextResetAt,
+            });
+          }),
         );
-        assert.deepStrictEqual(result, { status: "accepted", paymentUrl: null });
-      });
       const spend = Effect.fnUntraced(function* (db: JazzDb) {
         const result = yield* report(db, app, [], { ...target, amount: 7 });
         assert.deepStrictEqual(

@@ -13,6 +13,7 @@ import { createSynza } from "synza/effect";
 import { catalogProvider } from "#catalog/provider.ts";
 import { customerProvider } from "#customer/provider.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
+import type { SynzaEntitlement } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 import { purchaseProvider } from "#purchase/provider.ts";
 import { errorCode } from "#setup/error.ts";
@@ -1248,6 +1249,100 @@ it.effect.each(["processing", "succeeded"])(
       assert.lengthOf(events, 1);
       assert.lengthOf(shop.payments, 1);
     }),
+);
+
+// @lat: [[entitlement#Grant allocations]]
+it.effect("a competing webhook accepts every Feature once before command settlement commits", () =>
+  Effect.gen(function* () {
+    const { left, right } = yield* authorityClients({ app, permissions });
+    const seats = feature({ id: "seats", kind: "metered", unit: "seat" });
+    const { context, shop, deliver, activity, access } = yield* store(
+      [credits({ limit: 1000 }), seats({ limit: 2 })],
+      2,
+      left,
+    );
+    Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
+    let grantsAfterSpend: readonly SynzaEntitlement[] | undefined;
+    const command = context({
+      ...left,
+      serializableTransaction: (body) =>
+        left.serializableTransaction((tx) =>
+          body(tx).pipe(
+            Effect.tap(() =>
+              Effect.gen(function* () {
+                if (!shop.payments.length || grantsAfterSpend) return;
+                const [row] = yield* tx.all(app.synza_purchase);
+                if (!row?.acceptedAt) return;
+                yield* deliver("evt_competing", undefined, { database: right });
+                const spent = yield* report(right, app, [], { ...usage, amount: 30 });
+                assert.deepStrictEqual(spent, { success: true, consumed: 30n });
+                grantsAfterSpend = yield* right.all(app.synza_entitlement.orderBy("id"));
+              }).pipe(Effect.orDie),
+            ),
+          ),
+        ),
+    });
+    const result = yield* purchase(command, buy);
+    assert.strictEqual(result.status, "accepted");
+    yield* deliver("evt_again");
+    const grants = yield* left.all(app.synza_entitlement.orderBy("id").include({ feature: true }));
+    assert.deepStrictEqual(
+      grants.map(({ feature: _feature, ...grant }) => grant),
+      grantsAfterSpend,
+    );
+    assert.sameDeepMembers(
+      grants.map(({ purchaseId, feature, balance, limit }) => ({
+        purchaseId,
+        featureId: feature?.featureId,
+        balance,
+        limit,
+      })),
+      [
+        { purchaseId: result.purchaseId, featureId: "credits", limit: 1000n, balance: 970n },
+        { purchaseId: result.purchaseId, featureId: "seats", limit: 2n, balance: 2n },
+      ],
+    );
+    assert.deepStrictEqual((yield* access).balance, { remaining: 970n });
+    assert.lengthOf(yield* activity, 1);
+    assert.lengthOf(shop.payments, 1);
+  }),
+);
+
+// @lat: [[purchase#Accept payment]]
+it.effect("a lost settlement verdict cannot refill the grant on continuation", () =>
+  Effect.gen(function* () {
+    const { db, context, shop, activity, access, spend, purchase: resume } = yield* store();
+    Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
+    const lost = context({
+      ...db,
+      serializableTransaction: (body) =>
+        db
+          .serializableTransaction(body)
+          .pipe(
+            Effect.tap(() =>
+              shop.payments.length
+                ? Effect.fail(
+                    new JazzError({ operation: "serializableTransaction", cause: "lost" }),
+                  )
+                : Effect.void,
+            ),
+          ),
+    });
+    const failure = yield* Effect.flip(purchase(lost, buy));
+    if (failure._tag !== "PurchaseOutcomeUnknown" || failure.stage !== "acceptance")
+      return assert.fail("Expected uncertain settlement");
+    assert.deepStrictEqual(yield* spend, { success: true, consumed: 30n });
+    const grants = db.all(app.synza_entitlement.where({ purchaseId: failure.purchaseId }));
+    const spent = yield* grants;
+    assert.lengthOf(spent, 1);
+    const replay = yield* resume({ ...buyer, purchaseId: failure.purchaseId });
+    assert.strictEqual(replay.purchaseId, failure.purchaseId);
+    assert.deepStrictEqual(yield* grants, spent);
+    assert.strictEqual(replay.status, "accepted");
+    assert.deepStrictEqual((yield* access).balance, { remaining: 970n });
+    assert.lengthOf(yield* activity, 1);
+    assert.lengthOf(shop.payments, 1);
+  }),
 );
 
 // @lat: [[purchase#Purchase scenarios]]

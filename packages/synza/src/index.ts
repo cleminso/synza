@@ -8,4 +8,4 @@ export type { PurchaseResult, PurchaseSummary, PurchaseList } from "./purchase/o
 export type { CustomerSummary } from "#customer/read.ts";
 export type { PaymentMethodList, PaymentMethodSummary } from "#payment-method/list.ts";
 export type { FinancialPage } from "#api/financialPage.ts";
-export type { EntitlementSummary } from "#entitlement/summary.ts";
+export type { EntitlementSummary } from "#entitlement/allocations.ts";

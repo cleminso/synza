@@ -7,11 +7,12 @@ import type { JazzDb } from "jazz-tools/effect";
 import { feature, plan } from "synza/catalog";
 
 import { retainCatalog } from "#catalog/retention.ts";
+import { prepareCatalog } from "#catalog/versions.ts";
 import { getCustomer } from "#customer/read.ts";
 import { check, report } from "#entitlement/usage.ts";
 
 import { free } from "../customer/free.ts";
-import { saveCustomer } from "../customer/save.ts";
+import { saveCustomer, seedAllocation } from "../customer/save.ts";
 import { app, database } from "../jazz/memory.ts";
 
 const target = { customerId: "org", featureId: "credits" };
@@ -21,8 +22,10 @@ const flags = plan({ id: "flags", default: true, group: "flags", includes: [acce
 const extra = { ...free, id: "extra", group: "extra" };
 const setup = Effect.gen(function* () {
   const db = yield* database;
-  yield* retainCatalog(db, app, [free, flags], "usd");
-  yield* saveCustomer(db, app, [free, flags], "usd", { id: "org" });
+  yield* retainCatalog(db, app, prepareCatalog([free, flags], "usd"));
+  const customer = yield* saveCustomer(db, app, { id: "org" });
+  yield* seedAllocation(db, app, customer.id, free.id);
+  yield* seedAllocation(db, app, customer.id, flags.id);
   return db;
 });
 
@@ -38,10 +41,16 @@ it.effect("spends by reset and start, then by Entitlement ID for ties and purcha
       includes: [credits({ limit: 2, reset: "week" })],
     });
     const later = { ...weekly, id: "later" };
-    const retained = yield* retainCatalog(db, app, [pack, weekly, later, free, extra], "usd");
+    const retained = yield* retainCatalog(
+      db,
+      app,
+      prepareCatalog([pack, weekly, later, free, extra], "usd"),
+    );
     const [purchase, paid, delayed] = retained.map(Result.getOrThrow);
     yield* TestClock.adjust("6 days");
-    const { customer } = yield* saveCustomer(db, app, [free, extra], "usd", { id: "org" });
+    const customer = yield* saveCustomer(db, app, { id: "org" });
+    yield* seedAllocation(db, app, customer.id, free.id);
+    yield* seedAllocation(db, app, customer.id, extra.id);
     const customerId = customer.id;
     const [{ id: featureId }] = yield* db.all(app.synza_feature);
     const day = 86400000;
@@ -133,8 +142,10 @@ it.effect("a failed second deduction rolls back both the first deduction and its
   Effect.gen(function* () {
     const db = yield* database;
     const plans = [free, extra];
-    yield* retainCatalog(db, app, plans, "usd");
-    yield* saveCustomer(db, app, plans, "usd", { id: "org" });
+    yield* retainCatalog(db, app, prepareCatalog(plans, "usd"));
+    const customer = yield* saveCustomer(db, app, { id: "org" });
+    yield* seedAllocation(db, app, customer.id, free.id);
+    yield* seedAllocation(db, app, customer.id, extra.id);
     yield* report(db, app, [], { ...target, amount: 12 });
     const read = db.all(app.synza_entitlement.orderBy("id"));
     const before = yield* read;
@@ -221,14 +232,45 @@ it.effect("rejects a grant linked to another Customer's assignment without deduc
 );
 
 // @lat: [[allowance#Atomic acceptance]]
+it.effect("skips ended terms but fails on a missing assignment, even with a valid grant", () =>
+  Effect.gen(function* () {
+    const db = yield* setup;
+    yield* retainCatalog(db, app, prepareCatalog([extra], "usd"));
+    const [customer] = yield* db.all(app.synza_customer);
+    const assignment = yield* seedAllocation(db, app, customer.id, extra.id);
+    const [term] = yield* db.all(
+      app.synza_plan_feature.where({ planVersionId: assignment.planVersionId }),
+    );
+    yield* db.serializableTransaction((tx) =>
+      Effect.gen(function* () {
+        yield* tx.update(app.synza_subscription, assignment.id, { endedAt: new Date(0) });
+        yield* tx.delete(app.synza_plan_feature, term.id);
+      }),
+    );
+    assert.deepStrictEqual((yield* check(db, app, [], target)).balance, { remaining: 10n });
+    assert.deepStrictEqual(yield* report(db, app, [], target), { success: true, consumed: 1n });
+    const summary = yield* getCustomer(db, app, { id: "org" });
+    assert.lengthOf(summary?.entitlements ?? [], 2);
+    yield* db.serializableTransaction((tx) => tx.delete(app.synza_subscription, assignment.id));
+    const read = db.all(app.synza_entitlement.orderBy("id"));
+    const before = yield* read;
+    assert.lengthOf(before, 3);
+    const expected = { _tag: "InvalidEntitlementSource", field: "subscriptionId" } as const;
+    assert.include(yield* Effect.flip(check(db, app, [], target)), expected);
+    assert.include(yield* Effect.flip(report(db, app, [], target)), expected);
+    assert.include(yield* Effect.flip(getCustomer(db, app, { id: "org" })), expected);
+    assert.deepStrictEqual(yield* read, before);
+  }),
+);
+
+// @lat: [[allowance#Atomic acceptance]]
 for (const defect of ["missing inclusion", "duplicate inclusion"]) {
   it.effect(`rejects an ineligible assignment with ${defect} despite a valid grant`, () =>
     Effect.gen(function* () {
       const db = yield* setup;
-      yield* retainCatalog(db, app, [extra], "usd");
-      const {
-        defaults: [assignment],
-      } = yield* saveCustomer(db, app, [extra], "usd", { id: "org" });
+      yield* retainCatalog(db, app, prepareCatalog([extra], "usd"));
+      const [customer] = yield* db.all(app.synza_customer);
+      const assignment = yield* seedAllocation(db, app, customer.id, extra.id);
       const { planVersionId } = assignment;
       const [allocation] = yield* db.all(
         app.synza_entitlement.where({ subscriptionId: assignment.id }),
@@ -306,7 +348,7 @@ it.effect(
 it.effect("distinguishes declared, unknown, missing and retained access", () =>
   Effect.gen(function* () {
     const db = yield* database;
-    yield* saveCustomer(db, app, [], "usd", { id: "org" });
+    yield* saveCustomer(db, app, { id: "org" });
     const declared = yield* check(db, app, [free], target);
     assert.deepStrictEqual(declared, {
       allowed: false,
@@ -320,8 +362,9 @@ it.effect("distinguishes declared, unknown, missing and retained access", () =>
       check(db, app, [free], { ...target, customerId: "missing" }),
     );
     assert.strictEqual(missing._tag, "MissingCustomer");
-    yield* retainCatalog(db, app, [free], "usd");
-    yield* saveCustomer(db, app, [free], "usd", { id: "org" });
+    yield* retainCatalog(db, app, prepareCatalog([free], "usd"));
+    const saved = yield* saveCustomer(db, app, { id: "org" });
+    yield* seedAllocation(db, app, saved.id, free.id);
     const retained = yield* check(db, app, [], { ...target, required: 11 });
     assert.deepStrictEqual(retained, {
       allowed: false,
@@ -373,7 +416,7 @@ it.effect(
         const result = yield* spend;
         assert.deepStrictEqual(result, { success: true, consumed: 5n });
       }
-      yield* saveCustomer(db, app, [free, flags], "usd", { id: "org" });
+      yield* saveCustomer(db, app, { id: "org" });
       const afterSave = yield* check(db, app, [], target);
       assert.deepStrictEqual(afterSave, {
         allowed: false,
@@ -420,7 +463,7 @@ it.effect("validates both quantities even for Boolean access and never charges i
       success: true,
       consumed: null,
     });
-    yield* saveCustomer(db, app, [], "usd", { id: "other" });
+    yield* saveCustomer(db, app, { id: "other" });
     const deniedReport = yield* report(db, app, [], { ...flag, customerId: "other" });
     assert.deepStrictEqual(deniedReport, {
       success: false,

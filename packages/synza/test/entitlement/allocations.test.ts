@@ -4,7 +4,8 @@ import { Effect, Result } from "effect";
 import { feature, plan } from "synza/catalog";
 
 import { retainCatalog } from "#catalog/retention.ts";
-import { entitlementSummaries } from "#entitlement/summary.ts";
+import { prepareCatalog } from "#catalog/versions.ts";
+import { entitlementSummaries } from "#entitlement/allocations.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 
 import { app, database } from "../jazz/memory.ts";
@@ -17,14 +18,13 @@ const pack = plan({
   includes: [access(), credits({ limit: 10 })],
 });
 const free = plan({ id: "free", includes: [access()] });
-const accessPack = plan({ id: "access-pack", prices: [{ amount: 1 }], includes: [access()] });
 const paid = plan({ id: "paid", prices: [{ amount: 1, interval: "month" }], includes: [access()] });
 const now = new Date("2025-04-10T00:00:00Z");
 
 const fixture = Effect.gen(function* () {
   const db = yield* database;
-  const retained = yield* retainCatalog(db, app, [pack, free, accessPack, paid], "usd");
-  const [purchase, recurring, accessOnly, monthly] = retained.map(Result.getOrThrow);
+  const retained = yield* retainCatalog(db, app, prepareCatalog([pack, free, paid], "usd"));
+  const [purchase, recurring, monthly] = retained.map(Result.getOrThrow);
   const [flag, credit] = yield* db.all(app.synza_feature.orderBy("featureId"));
   const customer = yield* billingTransaction(db, (tx) =>
     tx.insert(app.synza_customer, { customerId: "alice" }),
@@ -32,8 +32,8 @@ const fixture = Effect.gen(function* () {
   const customerId = customer.id;
   const read = billingTransaction(db, (tx) =>
     Effect.gen(function* () {
-      const rows = yield* tx.all(app.synza_subscription.where({ customerId }));
-      return yield* entitlementSummaries(tx, app, customerId, rows, now);
+      const summaries = yield* entitlementSummaries(tx, app, [customerId], now);
+      return summaries.get(customerId) ?? [];
     }),
   );
   return {
@@ -44,7 +44,6 @@ const fixture = Effect.gen(function* () {
     credit,
     planVersionId: purchase.planVersionId,
     freeId: recurring.planVersionId,
-    accessPackId: accessOnly.planVersionId,
     paidId: monthly.planVersionId,
   };
 });
@@ -89,6 +88,44 @@ it.effect(
         tx.update(app.synza_plan_version, planVersionId, { prices: [] }),
       );
       assert.sameDeepMembers(yield* read, summaries);
+    }),
+);
+
+// @lat: [[purchase#Grant access or units]]
+it.effect(
+  "uses the accepted Purchase grant from its effective start without Catalog reconstruction",
+  () =>
+    Effect.gen(function* () {
+      const { db, customerId, planVersionId, credit, read } = yield* fixture;
+      yield* billingTransaction(db, (tx) =>
+        Effect.gen(function* () {
+          const row = yield* tx.insert(app.synza_purchase, {
+            quantity: 2n,
+            interaction: "interactive",
+            customerId,
+            planVersionId,
+            acceptedAt: now,
+          });
+          yield* tx.insert(app.synza_entitlement, {
+            customerId,
+            purchaseId: row.id,
+            featureId: credit.id,
+            limit: 20n,
+            balance: 0n,
+          });
+          const [term] = yield* tx.all(
+            app.synza_plan_feature.where({ planVersionId, featureId: credit.id }),
+          );
+          yield* tx.delete(app.synza_plan_feature, term.id);
+        }),
+      );
+      const before = yield* billingTransaction(db, (tx) =>
+        entitlementSummaries(tx, app, [customerId], new Date(now.getTime() - 1)),
+      );
+      assert.isFalse(before.has(customerId));
+      assert.deepStrictEqual(yield* read, [
+        { featureId: "credits", kind: "metered", limit: 20n, remaining: 0n },
+      ]);
     }),
 );
 
@@ -180,14 +217,11 @@ for (const [scenario, field] of [
   ["dual", "subscriptionId/purchaseId"],
   ["unaccepted", "acceptedAt"],
   ["foreign", "customerId"],
-  ["duplicate", "featureId"],
-  ["wrong version", "featureId"],
-  ["ambiguous inclusion", "featureId"],
+  ["dangling", "purchaseId"],
 ] as const) {
   it.effect(`rejects ${scenario} allocation evidence`, () =>
     Effect.gen(function* () {
-      const { db, customerId, planVersionId, freeId, accessPackId, flag, credit, read } =
-        yield* fixture;
+      const { db, customerId, planVersionId, freeId, flag, credit, read } = yield* fixture;
       yield* billingTransaction(db, (tx) =>
         Effect.gen(function* () {
           let owner = customerId;
@@ -199,7 +233,7 @@ for (const [scenario, field] of [
             quantity: 1n,
             interaction: "interactive",
             customerId: owner,
-            planVersionId: scenario === "wrong version" ? accessPackId : planVersionId,
+            planVersionId,
             acceptedAt: scenario === "unaccepted" ? null : now,
           });
           if (scenario === "dual") {
@@ -226,13 +260,7 @@ for (const [scenario, field] of [
             purchaseId: scenario === "missing" ? null : purchase.id,
           };
           yield* tx.insert(app.synza_entitlement, allocation);
-          if (scenario === "duplicate") yield* tx.insert(app.synza_entitlement, allocation);
-          if (scenario === "ambiguous inclusion")
-            yield* tx.insert(app.synza_plan_feature, {
-              planVersionId,
-              featureId: credit.id,
-              limit: 10n,
-            });
+          if (scenario === "dangling") yield* tx.delete(app.synza_purchase, purchase.id);
         }),
       );
       const error = yield* Effect.flip(read);
@@ -246,7 +274,7 @@ for (const [scenario, field] of [
 for (const [fields, field] of [
   [{ limit: 10n, balance: 11n }, "balance"],
   [{ limit: 10n, balance: -1n }, "balance"],
-  [{ limit: 11n, balance: 5n }, "limit"],
+  [{ limit: 0n, balance: 0n }, "limit"],
   [{ limit: 10n, balance: null }, "balance"],
   [{ limit: 10n, balance: 5n, nextResetAt: now }, "nextResetAt"],
   [{ limit: null, balance: 0n }, "balance"],
