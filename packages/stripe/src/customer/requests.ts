@@ -22,20 +22,8 @@ export const synchronize = Effect.fnUntraced(function* (
         new InvalidMetadata({ customerId: id, message: "Use a record of string metadata values." }),
     ),
   );
-  for (const key of Object.keys(entries)) {
-    if (key.startsWith("synza_")) {
-      return yield* new InvalidMetadata({
-        customerId: id,
-        message: `Rename metadata key ${JSON.stringify(key)}. The synza_ prefix is reserved.`,
-      });
-    }
-    if (!key || key.includes("[") || key.includes("]")) {
-      return yield* new InvalidMetadata({
-        customerId: id,
-        message: `Replace metadata key ${JSON.stringify(key)} with a nonempty key without square brackets.`,
-      });
-    }
-  }
+  const invalid = invalidMetadataKey(id, entries);
+  if (invalid) return yield* invalid;
   const fields = { email: email ?? "", name: name ?? "" };
   const result = yield* Effect.tryPromise({
     try: () =>
@@ -69,36 +57,49 @@ export const remove = Effect.fnUntraced(function* (client: Stripe, stripeCustome
       catch: stripeError,
     }),
   );
-  let result: Stripe.Customer | Stripe.DeletedCustomer;
-  if (Result.isFailure(deletion)) {
-    const verification = yield* Effect.result(
-      Effect.tryPromise({
-        try: () => client.customers.retrieve(stripeCustomerId, {}, options),
-        catch: stripeError,
-      }),
-    );
-    if (Result.isFailure(verification)) {
-      const cause = verification.failure;
-      if (missingCustomer(cause)) return;
-      return yield* new OutcomeUnknown({
-        cause: Redacted.make(
-          new AggregateError(
-            [deletion.failure, cause],
-            "Customer deletion and verification failed",
-          ),
-        ),
-      });
-    }
-    result = verification.success;
-  } else {
-    result = deletion.success;
+  if (Result.isSuccess(deletion)) {
+    if (confirmedDeletion(deletion.success, stripeCustomerId)) return;
+    return yield* new OutcomeUnknown({});
   }
-  if (result.object !== "customer" || result.id !== stripeCustomerId || result.deleted !== true) {
-    return yield* new OutcomeUnknown(
-      Result.isFailure(deletion) ? { cause: Redacted.make(deletion.failure) } : {},
-    );
+  const verification = yield* Effect.result(
+    Effect.tryPromise({
+      try: () => client.customers.retrieve(stripeCustomerId, {}, options),
+      catch: stripeError,
+    }),
+  );
+  if (Result.isSuccess(verification)) {
+    if (confirmedDeletion(verification.success, stripeCustomerId)) return;
+    return yield* new OutcomeUnknown({ cause: Redacted.make(deletion.failure) });
   }
+  if (missingCustomer(verification.failure)) return;
+  return yield* new OutcomeUnknown({
+    cause: Redacted.make(
+      new AggregateError(
+        [deletion.failure, verification.failure],
+        "Customer deletion and verification failed",
+      ),
+    ),
+  });
 });
+
+function invalidMetadataKey(customerId: string, entries: Readonly<Record<string, string>>) {
+  for (const key of Object.keys(entries)) {
+    if (key.startsWith("synza_"))
+      return new InvalidMetadata({
+        customerId,
+        message: `Rename metadata key ${JSON.stringify(key)}. The synza_ prefix is reserved.`,
+      });
+    if (!key || key.includes("[") || key.includes("]"))
+      return new InvalidMetadata({
+        customerId,
+        message: `Replace metadata key ${JSON.stringify(key)} with a nonempty key without square brackets.`,
+      });
+  }
+}
+
+function confirmedDeletion(result: Stripe.Customer | Stripe.DeletedCustomer, id: string) {
+  return result.object === "customer" && result.id === id && result.deleted === true;
+}
 
 function missingCustomer(error: Stripe.errors.StripeError) {
   return (

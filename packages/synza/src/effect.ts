@@ -17,6 +17,7 @@ export type {
   PaymentMethodSummary,
   PaymentAction,
   PaymentProvider,
+  Customer,
   CustomerSummary,
   EntitlementSummary,
 } from "./index.ts";

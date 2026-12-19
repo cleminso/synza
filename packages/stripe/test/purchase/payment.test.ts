@@ -21,7 +21,7 @@ import { apiVersion } from "#setup/protocol.ts";
 import { handleWebhook } from "#webhook/events.ts";
 
 import { publishCatalog } from "../../../synza/src/catalog/publication.ts";
-import { deleteCustomer } from "../../../synza/src/customer/delete.ts";
+import { deleteCustomer } from "../../../synza/src/customer/operations.ts";
 import { check, report } from "../../../synza/src/entitlement/usage.ts";
 import type { PurchaseKey } from "../../../synza/src/purchase/input.ts";
 import { getPurchase, listPurchases, purchase } from "../../../synza/src/purchase/operations.ts";
@@ -190,7 +190,7 @@ const store = Effect.fnUntraced(function* (
     "usd",
     { approve: () => true },
   );
-  yield* saveCustomer(db, app, plans, "usd", { id: buyer.customerId });
+  yield* saveCustomer(db, app, { id: buyer.customerId });
   const card = yield* saveCard(db, buyer.customerId);
   const context = (db: JazzDb, stripe = client) =>
     ({
@@ -256,7 +256,7 @@ const store = Effect.fnUntraced(function* (
     spend: report(db, app, plans, { ...usage, amount: 30 }),
     history: listPurchases(ctx, buyer),
     activity: db.all(app.synza_activity_log.where({ kind: "purchase.accepted" })),
-    addCustomer: (id: string) => saveCustomer(db, app, plans, "usd", { id }),
+    addCustomer: (id: string) => saveCustomer(db, app, { id }),
   };
 });
 

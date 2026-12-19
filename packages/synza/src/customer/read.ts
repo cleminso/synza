@@ -1,69 +1,74 @@
-/* Read Customer profiles with their current subscriptions and entitlements. */
-import { DateTime, Effect, Option, Schema } from "effect";
+/* Read Customer profiles and effective entitlements. */
+import { Data, DateTime, Effect, Option, Schema } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
+import { paginationFields } from "#api/pagination.ts";
 import { entitlementSummaries } from "#entitlement/allocations.ts";
 import type { EntitlementSummary } from "#entitlement/allocations.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 import type { app, SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
-import { subscriptionSummaries } from "#subscription/summary.ts";
-import type { Observations, SubscriptionSummary } from "#subscription/summary.ts";
 
 import { customerInput, decodeCustomerId, metadata } from "./input.ts";
 
 // @lat: [[customer#Get a Customer]]
-export const getCustomer = Effect.fnUntraced(function* <E = never>(
+export const getCustomer = Effect.fnUntraced(function* (
   db: JazzDb,
   tables: ReadTables,
   input: unknown,
-  observations?: Observations<E>,
-  expectedId?: string,
 ) {
   const { id } = yield* decodeCustomerId(input);
   return yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const customer = yield* tx.one(tables.synza_customer.where({ customerId: id }));
-      if (Option.isNone(customer) || (expectedId !== undefined && customer.value.id !== expectedId))
-        return null;
-      const now = yield* DateTime.nowAsDate;
-      return yield* summary(tx, tables, customer.value, now, observations);
+      if (Option.isNone(customer)) return null;
+      const [result] = yield* summaries(tx, tables, [customer.value]);
+      return result;
     }),
   );
 });
 
 // @lat: [[customer#List Customers]]
-export const listCustomers = Effect.fnUntraced(function* <E = never>(
+export const listCustomers = Effect.fnUntraced(function* (
   db: JazzDb,
   tables: ReadTables,
   input: unknown = {},
-  observations?: Observations<E>,
 ) {
-  const { limit = 50, offset = 0, planIds } = yield* decodeList(input);
+  const { limit, offset, planIds } = yield* decodeList(input);
   return yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       let query = tables.synza_customer.orderBy("customerId");
       if (planIds?.length) {
+        const data: CustomerSummary[] = [];
+        const empty = { data, total: 0, hasMore: false, limit, offset };
         const versions = yield* tx.all(
-          tables.synza_plan_version.where({ planId: { in: [...planIds] } }),
+          tables.synza_plan_version.where({ planId: { in: [...planIds] } }).select("id"),
         );
+        if (!versions.length) return empty;
         const current = yield* tx.all(
-          tables.synza_subscription.where({
-            planVersionId: { in: versions.map((row) => row.id) },
-            phase: "accepted",
-            endedAt: null,
-          }),
+          tables.synza_subscription
+            .where({
+              planVersionId: { in: versions.map((row) => row.id) },
+              phase: "accepted",
+              endedAt: null,
+            })
+            .select("customerId"),
         );
+        if (!current.length) return empty;
         query = query.where({ id: { in: current.map((row) => row.customerId) } });
       }
-      const rows = yield* tx.all(query);
-      const now = yield* DateTime.nowAsDate;
-      const data = yield* Effect.forEach(rows.slice(offset, offset + limit), (row) =>
-        summary(tx, tables, row, now, observations),
-      );
+      // Jazz has no aggregate count. Keep full profiles limited to the requested page.
+      const { length: total } = yield* tx.all(query.select("id"));
+      let data: CustomerSummary[];
+      if (offset >= total) {
+        data = [];
+      } else {
+        const page = yield* tx.all(query.limit(Math.min(limit, total - offset)).offset(offset));
+        data = yield* summaries(tx, tables, page);
+      }
       return {
         data,
-        total: rows.length,
-        hasMore: offset + data.length < rows.length,
+        total,
+        hasMore: offset + data.length < total,
         limit,
         offset,
       };
@@ -71,52 +76,70 @@ export const listCustomers = Effect.fnUntraced(function* <E = never>(
   );
 });
 
+export const requireCustomerId = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: Pick<ReadTables, "synza_customer">,
+  customerId: string,
+) {
+  const owner = yield* tx.one(tables.synza_customer.where({ customerId }).select("id"));
+  if (Option.isNone(owner)) return yield* new MissingCustomer({ customerId });
+  return owner.value.id;
+});
+
+export class MissingCustomer extends Data.TaggedError("MissingCustomer")<{ customerId: string }> {}
+
 // @lat: [[customer#Customer summaries]]
-const summary = Effect.fnUntraced(function* <E>(
+const summaries = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: ReadTables,
-  customer: SynzaCustomer,
-  now: Date,
-  observations?: Observations<E>,
+  customers: readonly SynzaCustomer[],
 ) {
-  const entries = yield* decodeMetadata(customer.metadata);
-  const rows = yield* tx.all(
-    tables.synza_subscription.where({ customerId: customer.id }).include({ planVersion: true }),
+  const now = yield* DateTime.nowAsDate;
+  const balances = yield* entitlementSummaries(
+    tx,
+    tables,
+    customers.map((row) => row.id),
+    now,
   );
-  const subscriptions = yield* subscriptionSummaries(tx, rows, observations);
-  const entitlements = yield* entitlementSummaries(tx, tables, customer.id, rows, now);
-  const result: CustomerSummary = {
+  const results: CustomerSummary[] = [];
+  for (const customer of customers) {
+    const profile = yield* publicCustomer(customer);
+    results.push({ ...profile, entitlements: balances.get(customer.id) ?? [] });
+  }
+  return results;
+});
+
+export const publicCustomer = (customer: SynzaCustomer) =>
+  Effect.map(decodeMetadata(customer.metadata), (entries): Customer => ({
     id: customer.customerId,
     ...(customer.name !== null && { name: customer.name }),
     ...(customer.email !== null && { email: customer.email }),
     ...(entries !== null && { metadata: entries }),
-    subscriptions,
-    entitlements,
-  };
-  return result;
-});
+  }));
 
-const decodeList = customerInput(
-  Schema.Struct({
-    limit: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
-    offset: Schema.optional(Schema.Natural),
-    planIds: Schema.optional(Schema.Array(Schema.String)),
-  }),
-);
+const List = Schema.Struct({
+  ...paginationFields,
+  planIds: Schema.optional(Schema.Array(Schema.String)),
+});
+export type CustomerQuery = typeof List.Encoded;
+const decodeList = customerInput(List);
 const decodeMetadata = Schema.decodeUnknownEffect(Schema.NullOr(metadata));
 
-export interface CustomerSummary {
+export interface Customer {
   readonly id: string;
   readonly name?: string | undefined;
   readonly email?: string | undefined;
   readonly metadata?: Readonly<Record<string, string>> | undefined;
-  readonly subscriptions: readonly SubscriptionSummary[];
+}
+
+export interface CustomerSummary extends Customer {
   readonly entitlements: readonly EntitlementSummary[];
 }
 
 type ReadTables = Pick<
   typeof app,
   | "synza_customer"
+  | "synza_feature"
   | "synza_subscription"
   | "synza_plan_version"
   | "synza_plan_feature"

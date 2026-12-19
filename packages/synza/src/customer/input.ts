@@ -17,6 +17,7 @@ export const metadata = Schema.Unknown.check(
   }),
 ).pipe(Schema.decodeTo(Schema.Record(Schema.String, Schema.String)));
 export const customerId = Schema.Struct({ id: Schema.NonEmptyString });
+export type CustomerIdInput = typeof customerId.Type;
 export const decodeCustomerId = customerInput(customerId);
 
 export function customerInput<A>(schema: Schema.Decoder<A>) {

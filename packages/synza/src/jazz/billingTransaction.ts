@@ -8,6 +8,7 @@ export type BillingReads = Pick<JazzDb, "all" | "one">;
 
 export class AcceptanceUnknown extends Data.TaggedError("AcceptanceUnknown")<{
   cause: Redacted.Redacted<JazzError>;
+  confirmationFailure?: Redacted.Redacted<unknown>;
 }> {}
 
 /**

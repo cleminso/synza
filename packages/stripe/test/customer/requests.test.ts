@@ -3,6 +3,7 @@ import { Effect, Exit, Redacted, Result } from "effect";
 import Stripe from "stripe";
 
 import { remove, synchronize } from "#customer/requests.ts";
+import { errorCode } from "#setup/error.ts";
 
 import { stripeClient } from "./client.ts";
 
@@ -101,6 +102,7 @@ it.effect("refuses invalid and reserved metadata before either mutation", () =>
       for (const id of [null, customer.id]) {
         const error = yield* Effect.flip(synchronize(client, { ...profile, metadata }, id));
         assert.equal(error._tag, "InvalidMetadata");
+        assert.equal(errorCode(error), "INVALID_INPUT");
         assert.notInclude(JSON.stringify(error), "private-value");
         if ("synza_other" in metadata) {
           assert.include(error.message, "synza_other");

@@ -3,18 +3,15 @@ import { Effect } from "effect";
 import type { Scope } from "effect";
 
 import { failure, SynzaError, toSynzaError } from "#api/error.ts";
-import type { FinancialPage } from "#api/financialPage.ts";
+import type { FinancialPage } from "#api/pagination.ts";
 import { handleRequest } from "#api/http.ts";
 import { publishCatalog } from "#catalog/publication.ts";
 import type { PublicationApproval } from "#catalog/publication.ts";
-import type { CustomerQuery } from "#customer/operations.ts";
-import {
-  deleteCustomer,
-  getCustomer,
-  listCustomers,
-  upsertCustomer,
-} from "#customer/operations.ts";
-import type { CustomerInput } from "#customer/save.ts";
+import type { CustomerIdInput } from "#customer/input.ts";
+import { deleteCustomer, upsertCustomer } from "#customer/operations.ts";
+import type { CustomerInput } from "#customer/operations.ts";
+import { getCustomer, listCustomers } from "#customer/read.ts";
+import type { CustomerQuery } from "#customer/read.ts";
 import { check, report } from "#entitlement/usage.ts";
 import { listPaymentMethods } from "#payment-method/list.ts";
 import type { PaymentMethodList } from "#payment-method/list.ts";
@@ -120,9 +117,11 @@ function application<const O extends SynzaOptions>(input: O) {
         ),
       ),
     upsertCustomer: (input: CustomerInput) => run((ctx) => upsertCustomer(ctx, input)),
-    getCustomer: (input: { readonly id: string }) => run((ctx) => getCustomer(ctx, input)),
-    listCustomers: (input?: CustomerQuery) => run((ctx) => listCustomers(ctx, input)),
-    deleteCustomer: (input: { readonly id: string }) => run((ctx) => deleteCustomer(ctx, input)),
+    getCustomer: (input: CustomerIdInput) => run((ctx) => getCustomer(ctx.db, ctx.tables, input)),
+    listCustomers: (input?: CustomerQuery) =>
+      run((ctx) => listCustomers(ctx.db, ctx.tables, input)),
+    deleteCustomer: (input: CustomerIdInput) =>
+      run((ctx) => deleteCustomer(ctx.db, ctx.tables, input, ctx.provider.customer)),
     purchase: (
       input: PurchaseInput<PlanId>,
     ): Effect.Effect<PurchaseResult<ActionOf<O>>, SynzaError> => run((ctx) => purchase(ctx, input)),

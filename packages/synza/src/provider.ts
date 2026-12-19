@@ -1,16 +1,14 @@
 /* Expose transaction-local billing operations and the payment provider contract. */
-import type { Effect } from "effect";
+import type { Effect, Option } from "effect";
 import type { CreateJazzOptions } from "jazz-tools/backend";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
 import type { SynzaErrorCode } from "./api/error.ts";
 import type { Price } from "./catalog/declarations.ts";
 import type { CatalogProvider } from "./catalog/publication.ts";
-import type { CustomerDeletion } from "./customer/delete.ts";
 import type { app, SynzaCustomer } from "./jazz/bindings/jazz.generated.ts";
 import type { PaymentMethodSummary } from "./payment-method/list.ts";
 import type { PurchaseProvider } from "./purchase/operations.ts";
-import type { Observations } from "./subscription/summary.ts";
 
 export interface PaymentAction {
   readonly type: string;
@@ -38,13 +36,30 @@ interface ProviderOperations<Action extends PaymentAction> {
   readonly webhook: (request: Request, notify?: Notify) => Effect.Effect<void, Failure>;
 }
 
+export interface CustomerAssociation {
+  readonly mappingId: string;
+  readonly providerId: string;
+}
+
+export interface CustomerDeletion<E> {
+  readonly readAssociation: (
+    tx: JazzTransaction,
+    customerId: string,
+  ) => Effect.Effect<Option.Option<CustomerAssociation>, E>;
+  readonly deleteRemote: (providerId: string) => Effect.Effect<void, E>;
+  readonly removeRecords: (
+    tx: JazzTransaction,
+    customerId: string,
+    association: Option.Option<CustomerAssociation>,
+    purchaseIds: readonly string[],
+  ) => Effect.Effect<void, E>;
+}
+
 export interface CustomerProvider extends CustomerDeletion<Failure> {
   readonly sync: (customer: SynzaCustomer) => Effect.Effect<void, Failure>;
-  readonly observations: Observations<Failure>;
 }
 
 export type { PurchaseProvider, PaymentRoute } from "./purchase/operations.ts";
-export type { CustomerLink } from "./customer/delete.ts";
 export type { SynzaErrorCode } from "./api/error.ts";
 export { billingTransaction, AcceptanceUnknown } from "./jazz/billingTransaction.ts";
 export type { BillingReads } from "./jazz/billingTransaction.ts";

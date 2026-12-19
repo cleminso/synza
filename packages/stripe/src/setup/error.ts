@@ -6,6 +6,7 @@ import type { SynzaErrorCode } from "synza/provider";
 export function errorCode(error: unknown): SynzaErrorCode | undefined {
   if (!Predicate.hasProperty(error, "_tag")) return;
   switch (error._tag) {
+    case "InvalidMetadata":
     case "InvalidWebhookPayload":
     case "InvalidPaymentTotal":
     case "InvalidWebhookSignature":

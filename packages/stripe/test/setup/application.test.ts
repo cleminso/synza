@@ -12,6 +12,7 @@ import { createSynza as createEffect } from "synza/effect";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 
+import { seedAllocation } from "../../../synza/test/customer/save.ts";
 import { stripeClient } from "../customer/client.ts";
 import { saveCard } from "../payment-method/card.ts";
 
@@ -28,7 +29,6 @@ const webhookClient = stripeClient(() => {
   throw new Error("Unexpected remote work");
 });
 const options = {
-  storage: { type: "memory" },
   plans: [free],
   provider: stripe({
     client: webhookClient,
@@ -93,29 +93,27 @@ it.each([
   }
 });
 
-// @lat: [[webhook#When handlers run]]
-it("shares one catalog, notifies once and preserves spent units across no-ops", async () => {
-  const events: string[] = [];
+// @lat: [[billingApi#Execution surfaces]]
+it("preserves spent units across profile updates through the Promise API", async () => {
+  const jazz = createJazz({ app, permissions, store: memory() });
   const billing = createSynza({
     ...options,
-    on: {
-      "customer.updated": ({ payload }) => {
-        events.push(payload.customerId);
-        throw new Error("handler failed");
-      },
-      "*": ({ event }) => {
-        events.push(event.payload.subscriptions[0].planId);
-      },
-    },
+    storage: { type: "host", load: () => ({ jazz, app }) },
   });
   try {
     assert.strictEqual((await billing.publishCatalog({ approve: () => true })).status, "complete");
-    const created = await billing.upsertCustomer({ id: customerId });
-    assert.strictEqual(created.subscriptions[0].planId, "free");
+    const created = await billing.upsertCustomer({ id: customerId, metadata: { tier: "a" } });
+    assert.deepStrictEqual(created, { id: customerId, metadata: { tier: "a" } });
+    const db = Jazz.fromDb(jazz.db);
+    const [owner] = await Effect.runPromise(db.all(app.synza_customer));
+    await Effect.runPromise(seedAllocation(db, app, owner.id, free.id));
+    // @lat: [[entitlement#Check Feature access]]
+    const unknown = { customerId, featureId: "unknown" };
+    await expect(billing.check(unknown)).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    await expect(billing.report(unknown)).rejects.toMatchObject({ code: "INVALID_INPUT" });
     await billing.report({ ...usage, amount: 3 });
-    await billing.upsertCustomer({ id: customerId, name: "Updated" });
-    await billing.subscribe({ customerId, planId: "free" });
-    assert.deepStrictEqual(events, [customerId, "free"]);
+    const updated = await billing.upsertCustomer({ id: customerId, name: "Updated" });
+    assert.deepStrictEqual(updated, { ...created, name: "Updated" });
     assert.deepStrictEqual((await billing.check(usage)).balance, { remaining: 7n });
     assert.strictEqual((await billing.listCustomers()).data[0].name, "Updated");
     await billing.deleteCustomer({ id: customerId });
@@ -123,18 +121,34 @@ it("shares one catalog, notifies once and preserves spent units across no-ops", 
     await expect(billing.check(usage)).rejects.toMatchObject({ code: "NOT_FOUND" });
   } finally {
     await billing.close();
+    await jazz.close();
   }
 });
 
 // @lat: [[billingApi#Execution surfaces]]
 it.effect("runs scoped Effect operations with the same safe failures", () =>
   Effect.gen(function* () {
-    const billing = yield* createEffect(options);
+    const jazz = yield* Effect.acquireRelease(
+      Effect.sync(() => createJazz({ app, permissions, store: memory() })),
+      (store) => Effect.promise(() => store.close()),
+    );
+    const billing = yield* createEffect({
+      ...options,
+      storage: { type: "host", load: () => ({ jazz, app }) },
+    });
     const failure = yield* Effect.flip(billing.check(usage));
     assert.instanceOf(failure, SynzaError);
     assert.strictEqual(failure.code, "NOT_FOUND");
     yield* billing.publishCatalog({ approve: () => true });
-    yield* billing.upsertCustomer({ id: customerId });
+    const saved = yield* billing.upsertCustomer({ id: customerId });
+    assert.deepStrictEqual(saved, { id: customerId });
+    const db = Jazz.fromDb(jazz.db);
+    const [owner] = yield* db.all(app.synza_customer);
+    yield* seedAllocation(db, app, owner.id, free.id);
+    // @lat: [[entitlement#Check Feature access]]
+    const unknown = { customerId, featureId: "unknown" };
+    assert.strictEqual((yield* Effect.flip(billing.check(unknown))).code, "INVALID_INPUT");
+    assert.strictEqual((yield* Effect.flip(billing.report(unknown))).code, "INVALID_INPUT");
     assert.deepStrictEqual((yield* billing.check(usage)).balance, { remaining: 10n });
     yield* billing.report({ ...usage, amount: 4 });
     assert.deepStrictEqual((yield* billing.check(usage)).balance, { remaining: 6n });
