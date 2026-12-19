@@ -1,12 +1,13 @@
 # One-time purchases
 
-A purchase pays for a declared Plan without creating a Subscription. It can grant Boolean access, metered units, or no Features.
+A Purchase acquires a declared one-time Plan. It can grant lifetime access, prepaid units or a license fulfilled by the host. It does not settle an invoice or collect a debt for past usage.
 
 ## Contents
 
-Use `billing.purchase` to buy a Plan; the host manages licensing and recharge policy.
+Use `purchase` to buy or continue. Use server reads to inspect local acquisitions.
 
 - [Buy a Plan](#buy-a-plan)
+- [Payment interaction](#payment-interaction)
 - [Accept payment](#accept-payment)
 - [Grant access or units](#grant-access-or-units)
 - [Purchase results](#purchase-results)
@@ -17,130 +18,120 @@ Use `billing.purchase` to buy a Plan; the host manages licensing and recharge po
 
 ## Buy a Plan
 
-Call `billing.purchase` with `planId` to start a purchase, or with `purchaseId` to continue it. Plan pricing follows [[catalog#Set prices and billing cycles]].
+Authorize each call for the Customer and the intended commercial effect under [[authorization#Host boundary]]. [[billingApi#Customer resolution]] owns server and browser identification.
 
-```ts
-await billing.purchase({
-  customerId: "org_123",
-  planId: "credit_pack",
-  successUrl,
-  cancelUrl,
-});
-```
+| `purchase` input | Meaning |
+| --- | --- |
+| `planId` | Start an independent Purchase, even for the same Plan. |
+| `planId` and `requestId` | Find the Purchase for this intent or start one if none exists. Concurrent submissions identify one Purchase. |
+| `purchaseId` | Continue only that Customer's Purchase. Return `NOT_FOUND` if absent. Do not supply `planId`, `requestId` or `quantity`. |
 
-The Promise, Effect, and browser surfaces share this command. Trusted server calls require an existing Customer and an explicit authorized `customerId`. Browser input omits `customerId`. [[billingApi#Customer resolution]], [[billingApi#Return destinations]], and [[billingApi#Shared errors]] apply.
+Reject other identity combinations with `INVALID_INPUT`. All three forms use the same payment and acceptance rules.
 
-Capture the internal purchase identity, exact Plan version, price, currency, and inclusion terms before payment work. Retain known provider links.
+The caller chooses `requestId` for one purchase intent, not for an HTTP attempt or provider request. Bind it to the internal Customer and Purchase for the Purchase lifetime, even after definitive failure. Use a new ID for a new intent. No binding transfers to a replacement Customer.
 
-Only the command that confirms preparation may create the Direct payment or Checkout Session. Continuation, reads and webhooks use the original route. They never dispatch another payment.
+For an existing intent, return `CONFLICT` if the Plan ID, normalized quantity or an explicit payment requirement conflicts. Use captured terms before considering new admission. A changed declaration or omitted Plan does not invalidate a continuation.
 
-[[stripe#Operation identity and correlation]] owns provider purchase references.
+For a new Purchase, select a [[catalog#Publish and update Plans#Purchase selection|ready one-time offer]]. Before requesting payment, establish the Purchase identity, original Customer, exact Plan version, quantity and [[purchase#Payment interaction|payment requirements]]. Apply [[purchase#Grant access or units]].
 
-Purchases occupy no subscription slot and replace nothing. Separate purchases and subscriptions can coexist, including in the same Group. A purchase is not a subscription, renewal, or same-Plan subscription no-op.
+Purchases occupy no subscription slot. Separate Purchases and Subscriptions can coexist in the same Group.
 
-The [[catalog#Set prices and billing cycles|credit pack]] adds 1,000 credits without changing the workspace's Plan. It does not grant `premium_models`.
+## Payment interaction
 
-[[stripe#Payment route selection]] owns direct-payment and Checkout selection. Host authorization applies to either route.
+The host authorizes the permitted interaction. The provider selects and executes a compatible payment. A saved method is a means of payment, not permission to charge.
+
+| Requirement | Permitted execution |
+| --- | --- |
+| Interactive payment permitted (default for new Purchases) | Use an authorized saved method or offer Customer interaction. |
+| Hosted payment required | Require a hosted payment experience. Do not charge a saved method directly. |
+| Unattended payment required | Require explicit trusted server authorization. Never infer it from missing destinations or a saved method. Do not start hosted payment or return an interactive challenge. |
+
+Unattended execution requires an available method, [[purchase#Host responsibilities|Customer consent]] and provider readiness for this use. A prepared method can still require authentication. A browser request cannot initiate an unattended charge, even on continuation.
+
+Preserve the original requirements on continuation, including when the caller omits them. A new default method or return destination does not redirect an existing payment. Apply [[billingApi#Return destinations]] to navigation.
 
 ## Accept payment
 
-Verify the intended Customer, purchase, selected price, currency, and required payment before granting.
+Verify that payment satisfies the original Customer's Purchase and captured commercial terms. A redirect, event name or metadata alone does not prove settlement. [[stripe#Verification by operation#Purchase payments]] owns Stripe evidence.
 
-Confirm local preparation before dispatching payment work. Accept the verified payment, configured grants, provider attribution, and required [[activity#Activity kinds|purchase activity]] together, once per purchase. [[storage#Acceptance composition]] owns local acceptance.
+One payment can fulfill at most one Purchase. Do not grant on ambiguous or conflicting attribution. Accept payment attribution, Purchase acceptance, configured grants and [[activity#Activity kinds|purchase activity]] together under [[storage#Acceptance composition]].
 
-One Stripe payment can fulfill at most one purchase. Leave [[stripe#Operation identity and correlation|conflicting attribution]] unresolved. Duplicate notifications must not repeat fulfillment.
-
-A Checkout return, metadata alone, or an event name does not prove payment.
-
-Keep captured price and received payment separate. Neither amount defines net payout or a refund-adjusted balance.
-
-The received amount is an optional provider observation, including zero. [[stripe#Verification by operation#Purchase payments]] owns payment evidence.
+Accept once, including when commands and verified notifications compete. Preserve the original Customer identity. Late work cannot recreate a deleted Customer, affect a replacement or restore consumed units.
 
 ## Grant access or units
 
-The Plan's inclusions define its grants.
+Use the captured Plan version and quantity. The commercial total is the normalized unit price times quantity, not a record of cash received.
 
-- Boolean Feature inclusions grant access without a metered balance.
-- Metered inclusions grant their declared units.
-- `includes: []` is valid when the host needs no Synza Feature checks.
+| Inclusion | Effect of one accepted Purchase |
+| --- | --- |
+| Boolean | Grant access once per Feature, regardless of quantity. Separate Purchases retain separate sources. |
+| Metered | Grant the declared limit times quantity in one allocation per Feature. Each effective limit must be a positive safe integer. |
+| `includes: []` | Record the acquisition without Entitlements. The host can fulfill the purchased quantity. |
 
-Purchased units do not reset or expire. Separate settled purchases add their configured units. Subscription changes and resets do not replenish or remove them.
+Use exact arithmetic. Reject invalid or unrepresentable totals and grants before payment. [[catalog#Set prices and billing cycles]] owns unit pricing and quantity eligibility.
 
-Repeated Boolean purchases retain separate sources. Effective access remains Boolean.
-
-Keep each Entitlement's source and Feature identity under [[entitlement#Check Feature access]]. Purchased metered allocations omit the reset marker. [[entitlement#Combine subscription and purchased units]] owns combined balances and spending order.
+Purchased units add up, never reset and do not expire. Subscription changes do not replenish or remove them. [[entitlement#Combine subscription and purchased units]] owns spending order.
 
 ## Purchase results
 
-Results describe local acceptance or continuation of the same purchase, not a raw provider response.
+Successful commands return `purchaseId`, `status`, nullable `paymentUrl` and any applicable `requiredAction` under [[billingApi#Shared representations]]. Classify outcomes by evidence, not the failed execution step.
 
-Return `purchaseId`, `status`, nullable `paymentUrl`, and any applicable `requiredAction` under [[billingApi#Shared representations]].
+| Evidence | Command outcome |
+| --- | --- |
+| Local acceptance confirmed | `accepted`, including replay |
+| Usable, permitted interaction on the original payment | `interaction_required` with a URL or action |
+| Known unfinished payment work without immediate Customer action | `pending` |
+| Payment needs intervention without a permitted continuation, including expiry, cancellation or unavailable unattended payment | `PAYMENT_REQUIRED` |
+| Execution or acceptance cannot be established | `OUTCOME_UNKNOWN` |
 
-| Status                 | Meaning                                                                    |
-| ---------------------- | -------------------------------------------------------------------------- |
-| `accepted`             | Required payment verification and local purchase acceptance are complete.  |
-| `interaction_required` | A usable payment URL or authentication action continues the same purchase. |
-| `pending`              | Known unfinished work has no immediate Customer interaction.               |
-
-There is no `scheduled` result. Both `purchase` and `getPurchase` return `pending` while payment is known to be processing without required Customer action.
-
-If the Customer must act but no usable continuation remains, fail with [[billingApi#Shared errors|PAYMENT_REQUIRED]]. Examples include confirmed payment cancellation and Checkout expiry. Null navigation or action fields prove no acceptance.
+Use [[billingApi#Shared errors]] for other failures. An error need not include `purchaseId`. A failed attempt does not by itself prove that another obligation is safe.
 
 ## Handle uncertain payment
 
-A lost response proves neither success nor rollback.
+Prevent duplicate financial obligations, not repeated attempts. Identifying the Purchase does not guarantee payment recovery.
 
-Without `purchaseId`, each call starts a separate purchase. With `purchaseId`, authorize the same Customer and continue only that purchase. Preserve its captured terms and known payment route. Reject conflicting selection input. Do not infer continuation from Plan or Group.
+| Situation | Required outcome |
+| --- | --- |
+| Lost response with `requestId` | Repeat the same intent. If already bound, reconcile that Purchase. |
+| Lost response with only `purchaseId` | Continue by Purchase ID. |
+| Lost response without either ID | Do not retry by Plan. An authorized operator must identify the original work. Accepted history cannot exclude an unfinished payment. |
+| Original payment known | Continue it when possible. Retain reliable references needed for continuation and attribution with the accepted outcome. |
+| Dispatch or local acceptance uncertain | Reconcile reliable evidence. Repeat payment work only if it cannot create another obligation. Missing references and elapsed time alone are insufficient. |
+| Definitive failure | Preserve the original binding. Do not turn a retry into a new Purchase. |
 
-Continue authentication on the same payment. Do not create another charge or replacement Checkout to recover an uncertain result. An accepted purchase returns its accepted result without repeating grants.
-
-Independent new-purchase calls can create duplicate payments; manual correction can be needed. There is no caller `requestId` requirement or replay guarantee for calls without `purchaseId`. [[billingApi#Client commands]] forbids automatic browser retries.
-
-If the first response is lost before the caller receives `purchaseId`, do not retry by Plan. An authorized operator must inspect the Customer's [[authorization#Native data access|stored purchases]] and verify [[stripe#Operation identity and correlation|Stripe references]]. Continue only an identified purchase. An empty accepted list does not rule out pending payment.
+No automatic recovery is guaranteed. An interruption can lose an observed reference. Persistent uncertainty can require manual investigation under [[stripe#Remote execution and local acceptance]]. [[billingApi#Client commands]] governs browser retries.
 
 ## Read purchases
 
-Server reads expose purchase state and accepted purchases, including purchases with no Features.
+Authorized Promise and Effect reads require an existing Customer. Read local state only. Do not contact the provider, return payment actions, reconcile payment or grant benefits. Use `purchase` for continuation.
 
-- `getPurchase({ customerId, purchaseId })` returns the Customer's purchase state and known continuation, or `null` when no matching purchase exists.
-- `listPurchases({ customerId, limit?, offset? })` returns only accepted purchases. Order by `acceptedAt` descending, then `purchaseId` descending.
+| Server read | Result |
+| --- | --- |
+| `getPurchase({ customerId, purchaseId })` | Matching Purchase or `null`. A null `acceptedAt` means only that local acceptance is absent. |
+| `listPurchases({ customerId, limit?, offset? })` | Accepted acquisitions only, including those without Features. Order by `acceptedAt` descending, then `purchaseId` descending. Apply [[billingApi#Financial query pagination]]. |
 
-Both reads require an existing Customer and host authorization. Promise and Effect surfaces share these reads. Return the purchase identity, selected Plan and captured terms, status, and acceptance time when accepted. Keep provider records private.
+Return Purchase ID, caller `requestId` when supplied, Plan ID and version, quantity, unit price, currency, commercial total, configured benefits for the purchased quantity and acceptance time. Keep provider records private.
 
-`getPurchase` uses [[purchase#Purchase results]] for continuation. Reauthorize navigation under [[billingApi#Return destinations]]. Reads create no payment or grants.
-
-If Stripe confirms settlement before local acceptance, `getPurchase` returns `pending`. Only `purchase` or webhook processing can complete fulfillment.
-
-Listing uses [[billingApi#Financial query pagination]]. These are purchase reads, not general payment history. They add no browser read method or HTTP read endpoint.
-
-The host reads accepted purchases for licensing and deduplicates its work by `purchaseId`. Optional [[webhook#Handler delivery|host handlers]] do not guarantee fulfillment. [[customer#Customer summaries]] owns purchased Entitlement summaries.
+History describes acquisitions, not remaining balances or payment attempts. See [[customer#Customer summaries]] and [[customer#Delete a Customer]]. No browser read method or HTTP read endpoint is added.
 
 ## Purchase scenarios
 
-Use [[stripe#Verification by operation#Purchase payments]] for both commands and [[webhook#Supported events|Stripe events]]. Record [[activity#Activity kinds|purchase activity]] only on first acceptance.
+Apply the same settlement and fulfillment criteria to every payment source.
 
-| Initial state                         | Command or example event                     | Verified outcome and billing change                                                                            | Purchase activity     |
-| ------------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | --------------------- |
-| No Stripe resource ID is known | Two backends continue the same `purchaseId` | Keep the original route. Neither caller may initiate a second independent payment. | None while unresolved |
-| Two purchases reference the same PaymentIntent | Both attempt acceptance concurrently | Accept only the uniquely verified purchase. If attribution is ambiguous, grant neither. | At most one `purchase.accepted` |
-| Direct payment needs authentication   | `purchase` with `purchaseId`                 | Return the existing action. Do not create a second payment or grant units.                                     | None                  |
-| Direct payment response lost; default card removed | Continue the same `purchaseId` | Keep the direct route. Do not switch to Checkout or repeat an uncertain charge. | None while unresolved |
-| Checkout response lost; default card added | Continue the same `purchaseId` | Keep the Checkout route. Do not charge the card or create another Session while the outcome is unknown. | None while unresolved |
-| Direct payment pending                | `payment_intent.succeeded`                   | Verify the bound payment and received amount. Accept the purchase and grant once.                              | `purchase.accepted`   |
-| Checkout complete, payment processing | `checkout.session.completed`                 | Payment is not yet verified. Keep the purchase pending.                                                        | None                  |
-| Same Checkout settles                 | `checkout.session.async_payment_succeeded`   | Verify payment and an exact item match. Accept the purchase and grant once.                                    | `purchase.accepted`   |
-| Checkout total is zero                | `checkout.session.completed`                 | Verify `no_payment_required`, zero total and matching items. Accept even with no Features.                     | `purchase.accepted`   |
-| Payment canceled                      | `payment_intent.canceled`                    | Confirm cancellation. Grant nothing. With no usable continuation, `getPurchase` fails with `PAYMENT_REQUIRED`. | None                  |
-| Accepted purchase                     | Repeat `purchase` with the same `purchaseId` | Return the accepted result. Do not repeat payment or grants.                                                   | No duplicate activity |
-| 30 of 1,000 purchased credits consumed | A second event confirms the same payment | Keep 970 credits. Do not recreate the grant. | No duplicate activity |
-| Checkout has an extra item on the second page | `checkout.session.completed` | The items do not match the purchase. Grant nothing even if Stripe reports payment. | None |
+| Situation | Outcome |
+| --- | --- |
+| Two workers submit the same recharge intent | One Purchase and at most one obligation. Neither worker can assume that a missing payment ID permits another charge. |
+| A pack costs $10 and grants 1,000 credits. Quantity is three. | Commercial total $30. Grant 3,000 credits once. |
+| The host disables quantity and changes the price | Continue the original three packs on their original terms. Reject a new three-pack request. |
+| Retry the same intent with quantity two | `CONFLICT`. Do not amend the Purchase. |
+| Unattended payment needs authentication | `PAYMENT_REQUIRED`. Do not switch to hosted payment. |
+| Provider confirms settlement before local acceptance | Lookup shows no acceptance. A command or verified notification can complete fulfillment. |
+| Confirmation repeats after 30 of 1,000 credits were spent | Keep 970 credits and one acceptance activity. |
 
 ## Host responsibilities
 
-The host owns software licensing and recharge policy.
+The host owns licensing, recharge policy and consent. Reuse the ordinary Purchase command for manual and automatic top-ups.
 
-- Software activation, device limits, license keys, update rights, and release eligibility stay with the host.
-- The host decides refund policy. Stripe executes refunds. Synza owns its purchase grants.
-- Refunds, disputes, and revocation do not automatically change Synza grants.
-- The host owns recharge preferences, authorization, threshold evaluation, and purchase invocation. Thresholds are not billing intervals or shared Plan terms.
-- A saved payment method alone does not establish consent. Unattended purchases need an authorized payment route; Checkout navigation alone is insufficient.
+- Deduplicate license fulfillment by accepted `purchaseId`. Issue the purchased quantity. The host owns activation, device limits, update rights and release eligibility. Optional [[webhook#Handler delivery|handlers]] do not guarantee fulfillment.
+- Set recharge thresholds, spending limits and triggers. Obtain and retain consent for the intended unattended use. Identify one recharge intent across retries.
+- Decide refund policy. Provider refunds, disputes and revocation do not automatically change Synza grants.

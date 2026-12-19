@@ -93,7 +93,7 @@ All routes use `billing.handler(request)` with the configured root. The host han
 
 The SDK returns Promise results and throws decoded HTTP errors. Do not automatically retry browser mutations. Network failure, timeout, or abort without a reliable response produces `TRANSPORT_ERROR` without an invented HTTP status. An unreadable or invalid response produces `RESPONSE_ERROR`, retaining any received status.
 
-Neither failure proves rollback or success. Inspect current billing state and known pending work before another purchase; internal provider retries are separate. `subscribe` selects a logical Plan, not a historical version or reactive Jazz subscription.
+Neither failure proves rollback or success. Follow [[purchase#Handle uncertain payment]] for a lost Purchase response. Internal provider retries are separate. `subscribe` selects a logical Plan, not a historical version or reactive Jazz subscription.
 
 ## Customer resolution
 
@@ -145,7 +145,7 @@ Server results preserve native types. Hosts own JSON encoding for their own rout
 
 Return financial query amounts and allowance quantities as native `bigint` without server-side conversion. [[subscription#Subscription results]] defines the separate JSON-compatible interaction invoice.
 
-For subscriptions and purchases, `interaction_required` means the Customer can continue the original payment. A usable hosted URL or `requiredAction` is sufficient. The provider defines the action type. `@synza/stripe` exports this action for Stripe SDK authentication:
+For subscriptions and purchases, `interaction_required` means the Customer can continue the original payment under the authorized requirements. Supply a usable hosted URL or `requiredAction`. The provider defines the action type. `@synza/stripe` exports this action for Stripe SDK authentication:
 
 ```ts
 type StripeAuthenticationAction = {
@@ -173,7 +173,7 @@ For [[subscription#Replace a scheduled change|schedule replacement]], preserve `
 | ----------- | ------------------------ | -------------------------------------------------------------------------- |
 | 400         | `INVALID_INPUT`          | Invalid shape or value, including malformed JSON.                          |
 | 401         | `UNAUTHENTICATED`        | Missing or invalid authentication.                                         |
-| 402         | `PAYMENT_REQUIRED`       | Payment requires Customer action, but no usable continuation remains.       |
+| 402         | `PAYMENT_REQUIRED`       | Payment requires Customer action, but no usable, permitted continuation remains. |
 | 403         | `FORBIDDEN`              | Action or request origin denied.                                           |
 | 404         | `NOT_FOUND`              | Unknown path or missing required resource.                                 |
 | 405         | `METHOD_NOT_ALLOWED`     | Unsupported method on a known path; include `Allow: POST`.                 |

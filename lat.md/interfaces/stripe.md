@@ -141,18 +141,18 @@ Use Stripe-native calculation for [[subscription#Change a Plan#Change charging]]
 
 ### Purchase payments
 
-Verify retained purchase terms and Stripe settlement before accepting a one-time purchase. Use the authenticated creation response when sufficient. Read missing facts or refresh the payment on continuation.
+Verify the intended Stripe Customer, captured currency and [[stripe#Operation identity and correlation|Purchase attribution]]. Use the authenticated creation response when sufficient. Read missing or changed evidence as needed.
 
-| Route          | Required provider facts                                                                                                                                                                                           |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Direct payment | The bound PaymentIntent belongs to the intended Customer, uses the captured currency and amount, is `succeeded`, and has `amount_received` equal to that amount.                                                  |
-| Checkout       | The bound Session has `mode: "payment"`, the intended Customer and currency, `status: "complete"`, and `payment_status: "paid"` or `"no_payment_required"`. For `no_payment_required`, require `amount_total: 0`. |
+| Execution | Request | Settlement evidence |
+| --- | --- | --- |
+| Direct | Charge the commercial total in minor units. | The bound PaymentIntent is `succeeded`. Both `amount` and `amount_received` equal the total. |
+| Checkout | Use the mapped Price and captured quantity. Do not enable adjustable quantity. | The payment-mode Session is `complete` with `payment_status: "paid"` or `no_payment_required` with `amount_total: 0`. Verify the exact item below. |
 
-For Checkout, accept only an exact match on the mapped Price, currency, and quantity, with no missing or extra items. A clear mismatch needs no further reads. For example, if the expected item matches but `has_more` is true, an extra item exists.
+Require exactly one Checkout item with the mapped Price, currency and captured quantity. `has_more: true` already proves an extra item. Use Stripe's final total after discounts and adjustments, not catalog-total equality.
 
-Use Stripe's final total after its discounts and adjustments, not catalog-total equality. Verify linked PaymentIntent ownership when present.
+[Session payment status](https://docs.stripe.com/checkout/fulfillment) can establish Checkout settlement without a separate Intent check. Resolve missing attribution when necessary. Do not ignore contradictory evidence. Verification does not require storing received amounts.
 
-When observed, record `PaymentIntent.amount_received`, preserving zero. A verified no-payment-required Checkout without a PaymentIntent records zero. Otherwise, leave the observed amount absent.
+Apply known [charge limits](https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts) to the payment before collection, not to the published unit Price. For example, 100 units at $0.01 meet a $0.50 minimum. Stripe applies method, conversion and final amount restrictions.
 
 Processing, required authentication, pending capture, failure, and cancellation do not authorize grants. Continue the same payment under [[purchase#Handle uncertain payment]]. [[purchase#Accept payment]] owns atomic purchase acceptance and grants.
 
@@ -230,6 +230,8 @@ An older invoice can belong to an earlier assignment on the same provider Subscr
 
 Use the native `synza_subscription.id` for a subscription selection and `synza_purchase.id` for a purchase. Accept local preparation before dispatch. For Checkout, resolve the local identity according to the verified Session mode.
 
+Use the verified Session mode to distinguish Checkout flows. For one-time payments, correlate by [[purchase#Buy a Plan|Purchase ID]], not by caller `requestId` or Stripe idempotency key.
+
 | Operation                              | Stripe object                       | Correlation field                | Write boundary                                                                                                                                                                             |
 | -------------------------------------- | ----------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Direct Start                           | Subscription                        | `metadata.synza_subscription_id` | Set the selection ID when creating the Subscription.                                                                                                                                       |
@@ -237,9 +239,9 @@ Use the native `synza_subscription.id` for a subscription selection and `synza_p
 | Checkout Start                         | Created Subscription                | `metadata.synza_subscription_id` | Supply the same ID through `subscription_data.metadata` in that Session creation request. Session metadata is not inherited.                                                               |
 | Immediate paid Change                  | Subscription                        | `metadata.synza_subscription_id` | Send the target selection ID in the same [pending update](https://docs.stripe.com/billing/subscriptions/pending-updates) as the item change.                                               |
 | Scheduled paid Change                  | Target Schedule phase               | `metadata.synza_subscription_id` | Set the target selection ID in [phase metadata](https://docs.stripe.com/billing/subscriptions/subscription-schedules#use-phase-metadata) when writing the phase, not on the current phase. |
-| Purchase through Checkout payment mode | Session                             | `client_reference_id`            | Set the purchase ID when creating the Session, after local preparation is accepted.                                                                                                        |
-| Purchase through Checkout payment mode | Created PaymentIntent, when present | `metadata.synza_purchase_id`     | Supply the same ID through `payment_intent_data.metadata` in that Session creation request.                                                                                                |
-| Direct purchase                        | PaymentIntent                       | `metadata.synza_purchase_id`     | Set the purchase ID when creating the payment, after local preparation is accepted.                                                                                                        |
+| Purchase through Checkout | Session | `client_reference_id` | Purchase ID at Session creation. |
+| Purchase through Checkout | Created PaymentIntent, when present | `metadata.synza_purchase_id` | Same ID via `payment_intent_data.metadata` at Session creation. |
+| Direct Purchase | PaymentIntent | `metadata.synza_purchase_id` | Purchase ID at creation. |
 
 Resolve local identity only for work that needs it. [[invoice#Synchronize invoice observations]] does not require selection attribution.
 
@@ -253,11 +255,13 @@ Resolve local identity only for work that needs it. [[invoice#Synchronize invoic
 
 Finalized invoice Subscription metadata is a historical snapshot. Draft metadata is not immutable. Subscription invoice-line metadata can reflect current Subscription metadata; do not use it as historical selection evidence.
 
-If the Session ID is unknown, use scoped, paginated Session queries by Subscription, PaymentIntent, or Customer and match the local reference. Stripe provides no direct `client_reference_id` filter. No match does not prove noncreation or failure.
+Use retained IDs or verified event references first. Discovery locates missing resources. It does not replace [[stripe#Verification by operation]] or authorize another dispatch.
+
+For Subscription Checkout without a Session ID, use scoped, paginated Session queries by Subscription, PaymentIntent or Customer and match the local reference. Stripe provides no direct `client_reference_id` filter.
 
 Missing, conflicting, or ambiguous attribution leaves assignment activation or purchase fulfillment unresolved. Do not reattribute older payments from current pointers. Missing activation correlation must not suppress [[stripe#Verification by operation#Lifecycle changes|verified restrictions]] on an already-bound assignment.
 
-Purchase references locate the retained purchase; they do not prove fulfillment eligibility. Verify Customer ownership, captured terms, and payment under [[purchase]]. These reference fields do not select payment routes or fulfillment evidence.
+For Purchases, use reliable references or documented relationships such as [Session lookup by PaymentIntent](https://docs.stripe.com/api/checkout/sessions/list). Do not require a Customer history scan. Without reliable evidence, follow [[purchase#Handle uncertain payment]]. A reference alone does not establish [[stripe#Verification by operation#Purchase payments|settlement]].
 
 An event can prompt verification without identifying the payment for a Change. Keep [[invoice#Synchronize invoice observations|invoice display]] separate from [[stripe#Verification by operation|target activation]].
 
@@ -280,6 +284,8 @@ New catalog attempts follow [[stripe#Catalog publication#Interrupted push]]. Cus
 
 A lost response does not establish remote failure.
 
+For persistent uncertainty, authorized operators can check the original purchase and Customer against Stripe resources, Dashboard request details and signed events. Reconcile through an authorized command or verified redelivery. Contact Stripe if evidence remains inconclusive. See [Stripe error handling](https://docs.stripe.com/error-low-level).
+
 Subscription Start or a one-time purchase can stop after local preparation but before dispatch. If Synza cannot tell whether it sent the request, the operation can remain unresolved indefinitely. A missing Stripe ID does not authorize another payment.
 
 SDK POST retries keep the same key and parameters. GET and DELETE use no POST idempotency key.
@@ -298,15 +304,23 @@ Current verified state can satisfy End or Resume without another mutation. Prese
 
 ## Payment route selection
 
-Paid subscription Start and one-time purchases support direct payment and Checkout. `forceCheckout` defaults to `false`.
+Stripe selects a compatible payment route for [[purchase#Payment interaction|Purchases]]. For paid Subscription Start, `forceCheckout` defaults to `false`.
 
 Leave purchase payment-method, capture, and discount configuration to Stripe. Synza adds no configuration switches for them.
 
-Use Checkout when `forceCheckout` is true or the Customer has no [[paymentMethod#Synchronize saved payment methods|Synza default card]]. Otherwise, pass the local default card ID explicitly to Stripe. Do not retrieve the Stripe Customer to select a route.
+| New payment | Stripe execution |
+| --- | --- |
+| Subscription Start with `forceCheckout` or Purchase requiring hosted payment | Use Checkout. |
+| Other Subscription Start or interactive Purchase | Use the Synza default card if available. Otherwise use Checkout. |
+| Unattended Purchase | Require an eligible saved method. Confirm the PaymentIntent with `off_session: true`. Apply [[purchase#Purchase results]] if intervention is necessary. |
+
+Pass the selected local default card ID explicitly for Direct payment. Do not retrieve the Stripe Customer to select a route. For Subscription Start, continue the authorized payment even if the default card or `forceCheckout` changes.
 
 For subscription Start and one-time purchases, accept the route (`direct` or `checkout`) locally before dispatch. Keep it with the selection or purchase even if Stripe returns no resource ID. Changes to the default card or `forceCheckout` do not change that route.
 
 The retained route proves neither dispatch nor payment. It does not authorize a retry.
+
+For [off-session use](https://docs.stripe.com/payments/save-and-reuse), the host retains agreement to the trigger or frequency and amount calculation. A [SetupIntent](https://docs.stripe.com/payments/setup-intents) for off-session use or `setup_future_usage: "off_session"` can prepare a card. Attachment alone does not establish preparation. Preparation does not guarantee success.
 
 After a Direct request rejection, check the selected card only when the rejection can indicate an invalid association. A confirmed missing method for that Customer clears the matching [[paymentMethod#Synchronize saved payment methods|Synza default]]. Preserve the original payment outcome and route. An unavailable check or unrelated error does not clear a default.
 
@@ -321,7 +335,7 @@ If direct payment needs authentication or remains incomplete, return its known i
 | Scenario                                                                            | Required observation                                                                                                                                                                         |
 | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The Stripe Customer default differs from the Synza default | Use the Synza default for new Direct payments. An existing Subscription update does not select a new route. |
-| The bound PaymentIntent requires Stripe SDK authentication and no hosted URL exists | Return `interaction_required` with the usable action under [[billingApi#Shared representations]]. If no usable continuation exists, return `PAYMENT_REQUIRED`. Do not start another payment. |
+| The bound PaymentIntent requires Stripe SDK authentication and interaction is permitted | Return `interaction_required` with the usable action under [[billingApi#Shared representations]]. If no usable continuation exists, return `PAYMENT_REQUIRED`. Do not start another payment. |
 
 ## Currency changes
 

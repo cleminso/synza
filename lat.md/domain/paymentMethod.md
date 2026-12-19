@@ -20,7 +20,7 @@ Synchronize reusable instrument summaries only after verifying scoped identity a
 
 At subscription Checkout activation, use the Subscription's current default, which can differ from the original Checkout instrument. Save it as the Customer's Synza default only if it is an attached card and no Synza default exists. Preserve an existing default, including across cancellation. Attachment, one-time Checkout, and Stripe Customer default changes do not select or replace a default.
 
-The host must obtain and retain consent for reuse before initiating subscription Checkout. Show the selected card and authorize each subsequent payment under [[authorization#Host boundary]] and [[purchase#Host responsibilities]]. Synza does not collect consent evidence.
+The host must obtain and retain consent for reuse before initiating subscription Checkout. Show the selected card for interactive reuse. Authorize each payment under [[authorization#Host boundary]]. [[purchase#Payment interaction]] governs unattended use. Synza does not collect consent evidence.
 
 Keep at most one default per Customer. Detachment removes the association and clears its default without promoting another card. A decline or authentication request is not detachment. [[stripe#Payment route selection]] governs new charges and continuation.
 

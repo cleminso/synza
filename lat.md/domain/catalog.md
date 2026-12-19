@@ -127,7 +127,9 @@ const creditPack = plan({
 });
 ```
 
-[[purchase]] owns payment, grants, and purchased-unit validity.
+One-time Plans sell one unit by default. A host can explicitly permit a Customer-selected positive integer `quantity`. Omission means one. Reject other quantities without opt-in. The caller cannot set an arbitrary payment amount.
+
+Quantity eligibility controls admission only. It does not create a Plan version or change an existing [[purchase#Buy a Plan|Purchase]]. It does not apply to Subscriptions. [[purchase#Grant access or units]] owns totals and grants.
 
 ## Group Plans
 

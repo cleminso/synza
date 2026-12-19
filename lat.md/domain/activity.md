@@ -60,7 +60,7 @@ One activity record describes one selected occurrence, not the latest state of a
 
 - Distinguish accepted billing changes, provider observations, and processing outcomes. A processed webhook can produce no billing change.
 - Define the identities, historical details, and correlations needed for each selected record. Within retained coverage, current joins must not silently replace historical values.
-- Reuse existing top-level identity fields and retained immutable Plan-version terms. Put only mutable historical facts and required extra correlations in `details`; do not duplicate facts those references preserve.
+- Reuse existing top-level identity fields and retained immutable Plan-version terms. Use `details` only for required correlations or historical facts those references cannot preserve, such as purchased quantity after Customer deletion.
 - Retain `recordedAt`, applicable original native identities, and selected historical details. Keep recording time distinct from business-effective time; unknown effective time remains unknown.
 - Within retained coverage, a later occurrence adds a record rather than rewriting an earlier outcome.
 - Corrections distinguish what Synza accepted from later evidence. Their representation remains unselected; they do not backdate access or repeat billing.
@@ -91,7 +91,7 @@ The first 12 kinds describe accepted core changes. `invoice.attention_required` 
 | `subscription.selection_closed`    | Close an unactivated, nonconfirmed pending target; retain selection identity and safe closure reason. Infer neither refund nor nonpayment. Confirmed future intent uses `subscription.intent_cleared`.  |
 | `subscription.eligibility_changed` | Accept verified eligible/ineligible transition on the same assignment; retain previous and accepted eligibility. Not every provider status update or clock cutoff is such a transition.                 |
 | `subscription.ended`               | Accept verified terminal ending; retain the assignment and safe terminal reason. `unpaid` and cutoff passage alone are not terminal evidence. Replacement uses its single replacement record.           |
-| `purchase.accepted`                | Accept a verified one-time purchase and its grants once; retain purchase identity, exact version, and accepted terms.                                                                                   |
+| `purchase.accepted` | Retain Purchase identity, exact Plan version and purchased quantity. Quantity must remain available after Customer deletion removes the Purchase. |
 | `invoice.attention_required`       | Verify payment failure, required authentication, or finalization failure with an actionable outcome; retain invoice/source reference, condition, and safe action type.                                  |
 | `webhook.processing_failed`        | Accept confirmed failure only for an unprocessed event; retain receipt/source reference and safe failure category. Unknown acceptance is not failure.                                                 |
 

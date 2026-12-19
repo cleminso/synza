@@ -24,7 +24,7 @@ These rows summarize business workflows within their documented support limits.
 |                    | [End subscription](domain/subscription.md#cancel-and-move-to-free)       | `cancel` or Free selection → scheduled End; verified termination → eligible Free fallback |
 |                    | [Resume subscription](domain/subscription.md#resume)                     | `resume` or current Plan and cycle selected → scheduled End or Change withdrawn           |
 |                    | [Renew subscription](domain/subscription.md#renewal-and-payment-failure) | Verified renewal → billing period updated; access follows eligibility                     |
-| Purchase \[1]      | [One-time Purchase](domain/purchase.md)                                  | Plan selection → verified purchase and grants accepted, or payment continuation returned  |
+| Purchase \[1] | [One-time Purchase](domain/purchase.md) | New or identified intent → accepted acquisition, permitted continuation or unresolved outcome |
 | Allowances \[2]    | [Consume allowance](domain/entitlement.md#report-access-or-usage)        | Usage report → allowance deducted, or request rejected                                    |
 |                    | [Reset allowance](domain/entitlement.md#reset-recurring-allowances)      | Stale allowance accessed → current-period allowance restored                              |
 
@@ -37,7 +37,7 @@ These workflows inspect state or evaluate access without consuming units.
 | Customers \[2]           | [Get Customer](domain/customer.md#get-a-customer)                    | Public ID → local Customer summary or `null`                                              |
 |                          | [List Customers](domain/customer.md#list-customers)                  | Page request → Customer summaries ordered by public ID                                    |
 | Allowances \[1]          | [Check Feature access](domain/entitlement.md#check-feature-access)   | Feature and required quantity → access decision without reservation                       |
-| Purchases \[2]           | [Get purchase](domain/purchase.md#read-purchases)                    | Customer and purchase IDs → purchase state and known continuation, or `null` if absent    |
+| Purchases \[2] | [Get purchase](domain/purchase.md#read-purchases) | Customer and Purchase IDs → local terms and acceptance, or `null` if absent |
 |                          | [List purchases](domain/purchase.md#read-purchases)                  | Customer → accepted purchases, newest first                                               |
 | Financial summaries \[2] | [List invoices](domain/invoice.md#list-invoices)                     | Customer → local invoice summaries                                                        |
 |                          | [List payment methods](domain/paymentMethod.md#list-payment-methods) | Customer → local saved payment methods                                                    |
