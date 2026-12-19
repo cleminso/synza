@@ -3,10 +3,11 @@ import { Data, Effect, Redacted, Schema } from "effect";
 import Stripe from "stripe";
 
 import { apiVersion } from "#setup/protocol.ts";
+
 // @lat: [[webhookProcessing#Delivery verification]]
 export const verifyDelivery = Effect.fnUntraced(function* (
   client: Stripe,
-  config: { readonly secret: string; readonly account: string; readonly livemode: boolean },
+  config: WebhookConfig,
   body: string,
   signature: string,
 ) {
@@ -39,6 +40,12 @@ export const verifyDelivery = Effect.fnUntraced(function* (
   return event;
 });
 
+export interface WebhookConfig {
+  readonly secret: string;
+  readonly account: string;
+  readonly livemode: boolean;
+}
+
 const identifier = Schema.NonEmptyString.check(Schema.isTrimmed());
 const Delivery = Schema.fromJsonString(
   Schema.Struct({
@@ -48,6 +55,7 @@ const Delivery = Schema.fromJsonString(
     account: Schema.optionalKey(Schema.NullOr(Schema.String)),
     context: Schema.optionalKey(Schema.NullOr(Schema.String)),
     api_version: Schema.Literal(apiVersion),
+    created: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 8640000000000 })),
     livemode: Schema.Boolean,
     data: Schema.Struct({ object: Schema.Unknown }),
   }),
@@ -61,6 +69,11 @@ export const decodeResource = Schema.decodeUnknownEffect(
     mode: Schema.optionalKey(Schema.String),
   }),
 );
+
+export const invalidResource = (eventId: string) => (cause: Schema.SchemaError) =>
+  new InvalidDelivery({
+    reason: { _tag: "ResourceShape", eventId, cause: Redacted.make(cause) },
+  });
 
 class InvalidWebhookSignature extends Data.TaggedError("InvalidWebhookSignature") {}
 export class InvalidDelivery extends Data.TaggedError("InvalidWebhookPayload")<{

@@ -24,18 +24,74 @@ const free = plan({
 });
 const customerId = "org";
 const usage = { customerId, featureId: "credits" };
+const webhookClient = stripeClient(() => {
+  throw new Error("Unexpected remote work");
+});
 const options = {
   storage: { type: "memory" },
   plans: [free],
   provider: stripe({
-    client: stripeClient(() => {
-      throw new Error("Unexpected remote work");
-    }),
+    client: webhookClient,
     account: "acct_test",
     livemode: false,
     webhookSecret: "whsec_test",
   }),
 } as const;
+
+// @lat: [[webhook#Duplicates, ordering, and retries]]
+it.each([
+  {
+    type: "customer.updated",
+    object: { id: "cus_test", object: "customer", invoice_settings: "private" },
+  },
+  {
+    type: "payment_method.updated",
+    object: { id: "pm_test", object: "payment_method", customer: "cus_test", type: "private!" },
+  },
+])("rejects malformed $type with a safe diagnosis", async ({ type, object }) => {
+  const jazz = createJazz({ app, permissions, store: memory() });
+  const billing = createSynza({
+    ...options,
+    storage: { type: "host", load: () => ({ jazz, app }) },
+  });
+  try {
+    const body = JSON.stringify({
+      id: "evt_invalid",
+      object: "event",
+      type,
+      livemode: false,
+      api_version: apiVersion,
+      created: 100,
+      data: { object },
+    });
+    const signature = webhookClient.webhooks.generateTestHeaderString({
+      payload: body,
+      secret: "whsec_test",
+    });
+    const response = await billing.handler(
+      new Request("https://shop.test/synza/webhook", {
+        method: "POST",
+        headers: { "stripe-signature": signature },
+        body,
+      }),
+    );
+    assert.strictEqual(response.status, 400);
+    const error = await response.json();
+    assert.strictEqual(error.code, "INVALID_INPUT");
+    const receipts = await jazz.db.all(app.synza_stripe_webhook_event);
+    assert.lengthOf(receipts, 1);
+    assert.deepInclude(receipts[0], {
+      stripeEventId: "evt_invalid",
+      status: "failed",
+      lastFailureCode: "INVALID_EVIDENCE",
+      processedAt: null,
+    });
+    assert.notInclude(JSON.stringify({ error, receipts }), "private");
+  } finally {
+    await billing.close();
+    await jazz.close();
+  }
+});
 
 // @lat: [[webhook#When handlers run]]
 it("shares one catalog, notifies once and preserves spent units across no-ops", async () => {
@@ -190,6 +246,7 @@ it.each(["pending", "unconfirmed"])(
           type: "payment_intent.succeeded",
           livemode: false,
           api_version: apiVersion,
+          created: 100,
           data: { object: intent },
         });
         const signature = client.webhooks.generateTestHeaderString({

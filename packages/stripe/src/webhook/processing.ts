@@ -1,18 +1,21 @@
-/* Claim a Stripe event and accept its effects with receipt completion. */
-import { Cause, Data, DateTime, Effect, Option } from "effect";
+/* Accept a verified event and its required billing effects together. */
+import { Array, Cause, Data, DateTime, Effect, Option, Predicate } from "effect";
 import type { Redacted } from "effect";
 import type { JazzDb, JazzError, JazzTransaction } from "jazz-tools/effect";
 
 import { AcceptanceUnknown, billingTransaction } from "synza/provider";
 
-import type { app } from "#jazz/bindings/jazz.generated.ts";
+import type { app, SynzaStripeWebhookEvent } from "#jazz/bindings/jazz.generated.ts";
+
+import { diagnosticPayload } from "./diagnostics.ts";
+import type { Delivery } from "./verification.ts";
 
 // @lat: [[webhookProcessing#Receipt and effect acceptance]]
 export const processWebhook = Effect.fnUntraced(function* <B, F, A = never, E = never>(
   db: JazzDb,
   tables: WebhookTables,
-  event: { readonly id: string; readonly type: string },
-  resource: { readonly id: string; readonly object: string },
+  event: Delivery,
+  resourceId: string,
   work:
     | ((tx: JazzTransaction) => Effect.Effect<B, F>)
     | {
@@ -21,30 +24,95 @@ export const processWebhook = Effect.fnUntraced(function* <B, F, A = never, E = 
       },
 ) {
   const receipts = tables.synza_stripe_webhook_event;
-  const claimed = yield* billingTransaction(db, claim).pipe(Effect.mapError(acceptanceError));
-  if (Option.isNone(claimed)) return Option.none<B>();
-  const { receiptId, attemptCount } = claimed.value;
+  const firstObservedAt = yield* DateTime.nowAsDate;
+  const identity = {
+    stripeEventId: event.id,
+    eventType: event.type,
+    stripeResourceId: resourceId,
+  };
+  const receipt = Effect.fnUntraced(function* (tx: JazzTransaction) {
+    const rows = yield* tx.all(
+      receipts
+        .where({ stripeEventId: event.id })
+        .select("id", "eventType", "stripeResourceId", "status", "attemptCount")
+        .limit(2),
+    );
+    const row = Array.head(rows);
+    if (
+      rows.length > 1 ||
+      (Option.isSome(row) &&
+        (row.value.eventType !== event.type || row.value.stripeResourceId !== resourceId))
+    )
+      return yield* new InvalidReceipt({ eventId: event.id });
+    return row;
+  });
+
   if (typeof work === "function") return yield* commit(work);
-  const evidence = yield* work.read.pipe(
-    Effect.onErrorFilter(Cause.findError, (error) => recordFailure(error, "PROVIDER_READ")),
-  );
+  const prior = yield* billingTransaction(db, receipt).pipe(Effect.mapError(acceptanceError));
+  if (Option.isSome(prior) && prior.value.status === "processed") return Option.none<B>();
+  const evidence = yield* work.read.pipe(Effect.onErrorFilter(Cause.findError, recordFailure));
   return yield* commit((tx) => work.accept(tx, evidence));
 
   function commit(accept: (tx: JazzTransaction) => Effect.Effect<B, F>) {
     return billingTransaction(db, (tx) =>
       Effect.gen(function* () {
-        if (!(yield* ownsClaim(tx))) return yield* new LostClaim({ eventId: event.id });
+        const row = yield* receipt(tx);
+        if (Option.isSome(row) && row.value.status === "processed") return Option.none<B>();
         const result = yield* accept(tx);
-        yield* tx.update(receipts, receiptId, {
+        const processedAt = yield* DateTime.nowAsDate;
+        yield* recordOutcome(tx, row, {
           status: "processed",
-          processedAt: yield* DateTime.nowAsDate,
+          processedAt,
+          lastFailureCode: null,
+          failedAt: null,
         });
         return Option.some(result);
       }),
-    ).pipe(
-      Effect.mapError(acceptanceError),
-      Effect.onErrorFilter(Cause.findError, (error) => recordFailure(error, "LOCAL_ACCEPTANCE")),
-    );
+    ).pipe(Effect.mapError(acceptanceError), Effect.onErrorFilter(Cause.findError, recordFailure));
+  }
+
+  // @lat: [[webhookProcessing#Processing protocol#Receipt transitions]]
+  function recordFailure(error: unknown) {
+    if (
+      error instanceof UnknownAcceptance ||
+      error instanceof AcceptanceUnknown ||
+      error instanceof InvalidReceipt
+    )
+      return Effect.void;
+    return billingTransaction(db, (tx) =>
+      Effect.gen(function* () {
+        const row = yield* receipt(tx);
+        if (Option.isSome(row) && row.value.status === "processed") return;
+        const failedAt = yield* DateTime.nowAsDate;
+        yield* recordOutcome(tx, row, {
+          status: "failed",
+          failedAt,
+          lastFailureCode: failureCode(error),
+        });
+      }),
+    ).pipe(Effect.mapError(acceptanceError));
+  }
+
+  // @lat: [[webhookProcessing#Operator diagnostics]]
+  function recordOutcome(
+    tx: JazzTransaction,
+    row: Option.Option<Pick<SynzaStripeWebhookEvent, "id" | "attemptCount">>,
+    outcome:
+      | { status: "processed"; processedAt: Date; lastFailureCode: null; failedAt: null }
+      | { status: "failed"; failedAt: Date; lastFailureCode: string },
+  ) {
+    if (Option.isSome(row))
+      return tx.update(receipts, row.value.id, {
+        ...outcome,
+        attemptCount: row.value.attemptCount + 1,
+      });
+    return tx.insert(receipts, {
+      ...identity,
+      ...outcome,
+      firstObservedAt,
+      attemptCount: 1,
+      payload: diagnosticPayload(event.data.object),
+    });
   }
 
   function acceptanceError<G>(error: G | AcceptanceUnknown) {
@@ -52,97 +120,49 @@ export const processWebhook = Effect.fnUntraced(function* <B, F, A = never, E = 
       ? new UnknownAcceptance({ eventId: event.id, cause: error.cause })
       : error;
   }
-
-  // @lat: [[webhookProcessing#Processing protocol#Receipt transitions]]
-  function claim(tx: JazzTransaction) {
-    return Effect.gen(function* () {
-      const rows = yield* tx.all(receipts.where({ stripeEventId: event.id }));
-      const [row] = rows;
-      if (rows.length > 1)
-        return yield* new InvalidReceipt({
-          eventId: event.id,
-          reason: { _tag: "DuplicateReceipts" },
-        });
-      if (row && (row.eventType !== event.type || row.stripeResourceId !== resource.id))
-        return yield* new InvalidReceipt({
-          eventId: event.id,
-          reason: {
-            _tag: "ReceiptMismatch",
-            field: row.eventType !== event.type ? "type" : "data.object.id",
-          },
-        });
-      if (row?.status === "processed") return Option.none();
-      const claimedAt = yield* DateTime.nowAsDate;
-      if (row?.status === "processing" && claimedAt.getTime() - row.claimedAt.getTime() < 300_000)
-        return yield* new ActiveClaim({ eventId: event.id });
-      const attempt = {
-        status: "processing" as const,
-        claimedAt,
-        attemptCount: (row?.attemptCount ?? 0) + 1,
-        lastFailureCode: null,
-      };
-      if (row) {
-        yield* tx.update(receipts, row.id, attempt);
-        return Option.some({ receiptId: row.id, attemptCount: attempt.attemptCount });
-      }
-      const inserted = yield* tx.insert(receipts, {
-        ...attempt,
-        stripeEventId: event.id,
-        eventType: event.type,
-        stripeResourceId: resource.id,
-        payload: resource,
-      });
-      return Option.some({ receiptId: inserted.id, attemptCount: attempt.attemptCount });
-    });
-  }
-
-  function ownsClaim(tx: JazzTransaction) {
-    return Effect.map(
-      tx.one(receipts.where({ id: receiptId })),
-      (row) =>
-        Option.isSome(row) &&
-        row.value.status === "processing" &&
-        row.value.attemptCount === attemptCount,
-    );
-  }
-
-  // @lat: [[webhookProcessing#Failure and continuation]]
-  function recordFailure(error: unknown, code: FailureCode) {
-    if (
-      error instanceof UnknownAcceptance ||
-      error instanceof AcceptanceUnknown ||
-      error instanceof LostClaim
-    )
-      return Effect.void;
-    return billingTransaction(db, (tx) =>
-      Effect.gen(function* () {
-        if (!(yield* ownsClaim(tx))) return;
-        yield* tx.update(receipts, receiptId, {
-          status: "failed",
-          lastFailureCode: code,
-        });
-        const recordedAt = yield* DateTime.nowAsDate;
-        yield* tx.insert(tables.synza_activity_log, {
-          kind: "webhook.processing_failed",
-          recordedAt,
-          details: { receiptId, code },
-        });
-      }),
-    ).pipe(Effect.mapError(acceptanceError));
-  }
 });
 
-type FailureCode = "PROVIDER_READ" | "LOCAL_ACCEPTANCE";
-export type WebhookTables = Pick<typeof app, "synza_stripe_webhook_event" | "synza_activity_log">;
+// @lat: [[webhookProcessing#Retention and removal]]
+export function hasDetachmentReceipt(
+  tx: JazzTransaction,
+  tables: WebhookTables,
+  stripeResourceId: string,
+) {
+  const query = tables.synza_stripe_webhook_event
+    .where({ stripeResourceId, eventType: "payment_method.detached", status: "processed" })
+    .select("id");
+  return Effect.map(tx.one(query), Option.isSome);
+}
 
-class ActiveClaim extends Data.TaggedError("ActiveClaim")<{ eventId: string }> {}
-class LostClaim extends Data.TaggedError("LostClaim")<{ eventId: string }> {}
-class InvalidReceipt extends Data.TaggedError("InvalidReceipt")<{
+function failureCode(error: unknown) {
+  if (Predicate.hasProperty(error, "_tag")) {
+    switch (error._tag) {
+      case "StripeReadFailed":
+        return "PROVIDER_READ";
+      case "PaymentReferenceConflict":
+      case "PaymentNotLocated":
+      case "PaymentMatchUnresolved":
+      case "CustomerMappingConflict":
+      case "InvoiceOwnerConflict":
+      case "PurchaseCustomerMappingConflict":
+      case "PaymentMethodConflict":
+      case "InvalidPurchase":
+        return "ATTRIBUTION";
+      case "PaymentMismatch":
+      case "InvalidStripeResponse":
+      case "InvalidWebhookPayload":
+        return "INVALID_EVIDENCE";
+    }
+  }
+  return "LOCAL_ACCEPTANCE";
+}
+
+type WebhookTables = Pick<typeof app, "synza_stripe_webhook_event">;
+export class UnhandledWebhook extends Data.TaggedError("UnhandledWebhook")<{
   eventId: string;
-  reason:
-    | { readonly _tag: "DuplicateReceipts" }
-    | { readonly _tag: "ReceiptMismatch"; readonly field: string };
+  domain: "invoice" | "subscription" | "subscription_schedule";
 }> {}
+class InvalidReceipt extends Data.TaggedError("InvalidReceipt")<{ eventId: string }> {}
 class UnknownAcceptance extends Data.TaggedError("WebhookAcceptanceUnknown")<{
   eventId: string;
   cause: Redacted.Redacted<JazzError>;

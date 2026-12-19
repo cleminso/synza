@@ -17,8 +17,6 @@ export function errorCode(error: unknown): SynzaErrorCode | undefined {
     case "StripeCustomerOutcomeUnknown":
     case "WebhookAcceptanceUnknown":
       return "OUTCOME_UNKNOWN";
-    case "ActiveClaim":
-    case "LostClaim":
     case "StripeReadFailed":
       return "SERVICE_UNAVAILABLE";
     case "CustomerMappingConflict":

@@ -1,25 +1,23 @@
 /* Verify Stripe deliveries and route supported events. */
-import { Data, Effect, Redacted } from "effect";
+import { Effect } from "effect";
 
-import { acceptPayment } from "synza/provider";
+import type { Notify } from "synza/provider";
 
-import { invoiceObservations } from "#invoice/observation.ts";
+import { invoiceEvent } from "#invoice/provider.ts";
 import { methodEvent } from "#payment-method/methods.ts";
-import { verifyPayment } from "#purchase/provider.ts";
-import { locate } from "#purchase/requests.ts";
+import { purchaseEvent } from "#purchase/provider.ts";
 import type { StripeContext } from "#setup/context.ts";
 
-import { processWebhook } from "./processing.ts";
-import { verifyDelivery, decodeResource, InvalidDelivery } from "./verification.ts";
-import type { Delivery } from "./verification.ts";
+import { UnhandledWebhook } from "./processing.ts";
+import {
+  verifyDelivery,
+  decodeResource,
+  InvalidDelivery,
+  invalidResource,
+} from "./verification.ts";
+import type { WebhookConfig } from "./verification.ts";
 
-type Context = StripeContext & {
-  readonly webhook: {
-    readonly secret: string;
-    readonly account: string;
-    readonly livemode: boolean;
-  };
-};
+type Context = StripeContext & { readonly webhook: WebhookConfig; readonly notify: Notify };
 
 // @lat: [[webhookProcessing#Delivery verification]]
 export const webhookRequest = Effect.fnUntraced(function* (ctx: Context, request: Request) {
@@ -31,7 +29,7 @@ export const webhookRequest = Effect.fnUntraced(function* (ctx: Context, request
       ),
     catch: () => new InvalidDelivery({ reason: { _tag: "Body" } }),
   });
-  yield* handleWebhook(ctx, body, signature);
+  return yield* handleWebhook(ctx, body, signature);
 });
 
 // @lat: [[webhookProcessing#Delivery verification]]
@@ -41,55 +39,38 @@ export const handleWebhook = Effect.fnUntraced(function* (
   signature: string,
 ) {
   const event = yield* verifyDelivery(ctx.stripe, ctx.webhook, body, signature);
-  return yield* dispatchEvent(ctx, event);
-});
 
-// @lat: [[webhook#Supported events]]
-const dispatchEvent = Effect.fnUntraced(function* (ctx: Context, event: Delivery) {
-  const { db, tables, stripe: client } = ctx;
+  // @lat: [[webhook#Supported events]]
   const eventId = event.id;
   const route = responsibility(event.type);
-  if (route.operation === "ignore") return;
-  if (route.operation === "unhandled")
-    return yield* new UnhandledWebhook({ eventId, domain: route.domain });
+  if (route.kind === "ignore") return;
   const resource = yield* decodeResource(event.data.object).pipe(
-    Effect.mapError(
-      (cause) =>
-        new InvalidDelivery({
-          reason: { _tag: "ResourceShape", eventId, cause: Redacted.make(cause) },
-        }),
-    ),
+    Effect.mapError(invalidResource(eventId)),
   );
   if (resource.object !== route.kind)
     return yield* new InvalidDelivery({
       reason: { _tag: "ResourceKind", eventId, expected: route.kind },
     });
-  if (route.operation === "method")
-    return yield* methodEvent(ctx, event, { object: route.kind, id: resource.id });
-  if (route.operation === "lifecycle")
-    return yield* new UnhandledWebhook({ eventId, domain: route.kind });
-  if (route.operation === "invoice") {
-    const { invoiceEvent } = invoiceObservations(db, tables);
-    return yield* invoiceEvent(event, { object: route.kind, id: resource.id });
-  }
-  const { kind } = route;
-  if (kind === "checkout.session" && resource.mode !== "payment") {
+  if (route.kind === "checkout.session" && resource.mode !== "payment") {
+    if (resource.mode === "setup") return;
     if (resource.mode === "subscription")
       return yield* new UnhandledWebhook({ eventId, domain: "subscription" });
     return yield* new InvalidDelivery({ reason: { _tag: "CheckoutMode", eventId } });
   }
-  return yield* processWebhook(
-    db,
-    tables,
-    event,
-    { object: kind, id: resource.id },
-    {
-      read: locate(client, kind, resource.id).pipe(
-        Effect.flatMap((source) => verifyPayment(ctx, source)),
-      ),
-      accept: (tx, evidence) => acceptPayment(tx, tables, evidence),
-    },
-  ).pipe(Effect.asVoid);
+
+  switch (route.kind) {
+    case "customer":
+    case "payment_method":
+      return yield* methodEvent(ctx, event, resource.id);
+    case "invoice":
+      return yield* invoiceEvent(ctx, event, resource.id, route.operation);
+    case "subscription":
+    case "subscription_schedule":
+      return yield* new UnhandledWebhook({ eventId, domain: route.kind });
+    case "checkout.session":
+    case "payment_intent":
+      return yield* purchaseEvent(ctx, event, route.kind, resource.id);
+  }
 });
 
 // @lat: [[webhook#Supported events]]
@@ -98,11 +79,11 @@ function responsibility(type: string) {
     case "payment_intent.succeeded":
     case "payment_intent.payment_failed":
     case "payment_intent.canceled":
-      return { kind: "payment_intent", operation: "purchase" } as const;
+      return { kind: "payment_intent" } as const;
     case "checkout.session.completed":
     case "checkout.session.async_payment_succeeded":
     case "checkout.session.async_payment_failed":
-      return { kind: "checkout.session", operation: "purchase" } as const;
+      return { kind: "checkout.session" } as const;
     case "customer.subscription.created":
     case "customer.subscription.updated":
     case "customer.subscription.pending_update_applied":
@@ -110,12 +91,10 @@ function responsibility(type: string) {
     case "customer.subscription.deleted":
     case "customer.subscription.paused":
     case "customer.subscription.resumed":
-      return { kind: "subscription", operation: "lifecycle" } as const;
-    case "invoice.created":
+      return { kind: "subscription" } as const;
     case "invoice.updated":
     case "invoice.finalized":
-    case "invoice.deleted":
-      return { kind: "invoice", operation: "invoice" } as const;
+      return { kind: "invoice", operation: "observation" } as const;
     case "invoice.paid":
     case "invoice.payment_failed":
     case "invoice.voided":
@@ -123,23 +102,20 @@ function responsibility(type: string) {
     case "invoice.payment_action_required":
     case "invoice.finalization_failed":
       return { kind: "invoice", operation: "lifecycle" } as const;
+    case "customer.updated":
+      return { kind: "customer" } as const;
     case "payment_method.attached":
     case "payment_method.updated":
     case "payment_method.automatically_updated":
     case "payment_method.detached":
-      return { operation: "method", kind: "payment_method" } as const;
+      return { kind: "payment_method" } as const;
     case "subscription_schedule.updated":
     case "subscription_schedule.released":
     case "subscription_schedule.completed":
     case "subscription_schedule.canceled":
     case "subscription_schedule.aborted":
-      return { operation: "unhandled", domain: "subscription schedule" } as const;
+      return { kind: "subscription_schedule" } as const;
     default:
-      return { operation: "ignore" } as const;
+      return { kind: "ignore" } as const;
   }
 }
-
-class UnhandledWebhook extends Data.TaggedError("UnhandledWebhook")<{
-  eventId: string;
-  domain: string;
-}> {}

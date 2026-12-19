@@ -134,6 +134,7 @@ it("verifies the exact Stripe body without browser identification or JSON media 
       id: "evt_test",
       type: "charge.created",
       api_version: apiVersion,
+      created: 100,
       livemode: false,
       data: { object: {} },
     },
