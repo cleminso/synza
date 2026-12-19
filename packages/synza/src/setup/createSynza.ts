@@ -2,9 +2,11 @@
 import { Effect } from "effect";
 import type { Scope } from "effect";
 
-import { failure, SynzaError, toSynzaError } from "#api/error.ts";
+import { failure, toSynzaError } from "#api/error.ts";
+import { errorResponse, handleRequest } from "#api/http.ts";
 import type { FinancialPage } from "#api/pagination.ts";
-import { handleRequest } from "#api/http.ts";
+import type { SynzaError } from "#api/publicError.ts";
+import { FeatureConflict, InvalidCatalog } from "#catalog/declarations.ts";
 import { publishCatalog } from "#catalog/publication.ts";
 import type { PublicationApproval } from "#catalog/publication.ts";
 import type { CustomerIdInput } from "#customer/input.ts";
@@ -19,15 +21,11 @@ import { listPaymentMethods } from "#payment-method/list.ts";
 import type { PaymentMethodList } from "#payment-method/list.ts";
 import type { PurchaseKey } from "#purchase/input.ts";
 import { getPurchase, listPurchases, purchase } from "#purchase/operations.ts";
-import type {
-  PurchaseInput,
-  PurchaseResult,
-  PurchaseSummary,
-  PurchaseList,
-} from "#purchase/operations.ts";
+import type { PurchaseInput, PurchaseSummary, PurchaseList } from "#purchase/operations.ts";
+import type { PurchaseResult } from "#purchase/response.ts";
 
 import type { BillingContext } from "./context.ts";
-import { resolveOptions } from "./options.ts";
+import { InvalidConfiguration, resolveOptions } from "./options.ts";
 import type { ActionOf, ResolvedOptions, SynzaOptions } from "./options.ts";
 import { createRuntime } from "./runtime.ts";
 
@@ -42,43 +40,20 @@ export interface Billing<O extends SynzaOptions = SynzaOptions> extends ReturnTy
   readonly options: ResolvedOptions<O>;
 }
 
-function promises<O extends SynzaOptions>(billing: EffectBilling<O>) {
-  return {
-    options: billing.options,
-    ready: promise(billing.ready),
-    close: promise(billing.close),
-    publishCatalog: promise(billing.publishCatalog),
-    upsertCustomer: promise(billing.upsertCustomer),
-    getCustomer: promise(billing.getCustomer),
-    listCustomers: promise(billing.listCustomers),
-    deleteCustomer: promise(billing.deleteCustomer),
-    purchase: promise(billing.purchase),
-    getPurchase: promise(billing.getPurchase),
-    listPurchases: promise(billing.listPurchases),
-    listInvoices: promise(billing.listInvoices),
-    listPaymentMethods: promise(billing.listPaymentMethods),
-    check: promise(billing.check),
-    report: promise(billing.report),
-    handler: (request: Request) =>
-      Effect.runPromise(billing.handler(request), { signal: request.signal }),
-  };
-}
-
-function promise<Args extends unknown[], A>(
-  operation: (...args: Args) => Effect.Effect<A, SynzaError>,
-) {
-  return (...args: Args) => Effect.runPromise(operation(...args));
-}
-
 // @lat: [[runtime#Runtime lifetime]]
 export function createScopedSynza<const O extends SynzaOptions>(
   options: O,
 ): Effect.Effect<EffectBilling<O>, SynzaError, Scope.Scope> {
   return Effect.acquireRelease(
-    Effect.try({
-      try: () => application(options),
-      catch: (cause) => failure("INVALID_INPUT", cause),
-    }),
+    Effect.sync(() => application(options)).pipe(
+      Effect.catchDefect((cause) =>
+        cause instanceof InvalidConfiguration ||
+        cause instanceof InvalidCatalog ||
+        cause instanceof FeatureConflict
+          ? Effect.fail(failure("INVALID_INPUT", cause))
+          : Effect.die(cause),
+      ),
+    ),
     (billing) => Effect.orDie(billing.close()),
   );
 }
@@ -142,11 +117,37 @@ function application<const O extends SynzaOptions>(input: O) {
       run((ctx) => report(ctx.db, ctx.tables, ctx.plans, input)),
     handler: (request: Request) =>
       run((ctx) => handleRequest(ctx, request)).pipe(
-        Effect.catch(({ code, message, status }) =>
-          Effect.succeed(Response.json({ code, message }, { status })),
-        ),
+        Effect.catch((error) => Effect.succeed(errorResponse(error))),
       ),
   };
+}
+
+function promises<O extends SynzaOptions>(billing: EffectBilling<O>) {
+  return {
+    options: billing.options,
+    ready: promise(billing.ready),
+    close: promise(billing.close),
+    publishCatalog: promise(billing.publishCatalog),
+    upsertCustomer: promise(billing.upsertCustomer),
+    getCustomer: promise(billing.getCustomer),
+    listCustomers: promise(billing.listCustomers),
+    deleteCustomer: promise(billing.deleteCustomer),
+    purchase: promise(billing.purchase),
+    getPurchase: promise(billing.getPurchase),
+    listPurchases: promise(billing.listPurchases),
+    listInvoices: promise(billing.listInvoices),
+    listPaymentMethods: promise(billing.listPaymentMethods),
+    check: promise(billing.check),
+    report: promise(billing.report),
+    handler: (request: Request) =>
+      Effect.runPromise(billing.handler(request), { signal: request.signal }),
+  };
+}
+
+function promise<Args extends unknown[], A>(
+  operation: (...args: Args) => Effect.Effect<A, SynzaError>,
+) {
+  return (...args: Args) => Effect.runPromise(operation(...args));
 }
 
 // @lat: [[billingApi#Shared representations]]

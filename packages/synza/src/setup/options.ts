@@ -8,7 +8,9 @@ import { decodePlans } from "#catalog/declarations.ts";
 import type { DecodedPlans, Plan } from "#catalog/declarations.ts";
 import type { app } from "#jazz/bindings/jazz.generated.ts";
 import { handlers } from "#notifications.ts";
-import type { PaymentProvider } from "#provider.ts";
+import type { PaymentAction, PaymentProvider } from "#provider.ts";
+
+export class InvalidConfiguration extends Error {}
 
 // @lat: [[runtime#Integration configuration and lifecycle#Application configuration]]
 export function resolveOptions<const O extends SynzaOptions>(input: O): ResolvedOptions<O>;
@@ -20,7 +22,7 @@ export function resolveOptions(input: unknown) {
     const path = formatIssue(result.failure.issue)
       .issues[0]?.path?.map((part) => String(typeof part === "object" ? part.key : part))
       .join(".");
-    throw new Error(
+    throw new InvalidConfiguration(
       path ? `Invalid Synza configuration at ${path}` : "Invalid Synza configuration",
     );
   }
@@ -36,7 +38,7 @@ export function resolveOptions(input: unknown) {
   if (options.returnUrlBase !== undefined) {
     const origin = destinationOrigin(options.returnUrlBase);
     if (!origin || !approvedReturnOrigins.includes(origin))
-      throw new Error("Invalid Synza configuration at returnUrlBase");
+      throw new InvalidConfiguration("Invalid Synza configuration at returnUrlBase");
   }
   // Public options and the lazy runtime share these decoded declarations.
   const catalog = decodePlans(plans);
@@ -102,7 +104,9 @@ const Configuration = Schema.Struct({
   plans: Schema.Array(Schema.Unknown),
   on: Schema.optional(handlers),
   provider: Schema.declare(
-    (value): value is PaymentProvider =>
+    (value): value is PaymentProvider<PaymentAction> =>
+      Predicate.hasProperty(value, "actionSchema") &&
+      Schema.isSchema(value.actionSchema) &&
       Predicate.hasProperty(value, "connect") &&
       typeof value.connect === "function" &&
       Predicate.hasProperty(value, "validatePrice") &&

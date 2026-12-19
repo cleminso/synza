@@ -1,9 +1,9 @@
 /* Expose transaction-local billing operations and the payment provider contract. */
-import type { Effect, Option } from "effect";
+import type { Effect, Option, Schema } from "effect";
 import type { CreateJazzOptions } from "jazz-tools/backend";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
-import type { SynzaErrorCode } from "./api/error.ts";
+import type { SynzaErrorCode } from "./api/publicError.ts";
 import type { Price } from "./catalog/declarations.ts";
 import type { CatalogProvider } from "./catalog/publication.ts";
 import type { InvoiceSummary } from "./invoice/list.ts";
@@ -17,7 +17,8 @@ export interface PaymentAction {
 }
 type Failure = { readonly _tag: string };
 
-export interface PaymentProvider<Action extends PaymentAction = PaymentAction> {
+export interface PaymentProvider<Action extends PaymentAction> {
+  readonly actionSchema: Schema.Schema<Action>;
   readonly app: typeof app;
   readonly permissions: CreateJazzOptions["permissions"];
   readonly destination: string;
@@ -70,7 +71,7 @@ export interface CustomerProvider extends CustomerDeletion<Failure> {
 }
 
 export type { PurchaseProvider, PaymentRoute } from "./purchase/operations.ts";
-export type { SynzaErrorCode } from "./api/error.ts";
+export type { SynzaErrorCode } from "./api/publicError.ts";
 export type { Notify } from "./notifications.ts";
 export { billingTransaction, AcceptanceUnknown } from "./jazz/billingTransaction.ts";
 export type { BillingReads } from "./jazz/billingTransaction.ts";

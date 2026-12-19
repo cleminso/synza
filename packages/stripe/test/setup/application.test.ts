@@ -93,6 +93,34 @@ it.each([
   }
 });
 
+// @lat: [[publishCatalog#Publish offers]]
+it.effect("reports a Feature conflict introduced during approval as CONFLICT", () =>
+  Effect.gen(function* () {
+    const jazz = yield* Effect.acquireRelease(
+      Effect.sync(() => createJazz({ app, permissions, store: memory() })),
+      (store) => Effect.promise(() => store.close()),
+    );
+    const storage = { type: "host", load: () => ({ jazz, app }) } as const;
+    const billing = yield* createEffect({ ...options, storage });
+    const other = createSynza({
+      ...options,
+      storage,
+      plans: [plan({ id: "other", includes: [feature({ id: "credits", kind: "boolean" })()] })],
+    });
+    yield* Effect.addFinalizer(() => Effect.promise(() => other.close()));
+    const failure = yield* Effect.flip(
+      billing.publishCatalog({
+        approve: async () => {
+          await other.publishCatalog({ approve: () => true });
+          return true;
+        },
+      }),
+    );
+    assert.instanceOf(failure, SynzaError);
+    assert.strictEqual(failure.code, "CONFLICT");
+  }),
+);
+
 // @lat: [[billingApi#Execution surfaces]]
 it("preserves spent units across profile updates through the Promise API", async () => {
   const jazz = createJazz({ app, permissions, store: memory() });

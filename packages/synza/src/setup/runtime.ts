@@ -2,7 +2,8 @@
 import { Effect, Exit, Fiber, Latch, Scope } from "effect";
 import { Jazz } from "jazz-tools/effect";
 
-import { failure, SynzaError } from "#api/error.ts";
+import { failure } from "#api/error.ts";
+import { SynzaError } from "#api/publicError.ts";
 import { prepareCatalog } from "#catalog/versions.ts";
 
 import { createBillingContext } from "./context.ts";

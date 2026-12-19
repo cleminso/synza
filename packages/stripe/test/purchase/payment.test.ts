@@ -1,6 +1,7 @@
+import { deepStrictEqual } from "node:assert/strict";
+
 import { assert, it } from "@effect/vitest";
-import { deepStrictEqual } from "@effect/vitest/utils";
-import { Cause, Deferred, Effect, Exit, Fiber, Predicate, Redacted } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Predicate, Redacted, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { createJazz, memory } from "jazz-tools/backend";
 import { Jazz, JazzError, JazzWriteRejected } from "jazz-tools/effect";
@@ -955,6 +956,112 @@ it.effect("a settled payment stays pending until acceptance; only its owner can 
       currency: "usd",
     });
   }),
+);
+
+// @lat: [[billingApi#Customer resolution]]
+it.effect("executes the original Checkout command even if identify changes its copy", () =>
+  Effect.gen(function* () {
+    const { shop, connect } = stripeShop();
+    const billing = yield* createSynza({
+      storage: { type: "memory" },
+      plans: [plan({ id: "pack", prices: [{ amount: 2 }], allowQuantity: true })],
+      approvedReturnOrigins: ["https://shop.test"],
+      identify: ({ input }) => {
+        Object.assign(input, {
+          quantity: 2,
+          successUrl: "https://denied.test",
+          cancelUrl: "https://denied.test",
+        });
+        return { id: buyer.customerId };
+      },
+      provider: stripe({
+        client: connect(),
+        account: "acct_shop",
+        livemode: false,
+        webhookSecret: "whsec_shop",
+      }),
+    });
+    yield* billing.publishCatalog({ approve: () => true });
+    const response = yield* billing.handler(
+      new Request("https://shop.test/synza/api/purchase", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...checkout, quantity: 1 }),
+      }),
+    );
+    assert.strictEqual(response.status, 200);
+    assert.lengthOf(shop.payments, 1);
+    assert.deepInclude(shop.payments[0], {
+      "line_items[0][quantity]": "1",
+      success_url: checkout.successUrl,
+      cancel_url: checkout.cancelUrl,
+    });
+    // @lat: [[billingApi#Return destinations]]
+    Object.assign(shop.session, { success_url: "https://denied.test" });
+    const denied = yield* Effect.flip(
+      billing.purchase({ ...buyer, purchaseId: shop.session.client_reference_id }),
+    );
+    assert.strictEqual(denied.code, "FORBIDDEN");
+    assert.lengthOf(shop.payments, 1);
+  }),
+);
+
+// @lat: [[billingApi#Shared representations]]
+it.effect(
+  "sends only declared authentication fields and never repeats billing for invalid output",
+  () =>
+    Effect.gen(function* () {
+      for (const invalid of [false, true]) {
+        const { shop, connect } = stripeShop();
+        shop.intent.status = "requires_action";
+        const provider = stripe({
+          client: connect(),
+          account: "acct_shop",
+          livemode: false,
+          webhookSecret: "whsec_shop",
+        });
+        const billing = yield* createSynza({
+          storage: { type: "memory" },
+          plans: [plan({ id: "pack", prices: [{ amount: 2 }] })],
+          identify: () => ({ id: buyer.customerId }),
+          provider: invalid
+            ? {
+                ...provider,
+                actionSchema: Schema.Struct({ type: Schema.Literal("use_stripe_sdk") }),
+              }
+            : provider,
+        });
+        yield* billing.publishCatalog({ approve: () => true });
+        const response = yield* billing.handler(
+          new Request("https://shop.test/synza/api/purchase", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ planId: "pack" }),
+          }),
+        );
+        const body = yield* Effect.promise(() => response.json());
+        assert.lengthOf(shop.payments, 1);
+        if (invalid) {
+          assert.strictEqual(response.status, 500);
+          assert.deepStrictEqual(body, {
+            code: "INTERNAL_ERROR",
+            message: "Billing could not complete the request.",
+          });
+        } else {
+          assert.strictEqual(response.status, 200);
+          assert.deepStrictEqual(body, {
+            purchaseId: shop.intent.metadata.synza_purchase_id,
+            status: "interaction_required",
+            paymentUrl: null,
+            requiredAction: {
+              type: "use_stripe_sdk",
+              paymentIntentId: "pi_pack",
+              clientSecret: "pi_pack_secret",
+            },
+          });
+        }
+      }
+    }),
 );
 
 // @lat: [[purchase#Purchase scenarios]]

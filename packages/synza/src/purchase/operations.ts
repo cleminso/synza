@@ -33,20 +33,6 @@ export interface PurchaseInput<PlanId extends string = string> extends Omit<
 > {
   readonly planId?: PlanId | undefined;
 }
-// @lat: [[purchase#Purchase results]]
-export type PurchaseResult<Action = { readonly type: string }> = { readonly purchaseId: string } & (
-  | { readonly status: "accepted" | "pending"; readonly paymentUrl: null }
-  | {
-      readonly status: "interaction_required";
-      readonly paymentUrl: string;
-      readonly requiredAction?: never;
-    }
-  | {
-      readonly status: "interaction_required";
-      readonly paymentUrl: null;
-      readonly requiredAction: Action;
-    }
-);
 export interface PurchaseSummary {
   readonly purchaseId: string;
   readonly requestId?: string;

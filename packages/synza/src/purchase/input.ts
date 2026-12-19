@@ -1,40 +1,62 @@
 /* Validate purchase commands and read requests. */
 import { Data, Effect, Redacted, Schema, Struct } from "effect";
 
-import { purchaseFields } from "#api/commands.ts";
-
 const customerId = Schema.NonEmptyString;
+const purchaseFields = {
+  planId: Schema.NonEmptyString,
+  requestId: Schema.NonEmptyString,
+  quantity: Schema.Int.check(Schema.isGreaterThan(0)),
+  purchaseId: Schema.String.check(Schema.isUUID()),
+  successUrl: Schema.String,
+  cancelUrl: Schema.String,
+};
 const key = Schema.Struct({ customerId, purchaseId: purchaseFields.purchaseId });
 const command = Schema.Struct({
   customerId,
   ...Struct.map(purchaseFields, Schema.optional),
+  interaction: Schema.optional(Schema.Literals(["interactive", "hosted", "unattended"])),
+});
+const request = Schema.Struct({
+  customerId: Schema.optionalKey(customerId),
+  ...Struct.map(purchaseFields, Schema.optionalKey),
+  interaction: Schema.optionalKey(Schema.Literals(["interactive", "hosted"])),
 });
 
 export type PurchaseKey = typeof key.Type;
 export type Command = typeof command.Type;
+export type PurchaseRequest = typeof request.Type;
+
+const decodeCommand = decoder(command);
+const decodeRequest = decoder(request);
+export const readCommand = (raw: unknown) => Effect.flatMap(decodeCommand(raw), select);
+export const readRequest = (raw: unknown) => Effect.flatMap(decodeRequest(raw), select);
+export const readKey = decoder(key);
 
 // @lat: [[purchase#Handle uncertain payment]]
-export const readCommand = Effect.fnUntraced(function* (raw: unknown) {
-  const { customerId, planId, purchaseId, ...checkout } = yield* decode(command, raw);
+const select = Effect.fnUntraced(function* <A extends Command | PurchaseRequest>(input: A) {
+  const { planId, purchaseId, ...checkout } = input;
+  if (planId && !purchaseId) return { planId, ...checkout } as const;
   if (purchaseId && !planId && checkout.requestId === undefined && checkout.quantity === undefined)
-    return { customerId, purchaseId, ...checkout } as const;
-  if (planId && !purchaseId) return { customerId, planId, ...checkout } as const;
-  return yield* new InvalidPurchaseInput({ reason: { _tag: "PurchaseSelection", customerId } });
+    return { purchaseId, ...checkout } as const;
+  return yield* new InvalidPurchaseInput({
+    reason: { _tag: "PurchaseSelection", customerId: input.customerId },
+  });
 });
-export const readKey = (raw: unknown) => decode(key, raw);
 
-function decode<A>(schema: Schema.Decoder<A>, input: unknown) {
-  return Schema.decodeUnknownEffect(schema)(input, { onExcessProperty: "error" }).pipe(
-    Effect.mapError(
-      (cause) =>
-        new InvalidPurchaseInput({ reason: { _tag: "InputShape", cause: Redacted.make(cause) } }),
-    ),
-  );
+function decoder<A>(schema: Schema.Decoder<A>) {
+  const decode = Schema.decodeUnknownEffect(schema, { onExcessProperty: "error" });
+  return (input: unknown) =>
+    decode(input).pipe(
+      Effect.mapError(
+        (cause) =>
+          new InvalidPurchaseInput({ reason: { _tag: "InputShape", cause: Redacted.make(cause) } }),
+      ),
+    );
 }
 
 type InputFailure =
   | { readonly _tag: "InputShape"; readonly cause: Redacted.Redacted<Schema.SchemaError> }
-  | { readonly _tag: "PurchaseSelection"; readonly customerId: string }
+  | { readonly _tag: "PurchaseSelection"; readonly customerId: string | undefined }
   | { readonly _tag: "OneTimePlan"; readonly planId: string }
   | { readonly _tag: "Quantity"; readonly planId: string }
   | { readonly _tag: "CheckoutDestinations"; readonly customerId: string };

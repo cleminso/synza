@@ -2,8 +2,10 @@ import { expect, it, vi } from "vitest";
 
 import { apiVersion, stripe } from "@synza/stripe";
 import { createSynza, SynzaError } from "synza";
+import { plan } from "synza/catalog";
 
 import { stripeClient } from "../customer/client.ts";
+import { customerWithDefault } from "../payment-method/card.ts";
 
 // @lat: [[billingApi#Shared errors]]
 it("checks the mounted route, method, media type and command before identification", async () => {
@@ -32,12 +34,6 @@ it("checks the mounted route, method, media type and command before identificati
       expect(response.status).toBe(400);
       expect(await response.json()).toEqual({ code: "INVALID_INPUT", message: expect.any(String) });
     }
-    const invalidCycle = new Request(`${origin}/billing/api/subscribe`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ ...selection, intervalCount: 0 }),
-    });
-    expect((await billing.handler(invalidCycle)).status).toBe(400);
     expect(identify).not.toHaveBeenCalled();
   } finally {
     await billing.close();
@@ -97,8 +93,26 @@ it("rejects missing identification and sanitizes host failures", async () => {
   }
 });
 
+// @lat: [[billingApi#Customer resolution]]
+it("does not let identify replace a mismatched Customer claim", async () => {
+  const billing = createSynza({
+    ...config,
+    identify: ({ input }) => {
+      Object.assign(input, { customerId: customer.id });
+      return customer;
+    },
+  });
+  try {
+    const mismatch = command("purchase", { ...selection, customerId: "other" });
+    expect((await billing.handler(mismatch)).status).toBe(403);
+    expect(await billing.getCustomer(customer)).toBeNull();
+  } finally {
+    await billing.close();
+  }
+});
+
 // @lat: [[customer#Identify HTTP requests]]
-it("checks Customer identity and destinations before saving the authorized profile", async () => {
+it("rejects mismatches, denied destinations and unavailable offers without Customer changes", async () => {
   const identify = vi.fn(() => ({ ...customer, name: "Acme" }));
   const frontend = "https://app.example";
   const billing = createSynza({ ...config, approvedRequestOrigins: [frontend], identify });
@@ -118,8 +132,93 @@ it("checks Customer identity and destinations before saving the authorized profi
       expect(identify).toHaveBeenLastCalledWith({ action: "purchase", input, request });
       expect(request.bodyUsed).toBe(true);
       expect(response.status).toBe(404);
-      expect(await billing.getCustomer(customer)).toMatchObject({ name: "Acme" });
+      expect(await billing.getCustomer(customer)).toBeNull();
     }
+  } finally {
+    await billing.close();
+  }
+});
+
+// @lat: [[customer#Identify HTTP requests]]
+it("creates only for an admitted Purchase and refreshes the original profile on continuation", async () => {
+  let name = "First";
+  let creates = 0;
+  let charges = 0;
+  const payment = {
+    object: "payment_intent",
+    id: "pi_org",
+    customer: "cus_org",
+    currency: "usd",
+    amount: 200,
+    amount_received: 200,
+    status: "succeeded",
+    metadata: { synza_purchase_id: "" },
+  };
+  const provider = stripe({
+    account: "acct_test",
+    livemode: false,
+    webhookSecret,
+    client: stripeClient((method, path, body) => {
+      switch (`${method} ${path}`) {
+        case "POST /v1/products":
+          return Response.json({ id: "prod_org" });
+        case "POST /v1/prices":
+          return Response.json({ id: "price_org" });
+        case "POST /v1/customers":
+          creates++;
+          if (creates === 1)
+            return Response.json({ error: { type: "invalid_request_error" } }, { status: 400 });
+          return Response.json({
+            object: "customer",
+            id: "cus_org",
+            metadata: { synza_customer_id: body.get("metadata[synza_customer_id]") },
+          });
+        case "GET /v1/customers/cus_org":
+          return customerWithDefault("cus_org", "pm_card");
+        case "POST /v1/payment_intents":
+          charges++;
+          payment.metadata.synza_purchase_id = body.get("metadata[synza_purchase_id]") ?? "";
+          return Response.json(payment);
+        default:
+          throw new Error(path);
+      }
+    }),
+  });
+  const billing = createSynza({
+    ...config,
+    provider,
+    plans: [plan({ id: "pack", allowQuantity: true, prices: [{ amount: 2 }] })],
+    identify: () => ({
+      ...customer,
+      name,
+      ...(name === "First" ? { email: "a@example.com" } : {}),
+    }),
+  });
+  const send = (body: object) => billing.handler(command("purchase", body));
+  const intent = { planId: "pack", requestId: "one" };
+  const missing = { purchaseId: "ce68ecfb-5888-49a2-9482-0a9c152bb324" };
+  try {
+    await billing.publishCatalog({ approve: () => true });
+    expect((await send(missing)).status).toBe(404);
+    expect(await billing.getCustomer(customer)).toBeNull();
+    expect((await send({ ...intent, quantity: 500_000 })).status).toBe(400);
+    expect(creates).toBe(0);
+    expect(await billing.getCustomer(customer)).toBeNull();
+    expect(await (await send(intent)).json()).toMatchObject({ code: "OUTCOME_UNKNOWN" });
+    expect(await billing.getCustomer(customer)).toMatchObject({ name, email: "a@example.com" });
+    expect(charges).toBe(0);
+    expect((await send(intent)).status).toBe(200);
+    expect(await billing.getCustomer(customer)).toMatchObject({ name, email: "a@example.com" });
+    name = "Second";
+    expect((await send(missing)).status).toBe(404);
+    expect(await billing.getCustomer(customer)).toMatchObject({ name: "First" });
+    for (const body of [intent, { purchaseId: payment.metadata.synza_purchase_id }]) {
+      name += "!";
+      expect((await send(body)).status).toBe(200);
+      expect(await billing.getCustomer(customer)).toMatchObject({ name, email: "a@example.com" });
+    }
+    expect(creates).toBe(2);
+    expect(charges).toBe(1);
   } finally {
     await billing.close();
   }

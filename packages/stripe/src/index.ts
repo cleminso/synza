@@ -9,6 +9,7 @@ import { customerProvider } from "#customer/provider.ts";
 import { invoices } from "#invoice/provider.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
+import { authenticationSchema } from "#payment-method/authentication.ts";
 import type { StripeAuthenticationAction } from "#payment-method/authentication.ts";
 import { paymentMethods } from "#payment-method/methods.ts";
 import { purchaseProvider } from "#purchase/provider.ts";
@@ -33,6 +34,7 @@ export function stripe(options: StripeOptions): PaymentProvider<StripeAuthentica
   const { client, account, livemode, webhookSecret } = decoded.success;
   const webhook = { account, livemode, secret: webhookSecret };
   return {
+    actionSchema: authenticationSchema,
     app,
     permissions,
     errorCode,
@@ -54,7 +56,7 @@ export function stripe(options: StripeOptions): PaymentProvider<StripeAuthentica
 }
 
 // Synza validates all required handles and columns before connecting a host app.
-function isStripeApp(tables: PaymentProvider["app"]): tables is typeof app {
+function isStripeApp(tables: ReturnType<typeof stripe>["app"]): tables is typeof app {
   return "synza_stripe_customer" in tables;
 }
 

@@ -4,6 +4,7 @@ import type { JazzDb } from "jazz-tools/effect";
 import type { Catalog } from "#catalog/versions.ts";
 import type { app } from "#jazz/bindings/jazz.generated.ts";
 import { notify } from "#notifications.ts";
+import { purchaseResponse } from "#purchase/response.ts";
 
 import type { ResolvedOptions, SynzaOptions } from "./options.ts";
 
@@ -31,10 +32,10 @@ export function createBillingContext<O extends SynzaOptions>(
     basePath,
     approvedRequestOrigins,
     identify,
+    purchaseResponse: purchaseResponse(provider.actionSchema),
     storage: { type: options.storage.type, appId },
     provider: provider.connect(db, tables, (event) => notify(options.on, event)),
     destination: provider.destination,
-    errorCode: provider.errorCode,
     destinations: { approvedReturnOrigins, returnUrlBase },
   };
 }

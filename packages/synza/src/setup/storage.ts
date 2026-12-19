@@ -2,7 +2,8 @@
 import { Effect, Equal, Predicate, Record } from "effect";
 import { createJazz, memory, remote, sqlite } from "jazz-tools/backend";
 
-import { failure, SynzaError } from "#api/error.ts";
+import { failure } from "#api/error.ts";
+import { SynzaError } from "#api/publicError.ts";
 import type { app } from "#jazz/bindings/jazz.generated.ts";
 
 import type { HostApp, ResolvedOptions } from "./options.ts";

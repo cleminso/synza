@@ -2,9 +2,11 @@ import { expect, expectTypeOf, it } from "@effect/vitest";
 import { Effect, Exit, Result, Schema } from "effect";
 
 import { stripe } from "@synza/stripe";
+import type { StripeAuthenticationAction } from "@synza/stripe";
 import { createSynza } from "synza";
 import type { SynzaOptions } from "synza";
 import { feature, plan } from "synza/catalog";
+import { createSynza as createScopedSynza } from "synza/effect";
 
 import { resolveOptions } from "../../../synza/src/setup/options.ts";
 import { stripeClient } from "../customer/client.ts";
@@ -83,6 +85,9 @@ it("retains declared identifiers and storage without opening Jazz", () => {
   expectTypeOf<Extract<FeatureId, "access">>().toEqualTypeOf<"access">();
   expectTypeOf<string>().toExtend<PlanId>();
   expectTypeOf<string>().toExtend<FeatureId>();
+  type Result = Awaited<ReturnType<typeof billing.purchase>>;
+  type Action = Extract<Result, { requiredAction: unknown }>["requiredAction"];
+  expectTypeOf<Action>().toEqualTypeOf<StripeAuthenticationAction>();
 });
 
 // @lat: [[catalog#Include Features in Plans]]
@@ -124,16 +129,19 @@ it("requires a provider even for Free Plans", () => {
   expect(() => resolveOptions({ plans: [free], storage: options.storage })).toThrow(/provider/);
 });
 
-// @lat: [[catalog#Validate declarations]]
-it("rejects duplicate Plans and conflicting Features at setup", () => {
-  expect(() => createSynza({ ...options, plans: [free, free] })).toThrow(/Duplicate Plan: free/);
+function conflictingPlans() {
   const credit = feature({ id: "credits", kind: "metered", unit: "credit" });
   const token = feature({ id: "credits", kind: "metered", unit: "token" });
-  const plans = [
+  return [
     plan({ id: "first", includes: [credit({ limit: 1, reset: "day" })] }),
     plan({ id: "other", includes: [token({ limit: 1, reset: "day" })] }),
   ];
-  expect(() => createSynza({ ...options, plans })).toThrow(
+}
+
+// @lat: [[catalog#Validate declarations]]
+it("rejects duplicate Plans and conflicting Features at setup", () => {
+  expect(() => createSynza({ ...options, plans: [free, free] })).toThrow(/Duplicate Plan: free/);
+  expect(() => createSynza({ ...options, plans: conflictingPlans() })).toThrow(
     expect.objectContaining({
       _tag: "FeatureConflict",
       planId: "other",
@@ -169,6 +177,24 @@ it.effect("preserves declaration defects at setup", () =>
         Effect.sync(() => createSynza({ ...options, plans: [broken] })),
       );
       expect(Result.getOrThrow(Exit.findDefect(exit))).toBe(defect);
+      const scoped = yield* Effect.exit(createScopedSynza({ ...options, plans: [broken] }));
+      expect(Result.getOrThrow(Exit.findDefect(scoped))).toBe(defect);
+    }
+  }),
+);
+
+// @lat: [[boundaries#Failures and diagnostics]]
+it.effect("reports invalid configuration, catalog and provider terms as input failures", () =>
+  Effect.gen(function* () {
+    const long = plan({ id: "pro", prices: [{ amount: 1, interval: "year", intervalCount: 4 }] });
+    for (const input of [
+      { ...options, basePath: "invalid" },
+      { ...options, plans: [free, free] },
+      { ...options, plans: conflictingPlans() },
+      { ...options, plans: [long] },
+    ]) {
+      const error = yield* Effect.flip(createScopedSynza(input));
+      expect(error.code).toBe("INVALID_INPUT");
     }
   }),
 );

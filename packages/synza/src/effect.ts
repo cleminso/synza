@@ -3,7 +3,7 @@ export {
   createScopedSynza as createSynza,
   type EffectBilling as Billing,
 } from "./setup/createSynza.ts";
-export { SynzaError } from "./api/error.ts";
+export { SynzaError } from "./api/publicError.ts";
 export type {
   SynzaErrorCode,
   SynzaOptions,
