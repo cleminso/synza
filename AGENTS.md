@@ -6,6 +6,7 @@ Start with [Lat](lat.md/lat.md) for approved behavior and [Todo](todo.md/index.m
 
 - [Design principles](#design-principles)
 - [Implementation approach](#implementation-approach)
+- [Execution simplicity](#execution-simplicity)
 - [Design and code](#design-and-code)
 - [Effect and Jazz](#effect-and-jazz)
 - [Testing](#testing)
@@ -24,13 +25,18 @@ Start with [Lat](lat.md/lat.md) for approved behavior and [Todo](todo.md/index.m
 
 ## Implementation approach
 
-- Trace the complete workflow from request to accepted outcome before splitting the work. Use the [responsibility map](lat.md/domain/domain.md#responsibility-map) to find the owning contracts. Keep the business decisions visible together.
+- Use the [responsibility map](lat.md/domain/domain.md#responsibility-map) to find the owning contracts. Keep related business decisions together.
 - Resolve engineering details within approved scope. When implementation reveals gaps in Lat, clarify existing rules, add examples, or document verified technical constraints without changing approved behavior.
 - Get approval before changing scope, resolving conflicting business rules, or introducing or changing business behavior. Record the decision in the owning Lat contract before writing tests or code for it. Never change a contract solely to justify an implementation.
-- Before adding or retaining a check, stored field, or recovery step, show a concrete failure that remains possible without it. Check what the provider, Jazz, Effect, and Synza already guarantee on the affected paths. Follow [Domain building blocks](lat.md/architecture/boundaries.md#domain-building-blocks) and [Provider coordination](lat.md/architecture/boundaries.md#provider-coordination).
-- Treat failure scenarios as tests of the workflow. If one rule covers several scenarios, enforce it at the boundary that owns the decision. If Lat prescribes work that adds no protection, explain the trade-off and request a contract change before proceeding.
-- Prefer types, data ownership, transaction boundaries, and native APIs. Add runtime checks only where these mechanisms are insufficient.
+- Enforce each rule at the boundary that owns the decision. If Lat requires work that adds no protection, explain the trade-off and request a contract change before proceeding.
 - Avoid temporary wrappers, speculative compatibility layers, and one module per concept.
+
+## Execution simplicity
+
+- Trace the request through acceptance before splitting the work. Simplify the workflow before optimizing individual queries.
+- Read each required fact once per consistency boundary. At acceptance, recheck only facts that can change and affect the decision.
+- Check what types, data ownership, transactions, Synza, the provider, Jazz and Effect already guarantee. Justify each additional check, stored field, transaction, intermediate write or recovery step with a concrete failure it prevents. See [Domain building blocks](lat.md/architecture/boundaries.md#domain-building-blocks) and [Provider coordination](lat.md/architecture/boundaries.md#provider-coordination).
+- For substantial workflow changes, measure database reads, writes, transactions and remote requests before and after on the same representative paths. Distinguish estimates from measurements and logical calls from physical round trips. Never weaken correctness to meet a count.
 
 ## Design and code
 
@@ -49,12 +55,11 @@ Start with [Lat](lat.md/lat.md) for approved behavior and [Todo](todo.md/index.m
 - Keep pure decisions separate from I/O. Use `Effect.fn` or `Effect.fnUntraced` for reusable generators and `Effect.gen` for effect values and inline callbacks.
 - Before writing validation, guards, retries, or resource management, inspect project utilities and installed APIs. Prefer native behavior when null handling, types, failures, identity, interruption, and ownership match.
 - Follow Lat for authorization, transaction acceptance, remote effects, and uncertain outcomes.
-- Identify which facts can change between validation and acceptance. Recheck those facts at the authoritative boundary. Reuse validation results for facts that cannot change.
 
 ## Testing
 
 - Group suites by operation or guarantee under `packages/<package>/test`, following responsibility folders even for notification-driven work.
-- Add a test only when it protects an agreed guarantee against a credible failure that existing checks would miss. Test observable behavior, not declarations. Prefer real operations. Fake only external boundaries.
+- Add a test only when it protects an agreed guarantee against a credible failure that existing checks miss. Prefer real operations. Fake only external boundaries.
 - Reuse fixtures. New harnesses, dependencies, and broad backfills require approval.
 - For bugs, confirm the contract violation and write a failing regression check first. Distinguish defects from wrong expectations and invalid fixtures. Change production only for confirmed in-scope defects.
 - Review expectations independently. Assert agreed outcomes, preserved state, and forbidden effects, not private call sequences. Avoid production abstractions solely for mocks.
@@ -75,11 +80,11 @@ Consult references for concrete questions, not as templates. Use Better Auth for
 - Lat citations are optional project-wide. Agents must cite the owning section beside each new or changed operation or test that implements or verifies a non-obvious billing rule. Use `// @lat: [[topic#Section]]`. Avoid duplicate citations and file-level lists.
 - Run `lat check` after changing Lat or its references. Verify that the cited behavior matches the contract with focused checks. A valid link alone proves no behavior.
 - Update the existing [Todo capability](todo.md/index.md#work-method) when its status, evidence, or blockers change. Link to Lat. Skip routine progress comments, copied checklists, and placeholder `TODO`s in source.
-- Write terse Simplified Technical English. Preserve technical identifiers.
 
 ## Voice
 
+- Write terse Simplified Technical English. Preserve technical identifiers.
 - **Clear over clever:** Use Customer, Plan, and Feature, not CustomerManagerV2Provider.
-- **Terse, but warm:** Short sentences. No marketing fluff. Sound like a thoughtful engineer, not a billboard.
+- Use short, direct sentences. Avoid marketing language.
 - **Show the code:** Prose sets context. Code proves it.
 - **Sharp, not loud:** Minimal radii, dashed dividers, mono for metadata. Precise, never decorative.

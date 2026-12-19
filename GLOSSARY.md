@@ -43,10 +43,13 @@ _Distinguish from_: Customer, whose billing the request affects.
 A capability that is enabled or measured.
 
 **Plan**:
-An offer with a price and included features.
+A Free or paid offer with included Features.
 
 **Plan version**:
-A specific version of a plan.
+One distinct set of commercial terms for a Plan.
+
+**Offer readiness**:
+Whether publication has made a Free version or a paid billing choice available for selection.
 
 **Plan feature terms**:
 The conditions under which a plan version offers a feature.
@@ -83,17 +86,17 @@ _Avoid_: Using Balance for a monetary amount in Synza's allowance context.
 **Payment provider**:
 An external service that processes payments and manages billing records.
 
-**Billing interval**:
-How often a recurring charge occurs.
+**Billing cycle**:
+The interval and count that define how often a charge recurs.
 
 **Invoice**:
-A billing record with an amount and payment status.
+A provider-issued billing record.
 
 **Accepted provider payment outcome**:
-The payment provider's authoritative paid result for the exact intended invoice.
+Verified provider evidence that satisfies the payment requirement for the original operation.
 
 **Payment method**:
-A saved payment instrument, such as a card.
+A payment instrument managed by the provider, such as a card.
 
 **Webhook**:
 A notification that a payment provider sends about an event.

@@ -50,7 +50,7 @@ These cases apply the allowance contracts to caller actions. Each case starts in
 
 | Caller action and state                                                     | Required observation                                                                                                                                                |
 | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A report targets an unknown Feature, then the caller corrects the target    | The invalid call deducts nothing. A later valid call evaluates current allowance.                                                                                   |
+| A report targets an unknown Feature, then the caller corrects the target    | Return `INVALID_INPUT` without deduction. The corrected call evaluates current allowance. |
 | A report targets an eligible Boolean Feature                                | Return success with `consumed: null`; deduct nothing and record no usage.                                                                                           |
 | A report targets a Boolean Feature without eligible access                  | Return refusal with `consumed: null`; deduct nothing.                                                                                                               |
 | A five-unit report is refused with three available, then a reset grants ten | A later five-unit call succeeds and leaves five.                                                                                                                    |

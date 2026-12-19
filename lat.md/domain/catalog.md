@@ -25,7 +25,7 @@ Declarations define offers; publication makes matching versions available.
 | Action                     | Business result                                                                               | Owning contract                                                                           |
 | -------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Declare offers             | Define valid Features, Plans, prices, and inclusions.                                         | [[catalog#Define Features]], [[catalog#Validate declarations]]                            |
-| Publish offers             | Retain exact versions and make ready terms available; report partial or uncertain results. | [[catalog#Publish and update Plans]], [[publishCatalog]]                                  |
+| Publish offers             | Make offers available and report the result for each choice. | [[catalog#Publish and update Plans]], [[publishCatalog]] |
 | Select offers and defaults | Use matching ready terms without changing existing billing.                                   | [[catalog#Publish and update Plans#Purchase selection]], [[catalog#Choose default Plans]] |
 
 ## Define Features
@@ -107,15 +107,13 @@ const goPlus = plan({
 });
 ```
 
-Recurring cycles use `month` or `year`. `intervalCount` is a positive integer, defaulting to `1`. Apply the [[stripe#Catalog publication|Stripe cycle limits]]. Each `(interval, intervalCount)` pair selects one price. The amount covers the full cycle.
+Recurring cycles use `month` or `year`. `intervalCount` is a positive integer, defaulting to `1`. Each `(interval, intervalCount)` pair selects one price. The amount covers the full cycle.
 
 Reject singular `price` input, empty `prices`, and duplicate cycle pairs after applying the default count. Multiple choices require explicit [[subscription#New subscriptions#Billing cycle selection|cycle selection]]. Billing cycles and allowance resets are independent.
 
 Paid amounts use major currency units, must be finite and positive, and must not exceed `999999.99`. One configured currency applies per Synza instance: `usd` or `eur`, defaulting to `usd`. Changing it does not migrate historical assignments or enable simultaneous multi-currency declarations.
 
 Normalize amounts to cents before version matching, selection, or provider requests. Round to nearest, with exact positive ties upward: `1.005` becomes 101 cents. Reject positive inputs that round to zero. Retain and compare normalized amounts.
-
-A valid catalog amount can fall below [[stripe#Catalog publication|Stripe's minimum charge]].
 
 Price `interval` defaults to `once`. One-time Plans have one price and no `intervalCount`. Recurring and one-time offers use separate Plans.
 
@@ -145,15 +143,13 @@ Purchases occupy no subscription slot. [[purchase#Buy a Plan]] owns purchase coe
 
 Set `default: true` on a grouped Plan. A paid default may be declared, but only eligible Free defaults are assigned automatically.
 
-Each host configuration can declare at most one default per Group. That default becomes effective for the host when a ready version matches its declaration. Other hosts' declarations and unmatched historical versions do not compete, even in a shared store.
+Each host can declare at most one default per Group. Reject a missing Group or ambiguous defaults. Other hosts' declarations do not compete, even in a shared store.
 
-Reject missing Groups or ambiguous defaults during publication and default selection.
-
-New defaults use [[catalog#Publish and update Plans#Purchase selection|matching ready versions]], with Group, default, and inclusion terms from the same version. Missing matching Free defaults grant nothing.
+Use the host's current default policy and [[catalog#Publish and update Plans#Purchase selection|matching ready terms]]. A default handoff can leave a Group without an eligible Free default. Grant nothing in that Group.
 
 Changing defaults does not change existing assignments. A selected Free replacement keeps its captured terms under [[subscription#Cancel and move to Free]]; it is not a new default selection.
 
-[[customer#Free defaults]] owns initialization, occupied Groups, repeated setup, and ended history.
+[[customer#Free defaults]] defines activation triggers and occupancy.
 
 ## Register Plans
 
@@ -178,35 +174,35 @@ During publication, compare declared Features with retained Features before cata
 
 ## Publish and update Plans
 
-Run `push` to publish declared offers. [[publishCatalog]] owns the sequence and results; [[catalogPublication]] owns local acceptance and concurrency; [[stripe#Catalog publication]] owns provider synchronization.
+[[publishCatalog]] describes administrative publication. Ordinary selection uses accepted offers without publishing or synchronizing them.
 
 ### Plan versions
 
-Each logical Plan has increasing version numbers. Retain complete commercial and inclusion terms together.
+Within a logical Plan, reuse the version with identical commercial terms, even if another version has a higher number.
 
-Each `push` compares the declaration with the latest retained version of that Plan. Reuse it if the terms match. Otherwise, assign the next number, even if an older version matches.
+| Compare | Effect on commercial identity |
+| --- | --- |
+| Group, included Feature identities, limits and resets | A difference changes the terms. |
+| Free or paid, currency, complete set of billing choices and normalized amount per choice | A difference changes the terms, including adding or removing a cycle. |
+| Inclusion order, price order, equivalent normalized amounts | No difference. |
+| Default status, quantity permission, display name | Host policy or display only. |
+| Publication readiness, provider references | Neither identifies the commercial terms. |
 
-Internal retries keep the version captured by that `push`. A new invocation compares terms again, even after a lost response.
+Assign increasing sequential numbers to distinct versions of each Plan. Gaps are allowed. Numbers identify terms for inspection, not publication occurrences, availability or selection priority.
 
-Compare Group, default status, pricing choices, normalized amounts, currency, included Features, and inclusion terms. Match recurring prices by `(interval, intervalCount)` and compare the normalized amount for each cycle. Reordering recurring prices does not create a version.
-
-Inclusion order, name-only changes, and normalized-equivalent prices do not create versions. Display metadata can change independently. Publication does not prune stored versions.
-
-Existing assignments and pending selections keep their captured versions and terms. Shared provider Prices do not identify local Feature terms. [[subscription#New subscriptions#Plan selection]] and [[purchase]] own purchase capture.
+Preserve published terms and all captured terms and references, including pending work. Unpublished, unreferenced terms need no permanent retention. Publication requires no occurrence history.
 
 ### Purchase selection
 
-For new purchases and Free defaults, select the highest-numbered ready version that matches the host's normalized commercial and inclusion terms.
+For new selections, match the invoking host's commercial terms exactly. Apply current admission and default policies separately. Never substitute another version or billing choice.
 
-If none matches, refuse the purchase or grant no default. Never substitute different terms.
+| State | Decision |
+| --- | --- |
+| Plan omitted or no exact match | Refuse new selection. Grant no default. |
+| Free version | Require complete, accepted local terms. |
+| Paid version | Require accepted terms and a provider billing reference for the requested choice. Other choices need not be ready. |
 
-Free versions need complete valid local terms. Paid versions also need accepted provider mappings for their declared billing choices. Each version can become ready independently, subject to default validity; publication may be partial.
-
-Match versioned terms, not display names or inclusion order. Capture the exact version and selected cycle before provider purchase work.
-
-Each host selects its declared terms, even when hosts share a store. Omitting a Plan blocks new purchases and defaults on that host, regardless of publication success.
-
-Publication or omission does not change existing assignments or captured work, block renewal or same-Plan continuation, revoke readiness, or archive provider resources.
+Capture the version and selected choice before provider payment work. Publication or omission does not revoke readiness, archive resources, change existing assignments or block continuation under [[subscription]] or [[purchase]].
 
 ## Examples
 
@@ -217,11 +213,6 @@ Different published terms cannot substitute for the host's declared offer.
 | Prices `1.005`, `1.01`, and `0.001`                                                                                         | The first two normalize to 101 cents and share price identity. Refuse the last before writes.                                                      |
 | Duplicate Plan, repeated inclusion, invalid terms, or two declared defaults in one Group                                    | Refuse before catalog or provider writes.                                                                                                          |
 | The `credits` unit changes from `credit` to `token` under the same ID                                                       | Reject publication. Preserve balances.                                                                                                             |
-| Publish terms A → B → A for one Plan                                                                                        | Retain versions 1, 2, and 3. Publishing A again reuses version 3.                                                                                  |
-| Versions 1 and 3 match the declaration. Version 1 is ready.                                                                 | Select version 1 until version 3 is ready. Then select version 3 for new work only.                                                                |
-| Two publishers submit identical new terms concurrently                                                                      | Accept one version. Record `catalog.plan_version_published` once when it becomes ready.                                                            |
-| Inclusion order changes; then limits change with equal billing terms                                                        | Order alone creates no version. Changed limits create distinct local terms, even if a Price is shared.                                             |
-| Declared terms have no stored match, or only different older terms are ready                                                | Refuse until matching terms are published; do not substitute older terms. Preserve existing assignments and captured work.                         |
-| Hosts declare different terms or one omits the Plan                                                                         | Each host uses its own matching terms. Omission blocks only that host's new purchases/defaults; existing billing and captured work stay unchanged. |
-| A new Free default has no matching ready terms, including after failed replacement publication; no Free target was captured | Grant no default or allocations. Preserve existing assignments and captured work.                                                                  |
-| Group/default terms change, a historical version was default, or matching defaults conflict                                 | Use Group/default/inclusion terms from one matching version. Refuse ambiguity; do not bypass occupancy.                                            |
+| Publish A → B → A → C for one Plan | Example numbers: v1 → v2 → v1 → v3. A host declaring A selects ready v1 while another can select ready v2. |
+| Increase credits without changing the amount or cycle | Distinct versions can share a billing reference. Grant the captured allowance. |
+| Change the Free default to another published Plan | Use the new default for eligible new assignments without republishing either Plan. |

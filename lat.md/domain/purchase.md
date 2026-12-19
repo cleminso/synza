@@ -18,7 +18,7 @@ Use `purchase` to buy or continue. Use server reads to inspect local acquisition
 
 ## Buy a Plan
 
-Authorize each call for the Customer and the intended commercial effect under [[authorization#Host boundary]]. [[billingApi#Customer resolution]] owns server and browser identification.
+Authorize each call under [[authorization#Host boundary]]. Only a new HTTP Purchase can [[customer#Identify HTTP requests|initialize a Customer]]. A `requestId` can name new or existing work.
 
 | `purchase` input | Meaning |
 | --- | --- |
@@ -38,15 +38,15 @@ Purchases occupy no subscription slot. Separate Purchases and Subscriptions can 
 
 ## Payment interaction
 
-The host authorizes the permitted interaction. The provider selects and executes a compatible payment. A saved method is a means of payment, not permission to charge.
+The host authorizes the interaction under [[authorization#Host boundary]]. The provider selects a compatible payment under [[stripe#Payment route selection]].
 
 | Requirement | Permitted execution |
 | --- | --- |
-| Interactive payment permitted (default for new Purchases) | Use an authorized saved method or offer Customer interaction. |
+| Interactive payment permitted (default for new Purchases) | Use Checkout if requested or required for disclosure. Otherwise use the eligible, authorized Customer default, or Checkout if none qualifies. |
 | Hosted payment required | Require a hosted payment experience. Do not charge a saved method directly. |
-| Unattended payment required | Require explicit trusted server authorization. Never infer it from missing destinations or a saved method. Do not start hosted payment or return an interactive challenge. |
+| Unattended payment required | Require explicit trusted server authorization and an eligible current Customer default. Never start Checkout or return a challenge. |
 
-Unattended execution requires an available method, [[purchase#Host responsibilities|Customer consent]] and provider readiness for this use. A prepared method can still require authentication. A browser request cannot initiate an unattended charge, even on continuation.
+Customers must be able to prepare a method for unattended use without a Subscription or prior Purchase. [[purchase#Host responsibilities]] governs enrollment. A browser request cannot initiate an unattended charge, even on continuation.
 
 Preserve the original requirements on continuation, including when the caller omits them. A new default method or return destination does not redirect an existing payment. Apply [[billingApi#Return destinations]] to navigation.
 
@@ -60,7 +60,7 @@ Accept once, including when commands and verified notifications compete. Preserv
 
 ## Grant access or units
 
-Use the captured Plan version and quantity. The commercial total is the normalized unit price times quantity, not a record of cash received.
+Use the captured Plan version and quantity for [[entitlement#Grant allocations]]. Access starts at Purchase acceptance, inclusive. The commercial total is the normalized unit price times quantity, not a record of cash received.
 
 | Inclusion | Effect of one accepted Purchase |
 | --- | --- |
@@ -124,7 +124,7 @@ Apply the same settlement and fulfillment criteria to every payment source.
 | A pack costs $10 and grants 1,000 credits. Quantity is three. | Commercial total $30. Grant 3,000 credits once. |
 | The host disables quantity and changes the price | Continue the original three packs on their original terms. Reject a new three-pack request. |
 | Retry the same intent with quantity two | `CONFLICT`. Do not amend the Purchase. |
-| Unattended payment needs authentication | `PAYMENT_REQUIRED`. Do not switch to hosted payment. |
+| Unattended payment has no eligible default, needs authentication or is declined | `PAYMENT_REQUIRED`. Do not switch to hosted payment. |
 | Provider confirms settlement before local acceptance | Lookup shows no acceptance. A command or verified notification can complete fulfillment. |
 | Confirmation repeats after 30 of 1,000 credits were spent | Keep 970 credits and one acceptance activity. |
 
@@ -133,5 +133,6 @@ Apply the same settlement and fulfillment criteria to every payment source.
 The host owns licensing, recharge policy and consent. Reuse the ordinary Purchase command for manual and automatic top-ups.
 
 - Deduplicate license fulfillment by accepted `purchaseId`. Issue the purchased quantity. The host owns activation, device limits, update rights and release eligibility. Optional [[webhook#Handler delivery|handlers]] do not guarantee fulfillment.
-- Set recharge thresholds, spending limits and triggers. Obtain and retain consent for the intended unattended use. Identify one recharge intent across retries.
+- Set recharge thresholds, spending limits and triggers. Identify one recharge intent across retries.
+- Ensure off-session preparation. Enrollment must explicitly cover the current Customer default, including eligible replacements, the trigger or frequency and the amount calculation. Do not charge a replacement outside that consent.
 - Decide refund policy. Provider refunds, disputes and revocation do not automatically change Synza grants.

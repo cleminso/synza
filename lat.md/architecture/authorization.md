@@ -14,11 +14,16 @@ Use the host rules for billing requests and the Jazz rules for direct database a
 
 The Caller is the person or code that sends the request. The Customer is the billing identity that the request affects.
 
-- The host must authorize the requested action before any billing effect, including a Customer write.
+- The host must authorize the commercial effect before any billing effect, including a Customer write. Apply the same permissions to equivalent outcomes, regardless of command name.
+- Selecting Free from paid requires cancellation permission. Superseding a scheduled Change requires permission to replace that commitment. Permission to subscribe alone does not authorize Resume. Refuse any transition outside the authorized scope, including when the agreement changes concurrently.
 - A Customer ID or permission to select the Customer does not authorize the action.
 - Trusted calls for a Customer require the Customer ID but no Caller record or object. The host handles Caller attribution when needed.
 
-[[billingApi]] defines how to identify the Customer. The host can authorize the action in `identify` and write Customer data after authorization.
+The host obtains and retains consent for the intended use. Neither preparation nor successful payment proves consent. Do not charge without authorization or when a mandatory provider or mandate requirement is unmet.
+
+For interactive payments, communicate the amount, currency and payment method policy. Explicit permission to charge the current Customer default suffices unless disclosure or provider rules require more. Use Checkout if the Customer wants to inspect or change the method or the host cannot provide suitable disclosure.
+
+The host owns the accuracy and freshness of the billed Customer's [[billingApi#Customer resolution|identified profile]]. Keep public IDs stable through authorization and outstanding requests. Prevent reuse until deletion is resolved and old requests and retries have stopped.
 
 ### HTTP controls
 

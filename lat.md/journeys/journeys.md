@@ -9,7 +9,7 @@ The topic contracts own end-to-end flows.
 - [[publishCatalog|Publish the catalog]] — Host publication outcomes and internal concurrency checks.
 - [[reportUsage|Report usage]] — Per-call consumption, due resets, refusal, and uncertain outcomes.
 - [[openCustomerPortal|Open the customer portal]] — Authorized navigation, session uncertainty, and confirmed billing changes.
-- [Create or update a Customer](../domain/customer.md#create-or-update-a-customer) — Local profile/default acceptance and optional provider synchronization.
+- [Create or update a Customer](../domain/customer.md#create-or-update-a-customer) — Initial access, profile changes and optional provider synchronization.
 - [Delete a Customer](../domain/customer.md#delete-a-customer) — Provider cleanup, then local operational deletion.
 - [[selectPlan|Select a Plan]] — Captured selection, payment, scheduling, activation, and known pending-work continuation.
 - [Buy a one-time Plan](../domain/purchase.md#purchase-scenarios) — Direct payment, Checkout, continuation, and grants.

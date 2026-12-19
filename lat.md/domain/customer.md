@@ -13,6 +13,8 @@ Manage Customers with server methods or identify them for HTTP billing commands.
 - [Get a Customer](#get-a-customer)
 - [List Customers](#list-customers)
 - [Customer summaries](#customer-summaries)
+- [Observe saved payment methods](#observe-saved-payment-methods)
+- [List payment methods](#list-payment-methods)
 - [Delete a Customer](#delete-a-customer)
 - [Identify HTTP requests](#identify-http-requests)
 - [Acceptance scenarios](#acceptance-scenarios)
@@ -23,7 +25,7 @@ Your application supplies a stable, non-empty Customer ID for the billed person 
 
 ## Create or update a Customer
 
-`upsertCustomer` creates a missing Customer or updates an existing profile. It accepts profile changes and eligible Free defaults together.
+`upsertCustomer` creates a missing Customer or updates an existing profile. It returns the accepted public profile (`Customer`), not a later observation or a billing summary.
 
 ```ts
 await billing.upsertCustomer({
@@ -36,23 +38,27 @@ await billing.upsertCustomer({
 
 Omitted or undefined profile fields preserve their values. Supplied email and name replace values; empty strings clear them. Supplied metadata replaces the local map; an empty map clears it. Reject field-level null.
 
-The call returns Customer state after local acceptance. Repeated or concurrent calls do not duplicate Customers or default assignments, refill allowances, or restart reset schedules.
+```ts
+type Customer = CustomerProfile & { readonly id: string };
+```
 
-With the [[catalog#Register Plans|example catalog]] published, a new `org_123` starts on Free with 100 daily credits and no premium model access.
+Use the same field rules for [[customer#Identify HTTP requests|HTTP profile refresh]]. Write only changed profiles. Concurrent updates preserve omitted fields. For overlapping fields, the last accepted value wins.
 
-[[customerLifecycle#Save acceptance]] defines atomic acceptance.
+Profile maintenance does not activate Plans, change allowances, synchronize provider data or build billing summaries. See [[customerLifecycle#Save acceptance]] and [[customer#Customer summaries]].
 
 ## Free defaults
 
-Each `upsertCustomer` call assigns eligible default Free Plans without replacing existing billing work or refilling consumed allowances.
+Activate [[catalog#Choose default Plans|eligible Free defaults]] as Subscriptions without provider work. Reject ambiguous defaults before writes.
 
-Use [[catalog#Choose default Plans]] for declaration-matching ready versions. Missing matching defaults grant nothing; paid defaults are never automatic. Ambiguous defaults cause refusal before writes.
+| Trigger | Result |
+| --- | --- |
+| Customer creation, including first use through Purchase or Portal | Assign matching published defaults. A missing match grants nothing and does not block creation. |
+| Creation with an explicit Free Start | Activate the selected Plan directly instead of its Group default. Other Groups are unaffected. |
+| Creation with a paid Start | Keep initial Free access until paid activation, including during incomplete or abandoned Checkout. |
+| [Verified paid termination](subscription.md#cancel-and-move-to-free) | Honor a selected Free replacement. Otherwise consider the ended assignment's Group default. |
+| Existing Customer Save, profile refresh or catalog publication | No automatic assignment. Use explicit Plan selection for existing Customers. |
 
-Current subscriptions, scheduled selections, and conflicting unresolved billing block new defaults for their Group or Plan. Ended history alone does not block assignment.
-
-An ineligible subscription can still block a default. Payment failure or scheduled cancellation does not trigger Free fallback.
-
-[[subscription#Cancel and move to Free]] reuses these eligibility rules after verified termination. A new fallback starts at local acceptance, without backdating or restoring old balances.
+Current assignments (even ineligible ones), scheduled selections and conflicting unresolved work block new defaults for their Group or logical Plan. Ended history alone does not. Payment failure or scheduled cancellation does not trigger fallback. Start new allowances at activation without backdating.
 
 ## Synchronize with Stripe
 
@@ -60,9 +66,7 @@ Set `upsertProviderCustomer: true` to synchronize the Customer with Stripe after
 
 Stripe failure or uncertainty does not undo accepted local changes or replace an existing Stripe link.
 
-Only the accepted Stripe link can be a payment target.
-
-[[stripe#Customer synchronization]] defines creation retries, ownership checks, and metadata merging. Ordinary HTTP identification does not request profile synchronization; the selected billing action can independently require a linked Stripe Customer.
+A billing action can require a [[customerLifecycle#Provider association|provider association]] without requesting profile sync. Reuse does not refresh the provider profile. See [[stripe#Customer synchronization]].
 
 ## Get a Customer
 
@@ -107,8 +111,7 @@ type CustomerProfile = {
   readonly metadata?: Readonly<Record<string, string>> | undefined;
 };
 
-type CustomerSummary = CustomerProfile & {
-  readonly id: string;
+type CustomerSummary = Customer & {
   readonly subscriptions: ReadonlyArray<SubscriptionSummary>;
   readonly entitlements: ReadonlyArray<EntitlementSummary>;
 };
@@ -148,9 +151,9 @@ type EntitlementSummary =
     };
 ```
 
-`id`, `planId`, and `featureId` are public identifiers. Exclude internal assignment IDs, version numbers, counters, and provider records. Financial summaries remain separate under [[invoice#List invoices]] and [[paymentMethod#List payment methods]].
+`id`, `planId`, and `featureId` are public identifiers. Exclude internal assignment IDs, version numbers, counters, and provider records. See [[invoice#List invoices]] and [[purchase#Read purchases]] for separate financial reads.
 
-Return current assignments and confirmed future selections, not ended history or unresolved replacement targets. Scheduled entries are display projections, not assignments. `scheduledFor` reports the accepted boundary and does not guarantee activation.
+Show the last accepted assignments and confirmed future selections. Exclude ended history and unresolved targets. `scheduledFor` reports an accepted boundary, not activation. The summary cannot confirm current provider state or resolve an uncertain command.
 
 `billingStatus` is the assignment's last accepted provider status, or null when unavailable or inapplicable. Future summaries grant no access; do not copy source status or periods to them. Assigned entries have null `scheduledFor`. Use Entitlements or `check()` for access, including [[subscription#Trial access]].
 
@@ -170,7 +173,39 @@ For resetting allocations, `limit` is the assigned recurring allowance. Purchase
 
 [[purchase#Read purchases]] owns purchase reads. Do not add purchases to `subscriptions` or invent expiry fields. [[subscription#Change a Plan#Replacement allowances]] owns Fresh replacement and carryover rules.
 
-Project stored `balance` and `nextResetAt` into public `remaining` and `resetAt` after evaluating the current period.
+Return `remaining` and, for recurring allowances, `resetAt` for the effective period.
+
+## Observe saved payment methods
+
+The provider owns instruments and preferences. Local observations support display only. They establish neither authorization, readiness nor settlement. Never use them to select or continue a payment.
+
+Start empty. Accept one coherent summary per instrument from [[webhook#Supported events|verified observations]]. Updates can supply the first summary. Rely on ordinary redelivery and replay, not backfill or background synchronization. Coverage and freshness are not guaranteed.
+
+Attribute observations to the original [[customerLifecycle#Provider association|accepted owner]]. Ignore unassociated display updates. Reject ownership conflicts. Neither case creates a Customer or blocks unrelated financial work.
+
+Track one Customer preference independently of instrument summaries. Ignore demonstrably older observations of the same fact under [[stripe#Customer synchronization]]. Detachment is terminal even without a prior summary or known former owner.
+
+| Observation | Required result |
+| --- | --- |
+| Preference and instrument arrive in either order | Show the match once both are present. Never infer a preference from attachment. |
+| Preference information missing | Preserve the previous observation, if any. |
+| Explicit clearance followed by an older preference | Keep the preference cleared. |
+| Newer observation confirms unchanged details | An older update still cannot replace them. |
+| Detachment precedes or overlaps attachment | Remove the summary. Never restore it or promote another instrument. |
+
+## List payment methods
+
+`billing.listPaymentMethods({ customerId, limit, offset })` returns an authorized server page of local observations. Require an existing Customer. Return `NOT_FOUND` if missing. Do not run Customer setup or contact the provider.
+
+Apply [[billingApi#Financial query pagination]]. Order by `paymentMethodId` ascending. Exclude detached instruments. Return only:
+
+| Fields | Meaning |
+| --- | --- |
+| `paymentMethodId`, `type` | External instrument identifier and observed type. |
+| `cardBrand`, `cardLast4`, `cardExpMonth`, `cardExpYear` | Card details from one observation, all present or all null. |
+| `isDefault` | Derived match with the observed Customer preference, not a Subscription preference or a promise of future use. |
+
+No match on a page does not prove that the provider has no default.
 
 ## Delete a Customer
 
@@ -182,11 +217,11 @@ await billing.deleteCustomer({ id: "org_123" });
 
 Return `{ success: true }` only after confirmed local deletion. If provider cleanup fails or is uncertain, `deleteCustomer` leaves local records unchanged. If local deletion fails after provider cleanup, report failure.
 
-Each `deleteCustomer({ id })` call targets the Customer that owns the public ID when the call resolves it. A new call is a new deletion request, not a replay. The host must prevent ID reuse until deletion is resolved and outstanding retries have stopped.
+Before deletion, the host must stop new financial work and resolve outstanding obligations. Each `deleteCustomer({ id })` targets the current owner of the public ID. A new call is not a replay. Follow [[authorization#Host boundary]] before reusing an ID.
 
 Remove the profile, assignments, entitlements, purchases, and Customer-owned provider records. Preserve [[webhookProcessing#Retention and removal|webhook receipts]] for duplicate detection and terminal protections. Keep the shared catalog, unrelated Customers, and selected activity under [[activity#Retention and deletion]].
 
-Billing calls are not paused during deletion. Remote work may finish during cleanup and is not reversed. Cleanup covers the linked Stripe Customer and its active subscriptions, not unlinked Stripe Customers, refunds, or invoice settlement.
+Delete does not pause billing or guarantee settlement, compensation, refunds or cancellation of outstanding financial work. [[stripe#Customer deletion|Stripe cleanup]] covers the linked Customer and its active subscriptions, not unused Customers.
 
 Stripe cleanup alone does not revoke local access. If local deletion fails, apply the usual [[entitlement#Check Feature access|eligibility rules]] until local deletion succeeds. An accepted status change or cutoff can still stop access.
 
@@ -196,15 +231,18 @@ Reusing a deleted public ID creates a new internal Customer record. Late results
 
 ## Identify HTTP requests
 
-Configure `identify` for Customer HTTP commands. It authenticates the caller, selects the Customer, and authorizes the requested action.
+The host authenticates the Caller, selects the Customer and authorizes the commercial effect through [[billingApi#Customer resolution|identify]]. Identification itself makes no Synza writes.
 
-Resolve a user or organization from the authenticated session. Check permission for the requested billing action, not just membership in that organization. Return the selected Customer's ID and optional authoritative profile. Return `null` for an unauthenticated request.
+Before Customer changes or provider effects, match any supplied ID, approve destinations and apply the local checks available for the requested work. Resolve existing intent before applying new offer rules.
 
-Authorized HTTP commands can initialize the resolved Customer and Free defaults without a separate browser setup call. Destination approval precedes writes. A client-supplied Customer ID must exactly match the resolved ID before any Customer writes or provider effects.
+| Admitted HTTP action | Missing Customer |
+| --- | --- |
+| Subscription Start, new Purchase (including a new `requestId`), Portal | Create with supplied profile and [[customer#Free defaults]]. |
+| Continuation, Cancel, Resume | Return `NOT_FOUND`. Never create to continue prior work. |
 
-Trusted server billing commands bypass `identify`. Supply an authorized `customerId` and call `upsertCustomer` first if the Customer does not exist.
+For every admitted action, including continuation, Cancel and Resume, refresh supplied fields on an existing Customer under [[customer#Create or update a Customer]]. Neither resolution nor initialization requires a billing summary. Later provider failure does not undo accepted local changes.
 
-[[billingApi#Customer resolution]] defines callback inputs and errors. [[authorization#Host boundary#HTTP controls]] defines request protection. [[openCustomerPortal]] defines portal access.
+Trusted billing commands bypass `identify` and do not implicitly refresh profiles. See [[billingApi#Customer resolution]].
 
 ## Acceptance scenarios
 

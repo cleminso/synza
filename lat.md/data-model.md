@@ -15,7 +15,9 @@ Read the relationships, then follow the rule owners for constraints and transiti
 
 ## Record structure
 
-The diagram shows records and declared relations from [[packages/synza/src/jazz/billing.schema.ts#billingTables|the billing schema]] and [[packages/stripe/src/jazz/stripe.schema.ts#stripeTables|the Stripe schema]].
+The diagram describes [[packages/synza/src/jazz/billing.schema.ts#billingTables|current billing declarations]] and [[packages/stripe/src/jazz/stripe.schema.ts#stripeTables|Stripe declarations]]. It does not prescribe how to represent agreements or prove contract compliance.
+
+Core and Stripe each ship one initial Jazz snapshot. Stripe includes the Core tables. These baselines do not migrate obsolete pre-release stores. See [[runtime#Upgrade preservation]] for supported stores.
 
 ```mermaid
 erDiagram
@@ -49,8 +51,8 @@ Each row has a native UUID (`id`). Public IDs are strings. For example, `synza_c
 - `synza_purchase` stores Customer and Plan-version UUIDs without declaring those relations.
 - `synza_stripe_purchase` stores a Purchase UUID and provider payment references without declaring relations.
 - `synza_activity_log` retains optional historical UUIDs without requiring live related records.
-- `synza_stripe_webhook_event` is standalone. It records the event ID, resource ID and processing result. The normalized `payload` supports diagnosis. Correlation fields declare no relations.
-- `synza_plan_version` stores `planId`, optional `groupId`, and price choices. Versions of the same Plan share `planId`. Each version has its own native UUID.
+- `synza_stripe_webhook_event` is standalone. It records event and resource identity and the processing result. The original normalized `payload`, observation time and outcome count support [[webhookProcessing#Operator diagnostics]]. Correlation fields declare no relations.
+- `synza_plan_version` requires `commercialHash`. Configuration computes it once per Plan. [Commercial lookup](../packages/synza/src/catalog/versions.ts) uses `(planId, commercialHash)`. [Serializable retention](../packages/synza/src/catalog/retention.ts) enforces uniqueness. The separate `(planId, version)` index supports numbering. Captured terms reference the exact version UUID.
 
 ## Core relationships
 
@@ -66,25 +68,17 @@ Plans retain exact versions and inclusion terms. Customers receive Entitlements 
 | Purchase                       | One-time Plan purchase without a Subscription. [[purchase]] owns captured terms, accepted payment, and grants.                                                                                                  |
 | Entitlement                    | Allocation from exactly one Subscription or accepted Purchase, with matching Customer ownership. [[entitlement#Check Feature access]] owns source and Feature constraints.                                      |
 
-Each Entitlement requires exactly one source, despite both schema relations being optional. Subscription allocations resolve one inclusion from the assigned version; Purchase allocations retain accepted purchase and exact inclusion terms. There is no declared Entitlement-to-inclusion relation.
+[[entitlement#Grant allocations]] requires one source per Entitlement despite both schema relations being optional. The allocation stores the granted limit. Recurring reset intervals reside on the assigned version's inclusion.
 
 A Customer can hold several allocations for the same Feature. Effective access and combined balance are derived, not another authoritative allocation.
 
 ## Selections and lifecycle
 
-`synza_subscription.phase` describes a selection. The row becomes an assignment only when Synza accepts activation. Its native ID stays the same.
+[[subscription#New subscriptions#Activation]] distinguishes requested terms from accepted assignments. A [[subscription#Change the billing cycle|cycle change]] changes the applied cycle without replacing the assignment.
 
-- `pending` and `scheduled` selections grant no access or allocations. See [[subscription#New subscriptions#Plan selection]] and [[subscription#Replace a scheduled change#Scheduled activation]].
-- `accepted` records activation. Access also requires a present Customer, core `eligibility` of `eligible`, and no effective cutoff (`accessEndsAt`) or end (`endedAt`). Temporary ineligibility does not end the assignment.
-- `closed` selections grant no access or allocations. See [[subscription#Pending payments and unknown outcomes]].
-
-`billingInterval` and `billingIntervalCount` select a recurring cycle on the exact Plan version. Free selections omit both fields. For a [[subscription#Change the billing cycle|cycle change]], the assignment holds the applied cycle. A separate selection holds the requested cycle and boundary. It closes without becoming an assignment.
-
-- [[subscription#Resume]] owns clearing pending intent without replacing the assignment.
+- [[subscription#Resume]] covers withdrawal of confirmed future intent without replacing the assignment.
 - [[subscription#Change a Plan#Replacement allowances]] owns target grants and preserved source accounting.
 - [[purchase#Buy a Plan]] and [[purchase#Handle uncertain payment]] separate new purchases from continuation of captured purchases. [[stripe#Operation identity and correlation]] owns provider references.
-
-These distinctions do not require one table per concept or a generic operation journal.
 
 ## Provider records
 
@@ -96,10 +90,10 @@ Provider associations, mappings, observations, and receipts support core billing
 | Exact-version catalog mapping and shared external Prices                       | [[stripe#Catalog publication]], [[catalogPublication]]                    |
 | Provider subscription, payment, Checkout, schedule, and assignment correlation | [[stripe#Subscription operations]], [[stripe#Verification by operation]]  |
 | Invoice observations, with no required assignment link                         | [[invoice#Synchronize invoice observations]]                              |
-| Saved payment-method observations and terminal detachment                      | [[paymentMethod#Synchronize saved payment methods]]                       |
-| Verified webhook identity, correlations, and processing result         | [[webhook]], [[webhookProcessing]]                                        |
+| Saved instruments and observed Customer preference | [[customer#Observe saved payment methods]] |
+| Event completion, unresolved diagnostics and terminal evidence | [[webhookProcessing#Retention and removal]] |
 
-One Stripe subscription can span several local assignments. `synza_stripe_subscription.currentAssignmentId` is absent before activation. It can still identify the last paid assignment after access ends. Free assignments need no provider subscription.
+One Stripe Subscription can span several assignments. Free assignments need no provider subscription.
 
 Stripe `status` and item period dates record observations. Synza applies [[subscription#Renewal and payment failure]] to decide eligibility. Item periods do not set access or allowance deadlines.
 
@@ -107,13 +101,13 @@ Stripe `status` and item period dates record observations. Synza applies [[subsc
 
 `synza_stripe_plan` maps an exact Plan version and price choice to a Stripe Price. Recurring choices include the interval and count. A shared Stripe Price does not identify local inclusion terms.
 
-[[paymentMethod#Synchronize saved payment methods]] requires terminal detachment. The `synza_stripe_payment_method` schema describes saved methods. It does not prove that delayed observations cannot restore a detached method.
+`synza_stripe_customer` requires `stripeCustomerId`. `preferenceObservedAt` is absent until Stripe reports a preference. A cleared preference retains its timestamp without `observedDefaultMethodId`. Each `synza_stripe_payment_method` requires its own `observedAt`. Reads derive `isDefault` for display only.
 
-A webhook receipt is not a universal request foreign key. [[webhookProcessing#Retention and removal]] defines receipt evidence. [[webhookDelivery#Stored delivery authentication]] owns authenticated request bytes for relay delivery and replay.
+[[webhookDelivery#Stored delivery authentication]] owns authenticated request bytes for relay delivery and replay.
 
 ## Activity records
 
-Selected occurrences remain separate from current billing state and mutable webhook processing.
+Selected occurrences remain separate from current billing state and webhook diagnostics.
 
 [[activity#Scope]] selects `synza_activity_log`; [[activity#Activity kinds]] selects captured occurrences. [[activity#Retention and deletion]] preserves original native Customer attribution without requiring a live Customer row.
 

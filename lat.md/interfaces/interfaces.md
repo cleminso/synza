@@ -14,8 +14,8 @@ The topic contracts own integration requirements.
 - [[runtime|Runtime configuration and lifecycle]] — Storage selection, configuration, package interfaces, readiness, and shutdown.
 - [[simulation|Billing simulation]] — Test Customer clocks, controlled billing time, and progression outcomes.
 - [Customers](../domain/customer.md) — Create, update, get, list, delete, and identify Customers.
-- [Invoices](../domain/invoice.md) — Invoice summaries, local reads, synchronization, and payment attention.
-- [Payment methods](../domain/paymentMethod.md) — Saved-method summaries, local reads, and synchronization.
+- [Saved payment methods](../domain/customer.md#list-payment-methods) — Read local Customer observations.
+- [Invoices](../domain/invoice.md) — Local summaries of finalized Invoices and [[webhook#invoice.updated|host notification]].
 
 Declaration syntax, offer rules, validation, and identifier inference are in [[catalog|Plans and Features]].
 

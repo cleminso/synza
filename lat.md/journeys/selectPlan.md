@@ -1,141 +1,86 @@
 # Select a Plan
 
-An authorized Caller selects a Plan. Synza resolves current billing state, verifies provider work, and accepts the related local changes.
+These examples apply [[subscription#Subscription command decisions]] to one Customer. Go and Go Plus share a Group. Both have monthly and yearly prices. Go Plus costs more per month.
 
 ## Contents
 
-[[subscription]] owns lifecycle rules. [[subscription#Subscription results]] defines accepted, scheduled, interaction, and pending results.
+Each row is independent unless it names an earlier outcome.
 
-- [Request and result](#request-and-result)
 - [Selection flow](#selection-flow)
-- [Future selection and activation](#future-selection-and-activation)
 - [Start and Change scenarios](#start-and-change-scenarios)
 - [Cancellation scenarios](#cancellation-scenarios)
 - [Resume scenarios](#resume-scenarios)
 - [Renewal and payment failure scenarios](#renewal-and-payment-failure-scenarios)
 - [Failure and continuation](#failure-and-continuation)
 
-## Request and result
-
-Use [[subscription#New subscriptions|subscribe]] with the [[subscription#New subscriptions#Billing cycle selection|billing cycle]] and optional [[subscription#Change a Plan#Change timing|timing override]]. One-time Plans use [[purchase#Buy a Plan|purchase]] instead.
-
-Each row starts independently with the [[catalog#Set prices and billing cycles|example catalog]]. Paid selections use monthly billing unless stated otherwise. Assume valid input, no other pending work, and no currency conflict. Results describe the requested change, not access.
-
-| Current state                                 | Selection                                                         | Action and command result                                                                                                                |
-| --------------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| No assignment                                 | Go; Checkout is ready                                             | Start. Return `interaction_required` with `paymentUrl`. Grant nothing yet.                                                               |
-| Go Checkout still open                        | Same target and cycle                                             | Continue the original Checkout if navigation is still approved. Do not create a second Session.                                          |
-| Go Checkout still open                        | Go Plus                                                           | Return `CONFLICT`. Keep Go Checkout open. Create no Go Plus selection or Session.                                                        |
-| Go assigned                                   | Same Plan and cycle                                               | No-op. Return `accepted`. Keep the assigned version, consumption, and reset schedule.                                                    |
-| Go assigned; End pending                      | Same Plan and cycle                                               | Resume. Return `accepted` after confirming clearance.                                                                                    |
-| Go assigned; End pending                      | Go Plus                                                           | Return `CONFLICT` before capturing a target or changing Stripe. Preserve End.                                                            |
-| Go assigned; Change scheduled                 | Current Go Plan and cycle                                         | Resume. Clear the confirmed future intent, not the assignment.                                                                           |
-| Go assigned; Go Plus confirmed for period end | Repeat Go Plus and its cycle without `timing` or with `periodEnd` | Return `scheduled`. Keep the original boundary. No immediate charge, schedule replacement, or duplicate activity.                        |
-| Go assigned; Go Plus confirmed for period end | Repeat Go Plus and its cycle with `timing: "immediate"`           | Replace the schedule under [[subscription#Replace a scheduled change]]. Activate Go Plus only after verifying payment and applied terms. |
-| Monthly Go assigned                           | Yearly Go on the assigned version                                 | Change cycle. Return `scheduled` after confirmation. Do not replace Go or refill credits.                                                |
-| Go assigned                                   | Free                                                              | Schedule End. Return `scheduled` after confirming the cutoff. Do not activate Free yet.                                                  |
-| Previous Go assignment ended                  | Go again                                                          | Evaluate a new Start, not Resume. Do not restore the old assignment.                                                                     |
-
 ## Selection flow
 
-Commands and provider notifications use the same local acceptance rules; only commands initiate the requested provider changes.
+Use [[billingApi#Client commands]] or the trusted server commands. The host explains charges, renewal and allowance changes before consent. [[authorization#Host boundary]] applies even when two commands have the same commercial effect.
 
-1. Authorize the Customer and required destinations under [[billingApi#Customer resolution]] and [[billingApi#Return destinations]].
-2. Resolve [[subscription#Pending payments and unknown outcomes|known pending work]] and the action. Apply [[subscription#Change a Plan#Change with pending End|pending-End]] and [[subscription#Change the billing cycle|cycle-change]] conflict rules.
-3. Before selection, explain [[subscription#Change a Plan|allowance effects]] and any [[subscription#Replace a scheduled change|replacement of an old Change schedule]].
-4. For a new selection, resolve timing and capture the [[subscription#New subscriptions#Plan selection|target, cycle, terms, and source]]. Confirm local acceptance of the selection and required [[stripe#Operation identity and correlation|provider references]] before dispatch.
-5. Perform required provider work outside database retries. Verify payment and applied terms under [[stripe#Subscription operations]].
-6. Apply the result only to the intended Customer and assignment. Preserve any successor. Accept related billing changes and required activity together under [[storage#Acceptance composition]].
-7. Run applicable [[webhook#Handler execution|host handlers]] after acceptance. Return the command result.
-
-## Future selection and activation
-
-Provider notifications or a later command verify whether confirmed future intent has applied.
-
-For a target assignment, verify [[subscription#Replace a scheduled change#Scheduled activation|activation conditions]], then accept the replacement and [[subscription#Change a Plan#Replacement allowances|Fresh allowances]] together. A [[subscription#Change the billing cycle|same-assignment cycle change]] instead updates its applied cycle without replacement.
+| Current agreement | Request | Result |
+| --- | --- | --- |
+| New Customer with a Free default | Start Go through HTTP, then abandon Checkout | Keep initial Free access. Go never activated. |
+| None, card saved but no Customer default | Start a paid Plan | Use Checkout. Do not infer a default from the saved card. |
+| Monthly Go, End confirmed | Select monthly Go again | Conflict. End remains. |
+| Monthly Go, End confirmed | Select Go Plus | Refuse if failure could renew Go without consent. |
+| Monthly Go, no End | Caller may subscribe but may not cancel. Select Free. | Forbidden. No change. |
+| Monthly Go, yearly Go scheduled | Select monthly Go | Conflict. Use `resume` to withdraw the switch. |
 
 ## Start and Change scenarios
 
-Commands and [[webhook#Supported events|Stripe events]] can establish the same outcome. Apply [[stripe#Verification by operation]] once the facts are available. Record [[activity#Activity kinds|activity]] for each accepted change, not each delivery.
+Compare [[subscription#Change a Plan#Change timing]] with [[subscription#Change a Plan#Replacement allowances]]. A new billing cycle need not grant new units.
 
-| Initial state                                                           | Command or example event                                     | Verified outcome and billing change                                                                         | Activity                              |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| Existing Customer, empty Group                                          | `upsertCustomer`                                             | Assign the eligible Free default and grant its allowances.                                                  | `subscription.activated`              |
-| No assignment; direct Start                                             | `invoice.paid`                                               | Initial invoice paid and selected terms applied. Activate and grant once.                                   | `subscription.activated`              |
-| No assignment; Checkout Start                                           | Browser returns from Checkout                                | Navigation proves nothing. Keep the selection pending until verified.                                       | None from navigation                  |
-| Checkout Start still pending                                            | `checkout.session.completed`                                 | Payment satisfied or not required; selected terms applied. Activate and grant once.                         | `subscription.activated`              |
-| Free assignment; paid target                                            | `subscribe`                                                  | Paid Start checks pass. Replace Free and grant the paid allowances.                                         | `subscription.replaced`               |
-| Immediate paid Change pending                                           | `invoice.paid`                                               | Stripe still reports a pending update. Preserve source balances. Grant nothing for the target.              | None for payment alone                |
-| Same Change                                                             | `customer.subscription.pending_update_applied`               | Payment verified and target applied. Replace the source and grant Fresh allowances once.                    | `subscription.replaced`               |
-| Unconfirmed Change expires                                              | `customer.subscription.pending_update_expired`               | Verify terminal failure and rule out activation. Close the pending target. Keep source accounting.          | `subscription.selection_closed`       |
-| Paid Change at period end                                               | `subscription_schedule.updated`                              | Confirm target and boundary. Keep the source. Grant nothing early.                                          | `subscription.change_scheduled`       |
-| Paid Change due; Stripe unavailable                                     | `report` for one unit                                        | If the source is eligible with 20 units and no cutoff, deduct from it. Leave 19. Grant no target units.     | None for the boundary alone           |
-| Scheduled paid target is due                                            | `customer.subscription.updated`                              | Target phase applies and eligibility is verified. Replace the source and start Fresh allowances.            | `subscription.replaced`               |
-| Same Plan, different cycle                                              | `subscribe`                                                  | Confirm the new cycle at the current term's end. Keep the current cycle until it changes.                   | `subscription.change_scheduled`       |
-| Monthly Go switches to quarterly; 19 credits remain and no reset is due | `customer.subscription.updated` confirms the new cycle twice | Show one assigned quarterly Go, no scheduled duplicate, and 19 credits. Keep the assignment and next reset. | No activation or replacement activity |
-
-See [[subscription#New subscriptions#Activation]], [[subscription#Change a Plan#Replacement allowances]] and [[subscription#Replace a scheduled change#Scheduled activation]]. Source eligibility and cutoffs still apply while a target is pending.
+| Agreement and request | Access and allowances | Financial consequence |
+| --- | --- | --- |
+| Free → Go via Checkout; browser returns without verified payment | Keep Free. No Go units. | Continue the original payment. |
+| Monthly Go → monthly Go Plus, applied and paid | Replace Go. Grant full Go Plus units. | Invoice the prorated adjustment. |
+| Yearly Go → monthly Go Plus, timing omitted | Keep Go until verified replacement. | Bill the new cycle at the agreed boundary. |
+| Monthly Go → yearly Go Plus, explicit immediate Change supported and paid | Replace Go now. | Credit unused service and bill the new cycle. |
+| Monthly Go → yearly Go, explicit immediate | Refuse. Keep Go. | No charge. |
+| Scheduled yearly Go takes effect with 19 units left, no reset due | Keep 19 units and the next reset. | Bill yearly. Record one cycle application. |
+| Scheduled Go Plus boundary passes; verification unavailable | Eligible Go with 20 units and no cutoff can spend one. Leave 19. | Do not infer payment from the boundary. |
 
 ## Cancellation scenarios
 
-With two ungrouped paid add-ons, call `cancel` twice for one before its cutoff. Expect one scheduled End and one `subscription.end_scheduled` activity. The other add-on keeps its access, consumption, and reset schedule.
+Apply [[subscription#Cancel and move to Free]]. A request does not establish a cutoff.
 
-These [[webhook#Supported events|Stripe events]] prompt [[stripe#Verification by operation#Lifecycle changes|verification]]. Record [[activity#Activity kinds|activity]] for the accepted change, not the delivery.
-
-| Scenario                                   | Example Stripe event            | Verified outcome                                              | Subscription activity                                          |
-| ------------------------------------------ | ------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------- |
-| Schedule End with or without a Free target | `customer.subscription.updated` | Confirm the cutoff. Do not activate Free.                     | `subscription.end_scheduled`                                   |
-| Cutoff passes without verified termination | None required                   | Stop paid access. Do not activate Free.                       | None for the cutoff alone                                      |
-| Customer selected Free                     | `customer.subscription.deleted` | End the paid assignment and activate the captured Free Plan.  | `subscription.replaced`                                        |
-| No selection; eligible Free default        | `customer.subscription.deleted` | End the paid assignment and activate the default.             | `subscription.ended` and `subscription.activated`              |
-| No selection and no eligible default       | `customer.subscription.deleted` | End the paid assignment without a grant.                      | `subscription.ended`                                           |
-| Stripe reports `unpaid`                    | `customer.subscription.updated` | Stop paid eligibility. Keep the assignment. No Free fallback. | `subscription.eligibility_changed` only if eligibility changed |
-| Termination arrives again                  | `customer.subscription.deleted` | Preserve the accepted result and any consumed Free units.     | No duplicate activity                                          |
-
-See [[subscription#Cancel and move to Free]] and [[customer#Free defaults]].
+| Situation | Outcome |
+| --- | --- |
+| Go Plus scheduled; Customer cancels Go | Confirm End only when the future switch no longer applies and the cutoff is verified. |
+| Upgrade requires authentication; Customer cancels | Permit the request. If renewal stops, distinguish that result from the outstanding payment. |
+| Customer selected Free; cutoff passes without verified termination | Stop Go access. Do not grant Free yet. |
+| Termination confirmed again after Free consumption | Preserve remaining Free units. Do not repeat activity. |
 
 ## Resume scenarios
 
-[[subscription#Resume]] clears confirmed future intent. It does not restore an ended assignment. Preserve balances and reset schedules.
+Use [[subscription#Resume]] on the assigned Plan.
 
-For “Keep subscription”, call `billing.resume({ customerId, planId })` on the server. If the displayed assignment has ended and no current assignment exists, return `NOT_FOUND`. Do not start Checkout or charge the Customer.
-
-If Go Plus is scheduled to switch to Go, resume Go Plus. After confirmed clearance, the [[customer#Customer summaries|Customer summary]] retains Go Plus and no longer lists scheduled Go. Repeating Resume creates no activity.
-
-| Initial state                             | Command or example event          | Verified outcome and billing change                                                                         | Activity                                              |
-| ----------------------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| End with a Free fallback                  | Select the current Plan and cycle | Verify no `cancel_at` and no period-end cancellation. Clear End and its fallback.                           | `subscription.intent_cleared`                         |
-| Scheduled Change                          | `subscription_schedule.released`  | Verify the pending Change was cleared, not applied. Keep the current assignment.                            | `subscription.intent_cleared`                         |
-| Old schedule cleared; new Change fails    | `subscribe`                       | Keep the original error code and include `previousScheduleCleared: true`. Do not restore the old schedule.  | `subscription.intent_cleared` for the old Change only |
-| Old schedule cleared; new payment pending | `subscribe`                       | Return `pending` with `previousScheduleCleared: true` when no interaction is needed. Grant no target units. | `subscription.intent_cleared` for the old Change only |
-| Clearance already accepted                | Repeat Resume                     | No provider change or new grant.                                                                            | None                                                  |
+| Situation | Outcome |
+| --- | --- |
+| Customer explicitly resumes Go, then the Go Plus upgrade fails | Go can renew. No Go Plus units. |
+| Customer requests replacement without Resume. Unexpected clearance succeeds but replacement fails. | Report that cancellation was removed, Go can renew and the upgrade failed. Do not imply rollback. |
+| End cleared after access stopped; assigned terms unverified | Report clearance. Keep access blocked until restoration qualifies. |
+| Go already ended | `NOT_FOUND`. No new purchase. |
 
 ## Renewal and payment failure scenarios
 
-Check [[subscription#Renewal and payment failure|eligibility]] separately from [[invoice#Payment attention]]. These examples assume no End or replacement cutoff. Normal allowance resets still apply.
+Apply [[subscription#Renewal and payment failure]] independently of any target.
 
-| Initial state                   | Example Stripe event            | Verified outcome and billing change                                                                                             | Activity                           |
-| ------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| Eligible assignment renews      | `customer.subscription.updated` | The bound item's period advances. Update both dates. The subscription remains `active`. Keep access and the allowance schedule. | None for renewal alone             |
-| Renewal invoice paid            | `invoice.paid`                  | Payment alone does not refill units or restart the reset schedule.                                                              | None for payment alone             |
-| Renewal payment fails           | `invoice.payment_failed`        | Subscription remains `active`. Keep access and expose the verified payment action.                                              | `invoice.attention_required`       |
-| Renewal invoice cannot finalize | `invoice.finalization_failed`   | Subscription remains `active`. Keep access and expose the corrective action.                                                    | `invoice.attention_required`       |
-| Eligible assignment             | `customer.subscription.updated` | Verify `past_due`. Stop paid access without ending the assignment.                                                              | `subscription.eligibility_changed` |
-| Same assignment, now ineligible | `customer.subscription.updated` | Verify `active`, ownership and matching terms. Restore access without a new grant.                                              | `subscription.eligibility_changed` |
-
-One delivery can establish both actionable invoice attention and an eligibility change. Record each distinct occurrence once.
+| Evidence | Outcome |
+| --- | --- |
+| Renewal invoice open; no restriction | Continue eligible access and normal resets. |
+| Go becomes ineligible while Go Plus payment is uncertain | Restrict Go. Grant no Go Plus access. |
+| Eligible Go restored after a missed reset | Use the current allowance period. Do not accumulate missed grants. |
 
 ## Failure and continuation
 
-Distinguish [[subscription#Pending payments and unknown outcomes|known pending work]] from [[billingApi#Shared errors|uncertain execution]]. A lost response does not prove failure.
+Apply [[subscription#Pending payments and unknown outcomes]]. See [[stripe#Operation identity and correlation]] for Stripe evidence.
 
-| Observation                                                                                      | Result or next step                                                                                                                      | Forbidden effect                                                                    |
-| ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| The authority has not confirmed whether it saved the selection                                   | Report `OUTCOME_UNKNOWN`.                                                                                                                | Do not dispatch the payment request.                                                |
-| Two backends start monthly Go for `org_123` before either receives a Stripe response             | Use one selection. Only one caller initiates payment.                                                                                    | Do not dispatch a second independent payment request.                               |
-| Stripe processes a direct Start. The response is lost and the default card is removed.           | Verify the original direct payment. Keep the selection open if the outcome is unknown.                                                   | Do not switch to Checkout or repeat an uncertain charge.                            |
-| Stripe may have created Checkout. The response is lost and a default card is added.              | Check retained links and Session references under [[stripe#Operation identity and correlation]]. A missing match does not prove failure. | Do not charge the card or create another Session while the outcome is unknown.      |
-| The target invoice is paid, but Stripe still shows a pending update and no interaction is needed | Return `pending`. Keep the source assignment and balances.                                                                               | Do not grant target units from invoice payment alone.                               |
-| Payment requires Customer action, but no usable continuation remains                             | Report `PAYMENT_REQUIRED`. Verify terminal failure separately before closing the selection.                                              | Do not infer closure from a missing URL.                                            |
-| Stripe applied the target, but Jazz rejected the local transaction for a confirmed conflict      | Read current facts and reevaluate under [[stripe#Remote execution and local acceptance]].                                                | Do not repeat the Stripe mutation or overwrite a successor.                         |
-| A webhook accepts the replacement before the command response arrives                            | Recognize the accepted replacement. Preserve any consumption since activation.                                                           | Do not grant again, restart the reset schedule, or repeat the replacement activity. |
+| Observation | Outcome |
+| --- | --- |
+| Two backends request monthly Go with different payment preferences | One financial obligation. Continue the authorized purchase. |
+| Direct response lost; default card removed | Reconcile the direct payment. Do not switch to Checkout. |
+| Checkout response lost; a card becomes available | Locate the original Session. No independent card charge. |
+| Invoice paid; upgrade not applied | Keep eligible Go. Return `pending` if no action is needed. |
+| Provider confirms rejection without any possible obligation | Permit a corrected purchase. |
+| Notification activates Go Plus before the command returns; Customer spends 10 of 100 units | Keep 90 units. No second replacement or activity. |

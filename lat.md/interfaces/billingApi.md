@@ -26,13 +26,15 @@ Each host task owns its methods and result shapes.
 | Buy a one-time Plan or read purchases      | [[purchase]]           |
 | Check access or report usage               | [[entitlement]]        |
 | Read invoices                              | [[invoice]]            |
-| Read saved payment methods                 | [[paymentMethod]]      |
+| List saved payment methods | [[customer#List payment methods]] |
 | Open provider self-service                 | [[openCustomerPortal]] |
 | Process webhooks or register host handlers | [[webhook]]            |
 
 Trusted `subscribe`, `cancel`, `resume`, `purchase`, `customerPortal`, `check`, and `report` calls require an existing Customer and an explicit authorized `customerId`.
 
-`cancel` and `resume` are server-only. To withdraw a scheduled End or Change without risking a new Start, use [[subscription#Resume|resume]] rather than selecting the Plan again.
+For [[entitlement#Check Feature access|Check and Report]], a missing Customer is `NOT_FOUND`. An unknown Feature is `INVALID_INPUT`.
+
+Use `cancel` to request End and `resume` to withdraw future intent on the current paid Plan. Both take `planId` without a cycle. See [[subscription#Subscription command decisions]].
 
 ## Execution surfaces
 
@@ -60,6 +62,18 @@ Call the command for the selected action:
 await billingClient.subscribe({ planId: "go", interval: "month", successUrl, cancelUrl });
 ```
 
+Request cancellation or withdraw confirmed future intent:
+
+```ts
+await billingClient.cancel({ planId: "go" });
+```
+
+```ts
+await billingClient.resume({ planId: "go" });
+```
+
+Other billing commands:
+
 ```ts
 await billingClient.purchase({ planId: "credit_pack", successUrl, cancelUrl });
 ```
@@ -85,6 +99,8 @@ Reject client roots with queries, fragments, credentials, whitespace, controls, 
 | Surface           | Method | Default path                 |
 | ----------------- | ------ | ---------------------------- |
 | Subscribe         | POST   | `/synza/api/subscribe`       |
+| Cancel            | POST   | `/synza/api/cancel`          |
+| Resume            | POST   | `/synza/api/resume`          |
 | One-time purchase | POST   | `/synza/api/purchase`        |
 | Customer portal   | POST   | `/synza/api/customer-portal` |
 | Stripe webhook    | POST   | `/synza/webhook`             |
@@ -106,11 +122,13 @@ HTTP identification resolves and authorizes the Customer. Trusted server calls b
 | Host route or server action | Complete authentication, resolution, and authorization before calling Synza.                                                        |
 | Job or webhook              | Use a trusted explicit ID or verified stored provider association; no request-identification callback is required.                  |
 
-`identify` receives the incoming `request`, action (`subscribe`, `purchase`, or `customerPortal`), and validated input. Parse JSON once; the callback must not reread the consumed body. It returns the Customer ID and optional [[customer#Customer summaries|profile]], synchronously or by Promise, or null.
+`identify` receives the incoming `request`, action (`subscribe`, `cancel`, `resume`, `purchase`, or `customerPortal`), and validated input. Parse JSON once; the callback must not reread the consumed body. It returns the Customer ID and optional [[customer#Customer summaries|profile]], synchronously or by Promise, or null.
+
+Changes that `identify` makes to its input do not change the validated command. Apply [[authorization#Host boundary]] to the actual transition. Authorize Cancel and Resume independently. An allowed `subscribe` request cannot bypass a denied cancellation.
 
 Return null for `UNAUTHENTICATED`; deny an action with `SynzaError` code `FORBIDDEN`. Unexpected callback failures become safe `INTERNAL_ERROR` responses.
 
-[[customer#Identify HTTP requests]] defines Customer initialization and identity matching. [[customer#Customer identity]] defines ID validation.
+Apply [[customer#Identify HTTP requests|first-use and profile refresh rules]] to admitted HTTP actions. Preserve the [[customerLifecycle|original native identity]] throughout execution. [[customer#Customer identity]] defines ID validation.
 
 ## Return destinations
 
@@ -122,13 +140,13 @@ Require HTTPS, except HTTP for loopback development. Reject credentials, control
 
 [[stripe#Payment route selection]] owns when Checkout requires `successUrl` and `cancelUrl`. No Checkout destinations are required for an operation that cannot use Checkout. Supplied destinations still require validation and approval even when unused. Portal calls use an approved supplied `returnUrl` or configured default.
 
-`successUrl` and `cancelUrl` are invocation inputs, not stored subscription fields. Pass approved absolute destinations to Stripe and retain the Session ID. SDK retries within that call keep the same parameters. Changed invocation URLs do not rewrite an existing Session.
+Pass approved absolute destinations to Stripe. New `successUrl` or `cancelUrl` inputs do not change an existing Session. See [[stripe#Operation identity and correlation]] for Checkout attribution.
 
 Reauthorize destinations under current policy before returning existing navigation. Refuse navigation if approval is lost. Payment processing adds no navigation-policy gate.
 
 ## Financial query pagination
 
-`listInvoices`, `listPaymentMethods`, and `listPurchases` share pagination inputs and page results.
+`listInvoices`, `listPaymentMethods` and `listPurchases` share pagination inputs and page results.
 
 On both [[billingApi#Execution surfaces]], the host [[authorization#Native data access|authorizes reads and controls which results clients receive]].
 
@@ -137,13 +155,15 @@ On both [[billingApi#Execution surfaces]], the host [[authorization#Native data 
 - Return `{ data, total, hasMore, limit, offset }`. `total` counts matching local records before pagination.
 - No matches return `data: []`, `total: 0`, and `hasMore: false`. An offset beyond the last page returns empty data with the actual total.
 
-Pagination reads accepted local state; it does not freeze that state across calls. [[invoice#List invoices]], [[paymentMethod#List payment methods]], and [[purchase#Read purchases]] define Customer scope, ordering, and visible records.
+Pagination reads accepted local state; it does not freeze that state across calls. [[invoice#List invoices]], [[customer#List payment methods]] and [[purchase#Read purchases]] define Customer scope, ordering, and visible records.
 
 ## Shared representations
 
 Server results preserve native types. Hosts own JSON encoding for their own routes.
 
-Return financial query amounts and allowance quantities as native `bigint` without server-side conversion. [[subscription#Subscription results]] defines the separate JSON-compatible interaction invoice.
+Synza validates browser command results against the public response shape before sending them. Invalid output returns a safe `INTERNAL_ERROR`. Never expose internal fields or repeat billing to repair a response. A response failure does not undo acceptance.
+
+Return financial query amounts and allowance quantities as native `bigint` without server-side conversion. [[subscription#Subscription results]] separates hosted navigation from the optional JSON-compatible interaction summary.
 
 For subscriptions and purchases, `interaction_required` means the Customer can continue the original payment under the authorized requirements. Supply a usable hosted URL or `requiredAction`. The provider defines the action type. `@synza/stripe` exports this action for Stripe SDK authentication:
 
@@ -165,9 +185,9 @@ Return a [PaymentIntent client secret](https://docs.stripe.com/api/payment_inten
 
 Promise calls reject with `SynzaError`; Effect calls fail with it; the browser SDK decodes HTTP errors into the same class.
 
-`SynzaError` exposes stable uppercase `code`, safe `message`, and optional received HTTP `status`. No subclass hierarchy is required. HTTP error bodies have the shape `{ code: string, message: string, previousScheduleCleared?: true }`. Exclude credentials, raw internal failures, and unfiltered provider errors.
+`SynzaError` exposes stable uppercase `code`, safe `message`, and optional received HTTP `status`. No subclass hierarchy is required. HTTP error bodies have the shape `{ code: string, message: string }`. Exclude credentials, raw internal failures, and unfiltered provider errors.
 
-For [[subscription#Replace a scheduled change|schedule replacement]], preserve `previousScheduleCleared: true` when present on the result or `SynzaError`. Include it in HTTP JSON and preserve it when the browser SDK decodes the response. A missing field does not prove the old schedule is still active.
+For a failed or uncertain [[subscription#Replace a scheduled change|replacement]], the safe message must distinguish confirmed effects from unresolved commitments. A Customer summary alone cannot establish the outcome.
 
 | HTTP status | Code                     | Meaning                                                                    |
 | ----------- | ------------------------ | -------------------------------------------------------------------------- |

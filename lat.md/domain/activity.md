@@ -1,6 +1,6 @@
 # Billing activity
 
-Reviewed scope: operator-first inspection, basic activity metrics, and 14 durable activity kinds. Metric definitions, read APIs, and dashboard deployment remain separate decisions.
+Reviewed scope: operator-first inspection, basic activity metrics, and durable activity kinds. Metric definitions, read APIs, and dashboard deployment remain separate decisions.
 
 ## Contents
 
@@ -35,7 +35,7 @@ Inspection explains billing without initiating provider work or changing access.
 
 | Action                   | Business result                                                           | Owning contract                                                                                    |
 | ------------------------ | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Inspect current billing  | Read Customer, assignment, allowance, and provider-observation summaries. | [[customer#Customer summaries]], [[invoice#List invoices]], [[paymentMethod#List payment methods]] |
+| Inspect current billing | Read Customer, assignment, allowance, invoice and payment method summaries. | [[customer#Customer summaries]], [[invoice#List invoices]], [[customer#List payment methods]] |
 | Inspect billing activity | Read selected retained occurrences with their scope and coverage limits.  | [[activity#Activity records]], [[activity#Activity inspection]]                                    |
 | Inspect activity metrics | Read defined counts from current records or retained occurrences.         | [[activity#Activity metrics]]                                                                      |
 
@@ -64,11 +64,10 @@ One activity record describes one selected occurrence, not the latest state of a
 - Retain `recordedAt`, applicable original native identities, and selected historical details. Keep recording time distinct from business-effective time; unknown effective time remains unknown.
 - Within retained coverage, a later occurrence adds a record rather than rewriting an earlier outcome.
 - Corrections distinguish what Synza accepted from later evidence. Their representation remains unselected; they do not backdate access or repeat billing.
-- Reentry must not duplicate one occurrence. A separate processing attempt is not necessarily a duplicate occurrence.
-- Deduplicate the actual accepted transition, verified source occurrence, or recorded processing failure. Repeated eligibility changes and future intents remain distinct occurrences; `(kind, resource)` is not unique.
-- Keep raw provider payloads and credentials out of activity details. [[webhookProcessing#Retention and removal]] defines receipt diagnostics.
+- Deduplicate the accepted transition. Repeated eligibility changes and future intents remain distinct occurrences; `(kind, resource)` is not unique.
+- Keep raw provider payloads and credentials out of activity details.
 
-The selected kinds do not include every profile update, usage deduction, read, or processing attempt.
+The selected kinds do not include every profile update, usage deduction or read.
 
 Use the existing activity table and columns. The selected kinds require no additional table, column, or universal occurrence key.
 
@@ -76,24 +75,21 @@ Use the existing activity table and columns. The selected kinds require no addit
 
 Core decides which accepted occurrence requires activity. The adapter verifies provider facts; decoding incoming facts does not itself create activity.
 
-The first 12 kinds describe accepted core changes. `invoice.attention_required` describes a verified observation. `webhook.processing_failed` describes a confirmed processing failure.
+Activity records selected Customer, Subscription and Purchase changes.
 
 | Kind                               | Capture boundary and safe details                                                                                                                                                                       |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `customer.created`                 | Accept native Customer creation; retain its original native identity. Profile updates are not creation.                                                                                                 |
 | `customer.deleted`                 | Accept operational deletion; retain the original native Customer identity without restoring its lookup.                                                                                                 |
-| `catalog.plan_version_published`   | Accept readiness for one exact Plan version; retain Plan/version identity. Publication is not globally atomic across versions.                                                                          |
 | `subscription.activated`           | Accept a new assignment through Start, default, or fallback; retain assignment, exact version, and applied cycle when recurring.                                                                        |
 | `subscription.replaced`            | Accept source replacement and target activation together; retain both assignment identities and exact versions. Emit one replacement, not additional activation and ending records for the same change. |
 | `subscription.change_scheduled`    | Accept confirmed future Plan or same-assignment cycle intent; retain the source, exact target/version or cycle, and agreed boundary.                                                                    |
 | `subscription.end_scheduled`       | Accept confirmed future End; retain the assignment and verified boundary. Scheduling is not termination.                                                                                                |
 | `subscription.intent_cleared`      | Accept clearance of confirmed future intent through Resume, supersession, or verified clearance; retain the cleared intent and assignment.                                                              |
-| `subscription.selection_closed`    | Close an unactivated, nonconfirmed pending target; retain selection identity and safe closure reason. Infer neither refund nor nonpayment. Confirmed future intent uses `subscription.intent_cleared`.  |
+| `subscription.cycle_changed` | Accept a new billing cycle on the same assignment. Retain the assignment and previous and applied cycles. |
 | `subscription.eligibility_changed` | Accept verified eligible/ineligible transition on the same assignment; retain previous and accepted eligibility. Not every provider status update or clock cutoff is such a transition.                 |
 | `subscription.ended`               | Accept verified terminal ending; retain the assignment and safe terminal reason. `unpaid` and cutoff passage alone are not terminal evidence. Replacement uses its single replacement record.           |
 | `purchase.accepted` | Retain Purchase identity, exact Plan version and purchased quantity. Quantity must remain available after Customer deletion removes the Purchase. |
-| `invoice.attention_required`       | Verify payment failure, required authentication, or finalization failure with an actionable outcome; retain invoice/source reference, condition, and safe action type.                                  |
-| `webhook.processing_failed`        | Accept confirmed failure only for an unprocessed event; retain receipt/source reference and safe failure category. Unknown acceptance is not failure.                                                 |
 
 There is no automatic raw-webhook-to-kind map. One delivery can produce no selected occurrence or several distinct accepted changes. Commands and provider-free operations also produce activity.
 
@@ -101,25 +97,19 @@ For [[subscription#Cancel and move to Free]], an explicitly selected Free Plan i
 
 [[storage#Activity acceptance]] owns atomic capture and duplicate safety for selected accepted-change records.
 
-Invoice attention records the first verified observation of each actionable condition per invoice within retained coverage. A different condition adds a record. Another attempt, action, or recurrence of the same condition does not. This is not a payment attempt history. Store the invoice ID and safe action type, not raw payment or authentication URLs.
-
-[[webhookProcessing#Failure and continuation]] owns conditional failure recording and failure-history limits.
-
 ## Acceptance and failures
 
-Mutable receipts under [[webhookProcessing]] track processing ownership and the latest outcome, not complete attempt history or proof of a billing change. The activity log does not replace them.
+[[webhookProcessing#Failure and continuation|Webhook diagnostics]] are operational state, not Activity.
 
 [[webhook#Register handlers|Host handlers]] are best-effort callbacks. They can be lost and provide no durable history; they are not the activity capture path.
 
-Current invoice and method observations retain their existing replacement rules under [[invoice#Synchronize invoice observations]] and [[paymentMethod#Synchronize saved payment methods]]. Their display updates do not rewrite retained occurrences.
+Invoice and payment method display updates neither create nor rewrite retained occurrences.
 
 ## Activity metrics
 
 Define each metric from an explicit population, source, and window before adding it.
 
 Current counts use current records. Historical counts use retained occurrences with known capture coverage. Missing history is not zero.
-
-Use `attemptCount` to diagnose repeated processing. It counts accepted claims, not deliveries or failures. No webhook count proves payment, access, or an accepted change.
 
 No metric catalog or stored aggregates are selected. Basic metrics do not reintroduce financial-growth reporting.
 
@@ -144,7 +134,6 @@ These scenarios apply the selected kinds without adding billing authority or com
 | Activation is selected for capture and accepted       | Preserve the activation record and related billing changes together.                                                                              |
 | A required accepted-change record cannot be preserved | Do not claim successful local acceptance. Remote provider effects remain a separate boundary.                                                     |
 | A delivery repeats an activation selected for capture | Add no second activation record or allowance grant.                                                                                               |
-| A captured processing failure is followed by success  | The receipt shows the latest success; retained failure activity remains unchanged. A cleared receipt failure cannot reconstruct missing activity. |
 | A webhook is processed without a billing change       | Do not label processing completion as activation or payment.                                                                                      |
 | Current invoice or method details change              | Refresh current observations under their existing rules; do not silently change the meaning of retained activity.                                 |
 | Later evidence corrects a recorded observation        | Distinguish the correction from an accepted transition. Do not backdate access.                                                                   |
@@ -153,10 +142,9 @@ These scenarios apply the selected kinds without adding billing authority or com
 | A retained record ages                                | Age alone does not cause automatic expiry.                                                                                                        |
 | A dashboard read or callback fails                    | Billing and required activity stay accepted. Repeat no billing work to repair the display.                                                        |
 | A replacement activates a target and ends its source  | Capture one `subscription.replaced`, not extra activation and ending records for that change.                                                     |
-| A pending unconfirmed target closes                   | Capture `subscription.selection_closed`; infer no refund or nonpayment.                                                                           |
-| Resume or supersession clears confirmed future intent | Capture `subscription.intent_cleared`, not pending-selection closure.                                                                             |
-| A verified invoice attention occurrence repeats       | Capture it once with a safe actionable reference; invoice display conversion is independent.                                                      |
-| Receipt failure acceptance is unknown                 | Record no confirmed failure. A later success must not rewrite an earlier retained failure.                                                        |
+| A pending unconfirmed target closes | No commercial transition for closure alone. |
+| A scheduled cycle takes effect | Capture `subscription.cycle_changed`, not activation or replacement. |
+| Resume or supersession clears confirmed future intent | Capture `subscription.intent_cleared`. |
 
 ## Contract owners
 
@@ -164,9 +152,9 @@ Activity inspection does not create another billing policy or acceptance path.
 
 | Concern                                | Owner                                                                                              |
 | -------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Current summaries                      | [[customer#Customer summaries]], [[invoice#List invoices]], [[paymentMethod#List payment methods]] |
+| Current summaries | [[customer#Customer summaries]], [[invoice#List invoices]], [[customer#List payment methods]] |
 | Selected history and activity reads    | [[activity#Activity inspection]]                                                                   |
-| Current provider observations          | [[invoice#Synchronize invoice observations]], [[paymentMethod#Synchronize saved payment methods]]  |
+| Current provider observations | [[invoice#Synchronize invoice observations]], [[customer#Observe saved payment methods]] |
 | Customer identity and deletion         | [[customer]], [[customerLifecycle]]                                                                |
 | Assignment and allowance decisions     | [[subscription]], [[entitlement]]                                                                  |
 | Atomic activity capture                | [[storage#Activity acceptance]]                                                                    |

@@ -42,7 +42,7 @@ Before accepting replayable work, verify Stripe's signature over the exact recei
 
 Retain the verified bytes and their binding to event identity, endpoint, Stripe account, and mode. Protect that evidence against unauthorized creation, replacement, or modification in storage and transport.
 
-Relay delivery and replay use the original signed request bytes, not the [[webhookProcessing#Retention and removal|normalized receipt payload]].
+Relay delivery and replay use the original signed request bytes.
 
 Authenticate and authorize relay reads, WebSocket connections, retry requests, and result updates for the owning device, account, and mode. Support device-token revocation. A device token authorizes relay operations; it does not prove Stripe origin or authorize creation of verification evidence.
 

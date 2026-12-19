@@ -11,6 +11,7 @@ Read the trust boundary, then follow the owning contracts.
   - [Domain building blocks](#domain-building-blocks)
 - [Application composition](#application-composition)
 - [Provider coordination](#provider-coordination)
+  - [Provider facts and local reads](#provider-facts-and-local-reads)
 - [Failures and diagnostics](#failures-and-diagnostics)
 - [Jazz and deployment boundaries](#jazz-and-deployment-boundaries)
 - [Allowance responsibility](#allowance-responsibility)
@@ -52,14 +53,14 @@ Use these questions to choose the building blocks an operation needs. They do no
 
 Start with the required outcome. Specify a technical mechanism only when the guarantee depends on it. Distinct failure causes can require the same billing decision.
 
-For example, a command retry and a second webhook can both confirm the same payment. Both paths check the assignment ID in the transaction that grants allowances. A webhook receipt identifies an event, not an activation. See [[subscription#New subscriptions#Activation]] and [[webhookProcessing#Receipt and effect acceptance]].
+Engineering guidance: read each required fact once per consistency boundary. Read it again only if it can change and the change affects the decision. A database retry cannot refresh external evidence.
 
 | Axis                | Question                           | Examples                                                                |
 | ------------------- | ---------------------------------- | ----------------------------------------------------------------------- |
 | Responsibility      | Who owns these rules and outcomes? | Customers, Catalog, Subscriptions, Allowances                           |
 | Code role           | What does the code do?             | Model and rules, orchestration, storage, boundary adaptation            |
 | Operation type      | What work is performed?            | Command, query, observation, reconciliation                             |
-| Technical primitive | What mechanism supports the work?  | Serializable transaction, receipt, request step, claim, revision, scope |
+| Technical primitive | What mechanism supports the work?  | Serializable transaction, receipt, request step, revision, scope |
 
 | Concept                 | Use in Synza                                                                                                                                                                                                     |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -71,7 +72,7 @@ For example, a command retry and a second webhook can both confirm the same paym
 | Projection              | A stored read model derived from accepted changes. Add one only for a specific read requirement. Specify replay and delivery guarantees separately.                                                              |
 | Policy                  | A business rule. Use pure functions for decisions. Handle event-triggered execution separately.                                                                                                                  |
 | API                     | Caller-facing input, result, and error contracts over shared operations. Domain topics own operation contracts; [[billingApi]] owns shared calling rules.                                                        |
-| Observation             | Obtain and record selected provider facts without requesting a provider mutation. Identity and ownership checks do not make an observation proof of settlement or access. See [[invoice]] and [[paymentMethod]]. |
+| Observation             | Obtain and record selected provider facts without requesting a provider mutation. Identity and ownership checks do not make an observation proof of settlement or access. See [[invoice]]. |
 | Evidence                | Facts used to establish a specific claim, such as applied terms or an accepted provider payment outcome. [[stripe#Verification by operation]] owns Stripe evidence requirements.                                 |
 | Verification            | Check whether evidence establishes the required claim. Observations also require verification of identity, ownership, and completeness.                                                                          |
 | Reconciliation          | Compare provider facts with local billing state and determine permitted local changes. See [[stripe#Remote execution and local acceptance]] and [[webhookProcessing]].                                           |
@@ -85,7 +86,7 @@ An observation can refresh local facts. Specify the direction of each synchroniz
 
 Organize code around complete operations. Separate business decisions, dependencies, provider evidence, and local acceptance.
 
-- `synza` owns public methods, HTTP ingress, application workflows, billing decisions and Jazz acceptance. Its billing rules use no provider SDK types, credentials, or notification variants.
+- `synza` owns public methods, HTTP ingress, request resolution, local workflows and billing acceptance rules. Integrations coordinate paid execution and compose Core operations with provider records in one Jazz transaction. Core uses no provider SDK types, credentials, or notification variants.
 - The host supplies one payment provider. `synza` defines operation contracts and does not import an integration. `@synza/stripe` uses `synza/provider` and owns Stripe requests, verification, webhook processing and provider records.
 - The integration combines the table declarations. The coordinator passes one Jazz transaction to billing and provider operations for [[storage#Acceptance composition]]. Neither participant opens a nested transaction.
 - Entry points adapt authorized inputs and results for shared operations. Trusted calls do not depend on automatic HTTP setup.
@@ -108,7 +109,7 @@ A database retry cannot refresh provider facts. See [[storage#Jazz transaction a
 
 The [[runtime#Runtime lifetime|runtime]] acquires stable dependencies in one scope. The private `BillingContext` makes them available to shared operations. Pass each call's facts, transactions, evidence, and mutable progress explicitly. Keep them out of shared state. Preserve the call's tracing, interruption, and execution context.
 
-Keep dependencies acyclic. Core completion does not call selection; provider synchronization reads accepted Customer facts rather than invoking Save. Notifications use read-only summaries rather than maintenance queries or configured facades.
+Keep dependencies acyclic. Core completion does not call selection; provider synchronization reads accepted Customer facts rather than invoking Save. [[webhook#Handler execution|Notifications]] use accepted values or read-only summaries, not maintenance queries or configured facades.
 
 Promise and Effect methods call the same billing operation. When a caller supplies a transaction, package APIs must use it instead of starting another.
 
@@ -116,25 +117,40 @@ Declaration entry points preserve the same declaration meaning under [[catalog]]
 
 ## Provider coordination
 
-Core selects the billing result. Integrations verify provider facts and check whether the provider supports the request. Never substitute a different billing outcome for an unsupported request.
-
-Core calls provider operations explicitly. Preparation returns facts, not a deferred remote operation. Verified evidence can supply a transaction-local writer for provider records. That writer cannot make remote calls or select the business outcome.
+Core owns commercial decisions and local acceptance. Integrations establish provider support, execute authorized changes, verify evidence and reconcile uncertain outcomes. Never substitute a different outcome for an unsupported request.
 
 Rely on documented provider guarantees for the configured API version and mode. Verify the facts Synza needs to accept a result or recover safely. Add an independent runtime check only when it changes a Synza decision and prevents a concrete business failure.
 
 Catalog continuation follows [[catalogPublication#Continuation and concurrency]]. Customer synchronization and removal follow [[customerLifecycle]] and [[stripe#Customer synchronization]].
 
-Paid Start supports direct payment and Checkout. [[stripe#Payment route selection]] owns route selection. Changes use direct updates or schedules. Verify applied target facts before local activation.
+| Subscription responsibility | Owner |
+| --- | --- |
+| Permitted transition and consent | [[subscription#Subscription command decisions]], [[authorization#Host boundary]] |
+| Financial safety and uncertainty | [[subscription#Pending payments and unknown outcomes]] |
+| Stripe capabilities, ownership and payment evidence | [[stripe#Subscription operations]], [[stripe#Verification by operation]] |
+| Local consistency across commands, deliveries and reconciliation | [[storage#Acceptance composition]] |
 
-[[subscription#Replace a scheduled change]] owns replacement of an existing Change schedule. [[subscription#Change a Plan#Change with pending End]] owns the pending-End refusal and Resume prerequisite; [[stripe#Subscription operations]] owns provider execution.
-
-Verify resource identity, Customer ownership, and applicable terms through the configured provider. Stripe account/environment selection follows [[stripe#Integration scope and API version|host configuration]]. Metadata alone cannot establish ownership.
-
-Recheck current ownership, source and target assignments, and relevant state during acceptance. Delayed delivery must not overwrite a successor. Local assignment, end, and allowance changes remain atomic and duplicate-safe.
+Stripe account and environment selection follow [[stripe#Integration scope and API version|host configuration]].
 
 Provider calls and local acceptance are separate. An unknown remote outcome can require operator or provider correction. Existing stored evidence requires an approved transition before removal.
 
 [[catalogPublication]] owns publisher coordination, [[customerLifecycle]] owns Customer creation and removal, and [[webhookProcessing]] owns receipt completion and delivery-driven processing.
+
+### Provider facts and local reads
+
+A local read model can serve provider-owned facts without making Core the authority for them. Provider ownership does not require a remote request for every read.
+
+| Decision or fact | Authority | Local use |
+| --- | --- | --- |
+| Payment execution and settlement | Provider | The integration verifies payment evidence against the authorized terms. |
+| Payment observations | Provider | The integration retains facts needed for a specific read or decision. |
+| Payment preference | Provider | Follow [[stripe#Payment route selection]]. A method selected for one payment is not an independent default. |
+| Purchase fulfillment | Core | [[purchase#Read purchases]] reports local acceptance, not live payment status. |
+| Subscription activation | Core | Apply [[subscription#New subscriptions#Activation]] to verified evidence. |
+| Invoice facts | Provider | Serve local summaries as defined in [[invoice]]. They do not prove payment. |
+| Uncertain payment outcomes | Provider for execution, Core for acceptance | The integration reconciles provider evidence with local intent. |
+
+For each retained observation, define its source, how it is updated and what invalidates it. Reuse it when it meets the decision's evidence and freshness requirements. If evidence is missing, insufficient, conflicting or stale, obtain fresh evidence before relying on it. Local-only reads must not trigger reconciliation.
 
 ## Failures and diagnostics
 

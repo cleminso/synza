@@ -19,11 +19,9 @@ Accept deductions against the effective current-period allowance at the Jazz aut
 
 For `check()`, evaluate eligibility, terms, balances, and due resets together. Include changes the authority accepted before the check began. For example, if another client revoked access, a stale local copy cannot grant it. A check consumes and reserves nothing.
 
-Read Customer identity, source eligibility, applicable cutoffs, retained terms, and allocation accounting through the accounting transaction. Boolean reports use the same eligibility checks but change no accounting.
+Trust [[entitlement#Grant allocations|accepted grant terms]]. Evaluate Customer identity, effective start, eligibility, cutoffs and accounting together. Boolean reports change no accounting.
 
-Use accepted source eligibility and the exact Feature inclusion. Purchase and Subscription establish the commercial terms when granting access. Do not revalidate prices or repeat [[subscription#New subscriptions#Billing cycle selection|billing cycle selection]] during checks, reports or summaries.
-
-Skip balance and reset checks for confirmed ineligible sources. Do not treat missing or conflicting [[entitlement#Check Feature access|source facts]] as proof of ineligibility.
+Exclude permanently ended assignments from ordinary evaluation without deleting accounting history. Skip accounting for confirmed ineligible sources. Missing or conflicting [[entitlement#Check Feature access|source facts]] do not establish ineligibility.
 
 Use one decision instant for eligibility and due periods in each acceptance attempt. Read UTC time from the [[deployment#Synza deployment#Supported targets|executing backend]] during the attempt. Do not use the caller's timestamp or request arrival time.
 
@@ -68,33 +66,9 @@ Reject invalid clock/accounting state without destructive rewinds. In particular
 
 ## Stored period marker
 
-For resetting allocations, `nextResetAt` is the end of the stored accounting period. Purchased units have no reset marker. [[entitlement#Check Feature access]] owns source integrity; [[entitlement#Combine subscription and purchased units]] owns spending order.
+Start metered allocations at the accepted limit. Require a balance between zero and that limit. Only recurring allowances have an accounting period.
 
-Each metered allocation requires the source inclusion's immutable `limit` and a `balance` within `0 ≤ balance ≤ limit`. Require `nextResetAt` for resetting allocations. Reject it for purchases.
-
-For example, if an accepted purchase grants 10 units but the balance is 11, fail without writes. Do not clamp the balance.
-
-For resetting allocations, initialize the balance to the limit and the marker to the first reset boundary. Use the source inclusion's reset interval and the assignment's accepted activation anchor.
-
-Calculate the current period and its next boundary from the original assignment activation and immutable reset interval under [[entitlement#Reset recurring allowances]]. Validate that the stored marker is an exact boundary after activation.
-
-| Stored marker versus the current period's next boundary | Result                                                                                                     |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| Equal                                                   | Preserve the stored balance.                                                                               |
-| Earlier                                                 | Use `limit` as the effective balance. Accept any marker advancement with the deduction or persisted reset. |
-| Later                                                   | Reject the future accounting state without mutation.                                                       |
-
-At an exact boundary, the new period has started. Calculate missed periods directly from the original anchor, not by adding intervals to a previously clamped marker.
-
-Return an operational error for invalid, noncanonical, future, or unrepresentable accounting state without writes. This is not an insufficient-balance refusal.
-
-Checks, summaries, and refused reports need not persist a due reset. Eligible allocations use the effective current-period balance; [[entitlement#Handle subscription changes]] owns restoration and links to replacement rules.
-
-Verify a due reset with two independent Jazz clients. Start with one allocation, limit 100, and stored balance 40. Keep both reports in the new period.
-
-1. Client A reports 10. Client B verifies stored balance 90 and the next reset boundary.
-2. Client B checks access and sees 90. It reports 10.
-3. Client A verifies stored balance 80 and the same reset boundary.
+Require a valid period on the [[entitlement#Reset recurring allowances|original schedule]]. Preserve the current period's balance. For an earlier period, use the full current allowance. Reject invalid, future or unrepresentable accounting without writes. Never clamp or rewind.
 
 ## Compatibility boundary
 

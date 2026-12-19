@@ -1,10 +1,10 @@
 # Publish the catalog
 
-The host publishes declared offers. New purchases and Free defaults use matching ready terms; existing billing keeps its captured terms.
+The host runs `push` to make declared offers available. [[catalog#Publish and update Plans#Purchase selection]] governs ordinary selection.
 
 ## Contents
 
-Run `push` after declaring offers; retry it to finish interrupted publication.
+Publication can succeed for some choices and fail for others.
 
 - [Before push](#before-push)
 - [Publish offers](#publish-offers)
@@ -13,44 +13,35 @@ Run `push` after declaring offers; retry it to finish interrupted publication.
 
 ## Before push
 
-The host supplies declarations, configured currency, prepared compatible storage, and a Stripe destination for paid offers.
+Use the shared [[runtime#Integration configuration and lifecycle#Catalog publication configuration|publication configuration]]. Follow [[cli#Storage authorization and preview]] for storage preparation.
 
-The [[catalog#Register Plans|example catalog]] publishes Free, Go, Go Plus, and the credit pack. Only the three paid offers need Stripe mappings.
-
-Prepare and authorize storage under [[cli#Setup paths]] and [[cli#Storage authorization and preview]]. Preview and approve catalog mutation under [[stripe#Configuration and preview]].
+Preview the store, provider destination, normalized terms, matching versions, choice readiness and known refusals. Preview makes no catalog or provider writes. It does not reserve a version or guarantee readiness.
 
 ## Publish offers
 
-Local retention precedes Stripe synchronization. Publication is not one atomic operation.
+Obtain approval after preview, including [[cli#Non-interactive approval]] for unattended runs. Recheck relevant facts after approval. Refuse invalid configuration, invalid declarations and retained Feature conflicts before catalog or provider writes.
 
-1. Validate and normalize declarations.
-2. Check retained Features under [[catalog#Validate declarations]].
-3. Compare each Plan with its latest retained version. Reuse unchanged versions or retain new ones.
-4. Synchronize paid versions with Stripe. Free versions need no Stripe resources.
-5. Accept missing provider mappings and determine version readiness.
-6. Report complete, partial, or uncertain publication.
-
-[[catalog#Publish and update Plans#Plan versions]] owns version changes. [[catalogPublication#Acceptance boundaries]] owns acceptance; [[stripe#Catalog publication]] owns provider synchronization.
+Publish Free offers locally. For paid offers, the integration supplies the billing references under [[catalogPublication#Acceptance boundaries]].
 
 ## Handle partial results and retry
 
-Report complete success only if every requested version is ready and all required checks in this `push` pass. Distinguish stored readiness from failed or uncertain publication. Report [[stripe#Display metadata|display synchronization]] separately.
+Report each requested offer and billing choice. Distinguish the result of this attempt from accepted readiness.
 
-Rerun `push` to finish missing mappings, even when declarations are unchanged. Preserve accepted progress under [[stripe#Catalog publication#Interrupted push]].
+| Outcome | Report |
+| --- | --- |
+| All requested choices are ready and required checks passed | Complete. |
+| A required operation failed | Identify the failure and any ready choices. Do not report complete success. |
+| A required outcome is unknown | Identify the uncertain work separately from confirmed results. |
+| Only a display update failed or is uncertain | Report it separately. Commercial readiness is unchanged. |
+
+Rerun `push` with the same declarations to finish missing work. See [[catalogPublication#Continuation and concurrency]].
 
 ## Acceptance scenarios
 
-Publication can fail after storage preparation or partial provider progress.
+The host can act on partial results without repeating accepted work.
 
-| Scenario                                                                       | Expected observation                                                                                                                                                                                      | Rule owner                                                                              |
-| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Push valid Free and paid Plans | Save complete terms, synchronize required Stripe resources, and make ready versions available for new purchases. Existing assignments stay unchanged. Free-only publication needs no Stripe resources. | [[catalog#Publish and update Plans#Purchase selection]], [[stripe#Catalog publication]] |
-| Push unchanged or changed declarations                                         | Reuse unchanged versions; retain new versions for changed terms. Name-only changes do not create versions or replace Prices.                                                                              | [[catalog#Publish and update Plans#Plan versions]], [[stripe#Display metadata]]         |
-| Push invalid declarations or removed configuration                             | Refuse clearly before catalog writes or Stripe mutation; preserve existing state.                                                                                                                         | [[catalog#Validate declarations]], [[stripe#Configuration and preview]]                 |
-| Run catalog-only preview or decline publication                                | Make no catalog or Stripe writes. Authorized storage preparation can publish the prepared Jazz schema, permissions, and migrations; catalog cancellation does not undo it.                                | [[stripe#Configuration and preview]], [[cli#Storage authorization and preview]]         |
-| One Plan's Stripe creation fails | Report partial or uncertain publication. Independent versions can become ready; preserve prior readiness and confirmed progress. | [[catalog#Publish and update Plans#Purchase selection]] |
-| Go is ready. Its Price is archived in Stripe. | Reuse the mapping without a Price read. Publication does not guarantee Checkout will succeed. | [[stripe#Catalog publication]] |
-| Rerun after failure or an uncertain response | Complete missing mappings even with unchanged declarations. Preserve accepted mappings and captured terms. | [[stripe#Catalog publication#Interrupted push]] |
-| Product name synchronization fails                                             | Report the display failure separately from commercial readiness.                                                                                                                                          | [[stripe#Display metadata]]                                                             |
-
-See [[catalog#Examples]] for declaration matching and defaults, [[stripe#Catalog publication#Verification examples]] for provider checks, and [[catalogPublication#Verification examples]] for response loss and competing publishers.
+| Scenario | Expected outcome |
+| --- | --- |
+| Decline after authorized storage preparation | Keep prepared storage. Make no catalog or provider changes. |
+| Monthly succeeds, annual fails | Report partial publication. Monthly remains selectable. Retry the missing annual choice. |
+| One paid Plan fails alongside an independent Free Plan | Keep the accepted Free offer available. |

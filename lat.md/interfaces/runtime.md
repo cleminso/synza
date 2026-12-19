@@ -83,6 +83,8 @@ Release a SQLite directory from the application before standalone publication op
 
 Integration packages use `synza/provider` from the [export map](../../packages/synza/package.json). The server instance owns HTTP ingress. `synza/schema` exposes billing tables and permissions. `@synza/stripe/schema` combines them with Stripe tables and permissions.
 
+The payment provider supplies the schema for its public [[billingApi#Shared representations|payment action]]. Response validation does not replace verification of the payment.
+
 Binding and runtime internals remain private. Test aliases are not package APIs or plain-Node aliases. Production uses native package resolution; workspace resolution does not prove installed-package compatibility.
 
 ## Storage support and compatibility

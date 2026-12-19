@@ -160,7 +160,7 @@ Storage deployment authorization precedes initialization. Catalog confirmation d
 
 Native Jazz initialization publishes the prepared schema, permissions, and migrations. Retry interrupted initialization with the same prepared bundle. Failure does not prove that storage preparation was undone.
 
-A catalog-only preview follows [[stripe#Configuration and preview]]. It can still publish the prepared Jazz schema, permissions, and migrations. Disclose possible storage writes before invocation. Catalog cancellation does not undo storage preparation.
+A catalog-only preview follows [[publishCatalog#Before push]]. It can still publish the prepared Jazz schema, permissions, and migrations. Disclose possible storage writes before invocation. Catalog cancellation does not undo storage preparation.
 
 ## Non-interactive approval
 

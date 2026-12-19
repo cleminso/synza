@@ -157,22 +157,16 @@ The [Better Auth adapter](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57
 
 ## Acceptance composition
 
-Core completion stages the complete core billing change in its supplied transaction. Staged values are not accepted outcomes until the authority confirms the enclosing transaction.
+Accept each billing change with its related provider facts, accounting and [[storage#Activity acceptance|required activity]]. Staged changes are not accepted until the authority confirms them.
 
-For provider-led completion, the adapter can own the enclosing transaction:
+| Risk | Required protection |
+| --- | --- |
+| Competing selections | Respect [[subscription#New subscriptions#Plan selection]] and [[subscription#Pending payments and unknown outcomes]]. Exclusive occupancy alone does not prevent duplicate charges. |
+| Customer deletion, reassignment or new intent | Accept only evidence that still applies to the same owner and agreement. Protect successors and independently verified restrictions. |
+| Concurrent observations | Older evidence must not reverse a newer verified outcome, even when verification confirmed an unchanged value. Refresh stale facts if still needed. |
+| Duplicate completion | Do not repeat grants, deductions or activity. Notification processing also follows [[webhookProcessing#Receipt and effect acceptance]]. |
 
-1. Recheck native Customer identity, provider ownership, current source and target, and relevant state.
-2. For notification processing, recheck receipt identity and status before staging core or financial effects.
-3. Call core completion with normalized action-specific evidence.
-4. Stage applicable provider facts using the core result.
-5. Preserve required activity records with the related business change.
-6. For notification processing, stage receipt completion in the same transaction.
-
-Core rereads Customer identity, source/successor identity, occupancy, timing, and eligibility. It stages related assignment, end, and allowance changes together. The adapter does not reconstruct core billing policy from separate writes.
-
-Transaction-local contributions open no hidden transaction and call no provider. Prepare external evidence outside conflict retries. Reacquire stale evidence when required; rerunning database code does not make an old provider observation fresh.
-
-No local transaction spans Stripe work. Commands and notifications can share verification and acceptance without sharing permission to initiate provider mutations. [[webhookProcessing#Receipt and effect acceptance]] owns atomic receipt completion; unknown acceptance does not authorize recording failure.
+Keep provider calls outside local transactions and database retries. A local conflict does not reverse a remote effect. Unknown acceptance does not establish failure.
 
 ## Operation acceptance owners
 
@@ -180,20 +174,14 @@ Workflow topics define atomic groups and continuation. The following safeguards 
 
 | Operation              | Required boundary and owner                                                                                                                                                                                                      |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Save                   | [[customerLifecycle#Save acceptance]] accepts uniqueness, profile, defaults, assignments, and allocations together. Ordinary indexes alone do not prove uniqueness.                                                              |
+| Save | [[customerLifecycle#Save acceptance]] distinguishes atomic creation from existing profile updates. |
 | Delete                 | [[customerLifecycle#Delete acceptance]] confirms provider cleanup, then atomically deletes local operational records. Logical deletion proves no physical purge from history or backups.                                         |
 | Publication            | [[catalogPublication#Acceptance boundaries]] separates terms, mappings, and readiness without a transaction across Stripe.                                                                                                       |
-| Selection              | Check eligibility and occupancy under [[subscription#New subscriptions#Plan selection]]. Confirm pre-dispatch acceptance under [[subscription#Pending payments and unknown outcomes]]. No durable admission journal is required. |
+| Selection              | [[subscription#New subscriptions#Plan selection]] defines commercial terms and occupancy. |
 | Purchase | [[purchase#Buy a Plan]] owns intent identity. [[purchase#Accept payment]] owns payment attribution and atomic fulfillment. |
 | Selection completion   | Recheck eligibility and conflicts; accept related assignment, end, allowance, and required activity together. [[subscription#Replace a scheduled change#Scheduled activation]] owns delayed activation.                          |
 | Consume and Reset      | [[allowance]] validates eligibility and effective current-period balances when accepting full-or-zero deductions.                                                                                                                |
-| Provider notifications | [[webhookProcessing]] accepts receipt checks, related local effects, and receipt completion atomically; conditional failures have their own acceptance boundaries.                                      |
-
-Concurrent local selections must not both accept an exclusive slot. Check current assignments and confirmed future intent under [[subscription]]. Local uniqueness alone does not enforce [[subscription#Pending payments and unknown outcomes|single payment initiation for concurrent Start calls]].
-
-Provider-free selection accepts related assignment and accounting changes together. Scheduling records confirmed future intent without early target access or source end. Schedule replacement releases the provider-owned schedule before the new Change; failure does not restore it.
-
-Uncertain Save must confirm the original native/public identity, profile, and attempted default identities before reporting success. It cannot switch Customer identity to retry.
+| Provider notifications | [[webhookProcessing#Receipt and effect acceptance]] owns completion and related local effects. |
 
 ## Activity acceptance
 
@@ -203,17 +191,16 @@ Preserve required [[activity#Activity records|activity records]] with the author
 - Reentry and duplicate notifications must not create duplicate records for one occurrence.
 - If required activity cannot be preserved, do not claim successful local acceptance. Remote Stripe effects remain a separate boundary.
 - Reuse authoritative facts when they preserve the selected record's meaning within its retention scope.
-- Keep processing failures under [[webhookProcessing#Failure and continuation]]. Unknown acceptance must not become a failed activity entry.
 - Dashboard reads, metric calculation, callbacks, and external log delivery are not billing-acceptance prerequisites.
 - Customer deletion follows [[customerLifecycle#Delete acceptance]]. Activity retention follows [[activity#Retention and deletion]].
 
-[[activity#Activity kinds]] owns selected occurrences and invoice-attention capture. [[webhookProcessing#Failure and continuation]] owns conditional receipt failure and diagnostic capture.
+[[activity#Activity kinds]] defines which occurrences to capture.
 
 Record activity in the billing transaction, not through [[webhook#Handler delivery|host handlers]].
 
 ### Current state and activity
 
-Current tables remain billing authority. Receipts coordinate mutable processing. Activity records preserve selected occurrences; they do not drive billing through replay.
+Current tables remain billing authority. [[webhookProcessing#Retention and removal|Receipts]] record delivery outcomes and terminal evidence. Activity records preserve selected occurrences; they do not drive billing through replay.
 
 One operator view can read these sources without combining their storage or guarantees.
 
@@ -243,6 +230,6 @@ Separate amounts avoid combined-total overflow. Native field bounds, accounting 
 
 Exact accounting does not prove bounded query work. Select and verify query strategies separately from numeric representation.
 
-Preserve [[allowance#Allocation ordering|allocation ordering]] and reset boundaries. Do not load unrelated history or limit allowance to meet a storage constraint.
+Preserve [[allowance#Allocation ordering|allocation ordering]] and reset boundaries. Keep permanently ended allocations out of ordinary accounting reads. Never truncate an allowance to meet a storage constraint.
 
 Review generated indexes and supported query plans against required filters and ordering. A returned batch limit does not bound sorting or history reconstruction. Apply this review to provider lookups as well. This contract selects no numeric performance target and claims no verified query cost.

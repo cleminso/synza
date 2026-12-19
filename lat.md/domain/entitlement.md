@@ -6,6 +6,7 @@ Entitlements provide Boolean access or finite metered units from a Subscription 
 
 Use `check` to read access and `report` to evaluate access or consume units.
 
+- [Grant allocations](#grant-allocations)
 - [Check Feature access](#check-feature-access)
 - [Report access or usage](#report-access-or-usage)
 - [Results and failures](#results-and-failures)
@@ -16,6 +17,12 @@ Use `check` to read access and `report` to evaluate access or consume units.
 - [Handle failures and concurrent calls](#handle-failures-and-concurrent-calls)
 - [Acceptance scenarios](#acceptance-scenarios)
 - [Limits](#limits)
+
+## Grant allocations
+
+Accept exactly one allocation per applicable included Feature with each [[purchase#Grant access or units|Purchase]] or [[subscription#New subscriptions|Subscription]] activation. Missing and duplicate grants both violate accounting.
+
+Bind each allocation to one source, its Customer and the exact inclusion on its accepted Plan version. Establish the Feature, effective limit and reset terms once. Preserve these facts across retries and upgrades. Separate acquisitions can grant the same Feature.
 
 ## Check Feature access
 
@@ -28,11 +35,8 @@ Trusted server calls require an existing Customer. Promise and Effect surfaces s
 Reject unexpected own enumerable fields with `INVALID_INPUT` before evaluating access or deducting units. Both calls accept `customerId` and `featureId`. Only `check` accepts `required`. Only `report` accepts `amount`.
 
 - Combined access and balance are derived from source allocations, not stored as a second authoritative allocation.
-- Each Entitlement has exactly one source: a Subscription or an accepted Purchase. Reject missing or dual sources and mismatched Customer ownership.
-- Preserve the Feature identity. A Customer can hold several allocations for the same Feature; do not require Customer/Feature uniqueness.
-- Resolve subscription allocations through exactly one inclusion on the assigned Plan version. Accept at most one allocation per assignment/Feature. Purchase allocations retain their accepted purchase and exact inclusion terms.
+- Use accepted grants. Missing or conflicting source facts are operational errors, not denials.
 - Metered Features have finite allowances. Boolean Features provide access without quantity accounting.
-- Boolean allocations omit `limit`, `balance`, and `nextResetAt`.
 - [[catalog#Define Features]] and [[catalog#Include Features in Plans]] own Feature kind, accounting unit, limit, and reset interval.
 - [[subscription#Renewal and payment failure]] owns accepted paid lifecycle eligibility. Apply explicit End and replacement cutoffs. Invoice-period expiry alone does not stop access.
 - Free assignments need no payment. Pending or scheduled selections grant no early access.
@@ -42,7 +46,7 @@ Reject unexpected own enumerable fields with `INVALID_INPUT` before evaluating a
 - Keep aggregate arithmetic exact even when the combined balance exceeds the safe-number range.
 - A check reserves nothing. Another report can consume units before a later report.
 
-For `check` and `report`, a Feature is known if declared by the host or retained in the billing store. Omission does not revoke existing grants. Reject unknown IDs as invalid input. Deny access if a known Feature has no eligible allocation.
+For `check` and `report`, a Feature is known if declared by the host or retained in the billing store. Omission does not revoke existing grants. Return `INVALID_INPUT` for an unknown Feature and `NOT_FOUND` for a missing Customer. Deny access if a known Feature has no eligible allocation.
 
 ## Report access or usage
 
@@ -158,7 +162,7 @@ These cases cover combined balances, reset boundaries, and accounting order. [[r
 
 Reports and resets require no report identity, retained report decisions, or separate recovery workflow.
 
-Consumption and reset request no provider mutation, usage charge, invoice synchronization, or payment-method synchronization. Subscription eligibility follows [[stripe#Verification by operation#Lifecycle changes]]; purchased allocations follow [[purchase#Grant access or units]].
+Consumption and reset request no provider mutation, usage charge or invoice synchronization. Subscription eligibility follows [[stripe#Verification by operation#Lifecycle changes]]; purchased allocations follow [[purchase#Grant access or units]].
 
 Preserve assigned terms, allocation identities, anchors, current-period consumption, and unrelated allocations across restart and implementation changes.
 

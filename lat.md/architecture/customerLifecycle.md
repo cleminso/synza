@@ -1,43 +1,42 @@
 # Customer lifecycle
 
-Jazz accepts local Customer changes. Stripe work runs outside database retries.
+Once an operation resolves or creates a native Customer, keep that identity through retries, provider work and acceptance. Never redirect work to a replacement with the same public ID.
 
 ## Contents
 
 [[customer]] owns business outcomes. [[stripe#Customer synchronization]] owns provider requests.
 
 - [Save acceptance](#save-acceptance)
+- [Provider association](#provider-association)
 - [Delete acceptance](#delete-acceptance)
 - [Verification](#verification)
 - [Compatibility and exclusions](#compatibility-and-exclusions)
 
 ## Save acceptance
 
-One local acceptance covers Customer uniqueness, profile changes, default occupancy, assignments, and allocations.
+Accept a unique Customer, initial profile, eligible [[customer#Free defaults]], allocations and required [[storage#Activity acceptance|activity]] together. Repeated or concurrent creation must not duplicate grants, refill allowances or restart resets.
 
-Use [[storage#Jazz transaction acceptance|serializable authority acceptance]]. Concurrent Save must not duplicate Customers or defaults. Confirm acceptance before optional [[stripe#Customer synchronization]]; uncertain acceptance is not rollback.
+Confirm [[storage#Jazz transaction acceptance|local acceptance]] before reporting success or starting provider work that depends on it. An unknown outcome does not imply rollback.
 
-Bind Save to the first existing native Customer it resolves. On conflict retry, return `CONFLICT` if that Customer is missing or replaced. Do not recreate it or modify its replacement.
+On a confirmed conflict, Save may use a competing creation if it initially found no Customer. If a previously resolved Customer disappeared or changed identity, return `CONFLICT`.
 
-If Save initially finds no Customer, a retry after a confirmed conflict may use the Customer a competing Save created for the same public ID.
+## Provider association
+
+Within a provider destination, each native Customer has at most one associated provider Customer and each provider Customer has at most one native owner. No association means unlinked.
+
+Establish exclusive ownership at acceptance for a live native Customer. The association cannot change owners, be replaced or be removed independently of Customer deletion. Only an accepted association can be a financial target.
+
+Supported [[authorization#Native data access|billing workflows]] may rely on these invariants. Refuse ambiguity encountered during resolution. Recheck facts that can change the decision, including continued existence when deletion matters. Association alone never proves [[stripe#Verification by operation|financial attribution]].
 
 ## Delete acceptance
 
-Delete confirms provider cleanup before local deletion. No local transaction spans Stripe work.
+Confirm [[stripe#Customer deletion|provider cleanup]] for the original association, if present, before atomically removing local operational records. Never create, update or switch provider targets during cleanup.
 
-1. Resolve the public ID once per call. Bind the call to that native Customer and recorded association. Send no CREATE or profile UPDATE.
-2. Confirm deletion or verified absence of the exclusively associated Stripe Customer through the configured client under [[stripe#Integration scope and API version]].
-3. Recheck native identity and the recorded association. Accept core/provider record deletion in one local transaction.
-
-Within the call, repeat provider DELETE or GET only for the original association. Never select another Customer by public ID during a retry.
-
-Do not report success on uncertain final acceptance until deletion of the original native Customer is confirmed. A new call cannot identify the previous target after public-ID reuse. [[customer#Delete a Customer]] assigns reuse control to the host.
-
-[[customer#Delete a Customer]] defines concurrency limits, failure outcomes, and retention.
+If an association wins a race with an unlinked Delete, refuse removal. After uncertain local acceptance, report success only on confirmation of the original native Customer's deletion. See [[customer#Delete a Customer]].
 
 ## Verification
 
-Internal checks must protect the [[customer#Acceptance scenarios|caller outcomes]], preserved state, and forbidden effects.
+Verify [[customer#Acceptance scenarios|caller outcomes]] under competing operations and interrupted provider work.
 
 - Concurrent Save and Save versus Delete preserve local uniqueness, occupancy, and consumption.
 - After interruption, an unmapped Customer can attempt provider creation again.
@@ -45,8 +44,6 @@ Internal checks must protect the [[customer#Acceptance scenarios|caller outcomes
 - Wrong ownership or a deleted native Customer cannot bind an association.
 - A lost Stripe DELETE response permits verification of the same Stripe Customer only. Uncertain local acceptance is not success.
 - Late notifications cannot recreate a deleted Customer or affect a replacement native identity.
-
-Use real Jazz for acceptance guarantees, named Stripe doubles for local provider checks, and explicit gates for ordering.
 
 ## Compatibility and exclusions
 

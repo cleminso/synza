@@ -24,7 +24,7 @@ const { url } = await billing.customerPortal({ customerId, returnUrl });
 
 Use the supplied `returnUrl` or the host-configured default. Validate the effective destination before Customer writes, including a default or override, under [[billingApi#Return destinations]]. Checkout destinations and browser-origin controls remain separate.
 
-1. Resolve the Customer. HTTP requests can initialize it under [[customer#Identify HTTP requests]]; trusted server calls require an existing Customer.
+1. Resolve the Customer. For HTTP, apply [[customer#Identify HTTP requests|first-use or profile refresh rules]].
 2. Ensure the Customer's Stripe association under [[stripe#Billing portal]].
 3. Create an independent portal session and return `{ url }`.
 
@@ -50,9 +50,10 @@ If no Customer association was saved, a new Open may attempt Customer creation u
 
 ## Apply portal changes
 
-Apply verified portal changes through the existing billing workflows.
+Synza cannot enforce per-action permissions inside the portal. Apply verified changes under the following contracts.
 
-- Invoices, payment methods, and payment continuation follow [[webhook]]. Supported payment methods are unchanged.
+- The provider manages payment methods. A portal return neither confirms [[stripe#Billing portal|preparation]] nor refreshes [[customer#List payment methods|local observations]].
+- Invoices and payment continuation follow [[webhook]].
 - Cancellation and removal follow [[subscription#Cancel and move to Free]] and [[subscription#Resume]], using [[stripe#Verification by operation#Lifecycle changes]].
 - Coupon-only promotions and billing-profile edits follow [[stripe#Billing portal]].
 
@@ -67,7 +68,7 @@ These scenarios specify results and forbidden effects, not runtime verification.
 | Exclusive association ownership cannot be verified                               | Issue no session for that association.                                                                                                                                  |
 | Session response is lost after local setup                                       | Preserve accepted local setup and report uncertainty. Another explicit Open may request an independent session.                                                         |
 | Portal navigation or a method update occurs without verified required settlement | Grant no target access or allowances; continue the affected original operation.                                                                                         |
-| A coupon-only promotion or retention offer is accepted                           | Preserve Price, quantity, billing interval, anchor, accepted future intent, assignment, consumption, and allowance clocks. The discount grants no access or allowances. |
+| A coupon-only promotion or retention offer is accepted | Apply the coupon rules in [[stripe#Billing portal]]. Preserve assignment, consumption and allowance clocks. |
 | Billing email or name is edited in Stripe                                        | Change no Synza profile, host identity, or authorization. Later host synchronization may overwrite the Stripe edit.                                                     |
 
 [[webhook#Acceptance scenarios]] covers delayed, duplicate, and reordered notifications.

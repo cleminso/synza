@@ -1,8 +1,6 @@
 # Workflows
 
-This reference lists Synza workflows, expected outcomes, and owning contracts.
-
-Linked contracts own execution order, safeguards, branches, and failure handling.
+This reference summarizes outcomes. Linked contracts define execution and failure handling.
 
 See these scenarios for billing outcomes and related activity:
 
@@ -16,17 +14,17 @@ These rows summarize business workflows within their documented support limits.
 
 | Category           | Workflow                                                                 | Trigger → result                                                                          |
 | ------------------ | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
-| Customers \[2]     | [Save customer](domain/customer.md#create-or-update-a-customer)          | Customer request → billing profile created or updated                                     |
-|                    | [Delete customer](domain/customer.md#delete-a-customer)                  | Delete request → Stripe customer and operational records removed                          |
-| Catalog \[1]       | [Publish catalog](journeys/publishCatalog.md)                            | `push` → features and plans saved; Stripe products and prices synchronized                |
-| Subscriptions \[5] | [Start subscription](domain/subscription.md#new-subscriptions)           | Plan selection or default assignment → subscription and access created                    |
-|                    | [Change plan](domain/subscription.md#change-a-plan)                      | Different plan selected → change applied now or scheduled                                 |
-|                    | [End subscription](domain/subscription.md#cancel-and-move-to-free)       | `cancel` or Free selection → scheduled End; verified termination → eligible Free fallback |
-|                    | [Resume subscription](domain/subscription.md#resume)                     | `resume` or current Plan and cycle selected → scheduled End or Change withdrawn           |
+| Customers \[2] | [Save Customer](domain/customer.md#create-or-update-a-customer) | Customer request → accepted public profile |
+|                    | [Delete Customer](domain/customer.md#delete-a-customer) | Confirm Stripe cleanup if linked → atomically remove local operational records |
+| Catalog \[1]       | [Publish catalog](journeys/publishCatalog.md)                            | `push` → publish offers and report readiness per billing choice |
+| Subscriptions \[5] | [Start subscription](domain/subscription.md#new-subscriptions)           | Free Start → immediate activation; paid Start → access only after verified activation |
+|                    | [Change Plan](domain/subscription.md#change-a-plan) or [billing cycle](domain/subscription.md#change-the-billing-cycle) | Another Plan → keep eligible access until replacement or cutoff. Same Plan → apply the new cycle at the verified paid-term boundary. |
+|                    | [End subscription](domain/subscription.md#cancel-and-move-to-free)       | `cancel` or select Free in the paid Plan’s Group → request End; fallback requires verified termination |
+|                    | [Resume subscription](domain/subscription.md#resume)                     | Explicit `resume` → request withdrawal of confirmed End or Change |
 |                    | [Renew subscription](domain/subscription.md#renewal-and-payment-failure) | Verified renewal → billing period updated; access follows eligibility                     |
 | Purchase \[1] | [One-time Purchase](domain/purchase.md) | New or identified intent → accepted acquisition, permitted continuation or unresolved outcome |
 | Allowances \[2]    | [Consume allowance](domain/entitlement.md#report-access-or-usage)        | Usage report → allowance deducted, or request rejected                                    |
-|                    | [Reset allowance](domain/entitlement.md#reset-recurring-allowances)      | Stale allowance accessed → current-period allowance restored                              |
+|                    | [Reset allowance](domain/entitlement.md#reset-recurring-allowances) | New period → use the current balance. Reads need not persist the reset. |
 
 ### Read workflows — \[9]
 
@@ -40,7 +38,7 @@ These workflows inspect state or evaluate access without consuming units.
 | Purchases \[2] | [Get purchase](domain/purchase.md#read-purchases) | Customer and Purchase IDs → local terms and acceptance, or `null` if absent |
 |                          | [List purchases](domain/purchase.md#read-purchases)                  | Customer → accepted purchases, newest first                                               |
 | Financial summaries \[2] | [List invoices](domain/invoice.md#list-invoices)                     | Customer → local invoice summaries                                                        |
-|                          | [List payment methods](domain/paymentMethod.md#list-payment-methods) | Customer → local saved payment methods                                                    |
+| | [List payment methods](domain/customer.md#list-payment-methods) | Customer → observed instruments and default indication |
 | Testing \[1]             | [Inspect test clock](interfaces/simulation.md#inspect-the-clock)     | Test Customer → clock state without advancing billing time                                |
 | Billing activity \[1]    | [Inspect billing activity and metrics](domain/activity.md#actions)   | Authorized inspection → current billing state, selected activity, and operational metrics |
 
@@ -56,12 +54,12 @@ These rows summarize reviewed support workflows within their documented limits. 
 |                                   | [Initialize runtime](interfaces/runtime.md#runtime-lifetime)                                                                                               | `billing.ready()` or first call → storage ready and billing definitions checked                |
 |                                   | [Prepare billing storage](interfaces/cli.md#setup-paths)                                                                                                   | Managed setup or host composition → complete Jazz app prepared for billing                     |
 | Customer self-service \[1]        | [Open billing portal](journeys/openCustomerPortal.md)                                                                                                      | Portal request → Stripe portal-session URL returned                                            |
-| Provider synchronization \[3]     | [Process webhooks](interfaces/webhook.md)                                                                                                                  | Stripe event → verified and applied without repeated business effects, or failure returned     |
-|                                   | [Synchronize payment methods](domain/paymentMethod.md#synchronize-saved-payment-methods)                                                                   | Verified method observation → local billing UI summary updated; detachment preserved           |
-|                                   | [Synchronize invoices](domain/invoice.md#synchronize-invoice-observations)                                                                                 | Invoice event or Checkout result → basic invoice display updated on a best-effort basis        |
+| Provider synchronization \[3]     | [Process webhooks](interfaces/webhook.md)                                                                                                                  | Stripe event → required work complete, no applicable work, or failure reported                  |
+| | [Synchronize invoices](domain/invoice.md#synchronize-invoice-observations) | Finalized Invoice observation → best-effort local display |
+| | [Observe saved payment methods](domain/customer.md#observe-saved-payment-methods) | Verified snapshots → local instrument and preference observations |
 | Event transport and recovery \[2] | [Configure webhook tunnel](interfaces/cli.md#listener-configuration)                                                                                       | `listen` or `listen enable` → collection configured; `listen disable` → disablement results    |
 |                                   | [Deliver or replay events](interfaces/webhookDelivery.md#hosted-delivery)                                                                                  | Live delivery, missed replay, or selected retry → signed delivery attempted; result recorded   |
 | Testing \[1]                      | [Simulate billing progression](interfaces/simulation.md)                                                                                                   | Test-clock operations → Stripe test clock created or advanced; local billing time updated      |
 | Payment continuation \[1]         | [Continue pending payment](domain/subscription.md#pending-payments-and-unknown-outcomes), [one-time purchase](domain/purchase.md#handle-uncertain-payment) | Pending subscription selection or Purchase → same payment continued or current state inspected |
 | Local event delivery \[1]         | [Replay test event](interfaces/webhookDelivery.md#local-test-replay)                                                                                       | `replay` → one retrieved test-mode Stripe event signed and delivered to HTTP loopback          |
-| Host notifications \[1]           | [Notify host handlers](interfaces/webhook.md#when-handlers-run)                                                                                            | Accepted subscription lifecycle change → best-effort `customer.updated` notification           |
+| Host notifications \[1] | [Notify host handlers](interfaces/webhook.md#when-handlers-run) | Subscription lifecycle or Invoice summary change → best-effort `customer.updated` or `invoice.updated` |

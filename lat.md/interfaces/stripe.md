@@ -14,6 +14,7 @@ Use the supported configuration and verify provider facts before accepting billi
   - [Verification examples](#verification-examples)
 - [Display metadata](#display-metadata)
 - [Verification by operation](#verification-by-operation)
+  - [Invoice evidence](#invoice-evidence)
   - [Purchase payments](#purchase-payments)
   - [Lifecycle changes](#lifecycle-changes)
 - [Subscription operations](#subscription-operations)
@@ -49,55 +50,33 @@ An integration verifies provider facts; Synza decides local acceptance, lifecycl
 
 Verify the intended Customer, operation, terms, and required payment. A returned Subscription, active status, Checkout creation, or missing notification alone cannot prove activation. Distinguish verified facts, confirmed operation failure, and unknown outcomes.
 
-Keep provider SDK fields out of domain policy. [[customer]], [[catalog]], [[subscription]], [[entitlement]], [[invoice]], and [[paymentMethod]] own business outcomes. [[subscription#Subscription results]] defines subscription results, not provider responses.
+Keep provider SDK fields out of domain policy. [[domain#Responsibility map]] identifies the owner of each business outcome. [[subscription#Subscription results]] defines subscription results, not provider responses.
 
 [[stripe#Customer synchronization]] and [[stripe#Customer deletion]] define Customer provider work. Removal contributes database-only acceptance after verification, not a public recovery workflow. [[customerLifecycle]] and [[storage]] define final atomic identity and ownership checks.
 
 ## Configuration and preview
 
-Publication receives the host's declarations, configured currency, prepared billing storage, and the bound Stripe integration for paid work. One Stripe account and test/live destination per store remains supported integration scope.
-
-Preview identifies the storage and destination, normalized proposed changes, retained versions, and known readiness or refusal reasons. Readiness describes accepted local mappings, not current Stripe availability.
-
-Catalog-only preview makes no catalog or Stripe writes. Storage preparation follows [[cli#Storage authorization and preview]].
-
-The host approves mutation after preview; non-interactive invocation must carry explicit approval. Preview is not a reservation or readiness acceptance. Validate again before accepting changes.
-
-That approval covers catalog mutation. [[cli#Non-interactive approval]] defines `--yes` scope; it is not mandatory for storage preparation or preview. Prior storage authorization follows [[cli#Storage authorization and preview]].
+Use one Stripe account and test/live destination per billing store. Identify that destination in the [[publishCatalog#Before push|publication preview]]. Local readiness does not guarantee availability in Stripe.
 
 ## Catalog publication
 
-Versions can become ready independently. [[publishCatalog#Handle partial results and retry]] distinguishes the result of this `push` from [[catalog#Publish and update Plans#Purchase selection|stored readiness]].
-
-[[catalog#Validate declarations]] owns declaration refusal. Invalid configuration or declarations cause clear refusal before catalog writes or Stripe mutation. Storage/schema preparation is a separate prerequisite, not proof of publication.
-
-Free versions require no Stripe resources. Paid versions require an accepted Product and Price mapping for each billing choice.
+The Stripe integration maps each paid choice to a fixed per-unit Price under [[catalogPublication#Acceptance boundaries]].
 
 Stripe limits [recurring Prices](https://docs.stripe.com/api/prices/create) to three years. During declaration validation, require `intervalCount` of 1–36 for `month` or 1–3 for `year`.
 
 Stripe's [minimum charge](https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts) depends on settlement currency and payment method. Do not apply a fixed minimum to catalog prices.
 
-Synza creates fixed per-unit Prices for the Plan's Product with the declared amount and currency. Send the interval and count only for recurring choices. Trust successful Stripe creation and retain the returned ID. A missing ID cannot establish a mapping.
+| Accepted state for this logical Plan | Stripe action |
+| --- | --- |
+| Exact version and choice already mapped | Trust the mapping without fetching the Price. |
+| Another version has a compatible Price | Reuse it for the same amount, currency and billing terms: one-time, or the same recurring interval and count. |
+| No compatible Price | Reuse the established Product if available. Create the missing resources. Never identify a Product by name. |
 
-Trust accepted mappings. Do not fetch Prices or audit remote terms during publication. An archived resource can prevent a purchase even when the local version is ready. Publication never proves payment. [[stripe#Verification by operation]] and [[purchase]] still apply.
-
-Multiple local versions can share a Price when their provider billing terms match. Their inclusion terms and exact-version mappings remain distinct. Provider Price identity alone cannot select local terms.
-
-Missing or conflicting mappings and unsafe concurrent acceptance block new readiness. They do not revoke prior readiness. A provider success followed by uncertain local acceptance does not authorize rewriting accepted state.
-
-Preserve ready versions and completed provider progress when another Plan fails. Identify accepted, failed, and uncertain versions explicitly; partial publication is not complete success.
+Trust successful creation for the requested terms. Require the returned ID. Publication does not verify payment. See [[stripe#Verification by operation]].
 
 ### Interrupted push
 
-Rerunning `push` can finish incomplete synchronization even when declarations are unchanged. This is part of publication, not a separate recovery command or operator workflow.
-
-Reuse the Product ID from the Plan's accepted mappings. Without a mapping, create a Product and let Stripe assign its ID. Never infer identity from a name.
-
-Create Prices only for missing cycles. Interrupted or competing attempts may leave unused Products and Prices. Do not replace an accepted exact-version mapping or reinterpret captured purchases.
-
-A rerun need not replay each original publication request. New attempts may use new request identities where duplicate-resource policy permits. Same-key retries keep identical parameters. A lost response alone does not prove noncreation.
-
-[[catalogPublication#Continuation and concurrency]] defines how competing publishers accept mappings.
+Follow [[catalogPublication#Continuation and concurrency]]. A lost response does not prove noncreation. A new attempt can use a new request identity. Interrupted or competing attempts can leave unused Products or Prices.
 
 ### Verification examples
 
@@ -105,18 +84,16 @@ These examples cover mapping acceptance and retries inside `push`.
 
 | Provider state or fault                                                                                         | Expected result                                                                                                                                                                            |
 | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| An accepted Price was archived in Stripe | Reuse its mapping without a Price read or replacement. |
+| An accepted Price was archived in Stripe | Keep its mapping. Checkout can fail despite local readiness. |
 | Stripe returns a Price ID without echoing the terms | Accept the ID for the requested version and cycle if local acceptance succeeds. |
-| Retry a catalog request with the same idempotency key                                                           | Keep identical parameters. A new attempt follows the resource-identity and duplicate-resource rules above.                                                                                 |
+| Retry with the same idempotency key | Keep identical parameters. |
 | A create response is lost or arrives after another publisher succeeds | Report uncertainty or recognize accepted state. Never overwrite accepted mappings. |
 
 ## Display metadata
 
-Product display-name synchronization is separate from commercial readiness. Names do not establish resource identity or immutable offer terms.
+Product names are best effort. Apply declared name changes when known. Unchanged publication need not send a rename. Do not add state or coordination solely to detect changes, repair external edits or order competing names.
 
-Send the declared name directly to the established Product without reading it first. Name-only changes create no Plan version or replacement Price.
-
-Report display synchronization failures separately; do not treat them as missing commercial terms or silently replace an accepted mapping. This contract promises no latest-name ordering across hosts.
+Report display failures under [[publishCatalog#Handle partial results and retry]]. Never replace a Price to rename a Product.
 
 ## Verification by operation
 
@@ -124,24 +101,43 @@ Verify the facts required for the intended operation. Payment, target applicatio
 
 Publication follows [[stripe#Catalog publication]]. Downstream checks require exact Price identity and accepted exact-version mappings. Mapping preservation follows [[catalog#Publish and update Plans#Plan versions]].
 
-For activation, verify Customer ownership, selected local version, bound Subscription, supported item, exact Price, quantity, and currency.
+For activation, verify Customer ownership, selected local version, Subscription identity, supported item, exact Price, quantity, and actual Subscription currency. Trust the mapped Price for its fixed amount, base currency, and recurring terms. Do not fetch or revalidate those fields.
+
+Use an authenticated response or verified [event snapshot](https://docs.stripe.com/api/events/object) when sufficient. Retrieve only missing or stale facts. A snapshot preserves historical evidence, not necessarily current eligibility, intent or payment continuation.
 
 | Operation        | Required provider facts                                                                                                                                                                                                                                     |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Direct Start     | The initial invoice belongs to the selected Customer and bound Subscription, is paid, and the selected target terms apply. Zero or credit-settled invoices can qualify. Return the known invoice or authentication action while payment remains incomplete. |
-| Checkout Start   | Resolve the retained selection through the Session. Verify its Customer, linked Subscription, applied target terms, and `payment_status` of `paid` or `no_payment_required`. Browser return navigation is not evidence.                                     |
+| Checkout Start   | Verify the completed Session, selection, Customer, linked Subscription, applied target terms, and `payment_status` of `paid` or `no_payment_required`. Neither browser return nor invoice payment substitutes for Session settlement. |
 | Immediate Change | The selected update has applied successfully with no outstanding target `pending_update`. Invoice payment alone does not prove application. Later events can accept the retained target after checking current supported terms.                             |
 | Scheduled Change | Verify the retained target's applied phase, boundary, and eligible subscription state.                                                                                                                                                                      |
+
+For immediate Change, use verified application of the correlated `pending_if_incomplete` update as evidence of required payment where Stripe guarantees it. Do not reconstruct settlement from the latest invoice. Absence of `pending_update` alone does not prove application: the update could have expired.
+
+Do not infer payment from application when Stripe can apply an unpaid update, such as during resumption of a paused Subscription. Without sufficient evidence, leave the target unactivated.
 
 Paid targets can have credits, discounts, or a different invoice total. Do not require catalog-total or collected-cash equality. Wrong ownership or target terms still refuse. Keep known Session, Subscription, and invoice links for attribution and customer interaction.
 
 For a Customer without a cash balance, Stripe can mark a below-minimum invoice paid and carry the debt to the [invoice balance](https://docs.stripe.com/billing/customer/balance). A paid invoice does not prove cash collection.
 
-Use Stripe-native calculation for [[subscription#Change a Plan#Change charging]]. Request and verify the selected billing-anchor behavior explicitly; provider billing modes can have different defaults. [[subscription#Change a Plan#Change timing]] defines timing defaults, overrides, and support limits.
+Use Stripe-native calculation for [[subscription#Change a Plan#Change charging]]. Request the selected billing-anchor behavior explicitly because billing modes have different defaults. Rely on Stripe to apply it. Local activation does not require comparing billing anchors. [[subscription#Change a Plan#Change timing]] defines timing defaults, overrides, and support limits.
+
+### Invoice evidence
+
+Use each [Invoice](https://docs.stripe.com/api/invoices/object?api-version=2026-11-18.endive) fact only for the decision it supports.
+
+| Decision | Evidence |
+| --- | --- |
+| Display | Require evidence of finalization, such as `status_transitions.finalized_at`. Compare Event `created`, not Invoice `created`. |
+| Subscription work | Check `parent.subscription_details.subscription` and known operation links. An omitted parent or missing link does not prove independence. Resolve missing facts only for applicable financial work. |
+| Current failure | Neither `attempted`, `attempt_count` nor `latest_charge` proves current failure. Verify the relevant payment state. |
+| Collection blocked | Use `last_finalization_error` and applicable tax status to distinguish missing Customer information from provider failures. |
+
+Keep earlier `open`, `paid`, `void` and `uncollectible` summaries visible. If the event timestamp is unknown, the first accepted timestamped observation establishes ordering. Do not infer a timestamp from Invoice creation or receipt history.
 
 ### Purchase payments
 
-Verify the intended Stripe Customer, captured currency and [[stripe#Operation identity and correlation|Purchase attribution]]. Use the authenticated creation response when sufficient. Read missing or changed evidence as needed.
+Verify the intended Stripe Customer, captured currency and [[stripe#Operation identity and correlation|Purchase attribution]].
 
 | Execution | Request | Settlement evidence |
 | --- | --- | --- |
@@ -150,7 +146,7 @@ Verify the intended Stripe Customer, captured currency and [[stripe#Operation id
 
 Require exactly one Checkout item with the mapped Price, currency and captured quantity. `has_more: true` already proves an extra item. Use Stripe's final total after discounts and adjustments, not catalog-total equality.
 
-[Session payment status](https://docs.stripe.com/checkout/fulfillment) can establish Checkout settlement without a separate Intent check. Resolve missing attribution when necessary. Do not ignore contradictory evidence. Verification does not require storing received amounts.
+A complete [successful Intent snapshot](https://docs.stripe.com/payments/payment-intents/verifying-status) can establish Direct settlement. [Session payment status](https://docs.stripe.com/checkout/fulfillment) can establish Checkout settlement without a separate Intent check. Retrieve [missing line items](https://docs.stripe.com/expand#expansion-with-webhooks) when needed. Reject contradictory evidence. Verification does not require storing received amounts.
 
 Apply known [charge limits](https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts) to the payment before collection, not to the published unit Price. For example, 100 units at $0.01 meet a $0.50 minimum. Stripe applies method, conversion and final amount restrictions.
 
@@ -160,7 +156,7 @@ Processing, required authentication, pending capture, failure, and cancellation 
 
 Verify current ownership and lifecycle facts before restricting or restoring an existing assignment. Target activation uses the operation-specific checks above.
 
-For ordinary renewal, use [[subscription#Renewal and payment failure|accepted active status]], not the last paid invoice period as an access deadline. Stop eligibility on verified ineligible lifecycle changes and respect explicit End or replacement cutoffs.
+For recurring eligibility, `active` qualifies; `past_due` and `unpaid` restrict access without establishing termination. An active Subscription can still have outstanding invoices. Apply [[subscription#Renewal and payment failure]].
 
 An existing mapped assignment can qualify under [[subscription#Trial access]]. Verify `trialing` status, ownership, and matching assigned terms. `paused` grants no access and is not termination. Trial-to-paid conversion preserves accounting; it activates no new target and waives no target payment check.
 
@@ -179,66 +175,36 @@ Restoration needs no renewal invoice, event history, separate Price GET, or repe
 
 ## Subscription operations
 
-Execute the requested action through Stripe. [[subscription]] defines timing, charging, and local acceptance.
+Use [[stripe#Verification by operation]] for command responses, notifications and reconciliation. Sufficient authenticated evidence needs no additional event or retrieval.
 
-Paid Start creates the selected exact version for the owned Stripe Customer through the route below.
+| Request | Stripe constraint |
+| --- | --- |
+| Paid Start | Use [[stripe#Payment route selection]] for the owned Customer and selected Price. |
+| Immediate paid Change | Support only updates that meet [[subscription#Change a Plan#Change charging]] and preserve the source while payment is pending. Expiry requires evidence for the original update. |
+| Scheduled Change | Verify Schedule ownership, current terms, future Price, cycle and agreed boundary. A confirmed phase does not prove activation. |
+| Replace End or a future phase | Follow [[subscription#Replace a scheduled change]]. `pending_update.cancel_at_period_end` describes cancellation if the update applies. Do not assume it covers an explicit `cancel_at`. |
+| Cancel or Resume | Verify the effective cutoff or clearance, including any Schedule that controls it. Releasing a Schedule alone does not cancel the Subscription. |
+| Cancel during a pending update | Support only where Stripe can establish the outcome. Ending renewal and voiding an upgrade invoice have different financial effects. |
 
-Direct Start returns the initial payment outcome, invoice, and available authentication action. Checkout Start returns navigation. Apply [[stripe#Verification by operation]] before local activation.
+For [Schedule changes](https://docs.stripe.com/billing/subscriptions/subscription-schedules), Stripe requires all current and future phases and settings to preserve. Support only Synza-managed, single-item phases. Preserve current terms and metadata. Refuse unsupported discounts, taxes, custom phase or item settings, and custom invoice fields, descriptions or footers.
 
-For a supported immediate same-currency paid Change, use pending-update behavior and Stripe-native charging under [[subscription#Change a Plan#Change charging]]. Accept the local replacement only after the target applies.
-
-```text
-Retain the exact pending target; preserve the source and balances
-  -> request the Stripe pending update
-  -> verify required payment and applied target terms
-  -> atomically end the source, activate the target, and grant once
-```
-
-For this Change, command results, `invoice.paid`, `customer.subscription.updated`, and `customer.subscription.pending_update_applied` use the same verification and acceptance path. Sufficient command results allow immediate acceptance; do not wait for a webhook. Events need not arrive in order.
-
-On `customer.subscription.pending_update_expired`, verify expiry and activation eligibility before closing the pending target. Pending or failed activation preserves source accounting; source access still follows its existing eligibility and cutoffs.
-
-Supported future paid Changes use a Subscription Schedule. Paid-to-Free changes confirm cancellation and retain the Free selection; activation follows [[subscription#Replace a scheduled change#Scheduled activation]].
-
-Before a new Change, release an existing Synza-owned schedule and clear its local future selection. Establish the new immediate update or schedule afterward. Do not release or import externally authored schedules.
-
-[[subscription#Replace a scheduled change]] defines the partial outcome if the new Change fails.
-
-Pending End blocks a distinct-Plan Change under [[subscription#Change a Plan#Change with pending End]]. Refuse before requesting a target update, schedule, or cancellation change. Resume is a separate action.
-
-Verify Resume clearance under [[stripe#Verification by operation#Lifecycle changes]] before a subsequent Change.
-
-Resume verifies current supported schedule/cancellation state without changing the assignment, version, consumption, or allowance clocks. Sufficient authenticated response evidence needs no redundant fetch.
-
-Unsupported external Price replacements and externally authored future phases are not imported or automatically corrected. They do not suppress independently verified restrictive lifecycle facts. Currency changes use [[stripe#Currency changes]], not overlapping subscriptions.
+Creating a Schedule from a Subscription cannot include custom phases in that request. Attachment alone does not prove ownership. Do not adopt or modify external schedules or import external Price changes. These limits do not suppress verified access restrictions.
 
 ## Operation identity and correlation
 
 Selection identity, provider resource identity, and event delivery identity serve different purposes.
 
-Keep the local selection for direct payment, Checkout, and activation under [[subscription#New subscriptions#Plan selection]]. End and Resume use the existing assignment.
-
-A Stripe Subscription can span local assignment replacements. Keep current-assignment, scheduled-selection, and pending-target links distinct. Known Session and invoice links preserve attribution when those links advance.
-
-Resolve attribution through retained links or Stripe-native references and selection correlation. These rules select no additional correlation table.
-
-Create the local Stripe Subscription row before dispatch; its external Subscription ID can be absent. Keep the row across replacements and retain its last paid assignment link after access ends. Free activation does not replace that paid assignment link.
-
-Set selection correlation on relevant provider objects; related objects need not inherit it. Metadata locates a selection but does not replace ownership, applied-term checks, or once-only local activation.
-
-An older invoice can belong to an earlier assignment on the same provider Subscription. Local acceptance must still match the Customer, selected target, and source, and preserve any successor. Price alone cannot identify a local version or authorize version migration.
-
-Use the native `synza_subscription.id` for a subscription selection and `synza_purchase.id` for a purchase. Accept local preparation before dispatch. For Checkout, resolve the local identity according to the verified Session mode.
+A Stripe Subscription can span several assignments. Preserve attribution of earlier payments, pending work and confirmed future terms across replacement and termination. Metadata locates a selection; it does not prove ownership, payment or applied terms.
 
 Use the verified Session mode to distinguish Checkout flows. For one-time payments, correlate by [[purchase#Buy a Plan|Purchase ID]], not by caller `requestId` or Stripe idempotency key.
 
 | Operation                              | Stripe object                       | Correlation field                | Write boundary                                                                                                                                                                             |
 | -------------------------------------- | ----------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Direct Start                           | Subscription                        | `metadata.synza_subscription_id` | Set the selection ID when creating the Subscription.                                                                                                                                       |
-| Checkout Start                         | Session                             | `client_reference_id`            | Set the selection ID when creating the Session.                                                                                                                                            |
-| Checkout Start                         | Created Subscription                | `metadata.synza_subscription_id` | Supply the same ID through `subscription_data.metadata` in that Session creation request. Session metadata is not inherited.                                                               |
-| Immediate paid Change                  | Subscription                        | `metadata.synza_subscription_id` | Send the target selection ID in the same [pending update](https://docs.stripe.com/billing/subscriptions/pending-updates) as the item change.                                               |
-| Scheduled paid Change                  | Target Schedule phase               | `metadata.synza_subscription_id` | Set the target selection ID in [phase metadata](https://docs.stripe.com/billing/subscriptions/subscription-schedules#use-phase-metadata) when writing the phase, not on the current phase. |
+| Direct Start | Subscription | `metadata.synza_subscription_id` | Selection at creation. |
+| Checkout Start | Session | `client_reference_id` | Selection at Session creation. |
+| Checkout Start | Created Subscription | `metadata.synza_subscription_id` | Same selection via `subscription_data.metadata`. Session metadata is not inherited. |
+| Immediate paid Change | Subscription | `metadata.synza_subscription_id` | Target in the [pending update](https://docs.stripe.com/billing/subscriptions/pending-updates) that changes the item. |
+| Scheduled paid Change | Target Schedule phase | `metadata.synza_subscription_id` | Target in [phase metadata](https://docs.stripe.com/billing/subscriptions/subscription-schedules#use-phase-metadata), not on the current phase. |
 | Purchase through Checkout | Session | `client_reference_id` | Purchase ID at Session creation. |
 | Purchase through Checkout | Created PaymentIntent, when present | `metadata.synza_purchase_id` | Same ID via `payment_intent_data.metadata` at Session creation. |
 | Direct Purchase | PaymentIntent | `metadata.synza_purchase_id` | Purchase ID at creation. |
@@ -248,20 +214,28 @@ Resolve local identity only for work that needs it. [[invoice#Synchronize invoic
 | Resource                  | Resolve through                            | Local identity evidence                                                                                                         |
 | ------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
 | Subscription-mode Session | `subscription`, `invoice`                  | `client_reference_id` or a retained local Session link.                                                                         |
-| Subscription              | Accepted local Stripe Subscription mapping | Current native binding; `metadata.synza_subscription_id` locates a selection, not necessarily the initial or active assignment. |
+| Subscription              | Accepted local Stripe Subscription mapping | Current assignment or pending target; `metadata.synza_subscription_id` locates a selection, not necessarily the initial or active assignment. |
 | Invoice                   | `parent.subscription_details.subscription` | Retained invoice link or finalized `parent.subscription_details.metadata.synza_subscription_id`.                                |
 | Payment-mode Session      | `payment_intent`                           | `client_reference_id` or a retained local Session link.                                                                         |
 | PaymentIntent             | Session query by `payment_intent`          | `metadata.synza_purchase_id`, the linked Session reference, or a retained local payment link.                                   |
 
 Finalized invoice Subscription metadata is a historical snapshot. Draft metadata is not immutable. Subscription invoice-line metadata can reflect current Subscription metadata; do not use it as historical selection evidence.
 
-Use retained IDs or verified event references first. Discovery locates missing resources. It does not replace [[stripe#Verification by operation]] or authorize another dispatch.
+Resolve retained bindings and verified event references before Stripe discovery. Discovery locates missing resources. It does not replace [[stripe#Verification by operation]] or authorize another dispatch.
+
+Keep verified financial references with the originating selection across replacement. Do not depend on a display row or retain a full Invoice history for correlation.
+
+For an uncertain Change, read the known Subscription. For Direct Start without a Subscription ID, list that Customer's Subscriptions across all statuses and match the selection metadata. If the initial invoice ID is missing, identify the creation invoice for that Subscription, not a later renewal.
 
 For Subscription Checkout without a Session ID, use scoped, paginated Session queries by Subscription, PaymentIntent or Customer and match the local reference. Stripe provides no direct `client_reference_id` filter.
 
+For Subscription discovery, check all relevant pages for a unique match. No match does not prove noncreation or failure. Missing or ambiguous evidence never authorizes another charge. See [[subscription#Pending payments and unknown outcomes]].
+
 Missing, conflicting, or ambiguous attribution leaves assignment activation or purchase fulfillment unresolved. Do not reattribute older payments from current pointers. Missing activation correlation must not suppress [[stripe#Verification by operation#Lifecycle changes|verified restrictions]] on an already-bound assignment.
 
-For Purchases, use reliable references or documented relationships such as [Session lookup by PaymentIntent](https://docs.stripe.com/api/checkout/sessions/list). Do not require a Customer history scan. Without reliable evidence, follow [[purchase#Handle uncertain payment]]. A reference alone does not establish [[stripe#Verification by operation#Purchase payments|settlement]].
+For Purchases, use reliable references or documented relationships such as [Session lookup by PaymentIntent](https://docs.stripe.com/api/checkout/sessions/list). Do not require a Customer history scan. At acceptance, check that each payment reference belongs to the intended Purchase and cannot satisfy another. Without reliable evidence, follow [[purchase#Handle uncertain payment]].
+
+Exclude verified Invoice-generated Intents from Purchase fulfillment. Conflicting Purchase references remain unresolved. Use [InvoicePayment lookup by Intent](https://docs.stripe.com/api/invoice-payment/list) only when origin remains unknown and affects the decision. Distinguish the Stripe-created default payment from an attached payment. Neither attachment nor missing Purchase metadata alone proves origin.
 
 An event can prompt verification without identifying the payment for a Change. Keep [[invoice#Synchronize invoice observations|invoice display]] separate from [[stripe#Verification by operation|target activation]].
 
@@ -280,13 +254,15 @@ Provider fields: [Session](https://docs.stripe.com/api/checkout/sessions/object?
 
 Stripe work and Jazz acceptance are not one distributed transaction.
 
-New catalog attempts follow [[stripe#Catalog publication#Interrupted push]]. Customer creation follows [[stripe#Customer synchronization]]. Subscription commands use bounded SDK retries within the call.
+New catalog attempts follow [[stripe#Catalog publication#Interrupted push]]. Customer creation follows [[stripe#Customer synchronization]].
 
 A lost response does not establish remote failure.
 
+For API v1 Subscription or Purchase POST retries, reuse the original idempotency key and identical parameters. Keep that identity across calls or restarts if retrying. Stop unresolved retries within 24 hours of the original request. Stripe can return a cached `500` or treat a pruned key as new.
+
 For persistent uncertainty, authorized operators can check the original purchase and Customer against Stripe resources, Dashboard request details and signed events. Reconcile through an authorized command or verified redelivery. Contact Stripe if evidence remains inconclusive. See [Stripe error handling](https://docs.stripe.com/error-low-level).
 
-Subscription Start or a one-time purchase can stop after local preparation but before dispatch. If Synza cannot tell whether it sent the request, the operation can remain unresolved indefinitely. A missing Stripe ID does not authorize another payment.
+Subscription Start or a one-time purchase can stop before dispatch. A missing Stripe ID does not authorize another payment. See [[subscription#Pending payments and unknown outcomes]] and [[purchase#Handle uncertain payment]].
 
 SDK POST retries keep the same key and parameters. GET and DELETE use no POST idempotency key.
 
@@ -298,50 +274,41 @@ After a known provider success and confirmed local conflict, reevaluate local ac
 
 Provider errors and interruption do not prove cancellation or rollback.
 
-Current verified state can satisfy End or Resume without another mutation. Preserve assignment accounting, current intent, and successors.
+Current Stripe state can confirm End or Resume without another mutation only if [[subscription#Pending payments and unknown outcomes|unresolved work]] does not contradict the outcome.
 
 [[webhook#Duplicates, ordering, and retries]] defines receipt redelivery.
 
 ## Payment route selection
 
-Stripe selects a compatible payment route for [[purchase#Payment interaction|Purchases]]. For paid Subscription Start, `forceCheckout` defaults to `false`.
+Apply [[subscription#New subscriptions]] and [[purchase#Payment interaction]]. Resolve the Stripe preference independently of [[customer#Observe saved payment methods|display observations]].
 
-Leave purchase payment-method, capture, and discount configuration to Stripe. Synza adds no configuration switches for them.
+For a new payment that permits Direct execution, use the linked Customer's `invoice_settings.default_payment_method` if it is an eligible card. Do not infer a Customer default from attachment, Checkout or a Subscription preference.
 
-| New payment | Stripe execution |
+| Provider evidence | Decision |
 | --- | --- |
-| Subscription Start with `forceCheckout` or Purchase requiring hosted payment | Use Checkout. |
-| Other Subscription Start or interactive Purchase | Use the Synza default card if available. Otherwise use Checkout. |
-| Unattended Purchase | Require an eligible saved method. Confirm the PaymentIntent with `off_session: true`. Apply [[purchase#Purchase results]] if intervention is necessary. |
+| Default absent or ineligible | Do not charge it. Apply the operation's Checkout or `PAYMENT_REQUIRED` rule. |
+| Preference lookup failed before dispatch | Report the failure under [[billingApi#Shared errors]]. Do not infer absence or switch routes. |
+| Payment execution or acceptance uncertain | Reconcile the original operation. Do not select another method. |
 
-Pass the selected local default card ID explicitly for Direct payment. Do not retrieve the Stripe Customer to select a route. For Subscription Start, continue the authorized payment even if the default card or `forceCheckout` changes.
+For a Direct Purchase, pass the selected method to the [PaymentIntent](https://docs.stripe.com/api/payment_intents/create). Confirm unattended payments with `off_session: true`. Leave purchase payment-method configuration, capture and discounts to Stripe.
 
-For subscription Start and one-time purchases, accept the route (`direct` or `checkout`) locally before dispatch. Keep it with the selection or purchase even if Stripe returns no resource ID. Changes to the default card or `forceCheckout` do not change that route.
+For Subscription Start, `forceCheckout` defaults to `false`. A [Subscription default](https://docs.stripe.com/payments/checkout/subscriptions/update-payment-details) overrides the Customer default for its invoices. Do not copy Customer preference changes to existing Subscriptions.
 
-The retained route proves neither dispatch nor payment. It does not authorize a retry.
+Preserve the selected method when authorization depends on it. Keep payment-specific evidence needed for authorization, attribution and [[stripe#Operation identity and correlation|continuation]]. Never silently substitute another method.
 
-For [off-session use](https://docs.stripe.com/payments/save-and-reuse), the host retains agreement to the trigger or frequency and amount calculation. A [SetupIntent](https://docs.stripe.com/payments/setup-intents) for off-session use or `setup_future_usage: "off_session"` can prepare a card. Attachment alone does not establish preparation. Preparation does not guarantee success.
-
-After a Direct request rejection, check the selected card only when the rejection can indicate an invalid association. A confirmed missing method for that Customer clears the matching [[paymentMethod#Synchronize saved payment methods|Synza default]]. Preserve the original payment outcome and route. An unavailable check or unrelated error does not clear a default.
-
-Verify the attached method's type and owner when saving it. Use the Subscription default at Checkout activation, not the Stripe Customer default. Recheck the local default before accepting Direct work. Keep known Subscription, invoice, Checkout Session, and payment links with their selection or purchase.
+An off-session [SetupIntent](https://docs.stripe.com/payments/setup-intents), including Checkout setup mode, or `setup_future_usage: "off_session"` can prepare a card. Attachment alone does not prove preparation. Rely on [[purchase#Host responsibilities|host preparation]] and Stripe execution, not a readiness registry or per-charge preparation checks.
 
 Require approved `successUrl` and `cancelUrl` before creating Checkout. Direct payment requires no Checkout destinations. Supplied destinations still follow [[billingApi#Return destinations]].
 
-If direct payment needs authentication or remains incomplete, return its known invoice or action. Continue that payment rather than creating another purchase or switching to a new Checkout.
+For incomplete Direct Start, continue the bound payment rather than switching to Checkout. Choose [creation behavior](https://docs.stripe.com/api/subscriptions/create) that attempts the authorized payment or complete any required confirmation. Do not wait for automatic progress when confirmation is required.
 
-[[purchase#Accept payment]] owns one-time payment acceptance; subscription payment proofs do not replace it. [[purchase#Host responsibilities]] owns unattended-purchase authorization. Card availability alone proves no consent.
-
-| Scenario                                                                            | Required observation                                                                                                                                                                         |
-| ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The Stripe Customer default differs from the Synza default | Use the Synza default for new Direct payments. An existing Subscription update does not select a new route. |
-| The bound PaymentIntent requires Stripe SDK authentication and interaction is permitted | Return `interaction_required` with the usable action under [[billingApi#Shared representations]]. If no usable continuation exists, return `PAYMENT_REQUIRED`. Do not start another payment. |
+If the bound PaymentIntent requires SDK authentication and interaction is permitted, return `interaction_required` with the usable [[billingApi#Shared representations|action]]. Without a usable continuation, return `PAYMENT_REQUIRED`.
 
 ## Currency changes
 
 [[subscription#Change currency]] uses ordinary End, then Start on the same Stripe Customer.
 
-Stripe does not allow active subscriptions in different currencies on one Customer. Check all subscriptions on that Customer. Do not create another Customer to bypass a conflict.
+Stripe does not allow active subscriptions in different currencies on one Customer. Respect conflicts across Groups, add-ons and external subscriptions. Do not accept competing pending payments in different currencies for that Stripe Customer or create another Customer to bypass a conflict.
 
 Optional setup-mode Checkout can save a suitable method before End. Setup neither creates the target subscription nor guarantees later payment or authentication success.
 
@@ -352,7 +319,7 @@ Synchronization updates the recorded Stripe Customer; profile changes preserve i
 - Use bounded [[stripe#Remote execution and local acceptance|SDK retries]] within the call.
 - If the SDK fails to create or update a Customer, report `OUTCOME_UNKNOWN` and retain the provider error. A failed retry does not rule out earlier success.
 - A later call may attempt creation again when no association was saved. Interruption or concurrent calls can leave extra Stripe Customers.
-- Verify exclusive ownership before binding. Atomically recheck that the native Customer exists. Keep an already accepted association; a competing result must not replace it or become a payment target.
+- Apply [[customerLifecycle#Provider association]] at binding. Never use a competing, unaccepted result for payment.
 - Explicit [[simulation|billing simulation]] supplies `test_clock` under [[stripe#Test clocks]].
 - Report synchronization errors without rolling back the accepted local profile.
 
@@ -362,9 +329,11 @@ Send metadata using Stripe's merge semantics. Supplied entries update remote key
 
 Local metadata replacement does not imply remote replacement.
 
-Every explicit synchronization sends the accepted profile fields and metadata entries. Provider-limit errors remain visible; concurrent updates need not arrive in local acceptance order.
+Every explicit synchronization sends the accepted profile fields and metadata entries. No background refresh runs. Provider-limit errors remain visible; concurrent updates need not arrive in local acceptance order.
 
-Optional observed Stripe email and name support diagnosis. They do not replace the host profile or suppress synchronization.
+For [[customer#Observe saved payment methods]], use verified [[webhook#Supported events|snapshots]] without Stripe requests. Read `invoice_settings.default_payment_method` from the Customer. An explicit `null` reports clearance. Omission changes neither the preference nor its timestamp.
+
+Compare [Event `created`](https://docs.stripe.com/api/events/object) independently for each instrument and the Customer preference. Ignore earlier timestamps. Accept ties in either order. Advance the timestamp even for unchanged values and explicit clearances. Detachment always wins.
 
 ## Customer deletion
 
@@ -378,6 +347,8 @@ The Stripe Customer must belong exclusively to its Synza billing owner. During c
 
 The host owns portal configuration. Stripe applies its settings; Synza synchronizes supported billing changes.
 
+Prefer hosted flows for [[purchase#Payment interaction|independent preparation]]. The [payment method update flow](https://docs.stripe.com/customer-management/portal-deep-links) sets the Customer default. Portal support for independent off-session preparation is unverified.
+
 Use Stripe's default portal configuration. The host maintains compatible settings. Unsupported portal actions can change Stripe billing without updating Synza assignments; the host owns that configuration risk.
 
 | Capability               | Supported scope                                                                                                                                                                                                   |
@@ -385,12 +356,12 @@ Use Stripe's default portal configuration. The host maintains compatible setting
 | Invoices                 | Viewing and payment. Local display follows [[invoice#Synchronize invoice observations]].                                                                                                                          |
 | Payment methods          | Management within existing supported flows; method updates alone prove no settlement.                                                                                                                             |
 | Cancellation             | Period-end cancellation and supported cancellation removal under [[subscription#Cancel and move to Free]] and [[subscription#Resume]].                                                                            |
-| Promotions and retention | Coupon-only discounts: no change to Price, quantity, billing interval, anchor, or accepted future intent. A discount grants no access or allowances by itself.                                                    |
+| Promotions and retention | Coupon-only discounts preserve Price, quantity, billing cycle, anchor and accepted future intent. A discount alone grants no access or allowances. |
 | Billing details          | Stripe-side edits, including email and name. No reverse synchronization into Synza, host identity change, or authorization change. Later host-requested profile synchronization may overwrite overlapping fields. |
 
 Plan, Price, quantity, pause, external future-Plan changes, billing-anchor reset, and immediate-cancellation financial treatment are outside the supported scope.
 
-At admission, verify that the active Customer has an exclusively owned Stripe association. Reuse a valid association without a profile UPDATE or fresh Customer retrieval solely for this check. Missing or uncertain creation follows [[stripe#Customer synchronization]].
+Use the active Customer's [[customerLifecycle#Provider association|accepted association]] without a profile UPDATE or fresh Customer retrieval solely for admission. Missing or uncertain creation follows [[stripe#Customer synchronization]].
 
 Create the session for the associated Customer and approved return destination, then return the SDK's `session.url`. [[openCustomerPortal]] owns independent sessions and retries.
 
@@ -418,9 +389,10 @@ All records are documentation evidence, not live-provider tests. Narrative guide
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | API v1 idempotent retries must preserve parameters. A retained key replays the saved result, including a `500` response after execution begins.                                                                      | Constraint; fact | API v1 mutations using idempotency keys                            | [Idempotent requests](https://docs.stripe.com/api/idempotent_requests)                                                                                                                                          | [[stripe#Remote execution and local acceptance]]                                                     | Not API v2 semantics. Validation or concurrent-execution rejection can occur before a result is saved.                                                                                                    |
 | Check Checkout payment status before fulfillment, and fulfill once even under concurrent calls. Completion alone is not universal payment proof.                                                                     | Guidance         | Checkout fulfillment, including delayed payment methods            | [Checkout fulfillment](https://docs.stripe.com/checkout/fulfillment?ui=full-page)                                                                                                                               | [[subscription#New subscriptions#Activation]]                                                        | This does not approve additional payment methods or prescribe Synza's local transaction/schema design.                                                                                                    |
-| Subscription updates support `metadata` with pending updates. A populated `pending_update` means the change has not applied.                                                                                         | Fact             | Update Subscription, not Update Subscription Item                  | [Pending updates](https://docs.stripe.com/billing/subscriptions/pending-updates)                                                                                                                                | [[stripe#Verification by operation#Lifecycle changes]]                                               | Payment alone does not prove application. No live-provider check.                                                                                                                                         |
+| Pending updates support `metadata`. They normally apply only on successful payment. A populated `pending_update` means the change has not applied. | Fact | Update Subscription, not Update Subscription Item | [Pending updates](https://docs.stripe.com/billing/subscriptions/pending-updates) | [[stripe#Verification by operation]] | Resuming a paused Subscription can apply an unpaid update. No live-provider check. |
+| A Price's base currency, amount, and recurring terms cannot change through the API. | Fact | Fixed recurring Prices | [Manage prices](https://docs.stripe.com/products-prices/manage-prices) | [[stripe#Verification by operation]] | A Price ID does not identify a local Plan version or prove the actual Subscription currency. |
 | Proration can credit unused service. Stripe's calculation assumes previous invoices will be paid and can therefore credit unpaid time.                                                                               | Fact             | Subscription changes using prorations                              | [Prorations](https://docs.stripe.com/billing/subscriptions/prorations)                                                                                                                                          | [[subscription#Change a Plan#Change charging]], [[stripe#Verification by operation]]                 | A credit is not an automatic cash refund. Provider calculation does not select Synza's Change timing or unpaid-source policy.                                                                             |
-| A Price's billing period combines `interval` and `interval_count`. When the recurring interval changes, classic billing resets the anchor by default. Flexible billing preserves it by default.                      | Fact             | Subscription updates                                               | [Change prices](https://docs.stripe.com/billing/subscriptions/change-price#billing-periods), [Billing modes](https://docs.stripe.com/billing/subscriptions/billing-mode/compare#reset-the-billing-cycle-anchor) | [[subscription#Change a Plan#Change charging]], [[stripe#Verification by operation]]                 | Guide evidence only. Verify the requested anchor under the pinned API version.                                                                                                                            |
+| A Price's billing period combines `interval` and `interval_count`. When the recurring interval changes, classic billing resets the anchor by default. Flexible billing preserves it by default.                      | Fact             | Subscription updates                                               | [Change prices](https://docs.stripe.com/billing/subscriptions/change-price#billing-periods), [Billing modes](https://docs.stripe.com/billing/subscriptions/billing-mode/compare#reset-the-billing-cycle-anchor) | [[subscription#Change a Plan#Change charging]], [[stripe#Verification by operation]]                 | Guide evidence only. Test the request parameters locally and the resulting anchor in Stripe integration tests under the pinned API version. |
 | `active` need not mean all invoices are paid. Finalization failure can leave status active. `unpaid` is not cancellation. Handle payment failure, authentication, and finalization failure.                          | Fact; guidance   | Subscription and invoice lifecycle observations                    | [Subscription events](https://docs.stripe.com/billing/subscriptions/webhooks)                                                                                                                                   | [[subscription#Renewal and payment failure]], [[stripe#Verification by operation#Lifecycle changes]] | Stripe does not select Synza's access, allowance, Free-fallback, or trial policy.                                                                                                                         |
 | Conflicting subscriptions must be canceled before creating a subscription in another currency. One Customer cannot have active subscriptions in different currencies.                                                | Constraint       | API v1 Customer subscription currency changes, across Synza Groups | [Multi-currency customers](https://docs.stripe.com/invoicing/multi-currency-customers)                                                                                                                          | [[stripe#Currency changes]]                                                                          | No documented atomic swap or overlap exception is established here. Ordinary End → Start is Synza's compatible choice, not a mandated public API.                                                         |
 | Period-end cancellation does not terminate the subscription immediately. A canceled subscription cannot be reactivated.                                                                                              | Fact; constraint | Pending cancellation versus completed cancellation                 | [Cancel subscriptions](https://docs.stripe.com/billing/subscriptions/cancel)                                                                                                                                    | [[subscription#Cancel and move to Free]], [[subscription#Resume]]                                    | Cancellation alone does not establish refunds, debt settlement, or erasure of pending invoice items.                                                                                                      |
