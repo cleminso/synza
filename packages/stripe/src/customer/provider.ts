@@ -99,20 +99,7 @@ export const observations = Effect.fnUntraced(function* (
 });
 
 // @lat: [[stripe#Customer synchronization]]
-export const ensureCustomerLink = Effect.fnUntraced(function* (
-  db: JazzDb,
-  tables: SyncTables,
-  client: Stripe,
-  customer: SynzaCustomer,
-) {
-  const { stripeCustomerId } = yield* billingTransaction(db, (tx) =>
-    readLink(tx, tables, customer.id),
-  );
-  if (stripeCustomerId) return stripeCustomerId;
-  return yield* synchronizeAndBind(db, tables, client, customer, null);
-});
-
-const synchronizeAndBind = Effect.fnUntraced(function* (
+export const synchronizeAndBind = Effect.fnUntraced(function* (
   db: JazzDb,
   tables: SyncTables,
   client: Stripe,

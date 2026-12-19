@@ -12,6 +12,9 @@ export class PurchaseResourceNotFound extends Data.TaggedError("PurchaseResource
 }> {}
 
 export class ChangedCustomer extends Data.TaggedError("ChangedCustomer")<{ customerId: string }> {}
+export class PurchaseConflict extends Data.TaggedError("PurchaseConflict")<{
+  purchaseId: string;
+}> {}
 export class PaymentRequired extends Data.TaggedError("PaymentRequired")<{ purchaseId: string }> {}
 
 export class PreparationUnknown extends Data.TaggedError("PurchaseOutcomeUnknown")<{

@@ -22,7 +22,10 @@ it("checks the mounted route, method, media type and command before identificati
       "null",
       "{}",
       '{"planId":"go","amount":1}',
+      '{"planId":"go","interaction":"unattended"}',
+      '{"purchaseId":"ce68ecfb-5888-49a2-9482-0a9c152bb324","interaction":"unattended"}',
       '{"purchaseId":"x"}',
+      '{"requestId":"recharge","purchaseId":"ce68ecfb-5888-49a2-9482-0a9c152bb324"}',
       '{"planId":"go","purchaseId":"ce68ecfb-5888-49a2-9482-0a9c152bb324"}',
     ]) {
       const response = await billing.handler(new Request(url, { method: "POST", headers, body }));
@@ -47,7 +50,7 @@ it("requires an exact approved Origin with cookies, even with a same-origin Refe
   const billing = createSynza({ ...config, identify });
   try {
     for (const value of [undefined, "null", `${origin}/path`, "https://other.example"]) {
-      const request = command("subscribe");
+      const request = command("purchase");
       request.headers.set("Cookie", "session=test");
       request.headers.set("Referer", origin);
       if (value) request.headers.set("Origin", value);
@@ -65,8 +68,8 @@ it("rejects missing identification and sanitizes host failures", async () => {
   const anonymous = createSynza(config);
   const billing = createSynza({
     ...config,
-    identify: async ({ action, input }) => {
-      if (action === "subscribe") throw new SynzaError("FORBIDDEN");
+    identify: async ({ input }) => {
+      if (input.planId === "denied") throw new SynzaError("FORBIDDEN");
       if (input.planId === "go") return null;
       if (input.planId === "defect")
         return {
@@ -80,7 +83,7 @@ it("rejects missing identification and sanitizes host failures", async () => {
   try {
     expect((await anonymous.handler(command("purchase"))).status).toBe(401);
     expect((await billing.handler(command("purchase"))).status).toBe(401);
-    expect((await billing.handler(command("subscribe"))).status).toBe(403);
+    expect((await billing.handler(command("purchase", { planId: "denied" }))).status).toBe(403);
     for (const planId of ["other", "defect"]) {
       const failure = await billing.handler(command("purchase", { planId }));
       expect(failure.status).toBe(500);
@@ -102,17 +105,17 @@ it("checks Customer identity and destinations before saving the authorized profi
   try {
     const mismatch = command("purchase", { ...selection, customerId: "other" });
     expect((await billing.handler(mismatch)).status).toBe(403);
-    const denied = command("subscribe", { ...selection, successUrl: frontend });
+    const denied = command("purchase", { ...selection, successUrl: frontend });
     expect((await billing.handler(denied)).status).toBe(403);
     expect(await billing.getCustomer(customer)).toBeNull();
     expect(await billing.getCustomer({ id: "other" })).toBeNull();
-    for (const action of ["subscribe", "purchase"]) {
+    for (const allowedOrigin of [frontend, origin]) {
       const input = { ...selection, customerId: customer.id };
-      const request = command(action, input);
+      const request = command("purchase", input);
       request.headers.set("Cookie", "session=test");
-      request.headers.set("Origin", action === "subscribe" ? frontend : origin);
+      request.headers.set("Origin", allowedOrigin);
       const response = await billing.handler(request);
-      expect(identify).toHaveBeenLastCalledWith({ action, input, request });
+      expect(identify).toHaveBeenLastCalledWith({ action: "purchase", input, request });
       expect(request.bodyUsed).toBe(true);
       expect(response.status).toBe(404);
       expect(await billing.getCustomer(customer)).toMatchObject({ name: "Acme" });

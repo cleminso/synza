@@ -3,10 +3,10 @@ import { Array, Effect, Option, Result } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
-import type { Price } from "synza/provider";
+import type { Price, PriceMapping } from "synza/provider";
 import type { CatalogProvider, PublicationTarget } from "synza/provider";
 import { MappingConflict } from "synza/provider";
-import type { BillingChoice } from "synza/provider";
+import type { BillingChoice, BillingReads } from "synza/provider";
 
 import type { app, SynzaStripePlan } from "#jazz/bindings/jazz.generated.ts";
 
@@ -18,7 +18,7 @@ export function catalogProvider(tables: CatalogTables, client: Stripe): CatalogP
     syncProduct: (id, name) => syncProduct(client, id, name),
     createPrice: (id, currency, price) => createPrice(client, id, currency, price),
     recordPrice: (tx, target, mapping) => recordPrice(tx, tables, target, mapping),
-    mappings: (tx: JazzTransaction, id: string) => readMappings(tx, tables, id),
+    mappings: (tx: BillingReads, id: string) => readMappings(tx, tables, id),
   };
 }
 
@@ -86,20 +86,16 @@ const recordPrice = Effect.fnUntraced(function* (
   return [...current.choices, price];
 });
 
-export const readMappings = (tx: JazzTransaction, tables: Tables, planVersionId: string) =>
-  Effect.map(validatedMappings(tx, tables, planVersionId), ({ choices }) => choices);
-
 // @lat: [[catalog#Publish and update Plans#Purchase selection]]
-export const validatedMappings = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
+export const readMappings = Effect.fnUntraced(function* (
+  tx: BillingReads,
   tables: Tables,
   planVersionId: string,
 ) {
   const rows = yield* tx.all(tables.synza_stripe_plan.where({ planVersionId }));
   if (hasProductConflict(rows))
     return yield* new MappingConflict({ planVersionId, field: "stripeProductId" });
-  const choices = yield* Effect.fromResult(billingChoices(rows));
-  return { rows, choices };
+  return yield* Effect.fromResult(billingChoices(rows));
 });
 
 function hasProductConflict(rows: readonly SynzaStripePlan[]) {
@@ -110,16 +106,17 @@ function hasProductConflict(rows: readonly SynzaStripePlan[]) {
 
 function billingChoices(
   rows: readonly SynzaStripePlan[],
-): Result.Result<BillingChoice[], MappingConflict> {
-  const choices: BillingChoice[] = [];
+): Result.Result<PriceMapping[], MappingConflict> {
+  const choices: PriceMapping[] = [];
   for (const row of rows) {
     const { planVersionId, billingInterval: interval, billingIntervalCount: count } = row;
     const conflict = (field: string) => Result.fail(new MappingConflict({ planVersionId, field }));
     if (!row.stripePriceId.trim()) return conflict("stripePriceId");
     if (choices.some((choice) => matches(row, choice))) return conflict("duplicate billing cycle");
-    if (interval === "once" && count === null) choices.push({ interval });
+    const priceId = row.stripePriceId;
+    if (interval === "once" && count === null) choices.push({ interval, priceId });
     else if (interval !== "once" && count !== null && count > 0)
-      choices.push({ interval, intervalCount: count });
+      choices.push({ interval, intervalCount: count, priceId });
     else return conflict("billingIntervalCount");
   }
   return Result.succeed(choices);

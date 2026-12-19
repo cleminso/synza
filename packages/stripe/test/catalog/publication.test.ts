@@ -239,8 +239,8 @@ it.effect("keeps independent offers ready and records each publication once acro
     const defaultOffer = yield* select(free.id);
     const packOffer = yield* select(pack.id);
     const independent = [
-      Option.getOrThrow(defaultOffer).planVersionId,
-      Option.getOrThrow(packOffer).planVersionId,
+      Option.getOrThrow(defaultOffer).planVersion.id,
+      Option.getOrThrow(packOffer).planVersion.id,
     ];
     const published = ctx.db.all(
       app.synza_activity_log.where({ kind: "catalog.plan_version_published" }),
@@ -278,7 +278,7 @@ it.effect("keeps independent offers ready and records each publication once acro
     const mappings = yield* ctx.db.all(app.synza_stripe_plan);
     for (const row of accepted) assert.deepInclude(mappings, row);
     const recoveredOffer = yield* select(go.id);
-    const goId = Option.getOrThrow(recoveredOffer).planVersionId;
+    const goId = Option.getOrThrow(recoveredOffer).planVersion.id;
     const after = yield* published;
     assert.sameMembers(
       after.map((row) => row.planVersionId),

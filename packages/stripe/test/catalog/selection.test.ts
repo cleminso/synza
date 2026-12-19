@@ -39,7 +39,10 @@ it.effect("reads only the selected version's accepted mappings in the caller's t
         assert.isTrue(Option.isNone(unmapped));
         yield* tx.insert(app.synza_stripe_plan, mapping);
         const selected = yield* select;
-        assert.strictEqual(Option.getOrThrow(selected).planVersionId, planVersionId);
+        assert.strictEqual(Option.getOrThrow(selected).planVersion.id, planVersionId);
+        assert.deepStrictEqual(Option.getOrThrow(selected).mappings, [
+          { interval: "once", priceId: "price" },
+        ]);
         const extra = yield* tx.insert(app.synza_stripe_plan, {
           ...mapping,
           stripePriceId: "monthly",

@@ -7,18 +7,16 @@ export function errorCode(error: unknown): SynzaErrorCode | undefined {
   if (!Predicate.hasProperty(error, "_tag")) return;
   switch (error._tag) {
     case "InvalidWebhookPayload":
+    case "InvalidPaymentTotal":
     case "InvalidWebhookSignature":
       return "INVALID_INPUT";
     case "PaymentDispatchUnknown":
+    case "PaymentMismatch":
     case "PaymentNotLocated":
-    case "MultiplePaymentMatches":
+    case "PaymentMatchUnresolved":
     case "StripeCustomerOutcomeUnknown":
     case "WebhookAcceptanceUnknown":
       return "OUTCOME_UNKNOWN";
-    case "PaymentLinksFailed":
-      return Predicate.hasProperty(error, "outcome") && error.outcome === "unknown"
-        ? "OUTCOME_UNKNOWN"
-        : "SERVICE_UNAVAILABLE";
     case "ActiveClaim":
     case "LostClaim":
     case "StripeReadFailed":

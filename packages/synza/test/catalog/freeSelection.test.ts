@@ -23,7 +23,7 @@ const year = { interval: "year", intervalCount: 1 } as const;
 const noMappings = () => Effect.die("Unexpected mapping read");
 const evidence =
   (accepted: ReadonlyMap<string, readonly BillingChoice[]>) => (_tx: unknown, id: string) =>
-    Effect.succeed(accepted.get(id) ?? []);
+    Effect.succeed((accepted.get(id) ?? []).map((choice) => ({ ...choice, priceId: id })));
 const pro = plan({
   id: "pro",
   prices: [
@@ -51,7 +51,7 @@ it.effect("selects the host's exact terms in shared history without publishing c
         ] as const) {
           const offer = yield* selectOffer(tx, app, [declaration], "usd", free.id, noMappings);
           assert.strictEqual(
-            Option.getOrThrow(offer).planVersionId,
+            Option.getOrThrow(offer).planVersion.id,
             Result.getOrThrow(result).planVersionId,
           );
         }
@@ -94,7 +94,7 @@ it.effect("selects identical Free offers by Plan ID without making either a defa
           const offer = yield* selectOffer(tx, app, plans, "usd", requested.id, noMappings);
           const selected = Option.getOrThrow(offer);
           assert.strictEqual(selected.plan.id, requested.id);
-          assert.strictEqual(selected.planVersionId, Result.getOrThrow(result).planVersionId);
+          assert.strictEqual(selected.planVersion.id, Result.getOrThrow(result).planVersionId);
         }
         const omitted = yield* selectOffer(tx, app, [basic], "usd", starter.id, noMappings);
         assert.isTrue(Option.isNone(omitted));
@@ -127,14 +127,13 @@ it.effect(
             [third, [year, quarter]],
           ]);
           const older = yield* selectOffer(tx, app, [pro], "usd", pro.id, evidence(partial));
-          assert.strictEqual(Option.getOrThrow(older).planVersionId, first);
+          assert.strictEqual(Option.getOrThrow(older).planVersion.id, first);
           const complete = new Map(partial).set(third, [month, quarter, year]);
           const latest = yield* selectOffer(tx, app, [pro], "usd", pro.id, evidence(complete));
-          assert.deepStrictEqual(Option.getOrThrow(latest), {
-            planVersionId: third,
-            version: 3n,
-            plan: pro,
-          });
+          const { plan, planVersion } = Option.getOrThrow(latest);
+          assert.deepStrictEqual(plan, pro);
+          assert.strictEqual(planVersion.id, third);
+          assert.strictEqual(planVersion.version, 3n);
           const wrongCurrency = yield* selectOffer(tx, app, [pro], "eur", pro.id, noMappings);
           assert.isTrue(Option.isNone(wrongCurrency));
         }),
@@ -156,7 +155,7 @@ it.effect("selects one-time terms only with an accepted mapping", () =>
         assert.isTrue(Option.isNone(unmapped));
         const accepted = new Map([[planVersionId, [{ interval: "once" } as const]]]);
         const offer = yield* selectOffer(tx, app, [pack], "usd", pack.id, evidence(accepted));
-        assert.strictEqual(Option.getOrThrow(offer).planVersionId, planVersionId);
+        assert.strictEqual(Option.getOrThrow(offer).planVersion.id, planVersionId);
       }),
     );
   }),
@@ -177,7 +176,7 @@ it.effect("selects only declared matching Free defaults", () =>
       Effect.gen(function* () {
         const selected = yield* selectFreeDefaults(tx, app, [replacement, paid, other], "usd");
         assert.sameMembers(
-          selected.map((offer) => offer.planVersionId),
+          selected.map((offer) => offer.planVersion.id),
           [Result.getOrThrow(current).planVersionId, Result.getOrThrow(extra).planVersionId],
         );
         const moved = yield* selectFreeDefaults(tx, app, [{ ...replacement, group: "new" }], "usd");
@@ -205,7 +204,7 @@ it.effect("reads the caller's uncommitted terms and propagates Jazz failures", (
         });
         const defaults = yield* selectFreeDefaults(tx, app, [trial], "usd");
         assert.deepStrictEqual(
-          defaults.map((offer) => offer.planVersionId),
+          defaults.map((offer) => offer.planVersion.id),
           [row.id],
         );
         const error = new JazzError({ operation: "all", cause: "storage unavailable" });

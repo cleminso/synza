@@ -114,10 +114,14 @@ export const billingTables = {
     .table({
       /** Native `synza_customer.id`. */
       customerId: s.uuid(),
+      requestId: s.string().optional(),
+      quantity: s.bigint(),
+      interaction: s.enum("interactive", "hosted", "unattended"),
       planVersionId: s.uuid(),
       acceptedAt: s.timestamp().optional(),
     })
-    .compositeIndex(["customerId", "acceptedAt"]),
+    .compositeIndex(["customerId", "acceptedAt"])
+    .compositeIndex(["customerId", "requestId"]),
 
   /**
    * Feature allocations from one subscription assignment or purchase.

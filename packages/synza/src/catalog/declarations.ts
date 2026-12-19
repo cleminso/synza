@@ -40,6 +40,7 @@ export function plan(input: PlanInput): Plan {
       ...("name" in input && { name: input.name }),
       ...("group" in input && { group: input.group }),
       ...("default" in input && { default: input.default }),
+      ...("allowQuantity" in input && { allowQuantity: input.allowQuantity }),
       includes,
       ...(prices === undefined
         ? {}
@@ -116,6 +117,8 @@ function validatePlan(input: unknown, source: unknown, index?: number): Plan {
     throw new InvalidCatalog({ message: `Default Plan ${id} requires a Group` });
   if (prices !== undefined) validatePrices(id, prices);
   const isOneTime = prices?.[0].interval === "once";
+  if (plan.allowQuantity && !isOneTime)
+    throw new InvalidCatalog({ message: `Plan ${id}: allowQuantity requires a one-time price.` });
   const included = new Set<string>();
   for (const inclusion of includes) {
     if (inclusion.kind === "metered") {
@@ -301,6 +304,7 @@ const PlanSchema = Schema.Struct({
   name: Schema.optional(Schema.String),
   group: Schema.optional(Schema.String.check(Schema.isBetweenCodePoints(1, 64))),
   default: Schema.optional(Schema.Boolean),
+  allowQuantity: Schema.optional(Schema.Boolean),
   includes: Schema.Array(InclusionSchema),
   prices: Schema.optional(Schema.Array(Price).check(Schema.isNonEmpty())),
 });

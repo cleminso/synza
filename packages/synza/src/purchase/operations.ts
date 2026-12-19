@@ -1,5 +1,5 @@
 /* Coordinate purchase preparation, payment verification and purchase reads. */
-import { Effect, Option, Predicate, Redacted } from "effect";
+import { Array, Effect, Option, Predicate, Redacted } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import { approve, approveCheckout } from "#api/destinations.ts";
@@ -9,14 +9,19 @@ import type { FinancialPage } from "#api/financialPage.ts";
 import type { CatalogProvider } from "#catalog/publication.ts";
 import { selectOffer } from "#catalog/selection.ts";
 import { AcceptanceUnknown, billingTransaction } from "#jazz/billingTransaction.ts";
-import type { SynzaCustomer, SynzaPurchase } from "#jazz/bindings/jazz.generated.ts";
+import type {
+  SynzaCustomer,
+  SynzaPlanFeature,
+  SynzaPurchase,
+  SynzaPurchaseInteraction,
+} from "#jazz/bindings/jazz.generated.ts";
 import type { BillingContext } from "#setup/context.ts";
 
 import { acceptPayment } from "./acceptance.ts";
 import type { PaymentEvidence, PaymentState } from "./acceptance.ts";
 import * as Errors from "./errors.ts";
 import * as Input from "./input.ts";
-import { InvalidPurchase, purchaseTerms } from "./terms.ts";
+import { InvalidPurchase, purchaseTerms, retainedTerms } from "./terms.ts";
 import type { PurchaseTerms } from "./terms.ts";
 
 export interface PurchaseInput<PlanId extends string = string> extends Omit<
@@ -39,36 +44,57 @@ export type PurchaseResult<Action = { readonly type: string }> = { readonly purc
       readonly requiredAction: Action;
     }
 );
-export type PurchaseSummary<Action = { readonly type: string }> = NonNullable<
-  Effect.Success<ReturnType<typeof getPurchase<Action, never>>>
->;
+export interface PurchaseSummary {
+  readonly purchaseId: string;
+  readonly requestId?: string;
+  readonly planId: string;
+  readonly planVersionId: string;
+  readonly quantity: bigint;
+  readonly unitAmount: bigint;
+  readonly amount: bigint;
+  readonly currency: PurchaseTerms["currency"];
+  readonly includes: readonly { readonly featureId: string; readonly limit: bigint | null }[];
+  readonly acceptedAt: Date | null;
+}
 export interface PurchaseList extends Effect.Success<ReturnType<typeof listPurchases>> {}
 
-type Direct = { readonly route: "direct"; readonly customerRef: string; readonly cardId: string };
-type Checkout = CheckoutDestinations & { readonly route: "checkout"; readonly customerRef: string };
-export type PaymentRoute = Direct | Checkout;
-type PreparedCheckout = Checkout & { readonly priceId: string };
+// Jazz may retry preparation. Run payment only after the authority accepts the binding.
+interface PreparedPayment<Action, E> {
+  readonly payment: Effect.Effect<PaymentEvidence<Action, E>, E>;
+}
+
+export type PaymentRoute =
+  | {
+      readonly route: "unavailable";
+      readonly customerRef: string;
+      readonly methodId?: string | undefined;
+    }
+  | { readonly route: "direct"; readonly customerRef: string; readonly methodId: string }
+  | (CheckoutDestinations & { readonly route: "checkout"; readonly customerRef: string });
+
+type RouteSelection<E> =
+  | PaymentRoute
+  | { readonly prerequisite: Effect.Effect<PaymentRoute | undefined, E> }
+  | undefined;
 
 export interface PurchaseProvider<Action, E> {
   readonly selectRoute: (
+    tx: JazzTransaction,
     owner: SynzaCustomer,
-    forceCheckout: boolean,
+    interaction: SynzaPurchaseInteraction,
     destinations: Option.Option<CheckoutDestinations>,
-  ) => Effect.Effect<Option.Option<PaymentRoute>, E>;
-  readonly recordRoute: (
+    previous: PaymentRoute | undefined,
+  ) => Effect.Effect<RouteSelection<E>, E>;
+  readonly bind: (
     tx: JazzTransaction,
     terms: PurchaseTerms,
+    priceId: string,
     route: PaymentRoute,
-  ) => Effect.Effect<Direct | PreparedCheckout, E>;
-  readonly createDirectPayment: (
+  ) => Effect.Effect<PreparedPayment<Action, E>, E>;
+  readonly resume: (
+    tx: JazzTransaction,
     terms: PurchaseTerms,
-    route: Direct,
-  ) => Effect.Effect<PaymentEvidence<Action, E>, E>;
-  readonly createCheckout: (
-    terms: PurchaseTerms,
-    route: PreparedCheckout,
-  ) => Effect.Effect<PaymentEvidence<Action, E>, E>;
-  readonly verify: (purchaseId: string) => Effect.Effect<PaymentEvidence<Action, E>, E>;
+  ) => Effect.Effect<PreparedPayment<Action, E>, E>;
 }
 
 type Context<Action, E> = Pick<
@@ -89,37 +115,54 @@ export const purchase = Effect.fnUntraced(function* <Action, E>(
 ) {
   const input = yield* Input.readCommand(raw);
   const destinations = yield* approveCheckout(ctx.destinations, input);
-  if ("purchaseId" in input) return yield* resumePurchase(ctx, input);
-  const { customerId, planId, forceCheckout = false } = input;
-
-  // @lat: [[billingApi#Return destinations]]
-  const missingDestinations = () =>
-    new Input.InvalidPurchaseInput({ reason: { _tag: "CheckoutDestinations", customerId } });
-  if (forceCheckout && Option.isNone(destinations)) return yield* missingDestinations();
-  const offer = yield* selectPurchaseOffer(ctx, customerId, planId);
-  const payments = ctx.provider.purchase;
-  const selected = yield* payments.selectRoute(offer.owner, forceCheckout, destinations);
-  const route = yield* Effect.fromOption(selected, missingDestinations);
-  const { terms, payment } = yield* preparePurchase(ctx, offer, route);
-
-  const creation =
-    payment.route === "direct"
-      ? payments.createDirectPayment(terms, payment)
-      : payments.createCheckout(terms, payment);
-  return yield* creation.pipe(
-    Effect.flatMap((evidence) => completePurchase(ctx, customerId, evidence)),
-    Effect.mapError((cause) => withPurchaseId(terms.purchaseId, cause)),
+  const work = yield* preparePurchase(ctx, input, destinations);
+  if (!work.payment) return accepted(work.purchaseId);
+  const result = work.payment.pipe(
+    Effect.flatMap((evidence) =>
+      completePurchase(ctx, input.customerId, evidence, work.inclusions),
+    ),
   );
+  return yield* "purchaseId" in input
+    ? result
+    : result.pipe(Effect.mapError((cause) => withPurchaseId(work.purchaseId, cause)));
 });
 
-const selectPurchaseOffer = Effect.fnUntraced(function* <Action, E>(
+type Command = Effect.Success<ReturnType<typeof Input.readCommand>>;
+
+// @lat: [[purchase#Buy a Plan]]
+const preparePurchase = Effect.fnUntraced(function* <Action, E>(
   { db, tables, plans, currency, provider }: Context<Action, E>,
-  customerId: string,
-  planId: string,
+  input: Command,
+  destinations: Option.Option<CheckoutDestinations>,
 ) {
-  return yield* billingTransaction(db, (tx) =>
+  const { customerId } = input;
+  // A retry may observe a replacement Customer or a detached method. Never redirect the call.
+  let nativeId: string | undefined;
+  let previous: PaymentRoute | undefined;
+  let attemptedId: string | undefined;
+  const prepare = billingTransaction(db, (tx) =>
     Effect.gen(function* () {
+      attemptedId = undefined;
       const owner = yield* customer(tx, tables, customerId);
+      nativeId ??= owner.id;
+      if (owner.id !== nativeId) return yield* new Errors.ChangedCustomer({ customerId });
+      if ("purchaseId" in input) {
+        const { purchaseId } = input;
+        const row = yield* tx.one(
+          tables.synza_purchase.where({ id: purchaseId, customerId: owner.id }),
+        );
+        if (Option.isNone(row))
+          return yield* new Errors.PurchaseResourceNotFound({
+            reason: { _tag: "Purchase", customerId, purchaseId },
+          });
+        return yield* resume(tx, tables, provider.purchase, row.value, input);
+      }
+      const { planId, requestId, interaction = "interactive" } = input;
+      if (requestId) {
+        const row = yield* tx.one(tables.synza_purchase.where({ customerId: owner.id, requestId }));
+        if (Option.isSome(row))
+          return yield* resume(tx, tables, provider.purchase, row.value, input);
+      }
       const selected = yield* selectOffer(
         tx,
         tables,
@@ -135,33 +178,38 @@ const selectPurchaseOffer = Effect.fnUntraced(function* <Action, E>(
       const price = offer.plan.prices?.[0];
       if (price?.interval !== "once")
         return yield* new Input.InvalidPurchaseInput({ reason: { _tag: "OneTimePlan", planId } });
-      // @lat: [[catalog#Publish and update Plans#Plan versions]]
-      return {
+      // @lat: [[purchase#Grant access or units]]
+      const quantity = BigInt(input.quantity ?? 1);
+      if (
+        (quantity !== 1n && !offer.plan.allowQuantity) ||
+        offer.inclusions.some(
+          ({ limit }) => limit !== null && limit * quantity > Number.MAX_SAFE_INTEGER,
+        )
+      )
+        return yield* new Input.InvalidPurchaseInput({ reason: { _tag: "Quantity", planId } });
+      // @lat: [[billingApi#Return destinations]]
+      const missingDestinations = () =>
+        new Input.InvalidPurchaseInput({
+          reason: { _tag: "CheckoutDestinations", customerId },
+        });
+      if (interaction === "hosted" && Option.isNone(destinations))
+        return yield* missingDestinations();
+      const route = yield* provider.purchase.selectRoute(
+        tx,
         owner,
-        planId,
-        planVersionId: offer.planVersionId,
-        amount: BigInt(price.amountCents),
-      };
-    }),
-  );
-});
-
-// @lat: [[purchase#Buy a Plan]]
-const preparePurchase = Effect.fnUntraced(function* <Action, E>(
-  { db, tables, currency, provider }: Context<Action, E>,
-  { owner, planId, planVersionId, amount }: Effect.Success<ReturnType<typeof selectPurchaseOffer>>,
-  route: PaymentRoute,
-) {
-  const { customerId } = owner;
-  // Jazz can lose the verdict after the callback has assigned the purchase ID.
-  let attemptedId: string | undefined;
-  return yield* billingTransaction(db, (tx) =>
-    Effect.gen(function* () {
-      attemptedId = undefined;
-      const current = yield* customer(tx, tables, customerId);
-      if (current.id !== owner.id) return yield* new Errors.ChangedCustomer({ customerId });
+        interaction,
+        destinations,
+        previous,
+      );
+      if (!route) return yield* missingDestinations();
+      if ("prerequisite" in route) return route;
+      previous = route;
+      const planVersionId = offer.planVersion.id;
       const { id: purchaseId } = yield* tx.insert(tables.synza_purchase, {
         customerId: owner.id,
+        requestId: requestId ?? null,
+        quantity,
+        interaction,
         planVersionId,
       });
       const terms = {
@@ -169,44 +217,65 @@ const preparePurchase = Effect.fnUntraced(function* <Action, E>(
         customerId: owner.id,
         planId,
         planVersionId,
-        amount,
+        quantity,
+        interaction,
+        amount: BigInt(price.amountCents) * quantity,
         currency,
       };
-      const payment = yield* provider.purchase.recordRoute(tx, terms, route);
+      const { payment } = yield* provider.purchase.bind(
+        tx,
+        terms,
+        offer.mappings[0].priceId,
+        route,
+      );
       attemptedId = purchaseId;
-      return { terms, payment };
+      return { purchaseId, payment, inclusions: offer.inclusions };
     }),
   ).pipe(
     Effect.mapError((error) =>
-      error instanceof AcceptanceUnknown
+      error instanceof AcceptanceUnknown && "planId" in input
         ? new Errors.PreparationUnknown({
             customerId,
-            planId,
+            planId: input.planId,
             purchaseId: attemptedId,
             cause: error.cause,
           })
         : error,
     ),
   );
+  let work = yield* prepare;
+  while ("prerequisite" in work) {
+    previous = yield* work.prerequisite;
+    work = yield* prepare;
+  }
+  return work;
 });
 
 // @lat: [[purchase#Handle uncertain payment]]
-const resumePurchase = Effect.fnUntraced(function* <Action, E>(
-  ctx: Context<Action, E>,
-  key: Input.PurchaseKey,
+const resume = Effect.fnUntraced(function* <Action, E>(
+  tx: JazzTransaction,
+  tables: Tables,
+  provider: PurchaseProvider<Action, E>,
+  row: SynzaPurchase,
+  input: Command,
 ) {
-  const { customerId, purchaseId } = key;
-  const row = yield* billingTransaction(ctx.db, (tx) => find(tx, ctx.tables, key));
-  const { acceptedAt } = yield* Effect.fromOption(
-    row,
-    () =>
-      new Errors.PurchaseResourceNotFound({
-        reason: { _tag: "Purchase", customerId, purchaseId },
-      }),
-  );
-  if (acceptedAt !== null) return accepted(purchaseId);
-  const evidence = yield* ctx.provider.purchase.verify(purchaseId);
-  return yield* completePurchase(ctx, customerId, evidence);
+  const purchaseId = row.id;
+  if (input.interaction !== undefined && input.interaction !== row.interaction)
+    return yield* new Errors.PurchaseConflict({ purchaseId });
+  const accepted = { purchaseId, inclusions: undefined, payment: null };
+  if (row.acceptedAt && "purchaseId" in input) return accepted;
+  const terms = yield* purchaseTerms(tx, tables, row);
+  if (
+    "planId" in input &&
+    (terms.planId !== input.planId || terms.quantity !== BigInt(input.quantity ?? 1))
+  )
+    return yield* new Errors.PurchaseConflict({ purchaseId });
+  if (row.acceptedAt) return accepted;
+  const loaded = provider.resume(tx, terms);
+  const { payment } = yield* "purchaseId" in input
+    ? loaded
+    : loaded.pipe(Effect.mapError((cause) => withPurchaseId(purchaseId, cause)));
+  return { purchaseId, inclusions: undefined, payment };
 });
 
 // @lat: [[purchase#Accept payment]]
@@ -214,10 +283,11 @@ const completePurchase = Effect.fnUntraced(function* <Action, E>(
   ctx: Pick<BillingContext, "db" | "tables" | "destinations">,
   customerId: string,
   evidence: PaymentEvidence<Action, E>,
+  inclusions: readonly SynzaPlanFeature[] | undefined,
 ) {
   const { purchaseId } = evidence.terms;
   const completed = yield* billingTransaction(ctx.db, (tx) =>
-    acceptPayment(tx, ctx.tables, evidence),
+    acceptPayment(tx, ctx.tables, evidence, inclusions),
   ).pipe(
     Effect.mapError((error) =>
       error instanceof AcceptanceUnknown
@@ -226,31 +296,29 @@ const completePurchase = Effect.fnUntraced(function* <Action, E>(
     ),
   );
   if (completed) return accepted(purchaseId);
+  // @lat: [[purchase#Payment interaction]]
+  if (
+    evidence.terms.interaction === "unattended" &&
+    evidence.state.status === "interaction_required"
+  )
+    return yield* new Errors.PaymentRequired({ purchaseId });
   return yield* continuation(ctx.destinations, purchaseId, evidence.state);
 });
 
 // @lat: [[purchase#Read purchases]]
-export const getPurchase = Effect.fnUntraced(function* <Action, E>(
-  ctx: Context<Action, E>,
+export const getPurchase = Effect.fnUntraced(function* (
+  { db, tables }: Pick<BillingContext, "db" | "tables">,
   raw: Input.PurchaseKey,
 ) {
-  const { db, tables } = ctx;
   const input = yield* Input.readKey(raw);
-  const result = yield* billingTransaction(db, (tx) =>
+  return yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const row = yield* find(tx, tables, input);
-      return yield* Effect.transposeOption(
-        Option.map(row, (purchase) => summary(tx, tables, purchase)),
-      );
+      if (Option.isNone(row)) return null;
+      const [detail] = yield* summaries(tx, tables, [row.value]);
+      return detail;
     }),
   );
-  if (Option.isNone(result)) return null;
-  const { acceptedAt } = result.value;
-  if (acceptedAt !== null) return { ...result.value, acceptedAt, ...accepted(input.purchaseId) };
-  const evidence = yield* ctx.provider.purchase.verify(input.purchaseId);
-  yield* billingTransaction(db, evidence.checkOwnership);
-  const state = yield* continuation(ctx.destinations, evidence.terms.purchaseId, evidence.state);
-  return { ...result.value, acceptedAt, ...state };
 });
 
 // @lat: [[billingApi#Financial query pagination]]
@@ -262,53 +330,83 @@ export const listPurchases = Effect.fnUntraced(function* (
   return yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const owner = yield* customer(tx, tables, customerId);
-      const rows = yield* tx.all(
-        tables.synza_purchase
-          .where({ customerId: owner.id })
-          .orderBy("acceptedAt", "desc")
-          .orderBy("id", "desc"),
-      );
+      const purchases = tables.synza_purchase.where({
+        customerId: owner.id,
+        acceptedAt: { isNull: false },
+      });
+      // Jazz has no aggregate count. Project IDs only for the exact total.
+      const total = (yield* tx.all(purchases.select("id"))).length;
+      const rows =
+        offset >= total
+          ? []
+          : yield* tx.all(
+              purchases
+                .orderBy("acceptedAt", "desc")
+                .orderBy("id", "desc")
+                .limit(limit)
+                .offset(offset),
+            );
       const settled = rows.filter(
         (row): row is SynzaPurchase & { acceptedAt: Date } => row.acceptedAt !== null,
       );
-      const data = yield* Effect.forEach(settled.slice(offset, offset + limit), (row) =>
-        Effect.map(summary(tx, tables, row), (value) => ({
-          ...value,
-          acceptedAt: row.acceptedAt,
-          ...accepted(row.id),
-        })),
-      );
+      const data = yield* summaries(tx, tables, settled);
       return {
         data,
         limit,
         offset,
-        total: settled.length,
-        hasMore: offset + limit < settled.length,
+        total,
+        hasMore: offset + limit < total,
       };
     }),
   );
 });
 
-const summary = Effect.fnUntraced(function* (
+const summaries = Effect.fnUntraced(function* <Row extends SynzaPurchase>(
   tx: JazzTransaction,
   tables: Tables,
-  row: SynzaPurchase,
+  rows: readonly Row[],
 ) {
-  const { planId, planVersionId, amount, currency } = yield* purchaseTerms(tx, tables, row);
+  const ids = [...new Set(rows.map((row) => row.planVersionId))];
+  if (!ids.length) return [];
+  const versions = yield* tx.all(tables.synza_plan_version.where({ id: { in: ids } }));
+  const byId = new Map(versions.map((version) => [version.id, version]));
   const features = yield* tx.all(
-    tables.synza_plan_feature.where({ planVersionId }).include({ feature: true }),
+    tables.synza_plan_feature.where({ planVersionId: { in: ids } }).include({ feature: true }),
   );
-  const includes = [];
-  for (const { featureId, feature, limit } of features) {
-    if (!feature)
-      return yield* new InvalidPurchase({
-        purchaseId: row.id,
-        planVersionId,
-        reason: { _tag: "MissingFeature", featureId },
+  const byVersion = Array.groupBy(features, (feature) => feature.planVersionId);
+  const data = [];
+  for (const row of rows) {
+    const { planId, planVersionId, amount, currency, quantity, unitAmount } =
+      yield* Effect.fromResult(
+        retainedTerms(row, Option.fromUndefinedOr(byId.get(row.planVersionId))),
+      );
+    const includes = [];
+    for (const { featureId, feature, limit } of byVersion[planVersionId] ?? []) {
+      if (!feature)
+        return yield* new InvalidPurchase({
+          purchaseId: row.id,
+          planVersionId,
+          reason: { _tag: "MissingFeature", featureId },
+        });
+      includes.push({
+        featureId: feature.featureId,
+        limit: limit === null ? null : limit * quantity,
       });
-    includes.push({ featureId: feature.featureId, limit });
+    }
+    data.push({
+      purchaseId: row.id,
+      ...(row.requestId !== null && { requestId: row.requestId }),
+      planId,
+      planVersionId,
+      quantity,
+      unitAmount,
+      amount,
+      currency,
+      includes,
+      acceptedAt: row.acceptedAt as Row["acceptedAt"],
+    });
   }
-  return { planId, planVersionId, amount, currency, includes, acceptedAt: row.acceptedAt };
+  return data;
 });
 
 const customer = Effect.fnUntraced(function* (

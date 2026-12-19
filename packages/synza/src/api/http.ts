@@ -97,9 +97,12 @@ const authorize = Effect.fnUntraced(function* (
 const Purchase = Schema.Struct({
   customerId: Schema.optionalKey(Schema.NonEmptyString),
   ...Struct.map(purchaseFields, Schema.optionalKey),
+  interaction: Schema.optionalKey(Schema.Literals(["interactive", "hosted"])),
 }).check(
-  Schema.makeFilter(
-    ({ planId, purchaseId }) => (planId === undefined) !== (purchaseId === undefined),
+  Schema.makeFilter(({ planId, purchaseId, requestId, quantity }) =>
+    purchaseId === undefined
+      ? planId !== undefined
+      : planId === undefined && requestId === undefined && quantity === undefined,
   ),
 );
 

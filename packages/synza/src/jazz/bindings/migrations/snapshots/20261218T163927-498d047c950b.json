@@ -326,6 +326,28 @@
       },
       {
         "column_type": {
+          "type": "Text"
+        },
+        "name": "requestId",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "BigInt"
+        },
+        "name": "quantity",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Enum",
+          "variants": ["interactive", "hosted", "unattended"]
+        },
+        "name": "interaction",
+        "nullable": false
+      },
+      {
+        "column_type": {
           "type": "Uuid"
         },
         "name": "planVersionId",
@@ -339,7 +361,10 @@
         "nullable": true
       }
     ],
-    "composite_indexes": [["customerId", "acceptedAt"]]
+    "composite_indexes": [
+      ["customerId", "acceptedAt"],
+      ["customerId", "requestId"]
+    ]
   },
   "synza_subscription": {
     "columns": [

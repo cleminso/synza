@@ -247,6 +247,8 @@ it.effect(
         db.serializableTransaction((tx) =>
           Effect.gen(function* () {
             const purchase = yield* tx.insert(app.synza_purchase, {
+              quantity: 1n,
+              interaction: "interactive",
               customerId,
               planVersionId: purchaseVersion.planVersionId,
               acceptedAt: new Date(0),

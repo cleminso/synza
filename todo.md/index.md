@@ -95,20 +95,16 @@ Choose the capability in scope. The groups show ownership, not implementation or
 
 [Internal operations](../packages/synza/src/purchase/operations.ts) · [Stripe adapter](../packages/stripe/src/purchase/provider.ts) · [Webhook processing](../packages/stripe/src/webhook/processing.ts)
 
-- [x] [Purchase selection and preparation](../lat.md/domain/purchase.md#buy-a-plan)
-- [x] [Payment verification, acceptance, and grants](../lat.md/domain/purchase.md#accept-payment)
-- [x] [Payment continuation and recovery](../lat.md/domain/purchase.md#handle-uncertain-payment)
-- [x] [Purchase lookup and listing](../lat.md/domain/purchase.md#read-purchases)
-- [x] [Direct Stripe payments and Checkout](../lat.md/interfaces/stripe.md#payment-route-selection)
-- [x] [Purchase webhook processing](../lat.md/architecture/webhookProcessing.md#processing-protocol)
-- [x] Public integration
-  - [x] [Promise and Effect APIs](../lat.md/interfaces/billingApi.md#execution-surfaces)
-  - [x] [Browser purchase command](../lat.md/interfaces/billingApi.md#client-commands) and [authorization](../lat.md/interfaces/billingApi.md#customer-resolution)
-  - [x] [Public error translation](../lat.md/interfaces/billingApi.md#shared-errors)
+- [x] [Purchase identification](../lat.md/domain/purchase.md#buy-a-plan) by Plan, optional Customer-scoped `requestId` or Purchase ID. Concurrent submissions and definitive failures preserve the binding.
+- [x] [Quantity admission](../lat.md/domain/catalog.md#set-prices-and-billing-cycles), exact totals, [atomic grants](../lat.md/domain/purchase.md#accept-payment) and [retained quantity](../lat.md/domain/activity.md#activity-kinds).
+- [x] [Interaction requirements](../lat.md/domain/purchase.md#payment-interaction) across Direct, hosted and server-only unattended payment. [Payment Method](#payment-methods) preparation remains separate.
+- [x] [Stripe settlement evidence](../lat.md/interfaces/stripe.md#purchase-payments), [signed deliveries](#webhook-processing) and [bounded reconciliation](../lat.md/domain/purchase.md#handle-uncertain-payment).
+- [x] Promise and Effect commands, [local lookup and history](../lat.md/domain/purchase.md#read-purchases) and [HTTP Purchase authorization](../packages/stripe/test/api/http.test.ts).
 - [ ] Verification
-  - [x] [Internal workflows and Checkout link recovery](../packages/stripe/test/purchase/payment.test.ts) with Jazz Memory and a Stripe HTTP double
-  - [x] [Promise commands, ambiguous recovery and reads](../packages/stripe/test/setup/application.test.ts) and [Effect commands, reads and pagination](../packages/stripe/test/purchase/payment.test.ts)
-  - [ ] Live Stripe payment and recovery
+  - [x] [Competing claims, Customer replacement during retries, quantity, payment, rollback, replay and scoped pagination](../packages/stripe/test/purchase/payment.test.ts) and [public recovery](../packages/stripe/test/setup/application.test.ts) with Jazz Memory and a Stripe HTTP double.
+  - [x] Recover a lost Checkout response with one [Session lookup by PaymentIntent](../lat.md/interfaces/stripe.md#operation-identity-and-correlation) in the Purchase tests.
+  - [ ] Verify competing first claims across separate Jazz backends.
+  - [ ] Verify live Stripe payment and recovery.
 
 ### Entitlements and usage
 

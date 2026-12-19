@@ -107,6 +107,8 @@ it.each(["pending", "unconfirmed"])(
       metadata: { synza_purchase_id: "" },
     };
     let creates = 0;
+    let searches = 0;
+    let more = false;
     let matches: (typeof intent)[] = [];
     const client = stripeClient((method, path, body) => {
       switch (`${method} ${path}`) {
@@ -126,10 +128,11 @@ it.each(["pending", "unconfirmed"])(
           if (response === "unconfirmed") return Response.json({});
           return Response.json(intent);
         case "GET /v1/payment_intents":
+          searches++;
           return Response.json({
             object: "list",
             data: matches,
-            has_more: false,
+            has_more: more,
           });
         case "GET /v1/payment_intents/pi_1":
           return Response.json(intent);
@@ -152,14 +155,15 @@ it.each(["pending", "unconfirmed"])(
       await billing.publishCatalog({ approve: () => true });
       await billing.upsertCustomer({ id: customerId });
       await Effect.runPromise(saveCard(Jazz.fromDb(jazz.db), customerId));
-      const started = billing.purchase({ customerId, planId: "pack" });
+      const intentKey = { customerId, planId: "pack", requestId: "pack-order" } as const;
+      const started = billing.purchase(intentKey);
       if (response === "unconfirmed")
         await expect(started).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
       else await expect(started).resolves.toMatchObject({ status: "pending" });
       const purchaseId = intent.metadata.synza_purchase_id;
       assert.isNotEmpty(purchaseId);
       if (response === "unconfirmed") {
-        await expect(billing.purchase({ customerId, purchaseId })).rejects.toMatchObject({
+        await expect(billing.purchase(intentKey)).rejects.toMatchObject({
           code: "OUTCOME_UNKNOWN",
         });
         // @lat: [[stripe#Operation identity and correlation]]
@@ -168,6 +172,13 @@ it.each(["pending", "unconfirmed"])(
         await expect(billing.purchase({ customerId, purchaseId })).rejects.toMatchObject({
           code: "OUTCOME_UNKNOWN",
         });
+        matches = [paid];
+        more = true;
+        const before = searches;
+        await expect(billing.purchase({ customerId, purchaseId })).rejects.toMatchObject({
+          code: "OUTCOME_UNKNOWN",
+        });
+        assert.isAtMost(searches - before, 1);
       } else assert.strictEqual((await started).purchaseId, purchaseId);
       assert.isFalse((await billing.check(usage)).allowed);
       Object.assign(intent, { status: "succeeded", amount_received: 200 });
@@ -198,11 +209,19 @@ it.each(["pending", "unconfirmed"])(
       await billing.report({ ...usage, amount: 30 });
       await deliver("evt_1");
       await deliver("evt_2");
-      assert.strictEqual((await billing.purchase({ customerId, purchaseId })).status, "accepted");
-      assert.strictEqual(
-        (await billing.getPurchase({ customerId, purchaseId }))?.status,
-        "accepted",
+      await expect(billing.purchase(intentKey)).resolves.toMatchObject({
+        purchaseId,
+        status: "accepted",
+      });
+      await expect(billing.purchase({ ...intentKey, interaction: "hosted" })).rejects.toMatchObject(
+        {
+          code: "CONFLICT",
+        },
       );
+      assert.strictEqual((await billing.purchase({ customerId, purchaseId })).status, "accepted");
+      const detail = await billing.getPurchase({ customerId, purchaseId });
+      assert.instanceOf(detail?.acceptedAt, Date);
+      assert.strictEqual(detail?.requestId, intentKey.requestId);
       assert.strictEqual((await billing.listPurchases({ customerId })).total, 1);
       assert.deepStrictEqual((await billing.check(usage)).balance, { remaining: 970n });
       assert.strictEqual(creates, 1);

@@ -1,12 +1,14 @@
 /* Determine what the Customer bought. */
-import { Data, Effect } from "effect";
+import { Data, Effect, Option, Result } from "effect";
 import type { JazzError, JazzTransaction } from "jazz-tools/effect";
 
 import { oneTimePrice } from "#catalog/declarations.ts";
 import type {
   app,
+  SynzaPlanVersion,
   SynzaPlanVersionPriceCurrency,
   SynzaPurchase,
+  SynzaPurchaseInteraction,
 } from "#jazz/bindings/jazz.generated.ts";
 
 // @lat: [[purchase#Handle uncertain payment]]
@@ -15,37 +17,43 @@ export const purchaseTerms = Effect.fnUntraced(function* (
   tables: PurchaseTables,
   purchase: SynzaPurchase,
 ): Effect.fn.Return<PurchaseTerms, JazzError | InvalidPurchase> {
+  const version = yield* tx.one(tables.synza_plan_version.where({ id: purchase.planVersionId }));
+  return yield* Effect.fromResult(retainedTerms(purchase, version));
+});
+
+export function retainedTerms(purchase: SynzaPurchase, version: Option.Option<SynzaPlanVersion>) {
   const { id: purchaseId, customerId, planVersionId } = purchase;
-  const version = yield* tx.one(tables.synza_plan_version.where({ id: planVersionId }));
-  const {
-    planId,
-    prices,
-    priceCurrency: currency,
-  } = yield* Effect.fromOption(
-    version,
-    () =>
+  if (Option.isNone(version))
+    return Result.fail(
       new InvalidPurchase({
         purchaseId,
         planVersionId,
         reason: { _tag: "MissingPlanVersion" },
       }),
-  );
+    );
+  const { planId, prices, priceCurrency: currency } = version.value;
   const price = oneTimePrice(prices);
   if (!currency || !price)
-    return yield* new InvalidPurchase({
-      purchaseId,
-      planVersionId,
-      reason: { _tag: "InvalidPlanTerms", field: currency ? "prices" : "priceCurrency" },
-    });
-  return {
+    return Result.fail(
+      new InvalidPurchase({
+        purchaseId,
+        planVersionId,
+        reason: { _tag: "InvalidPlanTerms", field: currency ? "prices" : "priceCurrency" },
+      }),
+    );
+  const unitAmount = BigInt(price.amountCents);
+  return Result.succeed({
+    unitAmount,
     purchaseId,
     customerId,
     planVersionId,
     planId,
-    amount: BigInt(price.amountCents),
+    quantity: purchase.quantity,
+    interaction: purchase.interaction,
+    amount: unitAmount * purchase.quantity,
     currency,
-  };
-});
+  });
+}
 
 export interface PurchaseTerms {
   readonly purchaseId: string;
@@ -53,13 +61,15 @@ export interface PurchaseTerms {
   readonly planVersionId: string;
   readonly planId: string;
   readonly amount: bigint;
+  readonly quantity: bigint;
+  readonly interaction: SynzaPurchaseInteraction;
   readonly currency: SynzaPlanVersionPriceCurrency;
 }
 
 type PurchaseFailure =
   | { readonly _tag: "MissingPlanVersion" }
   | { readonly _tag: "InvalidPlanTerms"; readonly field: "prices" | "priceCurrency" }
-  | { readonly _tag: "MissingOwner" | "MissingPurchase"; readonly customerId: string }
+  | { readonly _tag: "MissingPurchase"; readonly customerId: string }
   | { readonly _tag: "MissingFeature"; readonly featureId: string };
 
 export class InvalidPurchase extends Data.TaggedError("InvalidPurchase")<{

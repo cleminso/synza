@@ -65,7 +65,7 @@ it("retains declared identifiers and storage without opening Jazz", () => {
   expectTypeOf(billing.options.plans[0].includes[0].id).toEqualTypeOf<"access">();
   expectTypeOf(billing.options.storage.type).toEqualTypeOf<"memory">();
   // @lat: [[catalog#Register Plans]]
-  type PlanId = Parameters<typeof billing.subscribe>[0]["planId"];
+  type PlanId = Parameters<typeof billing.purchase>[0]["planId"];
   type FeatureId = Parameters<typeof billing.check>[0]["featureId"];
   expectTypeOf<Extract<PlanId, "free">>().toEqualTypeOf<"free">();
   expectTypeOf<Extract<FeatureId, "access">>().toEqualTypeOf<"access">();

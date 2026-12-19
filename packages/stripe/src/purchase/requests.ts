@@ -2,10 +2,10 @@
 import { Data, Effect, Option, Redacted, Result } from "effect";
 import Stripe from "stripe";
 
-import type { PaymentRoute } from "synza/provider";
+import type { PaymentRoute, PurchaseTerms } from "synza/provider";
 
 import { options, stripeError } from "#setup/protocol.ts";
-import { id, invalidResponse, read } from "#setup/read.ts";
+import { id, invalidResponse, read, validPage } from "#setup/read.ts";
 import type { InvalidStripeResponse } from "#setup/read.ts";
 
 // @lat: [[stripe#Operation identity and correlation]]
@@ -29,7 +29,7 @@ export const createSession = Effect.fnUntraced(function* (
           client_reference_id: purchaseId,
           payment_intent_data: { metadata },
           expand: ["line_items"],
-          line_items: [{ price: payment.priceId, quantity: 1 }],
+          line_items: [{ price: payment.priceId, quantity: Number(payment.terms.quantity) }],
           success_url: payment.successUrl,
           cancel_url: payment.cancelUrl,
         },
@@ -69,9 +69,11 @@ export const createIntent = Effect.fnUntraced(function* (
             amount: Number(amount),
             currency,
             metadata: { synza_purchase_id: purchaseId },
-            payment_method: payment.cardId,
+            payment_method: payment.methodId,
             confirm: true,
-            use_stripe_sdk: true,
+            ...(payment.terms.interaction === "unattended"
+              ? { off_session: true }
+              : { use_stripe_sdk: true }),
             automatic_payment_methods: { enabled: true, allow_redirects: "never" },
           },
           { ...options, idempotencyKey: `purchase:${purchaseId}` },
@@ -105,23 +107,28 @@ export const locate = Effect.fnUntraced(function* (
   if (kind === "payment_intent") {
     const intent = yield* readIntent(client, resourceId);
     const purchaseId = intent.metadata?.synza_purchase_id;
-    const session = purchaseId
-      ? Option.none<Stripe.Checkout.Session>()
-      : yield* unique(
-          (page) => client.checkout.sessions.list({ payment_intent: resourceId, ...page }, options),
-          (item) => item.mode === "payment" && id(item.payment_intent) === resourceId,
-          "Checkout Sessions",
-          { intentId: resourceId },
-        );
-    return {
-      purchaseId: Option.fromNullishOr(
-        purchaseId || Option.getOrUndefined(session)?.client_reference_id,
+    const intentId = Option.some(resourceId);
+    if (purchaseId)
+      return {
+        purchaseId: Option.some(purchaseId),
+        links: { sessionId: Option.none<string>(), intentId },
+        resources: { intent },
+      };
+    const sessions = yield* read(resourceId, "Checkout Sessions", () =>
+      client.checkout.sessions.list({ payment_intent: resourceId }, options),
+    );
+    const session = yield* Effect.fromResult(
+      unique(
+        sessions,
+        (item) => item.mode === "payment" && id(item.payment_intent) === resourceId,
+        "Checkout Sessions",
+        { intentId: resourceId },
       ),
-      links: {
-        sessionId: Option.map(session, (item) => item.id),
-        intentId: Option.some(resourceId),
-      },
-      resources: { intent },
+    );
+    return {
+      purchaseId: Option.flatMap(session, (item) => Option.fromNullishOr(item.client_reference_id)),
+      links: { sessionId: Option.map(session, (item) => item.id), intentId },
+      resources: { intent, sessions },
     };
   }
   const session = yield* readSession(client, resourceId);
@@ -151,11 +158,14 @@ export const findIntent = Effect.fnUntraced(function* (
     intentId,
   } = payment;
   if (Option.isSome(intentId)) return yield* readIntent(client, intentId.value, known);
-  const found = yield* unique(
-    (page) => client.paymentIntents.list({ customer: customerRef, ...page }, options),
-    (item) => item.metadata?.synza_purchase_id === purchaseId,
-    "PaymentIntents",
-    { purchaseId },
+  if (known?.intent?.metadata?.synza_purchase_id === purchaseId) return known.intent;
+  const page = yield* read(purchaseId, "PaymentIntents", () =>
+    client.paymentIntents.list({ customer: customerRef }, options),
+  );
+  const found = yield* Effect.fromResult(
+    unique(page, (item) => item.metadata?.synza_purchase_id === purchaseId, "PaymentIntents", {
+      purchaseId,
+    }),
   );
   if (Option.isNone(found))
     return yield* new PaymentNotLocated({ resource: "PaymentIntent", purchaseId });
@@ -175,14 +185,29 @@ export const findSession = Effect.fnUntraced(function* (
     sessionId,
   } = payment;
   if (Option.isSome(sessionId)) return yield* readSession(client, sessionId.value, known);
-  // Without a retained Session, check all Customer matches, not just the incoming Intent.
-  const found = yield* unique(
-    (page) => client.checkout.sessions.list({ customer: customerRef, ...page }, options),
-    (item) =>
-      item.client_reference_id === purchaseId ||
-      Option.contains(expectedIntent, id(item.payment_intent)),
-    "Checkout Sessions",
-    { purchaseId },
+  if (known?.session?.client_reference_id === purchaseId) return known.session;
+  // Attribution and settlement use different predicates on the same Intent page.
+  const discovered =
+    known?.intent && Option.contains(expectedIntent, known.intent.id) ? known.sessions : undefined;
+  const page =
+    discovered ??
+    (yield* read(purchaseId, "Checkout Sessions", () =>
+      client.checkout.sessions.list(
+        Option.isSome(expectedIntent)
+          ? { payment_intent: expectedIntent.value }
+          : { customer: customerRef },
+        options,
+      ),
+    ));
+  const found = yield* Effect.fromResult(
+    unique(
+      page,
+      (item) =>
+        item.client_reference_id === purchaseId ||
+        Option.contains(expectedIntent, id(item.payment_intent)),
+      "Checkout Sessions",
+      { purchaseId },
+    ),
   );
   if (Option.isNone(found))
     return yield* new PaymentNotLocated({ resource: "Checkout Session", purchaseId });
@@ -194,7 +219,7 @@ export const readLineItems = (client: Stripe, sessionId: string) =>
     client.checkout.sessions.listLineItems(sessionId, {}, options),
   );
 
-export const readIntent = Effect.fnUntraced(function* (
+const readIntent = Effect.fnUntraced(function* (
   client: Stripe,
   intentId: string,
   known?: Resources,
@@ -222,34 +247,32 @@ const readSession = Effect.fnUntraced(function* (
   return session;
 });
 
-// The SDK iterator treats an omitted has_more as proof that the list ended.
-const unique = Effect.fnUntraced(function* <A extends { id: string }>(
-  list: (page: { starting_after?: string }) => PromiseLike<Stripe.ApiList<A>>,
+// A partial page cannot establish uniqueness. Leave reconciliation to stronger evidence.
+function unique<A extends { id: string }>(
+  page: Stripe.ApiList<A>,
   matches: (item: A) => boolean,
   resources: "PaymentIntents" | "Checkout Sessions",
   reference: PaymentReference,
-) {
+): Result.Result<Option.Option<A>, InvalidStripeResponse | PaymentMatchUnresolved> {
   const key = "purchaseId" in reference ? reference.purchaseId : reference.intentId;
   let found = Option.none<A>();
-  const cursors = new Set<string>();
-  let cursor: string | undefined;
-  while (true) {
-    const page = yield* read(key, resources, () => list(cursor ? { starting_after: cursor } : {}));
-    if (page?.object !== "list" || !Array.isArray(page.data) || typeof page.has_more !== "boolean")
-      return yield* invalidResponse(key, resources);
-    for (const item of page.data) {
-      if (typeof item?.id !== "string" || !item.id.trim())
-        return yield* invalidResponse(key, resources);
-      if (!matches(item)) continue;
-      if (Option.isSome(found)) return yield* new MultiplePaymentMatches({ resources, reference });
-      found = Option.some(item);
-    }
-    if (!page.has_more) return found;
-    cursor = page.data.at(-1)?.id;
-    if (!cursor || cursors.has(cursor)) return yield* invalidResponse(key, resources);
-    cursors.add(cursor);
+  if (!validPage(page)) return Result.fail(invalidResponse(key, resources));
+  if (page.has_more)
+    return Result.fail(
+      new PaymentMatchUnresolved({ resources, reference, reason: { _tag: "IncompleteResults" } }),
+    );
+  for (const item of page.data) {
+    if (typeof item?.id !== "string" || !item.id.trim())
+      return Result.fail(invalidResponse(key, resources));
+    if (!matches(item)) continue;
+    if (Option.isSome(found))
+      return Result.fail(
+        new PaymentMatchUnresolved({ resources, reference, reason: { _tag: "MultipleMatches" } }),
+      );
+    found = Option.some(item);
   }
-});
+  return Result.succeed(found);
+}
 
 export function sessionLinks(
   session: Stripe.Checkout.Session,
@@ -269,11 +292,7 @@ export interface Links {
 }
 
 export type Payment = {
-  readonly terms: {
-    readonly purchaseId: string;
-    readonly currency: string;
-    readonly amount: bigint;
-  };
+  readonly terms: PurchaseTerms;
   readonly customerRef: string;
 } & ({ readonly route: "direct" } | { readonly route: "checkout"; readonly priceId: string });
 
@@ -287,12 +306,14 @@ class PaymentDispatchUnknown extends Data.TaggedError("PaymentDispatchUnknown")<
 class PaymentNotLocated extends Data.TaggedError("PaymentNotLocated")<PaymentResource> {}
 type PaymentReference = { purchaseId: string } | { intentId: string };
 
-class MultiplePaymentMatches extends Data.TaggedError("MultiplePaymentMatches")<{
+class PaymentMatchUnresolved extends Data.TaggedError("PaymentMatchUnresolved")<{
+  reason: { _tag: "IncompleteResults" } | { _tag: "MultipleMatches" };
   resources: "Checkout Sessions" | "PaymentIntents";
   reference: PaymentReference;
 }> {}
 
 export interface Resources {
+  readonly sessions?: Stripe.ApiList<Stripe.Checkout.Session>;
   readonly intent?: Stripe.PaymentIntent;
   readonly session?: Stripe.Checkout.Session;
 }

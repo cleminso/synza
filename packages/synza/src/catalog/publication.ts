@@ -9,7 +9,7 @@ import type { SynzaPlanVersionPriceCurrency as Currency } from "#jazz/bindings/j
 import type { FeatureConflict, Plan, Price } from "./declarations.ts";
 import { findFeature, recordPublication, retainCatalog } from "./retention.ts";
 import type { CatalogApp } from "./retention.ts";
-import { mappingReadiness, missingChoices, selectVersion } from "./selection.ts";
+import { readyMappings, missingChoices, selectVersion } from "./selection.ts";
 import type { AcceptedMappings, MappingConflict } from "./selection.ts";
 import type { BillingChoice } from "./versions.ts";
 
@@ -61,12 +61,12 @@ function previewPlans(
             }),
           );
         }
-        const isReady = (id: string) => {
-          if (!plan.prices) return Effect.succeed(true);
-          return mappingReadiness(tx, id, plan.prices, provider.mappings).pipe(
+        const readMappings = (id: string) => {
+          if (!plan.prices) return Effect.succeed([]);
+          return readyMappings(tx, id, plan.prices, provider.mappings).pipe(
             Effect.catchTag("MappingConflict", (error) => {
               refusals.push(`Plan "${plan.id}": ${error.message}`);
-              return Effect.succeed(false);
+              return Effect.undefined;
             }),
           );
         };
@@ -75,10 +75,10 @@ function previewPlans(
           tables,
           plan,
           currency,
-          isReady,
+          readMappings,
         );
         const retainedVersion = previewVersion(latest);
-        const selectableVersion = previewVersion(offer);
+        const selectableVersion = previewVersion(Option.map(offer, (o) => o.planVersion));
         return {
           plan,
           refusals,
@@ -133,7 +133,7 @@ const publishVersions = Effect.fnUntraced(function* (
 
       const { error, ...display } = outcome;
       const ready = yield* billingTransaction(db, (tx) =>
-        mappingReadiness(tx, planVersionId, prices, provider.mappings),
+        Effect.map(readyMappings(tx, planVersionId, prices, provider.mappings), Boolean),
       ).pipe(Effect.orElseSucceed(() => "unknown" as const));
       return {
         ...identity,

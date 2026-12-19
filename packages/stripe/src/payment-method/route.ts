@@ -1,52 +1,96 @@
-/* Select the local card or Checkout for a new Purchase or Subscription Start. */
+/* Select the local card or Checkout for a new Purchase. */
 import { Effect, Option, Redacted, Result } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import Stripe from "stripe";
 
 import { billingTransaction } from "synza/provider";
-import type { CheckoutDestinations, PaymentRoute } from "synza/provider";
+import type { CheckoutDestinations, PurchaseTerms, PaymentRoute } from "synza/provider";
 
-import { ensureCustomerLink, stripeCustomerOwner } from "#customer/provider.ts";
+import { customerMapping, stripeCustomerOwner, synchronizeAndBind } from "#customer/provider.ts";
 import type { SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
 import type { StripeContext } from "#setup/context.ts";
 import { options, stripeError } from "#setup/protocol.ts";
+import { id, invalidResponse, read, validPage } from "#setup/read.ts";
 
 import { defaultCard, PaymentMethodConflict } from "./methods.ts";
 
+export type RouteFailure = Effect.Error<
+  ReturnType<typeof paymentRoute | typeof prepared | typeof synchronizeAndBind>
+>;
+
 // @lat: [[stripe#Payment route selection]]
 export const paymentRoute = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
   { db, tables, stripe }: StripeContext,
   customer: SynzaCustomer,
-  forceCheckout: boolean,
+  interaction: PurchaseTerms["interaction"],
   destinations: Option.Option<CheckoutDestinations>,
+  previous: PaymentRoute | undefined,
 ) {
-  const customerRef = yield* ensureCustomerLink(db, tables, stripe, customer);
-  if (!forceCheckout) {
-    const cardId = yield* defaultCard(db, tables, customer.id);
-    if (cardId) return Option.some<PaymentRoute>({ route: "direct", customerRef, cardId });
+  const { stripeCustomerId: customerRef } = yield* customerMapping(tx, tables, customer.id);
+  if (!customerRef)
+    return {
+      prerequisite: Effect.as(synchronizeAndBind(db, tables, stripe, customer, null), undefined),
+    };
+  if (interaction !== "hosted") {
+    const cardId = yield* defaultCard(tx, tables, customer.id);
+    if (previous && previous.route !== "checkout") {
+      if (previous.customerRef !== customerRef || previous.methodId !== cardId)
+        return yield* new PaymentMethodConflict();
+      return previous;
+    }
+    if (interaction === "unattended") {
+      if (!cardId) return { route: "unavailable", customerRef } as const;
+      return {
+        prerequisite: Effect.map(prepared(stripe, customerRef, cardId), (ready): PaymentRoute => ({
+          route: ready ? "direct" : "unavailable",
+          customerRef,
+          methodId: cardId,
+        })),
+      };
+    }
+    if (cardId) return { route: "direct", customerRef, methodId: cardId } as const;
   }
-  return Option.map(destinations, (urls): PaymentRoute => ({
-    route: "checkout",
-    customerRef,
-    ...urls,
-  }));
+  if (Option.isSome(destinations))
+    return { route: "checkout", customerRef, ...destinations.value } as const;
 });
 
 // @lat: [[stripe#Payment route selection]]
-export const checkRoute = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: StripeContext["tables"],
-  customerId: string,
-  route: PaymentRoute,
-) {
-  if (route.route === "direct" && (yield* defaultCard(tx, tables, customerId)) !== route.cardId)
-    return yield* new PaymentMethodConflict();
+// Only positive evidence for this Customer and card permits off-session confirmation.
+const prepared = Effect.fnUntraced(function* (stripe: Stripe, customer: string, cardId: string) {
+  const setups = yield* read(cardId, "read card preparation", () =>
+    stripe.setupIntents.list({ customer, payment_method: cardId, limit: 100 }, options),
+  );
+  if (!validPage(setups)) return yield* invalidResponse(cardId, "SetupIntents");
+  if (
+    setups.data.some(
+      (item) =>
+        item.object === "setup_intent" &&
+        item.status === "succeeded" &&
+        item.usage === "off_session" &&
+        id(item.customer) === customer &&
+        id(item.payment_method) === cardId,
+    )
+  )
+    return true;
+  const payments = yield* read(cardId, "read future use", () =>
+    stripe.paymentIntents.list({ customer, limit: 100 }, options),
+  );
+  if (!validPage(payments)) return yield* invalidResponse(cardId, "PaymentIntents");
+  return payments.data.some(
+    (item) =>
+      item.object === "payment_intent" &&
+      item.status === "succeeded" &&
+      item.setup_future_usage === "off_session" &&
+      id(item.customer) === customer &&
+      id(item.payment_method) === cardId,
+  );
 });
 
 // @lat: [[stripe#Payment route selection]]
 export const checkRejectedCard = Effect.fnUntraced(function* (
   { db, tables, stripe }: StripeContext,
-  { customerRef, cardId }: Extract<PaymentRoute, { route: "direct" }>,
+  { customerRef, methodId: cardId }: Extract<PaymentRoute, { route: "direct" }>,
   cause: Redacted.Redacted<Stripe.errors.StripeError> | undefined,
 ) {
   if (!cause) return;

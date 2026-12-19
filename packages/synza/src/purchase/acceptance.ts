@@ -3,7 +3,7 @@ import { DateTime, Effect, Option } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import type { CheckoutDestinations } from "#api/destinations.ts";
-import type { app } from "#jazz/bindings/jazz.generated.ts";
+import type { app, SynzaPlanFeature } from "#jazz/bindings/jazz.generated.ts";
 
 import { InvalidPurchase } from "./terms.ts";
 import type { PurchaseTerms } from "./terms.ts";
@@ -13,6 +13,7 @@ export const acceptPayment = Effect.fnUntraced(function* <E>(
   tx: JazzTransaction,
   tables: Tables,
   evidence: PaymentEvidence<unknown, E>,
+  selected?: readonly SynzaPlanFeature[],
 ) {
   const { terms, state } = evidence;
   const settled = state.status === "settled";
@@ -20,21 +21,20 @@ export const acceptPayment = Effect.fnUntraced(function* <E>(
   const row = yield* tx.one(
     tables.synza_purchase.where({ id: purchaseId, customerId, planVersionId }),
   );
-  const owner = yield* tx.one(tables.synza_customer.where({ id: customerId }));
-  if (Option.isNone(owner) || Option.isNone(row))
+  // Deletion removes the Purchase, its binding and the non-replaceable Customer link together.
+  if (Option.isNone(row))
     return yield* new InvalidPurchase({
       purchaseId,
       planVersionId,
       reason: {
-        _tag: Option.isNone(owner) ? "MissingOwner" : "MissingPurchase",
+        _tag: "MissingPurchase",
         customerId,
       },
     });
   const accepted = row.value.acceptedAt !== null;
-  if (accepted && !settled) yield* evidence.checkOwnership(tx);
-  else yield* evidence.record(tx, accepted);
+  yield* evidence.record(tx, accepted);
   if (accepted) return true;
-  if (settled) yield* grant(tx, tables, terms);
+  if (settled) yield* grant(tx, tables, terms, selected);
   return settled;
 });
 
@@ -43,12 +43,17 @@ const grant = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: Tables,
   terms: PurchaseTerms,
+  selected: readonly SynzaPlanFeature[] | undefined,
 ) {
   const { purchaseId, customerId, planVersionId } = terms;
   const acceptedAt = yield* DateTime.nowAsDate;
   yield* tx.update(tables.synza_purchase, purchaseId, { acceptedAt });
-  const inclusions = yield* tx.all(tables.synza_plan_feature.where({ planVersionId }));
-  for (const { featureId, limit } of inclusions)
+  const inclusions =
+    selected ?? (yield* tx.all(tables.synza_plan_feature.where({ planVersionId })));
+  // @lat: [[purchase#Grant access or units]]
+  for (const inclusion of inclusions) {
+    const { featureId } = inclusion;
+    const limit = inclusion.limit === null ? null : inclusion.limit * terms.quantity;
     yield* tx.insert(tables.synza_entitlement, {
       customerId,
       purchaseId,
@@ -56,6 +61,7 @@ const grant = Effect.fnUntraced(function* (
       limit,
       balance: limit,
     });
+  }
   // @lat: [[activity#Activity kinds]]
   yield* tx.insert(tables.synza_activity_log, {
     customerId,
@@ -64,15 +70,14 @@ const grant = Effect.fnUntraced(function* (
     kind: "purchase.accepted",
     effectiveAt: acceptedAt,
     recordedAt: acceptedAt,
-    details: {},
+    details: { quantity: Number(terms.quantity) },
   });
 });
 
 export interface PaymentEvidence<Action, E> {
   readonly terms: PurchaseTerms;
   readonly state: PaymentState<Action>;
-  readonly checkOwnership: (tx: JazzTransaction) => Effect.Effect<void, E>;
-  readonly record: (tx: JazzTransaction, alreadyAccepted: boolean) => Effect.Effect<void, E>;
+  readonly record: (tx: JazzTransaction, accepted: boolean) => Effect.Effect<void, E>;
 }
 
 export type PaymentState<Action> =
@@ -86,9 +91,5 @@ export type PaymentState<Action> =
 
 type Tables = Pick<
   typeof app,
-  | "synza_customer"
-  | "synza_purchase"
-  | "synza_plan_feature"
-  | "synza_entitlement"
-  | "synza_activity_log"
+  "synza_purchase" | "synza_plan_feature" | "synza_entitlement" | "synza_activity_log"
 >;

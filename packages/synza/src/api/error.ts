@@ -75,6 +75,7 @@ function errorCode(
     case "JazzError":
       return "SERVICE_UNAVAILABLE";
     case "ChangedCustomer":
+    case "PurchaseConflict":
     case "CustomerConflict":
     case "MappingConflict":
       return "CONFLICT";

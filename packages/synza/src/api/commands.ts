@@ -3,8 +3,10 @@ import { Schema } from "effect";
 
 export const purchaseFields = {
   planId: Schema.NonEmptyString,
+  requestId: Schema.NonEmptyString,
+  quantity: Schema.Int.check(Schema.isGreaterThan(0)),
   purchaseId: Schema.String.check(Schema.isUUID()),
-  forceCheckout: Schema.Boolean,
+  interaction: Schema.Literals(["interactive", "hosted", "unattended"]),
   successUrl: Schema.String,
   cancelUrl: Schema.String,
 };

@@ -87,7 +87,7 @@ const retainPlanInTransaction = Effect.fnUntraced(function* (
     tables.synza_plan_version.where({ planId: plan.id }).orderBy("version", "desc"),
   );
   if (Option.isSome(latest)) {
-    const comparison = yield* compareVersion(tx, tables, plan, currency, latest.value);
+    const { comparison } = yield* compareVersion(tx, tables, plan, currency, latest.value);
     if (comparison === "match") return latest.value;
     // A competing publisher can define a Feature after catalog preflight.
     if (comparison !== "different") return yield* comparison;

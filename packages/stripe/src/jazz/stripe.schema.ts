@@ -115,12 +115,10 @@ export const stripeTables = {
   synza_stripe_purchase: s
     .table({
       purchaseId: s.uuid(),
-      /** Selected before dispatch. A lost response can leave both Stripe IDs unknown. */
-      paymentRoute: s.enum("direct", "checkout"),
+      /** Distinguish no eligible method from a dispatch with a lost response. */
+      paymentRoute: s.enum("direct", "checkout", "unavailable"),
       stripeCheckoutSessionId: s.string().optional(),
       stripePaymentIntentId: s.string().optional(),
-      /** Collected amount in Stripe minor units (cents for USD/EUR); absent when unknown. */
-      amount: s.bigint().optional(),
     })
     .indexOnly(["purchaseId", "stripeCheckoutSessionId", "stripePaymentIntentId"]),
 

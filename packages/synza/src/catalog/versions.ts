@@ -1,7 +1,7 @@
 /* Compare retained Plan versions with declared terms and billing choices. */
 import { Effect } from "effect";
-import type { JazzTransaction } from "jazz-tools/effect";
 
+import type { BillingReads } from "#jazz/billingTransaction.ts";
 import type {
   app,
   SynzaFeature,
@@ -14,17 +14,18 @@ import type { FeatureConflict, Plan } from "./declarations.ts";
 
 // @lat: [[catalog#Publish and update Plans#Plan versions]]
 export const compareVersion = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
+  tx: BillingReads,
   tables: VersionTables,
   plan: Plan,
   currency: Currency,
   version: SynzaPlanVersion,
 ) {
-  if (!matchesPlanTerms(plan, currency, version)) return "different" as const;
+  if (!matchesPlanTerms(plan, currency, version))
+    return { comparison: "different" as const, inclusions: [] };
   const inclusions = yield* tx.all(
     tables.synza_plan_feature.where({ planVersionId: version.id }).include({ feature: true }),
   );
-  return compareInclusions(plan, inclusions);
+  return { comparison: compareInclusions(plan, inclusions), inclusions };
 });
 
 // @lat: [[catalog#Publish and update Plans#Plan versions]]

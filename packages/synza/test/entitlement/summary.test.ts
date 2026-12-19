@@ -59,6 +59,8 @@ it.effect(
         Effect.gen(function* () {
           for (const balance of [0n, 7n]) {
             const { id: purchaseId } = yield* tx.insert(app.synza_purchase, {
+              quantity: 1n,
+              interaction: "interactive",
               customerId,
               planVersionId,
               acceptedAt: now,
@@ -194,6 +196,8 @@ for (const [scenario, field] of [
             owner = other.id;
           }
           const purchase = yield* tx.insert(app.synza_purchase, {
+            quantity: 1n,
+            interaction: "interactive",
             customerId: owner,
             planVersionId: scenario === "wrong version" ? accessPackId : planVersionId,
             acceptedAt: scenario === "unaccepted" ? null : now,
@@ -255,6 +259,8 @@ for (const [fields, field] of [
         const allocation = yield* billingTransaction(db, (tx) =>
           Effect.gen(function* () {
             const purchase = yield* tx.insert(app.synza_purchase, {
+              quantity: 1n,
+              interaction: "interactive",
               customerId,
               planVersionId,
               acceptedAt: now,

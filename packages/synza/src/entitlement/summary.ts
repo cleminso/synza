@@ -121,7 +121,9 @@ function resolveAllocations(
       const terms = yield* evaluate(
         allocation,
         inclusion.feature,
-        inclusion,
+        isAssignment || inclusion.limit === null
+          ? inclusion
+          : { ...inclusion, limit: inclusion.limit * source.quantity },
         isAssignment ? source.activatedAt : null,
         now,
       );

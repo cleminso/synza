@@ -16,7 +16,8 @@ export type Command = typeof command.Type;
 // @lat: [[purchase#Handle uncertain payment]]
 export const readCommand = Effect.fnUntraced(function* (raw: unknown) {
   const { customerId, planId, purchaseId, ...checkout } = yield* decode(command, raw);
-  if (purchaseId && !planId) return { customerId, purchaseId, ...checkout } as const;
+  if (purchaseId && !planId && checkout.requestId === undefined && checkout.quantity === undefined)
+    return { customerId, purchaseId, ...checkout } as const;
   if (planId && !purchaseId) return { customerId, planId, ...checkout } as const;
   return yield* new InvalidPurchaseInput({ reason: { _tag: "PurchaseSelection", customerId } });
 });
@@ -35,6 +36,7 @@ type InputFailure =
   | { readonly _tag: "InputShape"; readonly cause: Redacted.Redacted<Schema.SchemaError> }
   | { readonly _tag: "PurchaseSelection"; readonly customerId: string }
   | { readonly _tag: "OneTimePlan"; readonly planId: string }
+  | { readonly _tag: "Quantity"; readonly planId: string }
   | { readonly _tag: "CheckoutDestinations"; readonly customerId: string };
 export class InvalidPurchaseInput extends Data.TaggedError("InvalidPurchaseInput")<{
   reason: InputFailure;

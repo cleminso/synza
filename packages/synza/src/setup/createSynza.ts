@@ -127,9 +127,7 @@ function application<const O extends SynzaOptions>(input: O) {
     purchase: (
       input: PurchaseInput<PlanId>,
     ): Effect.Effect<PurchaseResult<ActionOf<O>>, SynzaError> => run((ctx) => purchase(ctx, input)),
-    getPurchase: (
-      input: PurchaseKey,
-    ): Effect.Effect<PurchaseSummary<ActionOf<O>> | null, SynzaError> =>
+    getPurchase: (input: PurchaseKey): Effect.Effect<PurchaseSummary | null, SynzaError> =>
       run((ctx) => getPurchase(ctx, input)),
     listPaymentMethods: (input: FinancialPage): Effect.Effect<PaymentMethodList, SynzaError> =>
       run((ctx) => listPaymentMethods(ctx, input)),

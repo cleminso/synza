@@ -83,7 +83,13 @@ it.effect("spends by reset and start, then by Entitlement ID for ties and purcha
         ] as const) {
           yield* tx.insert(
             app.synza_purchase,
-            { customerId, planVersionId: purchase.planVersionId, acceptedAt: new Date(0) },
+            {
+              customerId,
+              planVersionId: purchase.planVersionId,
+              quantity: 1n,
+              interaction: "interactive",
+              acceptedAt: new Date(0),
+            },
             { id: purchaseId },
           );
           yield* tx.insert(
