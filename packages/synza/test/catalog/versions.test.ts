@@ -1,57 +1,50 @@
 import { assert, it } from "@effect/vitest";
 
 import { feature, plan } from "synza/catalog";
+import type { Plan } from "synza/catalog";
 
-import type { Inclusion } from "#catalog/declarations.ts";
-import { compareInclusions, matchesPlanTerms } from "#catalog/versions.ts";
+import { prepareCatalog } from "#catalog/versions.ts";
 
-// @lat: [[catalog#Publish and update Plans#Plan versions]]
-it("rejects a changed amount or cycle count within a price list", () => {
-  const monthly = { interval: "month", amount: 1 } as const;
-  const yearly = { interval: "year", amount: 10 } as const;
-  const retained = {
-    groupId: null,
-    isDefault: false,
-    priceCurrency: "usd",
-    prices: plan({ id: "pro", prices: [monthly, yearly] }).prices,
-  };
-  for (const prices of [
-    [monthly, { ...yearly, amount: 11 }],
-    [{ ...monthly, intervalCount: 2 }, yearly],
-  ]) {
-    assert.isFalse(matchesPlanTerms(plan({ id: "pro", prices }), "usd", retained));
-  }
+function commercialHash(plan: Plan, currency: "usd" | "eur") {
+  return prepareCatalog([plan], currency).entries[0].commercialHash;
+}
+
+const credits = feature({ id: "credits", kind: "metered", unit: "credit" });
+const premium = feature({ id: "premium", kind: "boolean" });
+const monthly = { interval: "month", amount: 1.005 } as const;
+const yearly = { interval: "year", amount: 10 } as const;
+const pro = plan({
+  id: "pro",
+  group: "base",
+  prices: [monthly, yearly],
+  includes: [premium(), credits({ limit: 10, reset: "month" })],
 });
 
 // @lat: [[catalog#Publish and update Plans#Plan versions]]
-it("ignores inclusion order but distinguishes reset, removal and unit conflicts", () => {
-  const credits = feature({ id: "credits", kind: "metered", unit: "credit" });
-  const premium = feature({ id: "premium", kind: "boolean" });
-  const tokens = feature({ id: "credits", kind: "metered", unit: "token" });
-  const retained = [
-    {
-      feature: { featureId: "credits", kind: "metered", unit: "credit" },
-      limit: 10n,
-      resetInterval: "month",
-    },
-    {
-      feature: { featureId: "premium", kind: "boolean", unit: null },
-      limit: null,
-      resetInterval: null,
-    },
-  ] as const;
-  const monthly = credits({ limit: 10, reset: "month" });
-  const yearly = credits({ limit: 10, reset: "year" });
-  const incompatible = tokens({ limit: 10, reset: "month" });
-  const compare = (includes: readonly Inclusion[]) =>
-    compareInclusions(plan({ id: "pro", includes }), retained);
-  assert.strictEqual(compare([premium(), monthly]), "match");
-  assert.strictEqual(compare([premium(), yearly]), "different");
-  assert.strictEqual(compare([monthly]), "different");
-  assert.deepInclude(compare([premium(), incompatible]), {
-    _tag: "FeatureConflict",
-    featureId: "credits",
-    field: "unit",
-    retainedValue: "credit",
+it("uses normalized commercial terms, independent of order, policy and display", () => {
+  const hash = commercialHash(pro, "usd");
+  assert.notStrictEqual(commercialHash(pro, "eur"), hash);
+  const reordered = plan({
+    ...pro,
+    name: "Pro",
+    default: true,
+    includes: [...pro.includes].reverse(),
+    prices: [yearly, { ...monthly, amount: 1.01, intervalCount: 1 }],
   });
+  assert.strictEqual(commercialHash(reordered, "usd"), hash);
+  for (const prices of [
+    [monthly],
+    [monthly, { ...yearly, amount: 11 }],
+    [{ ...monthly, intervalCount: 2 }, yearly],
+  ]) {
+    assert.notStrictEqual(commercialHash(plan({ ...pro, prices }), "usd"), hash);
+  }
+  for (const includes of [[premium()], [premium(), credits({ limit: 10, reset: "year" })]]) {
+    assert.notStrictEqual(commercialHash({ ...pro, includes }, "usd"), hash);
+  }
+  const pack = plan({ id: "pack", prices: [{ amount: 1 }] });
+  assert.strictEqual(
+    commercialHash(pack, "usd"),
+    commercialHash({ ...pack, allowQuantity: true }, "usd"),
+  );
 });

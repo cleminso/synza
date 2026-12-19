@@ -41,6 +41,7 @@ export function resolveOptions(input: unknown) {
   // Public options and the lazy runtime share these decoded declarations.
   const catalog = decodePlans(plans);
   for (const plan of catalog) {
+    for (const price of plan.prices ?? []) options.provider.validatePrice(plan.id, price);
     plan.includes.forEach(Object.freeze);
     Object.freeze(plan.includes);
     if (plan.prices) {
@@ -103,6 +104,8 @@ const Configuration = Schema.Struct({
     (value): value is PaymentProvider =>
       Predicate.hasProperty(value, "connect") &&
       typeof value.connect === "function" &&
+      Predicate.hasProperty(value, "validatePrice") &&
+      typeof value.validatePrice === "function" &&
       Predicate.hasProperty(value, "app") &&
       Predicate.hasProperty(value.app, "wasmSchema") &&
       Predicate.hasProperty(value, "permissions") &&

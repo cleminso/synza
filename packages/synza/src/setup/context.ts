@@ -2,12 +2,14 @@
 import type { JazzDb } from "jazz-tools/effect";
 
 import { notifications } from "#customer/notifications.ts";
+import type { Catalog } from "#catalog/versions.ts";
 import type { app } from "#jazz/bindings/jazz.generated.ts";
 
 import type { ResolvedOptions, SynzaOptions } from "./options.ts";
 
 export function createBillingContext<O extends SynzaOptions>(
   options: ResolvedOptions<O>,
+  catalog: Catalog,
   db: JazzDb,
   tables: typeof app,
   appId: string,
@@ -15,7 +17,6 @@ export function createBillingContext<O extends SynzaOptions>(
   const {
     provider,
     plans,
-    currency,
     approvedReturnOrigins,
     returnUrlBase,
     basePath,
@@ -28,7 +29,7 @@ export function createBillingContext<O extends SynzaOptions>(
     db,
     tables,
     plans,
-    currency,
+    catalog,
     basePath,
     approvedRequestOrigins,
     identify,

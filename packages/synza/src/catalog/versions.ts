@@ -1,81 +1,62 @@
-/* Compare retained Plan versions with declared terms and billing choices. */
-import { Effect } from "effect";
+/* Identify normalized commercial terms independently of host policies and provider resources. */
+import { hash } from "node:crypto";
 
 import type { BillingReads } from "#jazz/billingTransaction.ts";
 import type {
   app,
-  SynzaFeature,
-  SynzaPlanVersion,
   SynzaPlanVersionPriceCurrency as Currency,
 } from "#jazz/bindings/jazz.generated.ts";
 
-import { compareFeature, isPriceList } from "./declarations.ts";
-import type { FeatureConflict, Plan } from "./declarations.ts";
+import type { Plan } from "./declarations.ts";
+
+export interface Catalog {
+  readonly currency: Currency;
+  readonly entries: readonly CatalogEntry[];
+}
+
+export interface CatalogEntry {
+  readonly plan: Plan;
+  readonly commercialHash: string;
+}
+
+export function prepareCatalog(plans: readonly Plan[], currency: Currency): Catalog {
+  return {
+    currency,
+    entries: plans.map((plan) => ({ plan, commercialHash: commercialHash(plan, currency) })),
+  };
+}
 
 // @lat: [[catalog#Publish and update Plans#Plan versions]]
-export const compareVersion = Effect.fnUntraced(function* (
-  tx: BillingReads,
-  tables: VersionTables,
-  plan: Plan,
-  currency: Currency,
-  version: SynzaPlanVersion,
-) {
-  if (!matchesPlanTerms(plan, currency, version))
-    return { comparison: "different" as const, inclusions: [] };
-  const inclusions = yield* tx.all(
-    tables.synza_plan_feature.where({ planVersionId: version.id }).include({ feature: true }),
-  );
-  return { comparison: compareInclusions(plan, inclusions), inclusions };
-});
-
-// @lat: [[catalog#Publish and update Plans#Plan versions]]
-export function matchesPlanTerms(
-  plan: Plan,
-  currency: Currency,
-  retained: {
-    readonly groupId: string | null;
-    readonly isDefault: boolean;
-    readonly prices: unknown;
-    readonly priceCurrency: string | null;
-  },
-) {
-  if (retained.groupId !== (plan.group ?? null) || retained.isDefault !== (plan.default ?? false)) {
-    return false;
-  }
-  const { prices, priceCurrency } = retained;
-  if (!plan.prices) return prices === null && priceCurrency === null;
-  if (priceCurrency !== currency || !isPriceList(prices) || prices.length !== plan.prices.length) {
-    return false;
-  }
-  return plan.prices.every((choice) =>
-    prices.some(
-      (price) => sameBillingChoice(choice, price) && choice.amountCents === price.amountCents,
-    ),
+function commercialHash(plan: Plan, currency: Currency) {
+  const choices = (plan.prices ?? [])
+    .map((price) =>
+      JSON.stringify([price.interval, price.intervalCount ?? null, price.amountCents]),
+    )
+    .sort();
+  const includes = plan.includes
+    .map((item) =>
+      JSON.stringify([
+        item.id,
+        item.kind,
+        item.unit ?? null,
+        item.limit?.toString() ?? null,
+        item.reset ?? null,
+      ]),
+    )
+    .sort();
+  return hash(
+    "sha256",
+    JSON.stringify([plan.group ?? null, plan.prices ? currency : null, choices, includes]),
   );
 }
 
-// @lat: [[catalog#Define Features]]
-export function compareInclusions(
-  plan: Plan,
-  inclusions: readonly {
-    readonly feature: Pick<SynzaFeature, "featureId" | "kind" | "unit"> | null;
-    readonly limit: bigint | null;
-    readonly resetInterval: string | null;
-  }[],
-): "match" | "different" | FeatureConflict {
-  if (inclusions.length !== plan.includes.length) return "different";
-  for (const item of plan.includes) {
-    const row = inclusions.find((row) => row.feature?.featureId === item.id);
-    if (!row?.feature) return "different";
-    const comparison = compareFeature(item, row.feature, plan.id);
-    if (comparison !== "match") return comparison;
-    if (
-      row.limit !== (item.kind === "metered" ? BigInt(item.limit) : null) ||
-      row.resetInterval !== (item.reset ?? null)
-    )
-      return "different";
-  }
-  return "match";
+export function findVersion(
+  tx: BillingReads,
+  tables: Pick<typeof app, "synza_plan_version">,
+  { plan, commercialHash }: CatalogEntry,
+) {
+  // Serializable retention enforces uniqueness. The composite index only serves the lookup.
+  return tx.one(tables.synza_plan_version.where({ planId: plan.id, commercialHash }));
 }
 
 export function sameBillingChoice(a: BillingChoice, b: BillingChoice) {
@@ -85,5 +66,3 @@ export function sameBillingChoice(a: BillingChoice, b: BillingChoice) {
 export type BillingChoice =
   | { readonly interval: "once"; readonly intervalCount?: never }
   | { readonly interval: "month" | "year"; readonly intervalCount: number };
-
-type VersionTables = Pick<typeof app, "synza_plan_feature">;

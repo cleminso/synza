@@ -175,11 +175,6 @@ function validatePrices(id: string, prices: readonly Price[]): void {
         throw new InvalidCatalog({ message: `Plan "${id}": Expected a single one-time price.` });
       continue;
     }
-    const max = interval === "month" ? 36 : 3;
-    if (intervalCount > max)
-      throw new InvalidCatalog({
-        message: `Plan "${id}": use an intervalCount from 1 to ${max} for ${interval}.`,
-      });
     const cycle = `${interval}/${intervalCount}`;
     if (cycles.has(cycle))
       throw new InvalidCatalog({

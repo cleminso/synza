@@ -24,6 +24,18 @@ const options = {
   storage: { type: "memory" },
 } as const;
 
+// @lat: [[stripe#Catalog publication]]
+it.each([
+  ["month", 36],
+  ["year", 3],
+] as const)("Stripe checks the %s cycle limit during configuration", (interval, max) => {
+  const offer = (intervalCount: number) =>
+    plan({ id: "pro", prices: [{ amount: 1, interval, intervalCount }] });
+  expect(() => resolveOptions({ ...options, plans: [offer(max)] })).not.toThrow();
+  const longer = offer(max + 1);
+  expect(() => resolveOptions({ ...options, plans: [longer] })).toThrow(/intervalCount/);
+});
+
 // @lat: [[billingApi#Return destinations]]
 it("requires explicit approval for the frontend base", () => {
   expect(createSynza(options).options.approvedReturnOrigins).toEqual([]);

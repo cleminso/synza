@@ -4,7 +4,7 @@ import Stripe from "stripe";
 
 import type { PaymentProvider } from "synza/provider";
 
-import { catalogProvider } from "#catalog/provider.ts";
+import { catalogProvider, validatePrice } from "#catalog/provider.ts";
 import { customerProvider } from "#customer/provider.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
@@ -35,6 +35,7 @@ export function stripe(options: StripeOptions): PaymentProvider<StripeAuthentica
     app,
     permissions,
     errorCode,
+    validatePrice,
     destination: `${account}:${livemode ? "live" : "test"}`,
     connect(db, tables) {
       if (!isStripeApp(tables)) throw new Error("Expected the Stripe billing app");

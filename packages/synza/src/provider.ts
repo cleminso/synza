@@ -4,6 +4,7 @@ import type { CreateJazzOptions } from "jazz-tools/backend";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
 import type { SynzaErrorCode } from "./api/error.ts";
+import type { Price } from "./catalog/declarations.ts";
 import type { CatalogProvider } from "./catalog/publication.ts";
 import type { CustomerDeletion } from "./customer/delete.ts";
 import type { app, SynzaCustomer } from "./jazz/bindings/jazz.generated.ts";
@@ -21,6 +22,7 @@ export interface PaymentProvider<Action extends PaymentAction = PaymentAction> {
   readonly app: typeof app;
   readonly permissions: CreateJazzOptions["permissions"];
   readonly destination: string;
+  readonly validatePrice: (planId: string, price: Price) => void;
   readonly connect: (db: JazzDb, tables: typeof app) => ProviderOperations<Action>;
   readonly errorCode: (error: unknown) => SynzaErrorCode | undefined;
 }
@@ -46,10 +48,15 @@ export type { CustomerLink } from "./customer/delete.ts";
 export type { SynzaErrorCode } from "./api/error.ts";
 export { billingTransaction, AcceptanceUnknown } from "./jazz/billingTransaction.ts";
 export type { BillingReads } from "./jazz/billingTransaction.ts";
-export { MappingConflict } from "./catalog/selection.ts";
+export { MappingConflict, missingChoices } from "./catalog/selection.ts";
+export { InvalidCatalog, isPriceList } from "./catalog/declarations.ts";
 export type { PriceMapping } from "./catalog/selection.ts";
 export type { Price } from "./catalog/declarations.ts";
-export type { CatalogProvider, PublicationTarget } from "./catalog/publication.ts";
+export type {
+  CatalogProvider,
+  PublicationTarget,
+  PublicationError,
+} from "./catalog/publication.ts";
 export type { BillingChoice } from "./catalog/versions.ts";
 export type { CheckoutDestinations } from "./api/destinations.ts";
 export { acceptPayment } from "./purchase/acceptance.ts";

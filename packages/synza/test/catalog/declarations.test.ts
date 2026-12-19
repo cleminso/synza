@@ -70,17 +70,6 @@ it("requires safe positive limits and a reset only for Free and recurring Plans"
 });
 
 // @lat: [[catalog#Set prices and billing cycles]]
-it.each([
-  ["month", 36],
-  ["year", 3],
-] as const)("checks the %s cycle limit", (interval, max) => {
-  const price = { amount: 1, interval };
-  const offer = plan({ id: "pro", prices: [{ ...price, intervalCount: max }] });
-  expect(offer.prices?.[0].intervalCount).toBe(max);
-  expect(() => plan({ id: "pro", prices: [{ ...price, intervalCount: max + 1 }] })).toThrow();
-});
-
-// @lat: [[catalog#Set prices and billing cycles]]
 it("rejects duplicate cycles after applying the default count", () => {
   const price = { amount: 1, interval: "month" } as const;
   expect(() => plan({ id: "pro", prices: [price, { ...price, intervalCount: 1 }] })).toThrow(

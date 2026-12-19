@@ -2,12 +2,9 @@
 import { Data, Effect, Redacted } from "effect";
 import type Stripe from "stripe";
 
-import { apiVersion, stripeError } from "#setup/protocol.ts";
+import type { Price } from "synza/provider";
 
-type Price = { readonly amountCents: string } & (
-  | { readonly interval: "once" }
-  | { readonly interval: "month" | "year"; readonly intervalCount: number }
-);
+import { apiVersion, stripeError } from "#setup/protocol.ts";
 
 export function createProduct(client: Stripe, name: string) {
   return createResource(

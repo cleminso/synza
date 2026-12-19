@@ -1,90 +1,83 @@
 /* Select retained offers that match the host's terms and accepted mappings. */
-import { Array, Data, Effect, Option, Result } from "effect";
+import { Data, Effect, Option, Result } from "effect";
 import type { JazzError, JazzTransaction } from "jazz-tools/effect";
 
 import type { BillingReads } from "#jazz/billingTransaction.ts";
-import type {
-  app,
-  SynzaPlanFeature,
-  SynzaPlanVersion,
-  SynzaPlanVersionPriceCurrency as Currency,
-} from "#jazz/bindings/jazz.generated.ts";
+import type { app, SynzaPlanFeature, SynzaPlanVersion } from "#jazz/bindings/jazz.generated.ts";
 
 import type { Plan } from "./declarations.ts";
-import { compareVersion, sameBillingChoice } from "./versions.ts";
-import type { BillingChoice } from "./versions.ts";
+import { findVersion, sameBillingChoice } from "./versions.ts";
+import type { BillingChoice, Catalog } from "./versions.ts";
 
 // @lat: [[catalog#Publish and update Plans#Purchase selection]]
 export const selectOffer = Effect.fnUntraced(function* (
   tx: BillingReads,
   tables: CatalogTables,
-  plans: readonly Plan[],
-  currency: Currency,
+  { entries }: Catalog,
   planId: string,
   mappings: AcceptedMappings,
-) {
-  const found = Array.findFirst(plans, (item) => item.id === planId);
-  if (Option.isNone(found)) return Option.none<Offer>();
-  const { prices } = found.value;
-  const { offer } = yield* selectVersion(tx, tables, found.value, currency, (id) =>
-    prices ? readyMappings(tx, id, prices, mappings) : Effect.succeed([]),
-  );
-  return offer;
+  choice?: BillingChoice,
+): Effect.fn.Return<Option.Option<Offer>, JazzError | MappingConflict> {
+  const entry = entries.find(({ plan }) => plan.id === planId);
+  if (!entry) return Option.none();
+  const { prices } = entry.plan;
+  const requested = choice ?? (prices?.length === 1 ? prices[0] : undefined);
+  if (prices ? !requested || !prices.some((price) => sameBillingChoice(price, requested)) : choice)
+    return Option.none();
+  const version = yield* findVersion(tx, tables, entry);
+  if (Option.isNone(version)) return Option.none();
+  const selected: PriceMapping[] = [];
+  if (prices && requested) {
+    const accepted = yield* acceptedMappings(tx, version.value.id, prices, mappings);
+    const mapping = accepted.find((row) => sameBillingChoice(row, requested));
+    if (!mapping) return Option.none();
+    selected.push(mapping);
+  }
+  const offer = yield* loadOffer(tx, tables, entry.plan, version.value, selected);
+  return Option.some(offer);
 });
 
 // @lat: [[catalog#Choose default Plans]]
 export const selectFreeDefaults = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: CatalogTables,
-  plans: readonly Plan[],
-  currency: Currency,
+  { entries }: Catalog,
 ) {
-  const defaults = plans.filter((plan) => plan.default && !plan.prices);
-  const offers = yield* Effect.forEach(defaults, (plan) =>
-    selectVersion(tx, tables, plan, currency, () => Effect.succeed([])),
-  );
-  return Array.getSomes(offers.map(({ offer }) => offer));
+  const offers: Offer[] = [];
+  for (const entry of entries) {
+    if (!entry.plan.default || entry.plan.prices) continue;
+    const version = yield* findVersion(tx, tables, entry);
+    if (Option.isNone(version)) continue;
+    const offer = yield* loadOffer(tx, tables, entry.plan, version.value, []);
+    offers.push(offer);
+  }
+  return offers;
 });
 
 // @lat: [[catalog#Publish and update Plans#Purchase selection]]
-export const selectVersion = Effect.fnUntraced(function* <E>(
+function loadOffer(
   tx: BillingReads,
   tables: CatalogTables,
   plan: Plan,
-  currency: Currency,
-  readMappings: (planVersionId: string) => Effect.Effect<readonly PriceMapping[] | undefined, E>,
-): Effect.fn.Return<VersionSelection, JazzError | E> {
-  const versions = yield* tx.all(
-    tables.synza_plan_version.where({ planId: plan.id }).orderBy("version", "desc"),
+  planVersion: SynzaPlanVersion,
+  mappings: readonly PriceMapping[],
+) {
+  return Effect.map(
+    tx.all(tables.synza_plan_feature.where({ planVersionId: planVersion.id })),
+    (inclusions): Offer => ({ plan, planVersion, inclusions, mappings }),
   );
-  const latest = Array.head(versions);
-  let latestMatches = false;
-  for (const [index, version] of versions.entries()) {
-    const { comparison, inclusions } = yield* compareVersion(tx, tables, plan, currency, version);
-    if (comparison !== "match") continue;
-    if (index === 0) latestMatches = true;
+}
 
-    const mappings = yield* readMappings(version.id);
-    if (!mappings) continue;
-
-    return {
-      latest,
-      latestMatches,
-      offer: Option.some({ plan, planVersion: version, inclusions, mappings }),
-    };
-  }
-  return { latest, latestMatches, offer: Option.none() };
-});
-
-export const readyMappings = Effect.fnUntraced(function* (
+export const acceptedMappings = Effect.fnUntraced(function* (
   tx: BillingReads,
   planVersionId: string,
   choices: readonly BillingChoice[],
   mappings: AcceptedMappings,
 ) {
   const accepted = yield* mappings(tx, planVersionId);
-  const missing = yield* Effect.fromResult(missingChoices(planVersionId, choices, accepted));
-  return missing.length === 0 ? accepted : undefined;
+  const conflict = mappingConflict(planVersionId, choices, accepted);
+  if (conflict) return yield* conflict;
+  return accepted;
 });
 
 // @lat: [[catalog#Publish and update Plans#Purchase selection]]
@@ -93,18 +86,25 @@ export function missingChoices<A extends BillingChoice>(
   choices: readonly A[],
   accepted: readonly BillingChoice[],
 ): Result.Result<A[], MappingConflict> {
-  for (const cycle of accepted) {
-    if (!choices.some((choice) => sameBillingChoice(choice, cycle)))
-      return Result.fail(
-        new MappingConflict({
-          planVersionId,
-          field: `billing cycle ${cycle.interval === "once" ? "once" : `${cycle.interval}/${cycle.intervalCount}`}`,
-        }),
-      );
-  }
+  const conflict = mappingConflict(planVersionId, choices, accepted);
+  if (conflict) return Result.fail(conflict);
   return Result.succeed(
     choices.filter((choice) => !accepted.some((mapping) => sameBillingChoice(choice, mapping))),
   );
+}
+
+function mappingConflict(
+  planVersionId: string,
+  choices: readonly BillingChoice[],
+  accepted: readonly BillingChoice[],
+) {
+  for (const cycle of accepted) {
+    if (!choices.some((choice) => sameBillingChoice(choice, cycle)))
+      return new MappingConflict({
+        planVersionId,
+        field: `billing cycle ${cycle.interval === "once" ? "once" : `${cycle.interval}/${cycle.intervalCount}`}`,
+      });
+  }
 }
 
 type CatalogTables = Pick<typeof app, "synza_plan_version" | "synza_plan_feature">;
@@ -123,12 +123,6 @@ export type AcceptedMappings = (
   tx: BillingReads,
   planVersionId: string,
 ) => Effect.Effect<readonly PriceMapping[], JazzError | MappingConflict>;
-
-interface VersionSelection {
-  readonly latest: Option.Option<SynzaPlanVersion>;
-  readonly latestMatches: boolean;
-  readonly offer: Option.Option<Offer>;
-}
 
 interface Offer {
   readonly mappings: readonly PriceMapping[];

@@ -3,6 +3,7 @@ import { Effect, Exit, Fiber, Latch, Scope } from "effect";
 import { Jazz } from "jazz-tools/effect";
 
 import { failure, SynzaError } from "#api/error.ts";
+import { prepareCatalog } from "#catalog/versions.ts";
 
 import { createBillingContext } from "./context.ts";
 import type { BillingContext } from "./context.ts";
@@ -11,6 +12,7 @@ import { acquireStorage } from "./storage.ts";
 
 // @lat: [[runtime#Runtime lifetime]]
 export function createRuntime<O extends SynzaOptions>(options: ResolvedOptions<O>) {
+  const catalog = prepareCatalog(options.plans, options.currency);
   const scope = Scope.makeUnsafe();
   const drained = Latch.makeUnsafe();
   let active = 0;
@@ -31,7 +33,7 @@ export function createRuntime<O extends SynzaOptions>(options: ResolvedOptions<O
     );
     if (opened._tag === "Failure") return opened.failure;
     return yield* Effect.try({
-      try: () => createBillingContext(options, Jazz.fromDb(jazz.db), app, jazz.appId),
+      try: () => createBillingContext(options, catalog, Jazz.fromDb(jazz.db), app, jazz.appId),
       catch: (cause) => failure("INTERNAL_ERROR", cause),
     });
   }).pipe(

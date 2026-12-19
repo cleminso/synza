@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Redacted } from "effect";
+import { Deferred, Effect, Fiber, Redacted, Result } from "effect";
 import { JazzError } from "jazz-tools/effect";
 import type { JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
@@ -12,11 +12,52 @@ import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 
 import { publishCatalog } from "../../../synza/src/catalog/publication.ts";
+import { retainCatalog } from "../../../synza/src/catalog/retention.ts";
+import { prepareCatalog } from "../../../synza/src/catalog/versions.ts";
+import { authorityClients } from "../../../synza/test/jazz/authority.ts";
+import { beforeFirstCommit } from "../../../synza/test/jazz/beforeFirstCommit.ts";
 import { memoryDatabase } from "../../../synza/test/jazz/memory.ts";
 import { stripeClient } from "../customer/client.ts";
 
 const pack = plan({ id: "pack", prices: [{ amount: 1 }] });
 const database = memoryDatabase({ app, permissions });
+
+// @lat: [[catalogPublication#Verification examples]]
+it.effect("two backends agree on commercial identity and numbering without shared Features", () =>
+  Effect.gen(function* () {
+    const { left, right } = yield* authorityClients({ app, permissions });
+    for (const identical of [true, false]) {
+      const a = plan({ id: identical ? "same" : "distinct", group: "a" });
+      const b = { ...a, group: identical ? "a" : "b", default: true };
+      let winnerId: string | undefined;
+      const compete = Effect.gen(function* () {
+        const [result] = yield* retainCatalog(right, app, prepareCatalog([b], "usd"));
+        const winner = Result.getOrThrow(result);
+        assert.strictEqual(winner.version, 1n);
+        winnerId = winner.planVersionId;
+      });
+      const racing = beforeFirstCommit(left, compete);
+      const [result] = yield* retainCatalog(racing, app, prepareCatalog([a], "usd"));
+      const rows = yield* right.all(
+        app.synza_plan_version.where({ planId: a.id }).orderBy("version"),
+      );
+      assert.deepStrictEqual(
+        rows.map((r) => [r.version, r.groupId]),
+        identical
+          ? [[1n, "a"]]
+          : [
+              [1n, "b"],
+              [2n, "a"],
+            ],
+      );
+      assert.strictEqual(winnerId, rows[0].id);
+      const retried = Result.getOrThrow(result);
+      const expected = rows[identical ? 0 : 1];
+      assert.strictEqual(retried.planVersionId, expected.id);
+      assert.strictEqual(retried.version, expected.version);
+    }
+  }),
+);
 function push(db: JazzDb, client: Stripe, declaration: Plan = pack) {
   return publishCatalog(
     {
@@ -26,8 +67,7 @@ function push(db: JazzDb, client: Stripe, declaration: Plan = pack) {
       destination: "test",
       provider: catalogProvider(app, client),
     },
-    [declaration],
-    "usd",
+    prepareCatalog([declaration], "usd"),
     { approve: () => true },
   );
 }
@@ -39,7 +79,7 @@ it.effect.each(["same version", "new version", "established Product"])(
     Effect.gen(function* () {
       const changed = scenario === "new version";
       const established = scenario === "established Product";
-      const db = yield* database;
+      const { left: db, right } = yield* authorityClients({ app, permissions });
       const gate = yield* Deferred.make<() => void>();
       const products = new Set<string>();
       const client = (id: string) =>
@@ -57,13 +97,17 @@ it.effect.each(["same version", "new version", "established Product"])(
           return Response.json({ id });
         });
       if (established) {
-        const seed = yield* push(db, client("seed"), { ...pack, group: "seed" });
+        const seed = yield* push(db, client("seed"), plan({ id: "pack", prices: [{ amount: 2 }] }));
         assert.strictEqual(seed.status, "complete");
         products.clear();
       }
       const slow = yield* Effect.forkChild(push(db, client("late")));
       const release = yield* Deferred.await(gate);
-      const first = yield* push(db, client("winner"), changed ? { ...pack, group: "other" } : pack);
+      const first = yield* push(
+        right,
+        client("winner"),
+        changed ? { ...pack, group: "other" } : pack,
+      );
       release();
       const late = yield* Fiber.join(slow);
       assert.strictEqual(first.status, "complete");
@@ -94,15 +138,12 @@ it.effect.each(["same version", "new version", "established Product"])(
           : [[winner.id, "prod_winner", "winner"]],
       );
       const activity = yield* db.all(app.synza_activity_log);
-      assert.sameMembers(
-        activity.map((row) => row.planVersionId),
-        rows.map((row) => row.planVersionId),
-      );
+      assert.isEmpty(activity);
     }),
 );
 
-// @lat: [[storage#Activity acceptance]]
-it.effect("an activity insert failure rejects the final mapping, not the retained terms", () =>
+// @lat: [[catalogPublication#Acceptance boundaries]]
+it.effect("a failed mapping insert preserves retained terms for retry", () =>
   Effect.gen(function* () {
     const db = yield* database;
     const blocked: JazzDb = {
@@ -112,9 +153,9 @@ it.effect("an activity insert failure rejects the final mapping, not the retaine
           body({
             ...tx,
             insert: (table, data, options) => {
-              if (table._table === app.synza_activity_log._table)
+              if (table._table === app.synza_stripe_plan._table)
                 return Effect.fail(
-                  new JazzError({ operation: "insert", cause: "activity unavailable" }),
+                  new JazzError({ operation: "insert", cause: "mapping unavailable" }),
                 );
               return tx.insert(table, data, options);
             },
@@ -151,11 +192,7 @@ it.effect("an activity insert failure rejects the final mapping, not the retaine
       billingInterval: "once",
       billingIntervalCount: null,
     });
-    assert.lengthOf(events, 1);
-    assert.deepInclude(events[0], {
-      kind: "catalog.plan_version_published",
-      planVersionId: retained[0].id,
-    });
+    assert.isEmpty(events);
   }),
 );
 
@@ -224,15 +261,11 @@ it.effect.each(["retention", "mapping"] as const)(
         assert.isEmpty(activity);
       } else {
         assert.lengthOf(accepted, 1);
-        assert.lengthOf(activity, 1);
+        assert.isEmpty(activity);
         assert.deepInclude(accepted[0], {
           planVersionId: version.planVersionId,
           stripePriceId: "accepted",
           stripeProductId: "prod_1",
-        });
-        assert.deepInclude(activity[0], {
-          planVersionId: version.planVersionId,
-          kind: "catalog.plan_version_published",
         });
       }
       const retried = yield* push(db, client);
