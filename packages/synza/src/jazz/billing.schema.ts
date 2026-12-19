@@ -29,8 +29,8 @@ export const billingTables = {
       /** Declared string identifier, shared across versions; not the row UUID. */
       planId: s.string(),
       version: s.bigint(),
-      /** Whether declared as the Group default. */
-      isDefault: s.boolean().default(false),
+      /** Identifies normalized commercial terms within this Plan. */
+      commercialHash: s.string(),
       /** Display name; changes do not create a version. */
       name: s.string().optional(),
       /** Declared string identifier; absent for ungrouped Plans. */
@@ -46,7 +46,8 @@ export const billingTables = {
       /** One shared currency for all price choices on this version. */
       priceCurrency: s.enum("usd", "eur").optional(),
     })
-    .compositeIndex(["planId", "version"]),
+    .compositeIndex(["planId", "version"])
+    .compositeIndex(["planId", "commercialHash"]),
 
   /** Defines Feature inclusions for each Plan version. */
   synza_plan_feature: s

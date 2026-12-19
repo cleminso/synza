@@ -2,7 +2,7 @@
   "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "6501aca915b877926d024b149b02fd525dbe718ed76ade6127de01d8f2642e86"
+    "sha256": "7fe995d931ca5657182670ba22b7a1e2cbb5160891ef8d4fd5b8d242bc03bc61"
   },
   "tables": {
     "synza_activity_log": {
@@ -77,13 +77,16 @@
       "columns": {
         "planId": "string",
         "version": "bigint",
-        "isDefault": { "type": "boolean", "default": false },
+        "commercialHash": "string",
         "name": "string?",
         "groupId": "string?",
         "prices": { "json": true, "optional": true },
         "priceCurrency": { "enum": ["usd", "eur"], "optional": true }
       },
-      "indexes": [["planId", "version"]]
+      "indexes": [
+        ["planId", "version"],
+        ["planId", "commercialHash"]
+      ]
     },
     "synza_purchase": {
       "columns": {

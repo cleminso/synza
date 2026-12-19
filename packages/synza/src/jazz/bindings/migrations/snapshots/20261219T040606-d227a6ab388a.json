@@ -274,13 +274,9 @@
       },
       {
         "column_type": {
-          "type": "Boolean"
+          "type": "Text"
         },
-        "default": {
-          "type": "Boolean",
-          "value": false
-        },
-        "name": "isDefault",
+        "name": "commercialHash",
         "nullable": false
       },
       {
@@ -313,7 +309,10 @@
         "nullable": true
       }
     ],
-    "composite_indexes": [["planId", "version"]]
+    "composite_indexes": [
+      ["planId", "commercialHash"],
+      ["planId", "version"]
+    ]
   },
   "synza_purchase": {
     "columns": [

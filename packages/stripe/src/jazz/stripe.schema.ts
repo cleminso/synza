@@ -1,3 +1,4 @@
+/* Store Stripe associations, display observations and financial evidence. */
 import { schema as s } from "jazz-tools";
 
 export const stripeTables = {
@@ -7,11 +8,10 @@ export const stripeTables = {
       {
         /** Native `synza_customer.id`. */
         customerId: s.uuid(),
-        stripeCustomerId: s.string().optional(),
-        /** Last observed Stripe Customer email. */
-        stripeEmail: s.string().optional(),
-        /** Last observed Stripe Customer name. */
-        stripeName: s.string().optional(),
+        stripeCustomerId: s.string(),
+        /** Display only. A timestamp with no identifier records explicit clearance. */
+        observedDefaultMethodId: s.string().optional(),
+        preferenceObservedAt: s.timestamp().optional(),
       },
       {
         customer: s.rel("synza_customer", "customerId"),
@@ -52,6 +52,8 @@ export const stripeTables = {
         paymentRoute: s.enum("direct", "checkout"),
         /** An unchanged lifecycle confirmation also invalidates earlier provider reads. */
         observationRevision: s.int().default(0),
+        /** Exclusive Stripe request key for End, clearance or Schedule release. */
+        pendingMutation: s.string().optional(),
         /** External ID; absent before provider creation completes. */
         stripeSubscriptionId: s.string().optional(),
         /**
@@ -80,13 +82,11 @@ export const stripeTables = {
             "paused",
           )
           .optional(),
+        /** Observed trial end, not a local access cutoff. */
         trialEndsAt: s.timestamp().optional(),
         /** Observed bound-item period, not an access or allowance deadline. */
         currentPeriodStartAt: s.timestamp().optional(),
         currentPeriodEndAt: s.timestamp().optional(),
-        cancelAtPeriodEnd: s.boolean().optional(),
-        /** Planned provider cancellation; not proof of termination. */
-        cancelAt: s.timestamp().optional(),
         /** Observed actual provider end, distinct from local cutoff or ineligibility. */
         endedAt: s.timestamp().optional(),
         /** Known payment resources correlated to the pending exact local selection. */
@@ -129,6 +129,8 @@ export const stripeTables = {
         /** Native `synza_customer.id`. */
         customerId: s.uuid(),
         stripeInvoiceId: s.string(),
+        /** Provider event time. Earlier summaries have no ordering evidence. */
+        observedAt: s.timestamp().optional(),
         /** Provider creation time, distinct from native `$createdAt`. */
         createdAt: s.timestamp(),
         /** Provider invoice window; not exact service coverage. */
@@ -169,8 +171,7 @@ export const stripeTables = {
         last4: s.string().optional(),
         expMonth: s.int().optional(),
         expYear: s.int().optional(),
-        /** Synza's reusable card for new Direct payments, independent of Stripe Customer settings. */
-        isDefault: s.boolean().default(false),
+        observedAt: s.timestamp(),
       },
       {
         customer: s.rel("synza_customer", "customerId"),
@@ -186,13 +187,15 @@ export const stripeTables = {
       eventType: s.string(),
       /** Stripe ID from Event.data.object.id. */
       stripeResourceId: s.string(),
-      status: s.enum("processing", "processed", "failed"),
-      /** Selected, normalized event fields for diagnosis. */
+      /** Jazz preserves enum variants across migrations. Only processed is terminal. */
+      status: s.enum("processing", "processed", "failed", "incomplete"),
+      /** Selected facts from the first recorded delivery. Never use for verification. */
       payload: s.json(),
-      /** Identifies the current attempt within this receipt. Never reset on retry or takeover. */
+      /** Counts committed outcomes, not deliveries or transaction retries. */
       attemptCount: s.int().default(0),
-      /** Start of the latest attempt, used to recover abandoned work. */
-      claimedAt: s.timestamp(),
+      /** Unknown on receipts that predate outcome diagnostics. */
+      firstObservedAt: s.timestamp().optional(),
+      failedAt: s.timestamp().optional(),
       /** Safe code for the last confirmed processing failure. */
       lastFailureCode: s.string().optional(),
       /** Successful handling time, accepted atomically with related local effects. */

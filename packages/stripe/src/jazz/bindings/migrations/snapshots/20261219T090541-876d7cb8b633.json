@@ -274,13 +274,9 @@
       },
       {
         "column_type": {
-          "type": "Boolean"
+          "type": "Text"
         },
-        "default": {
-          "type": "Boolean",
-          "value": false
-        },
-        "name": "isDefault",
+        "name": "commercialHash",
         "nullable": false
       },
       {
@@ -313,7 +309,10 @@
         "nullable": true
       }
     ],
-    "composite_indexes": [["planId", "version"]]
+    "composite_indexes": [
+      ["planId", "commercialHash"],
+      ["planId", "version"]
+    ]
   },
   "synza_purchase": {
     "columns": [
@@ -322,6 +321,28 @@
           "type": "Uuid"
         },
         "name": "customerId",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "requestId",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "BigInt"
+        },
+        "name": "quantity",
+        "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Enum",
+          "variants": ["interactive", "hosted", "unattended"]
+        },
+        "name": "interaction",
         "nullable": false
       },
       {
@@ -339,7 +360,10 @@
         "nullable": true
       }
     ],
-    "composite_indexes": [["customerId", "acceptedAt"]]
+    "composite_indexes": [
+      ["customerId", "acceptedAt"],
+      ["customerId", "requestId"]
+    ]
   },
   "synza_stripe_customer": {
     "columns": [
@@ -356,20 +380,20 @@
           "type": "Text"
         },
         "name": "stripeCustomerId",
-        "nullable": true
+        "nullable": false
       },
       {
         "column_type": {
           "type": "Text"
         },
-        "name": "stripeEmail",
+        "name": "observedDefaultMethodId",
         "nullable": true
       },
       {
         "column_type": {
-          "type": "Text"
+          "type": "Timestamp"
         },
-        "name": "stripeName",
+        "name": "preferenceObservedAt",
         "nullable": true
       }
     ],
@@ -398,6 +422,13 @@
         },
         "name": "stripeInvoiceId",
         "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Timestamp"
+        },
+        "name": "observedAt",
+        "nullable": true
       },
       {
         "column_type": {
@@ -541,13 +572,9 @@
       },
       {
         "column_type": {
-          "type": "Boolean"
+          "type": "Timestamp"
         },
-        "default": {
-          "type": "Boolean",
-          "value": false
-        },
-        "name": "isDefault",
+        "name": "observedAt",
         "nullable": false
       }
     ],
@@ -623,7 +650,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": ["direct", "checkout"]
+          "variants": ["direct", "checkout", "unavailable"]
         },
         "name": "paymentRoute",
         "nullable": false
@@ -640,13 +667,6 @@
           "type": "Text"
         },
         "name": "stripePaymentIntentId",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "BigInt"
-        },
-        "name": "amount",
         "nullable": true
       }
     ],
@@ -680,6 +700,13 @@
         },
         "name": "observationRevision",
         "nullable": false
+      },
+      {
+        "column_type": {
+          "type": "Text"
+        },
+        "name": "pendingMutation",
+        "nullable": true
       },
       {
         "column_type": {
@@ -766,20 +793,6 @@
       },
       {
         "column_type": {
-          "type": "Boolean"
-        },
-        "name": "cancelAtPeriodEnd",
-        "nullable": true
-      },
-      {
-        "column_type": {
-          "type": "Timestamp"
-        },
-        "name": "cancelAt",
-        "nullable": true
-      },
-      {
-        "column_type": {
           "type": "Timestamp"
         },
         "name": "endedAt",
@@ -859,7 +872,7 @@
       {
         "column_type": {
           "type": "Enum",
-          "variants": ["processing", "processed", "failed"]
+          "variants": ["processing", "processed", "failed", "incomplete"]
         },
         "name": "status",
         "nullable": false
@@ -886,8 +899,15 @@
         "column_type": {
           "type": "Timestamp"
         },
-        "name": "claimedAt",
-        "nullable": false
+        "name": "firstObservedAt",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Timestamp"
+        },
+        "name": "failedAt",
+        "nullable": true
       },
       {
         "column_type": {
