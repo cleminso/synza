@@ -41,7 +41,7 @@ const dispatch = Effect.fnUntraced(function* (ctx: BillingContext, request: Requ
 
   // @lat: [[webhookProcessing#Delivery verification]]
   if (webhook) {
-    yield* ctx.provider.webhook(request, ctx.notify);
+    yield* ctx.provider.webhook(request);
     return new Response(null, { status: 204 });
   }
 

@@ -6,6 +6,7 @@ import type { PaymentProvider } from "synza/provider";
 
 import { catalogProvider, validatePrice } from "#catalog/provider.ts";
 import { customerProvider } from "#customer/provider.ts";
+import { invoices } from "#invoice/provider.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 import type { StripeAuthenticationAction } from "#payment-method/authentication.ts";
@@ -37,15 +38,16 @@ export function stripe(options: StripeOptions): PaymentProvider<StripeAuthentica
     errorCode,
     validatePrice,
     destination: `${account}:${livemode ? "live" : "test"}`,
-    connect(db, tables) {
+    connect(db, tables, notify) {
       if (!isStripeApp(tables)) throw new Error("Expected the Stripe billing app");
       const ctx = { db, tables, stripe: client };
       return {
         catalog: catalogProvider(tables, client),
         customer: customerProvider(ctx),
+        invoices: invoices.bind(null, tables),
         paymentMethods: paymentMethods.bind(null, tables),
         purchase: purchaseProvider(ctx),
-        webhook: (request, notify) => webhookRequest({ ...ctx, webhook, notify }, request),
+        webhook: (request) => webhookRequest({ ...ctx, webhook, notify }, request),
       };
     },
   };

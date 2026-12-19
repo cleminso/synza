@@ -6,8 +6,8 @@ import { destinationOrigin } from "#api/destinations.ts";
 import type { Identify } from "#api/http.ts";
 import { decodePlans } from "#catalog/declarations.ts";
 import type { DecodedPlans, Plan } from "#catalog/declarations.ts";
-import type { CustomerHandlers } from "#customer/notifications.ts";
 import type { app } from "#jazz/bindings/jazz.generated.ts";
+import { handlers } from "#notifications.ts";
 import type { PaymentProvider } from "#provider.ts";
 
 // @lat: [[runtime#Integration configuration and lifecycle#Application configuration]]
@@ -100,6 +100,7 @@ const origins = Schema.Array(
 // @lat: [[runtime#Integration configuration and lifecycle#Application configuration]]
 const Configuration = Schema.Struct({
   plans: Schema.Array(Schema.Unknown),
+  on: Schema.optional(handlers),
   provider: Schema.declare(
     (value): value is PaymentProvider =>
       Predicate.hasProperty(value, "connect") &&
@@ -115,21 +116,6 @@ const Configuration = Schema.Struct({
       value.destination.trim() !== "" &&
       Predicate.hasProperty(value, "errorCode") &&
       typeof value.errorCode === "function",
-  ),
-  on: Schema.optional(
-    Schema.Struct({
-      "customer.updated": Schema.optional(
-        Schema.declare(
-          (value): value is NonNullable<CustomerHandlers["customer.updated"]> =>
-            typeof value === "function",
-        ),
-      ),
-      "*": Schema.optional(
-        Schema.declare(
-          (value): value is NonNullable<CustomerHandlers["*"]> => typeof value === "function",
-        ),
-      ),
-    }),
   ),
   identify: Schema.optional(
     Schema.declare((value): value is Identify => typeof value === "function"),

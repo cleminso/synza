@@ -13,6 +13,8 @@ import type { CustomerInput } from "#customer/operations.ts";
 import { getCustomer, listCustomers } from "#customer/read.ts";
 import type { CustomerQuery } from "#customer/read.ts";
 import { check, report } from "#entitlement/usage.ts";
+import { listInvoices } from "#invoice/list.ts";
+import type { InvoiceList } from "#invoice/list.ts";
 import { listPaymentMethods } from "#payment-method/list.ts";
 import type { PaymentMethodList } from "#payment-method/list.ts";
 import type { PurchaseKey } from "#purchase/input.ts";
@@ -53,6 +55,7 @@ function promises<O extends SynzaOptions>(billing: EffectBilling<O>) {
     purchase: promise(billing.purchase),
     getPurchase: promise(billing.getPurchase),
     listPurchases: promise(billing.listPurchases),
+    listInvoices: promise(billing.listInvoices),
     listPaymentMethods: promise(billing.listPaymentMethods),
     check: promise(billing.check),
     report: promise(billing.report),
@@ -127,6 +130,8 @@ function application<const O extends SynzaOptions>(input: O) {
     ): Effect.Effect<PurchaseResult<ActionOf<O>>, SynzaError> => run((ctx) => purchase(ctx, input)),
     getPurchase: (input: PurchaseKey): Effect.Effect<PurchaseSummary | null, SynzaError> =>
       run((ctx) => getPurchase(ctx, input)),
+    listInvoices: (input: FinancialPage): Effect.Effect<InvoiceList, SynzaError> =>
+      run((ctx) => listInvoices(ctx, input)),
     listPaymentMethods: (input: FinancialPage): Effect.Effect<PaymentMethodList, SynzaError> =>
       run((ctx) => listPaymentMethods(ctx, input)),
     listPurchases: (input: FinancialPage): Effect.Effect<PurchaseList, SynzaError> =>

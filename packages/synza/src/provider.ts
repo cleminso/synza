@@ -6,7 +6,9 @@ import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import type { SynzaErrorCode } from "./api/error.ts";
 import type { Price } from "./catalog/declarations.ts";
 import type { CatalogProvider } from "./catalog/publication.ts";
+import type { InvoiceSummary } from "./invoice/list.ts";
 import type { app, SynzaCustomer } from "./jazz/bindings/jazz.generated.ts";
+import type { Notify } from "./notifications.ts";
 import type { PaymentMethodSummary } from "./payment-method/list.ts";
 import type { PurchaseProvider } from "./purchase/operations.ts";
 
@@ -14,26 +16,34 @@ export interface PaymentAction {
   readonly type: string;
 }
 type Failure = { readonly _tag: string };
-export type Notify = (customerId: string) => Effect.Effect<void>;
 
 export interface PaymentProvider<Action extends PaymentAction = PaymentAction> {
   readonly app: typeof app;
   readonly permissions: CreateJazzOptions["permissions"];
   readonly destination: string;
   readonly validatePrice: (planId: string, price: Price) => void;
-  readonly connect: (db: JazzDb, tables: typeof app) => ProviderOperations<Action>;
+  readonly connect: (db: JazzDb, tables: typeof app, notify: Notify) => ProviderOperations<Action>;
   readonly errorCode: (error: unknown) => SynzaErrorCode | undefined;
 }
 
 interface ProviderOperations<Action extends PaymentAction> {
   readonly catalog: CatalogProvider;
   readonly customer: CustomerProvider;
+  readonly invoices: (
+    tx: JazzTransaction,
+    customerId: string,
+    limit: number,
+    offset: number,
+  ) => Effect.Effect<
+    { readonly data: ReadonlyArray<InvoiceSummary>; readonly total: number },
+    Failure
+  >;
   readonly paymentMethods: (
     tx: JazzTransaction,
     customerId: string,
   ) => Effect.Effect<ReadonlyArray<PaymentMethodSummary>, Failure>;
   readonly purchase: PurchaseProvider<Action, Failure>;
-  readonly webhook: (request: Request, notify?: Notify) => Effect.Effect<void, Failure>;
+  readonly webhook: (request: Request) => Effect.Effect<void, Failure>;
 }
 
 export interface CustomerAssociation {
@@ -61,6 +71,7 @@ export interface CustomerProvider extends CustomerDeletion<Failure> {
 
 export type { PurchaseProvider, PaymentRoute } from "./purchase/operations.ts";
 export type { SynzaErrorCode } from "./api/error.ts";
+export type { Notify } from "./notifications.ts";
 export { billingTransaction, AcceptanceUnknown } from "./jazz/billingTransaction.ts";
 export type { BillingReads } from "./jazz/billingTransaction.ts";
 export { MappingConflict, missingChoices } from "./catalog/selection.ts";

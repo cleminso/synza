@@ -21,6 +21,7 @@ export function errorCode(error: unknown): SynzaErrorCode | undefined {
     case "StripeReadFailed":
       return "SERVICE_UNAVAILABLE";
     case "CustomerMappingConflict":
+    case "InvoiceOwnerConflict":
     case "PaymentMethodConflict":
     case "PaymentReferenceConflict":
     case "PurchaseCustomerMappingConflict":
