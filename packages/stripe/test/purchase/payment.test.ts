@@ -15,6 +15,7 @@ import { customerProvider } from "#customer/provider.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import type { SynzaEntitlement } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
+import { paymentMethods } from "#payment-method/methods.ts";
 import { purchaseProvider } from "#purchase/provider.ts";
 import { errorCode } from "#setup/error.ts";
 import { apiVersion } from "#setup/protocol.ts";
@@ -30,7 +31,7 @@ import { saveCustomer } from "../../../synza/test/customer/save.ts";
 import { authorityClients } from "../../../synza/test/jazz/authority.ts";
 import { memoryDatabase } from "../../../synza/test/jazz/memory.ts";
 import { stripeClient } from "../customer/client.ts";
-import { missingCard, rejectCard, saveCard } from "../payment-method/card.ts";
+import { customerWithDefault, rejectCard } from "../payment-method/card.ts";
 
 const credits = feature({ id: "credits", kind: "metered", unit: "credit" });
 const buyer = { customerId: "workspace" };
@@ -83,12 +84,13 @@ function stripeShop() {
     loseResponse: false,
     failIntentRead: false,
     failCheckoutRead: false,
-    prepared: false,
+    preference: () => customerWithDefault(intent.customer, "pm_card"),
+    preferenceReads: 0,
     requests: 0,
     sessionLookups: new Array<string | null>(),
     sessions: { object: "list", data: [session], has_more: false },
     intentResponse: (): Response | Promise<Response> => Response.json(intent),
-    rejectedCard: null as "missing" | "attached" | null,
+    rejectedCard: false,
     payments: new Array<Record<string, string>>(),
   };
   const connect = () =>
@@ -112,10 +114,10 @@ function stripeShop() {
           if (shop.rejectedCard) return rejectCard("payment_method");
           intent.metadata.synza_purchase_id = body.get("metadata[synza_purchase_id]") ?? "";
           return Response.json(shop.loseResponse ? {} : intent);
-        case "GET /v1/customers/cus_buyer/payment_methods/pm_card":
-          return shop.rejectedCard === "missing"
-            ? missingCard()
-            : Response.json({ id: "pm_card", object: "payment_method", customer: "cus_buyer" });
+        case `GET /v1/customers/${intent.customer}`:
+          shop.preferenceReads++;
+          assert.strictEqual(body.get("expand[0]"), "invoice_settings.default_payment_method");
+          return shop.preference();
         case "POST /v1/checkout/sessions":
           shop.payments.push(Object.fromEntries(body));
           session.client_reference_id = body.get("client_reference_id") ?? "";
@@ -136,23 +138,6 @@ function stripeShop() {
           return shop.intentResponse();
         case "GET /v1/payment_intents":
           return Response.json({ object: "list", data: [intent], has_more: false });
-        case "GET /v1/setup_intents":
-          return Response.json({
-            object: "list",
-            data: shop.prepared
-              ? [
-                  {
-                    id: "seti_ready",
-                    object: "setup_intent",
-                    status: "succeeded",
-                    usage: "off_session",
-                    customer: "cus_buyer",
-                    payment_method: "pm_card",
-                  },
-                ]
-              : [],
-            has_more: false,
-          });
         case "GET /v1/checkout/sessions":
           shop.sessionLookups.push(body.get("payment_intent"));
           return Response.json(shop.sessions);
@@ -191,7 +176,6 @@ const store = Effect.fnUntraced(function* (
     { approve: () => true },
   );
   yield* saveCustomer(db, app, { id: buyer.customerId });
-  const card = yield* saveCard(db, buyer.customerId);
   const context = (db: JazzDb, stripe = client) =>
     ({
       db,
@@ -243,7 +227,6 @@ const store = Effect.fnUntraced(function* (
     );
   };
   return {
-    card,
     context,
     connect,
     purchase: (input: PurchaseInput) => purchase(ctx, input),
@@ -271,7 +254,6 @@ it.effect.each(["preparation", "synchronization", "acceptance"] as const)(
       const replace = Effect.gen(function* () {
         yield* deleteCustomer(db, app, { id: buyer.customerId }, provider);
         yield* addCustomer(buyer.customerId);
-        yield* saveCard(db, buyer.customerId);
       }).pipe(Effect.orDie);
       let replaced = false;
       const ctx = context({
@@ -343,7 +325,6 @@ it.effect.each(["interactive", "unattended"] as const)(
       const { db, context, shop, activity, access } = yield* store();
       const ctx = context(db);
       const intent = { ...buy, requestId: "recharge" };
-      shop.prepared = true;
       Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
       const ready = yield* Deferred.make<void>();
       let selections = 0;
@@ -542,7 +523,6 @@ it.effect("an intent belongs only to the native Customer and quantity survives d
       },
     );
     yield* addCustomer(buyer.customerId);
-    yield* saveCard(db, buyer.customerId);
     Object.assign(shop.intent, { customer: "cus_new", id: "pi_new" });
     const replacement = yield* purchase({ ...ctx, plans }, intent);
     const [current] = yield* db.all(app.synza_customer.where(buyer));
@@ -555,13 +535,14 @@ it.effect("an intent belongs only to the native Customer and quantity survives d
 );
 
 // @lat: [[purchase#Payment interaction]]
-it.effect("unattended payment requires preparation and never falls back to interaction", () =>
+it.effect("unattended payment never falls back to interaction or redirects a bound intent", () =>
   Effect.gen(function* () {
     const { purchase, shop, access } = yield* store();
     const intent = { ...checkout, interaction: "unattended", requestId: "topup" } as const;
+    shop.preference = () => customerWithDefault("cus_buyer", null);
     const unavailable = yield* Effect.flip(purchase(intent));
     assert.strictEqual(unavailable._tag, "PaymentRequired");
-    shop.prepared = true;
+    shop.preference = () => customerWithDefault("cus_buyer", "pm_card");
     const replay = yield* Effect.flip(purchase(intent));
     deepStrictEqual(replay, unavailable);
     assert.isEmpty(shop.payments);
@@ -588,25 +569,50 @@ it.effect("unattended payment requires preparation and never falls back to inter
 );
 
 // @lat: [[stripe#Payment route selection]]
-it.effect("unattended confirmation uses matching future-use evidence, not attachment alone", () =>
+it.effect("an unattended payment uses the current provider default, not stale display data", () =>
   Effect.gen(function* () {
-    const { purchase, shop, db, card, access } = yield* store();
-    const input = { ...buy, interaction: "unattended" } as const;
-    Object.assign(shop.intent, {
-      status: "succeeded",
-      amount_received: 200,
-      setup_future_usage: "off_session",
-      payment_method: "pm_other",
+    const { purchase, shop, db, access, deliver } = yield* store();
+    const [owner] = yield* db.all(app.synza_customer);
+    yield* db.serializableTransaction((tx) =>
+      tx.insert(app.synza_stripe_customer, { customerId: owner.id, stripeCustomerId: "cus_buyer" }),
+    );
+    yield* deliver("evt_old", "payment_method.attached", {
+      event: {
+        created: 100,
+        data: {
+          object: {
+            object: "payment_method",
+            type: "card",
+            id: "pm_old",
+            customer: "cus_buyer",
+          },
+        },
+      },
     });
-    const wrongCard = yield* Effect.flip(purchase(input));
-    assert.strictEqual(wrongCard._tag, "PaymentRequired");
-    assert.isEmpty(shop.payments);
-    Object.assign(shop.intent, { payment_method: "pm_card" });
+    yield* deliver("evt_default", "customer.updated", {
+      event: {
+        created: 101,
+        data: {
+          object: {
+            object: "customer",
+            id: "cus_buyer",
+            invoice_settings: { default_payment_method: "pm_old" },
+          },
+        },
+      },
+    });
+    const input = { ...buy, interaction: "unattended" } as const;
+    const displayed = yield* db.serializableTransaction((tx) => paymentMethods(app, tx, owner.id));
+    assert.deepInclude(displayed[0], { paymentMethodId: "pm_old", isDefault: true });
+    Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
+    const before = shop.requests;
     const settled = yield* purchase(input);
+    assert.strictEqual(shop.requests - before, 2);
+    assert.strictEqual(shop.payments[0].payment_method, "pm_card");
     assert.strictEqual(settled.status, "accepted");
     const { balance } = yield* access;
     assert.deepStrictEqual(balance, { remaining: 1000n });
-    yield* db.serializableTransaction((tx) => tx.delete(app.synza_stripe_payment_method, card.id));
+    shop.preference = () => customerWithDefault("cus_buyer", "pm_bank", "us_bank_account");
     const missingCard = yield* Effect.flip(purchase(input));
     assert.strictEqual(missingCard._tag, "PaymentRequired");
     assert.lengthOf(shop.payments, 1);
@@ -668,7 +674,6 @@ it.effect("pages accepted purchases by acceptance date and descending ID through
     });
     yield* billing.publishCatalog({ approve: () => true });
     yield* billing.upsertCustomer({ id: buyer.customerId });
-    yield* saveCard(Jazz.fromDb(jazz.db), buyer.customerId);
     Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
     const first = yield* billing.purchase(buy);
     yield* TestClock.adjust(1000);
@@ -697,9 +702,30 @@ it.effect("pages accepted purchases by acceptance date and descending ID through
     );
     assert.strictEqual(canceled.code, "PAYMENT_REQUIRED");
     const requests = shop.requests;
-    // @lat: [[paymentMethod#List payment methods]]
-    const methods = yield* billing.listPaymentMethods(buyer);
-    assert.deepInclude(methods.data[0], { paymentMethodId: "pm_card", isDefault: true });
+    // @lat: [[customer#List payment methods]]
+    const db = Jazz.fromDb(jazz.db);
+    const [owner] = yield* db.all(app.synza_stripe_customer);
+    yield* db.serializableTransaction((tx) =>
+      Effect.gen(function* () {
+        yield* tx.update(app.synza_stripe_customer, owner.id, {
+          observedDefaultMethodId: "pm_b",
+          preferenceObservedAt: new Date(0),
+        });
+        for (const stripePaymentMethodId of ["pm_b", "pm_a"])
+          yield* tx.insert(app.synza_stripe_payment_method, {
+            customerId: owner.customerId,
+            stripePaymentMethodId,
+            type: "card",
+            observedAt: new Date(0),
+          });
+      }),
+    );
+    const methods = yield* billing.listPaymentMethods({ ...buyer, limit: 1 });
+    assert.deepInclude(methods, { total: 2, hasMore: true });
+    assert.deepInclude(methods.data[0], { paymentMethodId: "pm_a", isDefault: false });
+    const lastMethod = yield* billing.listPaymentMethods({ ...buyer, limit: 1, offset: 1 });
+    assert.deepInclude(lastMethod, { total: 2, hasMore: false });
+    assert.deepInclude(lastMethod.data[0], { paymentMethodId: "pm_b", isDefault: true });
     const missingCustomer = yield* Effect.flip(
       billing.listPaymentMethods({ customerId: "missing" }),
     );
@@ -756,51 +782,84 @@ it.effect("accepts a settled creation response once without a follow-up read", (
 );
 
 // @lat: [[stripe#Payment route selection]]
-it.effect("rejects a Purchase if the selected card detaches before acceptance", () =>
+it.effect("a failed default lookup cannot authorize Checkout or an unavailable route", () =>
   Effect.gen(function* () {
-    const { context, db, deliver, shop } = yield* store();
-    const ctx = context(db);
-    const payments = ctx.provider.purchase;
-    const detach = deliver("evt_detach", "payment_method.detached", {
-      event: { data: { object: { object: "payment_method", id: "pm_card" } } },
-    });
-    const gated = {
-      ...payments,
-      bind: (...args: Parameters<typeof payments.bind>) =>
-        payments.bind(...args).pipe(Effect.tap(() => detach)),
-    };
-    const result = yield* Effect.flip(
-      purchase({ ...ctx, provider: { ...ctx.provider, purchase: gated } }, buy),
-    );
-    assert.strictEqual(result._tag, "PaymentMethodConflict");
+    const { purchase, db, shop } = yield* store();
+    shop.preference = () =>
+      Response.json({ error: { type: "api_error", message: "unavailable" } }, { status: 503 });
+    for (const interaction of ["interactive", "unattended"] as const) {
+      const failure = yield* Effect.flip(purchase({ ...checkout, interaction }));
+      assert.strictEqual(errorCode(failure), "SERVICE_UNAVAILABLE");
+    }
+    shop.preference = () =>
+      Response.json({ id: "cus_buyer", object: "customer", invoice_settings: {} });
+    const malformed = yield* Effect.flip(purchase({ ...checkout, interaction: "interactive" }));
+    assert.strictEqual(malformed._tag, "InvalidStripeResponse");
+    shop.preference = () =>
+      Response.json({
+        object: "customer",
+        id: "cus_buyer",
+        invoice_settings: {
+          default_payment_method: {
+            object: "payment_method",
+            type: "card",
+            customer: "cus_other",
+            id: "pm_other",
+          },
+        },
+      });
+    const foreign = yield* Effect.flip(purchase(buy));
+    assert.strictEqual(foreign._tag, "InvalidStripeResponse");
     assert.isEmpty(shop.payments);
     const purchases = yield* db.all(app.synza_purchase);
     assert.isEmpty(purchases);
     const bindings = yield* db.all(app.synza_stripe_purchase);
     assert.isEmpty(bindings);
+    const before = shop.preferenceReads;
+    const hosted = yield* purchase(checkout);
+    assert.strictEqual(hosted.status, "interaction_required");
+    assert.strictEqual(shop.preferenceReads, before);
   }),
 );
 
 // @lat: [[stripe#Payment route selection]]
-it.effect.each(["missing", "attached"] as const)(
-  "a rejected Purchase clears only a confirmed stale default: %s",
-  (scenario) =>
-    Effect.gen(function* () {
-      const { purchase, shop, db } = yield* store();
-      shop.rejectedCard = scenario;
-      const error = yield* Effect.flip(purchase(buy));
-      if (error._tag !== "PaymentDispatchUnknown")
-        return assert.fail("Expected the original dispatch failure");
-      assert.lengthOf(shop.payments, 1);
-      const [method] = yield* db.all(app.synza_stripe_payment_method);
-      assert.strictEqual(method.isDefault, scenario !== "missing");
-      const [payment] = yield* db.all(app.synza_stripe_purchase);
-      assert.deepInclude(payment, { purchaseId: error.purchaseId, paymentRoute: "direct" });
-      if (scenario === "missing") {
-        yield* purchase({ ...checkout, interaction: "interactive" });
-        assert.strictEqual(shop.payments[1].mode, "payment");
-      }
-    }),
+it.effect("a rejected card preserves the original payment without cleanup or substitution", () =>
+  Effect.gen(function* () {
+    const { purchase, shop, db } = yield* store();
+    const [owner] = yield* db.all(app.synza_customer);
+    const customerId = owner.id;
+    const observedAt = new Date(1000);
+    yield* db.serializableTransaction((tx) =>
+      Effect.gen(function* () {
+        yield* tx.insert(app.synza_stripe_customer, {
+          customerId,
+          stripeCustomerId: "cus_buyer",
+          observedDefaultMethodId: "pm_card",
+          preferenceObservedAt: observedAt,
+        });
+        yield* tx.insert(app.synza_stripe_payment_method, {
+          customerId,
+          stripePaymentMethodId: "pm_card",
+          type: "card",
+          observedAt,
+        });
+      }),
+    );
+    const links = yield* db.all(app.synza_stripe_customer);
+    const methods = yield* db.all(app.synza_stripe_payment_method);
+    const before = shop.requests;
+    shop.rejectedCard = true;
+    const error = yield* Effect.flip(purchase(buy));
+    if (error._tag !== "PaymentDispatchUnknown")
+      return assert.fail("Expected the original dispatch failure");
+    assert.lengthOf(shop.payments, 1);
+    assert.strictEqual(shop.preferenceReads, 1);
+    assert.strictEqual(shop.requests - before, 2);
+    assert.deepStrictEqual(yield* db.all(app.synza_stripe_customer), links);
+    assert.deepStrictEqual(yield* db.all(app.synza_stripe_payment_method), methods);
+    const [payment] = yield* db.all(app.synza_stripe_purchase);
+    assert.deepInclude(payment, { purchaseId: error.purchaseId, paymentRoute: "direct" });
+  }),
 );
 
 // @lat: [[purchase#Read purchases]]
@@ -1570,20 +1629,17 @@ it.effect.each(["direct", "checkout"] as const)(
   "lost %s response: concurrent recovery keeps the route",
   (route) =>
     Effect.gen(function* () {
-      const { context, connect, shop, activity, access, db, card } = yield* store();
+      const { context, connect, shop, activity, access, db } = yield* store();
       shop.loseResponse = true;
-      const remove = db.serializableTransaction((tx) =>
-        tx.delete(app.synza_stripe_payment_method, card.id),
-      );
-      if (route === "checkout") yield* remove;
+      if (route === "checkout") shop.preference = () => customerWithDefault("cus_buyer", null);
       const failure = yield* Effect.flip(
         purchase(context(db), { ...checkout, interaction: "interactive" }),
       );
       if (failure._tag !== "PaymentDispatchUnknown")
         return assert.fail("Expected a recoverable purchase");
       const { purchaseId } = failure;
-      if (route === "checkout") yield* saveCard(db, buyer.customerId);
-      else yield* remove;
+      shop.preference = () =>
+        customerWithDefault("cus_buyer", route === "checkout" ? "pm_new" : null);
       if (route === "direct")
         Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
       else Object.assign(shop.session, { status: "complete", payment_status: "paid" });
@@ -1598,6 +1654,7 @@ it.effect.each(["direct", "checkout"] as const)(
         { concurrency: 2 },
       );
       for (const result of results) assert.deepInclude(result, { purchaseId, status: "accepted" });
+      assert.strictEqual(shop.preferenceReads, 1);
       const bindings = yield* db.all(app.synza_stripe_purchase);
       assert.lengthOf(bindings, 1);
       assert.deepInclude(bindings[0], {

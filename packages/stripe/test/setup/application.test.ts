@@ -14,7 +14,7 @@ import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "jso
 
 import { seedAllocation } from "../../../synza/test/customer/save.ts";
 import { stripeClient } from "../customer/client.ts";
-import { saveCard } from "../payment-method/card.ts";
+import { customerWithDefault } from "../payment-method/card.ts";
 
 const credits = feature({ id: "credits", kind: "metered", unit: "credit" });
 const free = plan({
@@ -192,6 +192,8 @@ it.each(["pending", "unconfirmed"])(
             object: "customer",
             metadata: { synza_customer_id: body.get("metadata[synza_customer_id]") },
           });
+        case "GET /v1/customers/cus_1":
+          return customerWithDefault("cus_1", "pm_card");
         case "POST /v1/payment_intents":
           creates++;
           intent.metadata.synza_purchase_id = body.get("metadata[synza_purchase_id]") ?? "";
@@ -224,7 +226,10 @@ it.each(["pending", "unconfirmed"])(
     try {
       await billing.publishCatalog({ approve: () => true });
       await billing.upsertCustomer({ id: customerId });
-      await Effect.runPromise(saveCard(Jazz.fromDb(jazz.db), customerId));
+      await expect(billing.listPaymentMethods({ customerId })).resolves.toMatchObject({
+        data: [],
+        total: 0,
+      });
       const intentKey = { customerId, planId: "pack", requestId: "pack-order" } as const;
       const started = billing.purchase(intentKey);
       if (response === "unconfirmed")

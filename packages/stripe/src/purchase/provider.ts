@@ -8,7 +8,7 @@ import type { PaymentRoute, PurchaseProvider, PurchaseTerms } from "synza/provid
 import { readMappings } from "#catalog/provider.ts";
 import { customerMapping } from "#customer/provider.ts";
 import type { StripeAuthenticationAction } from "#payment-method/authentication.ts";
-import { checkRejectedCard, paymentRoute } from "#payment-method/route.ts";
+import { paymentRoute } from "#payment-method/route.ts";
 import type { RouteFailure } from "#payment-method/route.ts";
 import type { StripeContext } from "#setup/context.ts";
 import type { InvalidStripeResponse } from "#setup/read.ts";
@@ -67,9 +67,7 @@ const executePayment = Effect.fnUntraced(function* (
     return yield* new PaymentRequired({ purchaseId: payment.terms.purchaseId });
   const created =
     payment.route === "direct"
-      ? yield* createIntent(ctx.stripe, payment).pipe(
-          Effect.tapError((error) => checkRejectedCard(ctx, payment, error.cause)),
-        )
+      ? yield* createIntent(ctx.stripe, payment)
       : yield* createSession(ctx.stripe, payment);
   const { links } = created;
   const linked = { ...payment, ...links };

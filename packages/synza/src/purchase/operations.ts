@@ -67,7 +67,6 @@ export type PaymentRoute =
   | {
       readonly route: "unavailable";
       readonly customerRef: string;
-      readonly methodId?: string | undefined;
     }
   | { readonly route: "direct"; readonly customerRef: string; readonly methodId: string }
   | (CheckoutDestinations & { readonly route: "checkout"; readonly customerRef: string });
@@ -136,7 +135,7 @@ const preparePurchase = Effect.fnUntraced(function* <Action, E>(
   destinations: Option.Option<CheckoutDestinations>,
 ) {
   const { customerId } = input;
-  // A retry may observe a replacement Customer or a detached method. Never redirect the call.
+  // A retry may observe a replacement Customer. Never redirect the call.
   let nativeId: string | undefined;
   let previous: PaymentRoute | undefined;
   let attemptedId: string | undefined;
