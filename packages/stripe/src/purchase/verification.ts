@@ -7,7 +7,7 @@ import { id, invalidResponse, paymentUrl } from "#setup/read.ts";
 import type { InvalidStripeResponse } from "#setup/read.ts";
 
 import { findIntent, findSession, readLineItems, sessionLinks } from "./requests.ts";
-import type { Links, Payment, Resources } from "./requests.ts";
+import type { Intent, Session, Links, Payment, Resources } from "./requests.ts";
 
 // @lat: [[stripe#Verification by operation#Purchase payments]]
 export const observe = Effect.fnUntraced(function* (
@@ -26,14 +26,22 @@ export const observe = Effect.fnUntraced(function* (
   const expectedIntent = Option.orElse(payment.intentId, () => incoming.intentId);
   const session = yield* findSession(client, payment, expectedIntent, known);
   const links = yield* Effect.fromResult(verifySession(session, payment, expectedIntent));
-  const items = session.line_items ?? (yield* readLineItems(client, session.id));
+  const signedItems = known?.signedItems;
+  if (signedItems && session.line_items)
+    yield* Effect.fromResult(verifyItems(signedItems, session.id, payment));
+  const items = session.line_items ?? signedItems ?? (yield* readLineItems(client, session.id));
   const state = yield* Effect.fromResult(checkoutState(session, items, payment, known?.intent));
+  if (known?.signedIntent) {
+    yield* Effect.fromResult(verifyIntent(known.signedIntent, payment));
+    if (state.status === "settled" && known.signedIntent.status === "canceled")
+      return yield* invalidResponse(known.signedIntent.id, "PaymentIntent status");
+  }
   return { ...links, state };
 });
 
 type Verification<A> = Result.Result<A, PaymentMismatch | InvalidStripeResponse>;
 
-function directState(intent: Stripe.PaymentIntent, payment: Payment) {
+function directState(intent: Intent, payment: Payment) {
   return Result.gen(function* () {
     yield* verifyIntent(intent, payment);
     if (!Number.isSafeInteger(intent.amount))
@@ -69,7 +77,7 @@ function directState(intent: Stripe.PaymentIntent, payment: Payment) {
 
 // @lat: [[stripe#Verification by operation#Purchase payments]]
 function verifySession(
-  session: Stripe.Checkout.Session,
+  session: Session,
   payment: Payment,
   expectedIntent: Option.Option<string>,
 ): Verification<Links> {
@@ -94,7 +102,7 @@ function verifySession(
 }
 
 function verifyItems(
-  items: Stripe.ApiList<Stripe.LineItem>,
+  items: NonNullable<Session["line_items"]>,
   sessionId: string,
   payment: Payment & { readonly route: "checkout" },
 ): Verification<void> {
@@ -115,14 +123,14 @@ function verifyItems(
 }
 
 function checkoutState(
-  session: Stripe.Checkout.Session,
-  items: Stripe.ApiList<Stripe.LineItem>,
+  session: Session,
+  items: NonNullable<Session["line_items"]>,
   payment: Payment & { readonly route: "checkout" },
-  known?: Stripe.PaymentIntent,
+  known?: Intent,
 ) {
   return Result.gen(function* () {
     yield* verifyItems(items, session.id, payment);
-    const { status, success_url: successUrl, cancel_url: cancelUrl } = session;
+    const { status } = session;
     const settled =
       status === "complete" &&
       (session.payment_status === "paid" ||
@@ -145,6 +153,7 @@ function checkoutState(
     if (expanded && known) yield* verifyIntent(known, payment, settled);
     if (settled) return { status: "settled" } as const;
     if (status === "open") {
+      const { success_url: successUrl, cancel_url: cancelUrl } = session;
       const url = paymentUrl(session.url);
       if (!url || !successUrl || !cancelUrl) return { status: "payment_required" } as const;
       const continuation = { _tag: "Checkout", paymentUrl: url, successUrl, cancelUrl } as const;
@@ -158,7 +167,7 @@ function checkoutState(
 }
 
 function verifyIntent(
-  intent: Stripe.PaymentIntent,
+  intent: Intent | NonNullable<Resources["signedIntent"]>,
   payment: Payment,
   settledCheckout = false,
 ): Verification<void> {

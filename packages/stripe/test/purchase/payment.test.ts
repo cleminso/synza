@@ -22,6 +22,7 @@ import { apiVersion } from "#setup/protocol.ts";
 import { handleWebhook } from "#webhook/events.ts";
 
 import { publishCatalog } from "../../../synza/src/catalog/publication.ts";
+import { prepareCatalog } from "../../../synza/src/catalog/versions.ts";
 import { deleteCustomer } from "../../../synza/src/customer/operations.ts";
 import { check, report } from "../../../synza/src/entitlement/usage.ts";
 import type { PurchaseKey } from "../../../synza/src/purchase/input.ts";
@@ -89,6 +90,8 @@ function stripeShop() {
     requests: 0,
     sessionLookups: new Array<string | null>(),
     sessions: { object: "list", data: [session], has_more: false },
+    invoicePayments: new Array<object>(),
+    invoiceLookups: new Array<string | null>(),
     intentResponse: (): Response | Promise<Response> => Response.json(intent),
     rejectedCard: false,
     payments: new Array<Record<string, string>>(),
@@ -141,6 +144,10 @@ function stripeShop() {
         case "GET /v1/checkout/sessions":
           shop.sessionLookups.push(body.get("payment_intent"));
           return Response.json(shop.sessions);
+        case "GET /v1/invoice_payments":
+          assert.strictEqual(body.get("payment[type]"), "payment_intent");
+          shop.invoiceLookups.push(body.get("payment[payment_intent]"));
+          return Response.json({ object: "list", has_more: false, data: shop.invoicePayments });
         case "GET /v1/checkout/sessions/cs_pack":
           if (shop.failCheckoutRead) return Response.json({}, { status: 400 });
           return Response.json(session);
@@ -163,6 +170,7 @@ const store = Effect.fnUntraced(function* (
   const { shop, connect } = stripeShop();
   const client = connect();
   const plans = [plan({ id: "pack", prices: [{ amount }], includes })];
+  const catalog = prepareCatalog(plans, "usd");
   yield* publishCatalog(
     {
       db,
@@ -171,8 +179,7 @@ const store = Effect.fnUntraced(function* (
       destination: "shop",
       provider: catalogProvider(app, client),
     },
-    plans,
-    "usd",
+    catalog,
     { approve: () => true },
   );
   yield* saveCustomer(db, app, { id: buyer.customerId });
@@ -180,8 +187,7 @@ const store = Effect.fnUntraced(function* (
     ({
       db,
       tables: app,
-      plans,
-      currency: "usd",
+      catalog,
       provider: {
         catalog: catalogProvider(app, stripe),
         purchase: purchaseProvider({ db, tables: app, stripe }),
@@ -371,7 +377,7 @@ it.effect.each(["interactive", "unattended"] as const)(
           assert.deepInclude(result.failure, { _tag: "PaymentNotLocated", purchaseId: rows[0].id });
         }
       }
-      const replay = yield* purchase({ ...ctx, plans: [] }, intent);
+      const replay = yield* purchase({ ...ctx, catalog: prepareCatalog([], "usd") }, intent);
       assert.deepInclude(replay, { purchaseId: rows[0].id, status: "accepted" });
       const conflict = yield* Effect.flip(purchase(ctx, { ...intent, planId: "other" }));
       assert.strictEqual(conflict._tag, "PurchaseConflict");
@@ -402,11 +408,54 @@ it.effect("definitive failure does not release an intent", () =>
 );
 
 // @lat: [[purchase#Grant access or units]]
+it.effect("settles the original allowance after another version reuses its Checkout Price", () =>
+  Effect.gen(function* () {
+    const { db, context, shop, access } = yield* store();
+    const ctx = context(db);
+    const { purchaseId } = yield* purchase(ctx, checkout);
+    const before = shop.requests;
+    const plans = [
+      plan({ id: "pack", prices: [{ amount: 2 }], includes: [credits({ limit: 2000 })] }),
+    ];
+    const catalog = prepareCatalog(plans, "usd");
+    const result = yield* publishCatalog(
+      {
+        db,
+        tables: app,
+        provider: ctx.provider.catalog,
+        storage: { type: "memory", appId: "shop" },
+        destination: "shop",
+      },
+      catalog,
+      { approve: () => true },
+    );
+    assert.strictEqual(result.status, "complete");
+    assert.strictEqual(shop.requests, before);
+    const rows = yield* db.all(app.synza_stripe_plan);
+    assert.deepStrictEqual(
+      rows.map((r) => r.stripePriceId),
+      ["price_pack", "price_pack"],
+    );
+    assert.notStrictEqual(rows[0].planVersionId, rows[1].planVersionId);
+    Object.assign(shop.session, { status: "complete", payment_status: "paid" });
+    const settled = yield* purchase({ ...ctx, catalog }, { ...buyer, purchaseId });
+    assert.strictEqual(settled.status, "accepted");
+    assert.deepStrictEqual((yield* access).balance, { remaining: 1000n });
+    assert.deepStrictEqual((yield* getPurchase(ctx, { ...buyer, purchaseId }))?.includes, [
+      { featureId: "credits", limit: 1000n },
+    ]);
+  }),
+);
+
+// @lat: [[purchase#Grant access or units]]
 it.effect.each(["direct", "checkout"] as const)("captures quantity across %s settlement", (route) =>
   Effect.gen(function* () {
     const { db, context, shop, activity, access } = yield* store(undefined, 0.01);
     const ctx = context(db);
-    const enabled = { ...ctx, plans: [{ ...ctx.plans[0], allowQuantity: true }] };
+    const enabled = {
+      ...ctx,
+      catalog: prepareCatalog([{ ...ctx.catalog.entries[0].plan, allowQuantity: true }], "usd"),
+    };
     const input = { ...(route === "direct" ? buy : checkout), quantity: 100, requestId: "units" };
     const disabled = yield* Effect.flip(purchase(ctx, input));
     assert.strictEqual(disabled._tag, "InvalidPurchaseInput");
@@ -464,9 +513,12 @@ it.effect("rejects an unsafe effective allowance before payment", () =>
   Effect.gen(function* () {
     const { db, context, shop } = yield* store([credits({ limit: Number.MAX_SAFE_INTEGER })]);
     const ctx = context(db);
-    const plans = [{ ...ctx.plans[0], allowQuantity: true }];
+    const catalog = prepareCatalog(
+      [{ ...ctx.catalog.entries[0].plan, allowQuantity: true }],
+      "usd",
+    );
     for (const quantity of [0, -1, 0.5, 2]) {
-      const error = yield* Effect.flip(purchase({ ...ctx, plans }, { ...buy, quantity }));
+      const error = yield* Effect.flip(purchase({ ...ctx, catalog }, { ...buy, quantity }));
       assert.strictEqual(error._tag, "InvalidPurchaseInput");
     }
     assert.isEmpty(shop.payments);
@@ -480,17 +532,20 @@ it.effect("an intent belongs only to the native Customer and quantity survives d
   Effect.gen(function* () {
     const { db, context, connect, shop, activity, addCustomer } = yield* store([]);
     const ctx = context(db);
-    const plans = [plan({ id: "pack", prices: [{ amount: 2 }], allowQuantity: true })];
+    const catalog = prepareCatalog(
+      [plan({ id: "pack", prices: [{ amount: 2 }], allowQuantity: true })],
+      "usd",
+    );
     const intent = { ...buy, requestId: "license", quantity: 3 };
     Object.assign(shop.intent, { amount: 600, amount_received: 600, status: "succeeded" });
-    const original = yield* purchase({ ...ctx, plans }, intent);
+    const original = yield* purchase({ ...ctx, catalog }, intent);
     const [owner] = yield* db.all(app.synza_customer);
     yield* addCustomer("other");
     Object.assign(shop.intent, { customer: "cus_other" });
     Object.assign(shop.session, { customer: "cus_other" });
     shop.items.data[0].quantity = 3;
     const other = yield* purchase(
-      { ...ctx, plans },
+      { ...ctx, catalog },
       { ...checkout, ...intent, customerId: "other" },
     );
     assert.notStrictEqual(other.purchaseId, original.purchaseId);
@@ -524,7 +579,7 @@ it.effect("an intent belongs only to the native Customer and quantity survives d
     );
     yield* addCustomer(buyer.customerId);
     Object.assign(shop.intent, { customer: "cus_new", id: "pi_new" });
-    const replacement = yield* purchase({ ...ctx, plans }, intent);
+    const replacement = yield* purchase({ ...ctx, catalog }, intent);
     const [current] = yield* db.all(app.synza_customer.where(buyer));
     assert.notStrictEqual(current.id, owner.id);
     assert.notStrictEqual(replacement.purchaseId, original.purchaseId);
@@ -629,6 +684,7 @@ it.effect("multiple lifetime licenses grant Boolean access once, with no balance
     const plans = [
       plan({ id: "license", allowQuantity: true, prices: [{ amount: 2 }], includes: [flag()] }),
     ];
+    const catalog = prepareCatalog(plans, "usd");
     yield* publishCatalog(
       {
         db,
@@ -637,13 +693,12 @@ it.effect("multiple lifetime licenses grant Boolean access once, with no balance
         destination: "shop",
         provider: ctx.provider.catalog,
       },
-      plans,
-      "usd",
+      catalog,
       { approve: () => true },
     );
     Object.assign(shop.intent, { amount: 600, amount_received: 600, status: "succeeded" });
     const { purchaseId } = yield* purchase(
-      { ...ctx, plans },
+      { ...ctx, catalog },
       { ...buyer, planId: "license", quantity: 3 },
     );
     const allocations = yield* db.all(app.synza_entitlement.where({ purchaseId }));
@@ -1118,6 +1173,295 @@ it.effect.each(["success", "failure"])("a late read %s cannot change accepted co
     assert.deepStrictEqual(balance, { remaining: 1000n });
     const events = yield* activity;
     assert.lengthOf(events, 1);
+  }),
+);
+
+// @lat: [[stripe#Operation identity and correlation]]
+it.effect(
+  "a retained Intent settles without metadata or discovery and rejects conflicting references",
+  () =>
+    Effect.gen(function* () {
+      const { purchase, shop, deliver, activity, receipts } = yield* store();
+      yield* purchase(buy);
+      Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
+      const before = shop.requests;
+      const object = {
+        ...shop.intent,
+        metadata: { synza_purchase_id: "018c9575-bec4-7382-b79c-8f17102dfe48" },
+      };
+      const conflict = yield* Effect.flip(
+        deliver("evt_wrong", undefined, { event: { data: { object } } }),
+      );
+      assert.strictEqual(conflict._tag, "PaymentReferenceConflict");
+      assert.isEmpty(yield* activity);
+      assert.deepInclude((yield* receipts)[0], { lastFailureCode: "ATTRIBUTION" });
+      Object.assign(shop.intent, { metadata: {} });
+      yield* deliver("evt_bound");
+      assert.lengthOf(yield* activity, 1);
+      assert.strictEqual(shop.requests, before);
+    }),
+);
+
+// @lat: [[stripe#Verification by operation#Purchase payments]]
+it.effect("retrieval cannot erase contradictory signed ownership or settlement evidence", () =>
+  Effect.gen(function* () {
+    const { purchase, shop, deliver, activity, access } = yield* store();
+    yield* purchase(buy);
+    Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
+    for (const fields of [
+      { customer: "cus_wrong" },
+      { amount_received: 199 },
+      { metadata: { synza_purchase_id: "other" } },
+    ]) {
+      const object = {
+        id: shop.intent.id,
+        object: "payment_intent",
+        status: "succeeded",
+        ...fields,
+      };
+      const error = yield* Effect.flip(
+        deliver("evt_partial", undefined, { event: { data: { object } } }),
+      );
+      assert.strictEqual(error._tag, "InvalidStripeResponse");
+    }
+    assert.isEmpty(yield* activity);
+    assert.isFalse((yield* access).allowed);
+  }),
+);
+
+// @lat: [[stripe#Verification by operation#Purchase payments]]
+it.effect.each(["paid", "unpaid"])(
+  "an expanded processing Intent uses current %s Session evidence",
+  (payment_status) =>
+    Effect.gen(function* () {
+      const { purchase, shop, deliver, receipts, access, activity } = yield* store();
+      const { purchaseId } = yield* purchase(checkout);
+      Object.assign(shop.session, {
+        status: "complete",
+        payment_status,
+        payment_intent: shop.intent.id,
+      });
+      const object = {
+        ...shop.session,
+        payment_status: "unpaid",
+        payment_intent: {
+          ...shop.intent,
+          status: "processing",
+          metadata: { synza_purchase_id: purchaseId },
+        },
+      };
+      yield* deliver("evt_processing", "checkout.session.completed", {
+        event: { data: { object } },
+      });
+      // @lat: [[webhookProcessing#Operator diagnostics]]
+      const [receipt] = yield* receipts;
+      assert.deepInclude(receipt, { status: "processed", lastFailureCode: null });
+      assert.deepStrictEqual(receipt.payload, {
+        mode: "payment",
+        status: "complete",
+        payment_status: "unpaid",
+        amount_total: 200,
+        payment_intent: shop.intent.id,
+      });
+      assert.lengthOf(yield* activity, payment_status === "paid" ? 1 : 0);
+      assert.strictEqual((yield* access).allowed, payment_status === "paid");
+    }),
+);
+
+// @lat: [[stripe#Verification by operation#Purchase payments]]
+it.effect.each(["line items", "expanded Intent"])(
+  "Session retrieval cannot replace conflicting signed %s",
+  (field) =>
+    Effect.gen(function* () {
+      const { purchase, shop, deliver, receipts, access, activity } = yield* store();
+      yield* purchase(checkout);
+      Object.assign(shop.session, {
+        status: "complete",
+        payment_status: "paid",
+        payment_intent: shop.intent.id,
+      });
+      const object = {
+        ...shop.session,
+        amount_total: undefined,
+        ...(field === "line items"
+          ? { line_items: { ...shop.items, data: [{ ...shop.items.data[0], quantity: 2 }] } }
+          : {
+              payment_intent: {
+                ...shop.intent,
+                status: "succeeded",
+                amount_received: 200,
+                metadata: {},
+                customer: "cus_other",
+              },
+            }),
+      };
+      const result = yield* Effect.result(
+        deliver("evt_partial_items", "checkout.session.completed", { event: { data: { object } } }),
+      );
+      assert.strictEqual(result._tag, "Failure");
+      assert.deepInclude((yield* receipts)[0], {
+        status: "failed",
+        lastFailureCode: "INVALID_EVIDENCE",
+      });
+      assert.isEmpty(yield* activity);
+      assert.isFalse((yield* access).allowed);
+    }),
+);
+
+// @lat: [[stripe#Verification by operation#Purchase payments]]
+it.effect.each(["full", "missing items"])(
+  "a retained Session settles with only the required reads: %s",
+  (snapshot) =>
+    Effect.gen(function* () {
+      const { purchase, getPurchase, shop, deliver, activity, access } = yield* store();
+      const { purchaseId } = yield* purchase(checkout);
+      const key = { ...buyer, purchaseId };
+      assert.isNull((yield* getPurchase(key))?.acceptedAt);
+      Object.assign(shop.session, {
+        status: "complete",
+        payment_status: "paid",
+        payment_intent: shop.intent.id,
+        client_reference_id: null,
+      });
+      shop.failIntentRead = true;
+      if (snapshot === "full") {
+        Object.assign(shop.session, { line_items: shop.items });
+        shop.failCheckoutRead = true;
+      }
+      const before = shop.requests;
+      yield* deliver(
+        "evt_linked",
+        snapshot === "full"
+          ? "checkout.session.async_payment_succeeded"
+          : "checkout.session.completed",
+      );
+      assert.strictEqual(shop.requests - before, snapshot === "full" ? 0 : 1);
+      assert.isOk((yield* getPurchase(key))?.acceptedAt);
+      assert.deepStrictEqual((yield* access).balance, { remaining: 1000n });
+      assert.lengthOf(yield* activity, 1);
+    }),
+);
+
+// @lat: [[webhook#Duplicates, ordering, and retries]]
+it.effect(
+  "a verified invoice cancellation resolves a previous unavailable read without a Purchase",
+  () =>
+    Effect.gen(function* () {
+      const { shop, deliver, receipts, activity } = yield* store();
+      const send = () =>
+        deliver("evt_invoice", "payment_intent.canceled", {
+          event: { data: { object: { id: shop.intent.id, object: "payment_intent" } } },
+        });
+      shop.intentResponse = () =>
+        Response.json(
+          { error: { type: "invalid_request_error", message: "private" } },
+          { status: 400 },
+        );
+      const failure = yield* Effect.flip(send());
+      assert.strictEqual(failure._tag, "StripeReadFailed");
+      const [failed] = yield* receipts;
+      assert.deepInclude(failed, {
+        stripeEventId: "evt_invoice",
+        eventType: "payment_intent.canceled",
+        stripeResourceId: shop.intent.id,
+        status: "failed",
+        lastFailureCode: "PROVIDER_READ",
+      });
+      assert.instanceOf(failed.failedAt, Date);
+      shop.intentResponse = () =>
+        Response.json({
+          ...shop.intent,
+          status: "canceled",
+          metadata: {},
+          cancellation_reason: "void_invoice",
+        });
+      yield* send();
+      const resolved = yield* receipts;
+      assert.lengthOf(resolved, 1);
+      assert.deepInclude(resolved[0], {
+        status: "processed",
+        payload: {},
+        attemptCount: 2,
+        failedAt: null,
+        lastFailureCode: null,
+      });
+      const before = shop.requests;
+      yield* send();
+      assert.strictEqual(shop.requests, before);
+      assert.isEmpty(yield* activity);
+    }),
+);
+
+// @lat: [[stripe#Operation identity and correlation]]
+it.effect.each(["succeeded", "payment_failed"])(
+  "recognizes an Invoice-generated Intent: %s",
+  (outcome) =>
+    Effect.gen(function* () {
+      const { shop, deliver, receipts, activity, history } = yield* store();
+      Object.assign(shop.intent, {
+        metadata: {},
+        status: outcome === "succeeded" ? outcome : "requires_payment_method",
+      });
+      shop.sessions.data = [];
+      const payment = {
+        object: "invoice_payment",
+        id: "inpay_one",
+        invoice: "in_one",
+        currency: "usd",
+        is_default: true,
+        payment: { type: "payment_intent", payment_intent: shop.intent.id },
+      };
+      shop.invoicePayments.push(payment);
+      const send = () => deliver("evt_invoice", `payment_intent.${outcome}`);
+      yield* send();
+      const requests = shop.requests;
+      yield* send();
+      assert.strictEqual(shop.requests, requests);
+      assert.deepStrictEqual(shop.invoiceLookups, [shop.intent.id]);
+      assert.deepInclude((yield* receipts)[0], { status: "processed" });
+      assert.strictEqual((yield* history).total, 0);
+      assert.isEmpty(yield* activity);
+    }),
+);
+
+// @lat: [[stripe#Operation identity and correlation]]
+it.effect("an attached or mismatched InvoicePayment does not establish Intent origin", () =>
+  Effect.gen(function* () {
+    const { shop, deliver, receipts, activity } = yield* store();
+    Object.assign(shop.intent, { metadata: {}, status: "succeeded", amount_received: 200 });
+    shop.sessions.data = [];
+    for (const isDefault of [false, true]) {
+      shop.invoicePayments[0] = {
+        object: "invoice_payment",
+        id: "inpay_one",
+        invoice: "in_one",
+        currency: "usd",
+        is_default: isDefault,
+        payment: {
+          type: "payment_intent",
+          payment_intent: isDefault ? "pi_other" : shop.intent.id,
+        },
+      };
+      yield* Effect.flip(deliver(`evt_unresolved_${isDefault}`));
+    }
+    assert.deepStrictEqual(
+      (yield* receipts).map((row) => row.status),
+      ["failed", "failed"],
+    );
+    assert.isEmpty(yield* activity);
+  }),
+);
+
+// @lat: [[webhook#Duplicates, ordering, and retries]]
+it.effect("missing payment references alone do not prove irrelevance", () =>
+  Effect.gen(function* () {
+    const { shop, deliver, receipts, activity } = yield* store();
+    Object.assign(shop.intent, { metadata: {}, status: "succeeded", amount_received: 200 });
+    shop.sessions.data = [];
+    const failure = yield* Effect.flip(deliver("evt_unresolved"));
+    assert.strictEqual(failure._tag, "PaymentReferenceConflict");
+    assert.deepInclude((yield* receipts)[0], { status: "failed", lastFailureCode: "ATTRIBUTION" });
+    assert.isEmpty(yield* activity);
   }),
 );
 
@@ -1746,6 +2090,7 @@ it.effect("recovers a lost Checkout response with one Session lookup by Intent",
     });
     yield* deliver("evt_recovered");
     assert.deepStrictEqual(shop.sessionLookups, [shop.intent.id]);
+    assert.isEmpty(shop.invoiceLookups);
     const page = yield* history;
     assert.deepStrictEqual(
       page.data.map((row) => row.purchaseId),
