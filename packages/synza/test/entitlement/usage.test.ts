@@ -12,7 +12,7 @@ import { getCustomer } from "#customer/read.ts";
 import { check, report } from "#entitlement/usage.ts";
 
 import { free } from "../customer/free.ts";
-import { saveCustomer, seedAllocation } from "../customer/save.ts";
+import { customerReadContext, saveCustomer, seedAllocation } from "../customer/save.ts";
 import { app, database } from "../jazz/memory.ts";
 
 const target = { customerId: "org", featureId: "credits" };
@@ -110,12 +110,15 @@ it.effect("spends by reset and start, then by Entitlement ID for ties and purcha
       }),
     );
     const read = db.all(app.synza_entitlement.orderBy("id"));
-    const initialAccess = yield* check(db, app, [], { ...target, required: max });
+    const initialAccess = yield* check(
+      { db, tables: app, plans: [] },
+      { ...target, required: max },
+    );
     assert.deepStrictEqual(initialAccess, {
       allowed: true,
       balance: { remaining: 2n * BigInt(max) + 24n },
     });
-    const firstReport = yield* report(db, app, [], { ...target, amount: 7 });
+    const firstReport = yield* report({ db, tables: app, plans: [] }, { ...target, amount: 7 });
     assert.deepStrictEqual(firstReport, { success: true, consumed: 7n });
     const first = yield* read;
     const balances = (rows: typeof first, limit: bigint) =>
@@ -123,13 +126,13 @@ it.effect("spends by reset and start, then by Entitlement ID for ties and purcha
     assert.strictEqual(first.find((row) => row.id === earlier)?.balance, 0n);
     assert.strictEqual(first.find((row) => row.id === laterReset)?.balance, 2n);
     assert.deepStrictEqual(balances(first, 10n), [5n, 10n]);
-    const secondReport = yield* report(db, app, [], { ...target, amount: 20 });
+    const secondReport = yield* report({ db, tables: app, plans: [] }, { ...target, amount: 20 });
     assert.deepStrictEqual(secondReport, { success: true, consumed: 20n });
     const after = yield* read;
     assert.deepStrictEqual(balances(after, 10n), [0n, 0n]);
     assert.deepStrictEqual(balances(after, BigInt(max)), [BigInt(max) - 3n, BigInt(max)]);
     yield* TestClock.adjust("1 day");
-    const afterReset = yield* check(db, app, [], target);
+    const afterReset = yield* check({ db, tables: app, plans: [] }, target);
     assert.deepStrictEqual(afterReset, {
       allowed: true,
       balance: { remaining: 2n * BigInt(max) + 19n },
@@ -146,7 +149,7 @@ it.effect("a failed second deduction rolls back both the first deduction and its
     const customer = yield* saveCustomer(db, app, { id: "org" });
     yield* seedAllocation(db, app, customer.id, free.id);
     yield* seedAllocation(db, app, customer.id, extra.id);
-    yield* report(db, app, [], { ...target, amount: 12 });
+    yield* report({ db, tables: app, plans: [] }, { ...target, amount: 12 });
     const read = db.all(app.synza_entitlement.orderBy("id"));
     const before = yield* read;
     yield* TestClock.adjust("1 day");
@@ -162,7 +165,9 @@ it.effect("a failed second deduction rolls back both the first deduction and its
           }),
         ),
     };
-    const error = yield* Effect.flip(report(failing, app, [], { ...target, amount: 11 }));
+    const error = yield* Effect.flip(
+      report({ db: failing, tables: app, plans: [] }, { ...target, amount: 11 }),
+    );
     assert.deepInclude(error, { _tag: "JazzError", operation: "update" });
     const after = yield* read;
     assert.deepStrictEqual(after, before);
@@ -187,20 +192,14 @@ it.effect("a lost confirmation does not replay the deduction or identify a later
           ),
     };
     const input = { ...target, amount: 3 };
-    const error = yield* Effect.flip(report(lost, app, [], input));
+    const error = yield* Effect.flip(report({ db: lost, tables: app, plans: [] }, input));
     assert.strictEqual(error._tag, "AcceptanceUnknown");
-    const afterLostConfirmation = yield* check(db, app, [], target);
-    assert.deepStrictEqual(afterLostConfirmation, {
-      allowed: true,
-      balance: { remaining: 7n },
-    });
-    const laterReport = yield* report(db, app, [], input);
+    const afterLostConfirmation = yield* check({ db, tables: app, plans: [] }, target);
+    assert.deepStrictEqual(afterLostConfirmation, { allowed: true, balance: { remaining: 7n } });
+    const laterReport = yield* report({ db, tables: app, plans: [] }, input);
     assert.deepStrictEqual(laterReport, { success: true, consumed: 3n });
-    const afterLaterReport = yield* check(db, app, [], target);
-    assert.deepStrictEqual(afterLaterReport, {
-      allowed: true,
-      balance: { remaining: 4n },
-    });
+    const afterLaterReport = yield* check({ db, tables: app, plans: [] }, target);
+    assert.deepStrictEqual(afterLaterReport, { allowed: true, balance: { remaining: 4n } });
   }),
 );
 
@@ -216,14 +215,18 @@ it.effect("rejects a grant linked to another Customer's assignment without deduc
         yield* tx.update(app.synza_entitlement, grant.id, { customerId: other.id });
       }),
     );
-    const input = { ...target, customerId: "other" };
+    const foreign = yield* check(
+      { db, tables: app, plans: [] },
+      { ...target, customerId: "other" },
+    );
+    assert.deepStrictEqual(foreign, { allowed: false, balance: null });
     const expected = {
       _tag: "InvalidEntitlementSource",
       entitlementId: grant.id,
       field: "customerId",
     } as const;
-    const checkError = yield* Effect.flip(check(db, app, [], input));
-    const reportError = yield* Effect.flip(report(db, app, [], input));
+    const checkError = yield* Effect.flip(check({ db, tables: app, plans: [] }, target));
+    const reportError = yield* Effect.flip(report({ db, tables: app, plans: [] }, target));
     assert.deepInclude(checkError, expected);
     assert.deepInclude(reportError, expected);
     const [after] = yield* db.all(app.synza_entitlement.where({ id: grant.id }));
@@ -232,7 +235,7 @@ it.effect("rejects a grant linked to another Customer's assignment without deduc
 );
 
 // @lat: [[allowance#Atomic acceptance]]
-it.effect("skips ended terms but fails on a missing assignment, even with a valid grant", () =>
+it.effect("skips ended terms without removing historical grants", () =>
   Effect.gen(function* () {
     const db = yield* setup;
     yield* retainCatalog(db, app, prepareCatalog([extra], "usd"));
@@ -247,19 +250,19 @@ it.effect("skips ended terms but fails on a missing assignment, even with a vali
         yield* tx.delete(app.synza_plan_feature, term.id);
       }),
     );
-    assert.deepStrictEqual((yield* check(db, app, [], target)).balance, { remaining: 10n });
-    assert.deepStrictEqual(yield* report(db, app, [], target), { success: true, consumed: 1n });
-    const summary = yield* getCustomer(db, app, { id: "org" });
+    assert.deepStrictEqual((yield* check({ db, tables: app, plans: [] }, target)).balance, {
+      remaining: 10n,
+    });
+    assert.deepStrictEqual(yield* report({ db, tables: app, plans: [] }, target), {
+      success: true,
+      consumed: 1n,
+    });
+    const summary = yield* getCustomer(customerReadContext(db, app), { id: "org" });
     assert.lengthOf(summary?.entitlements ?? [], 2);
-    yield* db.serializableTransaction((tx) => tx.delete(app.synza_subscription, assignment.id));
-    const read = db.all(app.synza_entitlement.orderBy("id"));
-    const before = yield* read;
-    assert.lengthOf(before, 3);
-    const expected = { _tag: "InvalidEntitlementSource", field: "subscriptionId" } as const;
-    assert.include(yield* Effect.flip(check(db, app, [], target)), expected);
-    assert.include(yield* Effect.flip(report(db, app, [], target)), expected);
-    assert.include(yield* Effect.flip(getCustomer(db, app, { id: "org" })), expected);
-    assert.deepStrictEqual(yield* read, before);
+    assert.lengthOf(
+      yield* db.all(app.synza_entitlement.where({ subscriptionId: assignment.id })),
+      1,
+    );
   }),
 );
 
@@ -293,9 +296,9 @@ for (const defect of ["missing inclusion", "duplicate inclusion"]) {
       const read = db.all(app.synza_entitlement.orderBy("id"));
       const before = yield* read;
       const expected = { _tag: "InvalidEntitlementSource", entitlementId: allocation.id } as const;
-      const checkError = yield* Effect.flip(check(db, app, [], target));
+      const checkError = yield* Effect.flip(check({ db, tables: app, plans: [] }, target));
       assert.include(checkError, expected);
-      const reportError = yield* Effect.flip(report(db, app, [], target));
+      const reportError = yield* Effect.flip(report({ db, tables: app, plans: [] }, target));
       assert.include(reportError, expected);
       const after = yield* read;
       assert.deepStrictEqual(after, before);
@@ -315,7 +318,7 @@ it.effect(
       const subscriptionId = row.subscriptionId;
       const future = { balance: 4n, nextResetAt: new Date(2 * 86400000) };
       yield* db.serializableTransaction((tx) => tx.update(app.synza_entitlement, row.id, future));
-      const spend = report(db, app, [], target);
+      const spend = report({ db, tables: app, plans: [] }, target);
       const error = yield* Effect.flip(spend);
       assert.include(error, {
         _tag: "InvalidAllowancePeriod",
@@ -336,11 +339,8 @@ it.effect(
       yield* eligibility("eligible");
       const restoredReport = yield* spend;
       assert.deepStrictEqual(restoredReport, { success: true, consumed: 1n });
-      const restoredAccess = yield* check(db, app, [], target);
-      assert.deepStrictEqual(restoredAccess, {
-        allowed: true,
-        balance: { remaining: 3n },
-      });
+      const restoredAccess = yield* check({ db, tables: app, plans: [] }, target);
+      assert.deepStrictEqual(restoredAccess, { allowed: true, balance: { remaining: 3n } });
     }),
 );
 
@@ -349,27 +349,21 @@ it.effect("distinguishes declared, unknown, missing and retained access", () =>
   Effect.gen(function* () {
     const db = yield* database;
     yield* saveCustomer(db, app, { id: "org" });
-    const declared = yield* check(db, app, [free], target);
-    assert.deepStrictEqual(declared, {
-      allowed: false,
-      balance: null,
-    });
-    const unknown = yield* Effect.flip(check(db, app, [], target));
+    const declared = yield* check({ db, tables: app, plans: [free] }, target);
+    assert.deepStrictEqual(declared, { allowed: false, balance: null });
+    const unknown = yield* Effect.flip(check({ db, tables: app, plans: [] }, target));
     assert.include(unknown, { _tag: "UnknownFeature", field: "featureId", featureId: "credits" });
     assert.match(unknown.message, /\bdeclared\b/i);
     assert.match(unknown.message, /\bretained\b/i);
     const missing = yield* Effect.flip(
-      check(db, app, [free], { ...target, customerId: "missing" }),
+      check({ db, tables: app, plans: [free] }, { ...target, customerId: "missing" }),
     );
     assert.strictEqual(missing._tag, "MissingCustomer");
     yield* retainCatalog(db, app, prepareCatalog([free], "usd"));
     const saved = yield* saveCustomer(db, app, { id: "org" });
     yield* seedAllocation(db, app, saved.id, free.id);
-    const retained = yield* check(db, app, [], { ...target, required: 11 });
-    assert.deepStrictEqual(retained, {
-      allowed: false,
-      balance: { remaining: 10n },
-    });
+    const retained = yield* check({ db, tables: app, plans: [] }, { ...target, required: 11 });
+    assert.deepStrictEqual(retained, { allowed: false, balance: { remaining: 10n } });
   }),
 );
 
@@ -389,8 +383,8 @@ it.effect("rejects unexpected fields and identifies invalid values without deduc
     ] as const) {
       const input = { ...target, ...fields };
       const error = yield* operation === check
-        ? Effect.flip(check(db, app, [], input))
-        : Effect.flip(report(db, app, [], input));
+        ? Effect.flip(check({ db, tables: app, plans: [] }, input))
+        : Effect.flip(report({ db, tables: app, plans: [] }, input));
       assert.include(error, { _tag: "InvalidUsageInput", field });
       assert.include(error.message, field);
       assert.match(error.message, correction);
@@ -406,33 +400,24 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const db = yield* setup;
-      const spend = report(db, app, [], { ...target, amount: 5 });
-      const initialAccess = yield* check(db, app, [], target);
-      assert.deepStrictEqual(initialAccess, {
-        allowed: true,
-        balance: { remaining: 10n },
-      });
+      const spend = report({ db, tables: app, plans: [] }, { ...target, amount: 5 });
+      const initialAccess = yield* check({ db, tables: app, plans: [] }, target);
+      assert.deepStrictEqual(initialAccess, { allowed: true, balance: { remaining: 10n } });
       for (let i = 0; i < 2; i++) {
         const result = yield* spend;
         assert.deepStrictEqual(result, { success: true, consumed: 5n });
       }
       yield* saveCustomer(db, app, { id: "org" });
-      const afterSave = yield* check(db, app, [], target);
-      assert.deepStrictEqual(afterSave, {
-        allowed: false,
-        balance: { remaining: 0n },
-      });
-      const exhaustedReport = yield* report(db, app, [], target);
+      const afterSave = yield* check({ db, tables: app, plans: [] }, target);
+      assert.deepStrictEqual(afterSave, { allowed: false, balance: { remaining: 0n } });
+      const exhaustedReport = yield* report({ db, tables: app, plans: [] }, target);
       assert.deepStrictEqual(exhaustedReport, { success: false, consumed: 0n });
       yield* TestClock.adjust("3 days");
-      const overLimit = yield* report(db, app, [], { ...target, amount: 11 });
-      assert.deepStrictEqual(overLimit, {
-        success: false,
-        consumed: 0n,
-      });
-      const afterReset = yield* report(db, app, [], target);
+      const overLimit = yield* report({ db, tables: app, plans: [] }, { ...target, amount: 11 });
+      assert.deepStrictEqual(overLimit, { success: false, consumed: 0n });
+      const afterReset = yield* report({ db, tables: app, plans: [] }, target);
       assert.deepStrictEqual(afterReset, { success: true, consumed: 1n });
-      const customer = yield* getCustomer(db, app, { id: "org" });
+      const customer = yield* getCustomer(customerReadContext(db, app), { id: "org" });
       assert.deepInclude(customer?.entitlements ?? [], {
         featureId: "credits",
         kind: "metered",
@@ -450,25 +435,26 @@ it.effect("validates both quantities even for Boolean access and never charges i
     const db = yield* setup;
     const flag = { ...target, featureId: "access" };
     const before = yield* db.all(app.synza_entitlement);
-    const checkError = yield* Effect.flip(check(db, app, [], { ...flag, required: 2 ** 53 }));
+    const checkError = yield* Effect.flip(
+      check({ db, tables: app, plans: [] }, { ...flag, required: 2 ** 53 }),
+    );
     assert.strictEqual(checkError._tag, "InvalidUsageInput");
     for (const amount of [0, -1, Infinity, 2 ** 53, "1", null]) {
-      const reportError = yield* Effect.flip(report(db, app, [], { ...flag, amount }));
+      const reportError = yield* Effect.flip(
+        report({ db, tables: app, plans: [] }, { ...flag, amount }),
+      );
       assert.strictEqual(reportError._tag, "InvalidUsageInput");
     }
-    const access = yield* check(db, app, [], flag);
+    const access = yield* check({ db, tables: app, plans: [] }, flag);
     assert.deepStrictEqual(access, { allowed: true, balance: null });
-    const allowedReport = yield* report(db, app, [], { ...flag, amount: 42 });
-    assert.deepStrictEqual(allowedReport, {
-      success: true,
-      consumed: null,
-    });
+    const allowedReport = yield* report({ db, tables: app, plans: [] }, { ...flag, amount: 42 });
+    assert.deepStrictEqual(allowedReport, { success: true, consumed: null });
     yield* saveCustomer(db, app, { id: "other" });
-    const deniedReport = yield* report(db, app, [], { ...flag, customerId: "other" });
-    assert.deepStrictEqual(deniedReport, {
-      success: false,
-      consumed: null,
-    });
+    const deniedReport = yield* report(
+      { db, tables: app, plans: [] },
+      { ...flag, customerId: "other" },
+    );
+    assert.deepStrictEqual(deniedReport, { success: false, consumed: null });
     const after = yield* db.all(app.synza_entitlement);
     assert.deepStrictEqual(after, before);
   }),

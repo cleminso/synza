@@ -36,10 +36,10 @@ export function purchaseProvider(
   ctx: StripeContext,
 ): PurchaseProvider<StripeAuthenticationAction, Failure> {
   return {
-    selectRoute: (tx, owner, interaction, urls, previous, amount) =>
+    selectRoute: (tx, owner, interaction, urls, amount) =>
       amount < 50n || amount > 99_999_999n
         ? Effect.fail(new InvalidPaymentTotal({ amount }))
-        : paymentRoute(tx, ctx, owner, interaction, urls, previous),
+        : paymentRoute(tx, ctx, owner, interaction, urls),
     // @lat: [[stripe#Verification by operation#Purchase payments]]
     bind: Effect.fnUntraced(function* (tx, terms, priceId, selected) {
       const { purchaseId } = terms;

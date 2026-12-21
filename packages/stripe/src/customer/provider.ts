@@ -13,6 +13,7 @@ import { remove, synchronize } from "./requests.ts";
 
 export function customerProvider({ db, tables, stripe }: StripeContext): CustomerProvider {
   return {
+    associate: (customer) => createAndBind(db, tables, stripe, customer),
     sync: (customer) => syncCustomer(db, tables, stripe, customer),
     readAssociation: (tx, id) => customerMapping(tx, tables, id),
     deleteRemote: (id) => remove(stripe, id),
@@ -81,21 +82,24 @@ export const createAndBind = Effect.fnUntraced(function* (
 ) {
   const customerId = customer.id;
   const stripeCustomerId = yield* synchronize(client, customer, null);
-  yield* billingTransaction(db, (tx) =>
+  return yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const current = yield* liveCustomerMapping(tx, tables, customerId);
       if (Option.isSome(current)) {
-        if (current.value.providerId === stripeCustomerId) return;
+        if (current.value.providerId === stripeCustomerId) return current.value;
         return yield* new CustomerMappingConflict();
       }
       const owner = yield* tx.one(
         tables.synza_stripe_customer.where({ stripeCustomerId }).select("id"),
       );
       if (Option.isSome(owner)) return yield* new CustomerMappingConflict();
-      yield* tx.insert(tables.synza_stripe_customer, { customerId, stripeCustomerId });
+      const mapping = yield* tx.insert(tables.synza_stripe_customer, {
+        customerId,
+        stripeCustomerId,
+      });
+      return { mappingId: mapping.id, providerId: stripeCustomerId };
     }),
   );
-  return stripeCustomerId;
 });
 
 const liveCustomerMapping = Effect.fnUntraced(function* (

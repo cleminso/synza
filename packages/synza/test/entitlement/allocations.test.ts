@@ -32,7 +32,10 @@ const fixture = Effect.gen(function* () {
   const customerId = customer.id;
   const read = billingTransaction(db, (tx) =>
     Effect.gen(function* () {
-      const summaries = yield* entitlementSummaries(tx, app, [customerId], now);
+      const assignments = yield* tx.all(
+        app.synza_subscription.where({ customerId, endedAt: null }).include({ allocations: true }),
+      );
+      const summaries = yield* entitlementSummaries(tx, app, [customerId], assignments, now);
       return summaries.get(customerId) ?? [];
     }),
   );
@@ -120,7 +123,7 @@ it.effect(
         }),
       );
       const before = yield* billingTransaction(db, (tx) =>
-        entitlementSummaries(tx, app, [customerId], new Date(now.getTime() - 1)),
+        entitlementSummaries(tx, app, [customerId], [], new Date(now.getTime() - 1)),
       );
       assert.isFalse(before.has(customerId));
       assert.deepStrictEqual(yield* read, [

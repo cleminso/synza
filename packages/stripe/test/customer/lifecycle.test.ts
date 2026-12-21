@@ -17,22 +17,135 @@ import { prepareCatalog } from "../../../synza/src/catalog/versions.ts";
 import { deleteCustomer, upsertCustomer } from "../../../synza/src/customer/operations.ts";
 import type { CustomerInput } from "../../../synza/src/customer/operations.ts";
 import { getCustomer } from "../../../synza/src/customer/read.ts";
+import { report } from "../../../synza/src/entitlement/usage.ts";
+import { notifyCustomer } from "../../../synza/src/notifications.ts";
 import { free as dailyFree } from "../../../synza/test/customer/free.ts";
-import { saveCustomer, seedAllocation } from "../../../synza/test/customer/save.ts";
+import {
+  customerReadContext,
+  localSubscriptions,
+  saveCustomer,
+  seedAllocation,
+} from "../../../synza/test/customer/save.ts";
 import { authorityClients } from "../../../synza/test/jazz/authority.ts";
 import { beforeFirstCommit } from "../../../synza/test/jazz/beforeFirstCommit.ts";
 import { memoryDatabase } from "../../../synza/test/jazz/memory.ts";
 import { stripeClient } from "../customer/client.ts";
 
 const database = memoryDatabase({ app, permissions });
+const catalog = prepareCatalog([], "usd");
 const profile = { id: "org", name: "Acme", upsertProviderCustomer: true };
 const remote = (id: string, nativeId: string | null) =>
   Response.json({ object: "customer", id, metadata: { synza_customer_id: nativeId } });
 
 // @lat: [[customerLifecycle#Save acceptance]]
+it.effect("competing creation keeps one activation and the winner's consumption", () =>
+  Effect.gen(function* () {
+    const { left, right } = yield* authorityClients({ app, permissions });
+    const defaults = prepareCatalog([dailyFree], "usd");
+    yield* retainCatalog(left, app, defaults);
+    const calls: string[] = [];
+    const save = (db: JazzDb, input: CustomerInput) =>
+      upsertCustomer(
+        {
+          db,
+          tables: app,
+          catalog: defaults,
+          on: {
+            "customer.updated": ({ payload }) => {
+              calls.push(payload.customerId);
+            },
+          },
+          provider: {
+            subscription: localSubscriptions,
+            customer: customerProvider({
+              db,
+              tables: app,
+              stripe: stripeClient(() => {
+                throw new Error("unexpected provider call");
+              }),
+            }),
+          },
+        },
+        input,
+      );
+    const compete = Effect.gen(function* () {
+      const winner = { id: "org", email: "winner@example.org" };
+      assert.deepStrictEqual(yield* save(right, winner), winner);
+      yield* report(
+        { db: right, tables: app, plans: [] },
+        { customerId: "org", featureId: "credits", amount: 3 },
+      );
+    });
+    const retried = yield* save(beforeFirstCommit(left, compete), { id: "org", name: "Acme" });
+    assert.deepStrictEqual(retried, { id: "org", name: "Acme", email: "winner@example.org" });
+    assert.deepStrictEqual(calls, ["org"]);
+    const assignments = yield* left.all(app.synza_subscription);
+    const grants = yield* left.all(app.synza_entitlement);
+    assert.lengthOf(assignments, 1);
+    assert.lengthOf(grants, 1);
+    const [source] = assignments;
+    const owners = yield* left.all(app.synza_customer);
+    assert.lengthOf(owners, 1);
+    assert.deepInclude(owners[0], { id: source.customerId, customerId: retried.id });
+    assert.deepInclude(grants[0], {
+      subscriptionId: source.id,
+      customerId: source.customerId,
+      balance: 7n,
+      nextResetAt: new Date(86400000),
+    });
+    const activity = yield* left.all(
+      app.synza_activity_log.where({ kind: "subscription.activated" }),
+    );
+    assert.lengthOf(activity, 1);
+    assert.deepInclude(activity[0], {
+      subscriptionId: source.id,
+      customerId: source.customerId,
+      planVersionId: source.planVersionId,
+      effectiveAt: source.activatedAt,
+    });
+  }),
+);
+
+// @lat: [[webhook#Handler execution]]
+it.effect("enriches only the original lifetime and skips a failed read", () =>
+  Effect.gen(function* () {
+    const db = yield* database;
+    const original = yield* saveCustomer(db, app, { id: "org" });
+    const calls: unknown[] = [];
+    const ctx = {
+      db,
+      tables: app,
+      provider: { subscription: localSubscriptions },
+      on: {
+        "*": (input: unknown) => {
+          calls.push(input);
+        },
+      },
+    };
+    const failed: JazzDb = {
+      ...db,
+      serializableTransaction: () =>
+        Effect.fail(new JazzError({ operation: "one", cause: "unavailable" })),
+    };
+    yield* notifyCustomer({ ...ctx, db: failed }, original.id);
+    assert.isEmpty(calls);
+    yield* notifyCustomer(ctx, original.id);
+    yield* db.serializableTransaction((tx) => tx.delete(app.synza_customer, original.id));
+    yield* saveCustomer(db, app, { id: "org" });
+    yield* notifyCustomer(ctx, original.id);
+    assert.deepStrictEqual(calls, [
+      { event: { name: "customer.updated", payload: { customerId: "org", subscriptions: [] } } },
+    ]);
+  }),
+);
+
+// @lat: [[customerLifecycle#Save acceptance]]
 it.effect("does not synchronize with Stripe when Save acceptance is unknown", () =>
   Effect.gen(function* () {
     const db = yield* database;
+    const defaults = prepareCatalog([dailyFree], "usd");
+    yield* retainCatalog(db, app, defaults);
+    const notified = vi.fn();
     const lost: JazzDb = {
       ...db,
       serializableTransaction: (body) =>
@@ -47,10 +160,21 @@ it.effect("does not synchronize with Stripe when Save acceptance is unknown", ()
     const request = vi.fn(() => Response.json({}));
     const customer = customerProvider({ db, tables: app, stripe: stripeClient(request) });
     const failure = yield* Effect.flip(
-      upsertCustomer({ db: lost, tables: app, provider: { customer } }, profile),
+      upsertCustomer(
+        {
+          db: lost,
+          tables: app,
+          catalog: defaults,
+          on: { "customer.updated": notified },
+          provider: { customer, subscription: localSubscriptions },
+        },
+        profile,
+      ),
     );
     assert.strictEqual(toSynzaError(failure, () => undefined).code, "OUTCOME_UNKNOWN");
     assert.strictEqual(request.mock.calls.length, 0);
+    assert.strictEqual(notified.mock.calls.length, 0);
+    assert.lengthOf(yield* db.all(app.synza_entitlement), 1);
   }),
 );
 
@@ -66,13 +190,23 @@ it.effect("keeps the local profile when Stripe metadata is reserved", () =>
     const customer = customerProvider({ db, tables: app, stripe });
     const metadata = { synza_customer_id: "reserved" };
     const failure = yield* Effect.flip(
-      upsertCustomer({ db, tables: app, provider: { customer } }, { ...profile, metadata }),
+      upsertCustomer(
+        {
+          db,
+          tables: app,
+          catalog,
+          on: undefined,
+          provider: { customer, subscription: localSubscriptions },
+        },
+        { ...profile, metadata },
+      ),
     );
     assert.strictEqual(failure._tag, "InvalidMetadata");
-    assert.deepStrictEqual(yield* getCustomer(db, app, profile), {
+    assert.deepStrictEqual(yield* getCustomer(customerReadContext(db, app), profile), {
       id: profile.id,
       name: profile.name,
       metadata,
+      subscriptions: [],
       entitlements: [],
     });
     assert.isEmpty(requests);
@@ -83,15 +217,33 @@ it.effect("keeps the local profile when Stripe metadata is reserved", () =>
 it.effect("returns the accepted profile even if another Save commits during sync", () =>
   Effect.gen(function* () {
     const db = yield* database;
+    const defaults = prepareCatalog([dailyFree], "usd");
+    yield* retainCatalog(db, app, defaults);
+    const calls: string[] = [];
     const context = yield* Effect.context<never>();
     const stripe = stripeClient(async (_, __, body) => {
+      calls.push("sync");
       await Effect.runPromiseWith(context)(saveCustomer(db, app, { id: "org", name: "Later" }));
       return remote("cus_one", body.get("metadata[synza_customer_id]"));
     });
     const customer = customerProvider({ db, tables: app, stripe });
-    const saved = yield* upsertCustomer({ db, tables: app, provider: { customer } }, profile);
+    const saved = yield* upsertCustomer(
+      {
+        db,
+        tables: app,
+        catalog: defaults,
+        on: {
+          "customer.updated": () => {
+            calls.push("setup");
+          },
+        },
+        provider: { customer, subscription: localSubscriptions },
+      },
+      profile,
+    );
+    assert.deepStrictEqual(calls, ["setup", "sync"]);
     assert.deepStrictEqual(saved, { id: "org", name: "Acme" });
-    assert.strictEqual((yield* getCustomer(db, app, profile))?.name, "Later");
+    assert.strictEqual((yield* getCustomer(customerReadContext(db, app), profile))?.name, "Later");
   }),
 );
 
@@ -105,16 +257,8 @@ it.effect("sends the accepted profile even if a local Save precedes the Stripe r
       return remote("cus_one", body.get("metadata[synza_customer_id]"));
     });
     for (const name of ["First", "Second"]) {
-      const accepted = yield* saveCustomer(db, app, {
-        id: "org",
-        name,
-        metadata: { tag: name },
-      });
-      yield* saveCustomer(db, app, {
-        id: "org",
-        name: "Local",
-        metadata: { tag: "Local" },
-      });
+      const accepted = yield* saveCustomer(db, app, { id: "org", name, metadata: { tag: name } });
+      yield* saveCustomer(db, app, { id: "org", name: "Local", metadata: { tag: "Local" } });
       yield* syncCustomer(db, app, provider, accepted);
     }
     assert.deepStrictEqual(sent, [
@@ -122,10 +266,7 @@ it.effect("sends the accepted profile even if a local Save precedes the Stripe r
       ["/v1/customers/cus_one", "Second", "Second"],
     ]);
     const [local] = yield* db.all(app.synza_customer);
-    assert.deepInclude(local, {
-      name: "Local",
-      metadata: { tag: "Local" },
-    });
+    assert.deepInclude(local, { name: "Local", metadata: { tag: "Local" } });
   }),
 );
 
@@ -152,7 +293,12 @@ it.effect(
           {
             db,
             tables: app,
-            provider: { customer: customerProvider({ db, tables: app, stripe: provider }) },
+            catalog,
+            on: undefined,
+            provider: {
+              customer: customerProvider({ db, tables: app, stripe: provider }),
+              subscription: localSubscriptions,
+            },
           },
           input,
         );
@@ -160,7 +306,7 @@ it.effect(
       const [created] = yield* db.all(app.synza_customer);
       assert.isEmpty(paths);
       yield* Effect.flip(save(profile));
-      const local = yield* getCustomer(db, app, { id: "org" });
+      const local = yield* getCustomer(customerReadContext(db, app), { id: "org" });
       assert.strictEqual(local?.name, "Acme");
       yield* save(profile);
       yield* save(profile);
@@ -189,7 +335,16 @@ it.effect("interruption preserves the profile and prevents a late Stripe binding
     const create = vi.spyOn(stripe.customers, "create");
     const pending = yield* Effect.forkChild(
       upsertCustomer(
-        { db, tables: app, provider: { customer: customerProvider({ db, tables: app, stripe }) } },
+        {
+          db,
+          tables: app,
+          catalog,
+          on: undefined,
+          provider: {
+            customer: customerProvider({ db, tables: app, stripe }),
+            subscription: localSubscriptions,
+          },
+        },
         profile,
       ),
     );
@@ -240,10 +395,12 @@ it.effect.each(["bind", "replace"] as const)(
       if (race === "bind") yield* syncCustomer(db, app, fast, original);
       else {
         yield* deleteCustomer(
-          db,
-          app,
+          {
+            db,
+            tables: app,
+            provider: { customer: customerProvider({ db, tables: app, stripe: fast }) },
+          },
           { id: "org" },
-          customerProvider({ db, tables: app, stripe: fast }),
         );
         yield* saveCustomer(db, app, { id: "org" });
       }
@@ -273,10 +430,12 @@ it.effect.each(["native", "provider", "replacement"] as const)(
       const compete = Effect.gen(function* () {
         if (race === "replacement") {
           yield* deleteCustomer(
-            right,
-            app,
+            {
+              db: right,
+              tables: app,
+              provider: { customer: customerProvider({ db: right, tables: app, stripe: client }) },
+            },
             { id: "org" },
-            customerProvider({ db: right, tables: app, stripe: client }),
           );
           yield* saveCustomer(right, app, { id: "org" });
         } else {
@@ -318,10 +477,14 @@ it.effect("rejects a link established after an unlinked Delete resolves its targ
     const competing = beforeFirstCommit(db, syncCustomer(right, app, provider, customer));
     const failure = yield* Effect.flip(
       deleteCustomer(
-        competing,
-        app,
+        {
+          db: competing,
+          tables: app,
+          provider: {
+            customer: customerProvider({ db: competing, tables: app, stripe: provider }),
+          },
+        },
         { id: "org" },
-        customerProvider({ db: competing, tables: app, stripe: provider }),
       ),
     );
     const customers = yield* db.all(app.synza_customer);
@@ -467,7 +630,12 @@ it.effect(
         {
           db,
           tables: app,
-          provider: { customer: customerProvider({ db, tables: app, stripe: provider }) },
+          catalog,
+          on: undefined,
+          provider: {
+            customer: customerProvider({ db, tables: app, stripe: provider }),
+            subscription: localSubscriptions,
+          },
         },
         profile,
       );
@@ -485,10 +653,12 @@ it.effect(
         }),
       );
       const result = yield* deleteCustomer(
-        db,
-        app,
+        {
+          db,
+          tables: app,
+          provider: { customer: customerProvider({ db, tables: app, stripe: provider }) },
+        },
         { id: "org" },
-        customerProvider({ db, tables: app, stripe: provider }),
       );
       assert.deepStrictEqual(result, { success: true });
       const remaining = yield* records;
@@ -504,10 +674,12 @@ it.effect(
       assert.lengthOf(versions, 2);
       const absent = yield* Effect.flip(
         deleteCustomer(
-          db,
-          app,
+          {
+            db,
+            tables: app,
+            provider: { customer: customerProvider({ db, tables: app, stripe: provider }) },
+          },
           { id: "org" },
-          customerProvider({ db, tables: app, stripe: provider }),
         ),
       );
       assert.strictEqual(absent._tag, "MissingCustomer");
@@ -546,10 +718,12 @@ it.effect(
       const sync = yield* Effect.flip(syncCustomer(db, app, provider, owner));
       const deletion = yield* Effect.flip(
         deleteCustomer(
-          db,
-          app,
+          {
+            db,
+            tables: app,
+            provider: { customer: customerProvider({ db, tables: app, stripe: provider }) },
+          },
           { id: "owner" },
-          customerProvider({ db, tables: app, stripe: provider }),
         ),
       );
       assert.strictEqual(sync._tag, "CustomerMappingConflict");
@@ -604,10 +778,12 @@ it.effect.each(["failure", "relink", "replacement"] as const)(
       const deletion = yield* Effect.forkChild(
         Effect.flip(
           deleteCustomer(
-            db,
-            app,
+            {
+              db,
+              tables: app,
+              provider: { customer: customerProvider({ db, tables: app, stripe: provider }) },
+            },
             { id: "org" },
-            customerProvider({ db, tables: app, stripe: provider }),
           ),
         ),
       );
@@ -688,10 +864,12 @@ it.effect.each(["original remains", "confirmation fails"] as const)(
       const stripe = stripeClient(() => assert.fail("No provider work for an unlinked Customer"));
       const failure = yield* Effect.flip(
         deleteCustomer(
-          fault,
-          app,
+          {
+            db: fault,
+            tables: app,
+            provider: { customer: customerProvider({ db: fault, tables: app, stripe }) },
+          },
           { id: "org" },
-          customerProvider({ db: fault, tables: app, stripe }),
         ),
       );
       assert.instanceOf(failure, AcceptanceUnknown);
@@ -714,11 +892,9 @@ it.effect.each(["rollback", "response loss", "unlinked response loss"] as const)
   (scenario) =>
     Effect.gen(function* () {
       const db = yield* database;
-      yield* retainCatalog(db, app, prepareCatalog([dailyFree], "usd"));
-      const original = yield* saveCustomer(db, app, {
-        id: "org",
-      });
-      yield* seedAllocation(db, app, original.id, dailyFree.id);
+      const defaults = prepareCatalog([dailyFree], "usd");
+      yield* retainCatalog(db, app, defaults);
+      const original = yield* saveCustomer(db, app, { id: "org" }, defaults);
       const [grant] = yield* db.all(app.synza_entitlement);
       yield* db.serializableTransaction((tx) =>
         tx.update(app.synza_entitlement, grant.id, { balance: 3n }),
@@ -772,15 +948,26 @@ it.effect.each(["rollback", "response loss", "unlinked response loss"] as const)
       };
       const result = yield* Effect.result(
         deleteCustomer(
-          fault,
-          app,
+          {
+            db: fault,
+            tables: app,
+            provider: { customer: customerProvider({ db: fault, tables: app, stripe: provider }) },
+          },
           { id: "org" },
-          customerProvider({ db: fault, tables: app, stripe: provider }),
         ),
       );
       const customers = yield* db.all(app.synza_customer);
       const links = yield* db.all(app.synza_stripe_customer);
       const activity = yield* db.all(app.synza_activity_log.where({ kind: "customer.deleted" }));
+      const activations = yield* db.all(
+        app.synza_activity_log.where({ kind: "subscription.activated" }),
+      );
+      assert.lengthOf(activations, 1);
+      assert.deepInclude(activations[0], {
+        customerId: original.id,
+        subscriptionId: assignments[0].id,
+        planVersionId: assignments[0].planVersionId,
+      });
       assert.lengthOf(customers, 1);
       if (scenario === "rollback") {
         assert.isTrue(Result.isFailure(result));
@@ -788,7 +975,7 @@ it.effect.each(["rollback", "response loss", "unlinked response loss"] as const)
         assert.deepStrictEqual(links, [link]);
         const remaining = yield* db.all(app.synza_subscription);
         const allocations = yield* db.all(app.synza_entitlement);
-        const summary = yield* getCustomer(db, app, { id: "org" });
+        const summary = yield* getCustomer(customerReadContext(db, app), { id: "org" });
         assert.deepStrictEqual(remaining, assignments);
         assert.deepStrictEqual(allocations, [{ ...grant, balance: 3n }]);
         assert.deepInclude(summary?.entitlements[0], { featureId: "credits", remaining: 3n });

@@ -21,5 +21,7 @@ export type {
   PaymentProvider,
   Customer,
   CustomerSummary,
+  SubscriptionSummary,
+  SubscribeResult,
   EntitlementSummary,
 } from "./index.ts";

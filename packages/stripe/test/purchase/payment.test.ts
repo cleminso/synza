@@ -29,7 +29,7 @@ import { check, report } from "../../../synza/src/entitlement/usage.ts";
 import type { PurchaseKey } from "../../../synza/src/purchase/input.ts";
 import { getPurchase, listPurchases, purchase } from "../../../synza/src/purchase/operations.ts";
 import type { PurchaseInput } from "../../../synza/src/purchase/operations.ts";
-import { saveCustomer } from "../../../synza/test/customer/save.ts";
+import { localSubscriptions, saveCustomer } from "../../../synza/test/customer/save.ts";
 import { authorityClients } from "../../../synza/test/jazz/authority.ts";
 import { memoryDatabase } from "../../../synza/test/jazz/memory.ts";
 import { stripeClient } from "../customer/client.ts";
@@ -178,9 +178,9 @@ const store = Effect.fnUntraced(function* (
       tables: app,
       storage: { type: "memory", appId: "shop" },
       destination: "shop",
-      provider: catalogProvider(app, client),
+      provider: { catalog: catalogProvider(app, client) },
+      catalog,
     },
-    catalog,
     { approve: () => true },
   );
   yield* saveCustomer(db, app, { id: buyer.customerId });
@@ -191,6 +191,7 @@ const store = Effect.fnUntraced(function* (
       catalog,
       provider: {
         catalog: catalogProvider(app, stripe),
+        subscription: localSubscriptions,
         purchase: purchaseProvider({ db, tables: app, stripe }),
       },
       destinations: { approvedReturnOrigins: ["https://shop.test"], returnUrlBase: undefined },
@@ -199,11 +200,7 @@ const store = Effect.fnUntraced(function* (
   const deliver = (
     id: string,
     type = "payment_intent.succeeded",
-    options: {
-      event?: Record<string, unknown>;
-      signingSecret?: string;
-      database?: JazzDb;
-    } = {},
+    options: { event?: Record<string, unknown>; signingSecret?: string; database?: JazzDb } = {},
   ) => {
     const secret = "whsec_shop";
     const object = type.startsWith("checkout.") ? shop.session : shop.intent;
@@ -228,6 +225,7 @@ const store = Effect.fnUntraced(function* (
         db: options.database ?? db,
         notify: () => Effect.void,
         webhook: { secret, livemode: false, account: "acct_shop" },
+        catalog,
       },
       body,
       signature,
@@ -242,8 +240,8 @@ const store = Effect.fnUntraced(function* (
     deliver,
     receipts: db.all(app.synza_stripe_webhook_event),
     db,
-    access: check(db, app, plans, usage),
-    spend: report(db, app, plans, { ...usage, amount: 30 }),
+    access: check({ db, tables: app, plans }, usage),
+    spend: report({ db, tables: app, plans }, { ...usage, amount: 30 }),
     history: listPurchases(ctx, buyer),
     activity: db.all(app.synza_activity_log.where({ kind: "purchase.accepted" })),
     addCustomer: (id: string) => saveCustomer(db, app, { id }),
@@ -259,7 +257,10 @@ it.effect.each(["preparation", "synchronization", "acceptance"] as const)(
       const provider = customerProvider({ db, tables: app, stripe: connect() });
       Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
       const replace = Effect.gen(function* () {
-        yield* deleteCustomer(db, app, { id: buyer.customerId }, provider);
+        yield* deleteCustomer(
+          { db, tables: app, provider: { customer: provider } },
+          { id: buyer.customerId },
+        );
         yield* addCustomer(buyer.customerId);
       }).pipe(Effect.orDie);
       let replaced = false;
@@ -368,10 +369,7 @@ it.effect.each(["interactive", "unattended"] as const)(
       for (const [index, result] of results.entries()) {
         if (requirements[index] !== rows[0].interaction) {
           if (result._tag !== "Failure") return assert.fail("Conflicting caller succeeded");
-          assert.deepInclude(result.failure, {
-            _tag: "PurchaseConflict",
-            purchaseId: rows[0].id,
-          });
+          assert.deepInclude(result.failure, { _tag: "PurchaseConflict", purchaseId: rows[0].id });
         } else if (result._tag === "Success") {
           assert.strictEqual(result.success.purchaseId, rows[0].id);
         } else {
@@ -423,11 +421,11 @@ it.effect("settles the original allowance after another version reuses its Check
       {
         db,
         tables: app,
-        provider: ctx.provider.catalog,
+        provider: ctx.provider,
         storage: { type: "memory", appId: "shop" },
         destination: "shop",
+        catalog,
       },
-      catalog,
       { approve: () => true },
     );
     assert.strictEqual(result.status, "complete");
@@ -565,18 +563,17 @@ it.effect("an intent belongs only to the native Customer and quantity survives d
       );
     }
     yield* deleteCustomer(
-      db,
-      app,
+      {
+        db,
+        tables: app,
+        provider: { customer: customerProvider({ db, tables: app, stripe: connect() }) },
+      },
       { id: buyer.customerId },
-      customerProvider({ db, tables: app, stripe: connect() }),
     );
     const events = yield* activity;
     assert.deepInclude(
       events.find((item) => item.purchaseId === original.purchaseId),
-      {
-        purchaseId: original.purchaseId,
-        details: { quantity: 3 },
-      },
+      { purchaseId: original.purchaseId, details: { quantity: 3 } },
     );
     yield* addCustomer(buyer.customerId);
     Object.assign(shop.intent, { customer: "cus_new", id: "pi_new" });
@@ -591,9 +588,24 @@ it.effect("an intent belongs only to the native Customer and quantity survives d
 );
 
 // @lat: [[purchase#Payment interaction]]
+it.effect("does not reserve an unavailable unattended payment without a request ID", () =>
+  Effect.gen(function* () {
+    const { purchase, db, shop, access, activity } = yield* store();
+    shop.preference = () => customerWithDefault("cus_buyer", null);
+    const error = yield* Effect.flip(purchase({ ...checkout, interaction: "unattended" }));
+    assert.strictEqual(error._tag, "PaymentRequired");
+    assert.isEmpty(yield* db.all(app.synza_purchase));
+    assert.isEmpty(yield* db.all(app.synza_stripe_purchase));
+    assert.isEmpty(shop.payments);
+    assert.isEmpty(yield* activity);
+    assert.isFalse((yield* access).allowed);
+  }),
+);
+
+// @lat: [[purchase#Payment interaction]]
 it.effect("unattended payment never falls back to interaction or redirects a bound intent", () =>
   Effect.gen(function* () {
-    const { purchase, shop, access } = yield* store();
+    const { purchase, shop, access, db } = yield* store();
     const intent = { ...checkout, interaction: "unattended", requestId: "topup" } as const;
     shop.preference = () => customerWithDefault("cus_buyer", null);
     const unavailable = yield* Effect.flip(purchase(intent));
@@ -601,6 +613,11 @@ it.effect("unattended payment never falls back to interaction or redirects a bou
     shop.preference = () => customerWithDefault("cus_buyer", "pm_card");
     const replay = yield* Effect.flip(purchase(intent));
     deepStrictEqual(replay, unavailable);
+    const rows = yield* db.all(app.synza_purchase);
+    assert.lengthOf(rows, 1);
+    assert.strictEqual(rows[0].requestId, intent.requestId);
+    assert.deepInclude(unavailable, { purchaseId: rows[0].id });
+    assert.strictEqual(shop.preferenceReads, 1);
     assert.isEmpty(shop.payments);
     shop.intent.status = "requires_action";
     const challenge = yield* Effect.flip(purchase({ ...intent, requestId: "authorized" }));
@@ -636,12 +653,7 @@ it.effect("an unattended payment uses the current provider default, not stale di
       event: {
         created: 100,
         data: {
-          object: {
-            object: "payment_method",
-            type: "card",
-            id: "pm_old",
-            customer: "cus_buyer",
-          },
+          object: { object: "payment_method", type: "card", id: "pm_old", customer: "cus_buyer" },
         },
       },
     });
@@ -692,9 +704,9 @@ it.effect("multiple lifetime licenses grant Boolean access once, with no balance
         tables: app,
         storage: { type: "memory", appId: "shop" },
         destination: "shop",
-        provider: ctx.provider.catalog,
+        provider: ctx.provider,
+        catalog,
       },
-      catalog,
       { approve: () => true },
     );
     Object.assign(shop.intent, { amount: 600, amount_received: 600, status: "succeeded" });
@@ -705,7 +717,10 @@ it.effect("multiple lifetime licenses grant Boolean access once, with no balance
     const allocations = yield* db.all(app.synza_entitlement.where({ purchaseId }));
     assert.lengthOf(allocations, 1);
     assert.deepInclude(allocations[0], { limit: null, balance: null });
-    const { allowed } = yield* check(db, app, plans, { ...buyer, featureId: "lifetime" });
+    const { allowed } = yield* check(
+      { db, tables: app, plans },
+      { ...buyer, featureId: "lifetime" },
+    );
     assert.isTrue(allowed);
   }),
 );
@@ -1148,9 +1163,7 @@ it.effect("a lost verdict does not record failure or delay redelivery", () =>
           ),
     };
     const lost = yield* Effect.flip(deliver("evt_lost", undefined, { database }));
-    assert.deepInclude(lost, {
-      _tag: "WebhookAcceptanceUnknown",
-    });
+    assert.deepInclude(lost, { _tag: "WebhookAcceptanceUnknown" });
     assert.isEmpty(yield* receipts);
     const failures = yield* db.all(
       app.synza_activity_log.where({ kind: "webhook.processing_failed" }),
@@ -1222,7 +1235,10 @@ it.effect("overlapping deliveries on one authority commit one receipt, grant and
                   return Effect.gen(function* () {
                     yield* deliver("evt_same", undefined, { database: right });
                     assert.deepStrictEqual(
-                      yield* report(right, app, [], { ...usage, amount: 30 }),
+                      yield* report(
+                        { db: right, tables: app, plans: [] },
+                        { ...usage, amount: 30 },
+                      ),
                       { success: true, consumed: 30n },
                     );
                   }).pipe(Effect.orDie);
@@ -1748,11 +1764,7 @@ it.effect.each(["processing", "succeeded"])(
       yield* spend;
       release(late);
       const result = yield* Fiber.join(command);
-      assert.deepStrictEqual(result, {
-        purchaseId,
-        status: "accepted",
-        paymentUrl: null,
-      });
+      assert.deepStrictEqual(result, { purchaseId, status: "accepted", paymentUrl: null });
       const { balance } = yield* access;
       assert.deepStrictEqual(balance, { remaining: 970n });
       const events = yield* activity;
@@ -1784,7 +1796,10 @@ it.effect("a competing webhook accepts every Feature once before command settlem
                 const [row] = yield* tx.all(app.synza_purchase);
                 if (!row?.acceptedAt) return;
                 yield* deliver("evt_competing", undefined, { database: right });
-                const spent = yield* report(right, app, [], { ...usage, amount: 30 });
+                const spent = yield* report(
+                  { db: right, tables: app, plans: [] },
+                  { ...usage, amount: 30 },
+                );
                 assert.deepStrictEqual(spent, { success: true, consumed: 30n });
                 grantsAfterSpend = yield* right.all(app.synza_entitlement.orderBy("id"));
               }).pipe(Effect.orDie),
@@ -1983,10 +1998,7 @@ it.effect("retains the Checkout Session when creation returns a malformed Intent
     const failure = yield* Effect.flip(purchase(checkout));
     if (failure._tag !== "PaymentMismatch") return assert.fail("Expected a payment mismatch");
     const { purchaseId } = failure;
-    assert.deepInclude(failure.cause, {
-      _tag: "InvalidStripeResponse",
-      field: "payment_intent",
-    });
+    assert.deepInclude(failure.cause, { _tag: "InvalidStripeResponse", field: "payment_intent" });
     const links = yield* db.all(app.synza_stripe_purchase.where({ purchaseId }));
     assert.deepInclude(links[0], {
       stripeCheckoutSessionId: shop.session.id,
@@ -2002,10 +2014,7 @@ it.effect("retains the Checkout Session when creation returns a malformed Intent
       payment_status: "paid",
     });
     const recovered = yield* purchase({ ...buyer, purchaseId });
-    assert.deepInclude(recovered, {
-      purchaseId,
-      status: "accepted",
-    });
+    assert.deepInclude(recovered, { purchaseId, status: "accepted" });
     const { balance } = yield* access;
     assert.deepStrictEqual(balance, { remaining: 1000n });
     assert.lengthOf(shop.payments, 1);

@@ -58,22 +58,21 @@ const Delivery = Schema.fromJsonString(
     created: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 8640000000000 })),
     livemode: Schema.Boolean,
     data: Schema.Struct({ object: Schema.Unknown }),
+    request: Schema.optionalKey(
+      Schema.NullOr(
+        Schema.Struct({ idempotency_key: Schema.optionalKey(Schema.NullOr(Schema.String)) }),
+      ),
+    ),
   }),
 );
 const decodeEvent = Schema.decodeUnknownEffect(Delivery);
 
 export const decodeResource = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    object: Schema.String,
-    id: identifier,
-    mode: Schema.optionalKey(Schema.String),
-  }),
+  Schema.Struct({ object: Schema.String, id: identifier, mode: Schema.optionalKey(Schema.String) }),
 );
 
 export const invalidResource = (eventId: string) => (cause: Schema.SchemaError) =>
-  new InvalidDelivery({
-    reason: { _tag: "ResourceShape", eventId, cause: Redacted.make(cause) },
-  });
+  new InvalidDelivery({ reason: { _tag: "ResourceShape", eventId, cause: Redacted.make(cause) } });
 
 class InvalidWebhookSignature extends Data.TaggedError("InvalidWebhookSignature") {}
 export class InvalidDelivery extends Data.TaggedError("InvalidWebhookPayload")<{

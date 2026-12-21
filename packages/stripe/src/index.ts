@@ -14,6 +14,7 @@ import type { StripeAuthenticationAction } from "#payment-method/authentication.
 import { paymentMethods } from "#payment-method/methods.ts";
 import { purchaseProvider } from "#purchase/provider.ts";
 import { errorCode } from "#setup/error.ts";
+import { subscriptionProvider } from "#subscription/provider.ts";
 import { webhookRequest } from "#webhook/events.ts";
 
 export type { StripeAuthenticationAction };
@@ -40,7 +41,7 @@ export function stripe(options: StripeOptions): PaymentProvider<StripeAuthentica
     errorCode,
     validatePrice,
     destination: `${account}:${livemode ? "live" : "test"}`,
-    connect(db, tables, notify) {
+    connect(db, tables, catalog) {
       if (!isStripeApp(tables)) throw new Error("Expected the Stripe billing app");
       const ctx = { db, tables, stripe: client };
       return {
@@ -49,7 +50,8 @@ export function stripe(options: StripeOptions): PaymentProvider<StripeAuthentica
         invoices: invoices.bind(null, tables),
         paymentMethods: paymentMethods.bind(null, tables),
         purchase: purchaseProvider(ctx),
-        webhook: (request) => webhookRequest({ ...ctx, webhook, notify }, request),
+        subscription: subscriptionProvider({ ...ctx, catalog }),
+        webhook: (request, notify) => webhookRequest({ ...ctx, webhook, notify, catalog }, request),
       };
     },
   };

@@ -18,14 +18,13 @@ import type { BillingChoice, Catalog } from "./versions.ts";
 // @lat: [[publishCatalog#Before push]]
 export const publishCatalog = Effect.fnUntraced(function* (
   context: Context,
-  catalog: Catalog,
   options: PublicationApproval,
 ): Effect.fn.Return<
   PublicationResult,
   ApprovalFailed | FeatureConflict | JazzError | JazzWriteRejected | AcceptanceUnknown
 > {
-  const { storage, destination } = context;
-  const preview = yield* previewPlans(context, catalog);
+  const { storage, destination, catalog } = context;
+  const preview = yield* previewPlans(context);
   const request = {
     storage: { type: storage.type, appId: storage.appId },
     destination,
@@ -39,13 +38,13 @@ export const publishCatalog = Effect.fnUntraced(function* (
   const refusals = preview.flatMap((item) => item.refusals);
   if (refusals.length) return { status: "refused", refusals, versions: [] };
   if (approved !== true) return { status: "declined", versions: [] };
-  const versions = yield* publishVersions(context, catalog);
+  const versions = yield* publishVersions(context);
   if (versions.every((row) => row.status === "ready")) return { status: "complete", versions };
   if (versions.some((row) => row.status === "uncertain")) return { status: "uncertain", versions };
   return { status: "partial", versions };
 });
 
-function previewPlans({ db, tables, provider }: Context, { entries }: Catalog) {
+function previewPlans({ db, tables, provider, catalog: { entries } }: Context) {
   return billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const features = yield* readFeatures(tx, tables, entries);
@@ -63,7 +62,7 @@ function previewPlans({ db, tables, provider }: Context, { entries }: Catalog) {
         const retainedVersion = version?.version ?? null;
         const accepted =
           plan.prices && version
-            ? yield* acceptedMappings(tx, version.id, plan.prices, provider.mappings).pipe(
+            ? yield* acceptedMappings(tx, version.id, plan.prices, provider.catalog.mappings).pipe(
                 Effect.catchTag("MappingConflict", (error) => {
                   refusals.push(`Plan "${plan.id}": ${error.message}`);
                   return Effect.succeed([]);
@@ -86,10 +85,12 @@ function previewPlans({ db, tables, provider }: Context, { entries }: Catalog) {
 }
 
 // @lat: [[publishCatalog#Handle partial results and retry]]
-const publishVersions = Effect.fnUntraced(function* (
-  { db, tables, provider }: Context,
-  catalog: Catalog,
-) {
+const publishVersions = Effect.fnUntraced(function* ({
+  db,
+  tables,
+  provider: { catalog: provider },
+  catalog,
+}: Context) {
   const { currency, entries } = catalog;
   const retained = yield* retainCatalog(db, tables, catalog);
   return yield* Effect.forEach(retained, (result, index) =>
@@ -217,7 +218,8 @@ interface Context {
   readonly tables: CatalogApp;
   readonly storage: StorageIdentity;
   readonly destination: string;
-  readonly provider: CatalogProvider;
+  readonly catalog: Catalog;
+  readonly provider: { readonly catalog: CatalogProvider };
 }
 
 interface DisplayResult {

@@ -26,10 +26,7 @@ export const acceptPayment = Effect.fnUntraced(function* <E>(
     return yield* new InvalidPurchase({
       purchaseId,
       planVersionId,
-      reason: {
-        _tag: "MissingPurchase",
-        customerId,
-      },
+      reason: { _tag: "MissingPurchase", customerId },
     });
   const accepted = row.value.acceptedAt !== null;
   yield* evidence.record(tx, accepted);

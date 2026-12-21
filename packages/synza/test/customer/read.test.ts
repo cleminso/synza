@@ -10,23 +10,34 @@ import { getCustomer, listCustomers } from "#customer/read.ts";
 
 import { app, database } from "../jazz/memory.ts";
 import { free } from "./free.ts";
-import { saveCustomer, seedAllocation } from "./save.ts";
+import { customerReadContext, saveCustomer } from "./save.ts";
+
+const assigned = {
+  planId: "free",
+  phase: "assigned" as const,
+  billingStatus: null,
+  scheduledFor: null,
+  currentPeriodStart: null,
+  currentPeriodEnd: null,
+  interval: null,
+  intervalCount: null,
+  cancellationScheduledFor: null,
+};
 
 // @lat: [[customer#Customer summaries]]
 it.effect("get and list show the same effective allowance without writing a reset", () =>
   Effect.gen(function* () {
     const db = yield* database;
-    const missing = yield* getCustomer(db, app, { id: "org" });
+    const missing = yield* getCustomer(customerReadContext(db, app), { id: "org" });
     assert.isNull(missing);
     yield* retainCatalog(db, app, prepareCatalog([free], "usd"));
     const profile = { id: "org", name: "Acme", metadata: { region: "FR" } };
-    const saved = yield* saveCustomer(db, app, profile);
-    yield* seedAllocation(db, app, saved.id, free.id);
+    yield* saveCustomer(db, app, profile, prepareCatalog([free], "usd"));
     const [allocation] = yield* db.all(app.synza_entitlement);
     yield* db.serializableTransaction((tx) =>
       tx.update(app.synza_entitlement, allocation.id, { balance: 0n }),
     );
-    const exhausted = yield* getCustomer(db, app, { id: "org" });
+    const exhausted = yield* getCustomer(customerReadContext(db, app), { id: "org" });
     assert.deepStrictEqual(exhausted?.entitlements, [
       {
         featureId: "credits",
@@ -38,9 +49,10 @@ it.effect("get and list show the same effective allowance without writing a rese
       },
     ]);
     yield* TestClock.adjust("3 days");
-    const customer = yield* getCustomer(db, app, { id: "org" });
+    const customer = yield* getCustomer(customerReadContext(db, app), { id: "org" });
     assert.deepStrictEqual(customer, {
       ...profile,
+      subscriptions: [assigned],
       entitlements: [
         {
           featureId: "credits",
@@ -52,7 +64,7 @@ it.effect("get and list show the same effective allowance without writing a rese
         },
       ],
     });
-    const page = yield* listCustomers(db, app);
+    const page = yield* listCustomers(customerReadContext(db, app));
     assert.deepStrictEqual(page, {
       data: [customer],
       total: 1,
@@ -71,10 +83,13 @@ it.effect("filters on current assignments before counting and paging by public I
     const db = yield* database;
     yield* retainCatalog(db, app, prepareCatalog([free], "usd"));
     for (const id of ["z", "a", "m", "b"]) {
-      const customer = yield* saveCustomer(db, app, { id });
-      if (id !== "b") yield* seedAllocation(db, app, customer.id, free.id);
+      yield* saveCustomer(db, app, { id }, prepareCatalog(id === "b" ? [] : [free], "usd"));
     }
-    const page = yield* listCustomers(db, app, { planIds: ["free", "other"], limit: 1, offset: 1 });
+    const page = yield* listCustomers(customerReadContext(db, app), {
+      planIds: ["free", "other"],
+      limit: 1,
+      offset: 1,
+    });
     assert.deepStrictEqual(
       page.data.map((row) => row.id),
       ["m"],
@@ -86,7 +101,7 @@ it.effect("filters on current assignments before counting and paging by public I
     yield* db.serializableTransaction((tx) =>
       tx.update(app.synza_entitlement, grant.id, { balance: 2n }),
     );
-    const mixed = yield* listCustomers(db, app, { offset: 1, limit: 3 });
+    const mixed = yield* listCustomers(customerReadContext(db, app), { offset: 1, limit: 3 });
     const daily = {
       featureId: "credits",
       kind: "metered",
@@ -95,12 +110,12 @@ it.effect("filters on current assignments before counting and paging by public I
       resetAt: new Date(86400000),
     } as const;
     assert.deepStrictEqual(mixed.data, [
-      { id: "b", entitlements: [] },
-      { id: "m", entitlements: [{ ...daily, remaining: 2n }] },
-      { id: "z", entitlements: [{ ...daily, remaining: 10n }] },
+      { id: "b", subscriptions: [], entitlements: [] },
+      { id: "m", subscriptions: [assigned], entitlements: [{ ...daily, remaining: 2n }] },
+      { id: "z", subscriptions: [assigned], entitlements: [{ ...daily, remaining: 10n }] },
     ]);
     assert.isFalse(mixed.hasMore);
-    const end = yield* listCustomers(db, app, { planIds: [], offset: 10 });
+    const end = yield* listCustomers(customerReadContext(db, app), { planIds: [], offset: 10 });
     assert.deepStrictEqual(end, { data: [], total: 4, hasMore: false, limit: 50, offset: 10 });
     for (const invalid of [
       { limit: 0 },
@@ -108,7 +123,7 @@ it.effect("filters on current assignments before counting and paging by public I
       { offset: -1 },
       { offset: Number.MAX_SAFE_INTEGER + 1 },
     ]) {
-      const error = yield* Effect.flip(listCustomers(db, app, invalid));
+      const error = yield* Effect.flip(listCustomers(customerReadContext(db, app), invalid));
       assert.strictEqual(error._tag, "InvalidCustomerInput");
     }
   }),
@@ -155,11 +170,28 @@ it.effect("filters on assigned Plans even when ineligible, not scheduled or pend
         });
       }),
     );
-    const page = yield* listCustomers(db, app, { planIds: ["pro"] });
+    const page = yield* listCustomers(customerReadContext(db, app), { planIds: ["pro"] });
     assert.strictEqual(page.total, 1);
     assert.isEmpty(page.data[0].entitlements);
+    assert.sameDeepMembers(
+      [...page.data[0].subscriptions],
+      [
+        {
+          ...assigned,
+          planId: "pro",
+          interval: "month",
+          intervalCount: 1,
+          cancellationScheduledFor: cutoff,
+        },
+        { ...assigned, phase: "scheduled", scheduledFor: cutoff },
+      ],
+    );
     for (const planIds of [["free", "extra"], ["unknown"]]) {
-      const empty = yield* listCustomers(db, app, { planIds, limit: 3, offset: 1 });
+      const empty = yield* listCustomers(customerReadContext(db, app), {
+        planIds,
+        limit: 3,
+        offset: 1,
+      });
       assert.deepStrictEqual(empty, { data: [], total: 0, hasMore: false, limit: 3, offset: 1 });
     }
   }),

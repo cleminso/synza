@@ -25,11 +25,7 @@ export function retainedTerms(purchase: SynzaPurchase, version: Option.Option<Sy
   const { id: purchaseId, customerId, planVersionId } = purchase;
   if (Option.isNone(version))
     return Result.fail(
-      new InvalidPurchase({
-        purchaseId,
-        planVersionId,
-        reason: { _tag: "MissingPlanVersion" },
-      }),
+      new InvalidPurchase({ purchaseId, planVersionId, reason: { _tag: "MissingPlanVersion" } }),
     );
   const { planId, prices, priceCurrency: currency } = version.value;
   const price = oneTimePrice(prices);

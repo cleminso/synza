@@ -65,9 +65,9 @@ function push(db: JazzDb, client: Stripe, declaration: Plan = pack) {
       tables: app,
       storage: { type: "memory", appId: "test" },
       destination: "test",
-      provider: catalogProvider(app, client),
+      provider: { catalog: catalogProvider(app, client) },
+      catalog: prepareCatalog([declaration], "usd"),
     },
-    prepareCatalog([declaration], "usd"),
     { approve: () => true },
   );
 }

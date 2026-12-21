@@ -35,7 +35,7 @@ export function diagnosticPayload(input: unknown) {
       break;
     }
     case "checkout.session": {
-      choice("mode", input.mode, ["payment"]);
+      choice("mode", input.mode, ["payment", "subscription"]);
       choice("status", input.status, ["open", "complete", "expired"]);
       choice("payment_status", input.payment_status, ["paid", "unpaid", "no_payment_required"]);
       amount("amount_total", input.amount_total);

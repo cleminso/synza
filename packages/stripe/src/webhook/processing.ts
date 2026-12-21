@@ -25,11 +25,7 @@ export const processWebhook = Effect.fnUntraced(function* <B, F, A = never, E = 
 ) {
   const receipts = tables.synza_stripe_webhook_event;
   const firstObservedAt = yield* DateTime.nowAsDate;
-  const identity = {
-    stripeEventId: event.id,
-    eventType: event.type,
-    stripeResourceId: resourceId,
-  };
+  const identity = { stripeEventId: event.id, eventType: event.type, stripeResourceId: resourceId };
   const receipt = Effect.fnUntraced(function* (tx: JazzTransaction) {
     const rows = yield* tx.all(
       receipts
@@ -59,6 +55,15 @@ export const processWebhook = Effect.fnUntraced(function* <B, F, A = never, E = 
         const row = yield* receipt(tx);
         if (Option.isSome(row) && row.value.status === "processed") return Option.none<B>();
         const result = yield* accept(tx);
+        // An accepted effect can leave other work on this delivery unfinished.
+        if (Predicate.hasProperty(result, "unfinished") && result.unfinished) {
+          yield* recordOutcome(tx, row, {
+            status: "failed",
+            failedAt: yield* DateTime.nowAsDate,
+            lastFailureCode: failureCode(result.unfinished),
+          });
+          return Option.some(result);
+        }
         const processedAt = yield* DateTime.nowAsDate;
         yield* recordOutcome(tx, row, {
           status: "processed",
@@ -137,8 +142,16 @@ export function hasDetachmentReceipt(
 function failureCode(error: unknown) {
   if (Predicate.hasProperty(error, "_tag")) {
     switch (error._tag) {
+      case "SubscriptionUnresolved":
+        if (
+          Predicate.hasProperty(error, "diagnostic") &&
+          (error.diagnostic === "INVALID_EVIDENCE" || error.diagnostic === "ATTRIBUTION")
+        )
+          return error.diagnostic;
+        return "LOCAL_ACCEPTANCE";
       case "StripeReadFailed":
         return "PROVIDER_READ";
+      case "UnhandledWebhook":
       case "PaymentReferenceConflict":
       case "PaymentNotLocated":
       case "PaymentMatchUnresolved":
@@ -149,6 +162,7 @@ function failureCode(error: unknown) {
       case "InvalidPurchase":
         return "ATTRIBUTION";
       case "PaymentMismatch":
+      case "UnresolvedSubscription":
       case "InvalidStripeResponse":
       case "InvalidWebhookPayload":
         return "INVALID_EVIDENCE";
@@ -158,6 +172,7 @@ function failureCode(error: unknown) {
 }
 
 type WebhookTables = Pick<typeof app, "synza_stripe_webhook_event">;
+
 export class UnhandledWebhook extends Data.TaggedError("UnhandledWebhook")<{
   eventId: string;
   domain: "invoice" | "subscription" | "subscription_schedule";

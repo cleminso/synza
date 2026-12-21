@@ -58,7 +58,7 @@ const context = Effect.gen(function* () {
     tables: app,
     storage: { type: "memory", appId: "test" },
     destination: "stripe-test",
-    provider: catalogProvider(app, client),
+    provider: { catalog: catalogProvider(app, client) },
   };
   const select = (id: string) =>
     db.serializableTransaction((tx) =>
@@ -67,7 +67,7 @@ const context = Effect.gen(function* () {
         app,
         catalog,
         id,
-        ctx.provider.mappings,
+        ctx.provider.catalog.mappings,
         id === go.id ? go.prices?.[0] : undefined,
       ),
     );
@@ -84,19 +84,18 @@ it.effect("declines the mixed preview without local or Stripe writes", () =>
       secret: "private",
       backendCredential: () => "private",
     };
-    const result = yield* publishCatalog({ ...ctx, storage }, catalog, {
-      approve: (preview) => {
-        assert.deepStrictEqual(preview.storage, { type: "remote", appId: "test" });
-        assert.lengthOf(preview.plans, 3);
-        for (const item of preview.plans)
-          assert.deepInclude(item, {
-            change: "create",
-            ready: false,
-            retainedVersion: null,
-          });
-        return false;
+    const result = yield* publishCatalog(
+      { ...ctx, storage, catalog },
+      {
+        approve: (preview) => {
+          assert.deepStrictEqual(preview.storage, { type: "remote", appId: "test" });
+          assert.lengthOf(preview.plans, 3);
+          for (const item of preview.plans)
+            assert.deepInclude(item, { change: "create", ready: false, retainedVersion: null });
+          return false;
+        },
       },
-    });
+    );
     assert.strictEqual(result.status, "declined");
     assert.isEmpty(requests);
     const versions = yield* ctx.db.all(app.synza_plan_version);
@@ -112,7 +111,7 @@ it.effect("declines the mixed preview without local or Stripe writes", () =>
 it.effect("publishes both cycles and the pack, then reuses the same offers", () =>
   Effect.gen(function* () {
     const { ctx, requests } = yield* context;
-    const result = yield* publishCatalog(ctx, catalog, { approve });
+    const result = yield* publishCatalog({ ...ctx, catalog }, { approve });
     assert(result.status === "complete");
     // @lat: [[stripe#Catalog publication#Interrupted push]]
     assert.sameDeepMembers(requests, [
@@ -145,13 +144,16 @@ it.effect("publishes both cycles and the pack, then reuses the same offers", () 
       ],
     );
     requests.length = 0;
-    const reused = yield* publishCatalog(ctx, catalog, {
-      approve: (preview) => {
-        for (const item of preview.plans)
-          assert.deepInclude(item, { change: "reuse", ready: true });
-        return true;
+    const reused = yield* publishCatalog(
+      { ...ctx, catalog },
+      {
+        approve: (preview) => {
+          for (const item of preview.plans)
+            assert.deepInclude(item, { change: "reuse", ready: true });
+          return true;
+        },
       },
-    });
+    );
     assert(reused.status === "complete");
     assert(result.status === "complete");
     assert.sameDeepMembers(
@@ -174,7 +176,7 @@ it.effect("creates a new Price when only the billing cycle count changes", () =>
         name: go.name,
         prices: [{ amount: 5, interval: "month", intervalCount }],
       });
-      return publishCatalog(ctx, prepareCatalog([offer], "usd"), { approve });
+      return publishCatalog({ ...ctx, catalog: prepareCatalog([offer], "usd") }, { approve });
     };
     assert.strictEqual((yield* push(1)).status, "complete");
     requests.length = 0;
@@ -196,7 +198,7 @@ it.effect("creates a new Price when only the billing cycle count changes", () =>
 it.effect("reuses compatible cycles only within the same Plan and currency", () =>
   Effect.gen(function* () {
     const { ctx, requests, prices } = yield* context;
-    yield* publishCatalog(ctx, prepareCatalog([go], "usd"), { approve });
+    yield* publishCatalog({ ...ctx, catalog: prepareCatalog([go], "usd") }, { approve });
     requests.length = 0;
     prices.set("1400", { id: "changed" });
     const changed = plan({
@@ -207,7 +209,10 @@ it.effect("reuses compatible cycles only within the same Plan and currency", () 
         { amount: 14, interval: "month", intervalCount: 3 },
       ],
     });
-    const result = yield* publishCatalog(ctx, prepareCatalog([changed], "usd"), { approve });
+    const result = yield* publishCatalog(
+      { ...ctx, catalog: prepareCatalog([changed], "usd") },
+      { approve },
+    );
     assert(result.status === "complete");
     assert.deepStrictEqual(requests, [["POST /v1/prices", { ...quarterly, unit_amount: "1400" }]]);
     const rows = yield* ctx.db.all(
@@ -220,7 +225,10 @@ it.effect("reuses compatible cycles only within the same Plan and currency", () 
     requests.length = 0;
     prices.set("500", { id: "monthly_eur" });
     prices.set("1400", { id: "changed_eur" });
-    const eur = yield* publishCatalog(ctx, prepareCatalog([changed], "eur"), { approve });
+    const eur = yield* publishCatalog(
+      { ...ctx, catalog: prepareCatalog([changed], "eur") },
+      { approve },
+    );
     assert.strictEqual(eur.status, "complete");
     assert.deepStrictEqual(
       requests.map(([path, body]) => [path, body.currency]),
@@ -233,11 +241,8 @@ it.effect("reuses compatible cycles only within the same Plan and currency", () 
     prices.set("500", { id: "other_monthly" });
     prices.set("1400", { id: "other_quarterly" });
     const other = yield* publishCatalog(
-      ctx,
-      prepareCatalog([{ ...changed, id: "other", name: "Other" }], "usd"),
-      {
-        approve,
-      },
+      { ...ctx, catalog: prepareCatalog([{ ...changed, id: "other", name: "Other" }], "usd") },
+      { approve },
     );
     assert.strictEqual(other.status, "complete");
     assert.deepStrictEqual(
@@ -252,7 +257,10 @@ it.effect("publishes a later choice even when the first fails", () =>
   Effect.gen(function* () {
     const { ctx, prices } = yield* context;
     prices.delete("500");
-    const result = yield* publishCatalog(ctx, prepareCatalog([go], "usd"), { approve });
+    const result = yield* publishCatalog(
+      { ...ctx, catalog: prepareCatalog([go], "usd") },
+      { approve },
+    );
     assert(result.status === "partial");
     assert.deepStrictEqual(
       result.versions[0].choices.map((c) => [c.intervalCount, c.ready]),
@@ -273,7 +281,7 @@ it.effect("publishes a later choice even when the first fails", () =>
 it.effect("a rename only updates the mapped Product and cannot revoke readiness", () =>
   Effect.gen(function* () {
     const { ctx, requests, faults } = yield* context;
-    yield* publishCatalog(ctx, packCatalog, { approve });
+    yield* publishCatalog({ ...ctx, catalog: packCatalog }, { approve });
     const [mapping] = yield* ctx.db.all(app.synza_stripe_plan);
     for (const [status, display] of [
       [400, "failed"],
@@ -284,11 +292,8 @@ it.effect("a rename only updates the mapped Product and cannot revoke readiness"
       faults.updateStatus = status;
       requests.length = 0;
       const renamed = yield* publishCatalog(
-        ctx,
-        prepareCatalog([{ ...pack, name: `Credits ${status}` }], "usd"),
-        {
-          approve,
-        },
+        { ...ctx, catalog: prepareCatalog([{ ...pack, name: `Credits ${status}` }], "usd") },
+        { approve },
       );
       assert.strictEqual(renamed.status, "complete");
       // @lat: [[boundaries#Failures and diagnostics]]
@@ -310,11 +315,14 @@ it.effect("a rename only updates the mapped Product and cannot revoke readiness"
       ]);
     }
     requests.length = 0;
-    yield* publishCatalog(ctx, prepareCatalog([{ ...pack, name: "Credits 200" }], "usd"), {
-      approve,
-    });
+    yield* publishCatalog(
+      { ...ctx, catalog: prepareCatalog([{ ...pack, name: "Credits 200" }], "usd") },
+      {
+        approve,
+      },
+    );
     assert.isEmpty(requests);
-    yield* publishCatalog(ctx, packCatalog, { approve });
+    yield* publishCatalog({ ...ctx, catalog: packCatalog }, { approve });
     assert.deepStrictEqual(requests, [
       [`POST /v1/products/${mapping.stripeProductId}`, { name: "Pack" }],
     ]);
@@ -328,7 +336,7 @@ it.effect("a missing Price ID cannot establish readiness", () =>
   Effect.gen(function* () {
     const { ctx, prices } = yield* context;
     prices.set("200", {});
-    const incomplete = yield* publishCatalog(ctx, packCatalog, { approve });
+    const incomplete = yield* publishCatalog({ ...ctx, catalog: packCatalog }, { approve });
     assert.deepInclude(incomplete.versions[0], { status: "uncertain", ready: false });
     const mappings = yield* ctx.db.all(app.synza_stripe_plan);
     const activity = yield* ctx.db.all(app.synza_activity_log);
@@ -342,7 +350,7 @@ it.effect("keeps ready cycles selectable and retries only missing choices", () =
   Effect.gen(function* () {
     const { ctx, select, prices, requests } = yield* context;
     prices.delete("1200");
-    const partial = yield* publishCatalog(ctx, catalog, { approve });
+    const partial = yield* publishCatalog({ ...ctx, catalog }, { approve });
     assert.strictEqual(partial.status, "partial");
     // @lat: [[boundaries#Failures and diagnostics]]
     const failed = partial.versions.find((v) => v.planId === go.id);
@@ -377,23 +385,26 @@ it.effect("keeps ready cycles selectable and retries only missing choices", () =
     assert.deepInclude(monthly, { stripePriceId: "monthly", billingIntervalCount: 1 });
     prices.set("1200", { id: "quarterly" });
     requests.length = 0;
-    const recovered = yield* publishCatalog(ctx, catalog, {
-      approve: (preview) => {
-        assert.deepInclude(preview.plans[1], {
-          change: "reuse",
-          ready: false,
-          retainedVersion: 1n,
-        });
-        assert.deepStrictEqual(
-          preview.plans[1].choices.map((c) => [c.intervalCount, c.ready]),
-          [
-            [1, true],
-            [3, false],
-          ],
-        );
-        return true;
+    const recovered = yield* publishCatalog(
+      { ...ctx, catalog },
+      {
+        approve: (preview) => {
+          assert.deepInclude(preview.plans[1], {
+            change: "reuse",
+            ready: false,
+            retainedVersion: 1n,
+          });
+          assert.deepStrictEqual(
+            preview.plans[1].choices.map((c) => [c.intervalCount, c.ready]),
+            [
+              [1, true],
+              [3, false],
+            ],
+          );
+          return true;
+        },
       },
-    });
+    );
     assert.strictEqual(recovered.status, "complete");
     assert.deepStrictEqual(
       requests.filter(([path]) => path.includes("/v1/prices")),

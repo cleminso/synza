@@ -23,6 +23,8 @@ import type { PurchaseKey } from "#purchase/input.ts";
 import { getPurchase, listPurchases, purchase } from "#purchase/operations.ts";
 import type { PurchaseInput, PurchaseSummary, PurchaseList } from "#purchase/operations.ts";
 import type { PurchaseResult } from "#purchase/response.ts";
+import type { RenewalInput, SubscribeInput, SubscribeResult } from "#subscription/api.ts";
+import { cancel, resume, subscribe } from "#subscription/operations.ts";
 
 import type { BillingContext } from "./context.ts";
 import { InvalidConfiguration, resolveOptions } from "./options.ts";
@@ -80,26 +82,17 @@ function application<const O extends SynzaOptions>(input: O) {
     options,
     ready: () => runtime.ready,
     close: () => runtime.close,
-    publishCatalog: (approval: PublicationApproval) =>
-      run((ctx) =>
-        publishCatalog(
-          {
-            db: ctx.db,
-            tables: ctx.tables,
-            storage: ctx.storage,
-            destination: ctx.destination,
-            provider: ctx.provider.catalog,
-          },
-          ctx.catalog,
-          approval,
-        ),
-      ),
+    publishCatalog: (approval: PublicationApproval) => run((ctx) => publishCatalog(ctx, approval)),
     upsertCustomer: (input: CustomerInput) => run((ctx) => upsertCustomer(ctx, input)),
-    getCustomer: (input: CustomerIdInput) => run((ctx) => getCustomer(ctx.db, ctx.tables, input)),
-    listCustomers: (input?: CustomerQuery) =>
-      run((ctx) => listCustomers(ctx.db, ctx.tables, input)),
-    deleteCustomer: (input: CustomerIdInput) =>
-      run((ctx) => deleteCustomer(ctx.db, ctx.tables, input, ctx.provider.customer)),
+    getCustomer: (input: CustomerIdInput) => run((ctx) => getCustomer(ctx, input)),
+    listCustomers: (input?: CustomerQuery) => run((ctx) => listCustomers(ctx, input)),
+    deleteCustomer: (input: CustomerIdInput) => run((ctx) => deleteCustomer(ctx, input)),
+    subscribe: (
+      input: SubscribeInput<PlanId>,
+    ): Effect.Effect<SubscribeResult<ActionOf<O>>, SynzaError> =>
+      run((ctx) => subscribe(ctx, input)),
+    cancel: (input: RenewalInput<PlanId>) => run((ctx) => cancel(ctx, input)),
+    resume: (input: RenewalInput<PlanId>) => run((ctx) => resume(ctx, input)),
     purchase: (
       input: PurchaseInput<PlanId>,
     ): Effect.Effect<PurchaseResult<ActionOf<O>>, SynzaError> => run((ctx) => purchase(ctx, input)),
@@ -112,9 +105,9 @@ function application<const O extends SynzaOptions>(input: O) {
     listPurchases: (input: FinancialPage): Effect.Effect<PurchaseList, SynzaError> =>
       run((ctx) => listPurchases(ctx, input)),
     check: (input: Usage<FeatureId> & { readonly required?: number }) =>
-      run((ctx) => check(ctx.db, ctx.tables, ctx.plans, input)),
+      run((ctx) => check(ctx, input)),
     report: (input: Usage<FeatureId> & { readonly amount?: number }) =>
-      run((ctx) => report(ctx.db, ctx.tables, ctx.plans, input)),
+      run((ctx) => report(ctx, input)),
     handler: (request: Request) =>
       run((ctx) => handleRequest(ctx, request)).pipe(
         Effect.catch((error) => Effect.succeed(errorResponse(error))),
@@ -132,6 +125,9 @@ function promises<O extends SynzaOptions>(billing: EffectBilling<O>) {
     getCustomer: promise(billing.getCustomer),
     listCustomers: promise(billing.listCustomers),
     deleteCustomer: promise(billing.deleteCustomer),
+    subscribe: promise(billing.subscribe),
+    cancel: promise(billing.cancel),
+    resume: promise(billing.resume),
     purchase: promise(billing.purchase),
     getPurchase: promise(billing.getPurchase),
     listPurchases: promise(billing.listPurchases),

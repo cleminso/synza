@@ -9,7 +9,7 @@ import type { BillingContext } from "#setup/context.ts";
 
 // @lat: [[customer#List payment methods]]
 export const listPaymentMethods = Effect.fnUntraced(function* (
-  { db, tables, provider }: Pick<BillingContext, "db" | "tables" | "provider">,
+  { db, tables, provider }: BillingContext,
   raw: FinancialPage,
 ) {
   const page = yield* readPage(raw);

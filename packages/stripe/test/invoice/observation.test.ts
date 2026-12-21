@@ -189,10 +189,7 @@ it.effect("conflicting owners cannot transfer an Invoice", () =>
     );
     for (const stripeCustomerId of ["cus_other", "cus_one"]) {
       yield* db.serializableTransaction((tx) =>
-        tx.insert(app.synza_stripe_customer, {
-          customerId: other.id,
-          stripeCustomerId,
-        }),
+        tx.insert(app.synza_stripe_customer, { customerId: other.id, stripeCustomerId }),
       );
       yield* Effect.flip(deliver("invoice.updated", 2, { customer: stripeCustomerId }));
       assert.deepStrictEqual(yield* db.all(invoices), original);
@@ -293,9 +290,9 @@ it("keeps both accepted notifications when subsequent provider work fails", asyn
         const operations = provider.connect(...args);
         return {
           ...operations,
-          webhook: Effect.fnUntraced(function* (first: Request) {
-            yield* operations.webhook(first);
-            yield* operations.webhook(request("invoice.updated", 2, { total: 25 }));
+          webhook: Effect.fnUntraced(function* (first, notify) {
+            yield* operations.webhook(first, notify);
+            yield* operations.webhook(request("invoice.updated", 2, { total: 25 }), notify);
             return yield* Effect.fail({ _tag: "StripeReadFailed" });
           }),
         };
@@ -303,7 +300,7 @@ it("keeps both accepted notifications when subsequent provider work fails", asyn
     },
     on: {
       "*": ({ event }) => {
-        totals.push(event.payload.invoice.total);
+        if (event.name === "invoice.updated") totals.push(event.payload.invoice.total);
       },
     },
   });
@@ -353,7 +350,7 @@ it("accepts before notification, waits for both handlers and isolates failures",
       },
       "*": ({ event }) => {
         calls.push(event);
-        if (event.payload.invoice.total === -100n) {
+        if (event.name === "invoice.updated" && event.payload.invoice.total === -100n) {
           wildcard.openUnsafe();
           return Effect.runPromise(finish.await).then(() => {
             throw new Error("private wildcard failure");
@@ -425,7 +422,7 @@ it.effect(
         provider: stripe({ client, account: "acct_one", livemode: false, webhookSecret: secret }),
         on: {
           "*": ({ event }) => {
-            changes.push(event.payload.invoice.description);
+            if (event.name === "invoice.updated") changes.push(event.payload.invoice.description);
           },
         },
       });
@@ -524,13 +521,14 @@ const setup = Effect.fnUntraced(function* (provided?: JazzDb) {
     return handleWebhook(
       {
         db: storage,
-        notify: (event) =>
-          Effect.sync(() => {
-            accepted.push(event);
-          }),
         tables: app,
         stripe: client,
+        notify: ({ invoice }) =>
+          Effect.sync(() => {
+            accepted.push(invoice);
+          }),
         webhook: { secret, livemode: false, account: "acct_one" },
+        catalog: { currency: "usd", entries: [] },
       },
       body,
       signature,

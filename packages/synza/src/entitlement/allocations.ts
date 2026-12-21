@@ -21,14 +21,10 @@ export const entitlementSummaries = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: AllocationTables,
   customerIds: string[],
+  assignments: readonly Assignment[],
   now: Date,
 ) {
-  const grants = yield* tx.all(
-    tables.synza_entitlement
-      .where({ customerId: { in: customerIds } })
-      .include({ subscription: true, purchase: true }),
-  );
-  const rows = yield* effectiveAllocations(tx, tables, grants, now);
+  const rows = yield* effectiveAllocations(tx, tables, customerIds, assignments, now);
   const summaries = new Map<string, EntitlementSummary[]>();
   for (const { customerId, id: _id, start: _start, ...summary } of rows) {
     const group = summaries.get(customerId);
@@ -42,29 +38,33 @@ export const entitlementSummaries = Effect.fnUntraced(function* (
 export const effectiveAllocations = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: AllocationTables,
-  allocations: readonly Allocation[],
+  customerIds: string[],
+  assignments: readonly Assignment[],
   now: Date,
   feature?: SynzaFeature,
 ) {
-  // A missing relation is not evidence of termination. Keep it for source validation.
-  const current: Allocation[] = [];
+  const purchases = yield* tx.all(
+    tables.synza_entitlement
+      .where({
+        customerId: { in: customerIds },
+        subscriptionId: null,
+        ...(feature && { featureId: feature.id }),
+      })
+      .include({ purchase: true }),
+  );
+  const current: Allocation[] = purchases.map((row) => ({ ...row, subscription: null }));
+  for (const subscription of assignments) {
+    for (const grant of subscription.allocations)
+      current.push({ ...grant, subscription, purchase: null });
+  }
+  if (!current.length) return [];
   const planVersionIds = new Set<string>();
   const featureIds = new Set<string>();
-  for (const allocation of allocations) {
-    const { subscription, purchaseId, customerId } = allocation;
-    if (
-      subscription &&
-      purchaseId === null &&
-      subscription.customerId === customerId &&
-      subscription.endedAt !== null &&
-      subscription.endedAt <= now
-    )
-      continue;
-    current.push(allocation);
+  for (const allocation of current) {
+    const { subscription } = allocation;
     if (!feature) featureIds.add(allocation.featureId);
     if (subscription) planVersionIds.add(subscription.planVersionId);
   }
-  if (!current.length) return [];
 
   let definitions: readonly SynzaFeature[];
   if (feature) definitions = [feature];
@@ -313,10 +313,9 @@ type AllocationTables = Pick<
   typeof app,
   "synza_entitlement" | "synza_feature" | "synza_plan_feature" | "synza_plan_version"
 >;
+type Assignment = SynzaSubscription & { readonly allocations: readonly SynzaEntitlement[] };
 type Allocation = SynzaEntitlement & {
   readonly purchase: SynzaPurchase | null;
   readonly subscription: SynzaSubscription | null;
 };
-type Inclusion = SynzaPlanFeature & {
-  readonly planVersion: Pick<SynzaPlanVersion, "id"> | null;
-};
+type Inclusion = SynzaPlanFeature & { readonly planVersion: Pick<SynzaPlanVersion, "id"> | null };

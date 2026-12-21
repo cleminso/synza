@@ -12,6 +12,8 @@ export function errorCode(error: unknown): SynzaErrorCode | undefined {
     case "InvalidWebhookSignature":
       return "INVALID_INPUT";
     case "PaymentDispatchUnknown":
+    case "SubscriptionUnresolved":
+    case "StaleObservation":
     case "PaymentMismatch":
     case "PaymentNotLocated":
     case "PaymentMatchUnresolved":

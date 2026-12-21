@@ -10,21 +10,22 @@ import {
   Schema,
   SchemaIssue,
 } from "effect";
-import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
+import type { JazzTransaction } from "jazz-tools/effect";
 
 import type { Plan } from "#catalog/declarations.ts";
 import { requireCustomerId } from "#customer/read.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 import type { app } from "#jazz/bindings/jazz.generated.ts";
+import type { BillingStore } from "#setup/context.ts";
 
 import { effectiveAllocations } from "./allocations.ts";
 import type { MeteredAllocation } from "./allocations.ts";
 
+type UsageContext = BillingStore & { readonly plans: readonly Plan[] };
+
 // @lat: [[entitlement#Check Feature access]]
 export const check = Effect.fnUntraced(function* (
-  db: JazzDb,
-  tables: Tables,
-  plans: readonly Plan[],
+  { db, tables, plans }: UsageContext,
   input: unknown,
 ) {
   const request = yield* decodeCheck(input);
@@ -37,9 +38,7 @@ export const check = Effect.fnUntraced(function* (
 
 // @lat: [[entitlement#Report access or usage]]
 export const report = Effect.fnUntraced(function* (
-  db: JazzDb,
-  tables: Tables,
-  plans: readonly Plan[],
+  { db, tables, plans }: UsageContext,
   input: unknown,
 ) {
   const request = yield* decodeReport(input);
@@ -83,12 +82,19 @@ const allowance = Effect.fnUntraced(function* (
     return { kind: declared.value.kind, hasAllocation: false, units: [], remaining: 0n };
   }
 
-  const grants = yield* tx.all(
-    tables.synza_entitlement
-      .where({ customerId: ownerId, featureId: feature.value.id })
-      .include({ subscription: true, purchase: true }),
+  const assignments = yield* tx.all(
+    tables.synza_subscription
+      .where({ customerId: ownerId, phase: "accepted", endedAt: null })
+      .include({ allocations: tables.synza_entitlement.where({ featureId: feature.value.id }) }),
   );
-  const allocations = yield* effectiveAllocations(tx, tables, grants, now, feature.value);
+  const allocations = yield* effectiveAllocations(
+    tx,
+    tables,
+    [ownerId],
+    assignments,
+    now,
+    feature.value,
+  );
 
   const units: MeteredAllocation[] = [];
   let remaining = 0n;
@@ -123,11 +129,7 @@ function* deductions(units: MeteredAllocation[], amount: bigint) {
   }
 }
 
-const recurringOrder = Order.Struct({
-  resetAt: Order.Date,
-  start: Order.Date,
-  id: Order.String,
-});
+const recurringOrder = Order.Struct({ resetAt: Order.Date, start: Order.Date, id: Order.String });
 
 const target = { customerId: Schema.NonEmptyString, featureId: Schema.NonEmptyString };
 const quantity = Schema.optional(Schema.Int.check(Schema.isGreaterThan(0)));
@@ -152,6 +154,7 @@ function usageInput<Fields extends Schema.Struct.Fields>(fields: Fields) {
 type Tables = Pick<
   typeof app,
   | "synza_customer"
+  | "synza_subscription"
   | "synza_feature"
   | "synza_entitlement"
   | "synza_plan_feature"

@@ -2,10 +2,14 @@
 import { Data, DateTime, Effect, Equal, Option, Record, Redacted, Result, Schema } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
+import type { Offer } from "#catalog/selection.ts";
+import type { Catalog } from "#catalog/versions.ts";
 import { AcceptanceUnknown, billingTransaction } from "#jazz/billingTransaction.ts";
 import type { app, SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
+import { notifyCustomer } from "#notifications.ts";
 import type { CustomerAssociation, CustomerDeletion, CustomerProvider } from "#provider.ts";
-import type { BillingContext } from "#setup/context.ts";
+import type { BillingStore, CustomerContext } from "#setup/context.ts";
+import { activateDefaults } from "#subscription/activation.ts";
 
 import { customerId, customerInput, decodeCustomerId, metadata } from "./input.ts";
 import { MissingCustomer, publicCustomer } from "./read.ts";
@@ -13,23 +17,29 @@ import type { Customer } from "./read.ts";
 
 // @lat: [[customer#Create or update a Customer]]
 export const upsertCustomer = Effect.fn("upsertCustomer")(function* (
-  ctx: Pick<BillingContext, "db" | "tables"> & {
+  ctx: CustomerContext & {
+    readonly catalog: Catalog;
     readonly provider: { readonly customer: CustomerProvider };
   },
   input: CustomerInput,
 ) {
   const { upsertProviderCustomer, ...profile } = yield* decodeUpsert(input);
-  const customer = yield* acceptCustomer(ctx.db, ctx.tables, profile);
+  const { customer, activated } = yield* acceptCustomer(ctx.db, ctx.tables, profile, ctx.catalog);
+  if (activated) yield* notifyCustomer(ctx, customer.id);
   if (upsertProviderCustomer) yield* ctx.provider.customer.sync(customer);
   return yield* publicCustomer(customer);
 });
 
 // @lat: [[customerLifecycle#Delete acceptance]]
 export const deleteCustomer = Effect.fnUntraced(function* <E>(
-  db: JazzDb,
-  tables: DeleteTables,
+  {
+    db,
+    tables,
+    provider: { customer: provider },
+  }: BillingStore & {
+    readonly provider: { readonly customer: CustomerDeletion<E> };
+  },
   input: unknown,
-  provider: CustomerDeletion<E>,
 ) {
   const { id } = yield* decodeCustomerId(input);
   const target = tables.synza_customer.where({ customerId: id }).select("id");
@@ -91,8 +101,9 @@ export const deleteCustomer = Effect.fnUntraced(function* <E>(
 // @lat: [[customerLifecycle#Save acceptance]]
 export const acceptCustomer = Effect.fnUntraced(function* (
   db: JazzDb,
-  tables: SaveTables,
+  tables: typeof app,
   profile: Customer,
+  catalog: Catalog,
 ) {
   const target = tables.synza_customer.where({ customerId: profile.id });
   let boundId: string | undefined;
@@ -105,7 +116,7 @@ export const acceptCustomer = Effect.fnUntraced(function* (
       }
       // A retry may adopt a concurrent creation, but not a replacement Customer.
       boundId = previous?.id;
-      return yield* saveProfile(tx, tables, profile, previous);
+      return yield* saveProfile(tx, tables, profile, previous, catalog);
     }),
   ).pipe(
     Effect.catchTag("AcceptanceUnknown", (cause) =>
@@ -117,9 +128,11 @@ export const acceptCustomer = Effect.fnUntraced(function* (
 // @lat: [[customer#Create or update a Customer]]
 export const saveProfile = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: SaveTables,
+  tables: typeof app,
   input: Customer,
   previous: SynzaCustomer | undefined,
+  catalog: Catalog,
+  explicit?: Offer,
 ) {
   const fields = {
     name: (input.name ?? previous?.name) || null,
@@ -135,7 +148,7 @@ export const saveProfile = Effect.fnUntraced(function* (
     const updated = { ...previous, ...fields };
     if (!Equal.equals(previous, updated))
       yield* tx.update(tables.synza_customer, previous.id, fields);
-    return updated;
+    return { customer: updated, activated: false };
   }
   const customer = yield* tx.insert(tables.synza_customer, { customerId: input.id, ...fields });
   const recordedAt = yield* DateTime.nowAsDate;
@@ -145,7 +158,8 @@ export const saveProfile = Effect.fnUntraced(function* (
     recordedAt,
     details: {},
   });
-  return customer;
+  const defaults = yield* activateDefaults(tx, tables, catalog, customer.id, recordedAt, explicit);
+  return { customer, activated: defaults.size > 0, defaults };
 });
 
 // @lat: [[customer#Delete a Customer]]
@@ -199,6 +213,11 @@ interface DeleteTarget {
   readonly customerId: string;
   readonly association: Option.Option<CustomerAssociation>;
 }
-type SaveTables = Pick<typeof app, "synza_customer" | "synza_activity_log">;
-type DeleteTables = SaveTables &
-  Pick<typeof app, "synza_subscription" | "synza_purchase" | "synza_entitlement">;
+type DeleteTables = Pick<
+  typeof app,
+  | "synza_customer"
+  | "synza_activity_log"
+  | "synza_subscription"
+  | "synza_purchase"
+  | "synza_entitlement"
+>;

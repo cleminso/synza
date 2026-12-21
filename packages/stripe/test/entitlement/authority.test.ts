@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Effect, Result } from "effect";
+import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import type { JazzDb } from "jazz-tools/effect";
 
@@ -12,6 +12,8 @@ import { retainCatalog } from "../../../synza/src/catalog/retention.ts";
 import { prepareCatalog } from "../../../synza/src/catalog/versions.ts";
 import { deleteCustomer } from "../../../synza/src/customer/operations.ts";
 import { check, report } from "../../../synza/src/entitlement/usage.ts";
+import { executeSubscribe } from "../../../synza/src/subscription/operations.ts";
+import { freeSelectionContext } from "../../../synza/test/customer/free.ts";
 import { saveCustomer, seedAllocation } from "../../../synza/test/customer/save.ts";
 import { authorityClients } from "../../../synza/test/jazz/authority.ts";
 import { beforeFirstCommit } from "../../../synza/test/jazz/beforeFirstCommit.ts";
@@ -37,25 +39,22 @@ it.effect("two clients advance a due period once and see each other's deductions
   Effect.gen(function* () {
     const { left, right } = yield* clients;
     const spend = { ...target, amount: 10 };
-    const initialReport = yield* report(right, app, [], { ...target, amount: 60 });
-    assert.deepStrictEqual(initialReport, {
-      success: true,
-      consumed: 60n,
-    });
+    const initialReport = yield* report(
+      { db: right, tables: app, plans: [] },
+      { ...target, amount: 60 },
+    );
+    assert.deepStrictEqual(initialReport, { success: true, consumed: 60n });
     const [before] = yield* left.all(app.synza_entitlement);
     assert.strictEqual(before.balance, 40n);
     yield* TestClock.adjust("1 day");
     const nextResetAt = new Date(2 * 86400000);
-    const leftReport = yield* report(left, app, [], spend);
+    const leftReport = yield* report({ db: left, tables: app, plans: [] }, spend);
     assert.deepStrictEqual(leftReport, { success: true, consumed: 10n });
-    const rightAccess = yield* check(right, app, [], target);
-    assert.deepStrictEqual(rightAccess, {
-      allowed: true,
-      balance: { remaining: 90n },
-    });
+    const rightAccess = yield* check({ db: right, tables: app, plans: [] }, target);
+    assert.deepStrictEqual(rightAccess, { allowed: true, balance: { remaining: 90n } });
     const rightEntitlements = yield* right.all(app.synza_entitlement);
     assert.deepStrictEqual(rightEntitlements, [{ ...before, balance: 90n, nextResetAt }]);
-    const rightReport = yield* report(right, app, [], spend);
+    const rightReport = yield* report({ db: right, tables: app, plans: [] }, spend);
     assert.deepStrictEqual(rightReport, { success: true, consumed: 10n });
     const leftEntitlements = yield* left.all(app.synza_entitlement);
     assert.deepStrictEqual(leftEntitlements, [{ ...before, balance: 80n, nextResetAt }]);
@@ -66,25 +65,22 @@ it.effect("two clients advance a due period once and see each other's deductions
 it.effect("a conflict across reset uses a fresh clock and preserves the new deduction", () =>
   Effect.gen(function* () {
     const { left, right } = yield* clients;
-    yield* report(left, app, [], { ...target, amount: 60 });
+    yield* report({ db: left, tables: app, plans: [] }, { ...target, amount: 60 });
     const compete = Effect.gen(function* () {
       yield* TestClock.adjust("1 day");
-      const competingReport = yield* report(right, app, [], target);
-      assert.deepStrictEqual(competingReport, {
-        success: true,
-        consumed: 1n,
-      });
+      const competingReport = yield* report({ db: right, tables: app, plans: [] }, target);
+      assert.deepStrictEqual(competingReport, { success: true, consumed: 1n });
     });
-    const result = yield* report(beforeFirstCommit(left, compete), app, [], {
-      ...target,
-      amount: 10,
-    });
+    const result = yield* report(
+      { db: beforeFirstCommit(left, compete), tables: app, plans: [] },
+      {
+        ...target,
+        amount: 10,
+      },
+    );
     assert.deepStrictEqual(result, { success: true, consumed: 10n });
-    const access = yield* check(right, app, [], target);
-    assert.deepStrictEqual(access, {
-      allowed: true,
-      balance: { remaining: 89n },
-    });
+    const access = yield* check({ db: right, tables: app, plans: [] }, target);
+    assert.deepStrictEqual(access, { allowed: true, balance: { remaining: 89n } });
   }),
 );
 
@@ -93,16 +89,22 @@ it.effect("a competing Customer deletion prevents a stale deduction", () =>
   Effect.gen(function* () {
     const { left, right } = yield* clients;
     const remove = deleteCustomer(
-      right,
-      app,
-      { id: "org" },
       {
-        readAssociation: () => Effect.succeedNone,
-        deleteRemote: () => Effect.die("Unlinked Customer"),
-        removeRecords: () => Effect.void,
+        db: right,
+        tables: app,
+        provider: {
+          customer: {
+            readAssociation: () => Effect.succeedNone,
+            deleteRemote: () => Effect.die("Unlinked Customer"),
+            removeRecords: () => Effect.void,
+          },
+        },
       },
+      { id: "org" },
     ).pipe(Effect.asVoid);
-    const error = yield* Effect.flip(report(beforeFirstCommit(left, remove), app, [], target));
+    const error = yield* Effect.flip(
+      report({ db: beforeFirstCommit(left, remove), tables: app, plans: [] }, target),
+    );
     assert.strictEqual(error._tag, "MissingCustomer");
     const entitlements = yield* right.all(app.synza_entitlement);
     assert.deepStrictEqual(entitlements, []);
@@ -113,32 +115,112 @@ it.effect("a competing Customer deletion prevents a stale deduction", () =>
 it.effect("clients cannot overspend or grant access after accepted revocation", () =>
   Effect.gen(function* () {
     const { left, right } = yield* clients;
-    yield* report(left, app, [], { ...target, amount: 90 });
+    yield* report({ db: left, tables: app, plans: [] }, { ...target, amount: 90 });
     const spend = { ...target, amount: 7 };
     const competing = Effect.gen(function* () {
-      const rightReport = yield* report(right, app, [], spend);
+      const rightReport = yield* report({ db: right, tables: app, plans: [] }, spend);
       assert.deepStrictEqual(rightReport, { success: true, consumed: 7n });
     });
-    const leftReport = yield* report(beforeFirstCommit(left, competing), app, [], spend);
-    assert.deepStrictEqual(leftReport, {
-      success: false,
-      consumed: 0n,
-    });
-    const beforeRevocation = yield* check(right, app, [], target);
-    assert.deepStrictEqual(beforeRevocation, {
-      allowed: true,
-      balance: { remaining: 3n },
-    });
+    const leftReport = yield* report(
+      { db: beforeFirstCommit(left, competing), tables: app, plans: [] },
+      spend,
+    );
+    assert.deepStrictEqual(leftReport, { success: false, consumed: 0n });
+    const beforeRevocation = yield* check({ db: right, tables: app, plans: [] }, target);
+    assert.deepStrictEqual(beforeRevocation, { allowed: true, balance: { remaining: 3n } });
     const [assignment] = yield* left.all(app.synza_subscription);
     yield* left.serializableTransaction((tx) =>
       tx.update(app.synza_subscription, assignment.id, { eligibility: "ineligible" }),
     );
-    const afterRevocation = yield* check(right, app, [], target);
+    const afterRevocation = yield* check({ db: right, tables: app, plans: [] }, target);
     assert.deepStrictEqual(afterRevocation, { allowed: false, balance: null });
-    const deniedReport = yield* report(right, app, [], target);
+    const deniedReport = yield* report({ db: right, tables: app, plans: [] }, target);
     assert.deepStrictEqual(deniedReport, { success: false, consumed: 0n });
     const entitlements = yield* left.all(app.synza_entitlement);
     assert.strictEqual(entitlements[0].balance, 3n);
+  }),
+);
+
+// @lat: [[authorization#Host boundary]]
+it.effect.each(["identical", "competing", "recreated"] as const)(
+  "preserves the authorized source across a retry with a %s selection",
+  (scenario) =>
+    Effect.gen(function* () {
+      const { left, right } = yield* clients;
+      const catalog = prepareCatalog(
+        [plan({ id: "a", group: "base" }), plan({ id: "b", group: "base" })],
+        "usd",
+      );
+      yield* retainCatalog(right, app, catalog);
+      const select = (db: JazzDb, planId: string) =>
+        executeSubscribe(freeSelectionContext(db, app, catalog), { customerId: "org", planId });
+      const compete = Effect.gen(function* () {
+        if (scenario === "recreated") {
+          yield* deleteCustomer(
+            {
+              db: right,
+              tables: app,
+              provider: {
+                customer: {
+                  readAssociation: () => Effect.succeedNone,
+                  deleteRemote: () => Effect.die("Unlinked Customer"),
+                  removeRecords: () => Effect.void,
+                },
+              },
+            },
+            { id: "org" },
+          );
+          yield* saveCustomer(right, app, { id: "org" });
+        }
+        assert.deepStrictEqual(yield* select(right, "a"), { status: "accepted", paymentUrl: null });
+      });
+      const selection = select(
+        beforeFirstCommit(left, compete),
+        scenario === "competing" ? "b" : "a",
+      );
+      if (scenario === "identical")
+        assert.deepStrictEqual(yield* selection, { status: "accepted", paymentUrl: null });
+      else assert.include(yield* Effect.flip(selection), { code: "CONFLICT" });
+      const rows = yield* right.all(
+        app.synza_subscription.where({ endedAt: null }).include({ planVersion: true }),
+      );
+      assert.deepStrictEqual(
+        rows.map((row) => row.planVersion?.planId),
+        ["a"],
+      );
+      const events = yield* right.all(app.synza_activity_log);
+      assert.lengthOf(
+        events.filter((row) => row.kind.startsWith("subscription.")),
+        1,
+      );
+    }),
+);
+
+// @lat: [[customer#Free defaults]]
+it.effect("concurrent identical HTTP Starts create one assignment and keep accepted usage", () =>
+  Effect.gen(function* () {
+    const { left, right } = yield* authorityClients({ app, permissions });
+    const catalog = prepareCatalog([free], "usd");
+    yield* retainCatalog(left, app, catalog);
+    const start = (db: JazzDb) =>
+      executeSubscribe(
+        freeSelectionContext(db, app, catalog),
+        { customerId: "org", planId: free.id },
+        { id: "org" },
+      );
+    const accepted = { status: "accepted", paymentUrl: null } as const;
+    const winner = Effect.gen(function* () {
+      assert.deepStrictEqual(yield* start(right), accepted);
+      const result = yield* report({ db: right, tables: app, plans: [] }, { ...target, amount: 8 });
+      assert.deepStrictEqual(result, { success: true, consumed: 8n });
+    });
+    assert.deepStrictEqual(yield* start(beforeFirstCommit(left, winner)), accepted);
+    assert.lengthOf(yield* left.all(app.synza_customer), 1);
+    assert.lengthOf(yield* left.all(app.synza_subscription), 1);
+    assert.lengthOf(yield* left.all(app.synza_activity_log), 2);
+    assert.deepStrictEqual((yield* check({ db: left, tables: app, plans: [] }, target)).balance, {
+      remaining: 92n,
+    });
   }),
 );
 
@@ -153,33 +235,18 @@ it.effect.each(["replacement", "report"] as const)(
         group: "base",
         includes: [credits({ limit: 5, reset: "day" })],
       });
-      const [version] = yield* retainCatalog(right, app, prepareCatalog([next], "usd"));
-      const { planVersionId } = Result.getOrThrow(version);
+      const catalog = prepareCatalog([next], "usd");
+      yield* retainCatalog(right, app, catalog);
       const [original] = yield* right.all(app.synza_entitlement);
-      const [source] = yield* right.all(app.synza_subscription);
-      const replace = (db: JazzDb) =>
-        db.serializableTransaction((tx) =>
-          Effect.gen(function* () {
-            yield* tx.update(app.synza_subscription, source.id, { endedAt: new Date(0) });
-            const assignment = yield* tx.insert(app.synza_subscription, {
-              customerId: source.customerId,
-              planVersionId,
-              phase: "accepted",
-              eligibility: "eligible",
-              activatedAt: new Date(0),
-            });
-            yield* tx.insert(app.synza_entitlement, {
-              customerId: source.customerId,
-              featureId: original.featureId,
-              subscriptionId: assignment.id,
-              limit: 5n,
-              balance: 5n,
-              nextResetAt: original.nextResetAt,
-            });
-          }),
-        );
+      const replace = Effect.fnUntraced(function* (db: JazzDb) {
+        const result = yield* executeSubscribe(freeSelectionContext(db, app, catalog), {
+          customerId: "org",
+          planId: next.id,
+        });
+        assert.deepStrictEqual(result, { status: "accepted", paymentUrl: null });
+      });
       const spend = Effect.fnUntraced(function* (db: JazzDb) {
-        const result = yield* report(db, app, [], { ...target, amount: 7 });
+        const result = yield* report({ db, tables: app, plans: [] }, { ...target, amount: 7 });
         assert.deepStrictEqual(
           result,
           first === "report" ? { success: true, consumed: 7n } : { success: false, consumed: 0n },
@@ -187,11 +254,8 @@ it.effect.each(["replacement", "report"] as const)(
       });
       if (first === "replacement") yield* spend(beforeFirstCommit(left, replace(right)));
       else yield* replace(beforeFirstCommit(right, spend(left)));
-      const access = yield* check(left, app, [], target);
-      assert.deepStrictEqual(access, {
-        allowed: true,
-        balance: { remaining: 5n },
-      });
+      const access = yield* check({ db: left, tables: app, plans: [] }, target);
+      assert.deepStrictEqual(access, { allowed: true, balance: { remaining: 5n } });
       const entitlements = yield* right.all(app.synza_entitlement);
       assert.lengthOf(entitlements, 2);
       assert.deepInclude(entitlements, { ...original, balance: first === "report" ? 93n : 100n });

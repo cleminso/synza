@@ -1,14 +1,12 @@
 /* Verify Stripe deliveries and route supported events. */
 import { Effect } from "effect";
 
-import type { Notify } from "synza/provider";
-
 import { invoiceEvent } from "#invoice/provider.ts";
 import { methodEvent } from "#payment-method/methods.ts";
 import { purchaseEvent } from "#purchase/provider.ts";
-import type { StripeContext } from "#setup/context.ts";
+import type { WebhookContext } from "#setup/context.ts";
+import { subscriptionEvent } from "#subscription/events.ts";
 
-import { UnhandledWebhook } from "./processing.ts";
 import {
   verifyDelivery,
   decodeResource,
@@ -17,7 +15,7 @@ import {
 } from "./verification.ts";
 import type { WebhookConfig } from "./verification.ts";
 
-type Context = StripeContext & { readonly webhook: WebhookConfig; readonly notify: Notify };
+type Context = WebhookContext & { readonly webhook: WebhookConfig };
 
 // @lat: [[webhookProcessing#Delivery verification]]
 export const webhookRequest = Effect.fnUntraced(function* (ctx: Context, request: Request) {
@@ -53,8 +51,7 @@ export const handleWebhook = Effect.fnUntraced(function* (
     });
   if (route.kind === "checkout.session" && resource.mode !== "payment") {
     if (resource.mode === "setup") return;
-    if (resource.mode === "subscription")
-      return yield* new UnhandledWebhook({ eventId, domain: "subscription" });
+    if (resource.mode === "subscription") return yield* subscriptionEvent(ctx, event, resource.id);
     return yield* new InvalidDelivery({ reason: { _tag: "CheckoutMode", eventId } });
   }
 
@@ -66,10 +63,11 @@ export const handleWebhook = Effect.fnUntraced(function* (
       return yield* invoiceEvent(ctx, event, resource.id, route.operation);
     case "subscription":
     case "subscription_schedule":
-      return yield* new UnhandledWebhook({ eventId, domain: route.kind });
+      return yield* subscriptionEvent(ctx, event, resource.id);
     case "checkout.session":
     case "payment_intent":
-      return yield* purchaseEvent(ctx, event, route.kind, resource.id);
+      yield* purchaseEvent(ctx, event, route.kind, resource.id);
+      return;
   }
 });
 

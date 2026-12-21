@@ -7,7 +7,7 @@ import type { app, SynzaPlanFeature, SynzaPlanVersion } from "#jazz/bindings/jaz
 
 import type { Plan } from "./declarations.ts";
 import { findVersion, sameBillingChoice } from "./versions.ts";
-import type { BillingChoice, Catalog } from "./versions.ts";
+import type { BillingChoice, Catalog, CatalogEntry } from "./versions.ts";
 
 // @lat: [[catalog#Publish and update Plans#Purchase selection]]
 export const selectOffer = Effect.fnUntraced(function* (
@@ -21,20 +21,31 @@ export const selectOffer = Effect.fnUntraced(function* (
   const entry = entries.find(({ plan }) => plan.id === planId);
   if (!entry) return Option.none();
   const { prices } = entry.plan;
-  const requested = choice ?? (prices?.length === 1 ? prices[0] : undefined);
-  if (prices ? !requested || !prices.some((price) => sameBillingChoice(price, requested)) : choice)
+  if (!prices)
+    return choice ? Option.none() : Option.fromNullishOr(yield* selectFreeOffer(tx, tables, entry));
+  const requested = choice ?? (prices.length === 1 ? prices[0] : undefined);
+  if (!requested || !prices.some((price) => sameBillingChoice(price, requested)))
     return Option.none();
+  const terms = yield* selectPaidTerms(tx, tables, entry, requested, mappings);
+  if (!terms) return Option.none();
+  return Option.some(yield* loadOffer(tx, tables, entry.plan, terms.version, [terms.mapping]));
+});
+
+// @lat: [[catalog#Publish and update Plans#Purchase selection]]
+export const selectPaidTerms = Effect.fnUntraced(function* (
+  tx: BillingReads,
+  tables: CatalogTables,
+  entry: CatalogEntry,
+  requested: BillingChoice,
+  mappings: AcceptedMappings,
+) {
+  const { prices } = entry.plan;
+  if (!prices) return;
   const version = yield* findVersion(tx, tables, entry);
-  if (Option.isNone(version)) return Option.none();
-  const selected: PriceMapping[] = [];
-  if (prices && requested) {
-    const accepted = yield* acceptedMappings(tx, version.value.id, prices, mappings);
-    const mapping = accepted.find((row) => sameBillingChoice(row, requested));
-    if (!mapping) return Option.none();
-    selected.push(mapping);
-  }
-  const offer = yield* loadOffer(tx, tables, entry.plan, version.value, selected);
-  return Option.some(offer);
+  if (Option.isNone(version)) return;
+  const accepted = yield* acceptedMappings(tx, version.value.id, prices, mappings);
+  const mapping = accepted.find((row) => sameBillingChoice(row, requested));
+  if (mapping) return { version: version.value, mapping };
 });
 
 // @lat: [[catalog#Choose default Plans]]
@@ -42,16 +53,25 @@ export const selectFreeDefaults = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: CatalogTables,
   { entries }: Catalog,
+  explicit?: Offer,
 ) {
-  const offers: Offer[] = [];
+  const offers: Offer[] = explicit ? [explicit] : [];
   for (const entry of entries) {
-    if (!entry.plan.default || entry.plan.prices) continue;
-    const version = yield* findVersion(tx, tables, entry);
-    if (Option.isNone(version)) continue;
-    const offer = yield* loadOffer(tx, tables, entry.plan, version.value, []);
-    offers.push(offer);
+    if (!entry.plan.default || (explicit && entry.plan.group === explicit.plan.group)) continue;
+    const offer = yield* selectFreeOffer(tx, tables, entry);
+    if (offer) offers.push(offer);
   }
   return offers;
+});
+
+export const selectFreeOffer = Effect.fnUntraced(function* (
+  tx: BillingReads,
+  tables: CatalogTables,
+  entry: CatalogEntry,
+) {
+  if (entry.plan.prices) return;
+  const version = yield* findVersion(tx, tables, entry);
+  if (Option.isSome(version)) return yield* loadOffer(tx, tables, entry.plan, version.value, []);
 });
 
 // @lat: [[catalog#Publish and update Plans#Purchase selection]]
@@ -124,7 +144,7 @@ export type AcceptedMappings = (
   planVersionId: string,
 ) => Effect.Effect<readonly PriceMapping[], JazzError | MappingConflict>;
 
-interface Offer {
+export interface Offer {
   readonly mappings: readonly PriceMapping[];
   readonly planVersion: SynzaPlanVersion;
   readonly inclusions: readonly SynzaPlanFeature[];

@@ -3,14 +3,19 @@ import type { Effect, Option, Schema } from "effect";
 import type { CreateJazzOptions } from "jazz-tools/backend";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
-import type { SynzaErrorCode } from "./api/publicError.ts";
+import type { CheckoutDestinations } from "./api/destinations.ts";
+import type { SynzaError, SynzaErrorCode } from "./api/publicError.ts";
 import type { Price } from "./catalog/declarations.ts";
 import type { CatalogProvider } from "./catalog/publication.ts";
+import type { Catalog } from "./catalog/versions.ts";
 import type { InvoiceSummary } from "./invoice/list.ts";
 import type { app, SynzaCustomer } from "./jazz/bindings/jazz.generated.ts";
 import type { Notify } from "./notifications.ts";
 import type { PaymentMethodSummary } from "./payment-method/list.ts";
 import type { PurchaseProvider } from "./purchase/operations.ts";
+import type { ReplacementTerms } from "./subscription/activation.ts";
+import type { SubscribeResult } from "./subscription/api.ts";
+import type { Observations } from "./subscription/read.ts";
 
 export interface PaymentAction {
   readonly type: string;
@@ -23,7 +28,11 @@ export interface PaymentProvider<Action extends PaymentAction> {
   readonly permissions: CreateJazzOptions["permissions"];
   readonly destination: string;
   readonly validatePrice: (planId: string, price: Price) => void;
-  readonly connect: (db: JazzDb, tables: typeof app, notify: Notify) => ProviderOperations<Action>;
+  readonly connect: (
+    db: JazzDb,
+    tables: typeof app,
+    catalog: Catalog,
+  ) => ProviderOperations<Action>;
   readonly errorCode: (error: unknown) => SynzaErrorCode | undefined;
 }
 
@@ -44,8 +53,101 @@ interface ProviderOperations<Action extends PaymentAction> {
     customerId: string,
   ) => Effect.Effect<ReadonlyArray<PaymentMethodSummary>, Failure>;
   readonly purchase: PurchaseProvider<Action, Failure>;
-  readonly webhook: (request: Request) => Effect.Effect<void, Failure>;
+  readonly subscription: SubscriptionProvider<Action>;
+  readonly webhook: (request: Request, notify: Notify) => Effect.Effect<void, Failure>;
 }
+
+type SelectionOutcome<Action> =
+  | SubscribeResult<Action>
+  | { readonly status: "unknown" }
+  | { readonly status: "closed" }
+  | { readonly status: "payment_required" }
+  | {
+      readonly status: "open";
+      readonly paymentUrl: string | null;
+      readonly destinations: CheckoutDestinations | null;
+    };
+
+type PaidSelection<Action> = Effect.Effect<
+  { readonly outcome: SelectionOutcome<Action>; readonly changed: string | undefined },
+  Failure
+>;
+
+export interface Agreement {
+  readonly assignmentId: string;
+  readonly customerId: string;
+  readonly selection: {
+    readonly current: { readonly id: string; readonly phase: "pending" | "scheduled" } | undefined;
+    readonly requestedVersionId: string | undefined;
+  };
+  readonly notify: Notify;
+}
+
+/** Capture the binding in the admission transaction. Run the request only after acceptance. */
+type Renewal = Effect.Effect<Effect.Effect<RenewalEvidence, Failure | SynzaError>, Failure>;
+
+export type { ReplacementTerms };
+
+export type StartRoute =
+  | { readonly route: "direct" }
+  | { readonly route: "checkout"; readonly destinations: CheckoutDestinations };
+
+export interface SubscriptionProvider<Action = PaymentAction> {
+  readonly replace: (
+    tx: JazzTransaction,
+    assignmentId: string,
+    customerId: string,
+    target: ReplacementTerms,
+  ) => Effect.Effect<PaidSelection<Action>, Failure>;
+  readonly continueChange: (
+    tx: JazzTransaction,
+    assignmentId: string,
+    customerId: string,
+    selectionId: string,
+    timing: ReplacementTerms["timing"],
+  ) => Effect.Effect<PaidSelection<Action>, Failure>;
+  readonly cancel: (tx: JazzTransaction, agreement: Agreement) => Renewal;
+  readonly resume: (
+    tx: JazzTransaction,
+    agreement: Agreement,
+    replacementTiming?: ReplacementTerms["timing"],
+  ) => Renewal;
+  readonly hasPendingMutation: (
+    tx: JazzTransaction,
+    assignmentId: string,
+    customerId: string,
+  ) => Effect.Effect<boolean, Failure>;
+  readonly canStartDirect: (customer: string) => Effect.Effect<boolean, Failure>;
+  readonly bindStart: (
+    tx: JazzTransaction,
+    selectionId: string,
+    owner: CustomerAssociation,
+    priceId: string,
+    route: StartRoute,
+  ) => Effect.Effect<PaidSelection<Action>, Failure>;
+  readonly continueStart: (
+    tx: JazzTransaction,
+    selectionId: string,
+    customerId: string,
+  ) => Effect.Effect<PaidSelection<Action>, Failure>;
+  readonly observations: Observations;
+}
+export interface RenewalEvidence {
+  readonly changed: string | undefined;
+  readonly outcome: "end" | "clear" | "terminated" | "unknown" | "refused";
+}
+export {
+  checkRenewalIdentity,
+  reserveEndSelection,
+  acceptConfirmedEnd,
+  closePendingSelection,
+  confirmRenewalSelection,
+  acceptLifecycle,
+  acceptStart,
+  reserveReplacement,
+  acceptTermination,
+  assessEligibility,
+} from "./subscription/activation.ts";
 
 export interface CustomerAssociation {
   readonly mappingId: string;
@@ -67,6 +169,7 @@ export interface CustomerDeletion<E> {
 }
 
 export interface CustomerProvider extends CustomerDeletion<Failure> {
+  readonly associate: (customer: SynzaCustomer) => Effect.Effect<CustomerAssociation, Failure>;
   readonly sync: (customer: SynzaCustomer) => Effect.Effect<void, Failure>;
 }
 
@@ -84,7 +187,7 @@ export type {
   PublicationTarget,
   PublicationError,
 } from "./catalog/publication.ts";
-export type { BillingChoice } from "./catalog/versions.ts";
+export type { BillingChoice, Catalog } from "./catalog/versions.ts";
 export type { CheckoutDestinations } from "./api/destinations.ts";
 export { acceptPayment } from "./purchase/acceptance.ts";
 export { purchaseTerms, type PurchaseTerms } from "./purchase/terms.ts";

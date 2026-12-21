@@ -62,6 +62,25 @@ it.effect(
     }),
 );
 
+// @lat: [[webhook#Supported events]]
+it.effect("Stripe Customer edits update payment preference without changing host profiles", () =>
+  Effect.gen(function* () {
+    const { db, send, list } = yield* observed();
+    const profile = db.one(app.synza_customer.where({ customerId: "org" }));
+    const before = yield* profile;
+    yield* send("payment_method.attached", 1, card);
+    yield* send("customer.updated", 2, {
+      object: "customer",
+      id: "cus_org",
+      name: "Stripe name",
+      email: "stripe@example.test",
+      invoice_settings: { default_payment_method: card.id },
+    });
+    assert.deepStrictEqual(yield* profile, before);
+    assert.isTrue((yield* list)[0].isDefault);
+  }),
+);
+
 // @lat: [[customer#Observe saved payment methods]]
 it.effect("preference and instrument snapshots advance independently without Stripe reads", () =>
   Effect.gen(function* () {
@@ -219,10 +238,12 @@ it.effect(
       const [mapping] = yield* right.all(app.synza_stripe_customer.where({ customerId: org.id }));
       assert.deepInclude(mapping, { stripeCustomerId: "cus_org", observedDefaultMethodId: "pm_a" });
       yield* deleteCustomer(
-        left,
-        app,
+        {
+          db: left,
+          tables: app,
+          provider: { customer: customerProvider({ db: left, tables: app, stripe }) },
+        },
         { id: "org" },
-        customerProvider({ db: left, tables: app, stripe }),
       );
       const replacement = yield* saveCustomer(left, app, { id: "org" });
       yield* preference(20, "pm_late");
@@ -276,7 +297,14 @@ const observed = Effect.fnUntraced(function* (provided?: JazzDb) {
     });
     const signature = stripe.webhooks.generateTestHeaderString({ payload, secret: webhook.secret });
     return handleWebhook(
-      { db: storage, tables: app, stripe, webhook, notify: () => Effect.void },
+      {
+        db: storage,
+        tables: app,
+        stripe,
+        webhook,
+        notify: () => Effect.die("Payment observations must not trigger host notifications"),
+        catalog: { currency: "usd", entries: [] },
+      },
       payload,
       signature,
     );

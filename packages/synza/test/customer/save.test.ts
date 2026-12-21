@@ -1,11 +1,14 @@
 import { assert, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Redacted } from "effect";
+import { Deferred, Effect, Fiber, Predicate, Redacted } from "effect";
 import { JazzError } from "jazz-tools/effect";
 import type { JazzDb } from "jazz-tools/effect";
 
 import { toSynzaError } from "#api/error.ts";
+import { retainCatalog } from "#catalog/retention.ts";
+import { prepareCatalog } from "#catalog/versions.ts";
 
 import { app, database } from "../jazz/memory.ts";
+import { free } from "./free.ts";
 import { saveCustomer } from "./save.ts";
 
 const profile = { id: "org", name: "Acme", email: "a@example.org", metadata: { a: "1" } };
@@ -48,12 +51,7 @@ it.effect("preserves omitted fields, replaces metadata and clears supplied field
       metadata: Object.assign(Object.create(null), { b: "2" }),
     });
     assert.deepStrictEqual(updated, { ...created, metadata: { b: "2" } });
-    const cleared = yield* saveCustomer(db, app, {
-      id: "org",
-      name: "",
-      email: "",
-      metadata: {},
-    });
+    const cleared = yield* saveCustomer(db, app, { id: "org", name: "", email: "", metadata: {} });
     assert.deepStrictEqual(cleared, {
       id: created.id,
       customerId: "org",
@@ -130,10 +128,7 @@ it.effect.each([false, true])("rechecks a competing profile write (existing=%s)"
       saveCustomer(gate.paused, app, { id: "org", name: "First" }),
     );
     yield* gate.staged;
-    const winner = yield* saveCustomer(db, app, {
-      id: "org",
-      email: "winner@example.org",
-    });
+    const winner = yield* saveCustomer(db, app, { id: "org", email: "winner@example.org" });
     yield* gate.resume;
     const accepted = yield* Fiber.join(first);
     assert.deepInclude(accepted, { id: winner.id, name: "First", email: "winner@example.org" });
@@ -174,29 +169,35 @@ function billingState(db: JazzDb) {
 }
 
 // @lat: [[customerLifecycle#Save acceptance]]
-it.effect("rolls back Customer creation on activity failure", () =>
-  Effect.gen(function* () {
-    const db = yield* database;
-    const before = yield* billingState(db);
-    const failure = new JazzError({ operation: "insert", cause: "activity unavailable" });
-    const failing: JazzDb = {
-      ...db,
-      serializableTransaction: (body) =>
-        db.serializableTransaction((tx) =>
-          body({
-            ...tx,
-            insert: (table, data, options) =>
-              table._table === app.synza_activity_log._table
-                ? Effect.fail(failure)
-                : tx.insert(table, data, options),
-          }),
-        ),
-    };
-    const error = yield* Effect.flip(saveCustomer(failing, app, profile));
-    const after = yield* billingState(db);
-    assert.strictEqual(error, failure);
-    assert.deepStrictEqual(after, before);
-  }),
+it.effect.each(["customer.created", "subscription.activated"])(
+  "rolls back Customer creation on %s failure",
+  (kind) =>
+    Effect.gen(function* () {
+      const db = yield* database;
+      const catalog = prepareCatalog([free], "usd");
+      yield* retainCatalog(db, app, catalog);
+      const before = yield* billingState(db);
+      const failure = new JazzError({ operation: "insert", cause: "activity unavailable" });
+      const failing: JazzDb = {
+        ...db,
+        serializableTransaction: (body) =>
+          db.serializableTransaction((tx) =>
+            body({
+              ...tx,
+              insert: (table, data, options) =>
+                table._table === app.synza_activity_log._table &&
+                Predicate.hasProperty(data, "kind") &&
+                data.kind === kind
+                  ? Effect.fail(failure)
+                  : tx.insert(table, data, options),
+            }),
+          ),
+      };
+      const error = yield* Effect.flip(saveCustomer(failing, app, profile, catalog));
+      const after = yield* billingState(db);
+      assert.strictEqual(error, failure);
+      assert.deepStrictEqual(after, before);
+    }),
 );
 
 // @lat: [[customerLifecycle#Save acceptance]]

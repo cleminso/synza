@@ -1,37 +1,38 @@
 /* Authenticate browser commands and forward raw webhook requests to the configured provider. */
-import { Effect } from "effect";
+import { Effect, Unify } from "effect";
 
-import { decodeUpsert } from "#customer/operations.ts";
-import type { Customer } from "#customer/read.ts";
-import { readRequest } from "#purchase/input.ts";
-import type { PurchaseRequest } from "#purchase/input.ts";
-import { executePurchase } from "#purchase/operations.ts";
+import { notify, notifyCustomer } from "#notifications.ts";
+import { purchaseCommand } from "#purchase/http.ts";
 import type { BillingContext } from "#setup/context.ts";
+import { subscriptionCommands } from "#subscription/http.ts";
 
-import { approveCheckout } from "./destinations.ts";
 import { failure } from "./error.ts";
 import { errors, SynzaError } from "./publicError.ts";
 
-export type Identify = (command: {
-  readonly request: Request;
-  readonly action: "purchase";
-  readonly input: PurchaseRequest;
-}) => Customer | null | Promise<Customer | null>;
+const clientCommands = [...subscriptionCommands, purchaseCommand];
 
 // @lat: [[billingApi#Client commands]]
 export const handleRequest = Effect.fnUntraced(function* (ctx: BillingContext, request: Request) {
   const url = new URL(request.url);
   const root = ctx.basePath === "/" ? "" : ctx.basePath;
   const webhook = url.pathname === `${root}/webhook`;
-  if (!webhook && url.pathname !== `${root}/api/purchase`)
-    return yield* Effect.fail(new SynzaError("NOT_FOUND"));
-  if (request.method !== "POST") return yield* Effect.fail(new SynzaError("METHOD_NOT_ALLOWED"));
 
   // @lat: [[webhookProcessing#Delivery verification]]
   if (webhook) {
-    yield* ctx.provider.webhook(request);
+    if (request.method !== "POST") return yield* Effect.fail(new SynzaError("METHOD_NOT_ALLOWED"));
+    // @lat: [[webhook#Handler execution]]
+    yield* ctx.provider.webhook(request, ({ changed, invoice }) =>
+      Effect.gen(function* () {
+        if (changed) yield* notifyCustomer(ctx, changed);
+        if (invoice) yield* notify(ctx.on, invoice);
+      }),
+    );
     return new Response(null, { status: 204 });
   }
+
+  const command = clientCommands.find(({ path }) => url.pathname === `${root}${path}`);
+  if (!command) return yield* Effect.fail(new SynzaError("NOT_FOUND"));
+  if (request.method !== "POST") return yield* Effect.fail(new SynzaError("METHOD_NOT_ALLOWED"));
 
   // @lat: [[authorization#Host boundary#HTTP controls]]
   if (request.headers.has("Cookie")) {
@@ -50,43 +51,12 @@ export const handleRequest = Effect.fnUntraced(function* (ctx: BillingContext, r
     try: () => request.json(),
     catch: () => new SynzaError("INVALID_INPUT"),
   });
-  const input = yield* readRequest(body);
-  const { profile, destinations } = yield* authorize(ctx, request, input);
-  const result = yield* executePurchase(
-    ctx,
-    { ...input, customerId: profile.id },
-    destinations,
-    profile,
-  );
+  const result = yield* command.execute(ctx, request, body);
   // @lat: [[billingApi#Shared representations]]
-  const output = yield* ctx
-    .purchaseResponse(result)
-    .pipe(Effect.mapError((cause) => failure("INTERNAL_ERROR", cause)));
+  const output = yield* Unify.unify(command.response(ctx)(result)).pipe(
+    Effect.mapError((cause) => failure("INTERNAL_ERROR", cause)),
+  );
   return Response.json(output);
-});
-
-// @lat: [[customer#Identify HTTP requests]]
-const authorize = Effect.fnUntraced(function* (
-  ctx: BillingContext,
-  request: Request,
-  input: PurchaseRequest,
-) {
-  const { identify } = ctx;
-  if (!identify) return yield* Effect.fail(new SynzaError("UNAUTHENTICATED"));
-  const destinations = yield* approveCheckout(ctx.destinations, input);
-  const customer = yield* Effect.tryPromise({
-    try: async () => identify({ request, action: "purchase", input: { ...input } }),
-    catch: (error) =>
-      error instanceof SynzaError && error.code === "FORBIDDEN"
-        ? new SynzaError("FORBIDDEN")
-        : failure("INTERNAL_ERROR", error),
-  });
-  if (!customer) return yield* Effect.fail(new SynzaError("UNAUTHENTICATED"));
-  const { id, email, name, metadata } = customer;
-  if (input.customerId !== undefined && input.customerId !== id)
-    return yield* Effect.fail(new SynzaError("FORBIDDEN"));
-  const profile = yield* decodeUpsert({ id, email, name, metadata });
-  return { profile, destinations };
 });
 
 // @lat: [[billingApi#Shared errors]]

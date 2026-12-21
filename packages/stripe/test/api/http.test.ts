@@ -1,9 +1,14 @@
+import { createJazz, memory } from "jazz-tools/backend";
 import { expect, it, vi } from "vitest";
 
 import { apiVersion, stripe } from "@synza/stripe";
 import { createSynza, SynzaError } from "synza";
 import { plan } from "synza/catalog";
 
+import { app } from "#jazz/bindings/jazz.generated.ts";
+import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
+
+import { free } from "../../../synza/test/customer/free.ts";
 import { stripeClient } from "../customer/client.ts";
 import { customerWithDefault } from "../payment-method/card.ts";
 
@@ -77,7 +82,9 @@ it("rejects missing identification and sanitizes host failures", async () => {
     },
   });
   try {
-    expect((await anonymous.handler(command("purchase"))).status).toBe(401);
+    for (const action of ["purchase", "subscribe", "cancel", "resume"]) {
+      expect((await anonymous.handler(command(action))).status).toBe(401);
+    }
     expect((await billing.handler(command("purchase"))).status).toBe(401);
     expect((await billing.handler(command("purchase", { planId: "denied" }))).status).toBe(403);
     for (const planId of ["other", "defect"]) {
@@ -144,6 +151,7 @@ it("creates only for an admitted Purchase and refreshes the original profile on 
   let name = "First";
   let creates = 0;
   let charges = 0;
+  const setups: string[] = [];
   const payment = {
     object: "payment_intent",
     id: "pi_org",
@@ -184,10 +192,16 @@ it("creates only for an admitted Purchase and refreshes the original profile on 
       }
     }),
   });
+  const jazz = createJazz({ app, permissions, store: memory() });
   const billing = createSynza({
-    ...config,
+    storage: { type: "host", load: () => ({ jazz, app }) },
     provider,
-    plans: [plan({ id: "pack", allowQuantity: true, prices: [{ amount: 2 }] })],
+    plans: [plan({ id: "pack", allowQuantity: true, prices: [{ amount: 2 }] }), free],
+    on: {
+      "customer.updated": ({ payload }) => {
+        setups.push(...payload.subscriptions.map((row) => row.planId));
+      },
+    },
     identify: () => ({
       ...customer,
       name,
@@ -204,7 +218,17 @@ it("creates only for an admitted Purchase and refreshes the original profile on 
     expect((await send({ ...intent, quantity: 500_000 })).status).toBe(400);
     expect(creates).toBe(0);
     expect(await billing.getCustomer(customer)).toBeNull();
+    expect(await jazz.db.all(app.synza_subscription)).toEqual([]);
+    expect(await jazz.db.all(app.synza_entitlement)).toEqual([]);
+    expect(await jazz.db.all(app.synza_activity_log)).toEqual([]);
+    expect(setups).toEqual([]);
     expect(await (await send(intent)).json()).toMatchObject({ code: "OUTCOME_UNKNOWN" });
+    // @lat: [[customer#Free defaults]]
+    expect(setups).toEqual(["free"]);
+    const usage = { customerId: customer.id, featureId: "credits" };
+    expect(await billing.report(usage)).toEqual({ success: true, consumed: 1n });
+    const assignments = await jazz.db.all(app.synza_subscription);
+    const grants = await jazz.db.all(app.synza_entitlement);
     expect(await billing.getCustomer(customer)).toMatchObject({ name, email: "a@example.com" });
     expect(charges).toBe(0);
     expect((await send(intent)).status).toBe(200);
@@ -219,8 +243,13 @@ it("creates only for an admitted Purchase and refreshes the original profile on 
     }
     expect(creates).toBe(2);
     expect(charges).toBe(1);
+    expect(setups).toEqual(["free"]);
+    expect((await billing.check(usage)).balance).toEqual({ remaining: 9n });
+    expect(await jazz.db.all(app.synza_subscription)).toEqual(assignments);
+    expect(await jazz.db.all(app.synza_entitlement)).toEqual(grants);
   } finally {
     await billing.close();
+    await jazz.close();
   }
 });
 

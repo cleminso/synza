@@ -15,7 +15,7 @@ export class ChangedCustomer extends Data.TaggedError("ChangedCustomer")<{ custo
 export class PurchaseConflict extends Data.TaggedError("PurchaseConflict")<{
   purchaseId: string;
 }> {}
-export class PaymentRequired extends Data.TaggedError("PaymentRequired")<{ purchaseId: string }> {}
+export class PaymentRequired extends Data.TaggedError("PaymentRequired")<{ purchaseId?: string }> {}
 
 export class PreparationUnknown extends Data.TaggedError("PurchaseOutcomeUnknown")<{
   customerId: string;

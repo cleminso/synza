@@ -2,8 +2,8 @@
 import { Predicate, Result, Schema, SchemaIssue } from "effect";
 import type { BackendCredential, Jazz } from "jazz-tools/backend";
 
+import type { Identify } from "#api/authorization.ts";
 import { destinationOrigin } from "#api/destinations.ts";
-import type { Identify } from "#api/http.ts";
 import { decodePlans } from "#catalog/declarations.ts";
 import type { DecodedPlans, Plan } from "#catalog/declarations.ts";
 import type { app } from "#jazz/bindings/jazz.generated.ts";
@@ -81,11 +81,7 @@ const Storage = Schema.Union([
   }),
   Schema.Struct({ type: Schema.Literal("memory") }),
   Schema.Struct({ type: Schema.Literal("sqlite"), path: nonBlank }),
-  Schema.Struct({
-    ...remote,
-    secret: nonBlank,
-    backendCredential: Schema.optional(Schema.Never),
-  }),
+  Schema.Struct({ ...remote, secret: nonBlank, backendCredential: Schema.optional(Schema.Never) }),
   Schema.Struct({
     ...remote,
     secret: Schema.optional(Schema.Never),

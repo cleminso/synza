@@ -43,12 +43,14 @@ function errorCode(
         return errorCode(Redacted.value(error.cause), providerCode);
       return "INTERNAL_ERROR";
     case "PurchaseOutcomeUnknown":
+    case "UnresolvedSubscription":
     case "UncertainSave":
     case "AcceptanceUnknown":
       return "OUTCOME_UNKNOWN";
     case "JazzError":
       return "SERVICE_UNAVAILABLE";
     case "ChangedCustomer":
+    case "SubscriptionConflict":
     case "PurchaseConflict":
     case "CustomerConflict":
     case "FeatureConflict":

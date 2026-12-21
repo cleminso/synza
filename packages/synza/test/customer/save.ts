@@ -1,18 +1,30 @@
 import { DateTime, Effect, Option } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 
+import { prepareCatalog } from "#catalog/versions.ts";
 import { acceptCustomer, decodeUpsert } from "#customer/operations.ts";
 import { firstResetAt } from "#entitlement/period.ts";
 import type { app } from "#jazz/bindings/jazz.generated.ts";
+import type { Observations } from "#subscription/read.ts";
+
+const observations: Observations = () => Effect.succeed(new Map());
+export const localSubscriptions = { observations };
+
+export const customerReadContext = (db: JazzDb, tables: typeof app) => ({
+  db,
+  tables,
+  provider: { subscription: localSubscriptions },
+});
 
 export const saveCustomer = Effect.fnUntraced(function* (
   db: JazzDb,
   tables: typeof app,
   input: unknown,
+  catalog = prepareCatalog([], "usd"),
 ) {
   const { upsertProviderCustomer, ...profile } = yield* decodeUpsert(input);
   if (upsertProviderCustomer) return yield* Effect.die("Use upsertCustomer for provider sync");
-  return yield* acceptCustomer(db, tables, profile);
+  return (yield* acceptCustomer(db, tables, profile, catalog)).customer;
 });
 
 export const seedAllocation = Effect.fnUntraced(function* (

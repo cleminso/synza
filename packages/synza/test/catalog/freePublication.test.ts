@@ -17,8 +17,10 @@ const context = Effect.gen(function* () {
     tables: app,
     destination: "test",
     provider: {
-      mappings: () => Effect.die("Free Plans need no mappings"),
-      publish: () => Effect.die("Free Plans need no provider publication"),
+      catalog: {
+        mappings: () => Effect.die("Free Plans need no mappings"),
+        publish: () => Effect.die("Free Plans need no provider publication"),
+      },
     },
     storage: { type: "memory", appId: "test" },
   };
@@ -30,7 +32,7 @@ it.effect("publishes and reuses approved Free terms without provider calls", () 
   Effect.gen(function* () {
     const ctx = yield* context;
     const catalog = prepareCatalog([free], "usd");
-    const result = yield* publishCatalog(ctx, catalog, { approve });
+    const result = yield* publishCatalog({ ...ctx, catalog }, { approve });
     const [stored] = yield* ctx.db.all(app.synza_plan_version.where({ planId: free.id }));
     assert.deepStrictEqual(result, {
       status: "complete",
@@ -45,16 +47,19 @@ it.effect("publishes and reuses approved Free terms without provider calls", () 
         },
       ],
     });
-    const reused = yield* publishCatalog(ctx, catalog, {
-      approve: (preview) => {
-        assert.deepInclude(preview.plans[0], {
-          change: "reuse",
-          ready: true,
-          retainedVersion: 1n,
-        });
-        return true;
+    const reused = yield* publishCatalog(
+      { ...ctx, catalog },
+      {
+        approve: (preview) => {
+          assert.deepInclude(preview.plans[0], {
+            change: "reuse",
+            ready: true,
+            retainedVersion: 1n,
+          });
+          return true;
+        },
       },
-    });
+    );
     assert.deepStrictEqual(reused, result);
     const activity = yield* ctx.db.all(app.synza_activity_log);
     assert.isEmpty(activity);
@@ -70,7 +75,10 @@ it.effect("identifies the Plan, Feature and conflicting unit without overwriting
     assert.deepInclude(retained, { featureId: "credits", kind: "metered", unit: "credit" });
     const tokens = feature({ id: "credits", kind: "metered", unit: "token" });
     const other = plan({ id: "other", includes: [tokens({ limit: 1, reset: "day" })] });
-    const result = yield* publishCatalog(ctx, prepareCatalog([other], "usd"), { approve });
+    const result = yield* publishCatalog(
+      { ...ctx, catalog: prepareCatalog([other], "usd") },
+      { approve },
+    );
     assert(result.status === "refused");
     const [reason] = result.refusals;
     assert.include(reason, other.id);
@@ -92,12 +100,15 @@ it.effect("rechecks retained Features after approval without accepting conflicti
     const other = plan({ id: "other", includes: [tokens({ limit: 1, reset: "day" })] });
     const preview = yield* Deferred.make<(approve: boolean) => void>();
     const pending = yield* Effect.forkChild(
-      publishCatalog(ctx, prepareCatalog([other], "usd"), {
-        approve: () =>
-          new Promise<boolean>((resolve) => {
-            Deferred.doneUnsafe(preview, Effect.succeed(resolve));
-          }),
-      }),
+      publishCatalog(
+        { ...ctx, catalog: prepareCatalog([other], "usd") },
+        {
+          approve: () =>
+            new Promise<boolean>((resolve) => {
+              Deferred.doneUnsafe(preview, Effect.succeed(resolve));
+            }),
+        },
+      ),
     );
     const decide = yield* Deferred.await(preview);
     yield* retainCatalog(ctx.db, app, prepareCatalog([free], "usd"));
