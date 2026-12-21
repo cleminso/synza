@@ -1,5 +1,5 @@
 /* Resolve the existing payment continuation for a verified unpaid initial invoice. */
-import { Effect, Result, Schema } from "effect";
+import { Effect, Predicate, Result, Schema } from "effect";
 import type Stripe from "stripe";
 
 import { authenticationAction } from "#payment-method/authentication.ts";
@@ -12,7 +12,10 @@ export const resolveInvoicePayment = Effect.fnUntraced(function* (
   invoice: Stripe.Invoice,
   stripeCustomerId: string,
 ) {
-  if (!validId(invoice.id)) return yield* invalidResponse("invoice", "invoice identity");
+  if (invoice?.object !== "invoice" || !validId(invoice.id))
+    return yield* invalidResponse("invoice", "invoice identity");
+  if (!validId(stripeCustomerId) || id(invoice.customer) !== stripeCustomerId)
+    return yield* invalidResponse(invoice.id, "invoice Customer");
   const intent =
     invoice.status === "open" ? yield* currentIntent(client, invoice, stripeCustomerId) : undefined;
   return yield* Effect.fromResult(continuation(invoice, intent));
@@ -26,7 +29,7 @@ function continuation(invoice: Stripe.Invoice, intent?: Stripe.PaymentIntent) {
       if (error == null) return pending;
       if (typeof error.type !== "string" || !error.type.trim())
         return yield* Result.fail(invalidResponse(invoice.id, "last_finalization_error"));
-      return { _tag: "FinalizationFailed" } as const;
+      return { _tag: "FinalizationFailed", reason: finalizationReason(invoice) } as const;
     }
     if (invoice.status !== "open")
       return yield* Result.fail(invalidResponse(invoice.id, "open invoice"));
@@ -34,8 +37,8 @@ function continuation(invoice: Stripe.Invoice, intent?: Stripe.PaymentIntent) {
       case "processing":
       case "succeeded":
       case "requires_capture":
-      case "requires_confirmation":
         return pending;
+      case "requires_confirmation":
       case "requires_action":
       case "requires_payment_method":
       case "canceled":
@@ -45,18 +48,6 @@ function continuation(invoice: Stripe.Invoice, intent?: Stripe.PaymentIntent) {
         return yield* Result.fail(invalidResponse(invoice.id, "PaymentIntent status"));
     }
 
-    const hostedUrl = paymentUrl(invoice.hosted_invoice_url);
-    const condition = paymentCondition(invoice, intent);
-    if (hostedUrl && Number.isSafeInteger(invoice.total)) {
-      const summary = {
-        invoiceId: invoice.id,
-        currency: invoice.currency,
-        status: "open",
-        totalAmount: invoice.total,
-        hostedUrl,
-      } as const;
-      return { _tag: "HostedInvoice", invoice: summary, condition } as const;
-    }
     // @lat: [[billingApi#Shared representations]]
     if (
       intent?.status === "requires_action" &&
@@ -71,21 +62,37 @@ function continuation(invoice: Stripe.Invoice, intent?: Stripe.PaymentIntent) {
         requiredAction: authenticationAction(intent.id, secret),
       } as const;
     }
-    return { _tag: "NoContinuation", condition } as const;
+    const hostedUrl = paymentUrl(invoice.hosted_invoice_url);
+    if (!hostedUrl) return { _tag: "NoContinuation" } as const;
+    return {
+      _tag: "HostedInvoice",
+      paymentUrl: hostedUrl,
+      ...(Number.isSafeInteger(invoice.total) && {
+        invoice: {
+          invoiceId: invoice.id,
+          currency: invoice.currency,
+          status: "open" as const,
+          totalAmount: invoice.total,
+          hostedUrl,
+        },
+      }),
+    } as const;
   });
 }
 
-// @lat: [[activity#Activity kinds]]
-function paymentCondition(invoice: Stripe.Invoice, intent: Stripe.PaymentIntent | undefined) {
-  if (intent?.status === "requires_action") return "authentication_required";
-  if (
-    (intent && validId(id(intent.latest_charge))) ||
-    (invoice.attempted === true &&
-      Number.isSafeInteger(invoice.attempt_count) &&
-      invoice.attempt_count > 0)
-  )
-    return "payment_failed";
-  return null;
+// @lat: [[stripe#Verification by operation#Invoice evidence]]
+export function finalizationReason(input: unknown) {
+  const tax = Predicate.hasProperty(input, "automatic_tax") ? input.automatic_tax : null;
+  const status = Predicate.hasProperty(tax, "status") ? tax.status : null;
+  const error = Predicate.hasProperty(input, "last_finalization_error")
+    ? input.last_finalization_error
+    : null;
+  const code = Predicate.hasProperty(error, "code") ? error.code : null;
+  if (status === "requires_location_inputs" || code === "customer_tax_location_invalid")
+    return "customer_location";
+  if (status === "failed" || (Predicate.hasProperty(error, "type") && error.type === "api_error"))
+    return "provider";
+  return "unknown";
 }
 
 // @lat: [[stripe#Verification by operation]]

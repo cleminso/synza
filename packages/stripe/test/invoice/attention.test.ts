@@ -17,16 +17,30 @@ it.effect("draft invoices cannot prompt for payment before finalization", () =>
     const failed = invoice({ ...draft, last_finalization_error: { type: "api_error" } });
     assert.deepStrictEqual(yield* resolveInvoicePayment(client, failed, "cus_owner"), {
       _tag: "FinalizationFailed",
+      reason: "provider",
+    });
+    const location = invoice({
+      ...draft,
+      automatic_tax: { status: "requires_location_inputs" },
+      last_finalization_error: { type: "invalid_request_error", message: "private" },
+    });
+    assert.deepStrictEqual(yield* resolveInvoicePayment(client, location, "cus_owner"), {
+      _tag: "FinalizationFailed",
+      reason: "customer_location",
     });
   }),
 );
 
 // @lat: [[invoice#Payment attention]]
-it.effect("uses the expanded default intent without another Stripe request", () =>
+it.effect("prefers expanded SDK authentication over hosted navigation without a request", () =>
   Effect.gen(function* () {
     const client = stripeClient(() => assert.fail("Unexpected Stripe request"));
     const payments = page([expanded(intent)]);
-    const result = yield* resolveInvoicePayment(client, invoice({ payments }), "cus_owner");
+    const result = yield* resolveInvoicePayment(
+      client,
+      invoice({ payments, hosted_invoice_url: hostedUrl }),
+      "cus_owner",
+    );
     assert(result._tag === "Authentication");
     assert.equal(result.requiredAction.clientSecret, intent.client_secret);
   }),
@@ -79,9 +93,7 @@ it.effect("does not prompt during processing or offer an unusable continuation",
   Effect.gen(function* () {
     const processing = yield* observe(
       { ...intent, status: "processing" },
-      {
-        hosted_invoice_url: hostedUrl,
-      },
+      { hosted_invoice_url: hostedUrl },
     );
     assert.deepEqual(processing, { _tag: "Pending" });
     for (const url of ["http://pay.test", "https://user:password@pay.test", null]) {
@@ -89,11 +101,38 @@ it.effect("does not prompt during processing or offer an unusable continuation",
         { ...intent, client_secret: null },
         { hosted_invoice_url: url },
       );
-      assert.deepEqual(missing, {
-        _tag: "NoContinuation",
-        condition: "authentication_required",
-      });
+      assert.deepEqual(missing, { _tag: "NoContinuation" });
     }
+  }),
+);
+
+// @lat: [[subscription#Subscription results]]
+it.effect("keeps hosted navigation independent of summary amounts and payment attempts", () =>
+  Effect.gen(function* () {
+    const changes = { hosted_invoice_url: hostedUrl, attempted: true };
+    const hosted = { _tag: "HostedInvoice", paymentUrl: hostedUrl } as const;
+    const confirmation = { ...intent, status: "requires_confirmation" };
+    assert.deepStrictEqual(yield* observe(confirmation), { _tag: "NoContinuation" });
+    assert.deepStrictEqual(yield* observe(confirmation, changes), {
+      ...hosted,
+      invoice: {
+        invoiceId: "in_start",
+        currency: "usd",
+        status: "open",
+        totalAmount: 400,
+        hostedUrl,
+      },
+    });
+    for (const total of [undefined, Number.MAX_SAFE_INTEGER + 1]) {
+      assert.deepStrictEqual(
+        yield* observe({ ...intent, client_secret: null }, { ...changes, total }),
+        hosted,
+      );
+    }
+    assert.deepStrictEqual(
+      yield* observe({ ...intent, status: "requires_payment_method" }, { attempted: true }),
+      { _tag: "NoContinuation" },
+    );
   }),
 );
 
@@ -101,6 +140,9 @@ it.effect("does not prompt during processing or offer an unusable continuation",
 it.effect("rejects ambiguous, malformed or foreign evidence even with a hosted URL", () =>
   Effect.gen(function* () {
     for (const changes of [
+      { customer: "cus_other" },
+      { object: "other" },
+      { payments: page([{ ...payment, currency: "eur" }]) },
       { payments: page([{ ...payment, invoice: "in_other" }]) },
       { payments: page([expanded({ ...intent, customer: "cus_other" })]) },
       { payments: page([expanded({ ...intent, currency: "eur" })]) },
@@ -173,6 +215,10 @@ function invoice(changes: object) {
 }
 
 function observe(response: object, changes = {}) {
-  const client = stripeClient(() => Response.json(response));
+  const client = stripeClient((method, path) => {
+    assert.equal(method, "GET");
+    assert.equal(path, "/v1/payment_intents/pi_current");
+    return Response.json(response);
+  });
   return resolveInvoicePayment(client, invoice(changes), "cus_owner");
 }
