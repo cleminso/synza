@@ -1,20 +1,19 @@
 /* Read one Customer's saved payment methods without provider calls. */
 import { Effect } from "effect";
 
+import { defineOperation } from "#api/operation.ts";
 import { pageResult, readPage } from "#api/pagination.ts";
-import type { FinancialPage } from "#api/pagination.ts";
 import { requireCustomerId } from "#customer/read.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 import type { BillingContext } from "#setup/context.ts";
 
 // @lat: [[customer#List payment methods]]
-export const listPaymentMethods = Effect.fnUntraced(function* (
+export const listPaymentMethods = defineOperation(readPage)((
   { db, tables, provider }: BillingContext,
-  raw: FinancialPage,
-) {
-  const page = yield* readPage(raw);
+  page,
+) => {
   const { offset, limit } = page;
-  return yield* billingTransaction(db, (tx) =>
+  return billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const ownerId = yield* requireCustomerId(tx, tables, page.customerId);
       const methods = yield* provider.paymentMethods(tx, ownerId);

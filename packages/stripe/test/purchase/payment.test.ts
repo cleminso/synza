@@ -20,7 +20,7 @@ import { paymentMethods } from "#payment-method/methods.ts";
 import { purchaseProvider } from "#purchase/provider.ts";
 import { errorCode } from "#setup/error.ts";
 import { apiVersion } from "#setup/protocol.ts";
-import { handleWebhook } from "#webhook/events.ts";
+import { webhookRequest } from "#webhook/events.ts";
 
 import { publishCatalog } from "../../../synza/src/catalog/publication.ts";
 import { prepareCatalog } from "../../../synza/src/catalog/versions.ts";
@@ -192,7 +192,7 @@ const store = Effect.fnUntraced(function* (
       provider: {
         catalog: catalogProvider(app, stripe),
         subscription: localSubscriptions,
-        purchase: purchaseProvider({ db, tables: app, stripe }),
+        purchase: purchaseProvider({ db, tables: app, stripe, catalog }),
       },
       destinations: { approvedReturnOrigins: ["https://shop.test"], returnUrlBase: undefined },
     }) as const;
@@ -218,17 +218,20 @@ const store = Effect.fnUntraced(function* (
       payload: body,
       secret: options.signingSecret ?? secret,
     });
-    return handleWebhook(
+    return webhookRequest(
       {
         tables: app,
         stripe: client,
         db: options.database ?? db,
-        notify: () => Effect.void,
-        webhook: { secret, livemode: false, account: "acct_shop" },
         catalog,
       },
-      body,
-      signature,
+      { secret, livemode: false, account: "acct_shop" },
+      new Request("https://shop.test/synza/webhook", {
+        method: "POST",
+        headers: { "stripe-signature": signature },
+        body,
+      }),
+      () => Effect.void,
     );
   };
   return {

@@ -3,9 +3,9 @@ import { Effect, Option, Schema } from "effect";
 
 import type { InvoiceSummary } from "#invoice/list.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
-import type { CustomerContext } from "#setup/context.ts";
+import type { BillingContext } from "#setup/context.ts";
 import { currentSelections, subscriptionSummaries } from "#subscription/read.ts";
-import type { SubscriptionSummary } from "#subscription/read.ts";
+import type { Observations, SubscriptionSummary } from "#subscription/read.ts";
 
 interface CustomerUpdated {
   readonly name: "customer.updated";
@@ -40,9 +40,16 @@ export const handlers = Schema.Struct({
   "invoice.updated": callback<{ readonly payload: InvoiceUpdated["payload"] }>(),
   "*": callback<{ readonly event: InvoiceUpdated | CustomerUpdated }>(),
 });
+export type Handlers = typeof handlers.Type;
 
 // @lat: [[webhook#customer.updated]]
-export const notifyCustomer = Effect.fnUntraced(function* (ctx: CustomerContext, id: string) {
+export const notifyCustomer = Effect.fnUntraced(function* (
+  ctx: Pick<BillingContext, "db" | "tables"> & {
+    readonly on?: Handlers | undefined;
+    readonly provider: { readonly subscription: { readonly observations: Observations } };
+  },
+  id: string,
+) {
   const { db, tables, on } = ctx;
   if (!on?.["customer.updated"] && !on?.["*"]) return;
   const payload = yield* billingTransaction(db, (tx) =>
@@ -67,7 +74,7 @@ export const notifyCustomer = Effect.fnUntraced(function* (ctx: CustomerContext,
 
 // @lat: [[webhook#Handler execution]]
 export const notify = Effect.fnUntraced(function* (
-  on: typeof handlers.Type | undefined,
+  on: Handlers | undefined,
   event: InvoiceUpdated | CustomerUpdated,
 ) {
   if (!on) return;

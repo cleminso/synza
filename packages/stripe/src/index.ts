@@ -13,7 +13,9 @@ import { authenticationSchema } from "#payment-method/authentication.ts";
 import type { StripeAuthenticationAction } from "#payment-method/authentication.ts";
 import { paymentMethods } from "#payment-method/methods.ts";
 import { purchaseProvider } from "#purchase/provider.ts";
+import type { StripeContext } from "#setup/context.ts";
 import { errorCode } from "#setup/error.ts";
+import type { StripeFailure } from "#setup/error.ts";
 import { subscriptionProvider } from "#subscription/provider.ts";
 import { webhookRequest } from "#webhook/events.ts";
 
@@ -41,20 +43,20 @@ export function stripe(options: StripeOptions): PaymentProvider<StripeAuthentica
     errorCode,
     validatePrice,
     destination: `${account}:${livemode ? "live" : "test"}`,
-    connect(db, tables, catalog) {
+    connect(db, tables, catalog, notifyAcceptedOnDefect) {
       if (!isStripeApp(tables)) throw new Error("Expected the Stripe billing app");
-      const ctx = { db, tables, stripe: client };
+      const ctx: StripeContext = { db, tables, stripe: client, catalog };
       return {
         catalog: catalogProvider(tables, client),
         customer: customerProvider(ctx),
         invoices: invoices.bind(null, tables),
         paymentMethods: paymentMethods.bind(null, tables),
         purchase: purchaseProvider(ctx),
-        subscription: subscriptionProvider({ ...ctx, catalog }),
-        webhook: (request, notify) => webhookRequest({ ...ctx, webhook, notify, catalog }, request),
+        subscription: subscriptionProvider(ctx, notifyAcceptedOnDefect),
+        webhook: (request, notify) => webhookRequest(ctx, webhook, request, notify),
       };
     },
-  };
+  } satisfies PaymentProvider<StripeAuthenticationAction, StripeFailure>;
 }
 
 // Synza validates all required handles and columns before connecting a host app.

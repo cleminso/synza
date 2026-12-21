@@ -3,9 +3,10 @@ import { Effect, Option, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import { billingTransaction } from "synza/provider";
+import type { Notify } from "synza/provider";
 
 import type { SynzaStripeSubscription, SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
-import type { StripeContext, WebhookContext } from "#setup/context.ts";
+import type { StripeContext } from "#setup/context.ts";
 import { validId } from "#setup/read.ts";
 import { processWebhook, UnhandledWebhook } from "#webhook/processing.ts";
 import type { Delivery } from "#webhook/verification.ts";
@@ -23,16 +24,17 @@ import { observeSubscription } from "./verification.ts";
 
 // @lat: [[webhookProcessing#Receipt and effect acceptance]]
 export const subscriptionEvent = Effect.fnUntraced(function* (
-  ctx: WebhookContext,
+  ctx: StripeContext,
   event: Delivery,
   resourceId: string,
+  notify: Notify,
 ) {
   const outcome = yield* processWebhook(ctx.db, ctx.tables, event, resourceId, {
     read: readSubscription(ctx, event, resourceId),
     accept: (tx, payment) => acceptSubscription(tx, ctx, payment),
   });
   if (Option.isNone(outcome)) return;
-  if (outcome.value.changed) yield* ctx.notify({ changed: outcome.value.changed });
+  if (outcome.value.changed) yield* notify({ changed: outcome.value.changed });
   if (outcome.value.unfinished) return yield* outcome.value.unfinished;
 });
 
@@ -196,7 +198,7 @@ export const readSubscription = Effect.fnUntraced(function* (
 
 export const acceptSubscription = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  ctx: Pick<WebhookContext, "tables" | "catalog">,
+  ctx: Pick<StripeContext, "tables" | "catalog">,
   payment: Effect.Success<ReturnType<typeof readSubscription>>,
 ) {
   if ("bound" in payment) {

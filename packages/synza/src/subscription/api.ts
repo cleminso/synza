@@ -1,8 +1,8 @@
-/* Validate Subscription commands and their public results. */
+/* Decode Subscription commands for trusted and HTTP callers. */
 import { Effect, Schema } from "effect";
 
-import { failure } from "#api/error.ts";
-import type { PaymentAction } from "#provider.ts";
+import { failure } from "#api/failure.ts";
+export type { SubscribeResult } from "./response.ts";
 
 const fields = {
   planId: Schema.NonEmptyString,
@@ -38,58 +38,8 @@ export type RenewalRequest = typeof renewalRequest.Type;
 export const readRenewal = decoder(renewal);
 export const readRenewalRequest = decoder(renewalRequest);
 
-export const cancelResponse = Schema.decodeUnknownEffect(
-  Schema.Struct({ status: Schema.Literal("scheduled") }),
-  { onExcessProperty: "error" },
-);
-export const resumeResponse = Schema.decodeUnknownEffect(
-  Schema.Struct({ status: Schema.Literal("accepted") }),
-  { onExcessProperty: "error" },
-);
-
 function decoder<A>(schema: Schema.Decoder<A>) {
   const decode = Schema.decodeUnknownEffect(schema, { onExcessProperty: "error" });
   return (input: unknown) =>
     decode(input).pipe(Effect.mapError((cause) => failure("INVALID_INPUT", cause)));
-}
-
-// @lat: [[subscription#Subscription results]]
-function response<Action>(action: Schema.Schema<Action>) {
-  const status = Schema.Literal("interaction_required");
-  const invoice = Schema.optionalKey(
-    Schema.Struct({
-      invoiceId: Schema.NonEmptyString,
-      currency: Schema.NonEmptyString,
-      status: Schema.NonEmptyString,
-      totalAmount: Schema.Int,
-      hostedUrl: Schema.NullOr(Schema.NonEmptyString),
-    }),
-  );
-  return Schema.Union([
-    Schema.Struct({ status: Schema.Literal("accepted"), paymentUrl: Schema.Null }),
-    Schema.Struct({ status: Schema.Literal("scheduled"), paymentUrl: Schema.Null }),
-    Schema.Struct({
-      status: Schema.Literal("pending"),
-      paymentUrl: Schema.Null,
-      reason: Schema.optionalKey(Schema.Literals(["customer_location", "provider", "unknown"])),
-    }),
-    Schema.Struct({
-      status,
-      paymentUrl: Schema.NonEmptyString,
-      invoice,
-      requiredAction: Schema.optionalKey(Schema.Never),
-    }),
-    Schema.Struct({
-      status,
-      paymentUrl: Schema.Null,
-      invoice,
-      requiredAction: Schema.toType(action),
-    }),
-  ]);
-}
-
-export type SubscribeResult<Action = PaymentAction> = ReturnType<typeof response<Action>>["Type"];
-
-export function subscribeResponse<Action>(action: Schema.Schema<Action>) {
-  return Schema.decodeUnknownEffect(response(action), { onExcessProperty: "error" });
 }

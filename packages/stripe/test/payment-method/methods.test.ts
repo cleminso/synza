@@ -9,7 +9,7 @@ import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 import { paymentMethods } from "#payment-method/methods.ts";
 import { apiVersion } from "#setup/protocol.ts";
-import { handleWebhook } from "#webhook/events.ts";
+import { webhookRequest } from "#webhook/events.ts";
 
 import { deleteCustomer } from "../../../synza/src/customer/operations.ts";
 import { saveCustomer } from "../../../synza/test/customer/save.ts";
@@ -296,17 +296,20 @@ const observed = Effect.fnUntraced(function* (provided?: JazzDb) {
       data: { object },
     });
     const signature = stripe.webhooks.generateTestHeaderString({ payload, secret: webhook.secret });
-    return handleWebhook(
+    return webhookRequest(
       {
         db: storage,
         tables: app,
         stripe,
-        webhook,
-        notify: () => Effect.die("Payment observations must not trigger host notifications"),
         catalog: { currency: "usd", entries: [] },
       },
-      payload,
-      signature,
+      webhook,
+      new Request("https://shop.test/synza/webhook", {
+        method: "POST",
+        headers: { "stripe-signature": signature },
+        body: payload,
+      }),
+      () => Effect.die("Payment observations must not trigger host notifications"),
     );
   }
   return {

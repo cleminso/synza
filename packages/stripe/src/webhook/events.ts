@@ -1,10 +1,12 @@
 /* Verify Stripe deliveries and route supported events. */
 import { Effect } from "effect";
 
+import type { Notify } from "synza/provider";
+
 import { invoiceEvent } from "#invoice/provider.ts";
 import { methodEvent } from "#payment-method/methods.ts";
 import { purchaseEvent } from "#purchase/provider.ts";
-import type { WebhookContext } from "#setup/context.ts";
+import type { StripeContext } from "#setup/context.ts";
 import { subscriptionEvent } from "#subscription/events.ts";
 
 import {
@@ -15,10 +17,13 @@ import {
 } from "./verification.ts";
 import type { WebhookConfig } from "./verification.ts";
 
-type Context = WebhookContext & { readonly webhook: WebhookConfig };
-
 // @lat: [[webhookProcessing#Delivery verification]]
-export const webhookRequest = Effect.fnUntraced(function* (ctx: Context, request: Request) {
+export const webhookRequest = Effect.fnUntraced(function* (
+  ctx: StripeContext,
+  webhook: WebhookConfig,
+  request: Request,
+  notify: Notify,
+) {
   const signature = request.headers.get("Stripe-Signature") ?? "";
   const body = yield* Effect.tryPromise({
     try: async () =>
@@ -27,16 +32,7 @@ export const webhookRequest = Effect.fnUntraced(function* (ctx: Context, request
       ),
     catch: () => new InvalidDelivery({ reason: { _tag: "Body" } }),
   });
-  return yield* handleWebhook(ctx, body, signature);
-});
-
-// @lat: [[webhookProcessing#Delivery verification]]
-export const handleWebhook = Effect.fnUntraced(function* (
-  ctx: Context,
-  body: string,
-  signature: string,
-) {
-  const event = yield* verifyDelivery(ctx.stripe, ctx.webhook, body, signature);
+  const event = yield* verifyDelivery(ctx.stripe, webhook, body, signature);
 
   // @lat: [[webhook#Supported events]]
   const eventId = event.id;
@@ -51,7 +47,8 @@ export const handleWebhook = Effect.fnUntraced(function* (
     });
   if (route.kind === "checkout.session" && resource.mode !== "payment") {
     if (resource.mode === "setup") return;
-    if (resource.mode === "subscription") return yield* subscriptionEvent(ctx, event, resource.id);
+    if (resource.mode === "subscription")
+      return yield* subscriptionEvent(ctx, event, resource.id, notify);
     return yield* new InvalidDelivery({ reason: { _tag: "CheckoutMode", eventId } });
   }
 
@@ -60,10 +57,10 @@ export const handleWebhook = Effect.fnUntraced(function* (
     case "payment_method":
       return yield* methodEvent(ctx, event, resource.id);
     case "invoice":
-      return yield* invoiceEvent(ctx, event, resource.id, route.operation);
+      return yield* invoiceEvent(ctx, event, resource.id, route.operation, notify);
     case "subscription":
     case "subscription_schedule":
-      return yield* subscriptionEvent(ctx, event, resource.id);
+      return yield* subscriptionEvent(ctx, event, resource.id, notify);
     case "checkout.session":
     case "payment_intent":
       yield* purchaseEvent(ctx, event, route.kind, resource.id);

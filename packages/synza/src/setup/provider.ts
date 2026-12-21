@@ -3,26 +3,28 @@ import type { Effect, Option, Schema } from "effect";
 import type { CreateJazzOptions } from "jazz-tools/backend";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
-import type { CheckoutDestinations } from "./api/destinations.ts";
-import type { SynzaError, SynzaErrorCode } from "./api/publicError.ts";
-import type { Price } from "./catalog/declarations.ts";
-import type { CatalogProvider } from "./catalog/publication.ts";
-import type { Catalog } from "./catalog/versions.ts";
-import type { InvoiceSummary } from "./invoice/list.ts";
-import type { app, SynzaCustomer } from "./jazz/bindings/jazz.generated.ts";
-import type { Notify } from "./notifications.ts";
-import type { PaymentMethodSummary } from "./payment-method/list.ts";
-import type { PurchaseProvider } from "./purchase/operations.ts";
-import type { ReplacementTerms } from "./subscription/activation.ts";
-import type { SubscribeResult } from "./subscription/api.ts";
-import type { Observations } from "./subscription/read.ts";
+import type { CheckoutDestinations } from "#api/destinations.ts";
+import type { ServerErrorCode } from "#api/error.ts";
+import type { Notify } from "#api/notifications.ts";
+import type { Price } from "#catalog/declarations.ts";
+import type { CatalogProvider } from "#catalog/publication.ts";
+import type { Catalog } from "#catalog/versions.ts";
+import type { InvoiceSummary } from "#invoice/list.ts";
+import type { app, SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
+import type { PaymentMethodSummary } from "#payment-method/list.ts";
+import type { PurchaseProvider } from "#purchase/operations.ts";
+import type { ReplacementTerms } from "#subscription/activation.ts";
+import type { SubscribeResult } from "#subscription/api.ts";
+import type { Observations } from "#subscription/read.ts";
 
 export interface PaymentAction {
   readonly type: string;
 }
+export { isStripeAuthenticationAction, type StripeAuthenticationAction } from "#api/actions.ts";
 type Failure = { readonly _tag: string };
+export type { CoreFailureTag } from "#api/failure.ts";
 
-export interface PaymentProvider<Action extends PaymentAction> {
+export interface PaymentProvider<Action extends PaymentAction, E extends Failure = Failure> {
   readonly actionSchema: Schema.Schema<Action>;
   readonly app: typeof app;
   readonly permissions: CreateJazzOptions["permissions"];
@@ -32,29 +34,27 @@ export interface PaymentProvider<Action extends PaymentAction> {
     db: JazzDb,
     tables: typeof app,
     catalog: Catalog,
-  ) => ProviderOperations<Action>;
-  readonly errorCode: (error: unknown) => SynzaErrorCode | undefined;
+    notifyAcceptedOnDefect?: (customerId: string) => Effect.Effect<void>,
+  ) => ProviderOperations<Action, E>;
+  readonly errorCode: (error: unknown) => ServerErrorCode | undefined;
 }
 
-interface ProviderOperations<Action extends PaymentAction> {
+interface ProviderOperations<Action extends PaymentAction, E extends Failure> {
   readonly catalog: CatalogProvider;
-  readonly customer: CustomerProvider;
+  readonly customer: CustomerProvider<E>;
   readonly invoices: (
     tx: JazzTransaction,
     customerId: string,
     limit: number,
     offset: number,
-  ) => Effect.Effect<
-    { readonly data: ReadonlyArray<InvoiceSummary>; readonly total: number },
-    Failure
-  >;
+  ) => Effect.Effect<{ readonly data: ReadonlyArray<InvoiceSummary>; readonly total: number }, E>;
   readonly paymentMethods: (
     tx: JazzTransaction,
     customerId: string,
-  ) => Effect.Effect<ReadonlyArray<PaymentMethodSummary>, Failure>;
-  readonly purchase: PurchaseProvider<Action, Failure>;
-  readonly subscription: SubscriptionProvider<Action>;
-  readonly webhook: (request: Request, notify: Notify) => Effect.Effect<void, Failure>;
+  ) => Effect.Effect<ReadonlyArray<PaymentMethodSummary>, E>;
+  readonly purchase: PurchaseProvider<Action, E>;
+  readonly subscription: SubscriptionProvider<Action, E>;
+  readonly webhook: (request: Request, notify: Notify) => Effect.Effect<void, E>;
 }
 
 type SelectionOutcome<Action> =
@@ -68,9 +68,9 @@ type SelectionOutcome<Action> =
       readonly destinations: CheckoutDestinations | null;
     };
 
-type PaidSelection<Action> = Effect.Effect<
+type PaidSelection<Action, E> = Effect.Effect<
   { readonly outcome: SelectionOutcome<Action>; readonly changed: string | undefined },
-  Failure
+  E
 >;
 
 export interface Agreement {
@@ -147,7 +147,7 @@ export {
   reserveReplacement,
   acceptTermination,
   assessEligibility,
-} from "./subscription/activation.ts";
+} from "#subscription/activation.ts";
 
 export interface CustomerAssociation {
   readonly mappingId: string;
@@ -168,27 +168,23 @@ export interface CustomerDeletion<E> {
   ) => Effect.Effect<void, E>;
 }
 
-export interface CustomerProvider extends CustomerDeletion<Failure> {
-  readonly associate: (customer: SynzaCustomer) => Effect.Effect<CustomerAssociation, Failure>;
-  readonly sync: (customer: SynzaCustomer) => Effect.Effect<void, Failure>;
+export interface CustomerProvider<E extends Failure = Failure> extends CustomerDeletion<E> {
+  readonly associate: (customer: SynzaCustomer) => Effect.Effect<CustomerAssociation, E>;
+  readonly sync: (customer: SynzaCustomer) => Effect.Effect<void, E>;
 }
 
-export type { PurchaseProvider, PaymentRoute } from "./purchase/operations.ts";
-export type { SynzaErrorCode } from "./api/publicError.ts";
-export type { Notify } from "./notifications.ts";
-export { billingTransaction, AcceptanceUnknown } from "./jazz/billingTransaction.ts";
-export type { BillingReads } from "./jazz/billingTransaction.ts";
-export { MappingConflict, missingChoices } from "./catalog/selection.ts";
-export { InvalidCatalog, isPriceList } from "./catalog/declarations.ts";
-export type { PriceMapping } from "./catalog/selection.ts";
-export type { Price } from "./catalog/declarations.ts";
-export type {
-  CatalogProvider,
-  PublicationTarget,
-  PublicationError,
-} from "./catalog/publication.ts";
-export type { BillingChoice, Catalog } from "./catalog/versions.ts";
-export type { CheckoutDestinations } from "./api/destinations.ts";
-export { acceptPayment } from "./purchase/acceptance.ts";
-export { purchaseTerms, type PurchaseTerms } from "./purchase/terms.ts";
-export { PaymentRequired } from "./purchase/errors.ts";
+export type { PurchaseProvider, PaymentRoute } from "#purchase/operations.ts";
+export type { ServerErrorCode as SynzaErrorCode } from "#api/error.ts";
+export type { Notify } from "#api/notifications.ts";
+export { billingTransaction, AcceptanceUnknown } from "#jazz/billingTransaction.ts";
+export type { BillingReads } from "#jazz/billingTransaction.ts";
+export { MappingConflict, missingChoices } from "#catalog/selection.ts";
+export { InvalidCatalog, isPriceList } from "#catalog/declarations.ts";
+export type { PriceMapping } from "#catalog/selection.ts";
+export type { Price } from "#catalog/declarations.ts";
+export type { CatalogProvider, PublicationTarget, PublicationError } from "#catalog/publication.ts";
+export type { BillingChoice, Catalog } from "#catalog/versions.ts";
+export type { CheckoutDestinations } from "#api/destinations.ts";
+export { acceptPayment } from "#purchase/acceptance.ts";
+export { purchaseTerms, type PurchaseTerms } from "#purchase/terms.ts";
+export { PaymentRequired } from "#purchase/errors.ts";

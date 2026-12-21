@@ -2,24 +2,28 @@
 import { Data, DateTime, Effect, Option, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
+import { defineOperation } from "#api/operation.ts";
 import { paginationFields } from "#api/pagination.ts";
 import { entitlementSummaries } from "#entitlement/allocations.ts";
 import type { EntitlementSummary } from "#entitlement/allocations.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 import type { app, SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
-import type { CustomerContext } from "#setup/context.ts";
+import type { BillingContext } from "#setup/context.ts";
 import { currentSelections, subscriptionSummaries } from "#subscription/read.ts";
 import type { SubscriptionSummary, Observations } from "#subscription/read.ts";
 
 import { customerInput, decodeCustomerId, metadata } from "./input.ts";
 
+type CustomerReads = Pick<BillingContext, "db" | "tables"> & {
+  readonly provider: { readonly subscription: { readonly observations: Observations } };
+};
+
 // @lat: [[customer#Get a Customer]]
-export const getCustomer = Effect.fnUntraced(function* (
-  { db, tables, provider }: CustomerContext,
-  input: unknown,
-) {
-  const { id } = yield* decodeCustomerId(input);
-  return yield* billingTransaction(db, (tx) =>
+export const getCustomer = defineOperation(decodeCustomerId)((
+  { db, tables, provider }: CustomerReads,
+  { id },
+) => {
+  return billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const customer = yield* tx.one(tables.synza_customer.where({ customerId: id }));
       if (Option.isNone(customer)) return null;
@@ -34,13 +38,19 @@ export const getCustomer = Effect.fnUntraced(function* (
   );
 });
 
+const List = Schema.Struct({
+  ...paginationFields,
+  planIds: Schema.optional(Schema.Array(Schema.String)),
+});
+export type CustomerQuery = typeof List.Encoded;
+const decodeList = customerInput(List);
+
 // @lat: [[customer#List Customers]]
-export const listCustomers = Effect.fnUntraced(function* (
-  { db, tables, provider }: CustomerContext,
-  input: unknown = {},
-) {
-  const { limit, offset, planIds } = yield* decodeList(input);
-  return yield* billingTransaction(db, (tx) =>
+export const listCustomers = defineOperation((input: CustomerQuery = {}) => decodeList(input))((
+  { db, tables, provider }: CustomerReads,
+  { limit, offset, planIds },
+) => {
+  return billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       let query = tables.synza_customer.orderBy("customerId");
       if (planIds?.length) {
@@ -124,12 +134,6 @@ export const publicCustomer = (customer: SynzaCustomer) =>
     ...(entries !== null && { metadata: entries }),
   }));
 
-const List = Schema.Struct({
-  ...paginationFields,
-  planIds: Schema.optional(Schema.Array(Schema.String)),
-});
-export type CustomerQuery = typeof List.Encoded;
-const decodeList = customerInput(List);
 const decodeMetadata = Schema.decodeUnknownEffect(Schema.NullOr(metadata));
 
 export interface Customer {

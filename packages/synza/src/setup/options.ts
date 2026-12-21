@@ -4,11 +4,12 @@ import type { BackendCredential, Jazz } from "jazz-tools/backend";
 
 import type { Identify } from "#api/authorization.ts";
 import { destinationOrigin } from "#api/destinations.ts";
+import { handlers } from "#api/notifications.ts";
 import { decodePlans } from "#catalog/declarations.ts";
 import type { DecodedPlans, Plan } from "#catalog/declarations.ts";
 import type { app } from "#jazz/bindings/jazz.generated.ts";
-import { handlers } from "#notifications.ts";
-import type { PaymentAction, PaymentProvider } from "#provider.ts";
+
+import type { PaymentAction, PaymentProvider } from "./provider.ts";
 
 export class InvalidConfiguration extends Error {}
 

@@ -2,101 +2,122 @@
 import { Data, DateTime, Effect, Equal, Option, Record, Redacted, Result, Schema } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
+import { notifyCustomer } from "#api/notifications.ts";
+import type { Handlers } from "#api/notifications.ts";
+import { defineOperation } from "#api/operation.ts";
 import type { Offer } from "#catalog/selection.ts";
 import type { Catalog } from "#catalog/versions.ts";
 import { AcceptanceUnknown, billingTransaction } from "#jazz/billingTransaction.ts";
 import type { app, SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
-import { notifyCustomer } from "#notifications.ts";
-import type { CustomerAssociation, CustomerDeletion, CustomerProvider } from "#provider.ts";
-import type { BillingStore, CustomerContext } from "#setup/context.ts";
+import type { BillingContext } from "#setup/context.ts";
+import type { CustomerAssociation, CustomerDeletion, CustomerProvider } from "#setup/provider.ts";
 import { activateDefaults } from "#subscription/activation.ts";
+import type { Observations } from "#subscription/read.ts";
 
-import { customerId, customerInput, decodeCustomerId, metadata } from "./input.ts";
+import { customerInput, decodeCustomerId, profile } from "./input.ts";
+import type { CustomerIdInput } from "./input.ts";
 import { MissingCustomer, publicCustomer } from "./read.ts";
 import type { Customer } from "./read.ts";
 
-// @lat: [[customer#Create or update a Customer]]
-export const upsertCustomer = Effect.fn("upsertCustomer")(function* (
-  ctx: CustomerContext & {
-    readonly catalog: Catalog;
-    readonly provider: { readonly customer: CustomerProvider };
-  },
-  input: CustomerInput,
-) {
-  const { upsertProviderCustomer, ...profile } = yield* decodeUpsert(input);
-  const { customer, activated } = yield* acceptCustomer(ctx.db, ctx.tables, profile, ctx.catalog);
-  if (activated) yield* notifyCustomer(ctx, customer.id);
-  if (upsertProviderCustomer) yield* ctx.provider.customer.sync(customer);
-  return yield* publicCustomer(customer);
+const Upsert = Schema.Struct({
+  ...profile.fields,
+  upsertProviderCustomer: Schema.optional(Schema.Boolean),
 });
 
+export type CustomerInput = typeof Upsert.Type;
+export const decodeUpsert = customerInput(Upsert);
+
+// @lat: [[customer#Create or update a Customer]]
+export const upsertCustomer = defineOperation(decodeUpsert)(
+  Effect.fn("upsertCustomer")(function* <E extends { readonly _tag: string }>(
+    ctx: Pick<BillingContext, "db" | "tables" | "catalog"> & {
+      readonly on?: Handlers | undefined;
+      readonly provider: {
+        readonly customer: Pick<CustomerProvider<E>, "sync">;
+        readonly subscription: { readonly observations: Observations };
+      };
+    },
+    { upsertProviderCustomer, ...profile }: CustomerInput,
+  ) {
+    const { customer, activated } = yield* acceptCustomer(ctx.db, ctx.tables, profile, ctx.catalog);
+    if (activated) yield* notifyCustomer(ctx, customer.id);
+    if (upsertProviderCustomer) yield* ctx.provider.customer.sync(customer);
+    return yield* publicCustomer(customer);
+  }),
+);
+
 // @lat: [[customerLifecycle#Delete acceptance]]
-export const deleteCustomer = Effect.fnUntraced(function* <E>(
-  {
-    db,
-    tables,
-    provider: { customer: provider },
-  }: BillingStore & {
-    readonly provider: { readonly customer: CustomerDeletion<E> };
-  },
-  input: unknown,
-) {
-  const { id } = yield* decodeCustomerId(input);
-  const target = tables.synza_customer.where({ customerId: id }).select("id");
-  let bound: DeleteTarget | undefined;
-  let attemptedId: string | undefined;
-  const deletion = Effect.gen(function* () {
-    const link = yield* billingTransaction(db, (tx) =>
-      Effect.gen(function* () {
-        attemptedId = undefined;
-        const customer = yield* tx.one(target);
-        if (Option.isNone(customer)) return yield* new MissingCustomer({ customerId: id });
-        const customerId = customer.value.id;
-        if (bound && customerId !== bound.customerId) return yield* new ChangedCustomer();
-        const association = yield* provider.readAssociation(tx, customerId);
-        if (bound && !Equal.equals(bound.association, association))
-          return yield* new ChangedCustomer();
-        bound = { customerId, association };
-        if (Option.isNone(association)) {
-          yield* removeLocal(tx, tables, bound, provider);
+export const deleteCustomer = defineOperation(decodeCustomerId)(
+  Effect.fnUntraced(function* <Read, Remote, Local>(
+    {
+      db,
+      tables,
+      provider: { customer: provider },
+    }: Pick<BillingContext, "db" | "tables"> & {
+      readonly provider: {
+        readonly customer: Pick<CustomerDeletion<Read>, "readAssociation"> &
+          Pick<CustomerDeletion<Remote>, "deleteRemote"> &
+          Pick<CustomerDeletion<Local>, "removeRecords">;
+      };
+    },
+    { id }: CustomerIdInput,
+  ) {
+    const target = tables.synza_customer.where({ customerId: id }).select("id");
+    let bound: DeleteTarget | undefined;
+    let attemptedId: string | undefined;
+    const deletion = Effect.gen(function* () {
+      const link = yield* billingTransaction(db, (tx) =>
+        Effect.gen(function* () {
+          attemptedId = undefined;
+          const customer = yield* tx.one(target);
+          if (Option.isNone(customer)) return yield* new MissingCustomer({ customerId: id });
+          const customerId = customer.value.id;
+          if (bound && customerId !== bound.customerId) return yield* new ChangedCustomer();
+          const association = yield* provider.readAssociation(tx, customerId);
+          if (bound && !Equal.equals(bound.association, association))
+            return yield* new ChangedCustomer();
+          bound = { customerId, association };
+          if (Option.isNone(association)) {
+            yield* removeLocal(tx, tables, bound, provider);
+            attemptedId = customerId;
+          }
+          return bound;
+        }),
+      );
+      const { customerId, association } = link;
+      if (Option.isNone(association)) return;
+      yield* provider.deleteRemote(association.value.providerId);
+      yield* billingTransaction(db, (tx) =>
+        Effect.gen(function* () {
+          attemptedId = undefined;
+          const customer = yield* tx.one(target);
+          if (Option.isNone(customer) || customer.value.id !== customerId)
+            return yield* new ChangedCustomer();
+          yield* removeLocal(tx, tables, link, provider);
           attemptedId = customerId;
-        }
-        return bound;
-      }),
-    );
-    const { customerId, association } = link;
-    if (Option.isNone(association)) return;
-    yield* provider.deleteRemote(association.value.providerId);
-    yield* billingTransaction(db, (tx) =>
-      Effect.gen(function* () {
-        attemptedId = undefined;
-        const customer = yield* tx.one(target);
-        if (Option.isNone(customer) || customer.value.id !== customerId)
-          return yield* new ChangedCustomer();
-        yield* removeLocal(tx, tables, link, provider);
-        attemptedId = customerId;
-      }),
-    );
-  });
-  const result = yield* Effect.result(deletion);
-  if (Result.isFailure(result)) {
-    const cause = result.failure;
-    const customerId = attemptedId;
-    if (!(cause instanceof AcceptanceUnknown) || !customerId) return yield* Effect.fail(cause);
-    const confirmation = yield* Effect.result(
-      billingTransaction(db, (tx) =>
-        tx.one(tables.synza_customer.where({ id: customerId }).select("id")),
-      ),
-    );
-    if (Result.isFailure(confirmation))
-      return yield* new AcceptanceUnknown({
-        cause: cause.cause,
-        confirmationFailure: Redacted.make(confirmation.failure),
-      });
-    if (Option.isSome(confirmation.success)) return yield* cause;
-  }
-  return { success: true } as const;
-});
+        }),
+      );
+    });
+    const result = yield* Effect.result(deletion);
+    if (Result.isFailure(result)) {
+      const cause = result.failure;
+      const customerId = attemptedId;
+      if (!(cause instanceof AcceptanceUnknown) || !customerId) return yield* Effect.fail(cause);
+      const confirmation = yield* Effect.result(
+        billingTransaction(db, (tx) =>
+          tx.one(tables.synza_customer.where({ id: customerId }).select("id")),
+        ),
+      );
+      if (Result.isFailure(confirmation))
+        return yield* new AcceptanceUnknown({
+          cause: cause.cause,
+          confirmationFailure: Redacted.make(confirmation.failure),
+        });
+      if (Option.isSome(confirmation.success)) return yield* cause;
+    }
+    return { success: true } as const;
+  }),
+);
 
 // @lat: [[customerLifecycle#Save acceptance]]
 export const acceptCustomer = Effect.fnUntraced(function* (
@@ -167,7 +188,7 @@ const removeLocal = Effect.fnUntraced(function* <E>(
   tx: JazzTransaction,
   tables: DeleteTables,
   { customerId, association }: DeleteTarget,
-  provider: CustomerDeletion<E>,
+  provider: Pick<CustomerDeletion<E>, "removeRecords">,
 ) {
   const grants = yield* tx.all(tables.synza_entitlement.where({ customerId }).select("id"));
   const selections = yield* tx.all(tables.synza_subscription.where({ customerId }).select("id"));
@@ -190,17 +211,6 @@ const removeLocal = Effect.fnUntraced(function* <E>(
     details: {},
   });
 });
-
-const Upsert = Schema.Struct({
-  ...customerId.fields,
-  name: Schema.optional(Schema.String),
-  email: Schema.optional(Schema.String),
-  metadata: Schema.optional(metadata),
-  upsertProviderCustomer: Schema.optional(Schema.Boolean),
-});
-
-export type CustomerInput = typeof Upsert.Type;
-export const decodeUpsert = customerInput(Upsert);
 
 class CustomerConflict extends Data.TaggedError("CustomerConflict")<{ customerId: string }> {}
 class UncertainSave extends Data.TaggedError("UncertainSave")<{

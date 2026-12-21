@@ -11,14 +11,14 @@ import { createAndBind, customerProvider, syncCustomer } from "#customer/provide
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 
-import { toSynzaError } from "../../../synza/src/api/error.ts";
+import { toSynzaError } from "../../../synza/src/api/failure.ts";
+import { notifyCustomer } from "../../../synza/src/api/notifications.ts";
 import { retainCatalog } from "../../../synza/src/catalog/retention.ts";
 import { prepareCatalog } from "../../../synza/src/catalog/versions.ts";
 import { deleteCustomer, upsertCustomer } from "../../../synza/src/customer/operations.ts";
 import type { CustomerInput } from "../../../synza/src/customer/operations.ts";
 import { getCustomer } from "../../../synza/src/customer/read.ts";
 import { report } from "../../../synza/src/entitlement/usage.ts";
-import { notifyCustomer } from "../../../synza/src/notifications.ts";
 import { free as dailyFree } from "../../../synza/test/customer/free.ts";
 import {
   customerReadContext,

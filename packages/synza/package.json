@@ -10,8 +10,9 @@
     ".": "./src/index.ts",
     "./effect": "./src/effect.ts",
     "./catalog": "./src/catalog/index.ts",
-    "./schema": "./src/schema.ts",
-    "./provider": "./src/provider.ts"
+    "./client": "./src/api/client.ts",
+    "./schema": "./src/jazz/schema.ts",
+    "./provider": "./src/setup/provider.ts"
   },
   "devDependencies": {
     "effect": "catalog:",

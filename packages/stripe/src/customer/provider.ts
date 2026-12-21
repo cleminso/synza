@@ -8,10 +8,15 @@ import type { BillingReads, CustomerAssociation, CustomerProvider } from "synza/
 
 import type { app, SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
 import type { StripeContext } from "#setup/context.ts";
+import type { StripeFailure } from "#setup/error.ts";
 
 import { remove, synchronize } from "./requests.ts";
 
-export function customerProvider({ db, tables, stripe }: StripeContext): CustomerProvider {
+export function customerProvider({
+  db,
+  tables,
+  stripe,
+}: Pick<StripeContext, "db" | "tables" | "stripe">) {
   return {
     associate: (customer) => createAndBind(db, tables, stripe, customer),
     sync: (customer) => syncCustomer(db, tables, stripe, customer),
@@ -19,7 +24,7 @@ export function customerProvider({ db, tables, stripe }: StripeContext): Custome
     deleteRemote: (id) => remove(stripe, id),
     removeRecords: (tx, id, association, purchases) =>
       removeRecords(tx, tables, id, association, purchases),
-  };
+  } satisfies CustomerProvider<StripeFailure>;
 }
 
 // @lat: [[stripe#Customer synchronization]]

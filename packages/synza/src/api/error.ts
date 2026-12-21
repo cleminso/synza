@@ -1,62 +1,39 @@
-/* Translate internal failures at the server boundary without exposing provider data. */
-import { Predicate, Redacted } from "effect";
+/* Define safe billing errors without loading the server runtime. */
 
-import { SynzaError } from "./publicError.ts";
-import type { SynzaErrorCode } from "./publicError.ts";
+// @lat: [[billingApi#Shared errors]]
+export const errors = {
+  INVALID_INPUT: { status: 400, message: "Invalid billing input." },
+  UNAUTHENTICATED: { status: 401, message: "Authentication required." },
+  PAYMENT_REQUIRED: { status: 402, message: "Payment required." },
+  FORBIDDEN: { status: 403, message: "Billing action denied." },
+  NOT_FOUND: { status: 404, message: "Billing resource not found." },
+  METHOD_NOT_ALLOWED: { status: 405, message: "Method not allowed." },
+  CONFLICT: { status: 409, message: "Conflicting billing state." },
+  UNSUPPORTED_MEDIA_TYPE: { status: 415, message: "Expected a JSON body." },
+  INTERNAL_ERROR: { status: 500, message: "Billing could not complete the request." },
+  SERVICE_UNAVAILABLE: { status: 503, message: "Billing is unavailable." },
+  OUTCOME_UNKNOWN: { status: 503, message: "Billing could not confirm the outcome." },
+} as const;
+export type ServerErrorCode = keyof typeof errors;
+export type SynzaErrorCode = ServerErrorCode | "TRANSPORT_ERROR" | "RESPONSE_ERROR";
 
-export function toSynzaError(
-  error: unknown,
-  providerCode: (error: unknown) => SynzaErrorCode | undefined,
-): SynzaError {
-  if (error instanceof SynzaError) return error;
-  return failure(errorCode(error, providerCode), error);
+export function isServerCode(code: unknown): code is ServerErrorCode {
+  return typeof code === "string" && Object.hasOwn(errors, code);
 }
 
-// @lat: [[boundaries#Failures and diagnostics]]
-export function failure(code: SynzaErrorCode, cause: unknown): SynzaError {
-  return Object.defineProperty(new SynzaError(code), "cause", { value: Redacted.make(cause) });
-}
-
-function errorCode(
-  error: unknown,
-  providerCode: (error: unknown) => SynzaErrorCode | undefined,
-): SynzaErrorCode {
-  if (error instanceof SynzaError) return error.code;
-  if (!Predicate.hasProperty(error, "_tag")) return "INTERNAL_ERROR";
-  switch (error._tag) {
-    case "InvalidCustomerInput":
-    case "InvalidDestination":
-    case "InvalidUsageInput":
-    case "UnknownFeature":
-    case "InvalidFinancialPage":
-    case "InvalidPurchaseInput":
-      return "INVALID_INPUT";
-    case "ReturnOriginDenied":
-      return "FORBIDDEN";
-    case "PaymentRequired":
-      return "PAYMENT_REQUIRED";
-    case "MissingCustomer":
-    case "PurchaseResourceNotFound":
-      return "NOT_FOUND";
-    case "PurchaseContinuationFailed":
-      if (Predicate.hasProperty(error, "cause") && Redacted.isRedacted(error.cause))
-        return errorCode(Redacted.value(error.cause), providerCode);
-      return "INTERNAL_ERROR";
-    case "PurchaseOutcomeUnknown":
-    case "UnresolvedSubscription":
-    case "UncertainSave":
-    case "AcceptanceUnknown":
-      return "OUTCOME_UNKNOWN";
-    case "JazzError":
-      return "SERVICE_UNAVAILABLE";
-    case "ChangedCustomer":
-    case "SubscriptionConflict":
-    case "PurchaseConflict":
-    case "CustomerConflict":
-    case "FeatureConflict":
-    case "MappingConflict":
-      return "CONFLICT";
-    default:
-      return providerCode(error) ?? "INTERNAL_ERROR";
+export class SynzaError extends Error {
+  readonly code: SynzaErrorCode;
+  readonly status: number | undefined;
+  constructor(code: SynzaErrorCode, receivedStatus?: number) {
+    const { status, message } =
+      code === "TRANSPORT_ERROR"
+        ? { status: undefined, message: "Could not reach billing." }
+        : code === "RESPONSE_ERROR"
+          ? { status: receivedStatus, message: "Invalid billing response." }
+          : errors[code];
+    super(message);
+    this.name = "SynzaError";
+    this.code = code;
+    this.status = status;
   }
 }

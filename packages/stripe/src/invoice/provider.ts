@@ -2,8 +2,10 @@
 import { Data, Effect, Equal, Option, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
+import type { Notify } from "synza/provider";
+
 import { stripeCustomerOwner } from "#customer/provider.ts";
-import type { StripeContext, WebhookContext } from "#setup/context.ts";
+import type { StripeContext } from "#setup/context.ts";
 import { readSubscription, acceptSubscription } from "#subscription/events.ts";
 import { processWebhook, UnhandledWebhook } from "#webhook/processing.ts";
 import type { Delivery } from "#webhook/verification.ts";
@@ -41,12 +43,13 @@ export const invoices = Effect.fnUntraced(function* (
 
 // @lat: [[webhook#Duplicates, ordering, and retries]]
 export const invoiceEvent = Effect.fnUntraced(function* (
-  ctx: WebhookContext,
+  ctx: StripeContext,
   event: Delivery,
   invoiceId: string,
   operation: "observation" | "lifecycle",
+  notify: Notify,
 ) {
-  const { db, tables, notify } = ctx;
+  const { db, tables } = ctx;
   const subscription = operation === "lifecycle" && !standaloneInvoice(event.data.object);
   const observedAt = new Date(event.created * 1000);
   const blocked = event.type === "invoice.finalization_failed";

@@ -1,11 +1,12 @@
 /* Bind both server interfaces to the same scoped billing operations. */
-import { Effect } from "effect";
+import { Effect, Struct } from "effect";
 import type { Scope } from "effect";
 
-import { failure, toSynzaError } from "#api/error.ts";
+import type { SynzaError } from "#api/error.ts";
+import { failure, toSynzaError } from "#api/failure.ts";
+import type { ClassifiedFailure } from "#api/failure.ts";
 import { errorResponse, handleRequest } from "#api/http.ts";
 import type { FinancialPage } from "#api/pagination.ts";
-import type { SynzaError } from "#api/publicError.ts";
 import { FeatureConflict, InvalidCatalog } from "#catalog/declarations.ts";
 import { publishCatalog } from "#catalog/publication.ts";
 import type { PublicationApproval } from "#catalog/publication.ts";
@@ -19,17 +20,23 @@ import { listInvoices } from "#invoice/list.ts";
 import type { InvoiceList } from "#invoice/list.ts";
 import { listPaymentMethods } from "#payment-method/list.ts";
 import type { PaymentMethodList } from "#payment-method/list.ts";
+import { purchaseCommand } from "#purchase/http.ts";
 import type { PurchaseKey } from "#purchase/input.ts";
 import { getPurchase, listPurchases, purchase } from "#purchase/operations.ts";
 import type { PurchaseInput, PurchaseSummary, PurchaseList } from "#purchase/operations.ts";
 import type { PurchaseResult } from "#purchase/response.ts";
 import type { RenewalInput, SubscribeInput, SubscribeResult } from "#subscription/api.ts";
-import { cancel, resume, subscribe } from "#subscription/operations.ts";
+import { subscriptionCommands } from "#subscription/http.ts";
+import { cancel, resume } from "#subscription/renewal.ts";
+import { subscribe } from "#subscription/subscribe.ts";
 
 import type { BillingContext } from "./context.ts";
 import { InvalidConfiguration, resolveOptions } from "./options.ts";
 import type { ActionOf, ResolvedOptions, SynzaOptions } from "./options.ts";
 import { createRuntime } from "./runtime.ts";
+
+// @lat: [[billingApi#Client commands]]
+const clientCommands = [...subscriptionCommands, purchaseCommand];
 
 // @lat: [[billingApi#Execution surfaces]]
 export function createSynza<const O extends SynzaOptions>(options: O): Billing<O> {
@@ -72,12 +79,15 @@ function application<const O extends SynzaOptions>(input: O) {
   type FeatureId = CatalogId<Plan["includes"][number]["id"]>;
   const options = resolveOptions(input);
   const runtime = createRuntime(options);
-  function run<A, E>(body: (ctx: BillingContext<O>) => Effect.Effect<A, E>) {
+  function run<A>(body: (ctx: BillingContext<O>) => Effect.Effect<A, ClassifiedFailure>) {
     return runtime.run(body).pipe(
       Effect.mapError((error) => toSynzaError(error, options.provider.errorCode)),
       Effect.catchDefect((cause) => Effect.fail(failure("INTERNAL_ERROR", cause))),
     );
   }
+
+  // @lat: [[billingApi#Execution surfaces]]
+  // Only this list exposes operations to the host. HTTP has its own allowlist.
   return {
     options,
     ready: () => runtime.ready,
@@ -109,42 +119,36 @@ function application<const O extends SynzaOptions>(input: O) {
     report: (input: Usage<FeatureId> & { readonly amount?: number }) =>
       run((ctx) => report(ctx, input)),
     handler: (request: Request) =>
-      run((ctx) => handleRequest(ctx, request)).pipe(
+      run((ctx) => handleRequest(ctx, request, clientCommands)).pipe(
         Effect.catch((error) => Effect.succeed(errorResponse(error))),
       ),
   };
 }
 
 function promises<O extends SynzaOptions>(billing: EffectBilling<O>) {
+  const { options, handler, ...operations } = billing;
   return {
-    options: billing.options,
-    ready: promise(billing.ready),
-    close: promise(billing.close),
-    publishCatalog: promise(billing.publishCatalog),
-    upsertCustomer: promise(billing.upsertCustomer),
-    getCustomer: promise(billing.getCustomer),
-    listCustomers: promise(billing.listCustomers),
-    deleteCustomer: promise(billing.deleteCustomer),
-    subscribe: promise(billing.subscribe),
-    cancel: promise(billing.cancel),
-    resume: promise(billing.resume),
-    purchase: promise(billing.purchase),
-    getPurchase: promise(billing.getPurchase),
-    listPurchases: promise(billing.listPurchases),
-    listInvoices: promise(billing.listInvoices),
-    listPaymentMethods: promise(billing.listPaymentMethods),
-    check: promise(billing.check),
-    report: promise(billing.report),
-    handler: (request: Request) =>
-      Effect.runPromise(billing.handler(request), { signal: request.signal }),
+    options,
+    ...Struct.map(operations, promise),
+    handler: (request: Request) => Effect.runPromise(handler(request), { signal: request.signal }),
   };
 }
 
-function promise<Args extends unknown[], A>(
-  operation: (...args: Args) => Effect.Effect<A, SynzaError>,
-) {
-  return (...args: Args) => Effect.runPromise(operation(...args));
+interface PromiseMethod extends Struct.Lambda {
+  <Args extends unknown[], A>(
+    operation: (...args: Args) => Effect.Effect<A, SynzaError>,
+  ): (...args: Args) => Promise<A>;
+  readonly "~lambda.out": this["~lambda.in"] extends (
+    ...args: infer Args
+  ) => Effect.Effect<infer A, SynzaError>
+    ? (...args: Args) => Promise<A>
+    : never;
 }
+const promise = Struct.lambda<PromiseMethod>(
+  (operation) =>
+    (...args) =>
+      Effect.runPromise(operation(...args)),
+);
 
 // @lat: [[billingApi#Shared representations]]
 // Keep literal completions without excluding historical IDs.

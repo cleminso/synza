@@ -10,7 +10,7 @@ import { createSynza as createScopedSynza } from "synza/effect";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
-import { handleWebhook } from "#webhook/events.ts";
+import { webhookRequest } from "#webhook/events.ts";
 
 import { authorityClients } from "../../../synza/test/jazz/authority.ts";
 import { beforeFirstCommit } from "../../../synza/test/jazz/beforeFirstCommit.ts";
@@ -516,37 +516,25 @@ const setup = Effect.fnUntraced(function* (provided?: JazzDb) {
     tx.insert(app.synza_stripe_customer, { customerId, stripeCustomerId: "cus_one" }),
   );
   const accepted: unknown[] = [];
-  const deliver = (type: string, created: number, changes: object = {}, storage = db) => {
-    const { body, signature } = signed(type, created, changes);
-    return handleWebhook(
+  const deliver = (type: string, created: number, changes: object = {}, storage = db) =>
+    webhookRequest(
       {
         db: storage,
         tables: app,
         stripe: client,
-        notify: ({ invoice }) =>
-          Effect.sync(() => {
-            accepted.push(invoice);
-          }),
-        webhook: { secret, livemode: false, account: "acct_one" },
         catalog: { currency: "usd", entries: [] },
       },
-      body,
-      signature,
+      { secret, livemode: false, account: "acct_one" },
+      request(type, created, changes),
+      ({ invoice }) =>
+        Effect.sync(() => {
+          accepted.push(invoice);
+        }),
     );
-  };
   return { db, customerId, mapping, deliver, accepted };
 });
 
 function request(type: string, created: number, changes: object = {}) {
-  const { body, signature } = signed(type, created, changes);
-  return new Request("https://shop.test/synza/webhook", {
-    method: "POST",
-    headers: { "stripe-signature": signature },
-    body,
-  });
-}
-
-function signed(type: string, created: number, changes: object) {
   const body = JSON.stringify({
     object: "event",
     id: `evt_${type.replace(".", "_")}_${created}`,
@@ -576,5 +564,9 @@ function signed(type: string, created: number, changes: object) {
     },
   });
   const signature = client.webhooks.generateTestHeaderString({ payload: body, secret });
-  return { body, signature };
+  return new Request("https://shop.test/synza/webhook", {
+    method: "POST",
+    headers: { "stripe-signature": signature },
+    body,
+  });
 }

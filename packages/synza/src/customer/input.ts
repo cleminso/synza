@@ -20,6 +20,14 @@ export const customerId = Schema.Struct({ id: Schema.NonEmptyString });
 export type CustomerIdInput = typeof customerId.Type;
 export const decodeCustomerId = customerInput(customerId);
 
+export const profile = Schema.Struct({
+  ...customerId.fields,
+  name: Schema.optional(Schema.String),
+  email: Schema.optional(Schema.String),
+  metadata: Schema.optional(metadata),
+});
+export const decodeProfile = customerInput(profile);
+
 export function customerInput<A>(schema: Schema.Decoder<A>) {
   const decode = Schema.decodeUnknownEffect(schema);
   return (input: unknown) =>

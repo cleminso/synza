@@ -1,9 +1,11 @@
 import { createJazz, memory } from "jazz-tools/backend";
-import { expect, it, vi } from "vitest";
+import { expect, expectTypeOf, it, vi } from "vitest";
 
 import { apiVersion, stripe } from "@synza/stripe";
+import type { StripeAuthenticationAction } from "@synza/stripe";
 import { createSynza, SynzaError } from "synza";
 import { plan } from "synza/catalog";
+import { createSynzaClient } from "synza/client";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
@@ -11,6 +13,73 @@ import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "jso
 import { free } from "../../../synza/test/customer/free.ts";
 import { stripeClient } from "../customer/client.ts";
 import { customerWithDefault } from "../payment-method/card.ts";
+
+// @lat: [[billingApi#Client commands]]
+it("resolves the browser Customer through the mounted handler", async () => {
+  const billing = createSynza({
+    ...config,
+    plans: [free],
+    basePath: "/café",
+    identify: () => customer,
+  });
+  const sdk = createSynzaClient<typeof billing>({ baseURL: `${origin}/café///` });
+  expectTypeOf(sdk.subscribe).parameter(0).toHaveProperty("planId").toEqualTypeOf<"free">();
+  expectTypeOf(sdk.subscribe).parameter(0).not.toHaveProperty("customerId");
+  type Purchase = Parameters<typeof sdk.purchase>[0];
+  type PurchaseResult = Awaited<ReturnType<typeof sdk.purchase>>;
+  type SubscriptionResult = Awaited<ReturnType<typeof sdk.subscribe>>;
+  expectTypeOf<
+    Extract<PurchaseResult, { requiredAction: unknown }>["requiredAction"]
+  >().toEqualTypeOf<StripeAuthenticationAction>();
+  expectTypeOf<
+    Extract<SubscriptionResult, { requiredAction: unknown }>["requiredAction"]
+  >().toEqualTypeOf<StripeAuthenticationAction>();
+  expectTypeOf<{ planId: "free"; interaction: "unattended" }>().not.toExtend<Purchase>();
+  expectTypeOf<{ planId: "free"; purchaseId: string }>().not.toExtend<Purchase>();
+  expectTypeOf<{ purchaseId: string; quantity: number }>().not.toExtend<Purchase>();
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) =>
+    billing.handler(new Request(url, init)),
+  );
+  try {
+    await billing.publishCatalog({ approve: () => true });
+    expect(await sdk.subscribe({ planId: "free" })).toEqual({
+      status: "accepted",
+      paymentUrl: null,
+    });
+    expect(await billing.getCustomer(customer)).toMatchObject({ id: customer.id });
+    const error = await sdk.cancel({ planId: "free" }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SynzaError);
+    expect(error).toMatchObject({ code: "CONFLICT", status: 409 });
+  } finally {
+    vi.unstubAllGlobals();
+    await billing.close();
+  }
+});
+
+// @lat: [[billingApi#Customer resolution]]
+it("executes for the same Customer ID that passed authorization", async () => {
+  let reads = 0;
+  const billing = createSynza({
+    ...config,
+    plans: [free],
+    identify: () => ({
+      get id() {
+        return ++reads === 1 ? customer.id : "other";
+      },
+    }),
+  });
+  try {
+    await billing.publishCatalog({ approve: () => true });
+    const response = await billing.handler(
+      command("subscribe", { planId: free.id, customerId: customer.id }),
+    );
+    expect(response.status).toBe(200);
+    expect(await billing.getCustomer(customer)).toMatchObject(customer);
+    expect(await billing.getCustomer({ id: "other" })).toBeNull();
+  } finally {
+    await billing.close();
+  }
+});
 
 // @lat: [[billingApi#Shared errors]]
 it("checks the mounted route, method, media type and command before identification", async () => {

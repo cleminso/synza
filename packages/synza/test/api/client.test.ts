@@ -1,0 +1,226 @@
+import { afterEach, expect, it, vi } from "vitest";
+
+import { createSynzaClient, SynzaError } from "synza/client";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+// @lat: [[billingApi#Customer resolution]]
+it("does not send a supplied Customer identity", async () => {
+  const request = vi.fn<typeof fetch>();
+  vi.stubGlobal("fetch", request);
+  const selection = { planId: "free", customerId: "someone" };
+  await expect(createSynzaClient().subscribe(selection)).rejects.toMatchObject({
+    code: "INVALID_INPUT",
+  });
+  expect(request).not.toHaveBeenCalled();
+});
+
+// @lat: [[billingApi#Shared representations]]
+it("preserves hosted and provider interactions without following them", async () => {
+  const hosted = {
+    status: "interaction_required",
+    paymentUrl: "https://billing.example/pay",
+    invoice: {
+      invoiceId: "inv",
+      currency: "usd",
+      status: "open",
+      totalAmount: 100,
+      hostedUrl: null,
+    },
+  };
+  const direct = {
+    status: "interaction_required",
+    paymentUrl: null,
+    purchaseId: "ce68ecfb-5888-49a2-9482-0a9c152bb324",
+    requiredAction: { type: "use_stripe_sdk", paymentIntentId: "pi_test", clientSecret: "test" },
+  };
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(hosted))
+    .mockResolvedValueOnce(Response.json(direct));
+  vi.stubGlobal("fetch", request);
+  const client = createSynzaClient();
+  expect(await client.subscribe({ planId: "pro" })).toEqual(hosted);
+  expect(await client.purchase({ planId: "pack" })).toEqual(direct);
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+// @lat: [[billingApi#Shared representations]]
+it("rejects unusable hosted URLs on both browser commands", async () => {
+  const sdk = createSynzaClient();
+  for (const paymentUrl of [
+    "   ",
+    "not a URL",
+    "javascript:void(0)",
+    "https://user@test.example/pay",
+  ]) {
+    const result = { status: "interaction_required", paymentUrl };
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json(result))
+        .mockResolvedValueOnce(
+          Response.json({ ...result, purchaseId: "ce68ecfb-5888-49a2-9482-0a9c152bb324" }),
+        ),
+    );
+    await expect(sdk.subscribe({ planId: "pro" })).rejects.toMatchObject({
+      code: "RESPONSE_ERROR",
+      status: 200,
+    });
+    await expect(sdk.purchase({ planId: "pack" })).rejects.toMatchObject({
+      code: "RESPONSE_ERROR",
+      status: 200,
+    });
+  }
+});
+
+// @lat: [[billingApi#Shared representations]]
+it("rejects unsupported or malformed payment actions on both browser commands", async () => {
+  const valid = { type: "use_stripe_sdk", paymentIntentId: "pi_test", clientSecret: "test" };
+  const sdk = createSynzaClient();
+  for (const requiredAction of [
+    { type: "use_stripe_sdk" },
+    { ...valid, clientSecret: "  " },
+    { ...valid, paymentIntentId: "" },
+    { ...valid, extra: true },
+    { ...valid, type: "unknown" },
+  ]) {
+    const result = { status: "interaction_required", paymentUrl: null, requiredAction };
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(result))
+      .mockResolvedValueOnce(
+        Response.json({ ...result, purchaseId: "ce68ecfb-5888-49a2-9482-0a9c152bb324" }),
+      );
+    vi.stubGlobal("fetch", request);
+    await expect(sdk.subscribe({ planId: "pro" })).rejects.toMatchObject({
+      code: "RESPONSE_ERROR",
+      status: 200,
+    });
+    await expect(sdk.purchase({ planId: "pack" })).rejects.toMatchObject({
+      code: "RESPONSE_ERROR",
+      status: 200,
+    });
+    expect(request).toHaveBeenCalledTimes(2);
+  }
+});
+
+// @lat: [[billingApi#Shared errors]]
+it("uses the code and status, not server prose, to identify a public failure", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({ code: "FORBIDDEN", message: "alternate server text" }, { status: 403 }),
+      ),
+  );
+  const error = await createSynzaClient()
+    .cancel({ planId: "pro" })
+    .catch((cause: unknown) => cause);
+  expect(error).toBeInstanceOf(SynzaError);
+  expect(error).toMatchObject({
+    code: "FORBIDDEN",
+    status: 403,
+    message: "Billing action denied.",
+  });
+});
+
+// @lat: [[billingApi#Client commands]]
+it("sends credentialed POSTs without exposing server operations", async () => {
+  const id = "ce68ecfb-5888-49a2-9482-0a9c152bb324";
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ status: "scheduled" }))
+    .mockResolvedValueOnce(Response.json({ status: "accepted" }))
+    .mockResolvedValueOnce(Response.json({ status: "pending", paymentUrl: null, purchaseId: id }));
+  vi.stubGlobal("fetch", request);
+  const client = createSynzaClient();
+  expect(Object.keys(client).sort()).toEqual(["cancel", "purchase", "resume", "subscribe"]);
+  const input = { planId: "monthly" };
+  expect(await client.cancel(input)).toEqual({ status: "scheduled" });
+  expect(await client.resume(input)).toEqual({ status: "accepted" });
+  expect(await createSynzaClient({ baseURL: "/" }).purchase({ purchaseId: id })).toEqual({
+    status: "pending",
+    paymentUrl: null,
+    purchaseId: id,
+  });
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    "/synza/api/cancel",
+    "/synza/api/resume",
+    "/api/purchase",
+  ]);
+  expect(request.mock.calls[0][1]).toMatchObject({
+    method: "POST",
+    credentials: "include",
+    body: JSON.stringify(input),
+    headers: { "Content-Type": "application/json" },
+  });
+});
+
+// @lat: [[billingApi#Client commands]]
+it("rejects ambiguous or unsafe roots before sending any request", () => {
+  for (const baseURL of [
+    "",
+    "billing",
+    "//host",
+    "/a\\b",
+    "/a?",
+    "/a#",
+    "/a b",
+    "/\u0000",
+    "ftp://example.com",
+    "https://user:pass@example.com",
+    "https:///example.com",
+    "/a/../b",
+    "/%2e%2e//host",
+  ]) {
+    expect(() => createSynzaClient({ baseURL }), baseURL).toThrow();
+  }
+});
+
+// @lat: [[billingApi#Shared errors]]
+it("requires HTTP 200 for a successful mutation", async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json({ status: "accepted", paymentUrl: null }, { status: 202 }),
+    );
+  vi.stubGlobal("fetch", request);
+  await expect(createSynzaClient().subscribe({ planId: "pro" })).rejects.toMatchObject({
+    code: "RESPONSE_ERROR",
+    status: 202,
+  });
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+// @lat: [[billingApi#Client commands]]
+it("does not retry uncertain mutations or expose rejected response details", async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockRejectedValueOnce(new Error("private"))
+    .mockResolvedValueOnce(new Response("private", { status: 502 }))
+    .mockResolvedValueOnce(Response.json({ code: "CONFLICT", message: "private" }, { status: 403 }))
+    .mockResolvedValueOnce(
+      Response.json({ status: "accepted", paymentUrl: null, secret: "private" }),
+    )
+    .mockResolvedValueOnce(Response.json({ status: "interaction_required", paymentUrl: null }))
+    .mockResolvedValueOnce(
+      Response.json({ status: "pending", paymentUrl: null, reason: "invalid" }),
+    );
+  vi.stubGlobal("fetch", request);
+  const client = createSynzaClient();
+  for (const status of [undefined, 502, 403, 200, 200, 200]) {
+    const error = await client.subscribe({ planId: "pro" }).catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(SynzaError);
+    expect(error).toMatchObject({
+      code: status === undefined ? "TRANSPORT_ERROR" : "RESPONSE_ERROR",
+      status,
+    });
+    expect(String(error)).not.toContain("private");
+  }
+  expect(request).toHaveBeenCalledTimes(6);
+});

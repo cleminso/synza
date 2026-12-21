@@ -4,8 +4,11 @@ import type { JazzTransaction } from "jazz-tools/effect";
 
 import { approve, approveCheckout } from "#api/destinations.ts";
 import type { CheckoutDestinations, Destinations } from "#api/destinations.ts";
+import { notifyCustomer } from "#api/notifications.ts";
+import type { Handlers } from "#api/notifications.ts";
+import { defineOperation } from "#api/operation.ts";
 import { pageResult, readPage } from "#api/pagination.ts";
-import type { FinancialPage } from "#api/pagination.ts";
+import type { CatalogProvider } from "#catalog/publication.ts";
 import { selectOffer } from "#catalog/selection.ts";
 import type { Offer } from "#catalog/selection.ts";
 import { saveProfile } from "#customer/operations.ts";
@@ -18,8 +21,8 @@ import type {
   SynzaPurchase,
   SynzaPurchaseInteraction,
 } from "#jazz/bindings/jazz.generated.ts";
-import { notifyCustomer } from "#notifications.ts";
-import type { BillingContext, BillingStore, PaymentContext } from "#setup/context.ts";
+import type { BillingContext } from "#setup/context.ts";
+import type { Observations } from "#subscription/read.ts";
 
 import { acceptPayment } from "./acceptance.ts";
 import type { PaymentEvidence, PaymentState } from "./acceptance.ts";
@@ -80,25 +83,29 @@ export interface PurchaseProvider<Action, E> {
   ) => Effect.Effect<PreparedPayment<Action, E>, E>;
 }
 
-type Context<Action, E> = PaymentContext & {
+type PurchaseResources<Action, E> = Pick<
+  BillingContext,
+  "db" | "tables" | "catalog" | "destinations"
+> & {
+  readonly on?: Handlers | undefined;
   readonly provider: {
+    readonly catalog: CatalogProvider;
+    readonly subscription: { readonly observations: Observations };
     readonly purchase: PurchaseProvider<Action, E>;
   };
 };
 type Tables = BillingContext["tables"];
 
 // @lat: [[purchase#Buy a Plan]]
-export const purchase = Effect.fnUntraced(function* <Action, E>(
-  ctx: Context<Action, E>,
-  raw: PurchaseInput,
-) {
-  const input = yield* Input.readCommand(raw);
-  const destinations = yield* approveCheckout(ctx.destinations, input);
-  return yield* executePurchase(ctx, input, destinations);
-});
+export const purchase = defineOperation(Input.readCommand)(
+  Effect.fnUntraced(function* <Action, E>(ctx: PurchaseResources<Action, E>, input: Command) {
+    const destinations = yield* approveCheckout(ctx.destinations, input);
+    return yield* executePurchase(ctx, input, destinations);
+  }),
+);
 
 export const executePurchase = Effect.fnUntraced(function* <Action, E>(
-  ctx: Context<Action, E>,
+  ctx: PurchaseResources<Action, E>,
   input: Command,
   destinations: Option.Option<CheckoutDestinations>,
   profile?: Customer,
@@ -119,7 +126,7 @@ type Command = Effect.Success<ReturnType<typeof Input.readCommand>>;
 
 // @lat: [[purchase#Buy a Plan]]
 const preparePurchase = Effect.fnUntraced(function* <Action, E>(
-  ctx: Context<Action, E>,
+  ctx: PurchaseResources<Action, E>,
   input: Command,
   destinations: Option.Option<CheckoutDestinations>,
   profile: Customer | undefined,
@@ -278,7 +285,7 @@ const resume = Effect.fnUntraced(function* <Action, E>(
 
 // @lat: [[purchase#Accept payment]]
 const completePurchase = Effect.fnUntraced(function* <Action, E>(
-  ctx: BillingStore & Pick<BillingContext, "destinations">,
+  ctx: Pick<BillingContext, "db" | "tables" | "destinations">,
   customerId: string,
   evidence: PaymentEvidence<Action, E>,
   inclusions: readonly SynzaPlanFeature[] | undefined,
@@ -304,12 +311,11 @@ const completePurchase = Effect.fnUntraced(function* <Action, E>(
 });
 
 // @lat: [[purchase#Read purchases]]
-export const getPurchase = Effect.fnUntraced(function* (
-  { db, tables }: BillingStore,
-  raw: Input.PurchaseKey,
-) {
-  const input = yield* Input.readKey(raw);
-  return yield* billingTransaction(db, (tx) =>
+export const getPurchase = defineOperation(Input.readKey)((
+  { db, tables }: Pick<BillingContext, "db" | "tables">,
+  input,
+) => {
+  return billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const customerId = yield* requireCustomerId(tx, tables, input.customerId);
       const row = yield* tx.one(tables.synza_purchase.where({ id: input.purchaseId, customerId }));
@@ -321,13 +327,12 @@ export const getPurchase = Effect.fnUntraced(function* (
 });
 
 // @lat: [[billingApi#Financial query pagination]]
-export const listPurchases = Effect.fnUntraced(function* (
-  { db, tables }: BillingStore,
-  raw: FinancialPage,
-) {
-  const page = yield* readPage(raw);
+export const listPurchases = defineOperation(readPage)((
+  { db, tables }: Pick<BillingContext, "db" | "tables">,
+  page,
+) => {
   const { limit, offset } = page;
-  return yield* billingTransaction(db, (tx) =>
+  return billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const customerId = yield* requireCustomerId(tx, tables, page.customerId);
       const purchases = tables.synza_purchase.where({ customerId, acceptedAt: { isNull: false } });

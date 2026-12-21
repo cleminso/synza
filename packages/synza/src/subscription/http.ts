@@ -2,44 +2,63 @@
 import { Effect } from "effect";
 
 import { authorize, identifyCustomer } from "#api/authorization.ts";
+import { cancel, resume, subscribe } from "#api/commands.ts";
+import { defineEndpoint } from "#api/http.ts";
 import type { BillingContext } from "#setup/context.ts";
 
-import { cancelResponse, resumeResponse, readRequest, readRenewalRequest } from "./api.ts";
-import { cancel, executeSubscribe, resume } from "./operations.ts";
+import { readRequest, readRenewalRequest } from "./api.ts";
+import type { RenewalRequest } from "./api.ts";
+import { renew } from "./renewal.ts";
+import { executeSubscribe } from "./subscribe.ts";
 
 // @lat: [[billingApi#Customer resolution]]
 export const subscriptionCommands = [
-  {
-    path: "/api/subscribe",
-    response: (ctx: BillingContext) => ctx.subscribeResponse,
-    execute: Effect.fnUntraced(function* (ctx: BillingContext, request: Request, body: unknown) {
-      const input = yield* readRequest(body);
+  defineEndpoint({
+    command: subscribe,
+    input: readRequest,
+    execute: Effect.fnUntraced(function* (ctx, request, input) {
       const { profile, destinations } = yield* authorize(ctx, request, {
-        action: "subscribe",
+        action: subscribe.action,
         input: { ...input },
       });
-      return yield* executeSubscribe(
-        ctx,
-        { ...input, customerId: profile.id },
-        profile,
+      return yield* executeSubscribe(ctx, {
+        input: { ...input, customerId: profile.id },
         destinations,
-        ({ action, planId }) =>
-          identifyCustomer(ctx, request, {
-            action,
-            input: { planId, customerId: profile.id },
-          }).pipe(Effect.asVoid),
-      );
+        caller: {
+          kind: "http",
+          profile,
+          authorize: ({ action, planId }) =>
+            identifyCustomer(ctx, request, {
+              action,
+              input: { planId, customerId: profile.id },
+            }).pipe(Effect.asVoid),
+        },
+      });
     }),
-  },
-  { path: "/api/cancel", execute: renewal("cancel"), response: () => cancelResponse },
-  { path: "/api/resume", execute: renewal("resume"), response: () => resumeResponse },
+  }),
+  defineEndpoint({
+    command: cancel,
+    input: readRenewalRequest,
+    execute: renewal(cancel.action),
+  }),
+  defineEndpoint({
+    command: resume,
+    input: readRenewalRequest,
+    execute: renewal(resume.action),
+  }),
 ] as const;
 
-function renewal(action: "cancel" | "resume") {
-  const execute = action === "cancel" ? cancel : resume;
-  return Effect.fnUntraced(function* (ctx: BillingContext, request: Request, body: unknown) {
-    const input = yield* readRenewalRequest(body);
+function renewal<A extends "cancel" | "resume">(action: A) {
+  return Effect.fnUntraced(function* (
+    ctx: BillingContext,
+    request: Request,
+    input: RenewalRequest,
+  ) {
     const { profile } = yield* authorize(ctx, request, { action, input: { ...input } });
-    return yield* execute(ctx, { planId: input.planId, customerId: profile.id }, profile);
+    return yield* renew(ctx, action, {
+      input: { planId: input.planId, customerId: profile.id },
+      kind: "http",
+      profile,
+    });
   });
 }

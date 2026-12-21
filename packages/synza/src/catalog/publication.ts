@@ -17,7 +17,7 @@ import type { BillingChoice, Catalog } from "./versions.ts";
 
 // @lat: [[publishCatalog#Before push]]
 export const publishCatalog = Effect.fnUntraced(function* (
-  context: Context,
+  context: PublicationResources,
   options: PublicationApproval,
 ): Effect.fn.Return<
   PublicationResult,
@@ -44,7 +44,7 @@ export const publishCatalog = Effect.fnUntraced(function* (
   return { status: "partial", versions };
 });
 
-function previewPlans({ db, tables, provider, catalog: { entries } }: Context) {
+function previewPlans({ db, tables, provider, catalog: { entries } }: PublicationResources) {
   return billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const features = yield* readFeatures(tx, tables, entries);
@@ -90,7 +90,7 @@ const publishVersions = Effect.fnUntraced(function* ({
   tables,
   provider: { catalog: provider },
   catalog,
-}: Context) {
+}: PublicationResources) {
   const { currency, entries } = catalog;
   const retained = yield* retainCatalog(db, tables, catalog);
   return yield* Effect.forEach(retained, (result, index) =>
@@ -213,7 +213,7 @@ interface StorageIdentity {
   readonly appId: string;
 }
 
-interface Context {
+interface PublicationResources {
   readonly db: JazzDb;
   readonly tables: CatalogApp;
   readonly storage: StorageIdentity;

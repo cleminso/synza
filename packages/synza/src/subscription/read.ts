@@ -2,6 +2,7 @@
 import { Data, Effect, Option } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
+import type { ProviderFailure } from "#api/failure.ts";
 import type { app, SynzaPlanVersion, SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
 
 export type Commitment = SynzaSubscription & {
@@ -85,7 +86,7 @@ export function currentSelections(
     .include({ planVersion: tables.synza_plan_version.select("planId") });
 }
 
-export type Observations = (
+export type Observations<E = ProviderFailure> = (
   tx: JazzTransaction,
   ids: string[],
 ) => Effect.Effect<
@@ -93,7 +94,7 @@ export type Observations = (
     string,
     Pick<SubscriptionSummary, "billingStatus" | "currentPeriodStart" | "currentPeriodEnd">
   >,
-  { readonly _tag: string }
+  E
 >;
 
 export const subscriptionSummaries = Effect.fnUntraced(function* (

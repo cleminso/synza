@@ -1,32 +1,40 @@
-/* Map Stripe integration failures to safe billing codes without exposing provider responses. */
+/* Classify Stripe failures before the integration exposes its open provider interface. */
 import { Predicate } from "effect";
 
-import type { SynzaErrorCode } from "synza/provider";
+import type { CoreFailureTag, SynzaErrorCode } from "synza/provider";
+
+// @lat: [[boundaries#Failures and diagnostics]]
+const codes = {
+  InvalidMetadata: "INVALID_INPUT",
+  InvalidWebhookPayload: "INVALID_INPUT",
+  InvalidPaymentTotal: "INVALID_INPUT",
+  InvalidWebhookSignature: "INVALID_INPUT",
+  PaymentDispatchUnknown: "OUTCOME_UNKNOWN",
+  SubscriptionUnresolved: "OUTCOME_UNKNOWN",
+  StaleObservation: "OUTCOME_UNKNOWN",
+  PaymentMismatch: "OUTCOME_UNKNOWN",
+  PaymentNotLocated: "OUTCOME_UNKNOWN",
+  PaymentMatchUnresolved: "OUTCOME_UNKNOWN",
+  StripeCustomerOutcomeUnknown: "OUTCOME_UNKNOWN",
+  WebhookAcceptanceUnknown: "OUTCOME_UNKNOWN",
+  StripeReadFailed: "SERVICE_UNAVAILABLE",
+  CustomerMappingConflict: "CONFLICT",
+  InvoiceOwnerConflict: "CONFLICT",
+  PaymentMethodConflict: "CONFLICT",
+  PaymentReferenceConflict: "CONFLICT",
+  PurchaseCustomerMappingConflict: "CONFLICT",
+  InvalidReceipt: "INTERNAL_ERROR",
+  InvalidStripeResponse: "INTERNAL_ERROR",
+  InvalidPurchasePrice: "INTERNAL_ERROR",
+  UnhandledWebhook: "INTERNAL_ERROR",
+} as const satisfies Record<string, SynzaErrorCode>;
+
+export type StripeFailure = { readonly _tag: CoreFailureTag | keyof typeof codes };
 
 export function errorCode(error: unknown): SynzaErrorCode | undefined {
-  if (!Predicate.hasProperty(error, "_tag")) return;
-  switch (error._tag) {
-    case "InvalidMetadata":
-    case "InvalidWebhookPayload":
-    case "InvalidPaymentTotal":
-    case "InvalidWebhookSignature":
-      return "INVALID_INPUT";
-    case "PaymentDispatchUnknown":
-    case "SubscriptionUnresolved":
-    case "StaleObservation":
-    case "PaymentMismatch":
-    case "PaymentNotLocated":
-    case "PaymentMatchUnresolved":
-    case "StripeCustomerOutcomeUnknown":
-    case "WebhookAcceptanceUnknown":
-      return "OUTCOME_UNKNOWN";
-    case "StripeReadFailed":
-      return "SERVICE_UNAVAILABLE";
-    case "CustomerMappingConflict":
-    case "InvoiceOwnerConflict":
-    case "PaymentMethodConflict":
-    case "PaymentReferenceConflict":
-    case "PurchaseCustomerMappingConflict":
-      return "CONFLICT";
-  }
+  if (Predicate.hasProperty(error, "_tag") && known(error._tag)) return codes[error._tag];
+}
+
+function known(tag: unknown): tag is keyof typeof codes {
+  return typeof tag === "string" && Object.hasOwn(codes, tag);
 }

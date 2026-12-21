@@ -1,10 +1,48 @@
 import { inspect } from "node:util";
 
-import { assert, it } from "@effect/vitest";
+import { assert, expectTypeOf, it } from "@effect/vitest";
 import { Redacted } from "effect";
+import type { Effect } from "effect";
 
-import { toSynzaError } from "#api/error.ts";
+import { SynzaError } from "#api/error.ts";
+import { toSynzaError } from "#api/failure.ts";
+import type { ClassifiedFailure } from "#api/failure.ts";
+import { errorResponse } from "#api/http.ts";
+import type { getCustomer } from "#customer/read.ts";
 import { PurchaseContinuationFailed } from "#purchase/errors.ts";
+import type { BillingContext } from "#setup/context.ts";
+
+// @lat: [[boundaries#Failures and diagnostics]]
+it("keeps Core failure tags visible beside open provider failures", () => {
+  type ReadFailure = Effect.Error<ReturnType<typeof getCustomer>>;
+  type External = Effect.Error<ReturnType<BillingContext["provider"]["webhook"]>>;
+  type Missing = { readonly _tag: "Unmapped" };
+  expectTypeOf<Extract<ReadFailure, { _tag: "InvalidSubscription" }>>().not.toBeNever();
+  expectTypeOf<ReadFailure>().toExtend<ClassifiedFailure>();
+  expectTypeOf<External | Missing>().not.toExtend<ClassifiedFailure>();
+  expectTypeOf<PurchaseContinuationFailed<External | Missing>>().not.toExtend<ClassifiedFailure>();
+});
+
+// @lat: [[boundaries#Failures and diagnostics]]
+it("keeps rejected writes distinct from unknown acceptance and keeps SDK failures private", async () => {
+  const classify = (error: unknown) => toSynzaError(error, () => undefined);
+  assert.strictEqual(classify({ _tag: "AcceptanceUnknown" }).code, "OUTCOME_UNKNOWN");
+  for (const cause of [
+    { _tag: "JazzWriteRejected", code: "serialization_conflict" },
+    { _tag: "UnknownExternalError", message: "private" },
+    new SynzaError("RESPONSE_ERROR", 200),
+    new SynzaError("TRANSPORT_ERROR"),
+  ]) {
+    const failure = classify(cause);
+    assert.strictEqual(failure.code, "INTERNAL_ERROR");
+    const response = errorResponse(failure);
+    assert.strictEqual(response.status, 500);
+    assert.deepStrictEqual(await response.json(), {
+      code: "INTERNAL_ERROR",
+      message: "Billing could not complete the request.",
+    });
+  }
+});
 
 // @lat: [[boundaries#Failures and diagnostics]]
 it("retains the purchase identity and provider failure outside public diagnostics", () => {

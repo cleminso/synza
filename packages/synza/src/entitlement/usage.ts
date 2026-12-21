@@ -12,55 +12,59 @@ import {
 } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
+import { defineOperation } from "#api/operation.ts";
 import type { Plan } from "#catalog/declarations.ts";
 import { requireCustomerId } from "#customer/read.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 import type { app } from "#jazz/bindings/jazz.generated.ts";
-import type { BillingStore } from "#setup/context.ts";
+import type { BillingContext } from "#setup/context.ts";
 
 import { effectiveAllocations } from "./allocations.ts";
 import type { MeteredAllocation } from "./allocations.ts";
 
-type UsageContext = BillingStore & { readonly plans: readonly Plan[] };
+const target = { customerId: Schema.NonEmptyString, featureId: Schema.NonEmptyString };
+const quantity = Schema.optional(Schema.Int.check(Schema.isGreaterThan(0)));
 
 // @lat: [[entitlement#Check Feature access]]
-export const check = Effect.fnUntraced(function* (
-  { db, tables, plans }: UsageContext,
-  input: unknown,
-) {
-  const request = yield* decodeCheck(input);
-  const { kind, hasAllocation, remaining } = yield* billingTransaction(db, (tx) =>
-    allowance(tx, tables, plans, request),
-  );
-  if (!hasAllocation || kind === "boolean") return { allowed: hasAllocation, balance: null };
-  return { allowed: remaining >= BigInt(request.required ?? 1), balance: { remaining } };
-});
+export const check = defineOperation(usageInput({ ...target, required: quantity }))(
+  Effect.fnUntraced(function* (
+    { db, tables, plans }: Pick<BillingContext, "db" | "tables" | "plans">,
+    request,
+  ) {
+    const { kind, hasAllocation, remaining } = yield* billingTransaction(db, (tx) =>
+      allowance(tx, tables, plans, request),
+    );
+    if (!hasAllocation || kind === "boolean") return { allowed: hasAllocation, balance: null };
+    return { allowed: remaining >= BigInt(request.required ?? 1), balance: { remaining } };
+  }),
+);
 
 // @lat: [[entitlement#Report access or usage]]
-export const report = Effect.fnUntraced(function* (
-  { db, tables, plans }: UsageContext,
-  input: unknown,
-) {
-  const request = yield* decodeReport(input);
-  const amount = BigInt(request.amount ?? 1);
-  return yield* billingTransaction(db, (tx) =>
-    Effect.gen(function* () {
-      const { kind, hasAllocation, units, remaining } = yield* allowance(
-        tx,
-        tables,
-        plans,
-        request,
-      );
-      if (kind === "boolean") return { success: hasAllocation, consumed: null };
-      if (remaining < amount) return { success: false, consumed: 0n } as const;
+export const report = defineOperation(usageInput({ ...target, amount: quantity }))(
+  Effect.fnUntraced(function* (
+    { db, tables, plans }: Pick<BillingContext, "db" | "tables" | "plans">,
+    request,
+  ) {
+    const amount = BigInt(request.amount ?? 1);
+    return yield* billingTransaction(db, (tx) =>
+      Effect.gen(function* () {
+        const { kind, hasAllocation, units, remaining } = yield* allowance(
+          tx,
+          tables,
+          plans,
+          request,
+        );
+        if (kind === "boolean") return { success: hasAllocation, consumed: null };
+        if (remaining < amount) return { success: false, consumed: 0n } as const;
 
-      for (const { id, changes } of deductions(units, amount)) {
-        yield* tx.update(tables.synza_entitlement, id, changes);
-      }
-      return { success: true, consumed: amount } as const;
-    }),
-  );
-});
+        for (const { id, changes } of deductions(units, amount)) {
+          yield* tx.update(tables.synza_entitlement, id, changes);
+        }
+        return { success: true, consumed: amount } as const;
+      }),
+    );
+  }),
+);
 
 // @lat: [[allowance#Atomic acceptance]]
 const allowance = Effect.fnUntraced(function* (
@@ -131,10 +135,6 @@ function* deductions(units: MeteredAllocation[], amount: bigint) {
 
 const recurringOrder = Order.Struct({ resetAt: Order.Date, start: Order.Date, id: Order.String });
 
-const target = { customerId: Schema.NonEmptyString, featureId: Schema.NonEmptyString };
-const quantity = Schema.optional(Schema.Int.check(Schema.isGreaterThan(0)));
-const decodeCheck = usageInput({ ...target, required: quantity });
-const decodeReport = usageInput({ ...target, amount: quantity });
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
 
 function usageInput<Fields extends Schema.Struct.Fields>(fields: Fields) {
