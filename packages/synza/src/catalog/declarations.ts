@@ -61,7 +61,7 @@ export function validatePlans(plans: readonly Plan[]): readonly Plan[] {
 export function decodePlans(plans: readonly unknown[]): readonly Plan[] {
   const validated: Plan[] = [];
   const ids = new Set<string>();
-  const defaults = new Map<string, string>();
+  const freePlans = new Map<string, string>();
   const features = new Map<string, Inclusion>();
   for (const input of plans) {
     const plan = validatePlan(input, input, validated.length);
@@ -71,14 +71,14 @@ export function decodePlans(plans: readonly unknown[]): readonly Plan[] {
       throw new InvalidCatalog({ message: `Duplicate Plan: ${id}. Use a unique Plan ID.` });
     ids.add(id);
     // @lat: [[catalog#Choose default Plans]]
-    if (plan.default && group !== undefined) {
-      const previous = defaults.get(group);
+    if (!plan.prices && group !== undefined) {
+      const previous = freePlans.get(group);
       if (previous !== undefined) {
         throw new InvalidCatalog({
-          message: `Duplicate default for Group ${JSON.stringify(group)}: "${previous}" and "${id}". Select one default.`,
+          message: `Duplicate Free Plans for Group ${JSON.stringify(group)}: "${previous}" and "${id}". Declare at most one Free Plan.`,
         });
       }
-      defaults.set(group, id);
+      freePlans.set(group, id);
     }
     for (const inclusion of includes) {
       const previous = features.get(inclusion.id);
@@ -115,6 +115,8 @@ function validatePlan(input: unknown, source: unknown, index?: number): Plan {
   // @lat: [[catalog#Choose default Plans]]
   if (plan.default && !group)
     throw new InvalidCatalog({ message: `Default Plan ${id} requires a Group` });
+  if (plan.default && prices)
+    throw new InvalidCatalog({ message: `Plan ${id}: only a Free Plan can be a default.` });
   if (prices !== undefined) validatePrices(id, prices);
   const isOneTime = prices?.[0].interval === "once";
   if (plan.allowQuantity && !isOneTime)
@@ -255,10 +257,7 @@ const MeteredInclusionSchema = Schema.Struct({
 type MeteredInclusion<
   Id extends string = string,
   Unit extends string = string,
-> = typeof MeteredInclusionSchema.Type & {
-  readonly id: Id;
-  readonly unit: Unit;
-};
+> = typeof MeteredInclusionSchema.Type & { readonly id: Id; readonly unit: Unit };
 
 const InclusionSchema = Schema.Union([BooleanFeatureSchema, MeteredInclusionSchema]);
 export type Inclusion = BooleanFeature | MeteredInclusion;

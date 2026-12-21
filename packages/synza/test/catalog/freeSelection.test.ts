@@ -96,7 +96,6 @@ it.effect("selects identical Free offers by Plan ID without making either a defa
     const db = yield* database;
     const basic = plan({ id: "basic", group: "base", default: false });
     const starter = plan({ id: "starter", group: "base" });
-    const plans = [basic, starter];
     // Give starter a higher version so an unscoped version query cannot pass by tie order.
     const [previous] = yield* retainCatalog(
       db,
@@ -104,18 +103,20 @@ it.effect("selects identical Free offers by Plan ID without making either a defa
       prepareCatalog([{ ...starter, includes: free.includes }], "usd"),
     );
     Result.getOrThrow(previous);
-    const catalog = prepareCatalog(plans, "usd");
-    const [first, second] = yield* retainCatalog(db, app, catalog);
+    const [first] = yield* retainCatalog(db, app, prepareCatalog([basic], "usd"));
+    const [second] = yield* retainCatalog(db, app, prepareCatalog([starter], "usd"));
     yield* db.serializableTransaction((tx) =>
       Effect.gen(function* () {
         for (const [requested, result] of [
           [basic, first],
           [starter, second],
         ] as const) {
+          const catalog = prepareCatalog([requested], "usd");
           const offer = yield* selectOffer(tx, app, catalog, requested.id, noMappings);
           const selected = Option.getOrThrow(offer);
           assert.strictEqual(selected.plan.id, requested.id);
           assert.strictEqual(selected.planVersion.id, Result.getOrThrow(result).planVersionId);
+          assert.isEmpty(yield* selectFreeDefaults(tx, app, catalog));
         }
         const omitted = yield* selectOffer(
           tx,
@@ -125,8 +126,6 @@ it.effect("selects identical Free offers by Plan ID without making either a defa
           noMappings,
         );
         assert.isTrue(Option.isNone(omitted));
-        const defaults = yield* selectFreeDefaults(tx, app, catalog);
-        assert.isEmpty(defaults);
       }),
     );
   }),
@@ -201,7 +200,7 @@ it.effect("selects only declared matching Free defaults", () =>
   Effect.gen(function* () {
     const db = yield* database;
     const replacement = plan({ id: "replacement", group: "base", default: true });
-    const paid = { ...pro, default: true, group: "paid" };
+    const paid = { ...pro, group: "paid" };
     const other = { ...free, id: "other", group: "extra" };
     const [old, retained, extra] = yield* retainCatalog(
       db,

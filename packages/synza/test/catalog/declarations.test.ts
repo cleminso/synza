@@ -170,10 +170,31 @@ it("rejects an ungrouped default even if the default getter changes", () => {
 });
 
 // @lat: [[catalog#Choose default Plans]]
-it("rejects a second default in the same Group", () => {
-  const free = plan({ id: "free", group: "base", default: true });
-  const pro = plan({ id: "pro", group: "base", default: true });
-  expect(() => validatePlans([free, pro])).toThrow(/Duplicate default.*base.*free.*pro/);
+it("rejects a second Free Plan in the same Group regardless of default policy", () => {
+  const free = plan({ id: "free", group: "base" });
+  const other = plan({ id: "other", group: "base" });
+  for (const plans of [
+    [free, other],
+    [
+      { ...free, default: true },
+      { ...other, default: false },
+    ],
+    [free, { ...other, default: true }],
+    [
+      { ...free, default: true },
+      { ...other, default: true },
+    ],
+  ])
+    expect(() => validatePlans(plans)).toThrow(/Free Plan.*base.*free.*other/);
+});
+
+// @lat: [[catalog#Choose default Plans]]
+it("rejects recurring and one-time paid defaults", () => {
+  for (const interval of ["month", "once"] as const) {
+    expect(() =>
+      plan({ id: "paid", group: "base", default: true, prices: [{ interval, amount: 1 }] }),
+    ).toThrow(/paid.*Free Plan/);
+  }
 });
 
 // @lat: [[catalog#Validate declarations]]

@@ -27,11 +27,15 @@ it("uses normalized commercial terms, independent of order, policy and display",
   const reordered = plan({
     ...pro,
     name: "Pro",
-    default: true,
     includes: [...pro.includes].reverse(),
     prices: [yearly, { ...monthly, amount: 1.01, intervalCount: 1 }],
   });
   assert.strictEqual(commercialHash(reordered, "usd"), hash);
+  const free = plan({ id: "free", group: "base" });
+  assert.strictEqual(
+    commercialHash(free, "usd"),
+    commercialHash({ ...free, default: true }, "usd"),
+  );
   for (const prices of [
     [monthly],
     [monthly, { ...yearly, amount: 11 }],

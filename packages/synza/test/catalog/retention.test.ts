@@ -164,7 +164,7 @@ it.effect("allows host-specific defaults, a gap, handoff and Group move", () =>
     const db = yield* database;
     const noDefault = { ...free, default: false };
     const moved = { ...free, group: "second" };
-    for (const plans of [[free], [other], [noDefault], [noDefault, other], [moved, other]]) {
+    for (const plans of [[free], [noDefault], [other], [moved, other]]) {
       const outcomes = yield* retainCatalog(db, app, prepareCatalog(plans, "usd"));
       assert.lengthOf(outcomes, plans.length);
       outcomes.forEach(Result.getOrThrow);

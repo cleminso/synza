@@ -154,12 +154,24 @@ it("rejects duplicate Plans and conflicting Features at setup", () => {
 });
 
 // @lat: [[catalog#Choose default Plans]]
-it("rejects competing Free and paid defaults before Customer operations", () => {
-  const first = { ...free, group: "base", default: true };
-  const paid = plan({ id: "paid", group: "base", default: true, prices: [{ amount: 1 }] });
-  expect(() => createSynza({ ...options, plans: [first, paid] })).toThrow(
-    /Duplicate default.*base.*free.*paid/,
+it("rejects invalid Free and paid policies before loading storage", () => {
+  const first = { ...free, group: "base" };
+  const paid = plan({ id: "paid", group: "base", prices: [{ amount: 1 }] });
+  let loaded = false;
+  const storage = {
+    type: "host",
+    load: () => {
+      loaded = true;
+      throw new Error("Unexpected storage access");
+    },
+  } as const;
+  expect(() =>
+    createSynza({ ...options, storage, plans: [first, { ...first, id: "other" }] }),
+  ).toThrow(/Free Plan.*base.*free.*other/);
+  expect(() => createSynza({ ...options, storage, plans: [{ ...paid, default: true }] })).toThrow(
+    /paid.*Free Plan/,
   );
+  expect(loaded).toBe(false);
 });
 
 // @lat: [[boundaries#Failures and diagnostics]]
