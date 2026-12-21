@@ -59,9 +59,8 @@ Select event filters, ordering, pagination, and metric definitions before implem
 One activity record describes one selected occurrence, not the latest state of a mutable resource.
 
 - Distinguish accepted billing changes, provider observations, and processing outcomes. A processed webhook can produce no billing change.
-- Define the identities, historical details, and correlations needed for each selected record. Within retained coverage, current joins must not silently replace historical values.
-- Reuse existing top-level identity fields and retained immutable Plan-version terms. Use `details` only for required correlations or historical facts those references cannot preserve, such as purchased quantity after Customer deletion.
-- Retain `recordedAt`, applicable original native identities, and selected historical details. Keep recording time distinct from business-effective time; unknown effective time remains unknown.
+- Preserve the original identities, correlations and historical facts for each selected occurrence. Current values must not replace historical values.
+- Keep the recording time distinct from the business-effective time. If the effective time is unknown, leave it unknown.
 - Within retained coverage, a later occurrence adds a record rather than rewriting an earlier outcome.
 - Corrections distinguish what Synza accepted from later evidence. Their representation remains unselected; they do not backdate access or repeat billing.
 - Deduplicate the accepted transition. Repeated eligibility changes and future intents remain distinct occurrences; `(kind, resource)` is not unique.
@@ -69,7 +68,7 @@ One activity record describes one selected occurrence, not the latest state of a
 
 The selected kinds do not include every profile update, usage deduction or read.
 
-Use the existing activity table and columns. The selected kinds require no additional table, column, or universal occurrence key.
+See [[storage#Activity acceptance]] for storage and duplicate prevention.
 
 ## Activity kinds
 
@@ -93,7 +92,14 @@ Activity records selected Customer, Subscription and Purchase changes.
 
 There is no automatic raw-webhook-to-kind map. One delivery can produce no selected occurrence or several distinct accepted changes. Commands and provider-free operations also produce activity.
 
-For [[subscription#Cancel and move to Free]], an explicitly selected Free Plan is a replacement. An automatic Free default is a separate activation after End. See [[selectPlan#Cancellation scenarios]].
+For [[subscription#Cancel and move to Free]], distinguish a selected downgrade from automatic assignment. Record each accepted change once.
+
+| Event | Activity |
+| --- | --- |
+| Confirm End | `subscription.end_scheduled` |
+| Schedule an explicit Free target | `subscription.change_scheduled`, even if End was already confirmed |
+| Terminate with a scheduled Free target | `subscription.replaced` only |
+| Terminate without a scheduled target | `subscription.ended` and, if a default activates, `subscription.activated` |
 
 [[storage#Activity acceptance]] owns atomic capture and duplicate safety for selected accepted-change records.
 

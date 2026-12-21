@@ -34,7 +34,12 @@ Trusted `subscribe`, `cancel`, `resume`, `purchase`, `customerPortal`, `check`, 
 
 For [[entitlement#Check Feature access|Check and Report]], a missing Customer is `NOT_FOUND`. An unknown Feature is `INVALID_INPUT`.
 
-Use `cancel` to request End and `resume` to withdraw future intent on the current paid Plan. Both take `planId` without a cycle. See [[subscription#Subscription command decisions]].
+Use the assigned paid `planId` without a cycle for both commands. See [[subscription#Subscription command decisions]].
+
+| Command | Effect | Success |
+| --- | --- | --- |
+| `cancel` | Request End | `{ status: "scheduled" }` |
+| `resume` | Withdraw End or a scheduled Change | `{ status: "accepted" }` |
 
 ## Execution surfaces
 
@@ -82,7 +87,7 @@ await billingClient.purchase({ planId: "credit_pack", successUrl, cancelUrl });
 await billingClient.customerPortal({ returnUrl });
 ```
 
-Inputs omit `customerId`; the host resolves it. Destinations follow [[billingApi#Return destinations]]. [[subscription#Change a Plan#Change timing]] defines the optional timing override.
+Inputs omit `customerId`; the host resolves it. Destinations follow [[billingApi#Return destinations]]. `subscribe` accepts `interval` and `intervalCount`, not `timing`. Core selects [[subscription#Change a Plan#Change timing|when the change applies]].
 
 Use `createSynzaClient<typeof billing>()` for Plan inference with an `import type` server import. Browser execution must not load server initialization. An unparameterized client accepts string identifiers.
 
@@ -125,6 +130,14 @@ HTTP identification resolves and authorizes the Customer. Trusted server calls b
 `identify` receives the incoming `request`, action (`subscribe`, `cancel`, `resume`, `purchase`, or `customerPortal`), and validated input. Parse JSON once; the callback must not reread the consumed body. It returns the Customer ID and optional [[customer#Customer summaries|profile]], synchronously or by Promise, or null.
 
 Changes that `identify` makes to its input do not change the validated command. Apply [[authorization#Host boundary]] to the actual transition. Authorize Cancel and Resume independently. An allowed `subscribe` request cannot bypass a denied cancellation.
+
+| Request | Required `identify` actions |
+| --- | --- |
+| Cancel, including replacement of a scheduled Change | `cancel` only |
+| Select Free from paid, including replacement of a scheduled Change | `subscribe` → `cancel` |
+| Select new paid terms that withdraw End or a scheduled Change | `subscribe` → `resume` |
+
+Use the assigned paid `planId` for the second call. Both calls must identify the same Customer. Only the first supplies the profile.
 
 Return null for `UNAUTHENTICATED`; deny an action with `SynzaError` code `FORBIDDEN`. Unexpected callback failures become safe `INTERNAL_ERROR` responses.
 
@@ -187,7 +200,7 @@ Promise calls reject with `SynzaError`; Effect calls fail with it; the browser S
 
 `SynzaError` exposes stable uppercase `code`, safe `message`, and optional received HTTP `status`. No subclass hierarchy is required. HTTP error bodies have the shape `{ code: string, message: string }`. Exclude credentials, raw internal failures, and unfiltered provider errors.
 
-For a failed or uncertain [[subscription#Replace a scheduled change|replacement]], the safe message must distinguish confirmed effects from unresolved commitments. A Customer summary alone cannot establish the outcome.
+For [[subscription#Pending payments and unknown outcomes|Subscription commands]], return `OUTCOME_UNKNOWN` when execution or acceptance of a required effect is uncertain. An independent outstanding obligation does not make the requested outcome uncertain. Do not imply rollback, withdrawal or settlement of another obligation. A Customer summary alone cannot establish the outcome.
 
 | HTTP status | Code                     | Meaning                                                                    |
 | ----------- | ------------------------ | -------------------------------------------------------------------------- |

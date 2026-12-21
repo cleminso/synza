@@ -179,7 +179,9 @@ Workflow topics define atomic groups and continuation. The following safeguards 
 | Publication            | [[catalogPublication#Acceptance boundaries]] separates terms, mappings, and readiness without a transaction across Stripe.                                                                                                       |
 | Selection              | [[subscription#New subscriptions#Plan selection]] defines commercial terms and occupancy. |
 | Purchase | [[purchase#Buy a Plan]] owns intent identity. [[purchase#Accept payment]] owns payment attribution and atomic fulfillment. |
-| Selection completion   | Recheck eligibility and conflicts; accept related assignment, end, allowance, and required activity together. [[subscription#Replace a scheduled change#Scheduled activation]] owns delayed activation.                          |
+| Selection completion | Recheck eligibility and conflicts. Accept the assignment, allowances and required activity together. Keep at most one confirmed End or paid Change. See [[subscription#Scheduled activation]]. |
+| End | Accept the verified cutoff and any explicitly selected Free version together. Use the existing scheduled selection. Do not reserve a default. |
+| Verified termination | Accept [the transition to Free or End alone](../domain/subscription.md#cancel-and-move-to-free), grants and required activity together. |
 | Consume and Reset      | [[allowance]] validates eligibility and effective current-period balances when accepting full-or-zero deductions.                                                                                                                |
 | Provider notifications | [[webhookProcessing#Receipt and effect acceptance]] owns completion and related local effects. |
 
@@ -196,7 +198,9 @@ Preserve required [[activity#Activity records|activity records]] with the author
 
 [[activity#Activity kinds]] defines which occurrences to capture.
 
-Record activity in the billing transaction, not through [[webhook#Handler delivery|host handlers]].
+Record activity in the billing transaction, not through [[webhook#Handler delivery|host handlers]]. The selected kinds fit the existing activity table and columns without a universal occurrence key.
+
+Store the recording time in `recordedAt`. Reuse the original native identity fields and immutable Plan-version terms. Use `details` only for correlations or historical facts those references cannot preserve, such as purchased quantity after Customer deletion.
 
 ### Current state and activity
 

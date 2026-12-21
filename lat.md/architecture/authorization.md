@@ -15,13 +15,23 @@ Use the host rules for billing requests and the Jazz rules for direct database a
 The Caller is the person or code that sends the request. The Customer is the billing identity that the request affects.
 
 - The host must authorize the commercial effect before any billing effect, including a Customer write. Apply the same permissions to equivalent outcomes, regardless of command name.
-- Selecting Free from paid requires cancellation permission. Superseding a scheduled Change requires permission to replace that commitment. Permission to subscribe alone does not authorize Resume. Refuse any transition outside the authorized scope, including when the agreement changes concurrently.
+- Authorize End through `cancel`, including any scheduled Change it replaces. This is not Resume. Selecting Free from paid also requires `subscribe`.
+- A new paid selection that withdraws End or a scheduled Change requires both `subscribe` and `resume`. Permission to subscribe alone never authorizes Resume.
 - A Customer ID or permission to select the Customer does not authorize the action.
+- Refuse a change of Customer, source or authorized effect during execution or retry.
 - Trusted calls for a Customer require the Customer ID but no Caller record or object. The host handles Caller attribution when needed.
 
 The host obtains and retains consent for the intended use. Neither preparation nor successful payment proves consent. Do not charge without authorization or when a mandatory provider or mandate requirement is unmet.
 
 For interactive payments, communicate the amount, currency and payment method policy. Explicit permission to charge the current Customer default suffices unless disclosure or provider rules require more. Use Checkout if the Customer wants to inspect or change the method or the host cannot provide suitable disclosure.
+
+| Action | Explain before consent |
+| --- | --- |
+| Immediate upgrade | Proration, continued eligible source access during payment and fresh allowances only on activation. |
+| Scheduled Change | Boundary, new price and cycle. A cycle switch alone preserves usage. |
+| Replace End or Change | Which action is withdrawn. Withdrawal can succeed even if the new purchase fails. |
+| [Cancel](../domain/subscription.md#cancel-and-move-to-free) | End stops renewal, not an outstanding payment. Without a selected target, only an eligible default can activate. |
+| Select Free from paid | Name the selected Plan. Paid access stops at cutoff. Free starts on verified termination. |
 
 The host owns the accuracy and freshness of the billed Customer's [[billingApi#Customer resolution|identified profile]]. Keep public IDs stable through authorization and outstanding requests. Prevent reuse until deletion is resolved and old requests and retries have stopped.
 

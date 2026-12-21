@@ -24,6 +24,8 @@ Accept exactly one allocation per applicable included Feature with each [[purcha
 
 Bind each allocation to one source, its Customer and the exact inclusion on its accepted Plan version. Establish the Feature, effective limit and reset terms once. Preserve these facts across retries and upgrades. Separate acquisitions can grant the same Feature.
 
+Establish source integrity at acceptance. Supported billing operations preserve it. Ending an assignment retains its accounting history. Customer deletion removes allocations and sources together.
+
 ## Check Feature access
 
 Effective access comes from eligible Entitlements and their source terms.
@@ -35,7 +37,7 @@ Trusted server calls require an existing Customer. Promise and Effect surfaces s
 Reject unexpected own enumerable fields with `INVALID_INPUT` before evaluating access or deducting units. Both calls accept `customerId` and `featureId`. Only `check` accepts `required`. Only `report` accepts `amount`.
 
 - Combined access and balance are derived from source allocations, not stored as a second authoritative allocation.
-- Use accepted grants. Missing or conflicting source facts are operational errors, not denials.
+- Trust accepted source relationships. Missing or conflicting source facts encountered during evaluation are operational errors, not denials. Ordinary reads need not search for allocations outside the selected sources.
 - Metered Features have finite allowances. Boolean Features provide access without quantity accounting.
 - [[catalog#Define Features]] and [[catalog#Include Features in Plans]] own Feature kind, accounting unit, limit, and reset interval.
 - [[subscription#Renewal and payment failure]] owns accepted paid lifecycle eligibility. Apply explicit End and replacement cutoffs. Invoice-period expiry alone does not stop access.

@@ -36,6 +36,10 @@ References explain concepts, current declarations, and coverage. They do not add
 
 Contracts define required behavior. `todo.md/` records implementation work, with links to contracts.
 
+Domain contracts define observable outcomes and commercial invariants. Architecture contracts define enforcement and coordination. Interface contracts define interactions with callers and providers.
+
+Require a specific mechanism only when a simpler alternative would violate a named guarantee. Independent decisions do not imply separate transactions, reads, writes or execution paths.
+
 Keep approved rules, guarantees, scenarios, rationale, compatibility constraints, and exclusions in their owning topics. Unapproved proposals stay in the conversation, except existing proposal references.
 
 Code does not approve a rule. Changed requirements do not inherit verification from old tests. Source/test contract citations are optional; use them only for matching, implemented, and checked behavior.

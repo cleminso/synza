@@ -96,7 +96,7 @@ Checking the generated app does not prove that the store is ready.
 | Check                   | Owner | Responsibility                                                                                                                                |
 | ----------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | Billing declarations    | Synza | Validate Plans and the provider contract. Each provider validates its own settings. |
-| Billing definitions     | Synza | Check the required billing tables and columns in the generated app. Extra billing columns must allow inserts through nullability or defaults. |
+| Billing definitions     | Synza | Check required billing tables, columns and relationships in the generated app. Extra billing columns must allow inserts through nullability or defaults. |
 | Schema and migrations   | Jazz  | Apply the prepared app and its migrations during initialization.                                                                              |
 | Storage readiness       | Jazz  | Report when the store is ready. Synza waits for readiness before accepting calls.                                                             |
 | Host application tables | Host  | Check tables unrelated to billing and supply the generated app that matches the Jazz instance.                                                |

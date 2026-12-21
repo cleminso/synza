@@ -16,6 +16,8 @@ Once an operation resolves or creates a native Customer, keep that identity thro
 
 Accept a unique Customer, initial profile, eligible [[customer#Free defaults]], allocations and required [[storage#Activity acceptance|activity]] together. Repeated or concurrent creation must not duplicate grants, refill allowances or restart resets.
 
+For an existing Customer, apply the [[customer#Create or update a Customer|profile field rules]] to the current profile. Skip the profile write if no value changes.
+
 Confirm [[storage#Jazz transaction acceptance|local acceptance]] before reporting success or starting provider work that depends on it. An unknown outcome does not imply rollback.
 
 On a confirmed conflict, Save may use a competing creation if it initially found no Customer. If a previously resolved Customer disappeared or changed identity, return `CONFLICT`.
@@ -47,6 +49,6 @@ Verify [[customer#Acceptance scenarios|caller outcomes]] under competing operati
 
 ## Compatibility and exclusions
 
-Known paid selections retain their selected Customer and provider correlation. New subscription commands require no durable mutation identity.
+Known paid selections retain their selected Customer and provider correlation. Callers need no durable Subscription command identity. Apply [[stripe#Remote execution and local acceptance]] to provider retries.
 
 Provider destination follows the host's [[stripe#Integration scope and API version|store/client pairing]].

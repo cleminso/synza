@@ -64,13 +64,13 @@ The named handler receives `{ payload }` after an accepted subscription lifecycl
 
 The payload contains `readonly customerId: string` and `readonly subscriptions: ReadonlyArray<SubscriptionSummary>`, using the public [[customer#Customer summaries|SubscriptionSummary]] type. It contains no raw provider objects or delivery identity.
 
-Synza reads accepted local state after lifecycle acceptance. It uses the same current assignments, confirmed future-purchase projections, and nullable provider observations as Customer reads. Pending replacements are not confirmed future summaries. A later accepted change can appear.
+The payload reflects accepted local state for the original Customer, including the triggering change or a later accepted state. It uses the same current assignments, confirmed future-purchase projections, and nullable provider observations as Customer reads. Pending replacements are not confirmed future summaries.
 
 An existing Customer with no selected subscriptions receives `subscriptions: []`. If the Customer is missing, Synza skips both handlers.
 
 The payload proves neither payment nor access. Use [[customer#Get a Customer]] for a fuller summary; that read can return missing or later state. Use [[entitlement#Check Feature access|allowance checks]] for current access decisions.
 
-Stripe's `customer.updated` can refresh the observed payment preference. It does not update the host profile or invoke Synza's named callback. Verified Go activation and a local Free-to-Free replacement can each invoke the callback.
+Stripe's `customer.updated` can refresh the observed payment preference. It does not update the host profile or invoke Synza's named callback. Verified Go activation can invoke the callback.
 
 ## invoice.updated
 
@@ -161,7 +161,7 @@ Invoke handlers after confirmed Jazz acceptance, outside transactions and retry 
 
 Do not place handlers between required provider steps. After accepted cleanup, finish or fail the dependent billing continuation before notification. A later failure does not suppress notification of accepted cleanup.
 
-Only `customer.updated` needs independent read-only enrichment. Skip it if neither matching handler is configured. Do not run allowance maintenance, synchronize providers, or make provider calls.
+Skip `customer.updated` payload preparation if neither matching handler is configured. Preparing the payload must not change billing state or call a provider. See [[boundaries#Provider coordination#Provider facts and local reads]].
 
 If enrichment fails, log a safe diagnostic and skip only that dispatch. Do not log raw error details or provider payloads. Do not fail accepted billing or retry billing or notification to repair enrichment.
 
@@ -183,7 +183,7 @@ Billing remains accepted when notification is lost, fails, or never completes. N
 
 ## Handler examples
 
-Workspace `org_123` pays for Go. These cases distinguish accepted activation from handler delivery. The same rules apply to a local Free-to-Free replacement.
+Workspace `org_123` pays for Go. These cases distinguish accepted activation from handler delivery.
 
 | Situation                                                                                    | Result                                                                                                             |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -215,7 +215,7 @@ Select events by the outcome they can change. An event name alone does not estab
 | `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `customer.subscription.paused`, `customer.subscription.resumed`      | Verify lifecycle state, including trial completion, and apply applicable local changes.                                       |
 | `customer.subscription.pending_update_applied`, `customer.subscription.pending_update_expired`                                                                          | Verify applied target facts or expired Change intent.                                                                         |
 | `invoice.finalized`, `invoice.updated` | Observe finalized Invoices for display. |
-| `invoice.paid`, `invoice.payment_failed`, `invoice.voided`, `invoice.marked_uncollectible` | Verify applicable payment and lifecycle facts independently of display. Also observe finalized summaries. |
+| `invoice.paid`, `invoice.payment_failed`, `invoice.voided`, `invoice.marked_uncollectible` | Verify applicable payment and lifecycle facts. Also observe finalized Invoices for display. |
 | `invoice.payment_action_required` | Check the original payment when an affected operation needs interaction. |
 | `invoice.finalization_failed` | Diagnose blocked collection even though no finalized summary exists. |
 | `customer.updated` | Observe the Customer payment preference. |
@@ -238,7 +238,7 @@ Route each verified event to its owning contract. [[stripe#Verification by opera
 | Saved instruments and Customer preference | [[customer#Observe saved payment methods]] |
 | Payment continuation | [[subscription#Subscription results]], [[purchase#Purchase results]] |
 
-Pending-update and schedule events trigger target verification. Missing mutable metadata must not discard verified restrictions on an already-bound subscription. [[webhookProcessing#Concurrency and ordering]] protects current intent and successor state.
+Pending-update and schedule events trigger target verification. Check [[stripe#Verification by operation#Lifecycle changes|existing eligibility]] separately. [[webhookProcessing#Concurrency and ordering]] protects current intent and successors.
 
 ## Acceptance scenarios
 

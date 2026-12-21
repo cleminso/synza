@@ -143,7 +143,7 @@ init → manually compose tables and permissions
 
 The host retains one complete app and migration history. Preserve generated billing permission denials during composition.
 
-After a schema-affecting package or Stripe integration change in host-managed setup:
+After a schema-affecting package or Stripe integration change in host-managed setup, regenerate the whole app's Jazz bindings. This includes changes to required relationships, even when no stored column changes. Synza rejects obsolete relationships at startup.
 
 ```text
 generate → review/create whole-app migrations when required

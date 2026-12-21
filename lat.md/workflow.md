@@ -19,7 +19,7 @@ These rows summarize business workflows within their documented support limits.
 | Catalog \[1]       | [Publish catalog](journeys/publishCatalog.md)                            | `push` → publish offers and report readiness per billing choice |
 | Subscriptions \[5] | [Start subscription](domain/subscription.md#new-subscriptions)           | Free Start → immediate activation; paid Start → access only after verified activation |
 |                    | [Change Plan](domain/subscription.md#change-a-plan) or [billing cycle](domain/subscription.md#change-the-billing-cycle) | Another Plan → keep eligible access until replacement or cutoff. Same Plan → apply the new cycle at the verified paid-term boundary. |
-|                    | [End subscription](domain/subscription.md#cancel-and-move-to-free)       | `cancel` or select Free in the paid Plan’s Group → request End; fallback requires verified termination |
+|                    | [End subscription](domain/subscription.md#cancel-and-move-to-free)       | Verified termination → activate scheduled Free, otherwise the eligible default, if any |
 |                    | [Resume subscription](domain/subscription.md#resume)                     | Explicit `resume` → request withdrawal of confirmed End or Change |
 |                    | [Renew subscription](domain/subscription.md#renewal-and-payment-failure) | Verified renewal → billing period updated; access follows eligibility                     |
 | Purchase \[1] | [One-time Purchase](domain/purchase.md) | New or identified intent → accepted acquisition, permitted continuation or unresolved outcome |

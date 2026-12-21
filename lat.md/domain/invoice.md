@@ -27,7 +27,9 @@ Keep one coherent summary per external Invoice in the configured provider scope.
 
 At acceptance, verify the original native Customer and compare provider event timestamps for this Invoice. Ignore older observations. Accept ties in either order. Advance the timestamp even if the public summary is unchanged.
 
-[[webhook#invoice.updated]] defines host notification. Missing, stale or failed display must not block financial attribution, verification, acceptance or continuation. Display ordering never determines financial outcomes.
+Invoice summaries do not establish payment or access. A missing, invalid or stale summary does not prevent a billing decision based on independently verified evidence. A failed event does not reverse previously accepted billing changes.
+
+See [[webhookProcessing#Receipt and effect acceptance]] for combined billing and Invoice updates and [[webhook#invoice.updated]] for host notification.
 
 ## List invoices
 
@@ -64,13 +66,14 @@ The affected operation owns the result. See [[subscription#Subscription results]
 
 ## Acceptance scenarios
 
-These cases distinguish optional invoice display from required business acceptance and payment continuation.
+These cases distinguish Invoice history from payment and access decisions.
 
 | Scenario | Result |
 | --- | --- |
 | A stored draft precedes a finalized Invoice in sort order | Only the finalized Invoice counts and occupies a page slot. |
 | A newer identical snapshot precedes an intermediate, different snapshot | Keep the newer observation. Do not regress the summary. |
-| A paid Invoice cannot be displayed | Accept independently verified billing effects. |
+| A finalized Invoice has an invalid display amount | Skip the summary. Evaluate payment and access using independent evidence. |
+| An Invoice update fails after another event activated access | Preserve the assignment and remaining allowances. |
 
 ## Scope limits
 

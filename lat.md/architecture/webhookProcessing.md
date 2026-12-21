@@ -25,15 +25,31 @@ Check the configured account, mode and supported snapshot version. An omitted or
 
 Recognize completed events before provider requests. Skip their effects and callbacks. Completion means all required work for the event was resolved, not that a payment or billing change occurred.
 
-In one [[storage#Jazz transaction acceptance|serializable transaction]], recheck completion and accept any remaining required local effects with the completion record. Keep provider calls outside database retries. Await authority acceptance before reporting completion.
+Recheck completion in a [[storage#Jazz transaction acceptance|serializable transaction]]. Accept all remaining required local effects and the completion record together. Include any valid [[invoice#Synchronize invoice observations|Invoice projection]] due for update in that transaction. On rejection, accept none of those changes. Redelivery can retry the event.
 
-Accept an independently verified restriction without waiting for unrelated evidence. If required work remains, report it and leave the event uncompleted. Never separate activation from accounting. [[invoice#Synchronize invoice observations]] owns optional display.
+Keep provider calls outside database retries. Await authority acceptance before reporting completion.
+
+Apply [[subscription#Renewal and payment failure|verified loss of eligibility]] even when payment work remains unresolved. Report the unfinished work and leave the delivery retryable. Never separate activation from accounting.
+
+| Owner | Subscription lifecycle responsibility |
+| --- | --- |
+| Stripe | Collect payment, retry and report provider status. |
+| Stripe adapter | Verify ownership, current status and applicable terms. |
+| Subscription | Accept assignment and eligibility changes. |
+| Entitlement | Apply eligibility, cutoffs and balances to access and spending. |
+| Webhook processing | Record completion or failure with accepted effects. Suppress completed duplicates. |
 
 ## Concurrency and ordering
 
 Concurrent deliveries may repeat safe reads. Never create a Customer or guess an owner. Apply billing effects only to the [[customerLifecycle#Provider association|original owner]], applicable assignment, source and target. Preserve successors, grants and consumption.
 
 Delivery order and event timestamps do not establish current financial state. [[stripe#Customer synchronization]] defines display ordering.
+
+| Late Subscription evidence | Action |
+| --- | --- |
+| Proven obsolete | Ignore the obsolete effect. Preserve the current assignment. |
+| Attribution unclear | Leave dependent work unresolved. Do not reconstruct the full assignment history solely to acknowledge delivery. |
+| Independent current restriction or termination verified | Apply it even if an earlier payment remains unresolved. |
 
 Before changing mutable billing facts such as eligibility or a cutoff, detect conflicting observations accepted since verification began. Discard stale evidence even if the newer verification only confirmed stored state. Verify again if the decision still depends on it.
 
@@ -103,6 +119,7 @@ These cases distinguish completion from execution and financial acceptance.
 | Two deliveries overlap                                                            | Neither can report success merely because the other started.                                   |
 | Distinct events and a command confirm one activation                              | Apply [[subscription#New subscriptions#Activation]] once. Preserve subsequent consumption.     |
 | Completion transaction is rejected                                                | Accept none of its effects. Redelivery can retry.                                              |
+| Invoice projection write is rejected in an event that also accepts billing effects | Accept none of that event's effects. Redelivery can retry.                                     |
 | Response is lost after acceptance                                                 | Redelivery recognizes completion without provider work.                                        |
-| A reads `active`. B verifies `past_due` before A commits, even if already stored. | A cannot restore access from its earlier read. B records no change for unchanged eligibility.  |
-| Restriction succeeds but target payment remains unresolved                        | Keep access restricted. Redelivery can resolve the payment without repeating accepted effects. |
+| A reads `active`. B confirms `past_due` on an ineligible assignment before A commits. | A cannot restore from its stale read. B preserves eligibility. |
+| Eligibility changes to ineligible but target payment remains unresolved | Stop access. Redelivery can resolve payment without repeating accepted effects. |

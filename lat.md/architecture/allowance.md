@@ -21,7 +21,7 @@ For `check()`, evaluate eligibility, terms, balances, and due resets together. I
 
 Trust [[entitlement#Grant allocations|accepted grant terms]]. Evaluate Customer identity, effective start, eligibility, cutoffs and accounting together. Boolean reports change no accounting.
 
-Exclude permanently ended assignments from ordinary evaluation without deleting accounting history. Skip accounting for confirmed ineligible sources. Missing or conflicting [[entitlement#Check Feature access|source facts]] do not establish ineligibility.
+Evaluate recurring allowances of current assignments and purchased allowances independently. Exclude permanently ended assignments without deleting accounting history. Skip accounting for confirmed ineligible sources. Missing or conflicting [[entitlement#Check Feature access|source facts]] encountered during evaluation do not establish ineligibility.
 
 Use one decision instant for eligibility and due periods in each acceptance attempt. Read UTC time from the [[deployment#Synza deployment#Supported targets|executing backend]] during the attempt. Do not use the caller's timestamp or request arrival time.
 
@@ -56,7 +56,7 @@ Preserve current-period consumption during repeated evaluation and same-assignme
 
 Reject invalid clock/accounting state without destructive rewinds. In particular, keep the period-ahead guard; do not use clock rollback to reset consumed units.
 
-[[subscription#Replace a scheduled change#Scheduled activation]] and [[subscription#Change a Plan#Replacement allowances]] own once-only Fresh activation. These accounting changes, reports, and resets must produce results consistent with a serial order. Do not move accepted deductions to successor allocations.
+[[subscription#Scheduled activation]] and [[subscription#Change a Plan#Replacement allowances]] own once-only Fresh activation. These accounting changes, reports, and resets must produce results consistent with a serial order. Do not move accepted deductions to successor allocations.
 
 | Accepted order                                                                               | Result                                                                                                                                 |
 | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |

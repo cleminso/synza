@@ -42,7 +42,7 @@ Omitted or undefined profile fields preserve their values. Supplied email and na
 type Customer = CustomerProfile & { readonly id: string };
 ```
 
-Use the same field rules for [[customer#Identify HTTP requests|HTTP profile refresh]]. Write only changed profiles. Concurrent updates preserve omitted fields. For overlapping fields, the last accepted value wins.
+Use the same field rules for [[customer#Identify HTTP requests|HTTP profile refresh]]. Reapplying an unchanged profile has no commercial effect. Concurrent updates preserve omitted fields. For overlapping fields, the last accepted value wins.
 
 Profile maintenance does not activate Plans, change allowances, synchronize provider data or build billing summaries. See [[customerLifecycle#Save acceptance]] and [[customer#Customer summaries]].
 
@@ -53,9 +53,9 @@ Activate [[catalog#Choose default Plans|eligible Free defaults]] as Subscription
 | Trigger | Result |
 | --- | --- |
 | Customer creation, including first use through Purchase or Portal | Assign matching published defaults. A missing match grants nothing and does not block creation. |
-| Creation with an explicit Free Start | Activate the selected Plan directly instead of its Group default. Other Groups are unaffected. |
-| Creation with a paid Start | Keep initial Free access until paid activation, including during incomplete or abandoned Checkout. |
-| [Verified paid termination](subscription.md#cancel-and-move-to-free) | Honor a selected Free replacement. Otherwise consider the ended assignment's Group default. |
+| Creation with an explicit Free Start | Activate the selected Plan once. Apply other Groups' defaults. |
+| Creation with a paid Start | Keep any eligible Free default until paid activation, including during incomplete or abandoned Checkout. |
+| [Verified paid termination](subscription.md#cancel-and-move-to-free) | Resolve the Group's current default only if no scheduled Free target remains. |
 | Existing Customer Save, profile refresh or catalog publication | No automatic assignment. Use explicit Plan selection for existing Customers. |
 
 Current assignments (even ineligible ones), scheduled selections and conflicting unresolved work block new defaults for their Group or logical Plan. Ended history alone does not. Payment failure or scheduled cancellation does not trigger fallback. Start new allowances at activation without backdating.
@@ -163,7 +163,11 @@ Billing-period dates are the last accepted observation for the Stripe item corre
 
 `cancellationScheduledFor` is the assignment's accepted End cutoff, or null if none exists. Use the same cutoff for both [[stripe#Verification by operation#Lifecycle changes|Stripe cancellation forms]]. A pending request, ordinary period end, or scheduled paid replacement alone sets no cancellation date. Scheduled entries return null.
 
-After accepted [[subscription#Resume]], show no cancellation date and omit any withdrawn scheduled entry, including a selected Free fallback. These display fields do not establish access or determine allowance resets.
+| Confirmed action | Subscription summary |
+| --- | --- |
+| End without a target | Paid assignment with `cancellationScheduledFor`. No Free entry, even with a default. |
+| End with a Free target | Also show Free as `scheduled`, with `scheduledFor` equal to the cutoff. |
+| [Resume](subscription.md#resume) | Clear the cutoff and omit the withdrawn target. |
 
 Return currently eligible Entitlements from subscriptions and accepted purchases, including exhausted metered allocations with zero remaining. Exclude superseded, previous-period, and not-yet-active allocations. Apply [[entitlement|eligibility rules]], not membership in the returned subscription list alone.
 

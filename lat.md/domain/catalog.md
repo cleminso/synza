@@ -141,15 +141,18 @@ Purchases occupy no subscription slot. [[purchase#Buy a Plan]] owns purchase coe
 
 ## Choose default Plans
 
-Set `default: true` on a grouped Plan. A paid default may be declared, but only eligible Free defaults are assigned automatically.
+Each host can declare at most one Free Plan per Group. `default: true` enables automatic assignment. It does not control visibility or explicit selection.
 
-Each host can declare at most one default per Group. Reject a missing Group or ambiguous defaults. Other hosts' declarations do not compete, even in a shared store.
+| Declaration | Result |
+| --- | --- |
+| Grouped Free Plan with `default: true` | Assign automatically at eligible triggers. Allow explicit selection. |
+| Grouped Free Plan with `default: false` or omitted | Explicit selection only. |
+| Group with no Free Plan | No automatic assignment. |
+| Second Free Plan in the same Group | Reject before writes. |
+| Ungrouped Free Plan | Explicit Start only. |
+| `default: true` on a paid or ungrouped Plan | Reject. |
 
-Use the host's current default policy and [[catalog#Publish and update Plans#Purchase selection|matching ready terms]]. A default handoff can leave a Group without an eligible Free default. Grant nothing in that Group.
-
-Changing defaults does not change existing assignments. A selected Free replacement keeps its captured terms under [[subscription#Cancel and move to Free]]; it is not a new default selection.
-
-[[customer#Free defaults]] defines activation triggers and occupancy.
+At each [[customer#Free defaults|activation trigger]], use the current declaration and [[catalog#Publish and update Plans#Purchase selection|matching ready terms]]. Without a match, grant nothing. A declaration change does not replace existing assignments.
 
 ## Register Plans
 
@@ -211,8 +214,8 @@ Different published terms cannot substitute for the host's declared offer.
 | Input or state                                                                                                              | Expected result                                                                                                                                    |
 | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Prices `1.005`, `1.01`, and `0.001`                                                                                         | The first two normalize to 101 cents and share price identity. Refuse the last before writes.                                                      |
-| Duplicate Plan, repeated inclusion, invalid terms, or two declared defaults in one Group                                    | Refuse before catalog or provider writes.                                                                                                          |
+| Duplicate Plan, repeated inclusion, invalid terms, or two Free Plans in one Group, even without defaults | Refuse before catalog or provider writes. |
 | The `credits` unit changes from `credit` to `token` under the same ID                                                       | Reject publication. Preserve balances.                                                                                                             |
 | Publish A → B → A → C for one Plan | Example numbers: v1 → v2 → v1 → v3. A host declaring A selects ready v1 while another can select ready v2. |
 | Increase credits without changing the amount or cycle | Distinct versions can share a billing reference. Grant the captured allowance. |
-| Change the Free default to another published Plan | Use the new default for eligible new assignments without republishing either Plan. |
+| Enable `default: true` on a published grouped Free Plan | Use it at the next eligible trigger. Do not republish or change existing assignments. |

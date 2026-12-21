@@ -13,7 +13,7 @@ Use [[billingApi#Client commands]] for command inputs and [[selectPlan]] for exa
 - [Cancel and move to Free](#cancel-and-move-to-free)
 - [Resume](#resume)
 - [Select the current Plan](#select-the-current-plan)
-- [Replace a scheduled change](#replace-a-scheduled-change)
+- [Scheduled activation](#scheduled-activation)
 - [Renewal and payment failure](#renewal-and-payment-failure)
 - [Trial access](#trial-access)
 - [Pending payments and unknown outcomes](#pending-payments-and-unknown-outcomes)
@@ -22,42 +22,44 @@ Use [[billingApi#Client commands]] for command inputs and [[selectPlan]] for exa
 
 ## Subscription command decisions
 
-Authorize the [[authorization#Host boundary|commercial effect]]. `subscribe` selects a Plan. `cancel` requests End. Only `resume` requests withdrawal without a replacement. Each command targets one Customer.
+`subscribe` selects a Plan and cycle. `cancel` stops renewal. `resume` withdraws a confirmed End or Change. Name the assigned paid Plan for both commands.
+
+1. Match the Customer, Plan and Group. Separate the assignment from any confirmed End or Change.
+2. Check [[subscription#Pending payments and unknown outcomes|unresolved work]] before starting a purchase or reporting success.
+3. Use the matrices below. Authorize the [[authorization#Host boundary|actual effect]] before writes or provider requests.
+4. Verify provider facts. Commands and notifications use the same [[storage#Acceptance composition|Core acceptance rules]].
 
 | Current agreement | Future intent | Request | Outcome |
 | --- | --- | --- | --- |
 | None, including ended history only | None | Select Free or paid | Start. Never reopen an ended assignment. |
-| Free | None | Select another Free Plan | Replace immediately. |
+| Free A | None | Select Free B after B replaces A in the Group catalog | Replace A immediately. Grant B's full allowances. |
 | Free | None | Select paid | Start paid. Keep Free until activation. |
 | Free or paid | None | Select assigned Plan and cycle | No change. |
 | Paid | None | Select another paid Plan | Apply [[subscription#Change a Plan#Change timing]] or [[subscription#Change currency]]. |
 | Paid | None | Select another cycle of the same Plan | [[subscription#Change the billing cycle]]. |
-| Paid | None | Select Free or `cancel` | [[subscription#Cancel and move to Free]]. |
+| Paid | None | `cancel` | Request End without selecting a target. |
+| Paid | None | Select Free in the same Group | Request End with a [scheduled Free downgrade](#cancel-and-move-to-free). |
 | Paid | None | `resume` | No change. |
 | Free / no current assignment for the named Plan | Any | `cancel` or `resume` | `CONFLICT` for Free; `NOT_FOUND` if absent. |
 
-Existing commitments change these outcomes:
+Keep at most one confirmed future action: End with or without a Free target, or a scheduled paid Change. A pending payment is neither.
 
-| Current agreement | Future intent | Request | Outcome |
-| --- | --- | --- | --- |
-| Paid | End or Change | Select assigned Plan and cycle | `CONFLICT`. Require explicit Resume. |
-| Paid | End or Change | `resume` current Plan | Withdraw confirmed intent. |
-| Paid | End or Change | `cancel` | Keep End or supersede Change with End. No separate Resume. |
-| Paid | End | Repeat selected Free fallback | Keep cutoff and captured terms. |
-| Paid | End | Select a different Free fallback | `CONFLICT`. Require Resume first. |
-| Paid | End | Select another paid Plan | [[subscription#Change a Plan#Change with pending End]]. |
-| Paid | Scheduled Change | Repeat target and cycle, timing omitted or `periodEnd` | Keep the confirmed boundary. No new charge or activity. |
-| Paid | Scheduled Change | Select Free | Request End with the Free fallback under [[subscription#Cancel and move to Free]]. |
-| Paid | Scheduled Change | Select another paid Plan or request immediate replacement | [[subscription#Replace a scheduled change]]. |
-| Paid | End or conflicting Change | Request a new cycle on the assigned Plan | `CONFLICT`. |
+| Request | End confirmed | Change scheduled |
+| --- | --- | --- |
+| Select assigned Plan and cycle | `CONFLICT` | `CONFLICT` |
+| `resume` | Clear End | Withdraw Change |
+| `cancel` | Keep cutoff and any scheduled Free target | Replace Change with End |
+| Select Free before cutoff | Schedule Free at the existing cutoff | Replace Change with End and schedule Free |
+| Select paid terms for the next cycle | Replace End with Change | Keep an identical target and boundary. Otherwise replace the target. |
+| Immediate upgrade | Withdraw End and upgrade | Withdraw Change and upgrade |
 
-Unresolved work is not confirmed intent. Apply [[subscription#Pending payments and unknown outcomes]] before reporting success, including a no-op.
+Verify that the old action no longer applies before confirming its replacement. If only withdrawal succeeds, report the actual purchase outcome. Never infer that the old action was restored. Repeats create no charge or activity.
 
 ## New subscriptions
 
 Free Starts activate immediately without provider work. At Customer creation, apply [[customer#Free defaults|initial selection precedence]].
 
-For paid Starts, use the eligible, authorized Customer default. Use Checkout when none qualifies, when `forceCheckout: true` or when [[authorization#Host boundary|disclosure]] requires it.
+For paid Starts, authorize the current eligible Customer default, not a specific instrument. An eligible replacement can be used. Use Checkout when none qualifies, when `forceCheckout: true` or when [[authorization#Host boundary|disclosure]] requires it.
 
 Using the Customer default for initial payment must not fix it for renewals unless the agreement or provider requires this. Respect existing agreement preferences. See [[stripe#Payment route selection]].
 
@@ -87,26 +89,40 @@ Verify ownership, the selected terms and the required result. A browser return, 
 | --- | --- |
 | Paid Start | Initial payment satisfied or not required. Selected terms apply. Do not activate at or after an effective End cutoff. |
 | Immediate paid Change | Required payment satisfied and selected Change applied. |
-| Scheduled paid Change | [[subscription#Replace a scheduled change#Scheduled activation]]. |
-| Free fallback | See [[subscription#Cancel and move to Free]]. |
+| Scheduled paid Change | [[subscription#Scheduled activation]]. |
+| Free after End | [Verified termination](#cancel-and-move-to-free). A scheduled Free target takes precedence over a default. |
 
 Accept activation and [[entitlement#Grant allocations|all grants]] together once, even across competing commands and notifications. Repeated confirmation preserves consumption and reset anchors. Pending, scheduled and closed targets grant nothing. Keep the source and its balances until replacement, subject to independent restrictions and cutoffs.
 
 ## Change a Plan
 
-Explain the charge, timing, allowance replacement and effect on existing commitments before the Customer chooses a different Plan.
+Explain the charge, timing and allowance replacement before the Customer chooses a different Plan.
+
+### Paid change admission
+
+Determine [[subscription#Change a Plan#Change timing|timing]] first. Check only the matching column for a new paid replacement or cycle change. Refusal leaves existing access, confirmed intent and payment continuation unchanged.
+
+| Verified source | Immediate replacement | Schedule a Plan or cycle |
+| --- | --- | --- |
+| Active paid agreement | Permit | Permit |
+| Payment recovery in progress | Refuse. Do not schedule instead. | Permit |
+| Existing trial | Refuse | Permit only at a verified, supported paid-term boundary |
+| Verified ineligibility outside payment recovery, or termination | Refuse | Refuse |
+| Source status unknown | Do not initiate | Do not initiate |
+
+Require [[subscription#Subscription command decisions|compatible commitments]] and provider support. Refuse unsupported combinations. Scheduling authorizes future terms, not access. See [[subscription#Scheduled activation]] and [[stripe#Subscription operations]].
 
 ### Change timing
 
-For a new paid replacement in the same currency, compare amounts only when both interval and count match. `timing` does not convert a Start, End or Resume into a paid Change.
+Core determines timing. Compare prices only for the same currency, interval and count. Never normalize prices across cycles.
 
-| Different Plan | Omitted | `immediate` | `periodEnd` |
-| --- | --- | --- | --- |
-| Same cycle, higher amount | Immediate | Immediate | Schedule |
-| Same cycle, equal or lower amount | Schedule | Refuse | Schedule |
-| Different cycle | Schedule | Immediate if supported, otherwise refuse | Schedule |
+| Paid selection | Apply |
+| --- | --- |
+| Different Plan, same cycle, higher amount | Immediately on verified application and payment |
+| Different Plan, same cycle, equal or lower amount | At the current term's end |
+| Different interval or count, same or different Plan | At the current term's end |
 
-Schedule at the current paid term's end. Never substitute another timing for an unsupported explicit request.
+Refuse unsupported changes. Do not substitute another timing.
 
 ### Change charging
 
@@ -115,10 +131,9 @@ Use the agreed billing cycle for the target. Billing dates do not determine allo
 | Change | Financial consequence | Billing date |
 | --- | --- | --- |
 | Immediate, same cycle | Invoice the net adjustment for remaining service now. | Keep existing date. |
-| Immediate, different cycle | Credit unused source service and invoice a full target cycle now. | Start a new cycle now. |
 | Scheduled | No mid-term adjustment. Bill a full target cycle at the boundary. | Start at the boundary. |
 
-The source invoice need not be paid. Zero, credit-settled or no-invoice adjustments can qualify. Credits do not imply a cash refund or debt settlement.
+Use provider proration, collection and debt treatment. Do not require source Invoice settlement, inspect debt history for admission or calculate independent credits. Zero, credit-settled or no-invoice adjustments can qualify. Credits do not imply a cash refund or debt settlement.
 
 ### Replacement allowances
 
@@ -129,42 +144,43 @@ Stop use of source allowances. Do not transfer balances, reverse accepted usage 
 | Accepted change | Allowances |
 | --- | --- |
 | Replacement, including a prorated upgrade | Full target grant, regardless of amount collected. |
-| Free A exhausted → Free B → Free A | Full B grant, then a new full A grant. Hosts control which replacements they offer. |
 | Renewal, cycle change, Resume, restoration or trial conversion | Preserve consumption and reset schedule. See [[entitlement#Reset recurring allowances]]. |
-
-### Change with pending End
-
-An upgrade request does not authorize renewal of the existing Plan if the upgrade fails. Apply the [[subscription#Replace a scheduled change|commitment rule]] to End and any selected Free fallback.
 
 ## Change the billing cycle
 
-Use only ready choices on the assigned version. A same-Plan cycle change takes effect at the verified paid-term boundary. Reject explicit `immediate`. There is no immediate charge, proration or replacement grant.
+Apply [[subscription#Change a Plan#Paid change admission]] to ready choices on the assigned version. Schedule the switch without proration or a new grant.
 
 | Annual billing for a monthly assignment | Decision |
 | --- | --- |
 | Included in the assigned version but published later | Permit the switch once ready. |
 | Introduced in another version | Refuse the switch. Do not change the assigned terms. |
 
-Keep the applied cycle until the requested cycle takes effect. Withdrawal leaves the applied cycle unchanged. Record the [[activity#Activity kinds|applied change]] once.
+Keep the applied cycle until [[subscription#Scheduled activation]]. Withdrawal leaves the applied cycle unchanged. Preserve consumption and reset dates. Record the [[activity#Activity kinds|applied change]] once.
 
 ## Cancel and move to Free
 
-`cancel` requests period-end cancellation of the named paid Plan. Selecting Free in its Group also requests End and selects the fallback. Neither request implies a refund, payment reversal or guaranteed execution.
+On a paid assignment, `cancel` requests End. Selecting Free in the same Group also names the next Plan. Neither refunds a charge or withdraws a purchase.
 
-| Situation | Outcome |
+| Request | On verified End scheduling |
 | --- | --- |
-| End confirmed | Return `scheduled`. Keep the verified cutoff and any selected fallback on repeat cancellation. |
-| Future paid Change confirmed | Permit cancellation to supersede it. Confirm only when the Change no longer applies and End is established. |
-| Upgrade unresolved | Permit the request. Stop renewal where supported. Do not promise withdrawal of the upgrade or its invoice. Report any uncertainty. |
-| Before cutoff | Continue eligible access and normal accounting. |
-| Cutoff reached, termination unverified | Stop paid access. Grant no fallback yet. |
-| Termination verified | End the assignment. Activate the eligible selected Free version or, absent a selection, an eligible default under [[customer#Free defaults]]. Otherwise grant none. |
+| `cancel` | Record the cutoff. Do not add or remove a Free target. |
+| `subscribe` to the Group's Free Plan | Schedule the selected published version at the verified cutoff, with or without `default: true`. Free requires no provider price or paid phase. |
 
-An ungrouped add-on has no fallback. Temporary ineligibility alone does not establish termination.
+1. Return `scheduled` after confirmation. Keep eligible paid access until cutoff. Repeating the same request preserves the cutoff and selection.
+2. At cutoff, stop paid access. Reject new Free selections until termination. Do not grant Free on cutoff alone.
+3. At verified termination, including provider cancellation, apply the first matching row:
+
+| Local selection | Result |
+| --- | --- |
+| Scheduled Free target | Replace the paid assignment with that exact version once. Do not consult the current default. |
+| No scheduled Free target and an eligible [Free default](customer.md#free-defaults) | End the paid assignment and activate the current default. |
+| Neither | End the paid assignment. Grant nothing. |
+
+Only a confirmed selection counts. An ungrouped add-on has no Group default. Temporary ineligibility is not termination.
 
 ## Resume
 
-Name the current paid Plan, not the future target. Confirm withdrawal of End and its fallback, or of the scheduled Change. Resume starts no purchase and cannot restore a terminated assignment.
+Clearing End also clears its scheduled Free target. If the verified cutoff moves, the target follows it. Resume can also withdraw a scheduled paid Change. It cannot start a purchase or restore a terminated assignment.
 
 Clearing End and restoring access are separate decisions. Before the cutoff, preserve existing eligibility unless verified facts restrict it. After access stops, require [[subscription#Renewal and payment failure|verified restoration]] even if End has cleared.
 
@@ -172,34 +188,39 @@ Clearing End and restoring access are separate decisions. Before the cutoff, pre
 
 Keep the assigned version and currency even if the catalog changes. A no-op creates no charge, grant, activity or withdrawal. See [[subscription#Subscription command decisions]] for conflicting intent.
 
-## Replace a scheduled change
+## Scheduled activation
 
-Preserve the existing commitment until its authorized replacement is established. If the provider cannot do this, refuse the combined Change. Require explicit Resume first. Cancellation can supersede a Change under [[subscription#Cancel and move to Free]].
+For paid Changes, require verified application and recurring eligibility at or after the boundary. Accept renewal collection risk. Do not require separate Invoice settlement. For Free, use [[subscription#Cancel and move to Free]].
 
-| Request or result | Commitment |
-| --- | --- |
-| Replace a scheduled paid Plan with another scheduled Plan | Preserve the agreed boundary. |
-| Request immediate application of a scheduled different Plan | Apply [[subscription#Change a Plan#Change timing]] and the commitment rule above. |
-| Replacement fails or remains uncertain | Report confirmed changes, remaining commitments and unknown effects. Do not imply rollback or automatically restore prior intent. |
+Activate an eligible, verified target even if its Invoice is still draft. Application does not prove payment. If collection later fails, apply [[subscription#Renewal and payment failure]] to the accepted target.
 
-### Scheduled activation
-
-At or after the agreed boundary, require verified application of the selected terms and recurring eligibility. Accept the same collection risk as renewal. Do not require independent settlement of the replacement invoice.
-
-The boundary alone does not end eligible source access. Keep an applied but ineligible target available for verification. Do not infer withdrawal from a missing schedule alone. If the original target applies, discard a competing selection only when it can no longer take effect.
+The boundary alone does not end eligible source access. Keep an applied but ineligible target available for verification. Do not infer withdrawal from a missing schedule alone.
 
 ## Renewal and payment failure
 
-Use accepted eligibility and explicit cutoffs, not an invoice date or provider availability, to decide ongoing access.
+An assignment identifies the Plan version. Eligibility permits use of its allowances. A cutoff stops access even if eligibility has not changed.
+
+Confirmation of an effective cutoff succeeds without restoring access. Blocked access alone is not a processing failure. Keep any unresolved required work retryable.
+
+```text
+Existing assignment
+  ├─ Eligible → Ineligible   Stop access. Keep the assignment.
+  ├─ Ineligible → Eligible   Restore access to the same assignment.
+  ├─ Eligibility unchanged   Refresh verified billing observations only.
+  └─ Terminated              Apply scheduled Free first, otherwise the eligible default.
+```
+
+Renewal and eligibility changes preserve consumption and [[entitlement#Reset recurring allowances|reset anchors]]. Neither creates a new grant. Temporary ineligibility is not termination.
 
 | Evidence | Access |
 | --- | --- |
 | Verified renewal | Update the observed billing period. Keep the agreement. |
-| Invoice open or unfinalized, or verification unavailable | Preserve accepted eligibility. Do not invent an expiry. |
+| Payment recovery in progress or verification unavailable | Preserve accepted eligibility. Do not activate, restore or invent an expiry. |
+| Open or unfinalized Invoice alone | Neither proves nor blocks eligibility. Apply [[subscription#Scheduled activation]] to a scheduled target. |
 | Verified ineligibility | Stop access even if a replacement or its payment remains unresolved. |
 | Verified eligible status, matching assigned terms, no effective cutoff or successor | Restore the same assignment. Settlement of every historical invoice is not required. |
 
-See [[stripe#Verification by operation#Lifecycle changes]] for provider evidence. External Plan and Schedule import is unsupported.
+Decide existing access separately from target payment. Never restore while assignment ownership or succession remains uncertain. See [[stripe#Verification by operation#Lifecycle changes]] and [[subscription#Cancel and move to Free]].
 
 ## Trial access
 
@@ -215,13 +236,17 @@ Prevent duplicate financial obligations, not repeated attempts. Continue the ori
 | Competing purchase | Return `CONFLICT` while a conflicting obligation remains or can still arise. Do not abandon the original purchase. Allow unrelated work. |
 | Definitive rejection, expiry or withdrawal | Permit another purchase once no conflicting obligation remains or can arise. Check whether the original already qualified for activation. |
 | Lost response, interruption or uncertain acceptance | Reconcile verified evidence. Missing evidence or elapsed time alone proves neither failure nor permission to charge again. |
-| Cancel or Resume during uncertainty | Evaluate the requested outcome. Act where supported. Do not report success if known contradictory work leaves the outcome uncertain. Neither command guarantees eventual execution. |
+| Upgrade awaiting payment | Reject competing Plan selections, including Free. Allow `cancel` only if the provider can confirm End independently. Do not void the payment. |
+| Pending upgrade applies after End was confirmed | Verify the successor's cutoff. Preserve End. If evidence conflicts, report uncertainty. |
+| Cancel or Resume outcome unknown | Verify the current outcome. Do not execute the opposite request while conflicting work can still apply. |
 | Overlapping commands | No guaranteed winner or submission order. Reconcile verified outcomes. A subsequent request must respect completed changes. |
 | Late confirmation | Preserve successors, restrictions, existing grants and consumption. Retain financial attribution without reopening closed selections. |
 
 Commands, verified notifications and reconciliation use the same acceptance criteria. Persistent uncertainty can require manual investigation. See [[stripe#Remote execution and local acceptance]]. No automatic recovery or compensation is promised.
 
 Reauthorize each request. Internal retries must not affect a successor or a new Customer that reuses a public ID. Open selections do not prevent [[customer#Delete a Customer]]. A new submission after termination can start a new purchase; it is not a replay of an earlier command.
+
+For Cancel and Resume, confirm the current outcome, not which request caused it. A newly authorized repeat may continue the same intention. Never execute an earlier intention to satisfy its opposite.
 
 ## Subscription results
 
@@ -245,6 +270,6 @@ If finalization blocks collection, return a safe reason or corrective action. A 
 
 Require explicit End, verified termination, then a separate Start. Do not migrate an assignment, cancel unrelated service or initiate payment from a notification.
 
-Apply ordinary fallback rules. A service gap is possible. Failed Start does not restore the source or provide an FX credit.
+Apply the usual Free default rule. A service gap is possible. Failed Start does not restore the source or provide an FX credit.
 
 Integrations enforce provider restrictions across otherwise independent agreements. See [[stripe#Currency changes]].
