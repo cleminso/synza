@@ -2,7 +2,9 @@
 
 The [traits](traits/) come from [devinjameson/effect-traits at `b85cebcae094f12fb21252d480bb024a2ad29349`](https://github.com/devinjameson/effect-traits/tree/b85cebcae094f12fb21252d480bb024a2ad29349/.agents/traits), except for the Synza traits below. Keep upstream files unchanged. Review diffs before updating the source commit.
 
-- Code organization: [organize-by-business-responsibility](traits/organize-by-business-responsibility.md), [order-code-top-down](traits/order-code-top-down.md), [explain-file-purpose](traits/explain-file-purpose.md).
+The upstream exception is [space-control-flow-by-phase](traits/space-control-flow-by-phase.md), from [4ca5a38](https://github.com/devinjameson/effect-traits/blob/4ca5a38761e2dd27f37449328e104a812fb6e4cf/.agents/traits/space-control-flow-by-phase.md).
+
+- Code organization: [organize-by-business-responsibility](traits/organize-by-business-responsibility.md), [order-code-top-down](traits/order-code-top-down.md), [explain-file-purpose](traits/explain-file-purpose.md), [group-guards-by-invariant](traits/group-guards-by-invariant.md).
 - Architecture: [keep-workflow-ownership-explicit](traits/keep-workflow-ownership-explicit.md).
 - Data and types: [use-decoded-values](traits/use-decoded-values.md), [prefer-direct-results](traits/prefer-direct-results.md), [keep-signatures-precise](traits/keep-signatures-precise.md).
 - [Failures and diagnostics](../lat.md/architecture/boundaries.md#failures-and-diagnostics): [preserve-failure-meaning](traits/preserve-failure-meaning.md), [translate-errors-at-the-boundary](traits/translate-errors-at-the-boundary.md), [carry-typed-recovery-context](traits/carry-typed-recovery-context.md).

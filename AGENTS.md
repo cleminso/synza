@@ -16,11 +16,9 @@ Start with [Lat](lat.md/lat.md) for approved behavior and [Todo](todo.md/index.m
 
 ## Design principles
 
-- **YAGNI:** Build only what a concrete consumer needs.
-- **DRY:** Extract repeated behavior only when it has the same meaning.
+- **Reuse first:** Inspect comparable operations. Extend the existing owner. Share decisions only when they have the same meaning.
 - **Fail Fast:** Prefer explicit errors over silent failures.
-- **Simple First:** Write the obvious solution. Optimize only when necessary.
-- **Delete Aggressively:** Remove unnecessary code, dependencies, and abstractions.
+- **Simple first:** Start with the smallest correct change. Apply the [necessity test](#execution-simplicity) before adding or removing mechanisms.
 - **Semantic names:** Prefer clarity over brevity. Use `waitUntilObjectIsSaved`, not `wait`.
 
 ## Implementation approach
@@ -29,14 +27,15 @@ Start with [Lat](lat.md/lat.md) for approved behavior and [Todo](todo.md/index.m
 - Resolve engineering details within approved scope. When implementation reveals gaps in Lat, clarify existing rules, add examples, or document verified technical constraints without changing approved behavior.
 - Get approval before changing scope, resolving conflicting business rules, or introducing or changing business behavior. Record the decision in the owning Lat contract before writing tests or code for it. Never change a contract solely to justify an implementation.
 - Enforce each rule at the boundary that owns the decision. If Lat requires work that adds no protection, explain the trade-off and request a contract change before proceeding.
-- Avoid temporary wrappers, speculative compatibility layers, and one module per concept.
 
 ## Execution simplicity
 
 - Trace the request through acceptance before splitting the work. Simplify the workflow before optimizing individual queries.
 - Read each required fact once per consistency boundary. At acceptance, recheck only facts that can change and affect the decision.
-- Check what types, data ownership, transactions, Synza, the provider, Jazz and Effect already guarantee. Justify each additional check, stored field, transaction, intermediate write or recovery step with a concrete failure it prevents. See [Domain building blocks](lat.md/architecture/boundaries.md#domain-building-blocks) and [Provider coordination](lat.md/architecture/boundaries.md#provider-coordination).
+- For consequential additions, identify the existing pattern, the guarantee it cannot meet and the failure the simpler alternative permits. Apply this test to checks, abstractions, callbacks, dependencies, stored facts, I/O and recovery. Do not add a mechanism for a hypothetical consumer.
+- Before removal, check callers, Lat, Todo and Git history. Do not delete code only because it has no current caller. Preserve justified preparation for an approved, named consumer. If intent is unclear, report the uncertainty instead of deleting it.
 - For substantial workflow changes, measure database reads, writes, transactions and remote requests before and after on the same representative paths. Distinguish estimates from measurements and logical calls from physical round trips. Never weaken correctness to meet a count.
+- Before adding defensive complexity, establish that the failure is reachable under supported conditions. Distinguish reproduced failures, documented risks, constructed scenarios and unsupported configurations. Verify consequential provider assumptions through authoritative documentation or focused experiments when necessary. Do not generalize exceptional uncertainty into routine validation, persistence or recovery. Prefer explicit limitations when they preserve approved guarantees.
 
 ## Design and code
 
@@ -47,7 +46,7 @@ Start with [Lat](lat.md/lat.md) for approved behavior and [Todo](todo.md/index.m
 - Use [named package APIs](lat.md/interfaces/runtime.md#package-integration-interfaces) for cross-package production imports and re-exports. In Synza and Stripe, replace parent-relative source imports with `#folder/file.ts`. Keep `./`, test fixtures, and filesystem paths relative. Use `synza/effect` for host-facing Effect imports.
 - Before broad restructuring, present a move-or-keep map for source, tests, fixtures, generated files, exports, configuration, and documentation links. Move files rather than recreate them. Use working-tree moves unless `git mv` is explicitly approved. Never disturb staged entries.
 - For moves alone, preserve scenarios, assertions, fixture exports, and generated data. Update imports, discovery, diagnostics, and evidence links together.
-- Review the complete diff before requesting independent review. Trace affected callers. Identify unused code, unnecessary abstractions, duplicate logic, redundant checks, and unreachable failures. Explain what each simplification removes; moving code alone is not simplification.
+- Review the complete diff and affected callers before requesting independent review. Apply [simplification and review](.agents/review.md#simplification-and-review). Moving code alone is not simplification.
 
 ## Effect and Jazz
 

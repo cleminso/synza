@@ -75,6 +75,9 @@ Start with the guarantee the caller needs. Trace the normal workflow, then the f
 
 ## Simplification and review
 
-- What problem would return if you removed this abstraction?
-- Which checks, wrappers or dependencies can you remove without losing a guarantee or obscuring ownership?
+- Which [invariant](traits/group-guards-by-invariant.md) does each guard establish? Which facts need a fresh check? Can you see the [decision phases](traits/space-control-flow-by-phase.md)?
+- Apply the [necessity test](../AGENTS.md#execution-simplicity). Which existing operation could do this work? What breaks if you remove the added mechanism?
+- Can the failure occur under supported conditions? What evidence establishes its reachability? Does the correction protect an approved guarantee or accommodate a hypothetical scenario?
+- Can a reader follow the decision without extra indirection? Which reads, writes or requests can you avoid?
+- Before recommending removal, what evidence distinguishes an approved future use from speculation?
 - Which callers share the changed path? What evidence supports each finding in the [complete diff](../AGENTS.md#design-and-code)?
