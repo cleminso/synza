@@ -296,9 +296,7 @@ export const discoverPayment = Effect.fnUntraced(function* (
 export const invoiceGeneratedIntent = Effect.fnUntraced(function* (client: Stripe, intent: Intent) {
   const page = yield* read(intent.id, "InvoicePayments", () =>
     client.invoicePayments.list(
-      {
-        payment: { type: "payment_intent", payment_intent: intent.id },
-      },
+      { payment: { type: "payment_intent", payment_intent: intent.id } },
       options,
     ),
   );
@@ -459,10 +457,10 @@ export interface Links {
   readonly intentId: Option.Option<string>;
 }
 
-export type Payment = {
-  readonly terms: PurchaseTerms;
-  readonly customerRef: string;
-} & ({ readonly route: "direct" } | { readonly route: "checkout"; readonly priceId: string });
+export type Payment = { readonly terms: PurchaseTerms; readonly customerRef: string } & (
+  | { readonly route: "direct" }
+  | { readonly route: "checkout"; readonly priceId: string }
+);
 
 interface PaymentResource {
   purchaseId: string;

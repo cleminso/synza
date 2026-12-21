@@ -9,10 +9,7 @@ export default defineConfig({
     singleQuote: false,
     sortImports: {
       customGroups: [
-        {
-          groupName: "workspace",
-          elementNamePattern: ["synza", "synza/**", "@synza/**"],
-        },
+        { groupName: "workspace", elementNamePattern: ["synza", "synza/**", "@synza/**"] },
       ],
       groups: [
         "builtin",
