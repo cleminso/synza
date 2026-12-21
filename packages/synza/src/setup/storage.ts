@@ -88,6 +88,9 @@ function compatible(host: HostApp, requiredApp: typeof app): host is typeof app 
       typeof handle.where !== "function"
     )
       return false;
+    for (const [key, relation] of Object.entries(required.relations ?? {})) {
+      if (!Equal.equals(relation, table.relations?.[key])) return false;
+    }
     const columns = new Map(table.columns.map((column) => [column.name, column]));
     for (const column of required.columns) {
       if (!Equal.equals(column, columns.get(column.name))) return false;

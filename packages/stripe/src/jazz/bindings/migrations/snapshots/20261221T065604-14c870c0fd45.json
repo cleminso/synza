@@ -94,7 +94,14 @@
         "nullable": true
       }
     ],
-    "indexed_columns": ["customerId"]
+    "indexed_columns": ["customerId"],
+    "relations": {
+      "subscriptions": {
+        "kind": "reverse",
+        "table": "synza_subscription",
+        "relation": "customer"
+      }
+    }
   },
   "synza_entitlement": {
     "columns": [
@@ -727,15 +734,7 @@
         "column_type": {
           "type": "Uuid"
         },
-        "name": "scheduledSubscriptionId",
-        "nullable": true,
-        "references": "synza_subscription"
-      },
-      {
-        "column_type": {
-          "type": "Uuid"
-        },
-        "name": "pendingSubscriptionId",
+        "name": "replacementSubscriptionId",
         "nullable": true,
         "references": "synza_subscription"
       },
@@ -817,8 +816,7 @@
       "stripeCustomerMappingId",
       "stripeSubscriptionId",
       "currentAssignmentId",
-      "scheduledSubscriptionId",
-      "pendingSubscriptionId",
+      "replacementSubscriptionId",
       "stripeCheckoutSessionId",
       "stripeInvoiceId",
       "stripeSubscriptionScheduleId"
@@ -834,15 +832,10 @@
         "table": "synza_subscription",
         "column": "currentAssignmentId"
       },
-      "scheduledSubscription": {
+      "replacement": {
         "kind": "forward",
         "table": "synza_subscription",
-        "column": "scheduledSubscriptionId"
-      },
-      "pendingSubscription": {
-        "kind": "forward",
-        "table": "synza_subscription",
-        "column": "pendingSubscriptionId"
+        "column": "replacementSubscriptionId"
       }
     }
   },
@@ -1038,6 +1031,11 @@
         "kind": "forward",
         "table": "synza_subscription",
         "column": "sourceAssignmentId"
+      },
+      "allocations": {
+        "kind": "reverse",
+        "table": "synza_entitlement",
+        "relation": "subscription"
       }
     }
   }

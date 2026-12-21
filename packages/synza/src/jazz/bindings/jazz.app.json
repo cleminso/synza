@@ -2,7 +2,7 @@
   "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "7fe995d931ca5657182670ba22b7a1e2cbb5160891ef8d4fd5b8d242bc03bc61"
+    "sha256": "71e40f07537f4a4ad5cc0782d0f46c7c2df24fe96259398486bd48b427ac6b08"
   },
   "tables": {
     "synza_activity_log": {
@@ -25,6 +25,7 @@
         "name": "string?",
         "metadata": { "json": true, "optional": true }
       },
+      "relations": { "subscriptions": { "reverse": "synza_subscription", "relation": "customer" } },
       "indexes": ["customerId"]
     },
     "synza_entitlement": {
@@ -118,6 +119,7 @@
         "endedAt": "timestamp?"
       },
       "relations": {
+        "allocations": { "reverse": "synza_entitlement", "relation": "subscription" },
         "customer": { "rel": "synza_customer", "column": "customerId" },
         "planVersion": { "rel": "synza_plan_version", "column": "planVersionId" },
         "sourceAssignment": { "rel": "synza_subscription", "column": "sourceAssignmentId" }

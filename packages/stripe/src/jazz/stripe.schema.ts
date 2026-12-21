@@ -13,9 +13,7 @@ export const stripeTables = {
         observedDefaultMethodId: s.string().optional(),
         preferenceObservedAt: s.timestamp().optional(),
       },
-      {
-        customer: s.rel("synza_customer", "customerId"),
-      },
+      { customer: s.rel("synza_customer", "customerId") },
     )
     .indexOnly(["customerId", "stripeCustomerId"]),
 
@@ -35,14 +33,15 @@ export const stripeTables = {
         stripeProductId: s.string(),
         stripePriceId: s.string(),
       },
-      {
-        planVersion: s.rel("synza_plan_version", "planVersionId"),
-      },
+      { planVersion: s.rel("synza_plan_version", "planVersionId") },
     )
     .indexOnly(["planVersionId", "stripePriceId"])
     .compositeIndex(["planVersionId", "billingInterval", "billingIntervalCount"]),
 
-  /** One prospective or known Stripe Subscription, reused across local replacements. */
+  /**
+   * Maps a Start selection to a prospective or known Stripe Subscription.
+   * @remarks The native row ID is the original Start selection ID.
+   */
   synza_stripe_subscription: s
     .table(
       {
@@ -61,10 +60,11 @@ export const stripeTables = {
          * @remarks Retain the last paid assignment after access ends.
          */
         currentAssignmentId: s.uuid().optional(),
-        /** Confirmed future selection; clear when its Schedule is released or replaced. */
-        scheduledSubscriptionId: s.uuid().optional(),
-        /** Exact local target awaiting provider application or Checkout completion. */
-        pendingSubscriptionId: s.uuid().optional(),
+        /**
+         * Native `synza_subscription.id` of the paid replacement.
+         * @remarks Core tracks the phase on the same selection through confirmation.
+         */
+        replacementSubscriptionId: s.uuid().optional(),
         /** External ID of the item bound to the accepted terms. */
         stripeSubscriptionItemId: s.string().optional(),
         /** Current Synza-owned external Schedule linkage. */
@@ -89,23 +89,21 @@ export const stripeTables = {
         currentPeriodEndAt: s.timestamp().optional(),
         /** Observed actual provider end, distinct from local cutoff or ineligibility. */
         endedAt: s.timestamp().optional(),
-        /** Known payment resources correlated to the pending exact local selection. */
+        /** Checkout Session and Invoice IDs for the original Start, retained across activation, upgrades and closure. */
         stripeCheckoutSessionId: s.string().optional(),
         stripeInvoiceId: s.string().optional(),
       },
       {
         stripeCustomerMapping: s.rel("synza_stripe_customer", "stripeCustomerMappingId"),
         currentAssignment: s.rel("synza_subscription", "currentAssignmentId"),
-        scheduledSubscription: s.rel("synza_subscription", "scheduledSubscriptionId"),
-        pendingSubscription: s.rel("synza_subscription", "pendingSubscriptionId"),
+        replacement: s.rel("synza_subscription", "replacementSubscriptionId"),
       },
     )
     .indexOnly([
       "stripeCustomerMappingId",
       "stripeSubscriptionId",
       "currentAssignmentId",
-      "scheduledSubscriptionId",
-      "pendingSubscriptionId",
+      "replacementSubscriptionId",
       "stripeCheckoutSessionId",
       "stripeInvoiceId",
       "stripeSubscriptionScheduleId",
@@ -152,9 +150,7 @@ export const stripeTables = {
         /** Last observed provider status. */
         status: s.string().optional(),
       },
-      {
-        customer: s.rel("synza_customer", "customerId"),
-      },
+      { customer: s.rel("synza_customer", "customerId") },
     )
     .indexOnly(["customerId", "stripeInvoiceId"])
     .compositeIndex(["customerId", "createdAt"]),
@@ -173,9 +169,7 @@ export const stripeTables = {
         expYear: s.int().optional(),
         observedAt: s.timestamp(),
       },
-      {
-        customer: s.rel("synza_customer", "customerId"),
-      },
+      { customer: s.rel("synza_customer", "customerId") },
     )
     .indexOnly(["stripePaymentMethodId"])
     .compositeIndex(["customerId", "stripePaymentMethodId"]),

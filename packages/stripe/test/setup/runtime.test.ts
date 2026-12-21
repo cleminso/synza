@@ -139,6 +139,22 @@ it.each(["synza_customer", "synza_stripe_purchase"])(
 );
 
 // @lat: [[runtime#Storage support and compatibility]]
+it("rejects host bindings without required Subscription relationships before accepting calls", async () => {
+  const jazz = memory();
+  const wasmSchema = structuredClone(app.wasmSchema);
+  const relations = wasmSchema.synza_subscription.relations;
+  if (relations) delete relations.allocations;
+  const load = () => ({ jazz, app: { ...app, wasmSchema } });
+  const billing = createSynza({ ...options, storage: { type: "host", load } });
+  try {
+    await expect(billing.ready()).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+  } finally {
+    await billing.close();
+    await jazz.close();
+  }
+});
+
+// @lat: [[runtime#Storage support and compatibility]]
 it.each([
   { nullable: true, defaulted: false, compatible: true },
   { nullable: false, defaulted: true, compatible: true },

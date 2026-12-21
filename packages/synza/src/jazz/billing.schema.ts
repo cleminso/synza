@@ -3,13 +3,16 @@ import { schema as s } from "jazz-tools";
 export const billingTables = {
   /** Customer identities and host-supplied profiles. */
   synza_customer: s
-    .table({
-      /** Host's string identifier; not the row UUID. */
-      customerId: s.string(),
-      email: s.string().optional(),
-      name: s.string().optional(),
-      metadata: s.json().optional(),
-    })
+    .table(
+      {
+        /** Host's string identifier; not the row UUID. */
+        customerId: s.string(),
+        email: s.string().optional(),
+        name: s.string().optional(),
+        metadata: s.json().optional(),
+      },
+      { subscriptions: s.reverse("synza_subscription", "customer") },
+    )
     .indexOnly(["customerId"]),
 
   /** Defines reusable Features. */
@@ -105,6 +108,7 @@ export const billingTables = {
         customer: s.rel("synza_customer", "customerId"),
         planVersion: s.rel("synza_plan_version", "planVersionId"),
         sourceAssignment: s.rel("synza_subscription", "sourceAssignmentId"),
+        allocations: s.reverse("synza_entitlement", "subscription"),
       },
     )
     .indexOnly(["customerId", "planVersionId", "sourceAssignmentId"])
