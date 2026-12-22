@@ -1,51 +1,61 @@
-/* Match accepted provider references to the billing choices of one version. */
-import { Data, Effect, Array } from "effect";
+/* Compare local billing references with the choices on their commercial version. */
+import { Array, Data, Effect } from "effect";
 import type { JazzError } from "jazz-tools/effect";
 
 import type { BillingReads } from "#jazz/billingTransaction.ts";
 
-import { sameIntervalAndCount } from "./prices.ts";
+import { sameCycle } from "./prices.ts";
 import type { BillingChoice } from "./prices.ts";
 
 // @lat: [[catalog#Publish and update Plans#Purchase selection]]
-export const findPriceMapping = Effect.fnUntraced(function* (
+export const checkedMappings = Effect.fnUntraced(function* <M extends PriceMapping>(
   tx: BillingReads,
-  versionId: string,
-  prices: readonly BillingChoice[],
-  requested: BillingChoice,
-  mappings: ReadPriceMappings,
-) {
-  const accepted = yield* mappings(tx, versionId);
-  const conflict = findMappingConflict(versionId, prices, accepted);
-  if (conflict) return yield* conflict;
-  return Array.findFirst(accepted, (row) => sameIntervalAndCount(row, requested));
-});
-
-export function findMappingConflict(
   planVersionId: string,
-  choices: readonly BillingChoice[],
-  accepted: readonly BillingChoice[],
+  prices: readonly BillingChoice[],
+  read: ReadMappings<M>,
 ) {
-  for (const cycle of accepted) {
-    if (!choices.some((choice) => sameIntervalAndCount(choice, cycle)))
-      return new MappingConflict({
+  const rows = yield* read(tx, planVersionId);
+
+  for (const row of rows) {
+    if (!prices.some((p) => sameCycle(p, row)))
+      return yield* new MappingConflict({
         planVersionId,
-        field: `billing cycle ${cycle.interval === "once" ? "once" : `${cycle.interval}/${cycle.intervalCount}`}`,
+        field: `billing cycle ${row.interval}/${row.intervalCount}`,
       });
   }
-}
+
+  return rows;
+});
+
+export const findPriceMapping = Effect.fnUntraced(function* (
+  tx: BillingReads,
+  planVersionId: string,
+  prices: readonly BillingChoice[],
+  choice: BillingChoice,
+  read: ReadMappings,
+) {
+  const rows = yield* checkedMappings(tx, planVersionId, prices, read);
+  return Array.findFirst(rows, (row) => sameCycle(row, choice));
+});
+
+export type PriceMapping = BillingChoice & { readonly priceId: string };
+
+export type ReferenceFailure = {
+  readonly _tag: "PriceReferenceConflict";
+  readonly planVersionId: string;
+  readonly field: string;
+};
+
+export type ReadMappings<M extends PriceMapping = PriceMapping> = (
+  tx: BillingReads,
+  versionId: string,
+) => Effect.Effect<readonly M[], ReferenceFailure | JazzError>;
 
 export class MappingConflict extends Data.TaggedError("MappingConflict")<{
   planVersionId: string;
   field: string;
 }> {
   override get message() {
-    return `Plan version "${this.planVersionId}": conflicting ${this.field}. Verify the accepted mapping against the retained billing choices before retrying.`;
+    return `Conflicting ${this.field} on version ${this.planVersionId}`;
   }
 }
-
-export type PriceMapping = BillingChoice & { readonly priceId: string };
-export type ReadPriceMappings = (
-  tx: BillingReads,
-  planVersionId: string,
-) => Effect.Effect<readonly PriceMapping[], JazzError | MappingConflict>;

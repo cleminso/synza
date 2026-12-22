@@ -71,8 +71,8 @@ Stripe's [minimum charge](https://docs.stripe.com/currencies#minimum-and-maximum
 | Accepted state for this logical Plan | Stripe action |
 | --- | --- |
 | Exact version and choice already mapped | Trust the mapping without fetching the Price. |
-| Another version has a compatible Price | Reuse it for the same amount, currency and billing terms: one-time, or the same recurring interval and count. |
-| No compatible Price | Reuse the established Product if available. Create the missing resources. Never identify a Product by name. |
+| Preceding version has a compatible Price | Reuse it under the same Product for the same amount, currency and billing terms: one-time, or the same recurring interval and count. |
+| No compatible Price | Use the version's established Product, else the preceding version's Product if available. Create missing resources. Never identify a Product by name. |
 
 Trust successful creation for the requested terms. Require the returned ID. Publication does not verify payment. See [[stripe#Verification by operation]].
 

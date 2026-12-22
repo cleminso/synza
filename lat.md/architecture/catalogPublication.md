@@ -18,15 +18,15 @@ Each owner answers a different question.
 | Owner | Decision |
 | --- | --- |
 | Host | Which declarations, store and provider destination does the host approve? |
-| [[catalog]] | Which commercial version matches, and which choices can the host select? |
-| Provider integration | Which resources can bill each choice? The integration owns restrictions, resource organization, execution and display updates. See [[stripe#Catalog publication]]. |
+| [[catalog]] | Which version and cycles match? Which choices are missing? Which earlier prices have compatible commercial terms? |
+| Provider integration | Which references are valid and which compatible resources can the provider reuse? The integration owns restrictions, resource organization, execution and display updates. See [[stripe#Catalog publication]]. |
 | Jazz authority | Which local terms and references were accepted under [[storage#Jazz transaction acceptance]]? |
 
 ## Acceptance boundaries
 
 Accept complete version terms and inclusions atomically. Accept a billing reference only for the exact version and choice it covers. Never expose incomplete terms or require one atomic release across the catalog.
 
-Reuse compatible billing resources within a logical Plan at the same provider destination. Preserve each version's association with its choices. A shared provider reference cannot identify what a Customer bought.
+Reuse accepted mappings on the exact version. For missing choices, check only the retained version of the same Plan with the highest lower number. Do not skip an incompatible version. Different versions need not share a Product. A shared provider reference cannot identify what a Customer bought.
 
 ## Continuation and concurrency
 

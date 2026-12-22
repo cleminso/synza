@@ -1,11 +1,11 @@
 import { assert, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber } from "effect";
+import { Deferred, Effect, Fiber, Redacted } from "effect";
 import { JazzError } from "jazz-tools/effect";
 import type { JazzDb } from "jazz-tools/effect";
 
 import { feature, plan } from "synza/catalog";
 
-import { publishCatalog } from "#catalog/publication.ts";
+import { previewCatalog, syncCatalog } from "#catalog/publication.ts";
 import { acceptVersion, prepareCatalog } from "#catalog/versions.ts";
 
 import { app, database } from "../jazz/memory.ts";
@@ -26,11 +26,10 @@ const context = {
   provider: {
     catalog: {
       mappings: () => Effect.succeed([]),
-      publish: () => Effect.die("Unexpected provider publication"),
+      syncPlan: () => Effect.die("Unexpected provider publication"),
     },
   },
 };
-const approve = () => true;
 
 function beforeInclusion(db: JazzDb, gate: Effect.Effect<void, JazzError>): JazzDb {
   return {
@@ -166,34 +165,24 @@ it.effect("reuses the original identity when a host returns to earlier terms", (
 );
 
 // @lat: [[catalog#Validate declarations]]
-it.effect("refuses retained Feature conflicts before writing any Plan", () =>
+it.effect("refuses retained Feature conflicts without undoing earlier Plans", () =>
   Effect.gen(function* () {
     const db = yield* database;
     const tokens = feature({ id: "credits", kind: "metered", unit: "token" });
     const conflict = plan({ id: "other", includes: [tokens({ limit: 1, reset: "day" })] });
-    const preview = yield* Deferred.make<(approve: boolean) => void>();
-    const pending = yield* Effect.forkChild(
-      publishCatalog(
-        { ...context, db, catalog: prepareCatalog([plan({ id: "first" }), conflict], "usd") },
-        {
-          approve: () =>
-            new Promise<boolean>((resolve) => {
-              Deferred.doneUnsafe(preview, Effect.succeed(resolve));
-            }),
-        },
-      ),
-    );
-    const decide = yield* Deferred.await(preview);
+    const ctx = {
+      ...context,
+      db,
+      catalog: prepareCatalog([plan({ id: "first" }), conflict], "usd"),
+    };
+    yield* previewCatalog(ctx);
     const catalog = prepareCatalog([pack], "usd");
     yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
-    decide(true);
-    const failure = yield* Effect.flip(Fiber.join(pending));
-    assert.strictEqual(failure._tag, "FeatureConflict");
+    const failure = yield* Effect.flip(syncCatalog(ctx));
+    assert.strictEqual(Redacted.value(failure.cause)._tag, "FeatureConflict");
+    assert.strictEqual(failure.planId, conflict.id);
     const versions = yield* db.all(app.synza_plan_version);
-    assert.deepStrictEqual(
-      versions.map((v) => v.planId),
-      ["pack"],
-    );
+    assert.deepStrictEqual(versions.map((v) => v.planId).sort(), ["first", "pack"]);
     const activity = yield* db.all(app.synza_activity_log);
     assert.isEmpty(activity);
   }),
@@ -207,9 +196,9 @@ it.effect("allows host-specific defaults, a gap, handoff and Group move", () =>
     const moved = { ...free, group: "second" };
     for (const plans of [[free], [noDefault], [other], [moved, other]]) {
       const catalog = prepareCatalog(plans, "usd");
-      const result = yield* publishCatalog({ ...context, db, catalog }, { approve });
-      assert.strictEqual(result.status, "complete");
-      assert.lengthOf(result.versions, plans.length);
+      const ctx = { ...context, db, catalog };
+      yield* syncCatalog(ctx);
+      assert.isFalse((yield* previewCatalog(ctx)).hasChanges);
     }
     const versions = yield* db.all(
       app.synza_plan_version.where({ planId: "free" }).orderBy("version"),
@@ -238,29 +227,14 @@ it.effect("rolls back incomplete inclusions but accepts independent paid terms",
     );
     const trial = feature({ id: "trial", kind: "boolean" });
     const trialPlan = plan({ id: "trial", includes: [trial()] });
-    const provider = {
-      catalog: {
-        mappings: () => Effect.succeed([]),
-        publish: () =>
-          Effect.succeed({
-            choices: pack.prices!.map((price) => ({
-              ...price,
-              ready: false,
-              failure: "failed" as const,
-              reason: "Price refused",
-            })),
-          }),
-      },
-    };
-    const result = yield* publishCatalog(
-      { ...context, db: failed, catalog: prepareCatalog([trialPlan, pack], "usd"), provider },
-      { approve },
+    const result = yield* Effect.flip(
+      syncCatalog({ ...context, db: failed, catalog: prepareCatalog([trialPlan, pack], "usd") }),
     );
-    assert(result.status === "partial");
-    const [first, retained] = result.versions;
-    assert.deepInclude(first, { planId: trialPlan.id, status: "failed" });
-    assert("planVersionId" in retained);
-    assert.deepInclude(retained, { planId: pack.id, status: "failed", ready: false });
+    assert.strictEqual(Redacted.value(result.cause)._tag, "JazzError");
+    assert.strictEqual(result.planId, trialPlan.id);
+    assert.isEmpty(yield* db.all(app.synza_plan_version));
+    assert.isEmpty(yield* db.all(app.synza_feature));
+    const retained = yield* acceptVersion(db, app, prepareCatalog([pack], "usd").entries[0], "usd");
     const features = yield* db.all(app.synza_feature);
     assert.deepStrictEqual(
       features.map((row) => row.featureId),
@@ -403,15 +377,13 @@ it.effect(
           ),
       };
       const catalog = prepareCatalog([free], "usd");
-      const outcome = yield* publishCatalog({ ...context, db: lost, catalog }, { approve });
+      const failure = yield* Effect.flip(syncCatalog({ ...context, db: lost, catalog }));
+      assert.strictEqual(Redacted.value(failure.cause)._tag, "AcceptanceUnknown");
       const versions = yield* db.all(app.synza_plan_version.orderBy("version"));
       assert.lengthOf(versions, 2);
-      const captured = { planId: free.id, version: 1n, planVersionId: versions[0].id };
-      assert.strictEqual(outcome.status, "uncertain");
-      assert.deepInclude(outcome.versions[0], { ...captured, status: "uncertain" });
-      const next = yield* publishCatalog({ ...context, db, catalog }, { approve });
-      assert.strictEqual(next.status, "complete");
-      assert.deepInclude(next.versions[0], { ...captured, status: "ready" });
+      yield* syncCatalog({ ...context, db, catalog });
+      assert.deepStrictEqual(yield* db.all(app.synza_plan_version.orderBy("version")), versions);
+      assert.strictEqual((yield* previewCatalog({ ...context, db, catalog })).plans[0].version, 1n);
       const activity = yield* db.all(app.synza_activity_log);
       assert.isEmpty(activity);
     }),

@@ -5,7 +5,7 @@ import { JazzError } from "jazz-tools/effect";
 import { feature, plan } from "synza/catalog";
 
 import { findPriceMapping } from "#catalog/mappings.ts";
-import { selectFreeOffer, selectPurchaseOffer } from "#catalog/offers.ts";
+import { selectFreeOffer, resolvePurchaseOffer } from "#catalog/offers.ts";
 import type { BillingChoice } from "#catalog/prices.ts";
 import { acceptVersion, findMatchingVersion, prepareCatalog } from "#catalog/versions.ts";
 
@@ -170,19 +170,22 @@ it.effect("selects one-time terms only with an accepted mapping", () =>
     yield* db.serializableTransaction((tx) =>
       Effect.gen(function* () {
         const missing = new Map([[planVersionId, []]]);
-        const unmapped = yield* selectPurchaseOffer(
-          tx,
-          { tables: app, catalog, provider: { catalog: { mappings: evidence(missing) } } },
-          pack.id,
+        const unmapped = yield* Effect.flip(
+          resolvePurchaseOffer(
+            tx,
+            { tables: app, catalog, provider: { catalog: { mappings: evidence(missing) } } },
+            pack.id,
+          ),
         );
-        assert.isTrue(Option.isNone(unmapped));
+        assert.deepInclude(unmapped, { _tag: "OfferUnavailable" });
         const accepted = new Map([[planVersionId, [{ interval: "once" } as const]]]);
-        const offer = yield* selectPurchaseOffer(
+        const offer = yield* resolvePurchaseOffer(
           tx,
           { tables: app, catalog, provider: { catalog: { mappings: evidence(accepted) } } },
           pack.id,
         );
-        assert.deepStrictEqual(Option.getOrThrow(offer), {
+        assert.deepStrictEqual(offer, {
+          kind: "oneTime",
           allowQuantity: false,
           planVersionId,
           priceId: planVersionId,

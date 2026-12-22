@@ -52,7 +52,7 @@ Each row has a native UUID (`id`). Public IDs are strings. For example, `synza_c
 - `synza_stripe_purchase` stores a Purchase UUID and provider payment references without declaring relations.
 - `synza_activity_log` retains optional historical UUIDs without requiring live related records.
 - `synza_stripe_webhook_event` is standalone. It records event and resource identity and the processing result. The original normalized `payload`, observation time and outcome count support [[webhookProcessing#Operator diagnostics]]. Correlation fields declare no relations.
-- `synza_plan_version` requires `commercialHash`. Configuration computes it once per Plan. [Commercial lookup](../packages/synza/src/catalog/versions.ts) uses `(planId, commercialHash)`. [Serializable retention](../packages/synza/src/catalog/retention.ts) enforces uniqueness. The separate `(planId, version)` index supports numbering. Captured terms reference the exact version UUID.
+- `synza_plan_version` requires `commercialHash`. Configuration computes it once per Plan. [Commercial lookup and serializable acceptance](../packages/synza/src/catalog/versions.ts) use `(planId, commercialHash)` to enforce uniqueness. The separate `(planId, version)` index supports numbering. Captured terms reference the exact version UUID.
 
 ## Core relationships
 

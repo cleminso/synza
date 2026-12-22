@@ -8,7 +8,7 @@ import { readPriceMappings } from "#catalog/mappings.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 
-import { selectPurchaseOffer } from "../../../synza/src/catalog/offers.ts";
+import { resolveOffer, resolvePurchaseOffer } from "../../../synza/src/catalog/offers.ts";
 import { acceptVersion, prepareCatalog } from "../../../synza/src/catalog/versions.ts";
 import { memoryDatabase } from "../../../synza/test/jazz/memory.ts";
 
@@ -17,10 +17,14 @@ it.effect("reads only the selected version's accepted mappings in the caller's t
   Effect.gen(function* () {
     const db = yield* memoryDatabase({ app, permissions });
     const pack = plan({ id: "pack", prices: [{ amount: 1 }] });
-    const catalog = prepareCatalog([pack], "usd");
+    const free = plan({ id: "free" });
+    const monthly = plan({ id: "monthly", prices: [{ amount: 1, interval: "month" }] });
+    const catalog = prepareCatalog([pack, free, monthly], "usd");
     const initial = prepareCatalog([{ ...pack, group: "old" }], "usd");
     const previous = yield* acceptVersion(db, app, initial.entries[0], initial.currency);
     const { planVersionId } = yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
+    yield* acceptVersion(db, app, catalog.entries[1], catalog.currency);
+    const recurring = yield* acceptVersion(db, app, catalog.entries[2], catalog.currency);
     yield* db.serializableTransaction((tx) =>
       Effect.gen(function* () {
         const loaded: string[] = [];
@@ -46,17 +50,16 @@ it.effect("reads only the selected version's accepted mappings in the caller's t
             return rows;
           }),
         };
-        const select = selectPurchaseOffer(
-          reads,
-          {
-            tables: app,
-            catalog,
-            provider: {
-              catalog: { mappings: (attempt, id) => readPriceMappings(attempt, app, id) },
+        const ctx = {
+          tables: app,
+          catalog,
+          provider: {
+            catalog: {
+              mappings: (attempt: BillingReads, id: string) => readPriceMappings(attempt, app, id),
             },
           },
-          pack.id,
-        );
+        };
+        const select = resolvePurchaseOffer(reads, ctx, pack.id);
         const mapping = {
           planVersionId,
           stripePriceId: "price",
@@ -68,18 +71,46 @@ it.effect("reads only the selected version's accepted mappings in the caller's t
           planVersionId: previous.planVersionId,
           stripePriceId: "previous",
         });
-        const unmapped = yield* select;
-        assert.isTrue(Option.isNone(unmapped));
+        assert.deepInclude(yield* Effect.flip(select), { _tag: "OfferUnavailable" });
         assert.strictEqual(logicalReads, 2);
         assert.deepStrictEqual(loaded, [planVersionId]);
         yield* tx.insert(app.synza_stripe_plan, mapping);
         logicalReads = 0;
         const selected = yield* select;
         assert.strictEqual(logicalReads, 3);
-        assert(Option.isSome(selected));
-        assert.strictEqual(selected.value.planVersionId, planVersionId);
+        assert(selected.kind === "oneTime");
+        assert.strictEqual(selected.planVersionId, planVersionId);
         assert.deepStrictEqual(loaded, [planVersionId, planVersionId]);
-        assert.strictEqual(selected.value.priceId, "price");
+        assert.strictEqual(selected.priceId, "price");
+
+        // @lat: [[subscription#New subscriptions#Billing cycle selection]]
+        logicalReads = 0;
+        const subscription = yield* Effect.flip(resolveOffer(reads, ctx, { planId: pack.id }));
+        assert.deepInclude(subscription, { _tag: "InvalidOfferSelection" });
+        assert.strictEqual(logicalReads, 2);
+
+        // @lat: [[purchase#Buy a Plan]]
+        logicalReads = 0;
+        const purchase = yield* Effect.flip(resolvePurchaseOffer(reads, ctx, free.id));
+        assert.deepInclude(purchase, { _tag: "InvalidOfferSelection" });
+        assert.strictEqual(logicalReads, 1);
+
+        const buyMonthly = resolvePurchaseOffer(reads, ctx, monthly.id);
+        logicalReads = 0;
+        assert.deepInclude(yield* Effect.flip(buyMonthly), { _tag: "OfferUnavailable" });
+        assert.strictEqual(logicalReads, 2);
+
+        yield* tx.insert(app.synza_stripe_plan, {
+          ...mapping,
+          planVersionId: recurring.planVersionId,
+          stripePriceId: "recurring",
+          billingInterval: "month",
+          billingIntervalCount: 1,
+        });
+        logicalReads = 0;
+        assert.deepInclude(yield* Effect.flip(buyMonthly), { _tag: "InvalidOfferSelection" });
+        assert.strictEqual(logicalReads, 2);
+
         const extra = yield* tx.insert(app.synza_stripe_plan, {
           ...mapping,
           stripePriceId: "monthly",
@@ -88,11 +119,19 @@ it.effect("reads only the selected version's accepted mappings in the caller's t
         });
         const unexpected = yield* Effect.flip(select);
         assert.deepInclude(unexpected, { _tag: "MappingConflict", planVersionId });
+        assert(unexpected instanceof Error);
         assert.match(unexpected.message, /month.*1/);
         yield* tx.delete(app.synza_stripe_plan, extra.id);
         yield* tx.insert(app.synza_stripe_plan, { ...mapping, stripePriceId: "other" });
         const conflict = yield* Effect.flip(select);
-        assert.deepInclude(conflict, { _tag: "MappingConflict", planVersionId });
+        assert.deepInclude(conflict, {
+          _tag: "PriceReferenceConflict",
+          planVersionId,
+          field: "duplicate billing cycle",
+        });
+        assert(conflict instanceof Error);
+        assert.include(conflict.message, "duplicate billing cycle");
+        assert.include(conflict.message, planVersionId);
       }),
     );
   }),

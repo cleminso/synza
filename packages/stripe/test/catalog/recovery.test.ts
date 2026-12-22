@@ -11,8 +11,8 @@ import { catalogProvider } from "#catalog/publication.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 
-import { selectBillingCycle, selectSubscriptionOffer } from "../../../synza/src/catalog/offers.ts";
-import { publishCatalog } from "../../../synza/src/catalog/publication.ts";
+import { resolveOffer } from "../../../synza/src/catalog/offers.ts";
+import { syncCatalog } from "../../../synza/src/catalog/publication.ts";
 import { acceptVersion, prepareCatalog } from "../../../synza/src/catalog/versions.ts";
 import { authorityClients } from "../../../synza/test/jazz/authority.ts";
 import { beforeFirstCommit } from "../../../synza/test/jazz/beforeFirstCommit.ts";
@@ -66,19 +66,16 @@ it.effect("two backends agree on commercial identity and numbering without share
     }
   }),
 );
-function push(db: JazzDb, client: Stripe, declaration: Plan = pack, approve = () => true) {
+function push(db: JazzDb, client: Stripe, declaration: Plan = pack) {
   const catalog = prepareCatalog([declaration], "usd");
-  return publishCatalog(
-    {
-      db,
-      tables: app,
-      storage: { type: "memory", appId: "test" },
-      destination: "test",
-      provider: { catalog: catalogProvider({ db, tables: app, stripe: client, catalog }) },
-      catalog,
-    },
-    { approve },
-  );
+  return syncCatalog({
+    db,
+    tables: app,
+    storage: { type: "memory", appId: "test" },
+    destination: "test",
+    provider: { catalog: catalogProvider({ db, tables: app, stripe: client }) },
+    catalog,
+  });
 }
 
 // @lat: [[catalogPublication#Verification examples]]
@@ -107,7 +104,7 @@ it.effect.each(["same version", "new version", "established Product"])(
         });
       if (established) {
         const seed = yield* push(db, client("seed"), plan({ id: "pack", prices: [{ amount: 2 }] }));
-        assert.strictEqual(seed.status, "complete");
+        assert.isEmpty(seed.warnings);
         products.clear();
       }
       const slow = yield* Effect.forkChild(push(db, client("late")));
@@ -118,24 +115,19 @@ it.effect.each(["same version", "new version", "established Product"])(
         changed ? { ...pack, group: "other" } : pack,
       );
       release();
-      const late = yield* Fiber.join(slow);
-      assert.strictEqual(first.status, "complete");
-      if (changed) assert.strictEqual(late.status, "partial");
-      else assert.include(["partial", "complete"], late.status);
+      assert.isEmpty(first.warnings);
+      if (changed) yield* Fiber.join(slow);
+      else
+        assert.strictEqual(
+          Redacted.value((yield* Effect.flip(Fiber.join(slow))).cause)._tag,
+          "PriceReferenceConflict",
+        );
       assert.sameMembers([...products], established ? ["prod_seed"] : ["prod_late", "prod_winner"]);
       const versions = yield* db.all(app.synza_plan_version.orderBy("version"));
       const [original, successor] = established ? versions.slice(1) : versions;
       const winner = changed ? successor : original;
-      assert.deepInclude(first.versions[0], {
-        planVersionId: winner.id,
-        version: changed || established ? 2n : 1n,
-      });
-      assert.deepInclude(late.versions[0], {
-        planVersionId: original.id,
-        version: established ? 2n : 1n,
-        ready: !changed,
-      });
-      assert.strictEqual(late.versions[0].status, late.status === "complete" ? "ready" : "failed");
+      assert.strictEqual(winner.version, changed || established ? 2n : 1n);
+      assert.strictEqual(original.version, established ? 2n : 1n);
       const rows = yield* db.all(app.synza_stripe_plan);
       assert.sameDeepMembers(
         rows.map((row) => [row.planVersionId, row.stripeProductId, row.stripePriceId]),
@@ -144,7 +136,12 @@ it.effect.each(["same version", "new version", "established Product"])(
               [versions[0].id, "prod_seed", "seed"],
               [winner.id, "prod_seed", "winner"],
             ]
-          : [[winner.id, "prod_winner", "winner"]],
+          : changed
+            ? [
+                [winner.id, "prod_winner", "winner"],
+                [original.id, "prod_late", "late"],
+              ]
+            : [[winner.id, "prod_winner", "winner"]],
       );
       const activity = yield* db.all(app.synza_activity_log);
       assert.isEmpty(activity);
@@ -160,7 +157,7 @@ const recurring = plan({
 });
 
 // @lat: [[catalogPublication#Continuation and concurrency]]
-it.effect("stops when recovery finds another Product after monthly creation fails", () =>
+it.effect("stops on monthly failure without replacing the winning mapping", () =>
   Effect.gen(function* () {
     const db = yield* database;
     const gate = yield* Deferred.make<() => void>();
@@ -182,19 +179,14 @@ it.effect("stops when recovery finds another Product after monthly creation fail
       if (body.get("recurring[interval]") === "month") return Response.json({ id: "monthly" });
       return Response.json({ error: { type: "invalid_request_error" } }, { status: 400 });
     });
-    const other = yield* push(db, winner, recurring);
+    const other = yield* Effect.flip(push(db, winner, recurring));
     resume();
-    const result = yield* Fiber.join(pending);
-    assert.strictEqual(other.status, "partial");
+    const result = yield* Effect.flip(Fiber.join(pending));
+    assert.strictEqual(Redacted.value(other.cause)._tag, "ResourceInvalid");
+    assert.strictEqual(Redacted.value(result.cause)._tag, "ResourceInvalid");
+    assert.deepStrictEqual(other.choice, { interval: "year", intervalCount: 1 });
+    assert.deepStrictEqual(result.choice, { interval: "month", intervalCount: 1 });
     assert.deepStrictEqual(requests, ["month"]);
-    assert.strictEqual(result.status, "partial");
-    assert.deepStrictEqual(
-      result.versions[0].choices.map((c) => [c.interval, c.ready, c.failure]),
-      [
-        ["month", true, "failed"],
-        ["year", false, "failed"],
-      ],
-    );
     const rows = yield* db.all(app.synza_stripe_plan);
     assert.lengthOf(rows, 1);
     assert.deepInclude(rows[0], { stripeProductId: "winner", stripePriceId: "monthly" });
@@ -202,49 +194,45 @@ it.effect("stops when recovery finds another Product after monthly creation fail
 );
 
 // @lat: [[publishCatalog#Handle partial results and retry]]
-it.effect(
-  "invalidates monthly readiness if a conflicting cycle appears during annual creation",
-  () =>
-    Effect.gen(function* () {
-      const db = yield* database;
-      const gate = yield* Deferred.make<() => void>();
-      const client = stripeClient(async (_, path, body) => {
-        if (path === "/v1/products") return Response.json({ id: "prod" });
-        if (body.get("recurring[interval]") === "month") return Response.json({ id: "monthly" });
-        await new Promise<void>((resolve) => {
-          Deferred.doneUnsafe(gate, Effect.succeed(resolve));
-        });
-        return Response.json({ error: { type: "invalid_request_error" } }, { status: 400 });
+it.effect("rejects conflicting choices on retry after annual failure", () =>
+  Effect.gen(function* () {
+    const db = yield* database;
+    const gate = yield* Deferred.make<() => void>();
+    const client = stripeClient(async (_, path, body) => {
+      if (path === "/v1/products") return Response.json({ id: "prod" });
+      if (body.get("recurring[interval]") === "month") return Response.json({ id: "monthly" });
+      await new Promise<void>((resolve) => {
+        Deferred.doneUnsafe(gate, Effect.succeed(resolve));
       });
-      const pending = yield* Effect.forkChild(push(db, client, recurring));
-      const resume = yield* Deferred.await(gate);
-      const [monthly] = yield* db.all(app.synza_stripe_plan);
-      assert.strictEqual(monthly.stripePriceId, "monthly");
-      yield* db.serializableTransaction((tx) =>
-        tx.insert(app.synza_stripe_plan, {
-          planVersionId: monthly.planVersionId,
-          stripeProductId: "prod",
-          stripePriceId: "unexpected",
-          billingInterval: "once",
-          billingIntervalCount: null,
-        }),
-      );
-      resume();
-      const result = yield* Fiber.join(pending);
-      assert.strictEqual(result.status, "partial");
-      assert.strictEqual(result.versions[0].ready, "unknown");
-      assert.deepStrictEqual(
-        result.versions[0].choices.map((c) => [c.interval, c.ready, c.failure]),
-        [
-          ["month", "unknown", undefined],
-          ["year", "unknown", "failed"],
-        ],
-      );
-    }),
+      return Response.json({ error: { type: "invalid_request_error" } }, { status: 400 });
+    });
+    const pending = yield* Effect.forkChild(push(db, client, recurring));
+    const resume = yield* Deferred.await(gate);
+    const [monthly] = yield* db.all(app.synza_stripe_plan);
+    assert.strictEqual(monthly.stripePriceId, "monthly");
+    yield* db.serializableTransaction((tx) =>
+      tx.insert(app.synza_stripe_plan, {
+        planVersionId: monthly.planVersionId,
+        stripeProductId: "prod",
+        stripePriceId: "unexpected",
+        billingInterval: "once",
+        billingIntervalCount: null,
+      }),
+    );
+    resume();
+    assert.strictEqual(
+      Redacted.value((yield* Effect.flip(Fiber.join(pending))).cause)._tag,
+      "ResourceInvalid",
+    );
+    assert.strictEqual(
+      Redacted.value((yield* Effect.flip(push(db, client, recurring))).cause)._tag,
+      "MappingConflict",
+    );
+  }),
 );
 
 // @lat: [[publishCatalog#Acceptance scenarios]]
-it.effect("a refused Product does not prevent publication of an independent Free Plan", () =>
+it.effect("a refused Product stops before publishing an independent Free Plan", () =>
   Effect.gen(function* () {
     const db = yield* database;
     const requests: string[] = [];
@@ -253,29 +241,22 @@ it.effect("a refused Product does not prevent publication of an independent Free
       return Response.json({ error: { type: "invalid_request_error" } }, { status: 400 });
     });
     const catalog = prepareCatalog([recurring, plan({ id: "free" })], "usd");
-    const result = yield* publishCatalog(
-      {
+    const result = yield* Effect.flip(
+      syncCatalog({
         db,
         tables: app,
         storage: { type: "memory", appId: "test" },
         destination: "test",
-        provider: { catalog: catalogProvider({ db, tables: app, stripe: client, catalog }) },
+        provider: { catalog: catalogProvider({ db, tables: app, stripe: client }) },
         catalog,
-      },
-      { approve: () => true },
+      }),
     );
-    assert.strictEqual(result.status, "partial");
+    assert.strictEqual(Redacted.value(result.cause)._tag, "ResourceInvalid");
+    assert.strictEqual(result.planId, recurring.id);
+    assert.isUndefined(result.choice);
     assert.deepStrictEqual(requests, ["/v1/products"]);
-    assert.deepStrictEqual(
-      result.versions[0].choices.map((c) => [c.interval, c.failure]),
-      [
-        ["month", "failed"],
-        ["year", "failed"],
-      ],
-    );
-    assert.deepInclude(result.versions[1], { planId: "free", ready: true, status: "ready" });
     assert.isEmpty(yield* db.all(app.synza_stripe_plan));
-    assert.lengthOf(yield* db.all(app.synza_plan_version.where({ planId: "free" })), 1);
+    assert.isEmpty(yield* db.all(app.synza_plan_version.where({ planId: "free" })));
   }),
 );
 
@@ -300,35 +281,28 @@ it.effect("keeps confirmed monthly readiness when annual creation and verificati
         { status: 400 },
       );
     });
-    const result = yield* push(store, client, recurring);
-    assert.strictEqual(result.status, "partial");
-    assert.deepStrictEqual(
-      result.versions[0].choices.map((c) => [c.interval, c.ready, c.failure]),
-      [
-        ["month", true, undefined],
-        ["year", "unknown", "failed"],
-      ],
+    assert.strictEqual(
+      Redacted.value((yield* Effect.flip(push(store, client, recurring))).cause)._tag,
+      "ResourceInvalid",
     );
-    const version = result.versions[0];
-    assert("planVersionId" in version);
+    const [version] = yield* db.all(app.synza_plan_version);
     const retainedMappings = yield* db.all(app.synza_stripe_plan);
     assert.lengthOf(retainedMappings, 1);
     assert.deepInclude(retainedMappings[0], {
-      planVersionId: version.planVersionId,
+      planVersionId: version.id,
       billingInterval: "month",
       billingIntervalCount: 1,
       stripePriceId: "monthly",
     });
     const catalog = prepareCatalog([recurring], "usd");
-    const provider = { catalog: catalogProvider({ db, tables: app, stripe: client, catalog }) };
-    const monthly = yield* Effect.fromResult(
-      selectBillingCycle(catalog.entries[0], { interval: "month" }),
+    const provider = { catalog: catalogProvider({ db, tables: app, stripe: client }) };
+    const offer = yield* resolveOffer(
+      db,
+      { tables: app, provider, catalog },
+      { planId: recurring.id, interval: "month" },
     );
-    assert(monthly);
-    const offer = yield* db.serializableTransaction((tx) =>
-      selectSubscriptionOffer(tx, { tables: app, provider }, monthly),
-    );
-    assert.strictEqual(offer.version.id, version.planVersionId);
+    assert(offer.kind === "recurring");
+    assert.strictEqual(offer.version.id, version.id);
     assert.strictEqual(offer.priceId, "monthly");
   }),
 );
@@ -346,9 +320,8 @@ it.effect.each([plan({ id: "free" }), recurring])(
           id: path === "/v1/products" ? "prod" : body.get("recurring[interval]"),
         });
       });
-      const first = yield* push(db, client, declaration);
-      assert(first.status === "complete");
-      const [version] = first.versions;
+      yield* push(db, client, declaration);
+      const versions = yield* db.all(app.synza_plan_version);
       const mappings = yield* db.all(app.synza_stripe_plan);
       requests.length = 0;
       const blocked: JazzDb = {
@@ -361,18 +334,11 @@ it.effect.each([plan({ id: "free" }), recurring])(
             }),
           ),
       };
-      const result = yield* push(blocked, client, { ...declaration, name: "Renamed" });
-      assert.strictEqual(result.status, "partial");
-      assert.deepInclude(result.versions[0], {
-        status: "failed",
-        ready: true,
-        version: version.version,
-        planVersionId: version.planVersionId,
-      });
-      assert.deepStrictEqual(result.versions[0].choices, version.choices);
-      const failed = result.versions[0];
-      assert("cause" in failed && Redacted.isRedacted(failed.cause));
-      assert.deepInclude(Redacted.value(failed.cause), { operation: "update", cause: "rejected" });
+      const failure = yield* Effect.flip(
+        push(blocked, client, { ...declaration, name: "Renamed" }),
+      );
+      assert.deepInclude(Redacted.value(failure.cause), { operation: "update", cause: "rejected" });
+      assert.deepStrictEqual(yield* db.all(app.synza_plan_version), versions);
       assert.isEmpty(requests);
       assert.deepStrictEqual(yield* db.all(app.synza_stripe_plan), mappings);
     }),
@@ -389,8 +355,10 @@ it.effect("preserves confirmed choices if storage fails after approval", () =>
       if (body.get("recurring[interval]") === "month") return Response.json({ id: "monthly" });
       return Response.json({ error: { type: "invalid_request_error" } }, { status: 400 });
     });
-    const first = yield* push(db, client, recurring);
-    assert.strictEqual(first.status, "partial");
+    assert.strictEqual(
+      Redacted.value((yield* Effect.flip(push(db, client, recurring))).cause)._tag,
+      "ResourceInvalid",
+    );
     const before = yield* db.all(app.synza_stripe_plan);
     let offline = false;
     const store: JazzDb = {
@@ -401,22 +369,16 @@ it.effect("preserves confirmed choices if storage fails after approval", () =>
           : db.serializableTransaction(body),
     };
     const initialRequests = requests;
-    const retry = yield* push(store, client, recurring, () => {
-      offline = true;
-      return true;
-    });
+    offline = true;
+    const retry = yield* Effect.flip(push(store, client, recurring));
     assert.strictEqual(requests, initialRequests);
-    assert.strictEqual(retry.status, "partial");
-    assert.deepStrictEqual(
-      retry.versions[0].choices.map((c) => c.ready),
-      [true, "unknown"],
-    );
+    assert.deepInclude(Redacted.value(retry.cause), { operation: "all", cause: "offline" });
     assert.deepStrictEqual(yield* db.all(app.synza_stripe_plan), before);
   }),
 );
 
 // @lat: [[catalogPublication#Continuation and concurrency]]
-it.effect("stops after losing the Product and accounts for the skipped annual choice", () =>
+it.effect("allows independent Products on concurrent versions", () =>
   Effect.gen(function* () {
     const db = yield* database;
     const gate = yield* Deferred.make<() => void>();
@@ -436,23 +398,31 @@ it.effect("stops after losing the Product and accounts for the skipped annual ch
     const winner = stripeClient((_, path) =>
       Response.json({ id: path === "/v1/products" ? "winner" : "other_price" }),
     );
-    const other = yield* push(db, winner, plan({ id: "pro", prices: [{ amount: 2 }] }));
+    yield* push(db, winner, plan({ id: "pro", prices: [{ amount: 2 }] }));
     resume();
-    const result = yield* Fiber.join(pending);
-    assert.strictEqual(other.status, "complete");
-    assert.deepStrictEqual(requests, ["month"]);
-    assert.strictEqual(result.status, "partial");
-    assert.deepStrictEqual(
-      result.versions[0].choices.map((c) => [c.interval, c.ready, c.failure]),
-      [
-        ["month", false, "failed"],
-        ["year", false, "failed"],
-      ],
+    yield* Fiber.join(pending);
+    assert.deepStrictEqual(requests, ["month", "year"]);
+    const mappings = yield* db.all(app.synza_stripe_plan);
+    const versions = yield* db.all(
+      app.synza_plan_version.where({ planId: "pro" }).orderBy("version"),
     );
-    const retainedMappings = yield* db.all(app.synza_stripe_plan);
     assert.deepStrictEqual(
-      retainedMappings.map((row) => row.stripePriceId),
-      ["other_price"],
+      versions.map((v) => v.version),
+      [1n, 2n],
+    );
+    assert.sameDeepMembers(
+      mappings.map((m) => [
+        m.planVersionId,
+        m.stripeProductId,
+        m.stripePriceId,
+        m.billingInterval,
+        m.billingIntervalCount,
+      ]),
+      [
+        [versions[0].id, "late_product", "late_month", "month", 1],
+        [versions[0].id, "late_product", "late_year", "year", 1],
+        [versions[1].id, "winner", "other_price", "once", null],
+      ],
     );
   }),
 );
@@ -485,15 +455,12 @@ it.effect("a failed mapping insert preserves retained terms for retry", () =>
       products.push(product);
       return Response.json({ id: `price_${products.length}` });
     });
-    const result = yield* push(blocked, client);
-    assert.strictEqual(result.status, "partial");
-    assert.deepInclude(result.versions[0], { status: "failed", ready: false, version: 1n });
-    const failed = result.versions[0];
-    assert("cause" in failed && Redacted.isRedacted(failed.cause));
-    assert.deepInclude(Redacted.value(failed.cause), {
+    const failure = yield* Effect.flip(push(blocked, client));
+    assert.deepInclude(Redacted.value(failure.cause), {
       operation: "insert",
       cause: "mapping unavailable",
     });
+    assert.deepInclude(failure, { planId: pack.id, choice: { interval: "once" } });
     const retained = yield* db.all(app.synza_plan_version);
     const mappings = yield* db.all(app.synza_stripe_plan);
     const activity = yield* db.all(app.synza_activity_log);
@@ -502,7 +469,7 @@ it.effect("a failed mapping insert preserves retained terms for retry", () =>
     assert.isEmpty(activity);
     const retry = yield* push(db, client);
     assert.deepStrictEqual(products, ["prod_1", "prod_2"]);
-    assert.deepInclude(retry.versions[0], { status: "ready", planVersionId: retained[0].id });
+    assert.isEmpty(retry.warnings);
     const accepted = yield* db.all(app.synza_stripe_plan);
     const events = yield* db.all(app.synza_activity_log);
     assert.lengthOf(accepted, 1);
@@ -559,20 +526,22 @@ it.effect.each(["retention", "mapping"] as const)(
         if (method === "POST") priceProducts.push(body.get("product")!);
         return Response.json({ id: "accepted" });
       });
-      const interrupted = yield* push(lost, client);
-      assert.strictEqual(interrupted.status, "uncertain");
+      const error = yield* Effect.flip(push(lost, client));
+      assert.strictEqual(error.planId, pack.id);
+      assert.deepStrictEqual(
+        error.choice,
+        stage === "retention" ? undefined : { interval: "once" },
+      );
+      const version = Redacted.value(error.cause);
       // @lat: [[boundaries#Failures and diagnostics]]
-      const [version] = interrupted.versions;
-      assert(version.status === "uncertain" && Redacted.isRedacted(version.cause));
+      assert(version._tag === "AcceptanceUnknown" && Redacted.isRedacted(version.cause));
       assert.strictEqual(Redacted.value(version.cause), failure);
-      assert.strictEqual(version.ready, "unknown");
       assert.notInclude(
         JSON.stringify(version, (_, value) => (typeof value === "bigint" ? String(value) : value)),
         "private verdict detail",
       );
       const retained = yield* db.all(app.synza_plan_version);
       assert.lengthOf(retained, 1);
-      assert.strictEqual(version.planVersionId, retained[0].id);
       const accepted = yield* db.all(app.synza_stripe_plan);
       const activity = yield* db.all(app.synza_activity_log);
       if (stage === "retention") {
@@ -584,14 +553,13 @@ it.effect.each(["retention", "mapping"] as const)(
         assert.lengthOf(accepted, 1);
         assert.isEmpty(activity);
         assert.deepInclude(accepted[0], {
-          planVersionId: version.planVersionId,
+          planVersionId: retained[0].id,
           stripePriceId: "accepted",
           stripeProductId: "prod_1",
         });
       }
-      const retried = yield* push(db, client);
-      assert.strictEqual(retried.status, "complete");
-      assert.deepInclude(retried.versions[0], { planVersionId: version.planVersionId });
+      yield* push(db, client);
+      assert.deepStrictEqual(yield* db.all(app.synza_plan_version), retained);
       assert.strictEqual(productCreates, 1);
       assert.deepStrictEqual(priceProducts, ["prod_1"]);
       if (stage === "mapping") {

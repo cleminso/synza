@@ -25,7 +25,7 @@ Declarations define offers; publication makes matching versions available.
 | Action                     | Business result                                                                               | Owning contract                                                                           |
 | -------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Declare offers             | Define valid Features, Plans, prices, and inclusions.                                         | [[catalog#Define Features]], [[catalog#Validate declarations]]                            |
-| Publish offers             | Make offers available and report the result for each choice. | [[catalog#Publish and update Plans]], [[publishCatalog]] |
+| Publish offers             | Synchronize missing terms and billing references. | [[catalog#Publish and update Plans]], [[publishCatalog]] |
 | Select offers and defaults | Use matching ready terms without changing existing billing.                                   | [[catalog#Publish and update Plans#Purchase selection]], [[catalog#Choose default Plans]] |
 
 ## Define Features
@@ -173,7 +173,7 @@ Validate declarations synchronously without opening storage. Throw on invalid in
 - Check identifiers, prices, inclusion limits, reset intervals, and defaults.
 - Reject `replacementPolicy`; replacement and renewal policies are fixed.
 
-During publication, compare declared Features with retained Features before catalog writes or provider work. Reject conflicting kinds or units. Preserve existing balances.
+When retaining a Plan, reject conflicting Feature kinds or units before accepting that Plan or requesting its billing resources. Preserve existing balances.
 
 ## Publish and update Plans
 

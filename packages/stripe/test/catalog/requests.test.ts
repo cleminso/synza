@@ -56,7 +56,7 @@ it.effect.each([401, 403, 404])("reports a refused Product request (%i) as faile
     assert.strictEqual(error._tag, "ResourceInvalid");
     assert.notInclude(error.reason, "private");
     const rename = yield* updateProductName(client, "prod_team", "Team");
-    assert.strictEqual(rename.display, "failed");
+    assert.strictEqual(rename, "failed");
   }),
 );
 
