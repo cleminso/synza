@@ -2,6 +2,7 @@
 import { Effect, Struct } from "effect";
 import type { Scope } from "effect";
 
+import type { Inputs, Requests, Results } from "#api/commands.ts";
 import type { SynzaError } from "#api/error.ts";
 import { failure, toSynzaError } from "#api/failure.ts";
 import type { ClassifiedFailure } from "#api/failure.ts";
@@ -9,24 +10,18 @@ import { errorResponse, handleRequest } from "#api/http.ts";
 import type { FinancialPage } from "#api/pagination.ts";
 import { FeatureConflict, InvalidCatalog } from "#catalog/declarations.ts";
 import { publishCatalog } from "#catalog/publication.ts";
-import type { PublicationApproval } from "#catalog/publication.ts";
 import type { CustomerIdInput } from "#customer/input.ts";
 import { deleteCustomer, upsertCustomer } from "#customer/operations.ts";
 import type { CustomerInput } from "#customer/operations.ts";
 import { getCustomer, listCustomers } from "#customer/read.ts";
-import type { CustomerQuery } from "#customer/read.ts";
 import { check, report } from "#entitlement/usage.ts";
 import { listInvoices } from "#invoice/list.ts";
 import type { InvoiceList } from "#invoice/list.ts";
 import { listPaymentMethods } from "#payment-method/list.ts";
 import type { PaymentMethodList } from "#payment-method/list.ts";
-import { purchaseCommand } from "#purchase/http.ts";
 import type { PurchaseKey } from "#purchase/input.ts";
 import { getPurchase, listPurchases, purchase } from "#purchase/operations.ts";
-import type { PurchaseInput, PurchaseSummary, PurchaseList } from "#purchase/operations.ts";
-import type { PurchaseResult } from "#purchase/response.ts";
-import type { RenewalInput, SubscribeInput, SubscribeResult } from "#subscription/api.ts";
-import { subscriptionCommands } from "#subscription/http.ts";
+import type { PurchaseSummary, PurchaseList } from "#purchase/operations.ts";
 import { cancel, resume } from "#subscription/renewal.ts";
 import { subscribe } from "#subscription/subscribe.ts";
 
@@ -36,7 +31,10 @@ import type { ActionOf, ResolvedOptions, SynzaOptions } from "./options.ts";
 import { createRuntime } from "./runtime.ts";
 
 // @lat: [[billingApi#Client commands]]
-const clientCommands = [...subscriptionCommands, purchaseCommand];
+const commands = { subscribe, cancel, resume, purchase } satisfies {
+  [A in keyof Requests]: { path: `/api/${A}` };
+};
+const clientCommands = Object.values(commands);
 
 // @lat: [[billingApi#Execution surfaces]]
 export function createSynza<const O extends SynzaOptions>(options: O): Billing<O> {
@@ -86,34 +84,36 @@ function application<const O extends SynzaOptions>(input: O) {
     );
   }
 
+  function bind<Args extends unknown[], Result>(
+    operation: (ctx: BillingContext<O>, ...args: Args) => Effect.Effect<Result, ClassifiedFailure>,
+  ) {
+    return (...args: Args) => run((ctx) => operation(ctx, ...args));
+  }
+
+  // Server commands accept explicit Customer IDs and provider-specific actions.
+  const handlers: {
+    [A in keyof Requests]: (
+      ctx: BillingContext<O>,
+      input: Inputs<PlanId>[A],
+    ) => Effect.Effect<Results<ActionOf<O>>[A], ClassifiedFailure>;
+  } = commands;
+  const methods = Struct.map(handlers, Struct.lambda<BoundMethod<O>>(bind));
+
   // @lat: [[billingApi#Execution surfaces]]
-  // Only this list exposes operations to the host. HTTP has its own allowlist.
   return {
     options,
     ready: () => runtime.ready,
     close: () => runtime.close,
-    publishCatalog: (approval: PublicationApproval) => run((ctx) => publishCatalog(ctx, approval)),
+    publishCatalog: bind(publishCatalog),
     upsertCustomer: (input: CustomerInput) => run((ctx) => upsertCustomer(ctx, input)),
     getCustomer: (input: CustomerIdInput) => run((ctx) => getCustomer(ctx, input)),
-    listCustomers: (input?: CustomerQuery) => run((ctx) => listCustomers(ctx, input)),
+    listCustomers: bind(listCustomers),
     deleteCustomer: (input: CustomerIdInput) => run((ctx) => deleteCustomer(ctx, input)),
-    subscribe: (
-      input: SubscribeInput<PlanId>,
-    ): Effect.Effect<SubscribeResult<ActionOf<O>>, SynzaError> =>
-      run((ctx) => subscribe(ctx, input)),
-    cancel: (input: RenewalInput<PlanId>) => run((ctx) => cancel(ctx, input)),
-    resume: (input: RenewalInput<PlanId>) => run((ctx) => resume(ctx, input)),
-    purchase: (
-      input: PurchaseInput<PlanId>,
-    ): Effect.Effect<PurchaseResult<ActionOf<O>>, SynzaError> => run((ctx) => purchase(ctx, input)),
-    getPurchase: (input: PurchaseKey): Effect.Effect<PurchaseSummary | null, SynzaError> =>
-      run((ctx) => getPurchase(ctx, input)),
-    listInvoices: (input: FinancialPage): Effect.Effect<InvoiceList, SynzaError> =>
-      run((ctx) => listInvoices(ctx, input)),
-    listPaymentMethods: (input: FinancialPage): Effect.Effect<PaymentMethodList, SynzaError> =>
-      run((ctx) => listPaymentMethods(ctx, input)),
-    listPurchases: (input: FinancialPage): Effect.Effect<PurchaseList, SynzaError> =>
-      run((ctx) => listPurchases(ctx, input)),
+    ...methods,
+    getPurchase: bind<[input: PurchaseKey], PurchaseSummary | null>(getPurchase),
+    listInvoices: bind<[input: FinancialPage], InvoiceList>(listInvoices),
+    listPaymentMethods: bind<[input: FinancialPage], PaymentMethodList>(listPaymentMethods),
+    listPurchases: bind<[input: FinancialPage], PurchaseList>(listPurchases),
     check: (input: Usage<FeatureId> & { readonly required?: number }) =>
       run((ctx) => check(ctx, input)),
     report: (input: Usage<FeatureId> & { readonly amount?: number }) =>
@@ -123,6 +123,18 @@ function application<const O extends SynzaOptions>(input: O) {
         Effect.catch((error) => Effect.succeed(errorResponse(error))),
       ),
   };
+}
+
+interface BoundMethod<O extends SynzaOptions> extends Struct.Lambda {
+  <Input, Result>(
+    operation: (ctx: BillingContext<O>, input: Input) => Effect.Effect<Result, ClassifiedFailure>,
+  ): (input: Input) => Effect.Effect<Result, SynzaError>;
+  readonly "~lambda.out": this["~lambda.in"] extends (
+    ctx: BillingContext<O>,
+    input: infer Input,
+  ) => Effect.Effect<infer Result, ClassifiedFailure>
+    ? (input: Input) => Effect.Effect<Result, SynzaError>
+    : never;
 }
 
 function promises<O extends SynzaOptions>(billing: EffectBilling<O>) {

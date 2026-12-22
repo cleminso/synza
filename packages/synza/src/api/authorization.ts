@@ -27,11 +27,21 @@ export const authorize = Effect.fnUntraced(function* (
   const { id, customer } = yield* identifyCustomer(ctx, request, command);
   const { email, name, metadata } = customer;
   const profile = yield* decodeProfile({ id, email, name, metadata });
-  return { profile, destinations };
+  return {
+    destinations,
+    caller: {
+      kind: "http" as const,
+      profile,
+      authorize: ({ action, planId }: { action: "cancel" | "resume"; planId: string }) =>
+        identifyCustomer(ctx, request, { action, input: { planId, customerId: id } }).pipe(
+          Effect.asVoid,
+        ),
+    },
+  };
 });
 
 // @lat: [[billingApi#Customer resolution]]
-export const identifyCustomer = Effect.fnUntraced(function* (
+const identifyCustomer = Effect.fnUntraced(function* (
   ctx: Pick<BillingContext, "identify">,
   request: Request,
   command: Command,

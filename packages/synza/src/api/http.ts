@@ -4,7 +4,8 @@ import { Effect } from "effect";
 import type { BillingContext } from "#setup/context.ts";
 import type { PaymentAction } from "#setup/provider.ts";
 
-import type { BrowserCommand, Requests, Results } from "./commands.ts";
+import { authorize } from "./authorization.ts";
+import type { BrowserCommand, Command, Requests, Results } from "./commands.ts";
 import { errors, isServerCode, SynzaError } from "./error.ts";
 import { failure } from "./failure.ts";
 import type { ClassifiedFailure } from "./failure.ts";
@@ -81,15 +82,23 @@ export function defineEndpoint<
   input: (body: unknown) => Effect.Effect<Input, Invalid>;
   execute: (
     ctx: BillingContext,
-    request: Request,
-    input: Input,
+    input: Input & { customerId: string },
+    authorization: Effect.Success<ReturnType<typeof authorize>>,
   ) => Effect.Effect<Results<PaymentAction>[NoInfer<A>], Failure>;
 }) {
   return {
     path: endpoint.command.path,
     execute: Effect.fnUntraced(function* (ctx: BillingContext, request: Request, body: unknown) {
       const input = yield* endpoint.input(body);
-      const result = yield* endpoint.execute(ctx, request, input);
+      // Keep the decoded input separate from the copy given to the host.
+      // The decoder and action share A. TypeScript loses that relation in the union.
+      const command = { action: endpoint.command.action, input: { ...input } } as Command;
+      const authorization = yield* authorize(ctx, request, command);
+      const result = yield* endpoint.execute(
+        ctx,
+        { ...input, customerId: authorization.caller.profile.id },
+        authorization,
+      );
       // @lat: [[billingApi#Shared representations]]
       // Check a snapshot so serialization cannot reread provider getters.
       const output = structuredClone(result);

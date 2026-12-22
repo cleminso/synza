@@ -6,6 +6,28 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// @lat: [[billingApi#Client commands]]
+it("exposes only browser commands and sends each selection to its own route", async () => {
+  const client = createSynzaClient({ baseURL: "https://shop.test/billing" });
+  const actions = ["subscribe", "cancel", "resume", "purchase"] as const;
+  expect(Object.keys(client).sort()).toEqual([...actions].sort());
+  const request = vi
+    .fn<typeof fetch>()
+    .mockImplementation(async () =>
+      Response.json({ code: "FORBIDDEN", message: "Denied" }, { status: 403 }),
+    );
+  vi.stubGlobal("fetch", request);
+  for (const action of actions) {
+    const input = { planId: "go" };
+    await expect(client[action](input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(request).toHaveBeenLastCalledWith(
+      `https://shop.test/billing/api/${action}`,
+      expect.objectContaining({ method: "POST", body: JSON.stringify(input) }),
+    );
+  }
+  expect(request).toHaveBeenCalledTimes(actions.length);
+});
+
 // @lat: [[billingApi#Customer resolution]]
 it("does not send a supplied Customer identity", async () => {
   const request = vi.fn<typeof fetch>();

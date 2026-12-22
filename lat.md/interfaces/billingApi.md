@@ -91,6 +91,10 @@ Inputs omit `customerId`; the host resolves it. Destinations follow [[billingApi
 
 Use `createSynzaClient<typeof billing>()` for Plan inference with an `import type` server import. Browser execution must not load server initialization. An unparameterized client accepts string identifiers.
 
+The server type also narrows supported payment actions. HTTP and the client check the same public result shape. A new browser action format requires a built-in check, not host registration. The server also checks the configured provider schema.
+
+`typeof billing` is erased at runtime. Ship compatible clients before returning a new action. Test valid and invalid results on both surfaces. Keep server schemas, Effect and Jazz out of the browser bundle. Separate decoders previously disagreed on blank secrets and extra fields. The tested JSON Schema conversion also lost these checks.
+
 | Concern     | Contract                                                                                                                                               |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | API root    | `baseURL` defaults to `/synza` on the frontend origin. Append `/api` for commands. An absolute root supports a separate API origin.                    |
@@ -176,6 +180,8 @@ Server results preserve native types. Hosts own JSON encoding for their own rout
 
 Synza validates browser command results against the public response shape before sending them. Invalid output returns a safe `INTERNAL_ERROR`. Never expose internal fields or repeat billing to repair a response. A response failure does not undo acceptance.
 
+Validate and serialize the same snapshot so getters cannot change the result. Distinguish omission from an invalid present field. Check exact keys, status combinations, UUIDs and safe integers where specified. The SDK accepts success only with HTTP 200 and a valid body.
+
 Return financial query amounts and allowance quantities as native `bigint` without server-side conversion. [[subscription#Subscription results]] separates hosted navigation from the optional JSON-compatible interaction summary.
 
 For subscriptions and purchases, `interaction_required` means the Customer can continue the original payment under the authorized requirements. Supply a usable hosted URL or `requiredAction`. The provider defines the action type. `@synza/stripe` exports this action for Stripe SDK authentication:
@@ -188,7 +194,7 @@ type StripeAuthenticationAction = {
 };
 ```
 
-Synza returns the action for the verified payment. The host presents the interaction and loads Stripe.js if needed. Synza verifies the payment outcome. Completing the UI does not grant access.
+For `interaction_required`, a null `paymentUrl` selects the direct action. Do not combine it with a hosted URL. Stripe requires a nonblank PaymentIntent ID and client secret, without extra fields. The host presents the interaction and loads Stripe.js if needed. Synza verifies the payment outcome. Completing the UI does not grant access.
 
 Return a [PaymentIntent client secret](https://docs.stripe.com/api/payment_intents/object#payment_intent_object-client_secret) only when needed by the authorized Customer for this payment. Do not put it in logs, activity, errors, or URLs. An action type or payment ID alone is not a usable continuation.
 
@@ -199,6 +205,8 @@ Return a [PaymentIntent client secret](https://docs.stripe.com/api/payment_inten
 Promise calls reject with `SynzaError`; Effect calls fail with it; the browser SDK decodes HTTP errors into the same class.
 
 `SynzaError` exposes stable uppercase `code`, safe `message`, and optional received HTTP `status`. No subclass hierarchy is required. HTTP error bodies have the shape `{ code: string, message: string }`. Exclude credentials, raw internal failures, and unfiltered provider errors.
+
+The SDK identifies a server error by the code and matching HTTP status. Require a string message but display the local catalog message. `TRANSPORT_ERROR` and `RESPONSE_ERROR` are not server codes.
 
 For [[subscription#Pending payments and unknown outcomes|Subscription commands]], return `OUTCOME_UNKNOWN` when execution or acceptance of a required effect is uncertain. An independent outstanding obligation does not make the requested outcome uncertain. Do not imply rollback, withdrawal or settlement of another obligation. A Customer summary alone cannot establish the outcome.
 

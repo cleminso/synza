@@ -23,8 +23,26 @@ const request = Schema.Struct({
 });
 
 export type PurchaseKey = typeof key.Type;
-export type Command = typeof command.Type;
+type Command = typeof command.Type;
 export type PurchaseRequest = typeof request.Type;
+
+// @lat: [[purchase#Buy a Plan]]
+type NewPurchase<Id extends string> = { readonly planId: Id; readonly purchaseId?: never };
+type ContinuePurchase = {
+  readonly purchaseId: string;
+  readonly planId?: never;
+  readonly requestId?: never;
+  readonly quantity?: never;
+};
+type PurchaseSelection<Id extends string> = NewPurchase<Id> | ContinuePurchase;
+
+export type PurchaseInput<Id extends string = string> = Omit<Command, "planId" | "purchaseId"> &
+  PurchaseSelection<Id>;
+export type BrowserPurchase<Id extends string> = Omit<
+  PurchaseRequest,
+  "customerId" | "planId" | "purchaseId"
+> &
+  PurchaseSelection<Id>;
 
 const decodeCommand = decoder(command);
 const decodeRequest = decoder(request);

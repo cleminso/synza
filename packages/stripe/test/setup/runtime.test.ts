@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { expect, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Latch, Redacted } from "effect";
 import * as backend from "jazz-tools/backend";
 import { vi } from "vitest";
@@ -180,6 +180,29 @@ it.each([
       await jazz.close();
     }
   },
+);
+
+// @lat: [[runtime#Runtime lifetime]]
+it.effect("retries readiness on the same managed Jazz instance and releases it once", () =>
+  Effect.gen(function* () {
+    const jazz = memory();
+    const ready = vi.spyOn(jazz, "ready").mockRejectedValueOnce(new Error("open failed"));
+    const close = vi.spyOn(jazz, "close");
+    const create = vi.mocked(backend.createJazz).mockClear().mockReturnValueOnce(jazz);
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const billing = yield* createScopedSynza({ ...options, storage: { type: "memory" } });
+        const error = yield* Effect.flip(billing.ready());
+        assert.strictEqual(error.code, "SERVICE_UNAVAILABLE");
+        assert.lengthOf(ready.mock.calls, 1);
+        yield* billing.ready();
+        assert.lengthOf(ready.mock.calls, 2);
+        assert.lengthOf(create.mock.calls, 1);
+        assert.isEmpty(close.mock.calls);
+      }),
+    );
+    assert.lengthOf(close.mock.calls, 1);
+  }),
 );
 
 // @lat: [[runtime#Runtime lifetime#Synza lifecycle]]

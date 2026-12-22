@@ -3,9 +3,9 @@ import { Effect } from "effect";
 
 import { isStripeAuthenticationAction } from "synza/provider";
 
-import { subscribe } from "#api/commands.ts";
-import { defineEndpoint } from "#api/http.ts";
-import { errorResponse } from "#api/http.ts";
+import { commands } from "#api/commands.ts";
+import { toSynzaError } from "#api/failure.ts";
+import { defineEndpoint, errorResponse } from "#api/http.ts";
 import { prepareCatalog } from "#catalog/versions.ts";
 import { readRequest } from "#subscription/api.ts";
 
@@ -24,11 +24,13 @@ it("rejects an inherited Stripe secret even when the action has three own fields
 });
 
 // @lat: [[billingApi#Shared representations]]
-it.effect("returns only the checked snapshot and rejects undeclared response fields", () =>
+it.effect("authorizes before execution and returns only a checked response snapshot", () =>
   Effect.gen(function* () {
-    const ctx = freeSelectionContext(yield* database, app, prepareCatalog([free], "usd"));
+    const db = yield* database;
     const request = new Request("https://shop.test/synza/api/subscribe");
     for (const extra of [false, true]) {
+      const ctx = freeSelectionContext(db, app, prepareCatalog([free], "usd"));
+      let executions = 0;
       let read = false;
       const result = {
         status: "interaction_required" as const,
@@ -40,13 +42,24 @@ it.effect("returns only the checked snapshot and rejects undeclared response fie
         ...(extra ? { diagnostic: "private" } : {}),
       };
       const endpoint = defineEndpoint({
-        command: subscribe,
+        command: commands.subscribe,
         input: readRequest,
-        execute: () => Effect.succeed(result),
+        execute: () =>
+          Effect.sync(() => {
+            executions++;
+            return result;
+          }),
       });
-      const output = endpoint.execute(ctx, request, { planId: free.id });
+      const input = { planId: free.id };
+      // @lat: [[billingApi#Customer resolution]]
+      const denied = yield* Effect.flip(endpoint.execute(ctx, request, input));
+      assert.strictEqual(toSynzaError(denied, () => undefined).code, "UNAUTHENTICATED");
+      assert.strictEqual(executions, 0);
+      assert.isFalse(read);
+      ctx.identify = () => ({ id: "org" });
+      const output = endpoint.execute(ctx, request, input);
       if (extra) {
-        const response = errorResponse(yield* Effect.flip(output));
+        const response = errorResponse(toSynzaError(yield* Effect.flip(output), () => undefined));
         assert.strictEqual(response.status, 500);
         assert.deepStrictEqual(yield* Effect.promise(() => response.json()), {
           code: "INTERNAL_ERROR",
@@ -59,6 +72,7 @@ it.effect("returns only the checked snapshot and rejects undeclared response fie
           paymentUrl: "https://shop.test/pay",
         });
       }
+      assert.strictEqual(executions, 1);
     }
   }),
 );

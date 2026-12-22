@@ -1,7 +1,12 @@
 /* Share browser command paths, wire types and result checks without loading server code. */
-import type { PurchaseRequest } from "#purchase/input.ts";
+import type { PurchaseInput, PurchaseRequest } from "#purchase/input.ts";
 import type { PurchaseResult } from "#purchase/response.ts";
-import type { RenewalRequest, SubscribeRequest } from "#subscription/api.ts";
+import type {
+  RenewalInput,
+  RenewalRequest,
+  SubscribeInput,
+  SubscribeRequest,
+} from "#subscription/api.ts";
 import { renewalResults } from "#subscription/response.ts";
 import type { SubscribeResult } from "#subscription/response.ts";
 
@@ -9,29 +14,34 @@ import { isBrowserAction } from "./actions.ts";
 import type { BrowserAction } from "./actions.ts";
 import { exact, only, record } from "./validation.ts";
 
-export interface Requests {
-  subscribe: SubscribeRequest;
-  cancel: RenewalRequest;
-  resume: RenewalRequest;
-  purchase: PurchaseRequest;
+interface Contract<Request, Input, Result> {
+  request: Request;
+  input: Input;
+  result: Result;
 }
 
-export interface Results<Action> {
-  subscribe: SubscribeResult<Action>;
-  purchase: PurchaseResult<Action>;
-  cancel: typeof renewalResults.cancel;
-  resume: typeof renewalResults.resume;
+interface Contracts<Id extends string = string, Action = BrowserAction> {
+  subscribe: Contract<SubscribeRequest, SubscribeInput<Id>, SubscribeResult<Action>>;
+  cancel: Contract<RenewalRequest, RenewalInput<Id>, typeof renewalResults.cancel>;
+  resume: Contract<RenewalRequest, RenewalInput<Id>, typeof renewalResults.resume>;
+  purchase: Contract<PurchaseRequest, PurchaseInput<Id>, PurchaseResult<Action>>;
 }
+
+export type Requests = { [A in keyof Contracts]: Contracts[A]["request"] };
+export type Inputs<Id extends string> = { [A in keyof Contracts]: Contracts<Id>[A]["input"] };
+export type Results<Action> = { [A in keyof Contracts]: Contracts<string, Action>[A]["result"] };
 
 export type Command = {
   [A in keyof Requests]: { readonly action: A; readonly input: Requests[A] };
 }[keyof Requests];
 
 // @lat: [[billingApi#Client commands]]
-export const subscribe = defineCommand("subscribe", isSubscription);
-export const purchase = defineCommand("purchase", isPurchase);
-export const cancel = defineCommand("cancel", status(renewalResults.cancel.status));
-export const resume = defineCommand("resume", status(renewalResults.resume.status));
+export const commands = {
+  subscribe: defineCommand("subscribe", isSubscription),
+  cancel: defineCommand("cancel", status(renewalResults.cancel.status)),
+  resume: defineCommand("resume", status(renewalResults.resume.status)),
+  purchase: defineCommand("purchase", isPurchase),
+} satisfies { [A in keyof Requests]: BrowserCommand<A> };
 
 export interface BrowserCommand<A extends keyof Requests> {
   readonly action: A;

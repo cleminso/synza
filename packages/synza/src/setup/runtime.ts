@@ -1,5 +1,5 @@
 /* Share storage startup across callers and drain admitted work before releasing Jazz. */
-import { Effect, Exit, Fiber, Latch, Scope } from "effect";
+import { Effect, Exit, Fiber, Latch, Result, Scope } from "effect";
 import { Jazz } from "jazz-tools/effect";
 
 import { SynzaError } from "#api/error.ts";
@@ -18,7 +18,7 @@ export function createRuntime<O extends SynzaOptions>(options: ResolvedOptions<O
   const drained = Latch.makeUnsafe();
   let active = 0;
   let storage: Effect.Success<ReturnType<typeof acquireStorage>> | undefined;
-  let startup: Fiber.Fiber<BillingContext<O> | SynzaError, SynzaError> | undefined;
+  let startup: Fiber.Fiber<Result.Result<BillingContext<O>, SynzaError>, SynzaError> | undefined;
   let shutdown: Fiber.Fiber<void, SynzaError> | undefined;
   let releaseFailure: SynzaError | undefined;
 
@@ -32,11 +32,12 @@ export function createRuntime<O extends SynzaOptions>(options: ResolvedOptions<O
         catch: (cause) => failure("SERVICE_UNAVAILABLE", cause),
       }),
     );
-    if (opened._tag === "Failure") return opened.failure;
-    return yield* Effect.try({
+    if (Result.isFailure(opened)) return Result.fail(opened.failure);
+    const context = yield* Effect.try({
       try: () => createBillingContext(options, catalog, Jazz.fromDb(jazz.db), app, jazz.appId),
       catch: (cause) => failure("INTERNAL_ERROR", cause),
     });
+    return Result.succeed(context);
   }).pipe(
     // Preserve the startup failure. Cleanup logs failures and close reports them.
     Effect.onError((cause) => Effect.ignore(release(Exit.failCause(cause)))),
@@ -45,19 +46,14 @@ export function createRuntime<O extends SynzaOptions>(options: ResolvedOptions<O
   const readyContext = Effect.suspend(() => {
     if (shutdown) return Effect.fail(unavailable());
     const previous = startup?.pollUnsafe();
-    if (
-      !startup ||
-      (previous && Exit.isSuccess(previous) && previous.value instanceof SynzaError)
-    ) {
+    if (!startup || (previous && Exit.isSuccess(previous) && Result.isFailure(previous.value))) {
       // Publish the fiber before calling host code, even when load is synchronous.
       startup = Effect.runFork(Effect.andThen(Effect.yieldNow, start));
     }
     return Effect.flatMap(Fiber.await(startup), (exit) => {
       if (shutdown || Exit.hasInterrupts(exit)) return Effect.fail(unavailable());
       if (Exit.isFailure(exit)) return Effect.failCause(exit.cause);
-      return exit.value instanceof SynzaError
-        ? Effect.fail(exit.value)
-        : Effect.succeed(exit.value);
+      return Effect.fromResult(exit.value);
     });
   });
 

@@ -99,9 +99,10 @@ Use the [configured API and webhook versions](../lat.md/interfaces/stripe.md#int
 
 ### Application setup and runtime
 
-- [x] Validate configuration and bind [Promise and Effect methods](../lat.md/interfaces/billingApi.md#execution-surfaces) explicitly to shared operations. Keep transaction and retry state outside `BillingContext`.
-- [x] Share lazy startup. Drain admitted calls before releasing owned resources on `close()` or scope exit.
-- [ ] Verify concurrent startup, cancellation and [shutdown](../lat.md/interfaces/runtime.md#runtime-lifetime) in both management modes. Verify package entry points in distribution builds.
+- [x] Check [failure classification](../lat.md/architecture/boundaries.md#failures-and-diagnostics) at Core bindings and Stripe composition. Keep [Core and nested Purchase failures](../packages/synza/test/api/error.test.ts) distinct from open provider failures.
+- [x] Validate configuration. [Bind server-only operations and derive command methods](../packages/synza/src/setup/createSynza.ts). Derive Promise methods from Effect methods. [Both APIs](../packages/stripe/test/setup/application.test.ts) expose the same keys. Keep transaction and retry state outside `BillingContext`.
+- [x] [Local runtime tests](../packages/stripe/test/setup/runtime.test.ts) cover shared startup failure, waiter cancellation, draining admitted work, repeated close and scoped release.
+- [ ] Verify concurrent startup, cancellation and [shutdown](../lat.md/interfaces/runtime.md#runtime-lifetime) through both public APIs. Verify package entry points in distribution builds.
 
 ### Storage
 
@@ -121,9 +122,13 @@ Use the [configured API and webhook versions](../lat.md/interfaces/stripe.md#int
 
 ### HTTP and browser SDK
 
-- [x] Expose [Subscription](../packages/synza/src/subscription/http.ts) and [Purchase](../packages/synza/src/purchase/http.ts) commands at the configured root. Check origins, inputs, destinations and [authorization](../lat.md/interfaces/billingApi.md#customer-resolution) before writes. Validate responses before sending them.
-- [ ] Implement [createSynzaClient](../lat.md/interfaces/billingApi.md#client-commands) with typed commands, root validation and credentialed `fetch`. Decode public errors. Distinguish transport and response failures without retrying mutations.
-- [ ] Verify browser requests, cookies and type-only catalog inference. Exclude Effect, Jazz and server initialization from browser execution.
+- [x] Derive request, trusted input and result types from [command contracts](../packages/synza/src/api/commands.ts). Share hosted URL and Stripe action checks. Infer the provider action for `subscribe` and `purchase`.
+- [x] Expose [Subscription](../packages/synza/src/subscription/subscribe.ts), [Cancel and Resume](../packages/synza/src/subscription/renewal.ts) and [Purchase](../packages/synza/src/purchase/operations.ts) commands at the configured root. Check origins, inputs, destinations and [authorization](../lat.md/interfaces/billingApi.md#customer-resolution) before writes. Validate responses before sending them.
+- [x] [The browser SDK](../packages/synza/src/api/client.ts) validates the root, sends credentials and distinguishes server, transport and response errors. [SDK tests](../packages/synza/test/api/client.test.ts) check all four command routes, rejection of supplied Customer IDs and no retry after invalid Subscribe responses.
+- [x] [Endpoint tests](../packages/synza/test/api/endpoint.test.ts) check authorization before execution and rejection of undeclared result fields.
+- [x] Verify Plan inference, Unicode mounts and [execution for the authorized Customer](../packages/stripe/test/api/http.test.ts). The [client bundle](../packages/synza/src/api/client.ts) excludes Effect, Jazz and server initialization.
+
+Chrome checks used local endpoints for same-origin and cross-origin cookies. The SDK routing test uses a fetch double. The HTTP integration test connects the SDK to the mounted handler without a browser.
 
 ### Webhook processing
 

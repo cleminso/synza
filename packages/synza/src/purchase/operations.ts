@@ -2,8 +2,10 @@
 import { Array, Effect, Option, Predicate, Redacted } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
+import { commands } from "#api/commands.ts";
 import { approve, approveCheckout } from "#api/destinations.ts";
 import type { CheckoutDestinations, Destinations } from "#api/destinations.ts";
+import { defineEndpoint } from "#api/http.ts";
 import { notifyCustomer } from "#api/notifications.ts";
 import type { Handlers } from "#api/notifications.ts";
 import { defineOperation } from "#api/operation.ts";
@@ -31,12 +33,6 @@ import * as Input from "./input.ts";
 import { InvalidPurchase, purchaseTerms, retainedTerms } from "./terms.ts";
 import type { PurchaseTerms } from "./terms.ts";
 
-export interface PurchaseInput<PlanId extends string = string> extends Omit<
-  Input.Command,
-  "planId"
-> {
-  readonly planId?: PlanId | undefined;
-}
 export interface PurchaseSummary {
   readonly purchaseId: string;
   readonly requestId?: string;
@@ -97,14 +93,22 @@ type PurchaseResources<Action, E> = Pick<
 type Tables = BillingContext["tables"];
 
 // @lat: [[purchase#Buy a Plan]]
-export const purchase = defineOperation(Input.readCommand)(
-  Effect.fnUntraced(function* <Action, E>(ctx: PurchaseResources<Action, E>, input: Command) {
-    const destinations = yield* approveCheckout(ctx.destinations, input);
-    return yield* executePurchase(ctx, input, destinations);
+export const purchase = Object.assign(
+  defineOperation(Input.readCommand)(
+    Effect.fnUntraced(function* <Action, E>(ctx: PurchaseResources<Action, E>, input: Command) {
+      const destinations = yield* approveCheckout(ctx.destinations, input);
+      return yield* executePurchase(ctx, input, destinations);
+    }),
+  ),
+  defineEndpoint({
+    command: commands.purchase,
+    input: Input.readRequest,
+    execute: (ctx, input, { destinations, caller }) =>
+      executePurchase(ctx, input, destinations, caller.profile),
   }),
 );
 
-export const executePurchase = Effect.fnUntraced(function* <Action, E>(
+const executePurchase = Effect.fnUntraced(function* <Action, E>(
   ctx: PurchaseResources<Action, E>,
   input: Command,
   destinations: Option.Option<CheckoutDestinations>,

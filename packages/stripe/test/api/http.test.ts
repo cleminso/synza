@@ -34,9 +34,25 @@ it("resolves the browser Customer through the mounted handler", async () => {
   expectTypeOf<
     Extract<SubscriptionResult, { requiredAction: unknown }>["requiredAction"]
   >().toEqualTypeOf<StripeAuthenticationAction>();
+  // @lat: [[purchase#Buy a Plan]]
+  expectTypeOf<{ planId: "free" }>().toExtend<Purchase>();
+  expectTypeOf<{ purchaseId: string }>().toExtend<Purchase>();
+  expectTypeOf<{ planId: "unknown" }>().not.toExtend<Purchase>();
   expectTypeOf<{ planId: "free"; interaction: "unattended" }>().not.toExtend<Purchase>();
   expectTypeOf<{ planId: "free"; purchaseId: string }>().not.toExtend<Purchase>();
   expectTypeOf<{ purchaseId: string; quantity: number }>().not.toExtend<Purchase>();
+  expectTypeOf<{}>().not.toExtend<Purchase>();
+  expectTypeOf<{ purchaseId: string; requestId: string }>().not.toExtend<Purchase>();
+
+  type Trusted = Parameters<typeof billing.purchase>[0];
+  type Customer = { customerId: string };
+  type Continuation = Customer & { purchaseId: string };
+  expectTypeOf<Customer & { planId: string; interaction: "unattended" }>().toExtend<Trusted>();
+  expectTypeOf<Continuation>().toExtend<Trusted>();
+  expectTypeOf<Customer>().not.toExtend<Trusted>();
+  expectTypeOf<Continuation & { planId: string }>().not.toExtend<Trusted>();
+  expectTypeOf<Continuation & { quantity: number }>().not.toExtend<Trusted>();
+  expectTypeOf<Continuation & { requestId: string }>().not.toExtend<Trusted>();
   vi.stubGlobal("fetch", (url: string, init: RequestInit) =>
     billing.handler(new Request(url, init)),
   );
