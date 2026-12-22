@@ -5,7 +5,7 @@ import type { JazzTransaction } from "jazz-tools/effect";
 import { acceptPayment, billingTransaction, PaymentRequired, purchaseTerms } from "synza/provider";
 import type { PaymentRoute, PurchaseProvider, PurchaseTerms } from "synza/provider";
 
-import { readMappings } from "#catalog/provider.ts";
+import { readPriceMappings } from "#catalog/mappings.ts";
 import { customerMapping } from "#customer/provider.ts";
 import type { StripeAuthenticationAction } from "#payment-method/authentication.ts";
 import { paymentRoute } from "#payment-method/route.ts";
@@ -283,7 +283,7 @@ const priceFor = Effect.fnUntraced(function* (
   tables: Tables,
   planVersionId: string,
 ) {
-  const prices = yield* readMappings(tx, tables, planVersionId);
+  const prices = yield* readPriceMappings(tx, tables, planVersionId);
   if (prices.length !== 1 || prices[0].interval !== "once")
     return yield* new InvalidPurchasePrice({ planVersionId, count: prices.length });
   return prices[0].priceId;

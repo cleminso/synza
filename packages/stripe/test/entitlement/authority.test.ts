@@ -8,8 +8,7 @@ import { feature, plan } from "synza/catalog";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 
-import { retainCatalog } from "../../../synza/src/catalog/retention.ts";
-import { prepareCatalog } from "../../../synza/src/catalog/versions.ts";
+import { acceptVersion, prepareCatalog } from "../../../synza/src/catalog/versions.ts";
 import { deleteCustomer } from "../../../synza/src/customer/operations.ts";
 import { check, report } from "../../../synza/src/entitlement/usage.ts";
 import { executeSubscribe } from "../../../synza/src/subscription/operations.ts";
@@ -28,7 +27,8 @@ const free = plan({
 const target = { customerId: "org", featureId: "credits" };
 const clients = Effect.gen(function* () {
   const { left, right } = yield* authorityClients({ app, permissions });
-  yield* retainCatalog(left, app, prepareCatalog([free], "usd"));
+  const catalog = prepareCatalog([free], "usd");
+  yield* acceptVersion(left, app, catalog.entries[0], catalog.currency);
   const customer = yield* saveCustomer(left, app, { id: "org" });
   yield* seedAllocation(left, app, customer.id, free.id);
   return { left, right };
@@ -151,7 +151,9 @@ it.effect.each(["identical", "competing", "recreated"] as const)(
         [plan({ id: "a", group: "base" }), plan({ id: "b", group: "base" })],
         "usd",
       );
-      yield* retainCatalog(right, app, catalog);
+      for (const entry of catalog.entries) {
+        yield* acceptVersion(right, app, entry, catalog.currency);
+      }
       const select = (db: JazzDb, planId: string) =>
         executeSubscribe(freeSelectionContext(db, app, catalog), { customerId: "org", planId });
       const compete = Effect.gen(function* () {
@@ -201,7 +203,7 @@ it.effect("concurrent identical HTTP Starts create one assignment and keep accep
   Effect.gen(function* () {
     const { left, right } = yield* authorityClients({ app, permissions });
     const catalog = prepareCatalog([free], "usd");
-    yield* retainCatalog(left, app, catalog);
+    yield* acceptVersion(left, app, catalog.entries[0], catalog.currency);
     const start = (db: JazzDb) =>
       executeSubscribe(
         freeSelectionContext(db, app, catalog),
@@ -236,7 +238,7 @@ it.effect.each(["replacement", "report"] as const)(
         includes: [credits({ limit: 5, reset: "day" })],
       });
       const catalog = prepareCatalog([next], "usd");
-      yield* retainCatalog(right, app, catalog);
+      yield* acceptVersion(right, app, catalog.entries[0], catalog.currency);
       const [original] = yield* right.all(app.synza_entitlement);
       const replace = Effect.fnUntraced(function* (db: JazzDb) {
         const result = yield* executeSubscribe(freeSelectionContext(db, app, catalog), {

@@ -1,13 +1,13 @@
 import { assert, it } from "@effect/vitest";
-import { Effect, Option, Result } from "effect";
+import { Effect, Option } from "effect";
 import { JazzError } from "jazz-tools/effect";
 
 import { feature, plan } from "synza/catalog";
 
-import { retainCatalog } from "#catalog/retention.ts";
-import { selectFreeDefaults, selectOffer } from "#catalog/selection.ts";
-import type { BillingChoice } from "#catalog/versions.ts";
-import { prepareCatalog } from "#catalog/versions.ts";
+import { findPriceMapping } from "#catalog/mappings.ts";
+import { selectFreeDefaults, selectFreeOffer, selectPurchaseOffer } from "#catalog/offers.ts";
+import type { BillingChoice } from "#catalog/prices.ts";
+import { acceptVersion, findMatchingVersion, prepareCatalog } from "#catalog/versions.ts";
 
 import { app, database } from "../jazz/memory.ts";
 
@@ -21,7 +21,6 @@ const free = plan({
 const month = { interval: "month", intervalCount: 1 } as const;
 const quarter = { interval: "month", intervalCount: 3 } as const;
 const year = { interval: "year", intervalCount: 1 } as const;
-const noMappings = () => Effect.die("Unexpected mapping read");
 const evidence =
   (accepted: ReadonlyMap<string, readonly BillingChoice[]>) => (_tx: unknown, id: string) =>
     Effect.succeed((accepted.get(id) ?? []).map((choice) => ({ ...choice, priceId: id })));
@@ -42,42 +41,31 @@ it.effect("selects the host's exact terms in shared history without publishing c
     const moved = { ...free, group: "other" };
     const tokens = feature({ id: "credits", kind: "metered", unit: "token" });
     const incompatible = { ...free, includes: [tokens({ limit: 10, reset: "month" })] };
-    const [first] = yield* retainCatalog(db, app, prepareCatalog([free], "usd"));
-    const [second] = yield* retainCatalog(db, app, prepareCatalog([moved], "usd"));
+    const initial = prepareCatalog([free], "usd");
+    const revised = prepareCatalog([moved], "usd");
+    const first = yield* acceptVersion(db, app, initial.entries[0], initial.currency);
+    const second = yield* acceptVersion(db, app, revised.entries[0], revised.currency);
     yield* db.serializableTransaction((tx) =>
       Effect.gen(function* () {
         for (const [declaration, result] of [
           [free, first],
           [moved, second],
         ] as const) {
-          const offer = yield* selectOffer(
+          const offer = yield* selectFreeOffer(
             tx,
             app,
-            prepareCatalog([declaration], "usd"),
-            free.id,
-            noMappings,
+            prepareCatalog([declaration], "usd").entries[0],
           );
-          assert.strictEqual(
-            Option.getOrThrow(offer).planVersion.id,
-            Result.getOrThrow(result).planVersionId,
-          );
+          assert.strictEqual(Option.getOrThrow(offer).planVersion.id, result.planVersionId);
         }
         const ordinary = { ...free, default: false };
         const ordinaryCatalog = prepareCatalog([ordinary], "usd");
-        const selected = yield* selectOffer(tx, app, ordinaryCatalog, free.id, noMappings);
-        assert.strictEqual(
-          Option.getOrThrow(selected).planVersion.id,
-          Result.getOrThrow(first).planVersionId,
-        );
-        assert.isEmpty(yield* selectFreeDefaults(tx, app, ordinaryCatalog));
+        const selected = yield* selectFreeOffer(tx, app, ordinaryCatalog.entries[0]);
+        assert.strictEqual(Option.getOrThrow(selected).planVersion.id, first.planVersionId);
+        const defaults = yield* selectFreeDefaults(tx, app, ordinaryCatalog);
+        assert.isEmpty(defaults);
         for (const plans of [[], [incompatible]]) {
-          const offer = yield* selectOffer(
-            tx,
-            app,
-            prepareCatalog(plans, "usd"),
-            free.id,
-            noMappings,
-          );
+          const offer = yield* selectFreeOffer(tx, app, prepareCatalog(plans, "usd").entries[0]);
           assert.isTrue(Option.isNone(offer));
         }
       }),
@@ -97,14 +85,17 @@ it.effect("selects identical Free offers by Plan ID without making either a defa
     const basic = plan({ id: "basic", group: "base", default: false });
     const starter = plan({ id: "starter", group: "base" });
     // Give starter a higher version so an unscoped version query cannot pass by tie order.
-    const [previous] = yield* retainCatalog(
+    const previous = prepareCatalog([{ ...starter, includes: free.includes }], "usd");
+    yield* acceptVersion(db, app, previous.entries[0], previous.currency);
+    const basicCatalog = prepareCatalog([basic], "usd");
+    const starterCatalog = prepareCatalog([starter], "usd");
+    const first = yield* acceptVersion(db, app, basicCatalog.entries[0], basicCatalog.currency);
+    const second = yield* acceptVersion(
       db,
       app,
-      prepareCatalog([{ ...starter, includes: free.includes }], "usd"),
+      starterCatalog.entries[0],
+      starterCatalog.currency,
     );
-    Result.getOrThrow(previous);
-    const [first] = yield* retainCatalog(db, app, prepareCatalog([basic], "usd"));
-    const [second] = yield* retainCatalog(db, app, prepareCatalog([starter], "usd"));
     yield* db.serializableTransaction((tx) =>
       Effect.gen(function* () {
         for (const [requested, result] of [
@@ -112,20 +103,17 @@ it.effect("selects identical Free offers by Plan ID without making either a defa
           [starter, second],
         ] as const) {
           const catalog = prepareCatalog([requested], "usd");
-          const offer = yield* selectOffer(tx, app, catalog, requested.id, noMappings);
-          const selected = Option.getOrThrow(offer);
-          assert.strictEqual(selected.plan.id, requested.id);
-          assert.strictEqual(selected.planVersion.id, Result.getOrThrow(result).planVersionId);
-          assert.isEmpty(yield* selectFreeDefaults(tx, app, catalog));
+          const selected = yield* selectFreeOffer(tx, app, catalog.entries[0]);
+          assert.strictEqual(Option.getOrThrow(selected).planVersion.planId, requested.id);
+          assert.strictEqual(Option.getOrThrow(selected).planVersion.id, result.planVersionId);
+          const defaults = yield* selectFreeDefaults(tx, app, catalog);
+          assert.isEmpty(defaults);
         }
-        const omitted = yield* selectOffer(
-          tx,
-          app,
-          prepareCatalog([basic], "usd"),
-          starter.id,
-          noMappings,
+        const omitted = prepareCatalog([basic], "usd").entries.find(
+          ({ plan }) => plan.id === starter.id,
         );
-        assert.isTrue(Option.isNone(omitted));
+        const absent = yield* selectFreeOffer(tx, app, omitted);
+        assert.isTrue(Option.isNone(absent));
       }),
     );
   }),
@@ -136,37 +124,35 @@ it.effect("selects an explicit ready cycle without borrowing another version's c
   Effect.gen(function* () {
     const db = yield* database;
     const changed = { ...pro, includes: [credits({ limit: 20, reset: "month" })] };
-    const versions = yield* Effect.forEach([pro, changed, pro], (declaration) =>
-      Effect.gen(function* () {
-        const [result] = yield* retainCatalog(db, app, prepareCatalog([declaration], "usd"));
-        return Result.getOrThrow(result).planVersionId;
-      }),
-    );
-    const [first, second, third] = versions;
-    assert.strictEqual(first, third);
     const catalog = prepareCatalog([pro], "usd");
+    const revised = prepareCatalog([changed], "usd");
+    const [{ planVersionId: first }, { planVersionId: second }, { planVersionId: third }] =
+      yield* Effect.forEach([catalog, revised, catalog], (current) =>
+        acceptVersion(db, app, current.entries[0], current.currency),
+      );
+    assert.strictEqual(first, third);
     yield* db.serializableTransaction((tx) =>
       Effect.gen(function* () {
         const partial = new Map([
           [first, [quarter]],
           [second, [month, quarter, year]],
         ]);
-        const select = (choice?: BillingChoice) =>
-          selectOffer(tx, app, catalog, pro.id, evidence(partial), choice);
-        assert.isTrue(Option.isNone(yield* select()));
-        assert.isTrue(Option.isNone(yield* select(month)));
-        const selected = Option.getOrThrow(yield* select(quarter));
-        assert.strictEqual(selected.planVersion.id, first);
-        assert.deepStrictEqual(selected.mappings, [{ ...quarter, priceId: first }]);
+        const match = yield* findMatchingVersion(tx, app, catalog.entries[0]);
+        const version = Option.getOrThrow(match);
+        assert.strictEqual(version.id, first);
+        const select = (choice: BillingChoice) =>
+          findPriceMapping(tx, version.id, pro.prices!, choice, evidence(partial));
+        const absent = yield* select(month);
+        assert.isTrue(Option.isNone(absent));
+        const quarterly = yield* select(quarter);
+        assert.deepStrictEqual(Option.getOrThrow(quarterly), { ...quarter, priceId: first });
         partial.set(first, [month, quarter, year]);
-        assert.strictEqual(Option.getOrThrow(yield* select(month)).planVersion.id, first);
-        const wrongCurrency = yield* selectOffer(
+        const monthly = yield* select(month);
+        assert.strictEqual(Option.getOrThrow(monthly).priceId, first);
+        const wrongCurrency = yield* findMatchingVersion(
           tx,
           app,
-          prepareCatalog([pro], "eur"),
-          pro.id,
-          noMappings,
-          month,
+          prepareCatalog([pro], "eur").entries[0],
         );
         assert.isTrue(Option.isNone(wrongCurrency));
       }),
@@ -179,17 +165,31 @@ it.effect("selects one-time terms only with an accepted mapping", () =>
   Effect.gen(function* () {
     const db = yield* database;
     const pack = plan({ id: "pack", prices: [{ amount: 2 }] });
-    const catalog = prepareCatalog([pack], "usd");
-    const [result] = yield* retainCatalog(db, app, catalog);
-    const { planVersionId } = Result.getOrThrow(result);
+    const catalog = prepareCatalog([pack], "eur");
+    const { planVersionId } = yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
     yield* db.serializableTransaction((tx) =>
       Effect.gen(function* () {
         const missing = new Map([[planVersionId, []]]);
-        const unmapped = yield* selectOffer(tx, app, catalog, pack.id, evidence(missing));
+        const unmapped = yield* selectPurchaseOffer(
+          tx,
+          { tables: app, catalog, provider: { catalog: { mappings: evidence(missing) } } },
+          pack.id,
+        );
         assert.isTrue(Option.isNone(unmapped));
         const accepted = new Map([[planVersionId, [{ interval: "once" } as const]]]);
-        const offer = yield* selectOffer(tx, app, catalog, pack.id, evidence(accepted));
-        assert.strictEqual(Option.getOrThrow(offer).planVersion.id, planVersionId);
+        const offer = yield* selectPurchaseOffer(
+          tx,
+          { tables: app, catalog, provider: { catalog: { mappings: evidence(accepted) } } },
+          pack.id,
+        );
+        assert.deepStrictEqual(Option.getOrThrow(offer), {
+          allowQuantity: false,
+          planVersionId,
+          priceId: planVersionId,
+          amountCents: 200n,
+          currency: "eur",
+          inclusions: [],
+        });
       }),
     );
   }),
@@ -202,14 +202,12 @@ it.effect("selects only declared matching Free defaults", () =>
     const replacement = plan({ id: "replacement", group: "base", default: true });
     const paid = { ...pro, group: "paid" };
     const other = { ...free, id: "other", group: "extra" };
-    const [old, retained, extra] = yield* retainCatalog(
-      db,
-      app,
-      prepareCatalog([free, paid, other], "usd"),
+    const initial = prepareCatalog([free, paid, other], "usd");
+    const [old, , extra] = yield* Effect.forEach(initial.entries, (entry) =>
+      acceptVersion(db, app, entry, initial.currency),
     );
-    Result.getOrThrow(old);
-    Result.getOrThrow(retained);
-    const [current] = yield* retainCatalog(db, app, prepareCatalog([replacement], "usd"));
+    const revised = prepareCatalog([replacement], "usd");
+    const current = yield* acceptVersion(db, app, revised.entries[0], revised.currency);
     yield* db.serializableTransaction((tx) =>
       Effect.gen(function* () {
         const selected = yield* selectFreeDefaults(
@@ -219,7 +217,19 @@ it.effect("selects only declared matching Free defaults", () =>
         );
         assert.sameMembers(
           selected.map((offer) => offer.planVersion.id),
-          [Result.getOrThrow(current).planVersionId, Result.getOrThrow(extra).planVersionId],
+          [current.planVersionId, extra.planVersionId],
+        );
+        const explicit = yield* selectFreeOffer(tx, app, prepareCatalog([free], "usd").entries[0]);
+        assert(Option.isSome(explicit));
+        const withExplicit = yield* selectFreeDefaults(
+          tx,
+          app,
+          prepareCatalog([replacement, other], "usd"),
+          explicit.value,
+        );
+        assert.sameMembers(
+          withExplicit.map((offer) => offer.planVersion.id),
+          [old.planVersionId, extra.planVersionId],
         );
         const moved = yield* selectFreeDefaults(
           tx,

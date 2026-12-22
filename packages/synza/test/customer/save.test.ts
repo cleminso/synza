@@ -4,8 +4,7 @@ import { JazzError } from "jazz-tools/effect";
 import type { JazzDb } from "jazz-tools/effect";
 
 import { toSynzaError } from "#api/failure.ts";
-import { retainCatalog } from "#catalog/retention.ts";
-import { prepareCatalog } from "#catalog/versions.ts";
+import { acceptVersion, prepareCatalog } from "#catalog/versions.ts";
 
 import { app, database } from "../jazz/memory.ts";
 import { free } from "./free.ts";
@@ -175,7 +174,7 @@ it.effect.each(["customer.created", "subscription.activated"])(
     Effect.gen(function* () {
       const db = yield* database;
       const catalog = prepareCatalog([free], "usd");
-      yield* retainCatalog(db, app, catalog);
+      yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
       const before = yield* billingState(db);
       const failure = new JazzError({ operation: "insert", cause: "activity unavailable" });
       const failing: JazzDb = {

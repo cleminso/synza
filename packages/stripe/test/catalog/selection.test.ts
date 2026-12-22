@@ -1,16 +1,15 @@
 import { assert, it } from "@effect/vitest";
-import { Effect, Option, Predicate, Result } from "effect";
+import { Effect, Option, Predicate } from "effect";
 
 import { plan } from "synza/catalog";
 import type { BillingReads } from "synza/provider";
 
-import { readMappings } from "#catalog/provider.ts";
+import { readPriceMappings } from "#catalog/mappings.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 
-import { retainCatalog } from "../../../synza/src/catalog/retention.ts";
-import { selectOffer } from "../../../synza/src/catalog/selection.ts";
-import { prepareCatalog } from "../../../synza/src/catalog/versions.ts";
+import { selectPurchaseOffer } from "../../../synza/src/catalog/offers.ts";
+import { acceptVersion, prepareCatalog } from "../../../synza/src/catalog/versions.ts";
 import { memoryDatabase } from "../../../synza/test/jazz/memory.ts";
 
 // @lat: [[catalog#Publish and update Plans#Purchase selection]]
@@ -19,13 +18,9 @@ it.effect("reads only the selected version's accepted mappings in the caller's t
     const db = yield* memoryDatabase({ app, permissions });
     const pack = plan({ id: "pack", prices: [{ amount: 1 }] });
     const catalog = prepareCatalog([pack], "usd");
-    const [previous] = yield* retainCatalog(
-      db,
-      app,
-      prepareCatalog([{ ...pack, group: "old" }], "usd"),
-    );
-    const [result] = yield* retainCatalog(db, app, catalog);
-    const { planVersionId } = Result.getOrThrow(result);
+    const initial = prepareCatalog([{ ...pack, group: "old" }], "usd");
+    const previous = yield* acceptVersion(db, app, initial.entries[0], initial.currency);
+    const { planVersionId } = yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
     yield* db.serializableTransaction((tx) =>
       Effect.gen(function* () {
         const loaded: string[] = [];
@@ -40,12 +35,27 @@ it.effect("reads only the selected version's accepted mappings in the caller's t
           });
         const reads: BillingReads = {
           ...tx,
-          one: (query) =>
-            tx.one(query).pipe(Effect.tap((row) => observe(query._table, Option.toArray(row)))),
-          all: (query) => tx.all(query).pipe(Effect.tap((rows) => observe(query._table, rows))),
+          one: Effect.fnUntraced(function* (query) {
+            const row = yield* tx.one(query);
+            yield* observe(query._table, Option.toArray(row));
+            return row;
+          }),
+          all: Effect.fnUntraced(function* (query) {
+            const rows = yield* tx.all(query);
+            yield* observe(query._table, rows);
+            return rows;
+          }),
         };
-        const select = selectOffer(reads, app, catalog, pack.id, (attempt, id) =>
-          readMappings(attempt, app, id),
+        const select = selectPurchaseOffer(
+          reads,
+          {
+            tables: app,
+            catalog,
+            provider: {
+              catalog: { mappings: (attempt, id) => readPriceMappings(attempt, app, id) },
+            },
+          },
+          pack.id,
         );
         const mapping = {
           planVersionId,
@@ -55,7 +65,7 @@ it.effect("reads only the selected version's accepted mappings in the caller's t
         } as const;
         yield* tx.insert(app.synza_stripe_plan, {
           ...mapping,
-          planVersionId: Result.getOrThrow(previous).planVersionId,
+          planVersionId: previous.planVersionId,
           stripePriceId: "previous",
         });
         const unmapped = yield* select;
@@ -66,11 +76,10 @@ it.effect("reads only the selected version's accepted mappings in the caller's t
         logicalReads = 0;
         const selected = yield* select;
         assert.strictEqual(logicalReads, 3);
-        assert.strictEqual(Option.getOrThrow(selected).planVersion.id, planVersionId);
+        assert(Option.isSome(selected));
+        assert.strictEqual(selected.value.planVersionId, planVersionId);
         assert.deepStrictEqual(loaded, [planVersionId, planVersionId]);
-        assert.deepStrictEqual(Option.getOrThrow(selected).mappings, [
-          { interval: "once", priceId: "price" },
-        ]);
+        assert.strictEqual(selected.value.priceId, "price");
         const extra = yield* tx.insert(app.synza_stripe_plan, {
           ...mapping,
           stripePriceId: "monthly",

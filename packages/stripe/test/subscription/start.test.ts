@@ -17,8 +17,7 @@ import { createSynza as scoped } from "synza/effect";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 
-import { retainCatalog } from "../../../synza/src/catalog/retention.ts";
-import { prepareCatalog } from "../../../synza/src/catalog/versions.ts";
+import { acceptVersion, prepareCatalog } from "../../../synza/src/catalog/versions.ts";
 import { executeSubscribe } from "../../../synza/src/subscription/operations.ts";
 import { saveCustomer } from "../../../synza/test/customer/save.ts";
 import { authorityClients } from "../../../synza/test/jazz/authority.ts";
@@ -296,8 +295,8 @@ it.effect.each(["same", "group", "currency"] as const)(
       const competitor = { ...go, id: "other", group: scenario === "currency" ? "other" : "base" };
       const catalog = prepareCatalog([go], "usd");
       const other = prepareCatalog([competitor], scenario === "currency" ? "eur" : "usd");
-      yield* retainCatalog(left, app, catalog);
-      yield* retainCatalog(left, app, other);
+      yield* acceptVersion(left, app, catalog.entries[0], catalog.currency);
+      yield* acceptVersion(left, app, other.entries[0], other.currency);
       const { id: customerId } = yield* saveCustomer(left, app, { id: "org" });
       yield* left.serializableTransaction((tx) =>
         Effect.gen(function* () {

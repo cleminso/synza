@@ -8,9 +8,9 @@ import { notifyCustomer } from "#api/notifications.ts";
 import type { Handlers } from "#api/notifications.ts";
 import { defineOperation } from "#api/operation.ts";
 import { pageResult, readPage } from "#api/pagination.ts";
+import { selectPurchaseOffer } from "#catalog/offers.ts";
+import type { PurchaseOffer } from "#catalog/offers.ts";
 import type { CatalogProvider } from "#catalog/publication.ts";
-import { selectOffer } from "#catalog/selection.ts";
-import type { Offer } from "#catalog/selection.ts";
 import { saveProfile } from "#customer/operations.ts";
 import { requireCustomerId } from "#customer/read.ts";
 import type { Customer } from "#customer/read.ts";
@@ -89,7 +89,7 @@ type PurchaseResources<Action, E> = Pick<
 > & {
   readonly on?: Handlers | undefined;
   readonly provider: {
-    readonly catalog: CatalogProvider;
+    readonly catalog: Pick<CatalogProvider, "mappings">;
     readonly subscription: { readonly observations: Observations };
     readonly purchase: PurchaseProvider<Action, E>;
   };
@@ -135,7 +135,7 @@ const preparePurchase = Effect.fnUntraced(function* <Action, E>(
   const { customerId } = input;
   // A retry may observe a replacement Customer. Never redirect the call.
   let nativeId: string | undefined;
-  let captured: { offer: Offer; route: PaymentRoute } | undefined;
+  let captured: { offer: PurchaseOffer; route: PaymentRoute } | undefined;
   let attemptedId: string | undefined;
   const prepare = billingTransaction(db, (tx) =>
     Effect.gen(function* () {
@@ -165,24 +165,9 @@ const preparePurchase = Effect.fnUntraced(function* <Action, E>(
           reason: { _tag: "Purchase", customerId, purchaseId: input.purchaseId },
         });
       const { planId, requestId, interaction = "interactive" } = input;
-      const offer =
-        captured?.offer ??
-        (yield* Effect.fromOption(
-          yield* selectOffer(tx, tables, catalog, planId, provider.catalog.mappings),
-          () => new Errors.PurchaseResourceNotFound({ reason: { _tag: "Plan", planId } }),
-        ));
-      const price = offer.plan.prices?.[0];
-      if (price?.interval !== "once")
-        return yield* new Input.InvalidPurchaseInput({ reason: { _tag: "OneTimePlan", planId } });
-      // @lat: [[purchase#Grant access or units]]
       const quantity = BigInt(input.quantity ?? 1);
-      if (
-        (quantity !== 1n && !offer.plan.allowQuantity) ||
-        offer.inclusions.some(
-          ({ limit }) => limit !== null && limit * quantity > Number.MAX_SAFE_INTEGER,
-        )
-      )
-        return yield* new Input.InvalidPurchaseInput({ reason: { _tag: "Quantity", planId } });
+      const offer = captured?.offer ?? (yield* admitPurchase(tx, ctx, planId, quantity));
+
       // @lat: [[billingApi#Return destinations]]
       const missingDestinations = () =>
         new Input.InvalidPurchaseInput({ reason: { _tag: "CheckoutDestinations", customerId } });
@@ -194,7 +179,7 @@ const preparePurchase = Effect.fnUntraced(function* <Action, E>(
           : undefined;
       const owner = saved?.customer ?? Option.getOrThrow(current);
       const activatedOwner = saved?.activated ? owner.id : undefined;
-      const amount = BigInt(price.amountCents) * quantity;
+      const amount = offer.amountCents * quantity;
       const route =
         captured?.route ??
         (yield* provider.purchase.selectRoute(tx, owner, interaction, destinations, amount));
@@ -205,7 +190,7 @@ const preparePurchase = Effect.fnUntraced(function* <Action, E>(
         // Only a named intent must survive a later change of payment method.
         if (!requestId) return yield* new Errors.PaymentRequired({});
       }
-      const planVersionId = offer.planVersion.id;
+      const { planVersionId } = offer;
       const { id: purchaseId } = yield* tx.insert(tables.synza_purchase, {
         customerId: owner.id,
         requestId: requestId ?? null,
@@ -221,14 +206,9 @@ const preparePurchase = Effect.fnUntraced(function* <Action, E>(
         quantity,
         interaction,
         amount,
-        currency: catalog.currency,
+        currency: offer.currency,
       };
-      const { payment } = yield* provider.purchase.bind(
-        tx,
-        terms,
-        offer.mappings[0].priceId,
-        route,
-      );
+      const { payment } = yield* provider.purchase.bind(tx, terms, offer.priceId, route);
       attemptedId = purchaseId;
       return { purchaseId, payment, inclusions: offer.inclusions, activatedOwner };
     }),
@@ -254,6 +234,33 @@ const preparePurchase = Effect.fnUntraced(function* <Action, E>(
     work = yield* prepare;
   }
   return work;
+});
+
+// @lat: [[purchase#Buy a Plan]]
+const admitPurchase = Effect.fnUntraced(function* <Action, E>(
+  tx: JazzTransaction,
+  ctx: PurchaseResources<Action, E>,
+  planId: string,
+  quantity: bigint,
+) {
+  const selected = yield* selectPurchaseOffer(tx, ctx, planId).pipe(
+    Effect.catchTag("NotOneTimePlan", () =>
+      Effect.fail(new Input.InvalidPurchaseInput({ reason: { _tag: "OneTimePlan", planId } })),
+    ),
+  );
+  if (Option.isNone(selected))
+    return yield* new Errors.PurchaseResourceNotFound({ reason: { _tag: "Plan", planId } });
+  const offer = selected.value;
+
+  // @lat: [[purchase#Grant access or units]]
+  if (
+    (quantity !== 1n && !offer.allowQuantity) ||
+    offer.inclusions.some(
+      ({ limit }) => limit !== null && limit * quantity > Number.MAX_SAFE_INTEGER,
+    )
+  )
+    return yield* new Input.InvalidPurchaseInput({ reason: { _tag: "Quantity", planId } });
+  return offer;
 });
 
 // @lat: [[purchase#Handle uncertain payment]]

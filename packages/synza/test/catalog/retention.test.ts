@@ -1,12 +1,12 @@
 import { assert, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Result } from "effect";
+import { Deferred, Effect, Fiber } from "effect";
 import { JazzError } from "jazz-tools/effect";
 import type { JazzDb } from "jazz-tools/effect";
 
 import { feature, plan } from "synza/catalog";
 
-import { retainCatalog } from "#catalog/retention.ts";
-import { prepareCatalog } from "#catalog/versions.ts";
+import { publishCatalog } from "#catalog/publication.ts";
+import { acceptVersion, prepareCatalog } from "#catalog/versions.ts";
 
 import { app, database } from "../jazz/memory.ts";
 
@@ -19,6 +19,18 @@ const free = plan({
 });
 const pack = plan({ id: "pack", prices: [{ amount: 1.005 }], includes: [credits({ limit: 100 })] });
 const other = plan({ id: "other", group: "base", default: true });
+const context = {
+  tables: app,
+  destination: "test",
+  storage: { type: "memory", appId: "test" },
+  provider: {
+    catalog: {
+      mappings: () => Effect.succeed([]),
+      publish: () => Effect.die("Unexpected provider publication"),
+    },
+  },
+};
+const approve = () => true;
 
 function beforeInclusion(db: JazzDb, gate: Effect.Effect<void, JazzError>): JazzDb {
   return {
@@ -42,8 +54,9 @@ function beforeInclusion(db: JazzDb, gate: Effect.Effect<void, JazzError>): Jazz
 it.effect("retains mixed terms and shares the Feature across versions", () =>
   Effect.gen(function* () {
     const db = yield* database;
-    const outcomes = yield* retainCatalog(db, app, prepareCatalog([free, pack], "eur"));
-    const [ready, retained] = outcomes.map(Result.getOrThrow);
+    const catalog = prepareCatalog([free, pack], "eur");
+    const ready = yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
+    const retained = yield* acceptVersion(db, app, catalog.entries[1], catalog.currency);
     const [storedFree, storedPack] = yield* db.all(app.synza_plan_version.orderBy("planId"));
     assert.deepInclude(storedFree, {
       id: ready.planVersionId,
@@ -84,11 +97,21 @@ it.effect("reuses paid cycles in any order and retains a currency change without
     const year = { interval: "year", amount: 10 } as const;
     const pro = plan({ id: "pro", prices: [month, year] });
     const reordered = plan({ id: "pro", prices: [year, { ...month, amount: 1.01 }] });
-    const initial = yield* retainCatalog(db, app, prepareCatalog([pro, pack], "usd"));
-    const reused = yield* retainCatalog(db, app, prepareCatalog([reordered, pack], "usd"));
-    assert.deepStrictEqual(reused.map(Result.getOrThrow), initial.map(Result.getOrThrow));
-    const [changed] = yield* retainCatalog(db, app, prepareCatalog([pro], "eur"));
-    assert.strictEqual(Result.getOrThrow(changed).version, 2n);
+    const initial = prepareCatalog([pro, pack], "usd");
+    const reorderedCatalog = prepareCatalog([reordered, pack], "usd");
+    for (const [index, entry] of initial.entries.entries()) {
+      const accepted = yield* acceptVersion(db, app, entry, initial.currency);
+      const reused = yield* acceptVersion(
+        db,
+        app,
+        reorderedCatalog.entries[index],
+        reorderedCatalog.currency,
+      );
+      assert.deepStrictEqual(reused, accepted);
+    }
+    const catalog = prepareCatalog([pro], "eur");
+    const changed = yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
+    assert.strictEqual(changed.version, 2n);
     const versions = yield* db.all(
       app.synza_plan_version.where({ planId: "pro" }).orderBy("version"),
     );
@@ -100,7 +123,8 @@ it.effect("reuses paid cycles in any order and retains a currency change without
       { amountCents: "101", interval: "month", intervalCount: 1 },
       { amountCents: "1000", interval: "year", intervalCount: 1 },
     ]);
-    assert.isEmpty(yield* db.all(app.synza_activity_log));
+    const activity = yield* db.all(app.synza_activity_log);
+    assert.isEmpty(activity);
   }),
 );
 
@@ -121,8 +145,9 @@ it.effect("reuses the original identity when a host returns to earlier terms", (
       free,
       { ...free, group: "next" },
     ]) {
-      const [outcome] = yield* retainCatalog(db, app, prepareCatalog([declaration], "usd"));
-      numbers.push(Result.getOrThrow(outcome).version);
+      const catalog = prepareCatalog([declaration], "usd");
+      const accepted = yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
+      numbers.push(accepted.version);
     }
     assert.deepStrictEqual(numbers, [1n, 1n, 2n, 1n, 3n]);
     const versions = yield* db.all(app.synza_plan_version.orderBy("version"));
@@ -130,7 +155,8 @@ it.effect("reuses the original identity when a host returns to earlier terms", (
       versions.map((v) => v.version),
       [1n, 2n, 3n],
     );
-    assert.isEmpty(yield* db.all(app.synza_activity_log));
+    const activity = yield* db.all(app.synza_activity_log);
+    assert.isEmpty(activity);
     const inclusions = yield* db.all(app.synza_plan_feature);
     assert.deepStrictEqual(
       versions.map((v) => inclusions.find((i) => i.planVersionId === v.id)?.limit),
@@ -143,18 +169,33 @@ it.effect("reuses the original identity when a host returns to earlier terms", (
 it.effect("refuses retained Feature conflicts before writing any Plan", () =>
   Effect.gen(function* () {
     const db = yield* database;
-    yield* retainCatalog(db, app, prepareCatalog([pack], "usd"));
     const tokens = feature({ id: "credits", kind: "metered", unit: "token" });
     const conflict = plan({ id: "other", includes: [tokens({ limit: 1, reset: "day" })] });
-    const failure = yield* Effect.flip(
-      retainCatalog(db, app, prepareCatalog([plan({ id: "first" }), conflict], "usd")),
+    const preview = yield* Deferred.make<(approve: boolean) => void>();
+    const pending = yield* Effect.forkChild(
+      publishCatalog(
+        { ...context, db, catalog: prepareCatalog([plan({ id: "first" }), conflict], "usd") },
+        {
+          approve: () =>
+            new Promise<boolean>((resolve) => {
+              Deferred.doneUnsafe(preview, Effect.succeed(resolve));
+            }),
+        },
+      ),
     );
+    const decide = yield* Deferred.await(preview);
+    const catalog = prepareCatalog([pack], "usd");
+    yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
+    decide(true);
+    const failure = yield* Effect.flip(Fiber.join(pending));
     assert.strictEqual(failure._tag, "FeatureConflict");
+    const versions = yield* db.all(app.synza_plan_version);
     assert.deepStrictEqual(
-      (yield* db.all(app.synza_plan_version)).map((v) => v.planId),
+      versions.map((v) => v.planId),
       ["pack"],
     );
-    assert.isEmpty(yield* db.all(app.synza_activity_log));
+    const activity = yield* db.all(app.synza_activity_log);
+    assert.isEmpty(activity);
   }),
 );
 
@@ -165,9 +206,10 @@ it.effect("allows host-specific defaults, a gap, handoff and Group move", () =>
     const noDefault = { ...free, default: false };
     const moved = { ...free, group: "second" };
     for (const plans of [[free], [noDefault], [other], [moved, other]]) {
-      const outcomes = yield* retainCatalog(db, app, prepareCatalog(plans, "usd"));
-      assert.lengthOf(outcomes, plans.length);
-      outcomes.forEach(Result.getOrThrow);
+      const catalog = prepareCatalog(plans, "usd");
+      const result = yield* publishCatalog({ ...context, db, catalog }, { approve });
+      assert.strictEqual(result.status, "complete");
+      assert.lengthOf(result.versions, plans.length);
     }
     const versions = yield* db.all(
       app.synza_plan_version.where({ planId: "free" }).orderBy("version"),
@@ -176,7 +218,8 @@ it.effect("allows host-specific defaults, a gap, handoff and Group move", () =>
       versions.map((v) => v.groupId),
       ["base", "second"],
     );
-    assert.isEmpty(yield* db.all(app.synza_activity_log));
+    const activity = yield* db.all(app.synza_activity_log);
+    assert.isEmpty(activity);
   }),
 );
 
@@ -195,13 +238,29 @@ it.effect("rolls back incomplete inclusions but accepts independent paid terms",
     );
     const trial = feature({ id: "trial", kind: "boolean" });
     const trialPlan = plan({ id: "trial", includes: [trial()] });
-    const [first, second] = yield* retainCatalog(
-      failed,
-      app,
-      prepareCatalog([trialPlan, pack], "usd"),
+    const provider = {
+      catalog: {
+        mappings: () => Effect.succeed([]),
+        publish: () =>
+          Effect.succeed({
+            choices: pack.prices!.map((price) => ({
+              ...price,
+              ready: false,
+              failure: "failed" as const,
+              reason: "Price refused",
+            })),
+          }),
+      },
+    };
+    const result = yield* publishCatalog(
+      { ...context, db: failed, catalog: prepareCatalog([trialPlan, pack], "usd"), provider },
+      { approve },
     );
-    assert.isTrue(Result.isFailure(first));
-    const retained = Result.getOrThrow(second);
+    assert(result.status === "partial");
+    const [first, retained] = result.versions;
+    assert.deepInclude(first, { planId: trialPlan.id, status: "failed" });
+    assert("planVersionId" in retained);
+    assert.deepInclude(retained, { planId: pack.id, status: "failed", ready: false });
     const features = yield* db.all(app.synza_feature);
     assert.deepStrictEqual(
       features.map((row) => row.featureId),
@@ -217,7 +276,8 @@ it.effect("rolls back incomplete inclusions but accepts independent paid terms",
       featureId: features[0].id,
       limit: 100n,
     });
-    assert.isEmpty(yield* db.all(app.synza_activity_log));
+    const activity = yield* db.all(app.synza_activity_log);
+    assert.isEmpty(activity);
   }),
 );
 
@@ -233,15 +293,15 @@ it.effect.each(["rival", free.id])("rejects a competing Feature unit for Plan %s
     );
     const tokens = feature({ id: "credits", kind: "metered", unit: "token" });
     const rival = { ...free, id, includes: [tokens({ limit: 10, reset: "month" })] };
+    const competing = prepareCatalog([rival], "usd");
     const first = yield* Effect.forkChild(
-      retainCatalog(paused, app, prepareCatalog([rival], "usd")),
+      Effect.flip(acceptVersion(paused, app, competing.entries[0], competing.currency)),
     );
     yield* Deferred.await(staged);
-    const [winner] = yield* retainCatalog(db, app, prepareCatalog([free], "usd"));
+    const catalog = prepareCatalog([free], "usd");
+    const ready = yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
     yield* Deferred.succeed(resume, undefined);
-    const [loser] = yield* Fiber.join(first);
-    const ready = Result.getOrThrow(winner);
-    const failure = Result.getOrThrow(Result.flip(loser));
+    const failure = yield* Fiber.join(first);
     assert(failure._tag === "FeatureConflict");
     assert.strictEqual(failure.featureId, "credits");
     const features = yield* db.all(app.synza_feature);
@@ -256,7 +316,8 @@ it.effect.each(["rival", free.id])("rejects a competing Feature unit for Plan %s
       planVersionId: ready.planVersionId,
       featureId: features[0].id,
     });
-    assert.isEmpty(yield* db.all(app.synza_activity_log));
+    const activity = yield* db.all(app.synza_activity_log);
+    assert.isEmpty(activity);
   }),
 );
 
@@ -272,21 +333,20 @@ it.effect.each([true, false])(
         db,
         Effect.andThen(Deferred.succeed(staged, undefined), Deferred.await(resume)),
       );
+      const catalog = prepareCatalog([free], "usd");
       const first = yield* Effect.forkChild(
-        retainCatalog(paused, app, prepareCatalog([free], "usd")),
+        acceptVersion(paused, app, catalog.entries[0], catalog.currency),
       );
       yield* Deferred.await(staged);
-      const [winner] = yield* retainCatalog(
-        db,
-        app,
-        prepareCatalog(
-          [{ ...free, default: false, group: identical ? free.group : "second" }],
-          "usd",
-        ),
+      const competing = prepareCatalog(
+        [{ ...free, default: false, group: identical ? free.group : "second" }],
+        "usd",
       );
+      const winner = yield* acceptVersion(db, app, competing.entries[0], competing.currency);
       yield* Deferred.succeed(resume, undefined);
-      const [retried] = yield* Fiber.join(first);
-      assert.lengthOf(yield* db.all(app.synza_feature), 1);
+      const retried = yield* Fiber.join(first);
+      const features = yield* db.all(app.synza_feature);
+      assert.lengthOf(features, 1);
       const versions = yield* db.all(app.synza_plan_version.orderBy("version"));
       assert.deepStrictEqual(
         versions.map((v) => [v.planId, v.version, v.groupId]),
@@ -302,14 +362,16 @@ it.effect.each([true, false])(
         version: row.version,
         nameChanged: false,
       }));
-      assert.deepStrictEqual(Result.getOrThrow(winner), expected[0]);
-      assert.deepStrictEqual(Result.getOrThrow(retried), expected[identical ? 0 : 1]);
-      const ids = versions.map((v) => v.id);
-      assert.sameMembers(
-        (yield* db.all(app.synza_plan_feature)).map((v) => v.planVersionId),
-        ids,
+      assert.deepStrictEqual(winner, expected[0]);
+      assert.deepStrictEqual(retried, expected[identical ? 0 : 1]);
+      const inclusions = yield* db.all(app.synza_plan_feature);
+      assert.strictEqual(features[0].featureId, "credits");
+      assert.sameDeepMembers(
+        inclusions.map((v) => [v.planVersionId, v.featureId, v.limit, v.resetInterval]),
+        versions.map((v) => [v.id, features[0].id, 10n, "month"]),
       );
-      assert.isEmpty(yield* db.all(app.synza_activity_log));
+      const activity = yield* db.all(app.synza_activity_log);
+      assert.isEmpty(activity);
     }),
 );
 
@@ -325,11 +387,13 @@ it.effect(
           db.serializableTransaction(body).pipe(
             Effect.tap(() =>
               Effect.gen(function* () {
-                if ((yield* db.all(app.synza_plan_version)).length !== 1) return;
-                const [second] = yield* Effect.orDie(
-                  retainCatalog(db, app, prepareCatalog([{ ...free, group: "other" }], "usd")),
+                const retained = yield* db.all(app.synza_plan_version);
+                if (retained.length !== 1) return;
+                const competing = prepareCatalog([{ ...free, group: "other" }], "usd");
+                const second = yield* Effect.orDie(
+                  acceptVersion(db, app, competing.entries[0], competing.currency),
                 );
-                assert.strictEqual(Result.getOrThrow(second).version, 2n);
+                assert.strictEqual(second.version, 2n);
                 return yield* new JazzError({
                   operation: "serializableTransaction",
                   cause: "response lost",
@@ -338,20 +402,17 @@ it.effect(
             ),
           ),
       };
-      const [outcome] = yield* retainCatalog(lost, app, prepareCatalog([free], "usd"));
+      const catalog = prepareCatalog([free], "usd");
+      const outcome = yield* publishCatalog({ ...context, db: lost, catalog }, { approve });
       const versions = yield* db.all(app.synza_plan_version.orderBy("version"));
       assert.lengthOf(versions, 2);
-      assert.isTrue(Result.isFailure(outcome));
-      if (Result.isFailure(outcome)) {
-        assert.deepInclude(outcome.failure, {
-          _tag: "UncertainRetention",
-          planId: free.id,
-          version: 1n,
-          planVersionId: versions[0].id,
-        });
-      }
-      const [next] = yield* retainCatalog(db, app, prepareCatalog([free], "usd"));
-      assert.strictEqual(Result.getOrThrow(next).planVersionId, versions[0].id);
-      assert.isEmpty(yield* db.all(app.synza_activity_log));
+      const captured = { planId: free.id, version: 1n, planVersionId: versions[0].id };
+      assert.strictEqual(outcome.status, "uncertain");
+      assert.deepInclude(outcome.versions[0], { ...captured, status: "uncertain" });
+      const next = yield* publishCatalog({ ...context, db, catalog }, { approve });
+      assert.strictEqual(next.status, "complete");
+      assert.deepInclude(next.versions[0], { ...captured, status: "ready" });
+      const activity = yield* db.all(app.synza_activity_log);
+      assert.isEmpty(activity);
     }),
 );

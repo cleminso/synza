@@ -13,8 +13,7 @@ import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "jso
 
 import { toSynzaError } from "../../../synza/src/api/failure.ts";
 import { notifyCustomer } from "../../../synza/src/api/notifications.ts";
-import { retainCatalog } from "../../../synza/src/catalog/retention.ts";
-import { prepareCatalog } from "../../../synza/src/catalog/versions.ts";
+import { acceptVersion, prepareCatalog } from "../../../synza/src/catalog/versions.ts";
 import { deleteCustomer, upsertCustomer } from "../../../synza/src/customer/operations.ts";
 import type { CustomerInput } from "../../../synza/src/customer/operations.ts";
 import { getCustomer } from "../../../synza/src/customer/read.ts";
@@ -42,7 +41,7 @@ it.effect("competing creation keeps one activation and the winner's consumption"
   Effect.gen(function* () {
     const { left, right } = yield* authorityClients({ app, permissions });
     const defaults = prepareCatalog([dailyFree], "usd");
-    yield* retainCatalog(left, app, defaults);
+    yield* acceptVersion(left, app, defaults.entries[0], defaults.currency);
     const calls: string[] = [];
     const save = (db: JazzDb, input: CustomerInput) =>
       upsertCustomer(
@@ -144,7 +143,7 @@ it.effect("does not synchronize with Stripe when Save acceptance is unknown", ()
   Effect.gen(function* () {
     const db = yield* database;
     const defaults = prepareCatalog([dailyFree], "usd");
-    yield* retainCatalog(db, app, defaults);
+    yield* acceptVersion(db, app, defaults.entries[0], defaults.currency);
     const notified = vi.fn();
     const lost: JazzDb = {
       ...db,
@@ -218,7 +217,7 @@ it.effect("returns the accepted profile even if another Save commits during sync
   Effect.gen(function* () {
     const db = yield* database;
     const defaults = prepareCatalog([dailyFree], "usd");
-    yield* retainCatalog(db, app, defaults);
+    yield* acceptVersion(db, app, defaults.entries[0], defaults.currency);
     const calls: string[] = [];
     const context = yield* Effect.context<never>();
     const stripe = stripeClient(async (_, __, body) => {
@@ -548,8 +547,10 @@ it.effect(
       const flag = feature({ id: "flag", kind: "boolean" });
       const free = plan({ id: "free", group: "base", default: true, includes: [flag()] });
       const pack = plan({ id: "pack", prices: [{ amount: 3 }] });
-      const retained = yield* retainCatalog(db, app, prepareCatalog([free, pack], "usd"));
-      const [, purchaseVersion] = retained.map(Result.getOrThrow);
+      const plans = prepareCatalog([free, pack], "usd");
+      const [, purchaseVersion] = yield* Effect.forEach(plans.entries, (entry) =>
+        acceptVersion(db, app, entry, plans.currency),
+      );
       const requests: string[] = [];
       const provider = stripeClient((method, path, body) => {
         requests.push(`${method} ${path}`);
@@ -893,7 +894,7 @@ it.effect.each(["rollback", "response loss", "unlinked response loss"] as const)
     Effect.gen(function* () {
       const db = yield* database;
       const defaults = prepareCatalog([dailyFree], "usd");
-      yield* retainCatalog(db, app, defaults);
+      yield* acceptVersion(db, app, defaults.entries[0], defaults.currency);
       const original = yield* saveCustomer(db, app, { id: "org" }, defaults);
       const [grant] = yield* db.all(app.synza_entitlement);
       yield* db.serializableTransaction((tx) =>

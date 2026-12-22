@@ -5,7 +5,7 @@ import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import { notifyCustomer } from "#api/notifications.ts";
 import type { Handlers } from "#api/notifications.ts";
 import { defineOperation } from "#api/operation.ts";
-import type { Offer } from "#catalog/selection.ts";
+import type { FreeOffer } from "#catalog/offers.ts";
 import type { Catalog } from "#catalog/versions.ts";
 import { AcceptanceUnknown, billingTransaction } from "#jazz/billingTransaction.ts";
 import type { app, SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
@@ -153,7 +153,7 @@ export const saveProfile = Effect.fnUntraced(function* (
   input: Customer,
   previous: SynzaCustomer | undefined,
   catalog: Catalog,
-  explicit?: Offer,
+  explicit?: FreeOffer,
 ) {
   const fields = {
     name: (input.name ?? previous?.name) || null,

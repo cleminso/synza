@@ -11,7 +11,7 @@ import { stripe } from "@synza/stripe";
 import { feature, plan } from "synza/catalog";
 import { createSynza } from "synza/effect";
 
-import { catalogProvider } from "#catalog/provider.ts";
+import { catalogProvider } from "#catalog/publication.ts";
 import { customerProvider } from "#customer/provider.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import type { SynzaEntitlement } from "#jazz/bindings/jazz.generated.ts";
@@ -172,31 +172,26 @@ const store = Effect.fnUntraced(function* (
   const client = connect();
   const plans = [plan({ id: "pack", prices: [{ amount }], includes })];
   const catalog = prepareCatalog(plans, "usd");
-  yield* publishCatalog(
-    {
-      db,
-      tables: app,
-      storage: { type: "memory", appId: "shop" },
-      destination: "shop",
-      provider: { catalog: catalogProvider(app, client) },
-      catalog,
-    },
-    { approve: () => true },
-  );
-  yield* saveCustomer(db, app, { id: buyer.customerId });
-  const context = (db: JazzDb, stripe = client) =>
-    ({
+  const context = (db: JazzDb, stripe = client) => {
+    const resources = { db, tables: app, stripe, catalog };
+    return {
       db,
       tables: app,
       catalog,
       provider: {
-        catalog: catalogProvider(app, stripe),
+        catalog: catalogProvider(resources),
         subscription: localSubscriptions,
-        purchase: purchaseProvider({ db, tables: app, stripe, catalog }),
+        purchase: purchaseProvider(resources),
       },
       destinations: { approvedReturnOrigins: ["https://shop.test"], returnUrlBase: undefined },
-    }) as const;
+    } as const;
+  };
   const ctx = context(db);
+  yield* publishCatalog(
+    { ...ctx, storage: { type: "memory", appId: "shop" }, destination: "shop" },
+    { approve: () => true },
+  );
+  yield* saveCustomer(db, app, { id: buyer.customerId });
   const deliver = (
     id: string,
     type = "payment_intent.succeeded",
@@ -250,6 +245,39 @@ const store = Effect.fnUntraced(function* (
     addCustomer: (id: string) => saveCustomer(db, app, { id }),
   };
 });
+
+// @lat: [[purchase#Buy a Plan]]
+it.effect("distinguishes unavailable offers from ready Plans that are not one-time", () =>
+  Effect.gen(function* () {
+    const { db, shop, context } = yield* store();
+    const plans = [
+      plan({ id: "free" }),
+      plan({ id: "monthly", prices: [{ amount: 2, interval: "month" }] }),
+      plan({
+        id: "cycles",
+        prices: [
+          { amount: 2, interval: "month" },
+          { amount: 20, interval: "year" },
+        ],
+      }),
+    ];
+    const ctx = { ...context(db), catalog: prepareCatalog(plans, "usd") };
+    const refused = (planId: string) => Effect.flip(purchase(ctx, { ...buyer, planId }));
+    for (const { id } of plans)
+      assert.strictEqual((yield* refused(id))._tag, "PurchaseResourceNotFound");
+    yield* publishCatalog(
+      { ...ctx, storage: { type: "memory", appId: "shop" }, destination: "shop" },
+      { approve: () => true },
+    );
+    const requests = shop.requests;
+    for (const id of ["free", "monthly"])
+      assert.strictEqual((yield* refused(id))._tag, "InvalidPurchaseInput");
+    for (const id of ["cycles", "pack"])
+      assert.strictEqual((yield* refused(id))._tag, "PurchaseResourceNotFound");
+    assert.strictEqual(shop.requests, requests);
+    assert.isEmpty(yield* db.all(app.synza_purchase));
+  }),
+);
 
 // @lat: [[purchase#Accept payment]]
 it.effect.each(["preparation", "synchronization", "acceptance"] as const)(

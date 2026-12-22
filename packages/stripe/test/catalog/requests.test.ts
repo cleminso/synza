@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { Effect, Exit, Result } from "effect";
 
-import { createPrice, createProduct, syncProductName } from "#catalog/requests.ts";
+import { createPrice, createProduct, updateProductName } from "#catalog/requests.ts";
 
 import { stripeClient } from "../customer/client.ts";
 
@@ -25,10 +25,9 @@ it.effect.each(["create", "update"] as const)("preserves a Product %s defect", (
     client.products[operation] = async () => {
       throw defect;
     };
-    const exit: Exit.Exit<unknown, unknown> =
-      operation === "create"
-        ? yield* Effect.exit(createProduct(client, "Team"))
-        : yield* Effect.exit(syncProductName(client, "prod_team", "Team"));
+    let exit: Exit.Exit<unknown, unknown>;
+    if (operation === "create") exit = yield* Effect.exit(createProduct(client, "Team"));
+    else exit = yield* Effect.exit(updateProductName(client, "prod_team", "Team"));
     assert.strictEqual(Result.getOrThrow(Exit.findDefect(exit)), defect);
   }),
 );
@@ -44,6 +43,20 @@ it.effect("distinguishes Product refusal from a lost response", () =>
     });
     const error = yield* Effect.flip(createProduct(lost, "Team"));
     assert.strictEqual(error._tag, "PublicationUnknown");
+  }),
+);
+
+// @lat: [[stripe#Provider boundary]]
+it.effect.each([401, 403, 404])("reports a refused Product request (%i) as failed", (status) =>
+  Effect.gen(function* () {
+    const client = stripeClient(() =>
+      Response.json({ error: { type: "invalid_request_error", message: "private" } }, { status }),
+    );
+    const error = yield* Effect.flip(createProduct(client, "Team"));
+    assert.strictEqual(error._tag, "ResourceInvalid");
+    assert.notInclude(error.reason, "private");
+    const rename = yield* updateProductName(client, "prod_team", "Team");
+    assert.strictEqual(rename.display, "failed");
   }),
 );
 

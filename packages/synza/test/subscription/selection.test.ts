@@ -1,13 +1,12 @@
 import { assert, it } from "@effect/vitest";
-import { Effect, Result } from "effect";
+import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { JazzError } from "jazz-tools/effect";
 import type { JazzDb } from "jazz-tools/effect";
 
 import { plan } from "synza/catalog";
 
-import { retainCatalog } from "#catalog/retention.ts";
-import { prepareCatalog } from "#catalog/versions.ts";
+import { acceptVersion, prepareCatalog } from "#catalog/versions.ts";
 import { check, report } from "#entitlement/usage.ts";
 import { executeSubscribe } from "#subscription/operations.ts";
 
@@ -23,9 +22,9 @@ const usage = { customerId: "org", featureId: "credits" };
 const context = (db: JazzDb) => freeSelectionContext(db, app, catalog);
 const setup = Effect.gen(function* () {
   const db = yield* database;
-  yield* retainCatalog(db, app, initial);
+  yield* acceptVersion(db, app, initial.entries[0], initial.currency);
   yield* saveCustomer(db, app, { id: "org" }, initial);
-  yield* retainCatalog(db, app, catalog);
+  yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
   yield* report({ db, tables: app, plans: [] }, usage);
   return db;
 });
@@ -35,7 +34,9 @@ it.effect("matches the assigned Plan before its revised Group and replaces by re
   Effect.gen(function* () {
     const db = yield* setup;
     const revised = prepareCatalog([{ ...free, group: "changed" }, next], "usd");
-    yield* retainCatalog(db, app, revised);
+    const [, target] = yield* Effect.forEach(revised.entries, (entry) =>
+      acceptVersion(db, app, entry, revised.currency),
+    );
     const before = yield* db.all(app.synza_subscription);
     for (const current of [revised, prepareCatalog([], "usd")]) {
       yield* executeSubscribe(freeSelectionContext(db, app, current), {
@@ -48,7 +49,12 @@ it.effect("matches the assigned Plan before its revised Group and replaces by re
       });
     }
     yield* executeSubscribe(freeSelectionContext(db, app, revised), selection);
-    assert.lengthOf(yield* db.all(app.synza_subscription.where({ endedAt: null })), 1);
+    const after = yield* db.all(app.synza_subscription);
+    assert.isNotNull(after.find((row) => row.id === before[0].id)?.endedAt ?? null);
+    assert.deepStrictEqual(
+      after.filter((row) => row.endedAt === null).map((row) => row.planVersionId),
+      [target.planVersionId],
+    );
     assert.deepStrictEqual((yield* check({ db, tables: app, plans: [] }, usage)).balance, {
       remaining: 10n,
     });
@@ -60,7 +66,9 @@ it.effect("keeps independent ungrouped Plans without duplicating a reselection",
   Effect.gen(function* () {
     const db = yield* database;
     const catalog = prepareCatalog([plan({ id: "one" }), plan({ id: "two" })], "usd");
-    yield* retainCatalog(db, app, catalog);
+    for (const entry of catalog.entries) {
+      yield* acceptVersion(db, app, entry, catalog.currency);
+    }
     yield* saveCustomer(db, app, { id: "org" });
     for (const planId of ["one", "two", "one"]) {
       const result = yield* executeSubscribe(freeSelectionContext(db, app, catalog), {
@@ -122,14 +130,17 @@ it.effect.each(["paid", "pending", "scheduled"])("refuses to displace a %s commi
   Effect.gen(function* () {
     const db = yield* database;
     const paid = plan({ id: "paid", group: "base", prices: [{ amount: 3, interval: "month" }] });
-    const [version] = yield* retainCatalog(db, app, prepareCatalog([paid, next], "usd"));
+    const plans = prepareCatalog([paid, next], "usd");
+    const [version] = yield* Effect.forEach(plans.entries, (entry) =>
+      acceptVersion(db, app, entry, plans.currency),
+    );
     const { id: customerId } = yield* saveCustomer(db, app, { id: "org" });
     if (kind === "paid") yield* seedAllocation(db, app, customerId, paid.id);
     else
       yield* db.serializableTransaction((tx) =>
         tx.insert(app.synza_subscription, {
           customerId,
-          planVersionId: Result.getOrThrow(version).planVersionId,
+          planVersionId: version.planVersionId,
           phase: kind === "pending" ? "pending" : "scheduled",
           boundaryAt: new Date(100),
         }),

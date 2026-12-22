@@ -1,11 +1,10 @@
 import { assert, it } from "@effect/vitest";
-import { Effect, Result } from "effect";
+import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 
 import { plan } from "synza/catalog";
 
-import { retainCatalog } from "#catalog/retention.ts";
-import { prepareCatalog } from "#catalog/versions.ts";
+import { acceptVersion, prepareCatalog } from "#catalog/versions.ts";
 import { getCustomer, listCustomers } from "#customer/read.ts";
 
 import { app, database } from "../jazz/memory.ts";
@@ -30,9 +29,10 @@ it.effect("get and list show the same effective allowance without writing a rese
     const db = yield* database;
     const missing = yield* getCustomer(customerReadContext(db, app), { id: "org" });
     assert.isNull(missing);
-    yield* retainCatalog(db, app, prepareCatalog([free], "usd"));
+    const catalog = prepareCatalog([free], "usd");
+    yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
     const profile = { id: "org", name: "Acme", metadata: { region: "FR" } };
-    yield* saveCustomer(db, app, profile, prepareCatalog([free], "usd"));
+    yield* saveCustomer(db, app, profile, catalog);
     const [allocation] = yield* db.all(app.synza_entitlement);
     yield* db.serializableTransaction((tx) =>
       tx.update(app.synza_entitlement, allocation.id, { balance: 0n }),
@@ -81,9 +81,10 @@ it.effect("get and list show the same effective allowance without writing a rese
 it.effect("filters on current assignments before counting and paging by public ID", () =>
   Effect.gen(function* () {
     const db = yield* database;
-    yield* retainCatalog(db, app, prepareCatalog([free], "usd"));
+    const catalog = prepareCatalog([free], "usd");
+    yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
     for (const id of ["z", "a", "m", "b"]) {
-      yield* saveCustomer(db, app, { id }, prepareCatalog(id === "b" ? [] : [free], "usd"));
+      yield* saveCustomer(db, app, { id }, id === "b" ? prepareCatalog([], "usd") : catalog);
     }
     const page = yield* listCustomers(customerReadContext(db, app), {
       planIds: ["free", "other"],
@@ -134,12 +135,10 @@ it.effect("filters on assigned Plans even when ineligible, not scheduled or pend
   Effect.gen(function* () {
     const db = yield* database;
     const paid = plan({ id: "pro", group: "base", prices: [{ amount: 2, interval: "month" }] });
-    const retained = yield* retainCatalog(
-      db,
-      app,
-      prepareCatalog([paid, free, { ...paid, id: "extra", group: "extra" }], "usd"),
+    const catalog = prepareCatalog([paid, free, { ...paid, id: "extra", group: "extra" }], "usd");
+    const [source, future, pending] = yield* Effect.forEach(catalog.entries, (entry) =>
+      acceptVersion(db, app, entry, catalog.currency),
     );
-    const [source, future, pending] = retained.map(Result.getOrThrow);
     const { id: customerId } = yield* saveCustomer(db, app, { id: "org" });
     const cutoff = new Date(3600000);
     yield* db.serializableTransaction((tx) =>

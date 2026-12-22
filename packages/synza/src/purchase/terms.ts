@@ -2,7 +2,7 @@
 import { Data, Effect, Option, Result } from "effect";
 import type { JazzError, JazzTransaction } from "jazz-tools/effect";
 
-import { oneTimePrice } from "#catalog/declarations.ts";
+import { getOneTimePrice } from "#catalog/prices.ts";
 import type {
   app,
   SynzaPlanVersion,
@@ -28,8 +28,8 @@ export function retainedTerms(purchase: SynzaPurchase, version: Option.Option<Sy
       new InvalidPurchase({ purchaseId, planVersionId, reason: { _tag: "MissingPlanVersion" } }),
     );
   const { planId, prices, priceCurrency: currency } = version.value;
-  const price = oneTimePrice(prices);
-  if (!currency || !price)
+  const price = getOneTimePrice(prices);
+  if (!currency || Option.isNone(price))
     return Result.fail(
       new InvalidPurchase({
         purchaseId,
@@ -37,7 +37,7 @@ export function retainedTerms(purchase: SynzaPurchase, version: Option.Option<Sy
         reason: { _tag: "InvalidPlanTerms", field: currency ? "prices" : "priceCurrency" },
       }),
     );
-  const unitAmount = BigInt(price.amountCents);
+  const unitAmount = BigInt(price.value.amountCents);
   return Result.succeed({
     unitAmount,
     purchaseId,

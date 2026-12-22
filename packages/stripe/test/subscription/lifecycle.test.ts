@@ -10,8 +10,7 @@ import { createSynza as scoped } from "synza/effect";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 
-import { retainCatalog } from "../../../synza/src/catalog/retention.ts";
-import { prepareCatalog } from "../../../synza/src/catalog/versions.ts";
+import { acceptVersion, prepareCatalog } from "../../../synza/src/catalog/versions.ts";
 import { report, check } from "../../../synza/src/entitlement/usage.ts";
 import { executeSubscribe } from "../../../synza/src/subscription/operations.ts";
 import { saveCustomer } from "../../../synza/test/customer/save.ts";
@@ -510,7 +509,7 @@ it.effect("rechecks a competing Report at restriction and preserves accepted usa
     const { left, right } = yield* authorityClients({ app, permissions });
     const { options, subscription, event } = checkout();
     const catalog = prepareCatalog([go], "usd");
-    yield* retainCatalog(left, app, catalog);
+    yield* acceptVersion(left, app, catalog.entries[0], catalog.currency);
     const customer = yield* saveCustomer(left, app, { id: "org" });
     yield* left.serializableTransaction((tx) =>
       Effect.gen(function* () {
@@ -611,16 +610,16 @@ it.each(["none", "explicit", "ineligible", "pending", "cleared"] as const)(
       let selected: string | undefined;
       if (scenario !== "none") {
         // Retain a selection no longer present in the host catalog.
-        await Effect.runPromise(
-          retainCatalog(Jazz.fromDb(jazz.db), app, prepareCatalog([captured], "usd")),
+        const catalog = prepareCatalog([captured], "usd");
+        const { planVersionId } = await Effect.runPromise(
+          acceptVersion(Jazz.fromDb(jazz.db), app, catalog.entries[0], catalog.currency),
         );
-        const [version] = await jazz.db.all(app.synza_plan_version.where({ planId: "captured" }));
         const target = await Effect.runPromise(
           Jazz.fromDb(jazz.db).serializableTransaction((tx) =>
             tx.insert(app.synza_subscription, {
               sourceAssignmentId: id,
               customerId: source.customerId,
-              planVersionId: version.id,
+              planVersionId,
               phase: scenario === "pending" ? "pending" : "scheduled",
               timing: "periodEnd",
               boundaryAt: source.accessEndsAt,

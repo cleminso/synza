@@ -1,10 +1,9 @@
 import { assert, it } from "@effect/vitest";
-import { Effect, Result } from "effect";
+import { Effect } from "effect";
 
 import { feature, plan } from "synza/catalog";
 
-import { retainCatalog } from "#catalog/retention.ts";
-import { prepareCatalog } from "#catalog/versions.ts";
+import { acceptVersion, prepareCatalog } from "#catalog/versions.ts";
 import { entitlementSummaries } from "#entitlement/allocations.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 
@@ -23,8 +22,10 @@ const now = new Date("2025-04-10T00:00:00Z");
 
 const fixture = Effect.gen(function* () {
   const db = yield* database;
-  const retained = yield* retainCatalog(db, app, prepareCatalog([pack, free, paid], "usd"));
-  const [purchase, recurring, monthly] = retained.map(Result.getOrThrow);
+  const catalog = prepareCatalog([pack, free, paid], "usd");
+  const [purchase, recurring, monthly] = yield* Effect.forEach(catalog.entries, (entry) =>
+    acceptVersion(db, app, entry, catalog.currency),
+  );
   const [flag, credit] = yield* db.all(app.synza_feature.orderBy("featureId"));
   const customer = yield* billingTransaction(db, (tx) =>
     tx.insert(app.synza_customer, { customerId: "alice" }),

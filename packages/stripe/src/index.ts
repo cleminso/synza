@@ -4,7 +4,7 @@ import Stripe from "stripe";
 
 import type { PaymentProvider } from "synza/provider";
 
-import { catalogProvider, validatePrice } from "#catalog/provider.ts";
+import { catalogProvider, validatePrice } from "#catalog/publication.ts";
 import { customerProvider } from "#customer/provider.ts";
 import { invoices } from "#invoice/provider.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
@@ -47,7 +47,7 @@ export function stripe(options: StripeOptions): PaymentProvider<StripeAuthentica
       if (!isStripeApp(tables)) throw new Error("Expected the Stripe billing app");
       const ctx: StripeContext = { db, tables, stripe: client, catalog };
       return {
-        catalog: catalogProvider(tables, client),
+        catalog: catalogProvider(ctx),
         customer: customerProvider(ctx),
         invoices: invoices.bind(null, tables),
         paymentMethods: paymentMethods.bind(null, tables),

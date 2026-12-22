@@ -6,7 +6,7 @@ import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 import type { CheckoutDestinations } from "#api/destinations.ts";
 import type { ServerErrorCode } from "#api/error.ts";
 import type { Notify } from "#api/notifications.ts";
-import type { Price } from "#catalog/declarations.ts";
+import type { Price } from "#catalog/prices.ts";
 import type { CatalogProvider } from "#catalog/publication.ts";
 import type { Catalog } from "#catalog/versions.ts";
 import type { InvoiceSummary } from "#invoice/list.ts";
@@ -178,12 +178,20 @@ export type { ServerErrorCode as SynzaErrorCode } from "#api/error.ts";
 export type { Notify } from "#api/notifications.ts";
 export { billingTransaction, AcceptanceUnknown } from "#jazz/billingTransaction.ts";
 export type { BillingReads } from "#jazz/billingTransaction.ts";
-export { MappingConflict, missingChoices } from "#catalog/selection.ts";
-export { InvalidCatalog, isPriceList } from "#catalog/declarations.ts";
-export type { PriceMapping } from "#catalog/selection.ts";
-export type { Price } from "#catalog/declarations.ts";
-export type { CatalogProvider, PublicationTarget, PublicationError } from "#catalog/publication.ts";
-export type { BillingChoice, Catalog } from "#catalog/versions.ts";
+export { MappingConflict } from "#catalog/mappings.ts";
+export { isPriceList } from "#catalog/prices.ts";
+export { InvalidCatalog } from "#catalog/declarations.ts";
+export type { PriceMapping } from "#catalog/mappings.ts";
+export type { Price } from "#catalog/prices.ts";
+export { publicationFailure, publicationChoices } from "#catalog/publication.ts";
+export type {
+  CatalogProvider,
+  ChoiceResult,
+  PaidOffer,
+  PublicationError,
+} from "#catalog/publication.ts";
+export type { BillingChoice } from "#catalog/prices.ts";
+export type { Catalog } from "#catalog/versions.ts";
 export type { CheckoutDestinations } from "#api/destinations.ts";
 export { acceptPayment } from "#purchase/acceptance.ts";
 export { purchaseTerms, type PurchaseTerms } from "#purchase/terms.ts";

@@ -32,7 +32,7 @@ export function createPrice(client: Stripe, productId: string, currency: string,
 }
 
 // @lat: [[stripe#Display metadata]]
-export function syncProductName(client: Stripe, id: string, name: string) {
+export function updateProductName(client: Stripe, id: string, name: string) {
   return Effect.match(
     Effect.tryPromise({
       try: () => client.products.update(id, { name }, options),
@@ -42,7 +42,7 @@ export function syncProductName(client: Stripe, id: string, name: string) {
       onSuccess: () => ({ display: "synced" }) as const,
       onFailure: (error) =>
         ({
-          display: error.statusCode === 400 || error.statusCode === 404 ? "failed" : "uncertain",
+          display: refused(error) ? "failed" : "uncertain",
           displayCause: Redacted.make(error),
         }) as const,
     },
@@ -57,28 +57,44 @@ const createResource = Effect.fnUntraced(function* (
 ) {
   const unknown = (cause?: Redacted.Redacted<Stripe.errors.StripeError>) =>
     new PublicationUnknown({ reason: `Cannot confirm ${resource}. Retry publication.`, cause });
+
   const { id } = yield* Effect.tryPromise({
     try: create,
     catch: (failure) => {
       const error = stripeError(failure);
-      const cause = Redacted.make(error);
-      if (error.statusCode !== 400) return unknown(cause);
-      const { param } = error;
-      const fields = [
-        "name",
-        "product",
-        "currency",
-        "unit_amount",
-        "recurring[interval]",
-        "recurring[interval_count]",
-      ];
-      const field = param && fields.includes(param) ? param : fallback;
-      return new ResourceInvalid({ reason: `Stripe refused ${resource}. Check ${field}.`, cause });
+      if (!refused(error)) return unknown(Redacted.make(error));
+      return new ResourceInvalid({
+        reason: refusalReason(error, resource, fallback),
+        cause: Redacted.make(error),
+      });
     },
   });
   if (typeof id !== "string" || !id.trim()) return yield* unknown();
   return id;
 });
+
+function refusalReason(
+  { statusCode, param }: Stripe.errors.StripeError,
+  resource: string,
+  fallback: string,
+) {
+  if (statusCode !== 400) return `Stripe refused ${resource} (HTTP ${statusCode}).`;
+  const field = param && resourceFields.includes(param) ? param : fallback;
+  return `Stripe refused ${resource}. Check ${field}.`;
+}
+
+const resourceFields = [
+  "name",
+  "product",
+  "currency",
+  "unit_amount",
+  "recurring[interval]",
+  "recurring[interval_count]",
+];
+
+function refused({ statusCode }: Stripe.errors.StripeError) {
+  return statusCode === 400 || statusCode === 401 || statusCode === 403 || statusCode === 404;
+}
 
 // @lat: [[stripe#Integration scope and API version]]
 const options = { apiVersion } satisfies Stripe.RequestOptions;

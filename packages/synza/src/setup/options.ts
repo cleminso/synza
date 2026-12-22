@@ -5,7 +5,7 @@ import type { BackendCredential, Jazz } from "jazz-tools/backend";
 import type { Identify } from "#api/authorization.ts";
 import { destinationOrigin } from "#api/destinations.ts";
 import { handlers } from "#api/notifications.ts";
-import { decodePlans } from "#catalog/declarations.ts";
+import { preparePlans } from "#catalog/declarations.ts";
 import type { DecodedPlans, Plan } from "#catalog/declarations.ts";
 import type { app } from "#jazz/bindings/jazz.generated.ts";
 
@@ -41,23 +41,12 @@ export function resolveOptions(input: unknown) {
     if (!origin || !approvedReturnOrigins.includes(origin))
       throw new InvalidConfiguration("Invalid Synza configuration at returnUrlBase");
   }
-  // Public options and the lazy runtime share these decoded declarations.
-  const catalog = decodePlans(plans);
-  for (const plan of catalog) {
-    for (const price of plan.prices ?? []) options.provider.validatePrice(plan.id, price);
-    plan.includes.forEach(Object.freeze);
-    Object.freeze(plan.includes);
-    if (plan.prices) {
-      plan.prices.forEach(Object.freeze);
-      Object.freeze(plan.prices);
-    }
-    Object.freeze(plan);
-  }
+  const catalog = preparePlans(plans, (id, price) => options.provider.validatePrice(id, price));
   return Object.freeze({
     ...options,
     approvedReturnOrigins,
     approvedRequestOrigins,
-    plans: Object.freeze(catalog),
+    plans: catalog,
     currency,
     basePath: basePath.replace(/\/+$/, "") || "/",
   });

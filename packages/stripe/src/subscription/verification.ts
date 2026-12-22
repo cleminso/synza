@@ -5,7 +5,7 @@ import type Stripe from "stripe";
 
 import type { PriceMapping, RenewalEvidence } from "synza/provider";
 
-import { readMappings } from "#catalog/provider.ts";
+import { readPriceMappings } from "#catalog/mappings.ts";
 import type {
   app,
   SynzaSubscription,
@@ -222,10 +222,9 @@ export const verifyAppliedTerms = Effect.fnUntraced(function* (
     return yield* invalidEvidence(target.id, "applied currency");
 
   const { planVersionId } = target;
-  const choices =
-    source?.planVersionId === planVersionId
-      ? source.choices
-      : yield* readMappings(tx, tables, planVersionId);
+  let choices;
+  if (source?.planVersionId === planVersionId) choices = source.choices;
+  else choices = yield* readPriceMappings(tx, tables, planVersionId);
   const price = choices.find(
     (row) =>
       row.interval === target.billingInterval && row.intervalCount === target.billingIntervalCount,

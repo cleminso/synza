@@ -17,7 +17,7 @@
 - [x] Preview and [publish versioned offers](../lat.md/journeys/publishCatalog.md) per billing choice. Reuse accepted mappings across retries. Free Plans need no Stripe calls.
 - [ ] Verify paid publication, interruption and competing publishers against live Stripe. [CLI](#cli) owns `push`.
 
-Finding a compatible Stripe Price for a missing choice still reads Plan history.
+[Local recovery tests](../packages/stripe/test/catalog/recovery.test.ts) cover lost readiness reads and competing Products with Jazz and a Stripe transport double. Finding a compatible Stripe Price for a missing choice still reads Plan history.
 
 ### Customers
 

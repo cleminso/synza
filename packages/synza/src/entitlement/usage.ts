@@ -1,6 +1,5 @@
 /* Check access and deduct usage against the same effective allowances. */
 import {
-  Array,
   BigInt as BigIntMath,
   Data,
   DateTime,
@@ -13,6 +12,7 @@ import {
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import { defineOperation } from "#api/operation.ts";
+import { declaredFeature } from "#catalog/declarations.ts";
 import type { Plan } from "#catalog/declarations.ts";
 import { requireCustomerId } from "#customer/read.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
@@ -79,9 +79,7 @@ const allowance = Effect.fnUntraced(function* (
 
   const feature = yield* tx.one(tables.synza_feature.where({ featureId }));
   if (Option.isNone(feature)) {
-    const declared = Array.findFirst(plans, (plan) =>
-      Array.findFirst(plan.includes, (item) => item.id === featureId),
-    );
+    const declared = declaredFeature(plans, featureId);
     if (Option.isNone(declared)) return yield* new UnknownFeature({ featureId });
     return { kind: declared.value.kind, hasAllocation: false, units: [], remaining: 0n };
   }

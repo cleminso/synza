@@ -1,5 +1,9 @@
 /* Validate catalog declarations and normalize prices for publication and selection. */
-import { BigDecimal, Cause, Data, Exit, Result, Schema } from "effect";
+import { Array, BigDecimal, Cause, Data, Exit, Result, Schema } from "effect";
+import type { Types } from "effect";
+
+import { Price } from "./prices.ts";
+import type { PriceInput } from "./prices.ts";
 
 export function feature<const F extends BooleanFeature>(value: F): () => BooleanFeature<F["id"]>;
 export function feature<const F extends MeteredFeatureInput>(
@@ -17,7 +21,7 @@ export function feature(input: BooleanFeature | MeteredFeature) {
     throw new Error(`Feature "${value.id}": Allowances belong to Plan inclusions`);
   }
   return (terms: Allowance) => ({
-    ...withContext(`Feature "${value.id}"`, () => validateAllowance(terms)),
+    ...withValidationContext(`Feature "${value.id}"`, () => validateAllowance(terms)),
     ...value,
   });
 }
@@ -34,20 +38,18 @@ export function plan<
 ): DeclaredPlan<Id, NoInfer<Includes> | readonly []>;
 export function plan(input: PlanInput): Plan {
   const { prices, includes = [], id } = input;
-  return validatePlan(
-    {
-      id,
-      ...("name" in input && { name: input.name }),
-      ...("group" in input && { group: input.group }),
-      ...("default" in input && { default: input.default }),
-      ...("allowQuantity" in input && { allowQuantity: input.allowQuantity }),
-      includes,
-      ...(prices === undefined
-        ? {}
-        : { prices: prices.map((price, index) => normalizePrice(price, id, index)) }),
-    },
-    input,
-  );
+
+  // Read inherited fields once without invoking unrelated host getters.
+  const declaration: Types.Mutable<Plan> = { id, includes };
+  if ("name" in input) declaration.name = input.name;
+  if ("group" in input) declaration.group = input.group;
+  if ("default" in input) declaration.default = input.default;
+  if ("allowQuantity" in input) declaration.allowQuantity = input.allowQuantity;
+
+  if (prices !== undefined)
+    declaration.prices = prices.map((price, index) => normalizePrice(price, id, index));
+
+  return validatePlan(declaration, input);
 }
 
 export function validatePlans<const Plans extends readonly Plan[]>(
@@ -57,19 +59,48 @@ export function validatePlans(plans: readonly Plan[]): readonly Plan[] {
   return decodePlans(plans);
 }
 
+// Public options and the lazy runtime share these decoded declarations.
+export function preparePlans(
+  inputs: readonly unknown[],
+  validatePrice: (planId: string, price: Price) => void,
+) {
+  const plans = decodePlans(inputs);
+  for (const plan of plans) {
+    plan.includes.forEach(Object.freeze);
+    Object.freeze(plan.includes);
+    if (plan.prices) {
+      for (const price of plan.prices) {
+        validatePrice(plan.id, price);
+        Object.freeze(price);
+      }
+      Object.freeze(plan.prices);
+    }
+    Object.freeze(plan);
+  }
+  return Object.freeze(plans);
+}
+
+export function declaredFeature(plans: readonly Plan[], featureId: string) {
+  return Array.findFirst(plans, (plan) =>
+    Array.findFirst(plan.includes, (item) => item.id === featureId),
+  );
+}
+
 // @lat: [[catalog#Validate declarations]]
-export function decodePlans(plans: readonly unknown[]): readonly Plan[] {
+function decodePlans(plans: readonly unknown[]): readonly Plan[] {
   const validated: Plan[] = [];
   const ids = new Set<string>();
   const freePlans = new Map<string, string>();
   const features = new Map<string, Inclusion>();
+
   for (const input of plans) {
     const plan = validatePlan(input, input, validated.length);
-    validated.push(plan);
     const { id, group, includes } = plan;
+
     if (ids.has(id))
       throw new InvalidCatalog({ message: `Duplicate Plan: ${id}. Use a unique Plan ID.` });
     ids.add(id);
+
     // @lat: [[catalog#Choose default Plans]]
     if (!plan.prices && group !== undefined) {
       const previous = freePlans.get(group);
@@ -80,47 +111,55 @@ export function decodePlans(plans: readonly unknown[]): readonly Plan[] {
       }
       freePlans.set(group, id);
     }
+
     for (const inclusion of includes) {
-      const previous = features.get(inclusion.id);
-      if (previous) {
-        const comparison = compareFeature(inclusion, previous, id);
-        if (comparison !== "match") throw comparison;
-      }
+      const conflict = featureConflict(inclusion, features.get(inclusion.id), id);
+      if (conflict) throw conflict;
       features.set(inclusion.id, inclusion);
     }
+    validated.push(plan);
   }
   return validated;
 }
 
 // @lat: [[catalog#Validate declarations]]
 function validatePlan(input: unknown, source: unknown, index?: number): Plan {
-  const decoded = validatePlanShape(input);
+  const decoded = decodePlan(input);
   if (Exit.isFailure(decoded)) {
-    const failure = Cause.findError(decoded.cause);
-    if (Result.isFailure(failure)) throw Cause.squash(failure.failure);
-    const cause = failure.success;
+    // A host getter can throw a SchemaError. Only decoder failures are invalid declarations.
+    const cause = Result.getOrThrowWith(Cause.findError(decoded.cause), Cause.squash);
     throw new InvalidCatalog({
       cause,
       message: `${index === undefined ? "Plan" : `plans[${index}]`}: ${cause.message}`,
     });
   }
+
   const plan = decoded.value;
-  const { id, group, includes, prices } = plan;
+  const { id, group, prices } = plan;
   if (typeof source === "object" && source !== null) {
     for (const field of ["price", "replacementPolicy", "currency"]) {
       if (field in source)
         throw new InvalidCatalog({ message: `Unsupported Plan field on ${id}: remove ${field}.` });
     }
   }
+
   // @lat: [[catalog#Choose default Plans]]
   if (plan.default && !group)
     throw new InvalidCatalog({ message: `Default Plan ${id} requires a Group` });
   if (plan.default && prices)
     throw new InvalidCatalog({ message: `Plan ${id}: only a Free Plan can be a default.` });
-  if (prices !== undefined) validatePrices(id, prices);
+
+  if (prices !== undefined) validatePriceChoices(id, prices);
   const isOneTime = prices?.[0].interval === "once";
   if (plan.allowQuantity && !isOneTime)
     throw new InvalidCatalog({ message: `Plan ${id}: allowQuantity requires a one-time price.` });
+
+  validateInclusions(plan, isOneTime);
+  return plan;
+}
+
+// @lat: [[catalog#Include Features in Plans]]
+function validateInclusions({ id, includes }: Plan, isOneTime: boolean) {
   const included = new Set<string>();
   for (const inclusion of includes) {
     if (inclusion.kind === "metered") {
@@ -131,45 +170,33 @@ function validatePlan(input: unknown, source: unknown, index?: number): Plan {
         throw new InvalidCatalog({ message: `Plan ${id} requires a reset for ${inclusion.id}` });
       }
     }
+
     if (included.has(inclusion.id))
       throw new InvalidCatalog({
         message: `Repeated Feature ${inclusion.id} in ${id}. Keep one inclusion.`,
       });
     included.add(inclusion.id);
   }
-  return plan;
 }
 
 // @lat: [[catalog#Define Features]]
-export function compareFeature(
+export function featureConflict(
   item: Inclusion,
-  feature: { readonly kind: Inclusion["kind"]; readonly unit?: string | null | undefined },
+  feature:
+    | { readonly kind: Inclusion["kind"]; readonly unit?: string | null | undefined }
+    | undefined,
   planId: string,
 ) {
-  if (feature.kind !== item.kind)
-    return new FeatureConflict({
-      planId,
-      featureId: item.id,
-      field: "kind",
-      retainedValue: feature.kind,
-    });
-  if ((feature.unit ?? null) !== (item.unit ?? null))
-    return new FeatureConflict({
-      planId,
-      featureId: item.id,
-      field: "unit",
-      retainedValue: feature.unit ?? null,
-    });
-  return "match" as const;
+  if (!feature) return;
+  for (const field of ["kind", "unit"] as const) {
+    const retainedValue = feature[field] ?? null;
+    if (retainedValue !== (item[field] ?? null))
+      return new FeatureConflict({ planId, featureId: item.id, field, retainedValue });
+  }
 }
 
 // @lat: [[catalog#Set prices and billing cycles]]
-export function oneTimePrice(prices: unknown) {
-  if (isPriceList(prices) && prices.length === 1 && prices[0].interval === "once") return prices[0];
-}
-
-// @lat: [[catalog#Set prices and billing cycles]]
-function validatePrices(id: string, prices: readonly Price[]): void {
+function validatePriceChoices(id: string, prices: readonly Price[]): void {
   const cycles = new Set<string>();
   for (const { interval, intervalCount } of prices) {
     if (interval === "once") {
@@ -192,7 +219,7 @@ function normalizePrice(
   index: number,
 ): Price {
   const plan = typeof id === "string" ? `Plan ${JSON.stringify(id)}` : "Plan";
-  withContext(`${plan} at prices[${index}].amount`, () => validateAmount(amount));
+  withValidationContext(`${plan} at prices[${index}].amount`, () => validateAmount(amount));
   const rounded = BigDecimal.round(BigDecimal.fromNumberUnsafe(amount), {
     scale: 2,
     mode: "half-ceil",
@@ -205,7 +232,7 @@ function normalizePrice(
   return { amountCents, interval, intervalCount: intervalCount === undefined ? 1 : intervalCount };
 }
 
-function withContext<A>(context: string, decode: () => A): A {
+function withValidationContext<A>(context: string, decode: () => A): A {
   try {
     return decode();
   } catch (cause) {
@@ -271,27 +298,6 @@ const validateAllowance = Schema.decodeSync(AllowanceSchema);
 const validateAmount = Schema.decodeSync(
   Schema.Finite.check(Schema.isBetween({ minimum: 0.005, maximum: 999999.99 })),
 );
-const AmountCents = Schema.String.check(Schema.isPattern(/^[1-9]\d{0,7}$/));
-const RecurringInterval = Schema.Literals(["month", "year"]);
-const Price = Schema.Union([
-  Schema.Struct({
-    amountCents: AmountCents,
-    interval: Schema.Literal("once"),
-    intervalCount: Schema.optional(Schema.Never),
-  }),
-  Schema.Struct({
-    amountCents: AmountCents,
-    interval: RecurringInterval,
-    intervalCount: Schema.Int.check(Schema.isGreaterThan(0)),
-  }),
-]);
-export type Price = typeof Price.Type;
-export const isPriceList = Schema.is(Schema.Array(Price));
-
-type PriceInput = { readonly amount: number } & (
-  | { readonly interval?: "once"; readonly intervalCount?: never }
-  | { readonly interval: typeof RecurringInterval.Type; readonly intervalCount?: number }
-);
 
 const PlanSchema = Schema.Struct({
   id: CatalogId,
@@ -303,7 +309,7 @@ const PlanSchema = Schema.Struct({
   prices: Schema.optional(Schema.Array(Price).check(Schema.isNonEmpty())),
 });
 export interface Plan extends Schema.Struct.Type<typeof PlanSchema.fields> {}
-const validatePlanShape = Schema.decodeUnknownExit(PlanSchema);
+const decodePlan = Schema.decodeUnknownExit(PlanSchema);
 
 interface PlanInput extends Omit<Plan, "prices" | "includes"> {
   readonly includes?: readonly Inclusion[];
