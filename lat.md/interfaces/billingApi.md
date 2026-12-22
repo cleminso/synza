@@ -141,11 +141,11 @@ Changes that `identify` makes to its input do not change the validated command. 
 | Select Free from paid, including replacement of a scheduled Change | `subscribe` → `cancel` |
 | Select new paid terms that withdraw End or a scheduled Change | `subscribe` → `resume` |
 
-Use the assigned paid `planId` for the second call. Both calls must identify the same Customer. Only the first supplies the profile.
+Use the assigned paid `planId` for the second call. Both calls must identify the same Customer. Only the first supplies the profile and authorizes setup. The second authorizes the additional transition.
 
 Return null for `UNAUTHENTICATED`; deny an action with `SynzaError` code `FORBIDDEN`. Unexpected callback failures become safe `INTERNAL_ERROR` responses.
 
-Apply [[customer#Identify HTTP requests|first-use and profile refresh rules]] to admitted HTTP actions. Preserve the [[customerLifecycle|original native identity]] throughout execution. [[customer#Customer identity]] defines ID validation.
+Apply [[customer#Identify HTTP requests|first-use and profile refresh rules]] after initial authorization and before commercial execution. Follow [[authorization#Host boundary|host ID stability]] and [[customerLifecycle|native ownership]] rules. [[customer#Customer identity]] defines ID validation.
 
 ## Return destinations
 

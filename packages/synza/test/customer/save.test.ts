@@ -138,7 +138,7 @@ it.effect.each([false, true])("rechecks a competing profile write (existing=%s)"
 );
 
 // @lat: [[customerLifecycle#Save acceptance]]
-it.effect.each([false, true])("refuses a retry after removal (replacement=%s)", (replace) =>
+it.effect("a Save retry cannot recreate a deleted Customer", () =>
   Effect.gen(function* () {
     const db = yield* database;
     const original = yield* saveCustomer(db, app, profile);
@@ -148,7 +148,6 @@ it.effect.each([false, true])("refuses a retry after removal (replacement=%s)", 
     );
     yield* gate.staged;
     yield* db.serializableTransaction((tx) => tx.delete(app.synza_customer, original.id));
-    if (replace) yield* saveCustomer(db, app, profile);
     const expected = yield* billingState(db);
     yield* gate.resume;
     const failure = yield* Fiber.join(first);

@@ -1,7 +1,8 @@
-/* Resolve the authorized Customer and validate the profile before HTTP command execution. */
+/* Authorize an HTTP request and accept Customer setup before commercial execution. */
 import { Effect } from "effect";
 
 import { decodeProfile } from "#customer/input.ts";
+import { acceptCustomer } from "#customer/operations.ts";
 import type { Customer } from "#customer/read.ts";
 import type { BillingContext } from "#setup/context.ts";
 
@@ -15,8 +16,8 @@ export type Identify = (
 ) => Customer | null | Promise<Customer | null>;
 
 // @lat: [[customer#Identify HTTP requests]]
-export const authorize = Effect.fnUntraced(function* (
-  ctx: Pick<BillingContext, "identify" | "destinations">,
+export const resolveCommand = Effect.fnUntraced(function* (
+  ctx: BillingContext,
   request: Request,
   command: Command,
 ) {
@@ -24,14 +25,21 @@ export const authorize = Effect.fnUntraced(function* (
     ctx.destinations,
     command.action === "subscribe" || command.action === "purchase" ? command.input : {},
   );
-  const { id, customer } = yield* identifyCustomer(ctx, request, command);
-  const { email, name, metadata } = customer;
+  // Decide from the validated request before the host can mutate its copy.
+  const mode =
+    command.action === "subscribe" ||
+    (command.action === "purchase" && command.input.purchaseId === undefined)
+      ? "upsert"
+      : "existing";
+  const { id, customer: identity } = yield* identifyCustomer(ctx, request, command);
+  const { email, name, metadata } = identity;
   const profile = yield* decodeProfile({ id, email, name, metadata });
+  const customer = yield* acceptCustomer(ctx, profile, mode);
   return {
     destinations,
     caller: {
       kind: "http" as const,
-      profile,
+      customer,
       authorize: ({ action, planId }: { action: "cancel" | "resume"; planId: string }) =>
         identifyCustomer(ctx, request, { action, input: { planId, customerId: id } }).pipe(
           Effect.asVoid,

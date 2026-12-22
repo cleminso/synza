@@ -5,10 +5,11 @@ import { JazzError } from "jazz-tools/effect";
 import { feature, plan } from "synza/catalog";
 
 import { findPriceMapping } from "#catalog/mappings.ts";
-import { selectFreeDefaults, selectFreeOffer, selectPurchaseOffer } from "#catalog/offers.ts";
+import { selectFreeOffer, selectPurchaseOffer } from "#catalog/offers.ts";
 import type { BillingChoice } from "#catalog/prices.ts";
 import { acceptVersion, findMatchingVersion, prepareCatalog } from "#catalog/versions.ts";
 
+import { saveCustomer } from "../customer/save.ts";
 import { app, database } from "../jazz/memory.ts";
 
 const credits = feature({ id: "credits", kind: "metered", unit: "credit" });
@@ -62,8 +63,6 @@ it.effect("selects the host's exact terms in shared history without publishing c
         const ordinaryCatalog = prepareCatalog([ordinary], "usd");
         const selected = yield* selectFreeOffer(tx, app, ordinaryCatalog.entries[0]);
         assert.strictEqual(Option.getOrThrow(selected).planVersion.id, first.planVersionId);
-        const defaults = yield* selectFreeDefaults(tx, app, ordinaryCatalog);
-        assert.isEmpty(defaults);
         for (const plans of [[], [incompatible]]) {
           const offer = yield* selectFreeOffer(tx, app, prepareCatalog(plans, "usd").entries[0]);
           assert.isTrue(Option.isNone(offer));
@@ -106,8 +105,6 @@ it.effect("selects identical Free offers by Plan ID without making either a defa
           const selected = yield* selectFreeOffer(tx, app, catalog.entries[0]);
           assert.strictEqual(Option.getOrThrow(selected).planVersion.planId, requested.id);
           assert.strictEqual(Option.getOrThrow(selected).planVersion.id, result.planVersionId);
-          const defaults = yield* selectFreeDefaults(tx, app, catalog);
-          assert.isEmpty(defaults);
         }
         const omitted = prepareCatalog([basic], "usd").entries.find(
           ({ plan }) => plan.id === starter.id,
@@ -116,6 +113,9 @@ it.effect("selects identical Free offers by Plan ID without making either a defa
         assert.isTrue(Option.isNone(absent));
       }),
     );
+    yield* saveCustomer(db, app, { id: "basic" }, basicCatalog);
+    yield* saveCustomer(db, app, { id: "starter" }, starterCatalog);
+    assert.isEmpty(yield* db.all(app.synza_subscription));
   }),
 );
 
@@ -196,7 +196,7 @@ it.effect("selects one-time terms only with an accepted mapping", () =>
 );
 
 // @lat: [[catalog#Choose default Plans]]
-it.effect("selects only declared matching Free defaults", () =>
+it.effect("assigns only the creating host's matching Free defaults", () =>
   Effect.gen(function* () {
     const db = yield* database;
     const replacement = plan({ id: "replacement", group: "base", default: true });
@@ -208,37 +208,23 @@ it.effect("selects only declared matching Free defaults", () =>
     );
     const revised = prepareCatalog([replacement], "usd");
     const current = yield* acceptVersion(db, app, revised.entries[0], revised.currency);
-    yield* db.serializableTransaction((tx) =>
-      Effect.gen(function* () {
-        const selected = yield* selectFreeDefaults(
-          tx,
-          app,
-          prepareCatalog([replacement, paid, other], "usd"),
-        );
-        assert.sameMembers(
-          selected.map((offer) => offer.planVersion.id),
-          [current.planVersionId, extra.planVersionId],
-        );
-        const explicit = yield* selectFreeOffer(tx, app, prepareCatalog([free], "usd").entries[0]);
-        assert(Option.isSome(explicit));
-        const withExplicit = yield* selectFreeDefaults(
-          tx,
-          app,
-          prepareCatalog([replacement, other], "usd"),
-          explicit.value,
-        );
-        assert.sameMembers(
-          withExplicit.map((offer) => offer.planVersion.id),
-          [old.planVersionId, extra.planVersionId],
-        );
-        const moved = yield* selectFreeDefaults(
-          tx,
-          app,
-          prepareCatalog([{ ...replacement, group: "new" }], "usd"),
-        );
-        assert.isEmpty(moved);
-      }),
-    );
+    for (const [id, catalog, expected] of [
+      ["initial", initial, [old.planVersionId, extra.planVersionId]],
+      [
+        "revised",
+        prepareCatalog([replacement, paid, other], "usd"),
+        [current.planVersionId, extra.planVersionId],
+      ],
+      ["moved", prepareCatalog([{ ...replacement, group: "new" }], "usd"), []],
+      ["disabled", prepareCatalog([{ ...free, default: false }], "usd"), []],
+    ] as const) {
+      const customer = yield* saveCustomer(db, app, { id }, catalog);
+      const assignments = yield* db.all(app.synza_subscription.where({ customerId: customer.id }));
+      assert.sameMembers(
+        assignments.map((row) => row.planVersionId),
+        [...expected],
+      );
+    }
   }),
 );
 
@@ -259,14 +245,11 @@ it.effect("reads the caller's uncommitted terms and propagates Jazz failures", (
           prices: null,
           priceCurrency: null,
         });
-        const defaults = yield* selectFreeDefaults(tx, app, catalog);
-        assert.deepStrictEqual(
-          defaults.map((offer) => offer.planVersion.id),
-          [row.id],
-        );
+        const offer = yield* selectFreeOffer(tx, app, catalog.entries[0]);
+        assert.strictEqual(Option.getOrThrow(offer).planVersion.id, row.id);
         const error = new JazzError({ operation: "all", cause: "storage unavailable" });
         const failed = { ...tx, all: () => Effect.fail(error) };
-        const failure = yield* Effect.flip(selectFreeDefaults(failed, app, catalog));
+        const failure = yield* Effect.flip(selectFreeOffer(failed, app, catalog.entries[0]));
         assert.strictEqual(failure, error);
       }),
     );

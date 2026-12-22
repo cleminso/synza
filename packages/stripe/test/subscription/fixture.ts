@@ -1,5 +1,6 @@
 /* Simulate Stripe Start requests and signed deliveries for both payment routes. */
 import { createJazz, memory } from "jazz-tools/backend";
+import type { JazzDb } from "jazz-tools/effect";
 
 import { apiVersion, stripe } from "@synza/stripe";
 import { createSynza } from "synza";
@@ -8,6 +9,9 @@ import { feature, plan } from "synza/catalog";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 
+import type { Catalog } from "../../../synza/src/catalog/versions.ts";
+import { createBillingContext } from "../../../synza/src/setup/context.ts";
+import { resolveOptions } from "../../../synza/src/setup/options.ts";
 import { free } from "../../../synza/test/customer/free.ts";
 import { stripeClient } from "../customer/client.ts";
 const credits = feature({ id: "credits", kind: "metered", unit: "credit" });
@@ -36,7 +40,7 @@ const input = {
   cancelUrl: `${origin}/cancel`,
 } as const;
 const usage = { customerId: "org", featureId: "credits" };
-const accepted = { status: "accepted", paymentUrl: null };
+const accepted = { status: "accepted", paymentUrl: null } as const;
 const secret = "whsec_test";
 
 function checkout() {
@@ -416,6 +420,25 @@ export async function setupPlanChange(offer = plus) {
   await billing.publishCatalog({ approve: () => true });
   await billing.upsertCustomer({ id: "org" });
   return { ...fixture, billing, jazz, notices, close };
+}
+
+export function authorityContext(
+  db: JazzDb,
+  catalog: Catalog,
+  options: ReturnType<typeof checkout>["options"],
+) {
+  const config = resolveOptions({
+    ...options,
+    plans: catalog.entries.map((entry) => entry.plan),
+    currency: catalog.currency,
+    storage: {
+      type: "host",
+      load: () => {
+        throw Error("Authority clients are already connected");
+      },
+    },
+  });
+  return createBillingContext(config, catalog, db, app, "test");
 }
 
 export { go, origin, input, usage, accepted, checkout };

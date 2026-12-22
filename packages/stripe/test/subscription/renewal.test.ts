@@ -20,6 +20,43 @@ const accepted = { status: "accepted" };
 const freeScheduled = { ...scheduled, paymentUrl: null };
 const end = 4100000000;
 
+// @lat: [[authorization#Host boundary]]
+it("does not attach Free to an End established during cancellation approval", async () => {
+  const { options, item, calls } = checkout();
+  item.current_period_end = end;
+  const billing = createSynza({
+    ...options,
+    storage: { type: "memory" },
+    identify: async ({ action }) => {
+      if (action === "cancel") {
+        await billing.cancel(paid);
+        calls.length = 0;
+      }
+      return { id: "org", name: "Stale" };
+    },
+  });
+  try {
+    await billing.publishCatalog({ approve: () => true });
+    await billing.upsertCustomer({ id: "org", name: "Original" });
+    await billing.subscribe(start);
+    const response = await billing.handler(
+      new Request(`${origin}/synza/api/subscribe`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ planId: "free" }),
+      }),
+    );
+    expect(response.status).toBe(409);
+    expect(calls).toEqual([]);
+    expect(await billing.getCustomer({ id: "org" })).toMatchObject({
+      name: "Stale",
+      subscriptions: [{ planId: "go", cancellationScheduledFor: new Date(end * 1000) }],
+    });
+  } finally {
+    await billing.close();
+  }
+});
+
 // @lat: [[subscription#Subscription command decisions]]
 it("rejects missing and Free agreements and extra fields without contacting Stripe", async () => {
   const { options, calls } = checkout();
@@ -69,9 +106,12 @@ it("cannot transfer an HTTP cancellation approval to a new source or Customer", 
     await billing.subscribe(start);
     calls.length = 0;
     expect((await send()).status).toBe(403);
+    expect(calls).toEqual([]);
+    expect(await billing.getCustomer({ id: "different" })).toBeNull();
+    expect((await billing.getCustomer({ id: "org" }))?.name).toBe("Denied");
     mismatch = false;
     expect((await send()).status).toBe(409);
-    expect((await billing.getCustomer({ id: "org" }))?.name).toBe("Old");
+    expect((await billing.getCustomer({ id: "org" }))?.name).toBe("Denied");
     expect(calls).toEqual(["GET /v1/subscriptions/sub_one"]);
   } finally {
     await billing.close();
@@ -91,7 +131,7 @@ it("requires cancellation authority on the paid source and keeps the selection p
         if (!permit || input.planId !== "go") throw new SynzaError("FORBIDDEN");
         return { id: "org", name: "Ignored" };
       }
-      return { id: "org", name: "Selected" };
+      return { id: "org", name: action === "resume" ? "Resumed" : "Selected" };
     },
   });
   const send = (action: string, planId: string) =>
@@ -104,19 +144,37 @@ it("requires cancellation authority on the paid source and keeps the selection p
     );
   try {
     expect((await send("resume", "go")).status).toBe(404);
+    permit = true;
+    expect((await send("cancel", "go")).status).toBe(404);
+    permit = false;
+    expect(calls).toEqual([]);
     expect(await billing.getCustomer({ id: "org" })).toBeNull();
     await billing.publishCatalog({ approve: () => true });
-    await billing.upsertCustomer({ id: "org", name: "Old" });
+    await billing.upsertCustomer({ id: "org", name: "Old", email: "a@example.com" });
     await billing.subscribe(start);
     calls.length = 0;
     expect((await send("subscribe", "free")).status).toBe(403);
-    expect((await billing.getCustomer({ id: "org" }))?.name).toBe("Old");
+    // @lat: [[customer#Identify HTTP requests]]
+    expect(await billing.getCustomer({ id: "org" })).toMatchObject({
+      name: "Selected",
+      email: "a@example.com",
+      subscriptions: [{ planId: "go", cancellationScheduledFor: null }],
+    });
     expect(calls).toEqual([]);
     permit = true;
     expect(await (await send("subscribe", "free")).json()).toEqual(freeScheduled);
     expect((await billing.getCustomer({ id: "org" }))?.name).toBe("Selected");
+    // @lat: [[customer#Identify HTTP requests]]
     expect(await (await send("resume", "go")).json()).toEqual({ status: "accepted" });
+    expect(await billing.getCustomer({ id: "org" })).toMatchObject({
+      name: "Resumed",
+      email: "a@example.com",
+    });
     expect(await (await send("cancel", "go")).json()).toEqual({ status: "scheduled" });
+    expect(await billing.getCustomer({ id: "org" })).toMatchObject({
+      name: "Ignored",
+      email: "a@example.com",
+    });
   } finally {
     await billing.close();
   }

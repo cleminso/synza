@@ -1,6 +1,6 @@
 /* Select retained offers that match the host's terms and accepted mappings. */
 import { Data, Effect, Option, Result } from "effect";
-import type { JazzError, JazzTransaction } from "jazz-tools/effect";
+import type { JazzError } from "jazz-tools/effect";
 
 import { SynzaError } from "#api/error.ts";
 import type { BillingReads } from "#jazz/billingTransaction.ts";
@@ -145,22 +145,6 @@ export const subscriptionVersion = Effect.fnUntraced(function* (
   const version = yield* findMatchingVersion(tx, tables, target);
   if (Option.isNone(version)) return yield* Effect.fail(new SynzaError("NOT_FOUND"));
   return version.value;
-});
-
-// @lat: [[catalog#Choose default Plans]]
-export const selectFreeDefaults = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: CatalogTables,
-  { entries }: Catalog,
-  explicit?: FreeOffer,
-) {
-  const offers: FreeOffer[] = explicit ? [explicit] : [];
-  for (const entry of entries) {
-    if (!entry.plan.default || entry.plan.group === explicit?.planVersion.groupId) continue;
-    const offer = yield* selectFreeOffer(tx, tables, entry);
-    if (Option.isSome(offer)) offers.push(offer.value);
-  }
-  return offers;
 });
 
 export const selectFreeOffer = Effect.fnUntraced(function* (

@@ -1,12 +1,10 @@
 /* Accept Customer profiles and coordinate provider synchronization and deletion. */
 import { Data, DateTime, Effect, Equal, Option, Record, Redacted, Result, Schema } from "effect";
-import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
+import type { JazzTransaction } from "jazz-tools/effect";
 
 import { notifyCustomer } from "#api/notifications.ts";
 import type { Handlers } from "#api/notifications.ts";
 import { defineOperation } from "#api/operation.ts";
-import type { FreeOffer } from "#catalog/offers.ts";
-import type { Catalog } from "#catalog/versions.ts";
 import { AcceptanceUnknown, billingTransaction } from "#jazz/billingTransaction.ts";
 import type { app, SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
 import type { BillingContext } from "#setup/context.ts";
@@ -27,20 +25,20 @@ const Upsert = Schema.Struct({
 export type CustomerInput = typeof Upsert.Type;
 export const decodeUpsert = customerInput(Upsert);
 
+type CustomerSetup = Pick<BillingContext, "db" | "tables" | "catalog"> & {
+  readonly on?: Handlers | undefined;
+  readonly provider: { readonly subscription: { readonly observations: Observations } };
+};
+
 // @lat: [[customer#Create or update a Customer]]
 export const upsertCustomer = defineOperation(decodeUpsert)(
   Effect.fn("upsertCustomer")(function* <E extends { readonly _tag: string }>(
-    ctx: Pick<BillingContext, "db" | "tables" | "catalog"> & {
-      readonly on?: Handlers | undefined;
-      readonly provider: {
-        readonly customer: Pick<CustomerProvider<E>, "sync">;
-        readonly subscription: { readonly observations: Observations };
-      };
+    ctx: CustomerSetup & {
+      readonly provider: { readonly customer: Pick<CustomerProvider<E>, "sync"> };
     },
     { upsertProviderCustomer, ...profile }: CustomerInput,
   ) {
-    const { customer, activated } = yield* acceptCustomer(ctx.db, ctx.tables, profile, ctx.catalog);
-    if (activated) yield* notifyCustomer(ctx, customer.id);
+    const customer = yield* acceptCustomer(ctx, profile, "upsert");
     if (upsertProviderCustomer) yield* ctx.provider.customer.sync(customer);
     return yield* publicCustomer(customer);
   }),
@@ -121,41 +119,55 @@ export const deleteCustomer = defineOperation(decodeCustomerId)(
 
 // @lat: [[customerLifecycle#Save acceptance]]
 export const acceptCustomer = Effect.fnUntraced(function* (
-  db: JazzDb,
-  tables: typeof app,
+  ctx: CustomerSetup,
   profile: Customer,
-  catalog: Catalog,
+  mode: "upsert" | "existing",
 ) {
+  const { db, tables, catalog } = ctx;
   const target = tables.synza_customer.where({ customerId: profile.id });
-  let boundId: string | undefined;
-  return yield* billingTransaction(db, (tx) =>
+  let found = false;
+  const { customer, activated } = yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
-      const current = yield* tx.one(target);
-      const previous = Option.getOrUndefined(current);
-      if (boundId !== undefined && previous?.id !== boundId) {
-        return yield* new CustomerConflict({ customerId: profile.id });
+      const previous = Option.getOrUndefined(yield* tx.one(target));
+      if (found && !previous) return yield* new CustomerConflict({ customerId: profile.id });
+      found = previous !== undefined;
+
+      if (previous) {
+        const fields = profileFields(profile, previous);
+        const customer = { ...previous, ...fields };
+        if (!Equal.equals(previous, customer))
+          yield* tx.update(tables.synza_customer, previous.id, fields);
+        return { customer, activated: false };
       }
-      // A retry may adopt a concurrent creation, but not a replacement Customer.
-      boundId = previous?.id;
-      return yield* saveProfile(tx, tables, profile, previous, catalog);
+      if (mode === "existing") return yield* new MissingCustomer({ customerId: profile.id });
+
+      const customer = yield* tx.insert(tables.synza_customer, {
+        customerId: profile.id,
+        ...profileFields(profile),
+      });
+      const recordedAt = yield* DateTime.nowAsDate;
+      yield* tx.insert(tables.synza_activity_log, {
+        kind: "customer.created",
+        customerId: customer.id,
+        recordedAt,
+        details: {},
+      });
+      const activated = yield* activateDefaults(tx, tables, catalog, customer.id, recordedAt);
+      return { customer, activated };
     }),
   ).pipe(
     Effect.catchTag("AcceptanceUnknown", (cause) =>
       Effect.fail(new UncertainSave({ customerId: profile.id, cause })),
     ),
   );
+  // @lat: [[webhook#When handlers run]]
+  if (activated) yield* notifyCustomer(ctx, customer.id);
+  return customer;
 });
 
 // @lat: [[customer#Create or update a Customer]]
-export const saveProfile = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: typeof app,
-  input: Customer,
-  previous: SynzaCustomer | undefined,
-  catalog: Catalog,
-  explicit?: FreeOffer,
-) {
-  const fields = {
+function profileFields(input: Customer, previous?: SynzaCustomer) {
+  return {
     name: (input.name ?? previous?.name) || null,
     email: (input.email ?? previous?.email) || null,
     metadata:
@@ -165,23 +177,7 @@ export const saveProfile = Effect.fnUntraced(function* (
           ? null
           : input.metadata,
   };
-  if (previous) {
-    const updated = { ...previous, ...fields };
-    if (!Equal.equals(previous, updated))
-      yield* tx.update(tables.synza_customer, previous.id, fields);
-    return { customer: updated, activated: false };
-  }
-  const customer = yield* tx.insert(tables.synza_customer, { customerId: input.id, ...fields });
-  const recordedAt = yield* DateTime.nowAsDate;
-  yield* tx.insert(tables.synza_activity_log, {
-    kind: "customer.created",
-    customerId: customer.id,
-    recordedAt,
-    details: {},
-  });
-  const defaults = yield* activateDefaults(tx, tables, catalog, customer.id, recordedAt, explicit);
-  return { customer, activated: defaults.size > 0, defaults };
-});
+}
 
 // @lat: [[customer#Delete a Customer]]
 const removeLocal = Effect.fnUntraced(function* <E>(

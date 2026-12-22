@@ -53,7 +53,7 @@ Activate [[catalog#Choose default Plans|eligible Free defaults]] as Subscription
 | Trigger | Result |
 | --- | --- |
 | Customer creation, including first use through Purchase or Portal | Assign matching published defaults. A missing match grants nothing and does not block creation. |
-| Creation with an explicit Free Start | Activate the selected Plan once. Apply other Groups' defaults. |
+| Explicit Free Start after creation | Read the accepted assignments. Selecting the assigned default is a no-op. A different eligible selection is a separate change. |
 | Creation with a paid Start | Keep any eligible Free default until paid activation, including during incomplete or abandoned Checkout. |
 | [Verified paid termination](subscription.md#cancel-and-move-to-free) | Resolve the Group's current default only if no scheduled Free target remains. |
 | Existing Customer Save, profile refresh or catalog publication | No automatic assignment. Use explicit Plan selection for existing Customers. |
@@ -237,14 +237,16 @@ Reusing a deleted public ID creates a new internal Customer record. Late results
 
 The host authenticates the Caller, selects the Customer and authorizes the commercial effect through [[billingApi#Customer resolution|identify]]. Identification itself makes no Synza writes.
 
-Before Customer changes or provider effects, match any supplied ID, approve destinations and apply the local checks available for the requested work. Resolve existing intent before applying new offer rules.
+Validate the request and destinations, authorize the initial action, match any supplied ID and validate the profile before any write. Then initialize or refresh the Customer before evaluating the requested Plan, Purchase or transition.
 
-| Admitted HTTP action | Missing Customer |
+| Authorized HTTP action | Missing Customer |
 | --- | --- |
-| Subscription Start, new Purchase (including a new `requestId`), Portal | Create with supplied profile and [[customer#Free defaults]]. |
-| Continuation, Cancel, Resume | Return `NOT_FOUND`. Never create to continue prior work. |
+| Subscribe, Purchase by `planId` (with or without `requestId`), Portal | Create with supplied profile and [[customer#Free defaults]]. |
+| Purchase by `purchaseId`, Cancel, Resume | Return `NOT_FOUND`. Never create to continue prior work. |
 
-For every admitted action, including continuation, Cancel and Resume, refresh supplied fields on an existing Customer under [[customer#Create or update a Customer]]. Neither resolution nor initialization requires a billing summary. Later provider failure does not undo accepted local changes.
+Refresh supplied fields on an existing Customer under [[customer#Create or update a Customer]]. Setup needs no billing summary. An unknown Plan, a missing Purchase, a denied additional permission or a provider failure does not undo accepted setup. A rejected Plan can therefore leave a Customer with Free access.
+
+Run the command for the accepted native Customer. If that Customer disappears, reject the command. Do not create another Customer or redirect the command to another owner.
 
 Trusted billing commands bypass `identify` and do not implicitly refresh profiles. See [[billingApi#Customer resolution]].
 

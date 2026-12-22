@@ -24,7 +24,7 @@ export const saveCustomer = Effect.fnUntraced(function* (
 ) {
   const { upsertProviderCustomer, ...profile } = yield* decodeUpsert(input);
   if (upsertProviderCustomer) return yield* Effect.die("Use upsertCustomer for provider sync");
-  return (yield* acceptCustomer(db, tables, profile, catalog)).customer;
+  return yield* acceptCustomer({ ...customerReadContext(db, tables), catalog }, profile, "upsert");
 });
 
 export const seedAllocation = Effect.fnUntraced(function* (

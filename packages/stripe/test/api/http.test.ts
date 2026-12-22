@@ -4,7 +4,7 @@ import { expect, expectTypeOf, it, vi } from "vitest";
 import { apiVersion, stripe } from "@synza/stripe";
 import type { StripeAuthenticationAction } from "@synza/stripe";
 import { createSynza, SynzaError } from "synza";
-import { plan } from "synza/catalog";
+import { feature, plan } from "synza/catalog";
 import { createSynzaClient } from "synza/client";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
@@ -13,6 +13,7 @@ import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "jso
 import { free } from "../../../synza/test/customer/free.ts";
 import { stripeClient } from "../customer/client.ts";
 import { customerWithDefault } from "../payment-method/card.ts";
+import { checkout } from "../subscription/fixture.ts";
 
 // @lat: [[billingApi#Client commands]]
 it("resolves the browser Customer through the mounted handler", async () => {
@@ -125,6 +126,7 @@ it("checks the mounted route, method, media type and command before identificati
       expect(await response.json()).toEqual({ code: "INVALID_INPUT", message: expect.any(String) });
     }
     expect(identify).not.toHaveBeenCalled();
+    expect(await billing.getCustomer(customer)).toBeNull();
   } finally {
     await billing.close();
   }
@@ -172,6 +174,7 @@ it("rejects missing identification and sanitizes host failures", async () => {
     }
     expect((await billing.handler(command("purchase"))).status).toBe(401);
     expect((await billing.handler(command("purchase", { planId: "denied" }))).status).toBe(403);
+    expect(await billing.getCustomer(customer)).toBeNull();
     for (const planId of ["other", "defect"]) {
       const failure = await billing.handler(command("purchase", { planId }));
       expect(failure.status).toBe(500);
@@ -204,10 +207,13 @@ it("does not let identify replace a mismatched Customer claim", async () => {
 });
 
 // @lat: [[customer#Identify HTTP requests]]
-it("rejects mismatches, denied destinations and unavailable offers without Customer changes", async () => {
-  const identify = vi.fn(() => ({ ...customer, name: "Acme" }));
+it("rejects mismatches and denied destinations before setup", async () => {
   const frontend = "https://app.example";
-  const billing = createSynza({ ...config, approvedRequestOrigins: [frontend], identify });
+  const billing = createSynza({
+    ...config,
+    approvedRequestOrigins: [frontend],
+    identify: () => customer,
+  });
   try {
     const mismatch = command("purchase", { ...selection, customerId: "other" });
     expect((await billing.handler(mismatch)).status).toBe(403);
@@ -215,16 +221,40 @@ it("rejects mismatches, denied destinations and unavailable offers without Custo
     expect((await billing.handler(denied)).status).toBe(403);
     expect(await billing.getCustomer(customer)).toBeNull();
     expect(await billing.getCustomer({ id: "other" })).toBeNull();
+  } finally {
+    await billing.close();
+  }
+});
+
+// @lat: [[customer#Identify HTTP requests]]
+it.each(["subscribe", "purchase"])("keeps setup for an unknown Plan on %s", async (action) => {
+  const profile = { ...customer, name: "Acme" };
+  const identify = vi.fn(() => profile);
+  const frontend = "https://app.example";
+  const updated = vi.fn();
+  const billing = createSynza({
+    ...config,
+    plans: [free],
+    approvedRequestOrigins: [frontend],
+    identify,
+    on: { "customer.updated": updated },
+  });
+  try {
+    await billing.publishCatalog({ approve: () => true });
     for (const allowedOrigin of [frontend, origin]) {
       const input = { ...selection, customerId: customer.id };
-      const request = command("purchase", input);
+      const request = command(action, input);
       request.headers.set("Cookie", "session=test");
       request.headers.set("Origin", allowedOrigin);
       const response = await billing.handler(request);
-      expect(identify).toHaveBeenLastCalledWith({ action: "purchase", input, request });
+      expect(identify).toHaveBeenLastCalledWith({ action, input, request });
       expect(request.bodyUsed).toBe(true);
       expect(response.status).toBe(404);
-      expect(await billing.getCustomer(customer)).toBeNull();
+      expect(await billing.getCustomer(customer)).toMatchObject({
+        ...profile,
+        subscriptions: [{ planId: free.id }],
+      });
+      expect(updated).toHaveBeenCalledTimes(1);
     }
   } finally {
     await billing.close();
@@ -232,7 +262,118 @@ it("rejects mismatches, denied destinations and unavailable offers without Custo
 });
 
 // @lat: [[customer#Identify HTTP requests]]
-it("creates only for an admitted Purchase and refreshes the original profile on continuation", async () => {
+it("requires an existing Customer for continuation, Cancel and Resume", async () => {
+  const { options, calls } = checkout();
+  const updated = vi.fn();
+  const billing = createSynza({
+    ...options,
+    storage: { type: "memory" },
+    identify: ({ action, input }) => {
+      if (action === "purchase") Object.assign(input, { purchaseId: undefined, planId: "other" });
+      return { ...customer, name: "Second" };
+    },
+    on: { "customer.updated": updated },
+  });
+  const missing = { purchaseId: "ce68ecfb-5888-49a2-9482-0a9c152bb324" };
+  try {
+    await billing.publishCatalog({ approve: () => true });
+    calls.length = 0;
+    for (const action of ["purchase", "cancel", "resume"]) {
+      const response = await billing.handler(
+        command(action, action === "purchase" ? missing : selection),
+      );
+      expect(response.status).toBe(404);
+      expect(await billing.getCustomer(customer)).toBeNull();
+    }
+    expect(updated).not.toHaveBeenCalled();
+    await billing.upsertCustomer({ ...customer, name: "First", email: "a@example.com" });
+    expect((await billing.handler(command("purchase", missing))).status).toBe(404);
+    expect(await billing.getCustomer(customer)).toMatchObject({
+      name: "Second",
+      email: "a@example.com",
+    });
+    expect(updated).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual([]);
+  } finally {
+    await billing.close();
+  }
+});
+
+// @lat: [[webhook#When handlers run]]
+it.each(["read", "select", "delete", "replace"])(
+  "observes setup handler changes before explicit Free selection: %s",
+  async (action) => {
+    const { options, calls } = checkout();
+    const other = plan({
+      id: "other",
+      group: "extra",
+      includes: [feature({ id: "flag", kind: "boolean" })()],
+    });
+    const jazz = createJazz({ app, permissions, store: memory() });
+    const observed: string[][] = [];
+    let originalId: string | undefined;
+    let completed = false;
+    const billing = createSynza({
+      ...options,
+      plans: [...options.plans, other],
+      storage: { type: "host", load: () => ({ jazz, app }) },
+      identify: () => customer,
+      on: {
+        "customer.updated": async () => {
+          const saved = await billing.getCustomer(customer);
+          observed.push(saved?.subscriptions.map((row) => row.planId).sort() ?? []);
+          if (observed.length !== 1) return;
+          if (action === "delete" || action === "replace") {
+            originalId = (await jazz.db.all(app.synza_customer))[0].id;
+            await billing.deleteCustomer(customer);
+            if (action === "replace")
+              await billing.upsertCustomer({ ...customer, name: "Replacement" });
+          }
+          if (action === "select")
+            await billing.subscribe({ customerId: customer.id, planId: other.id });
+          completed = true;
+        },
+      },
+    });
+    try {
+      await billing.publishCatalog({ approve: () => true });
+      calls.length = 0;
+      const response = await billing.handler(command("subscribe", { planId: other.id }));
+      const deleted = action === "delete";
+      expect(completed).toBe(true);
+      if (action === "replace") {
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({ code: "CONFLICT" });
+        expect(observed).toEqual([["free"], ["free"]]);
+        const owners = await jazz.db.all(app.synza_customer);
+        expect(owners).toMatchObject([{ customerId: customer.id, name: "Replacement" }]);
+        expect(owners[0].id).not.toBe(originalId);
+        const assignments = await jazz.db.all(app.synza_subscription);
+        expect(assignments).toMatchObject([{ customerId: owners[0].id, phase: "accepted" }]);
+        expect(await jazz.db.all(app.synza_entitlement)).toMatchObject([
+          { customerId: owners[0].id, subscriptionId: assignments[0].id, balance: 10n },
+        ]);
+        expect(calls).toEqual([]);
+        return;
+      }
+      expect(observed).toEqual(deleted ? [["free"]] : [["free"], ["free", "other"]]);
+      expect(response.status).toBe(deleted ? 409 : 200);
+      if (deleted) expect(await response.json()).toMatchObject({ code: "CONFLICT" });
+      expect(await jazz.db.all(app.synza_customer)).toHaveLength(deleted ? 0 : 1);
+      expect(await jazz.db.all(app.synza_subscription)).toHaveLength(deleted ? 0 : 2);
+      expect(await jazz.db.all(app.synza_entitlement)).toHaveLength(deleted ? 0 : 2);
+      const activations = app.synza_activity_log.where({ kind: "subscription.activated" });
+      expect(await jazz.db.all(activations)).toHaveLength(deleted ? 1 : 2);
+      expect(calls).toEqual([]);
+    } finally {
+      await billing.close();
+      await jazz.close();
+    }
+  },
+);
+
+// @lat: [[customer#Identify HTTP requests]]
+it("keeps setup across rejected quantity, provider failure and Purchase retries", async () => {
   let name = "First";
   let creates = 0;
   let charges = 0;
@@ -295,32 +436,32 @@ it("creates only for an admitted Purchase and refreshes the original profile on 
   });
   const send = (body: object) => billing.handler(command("purchase", body));
   const intent = { planId: "pack", requestId: "one" };
-  const missing = { purchaseId: "ce68ecfb-5888-49a2-9482-0a9c152bb324" };
   try {
     await billing.publishCatalog({ approve: () => true });
-    expect((await send(missing)).status).toBe(404);
-    expect(await billing.getCustomer(customer)).toBeNull();
     expect((await send({ ...intent, quantity: 500_000 })).status).toBe(400);
     expect(creates).toBe(0);
-    expect(await billing.getCustomer(customer)).toBeNull();
-    expect(await jazz.db.all(app.synza_subscription)).toEqual([]);
-    expect(await jazz.db.all(app.synza_entitlement)).toEqual([]);
-    expect(await jazz.db.all(app.synza_activity_log)).toEqual([]);
-    expect(setups).toEqual([]);
-    expect(await (await send(intent)).json()).toMatchObject({ code: "OUTCOME_UNKNOWN" });
+    expect(charges).toBe(0);
+    expect(await jazz.db.all(app.synza_purchase)).toEqual([]);
+    expect(await billing.getCustomer(customer)).toMatchObject({ name, email: "a@example.com" });
+    expect(await jazz.db.all(app.synza_subscription)).toHaveLength(1);
+    expect(await jazz.db.all(app.synza_entitlement)).toHaveLength(1);
+    const activity = await jazz.db.all(app.synza_activity_log);
+    expect(activity.map((row) => row.kind).sort()).toEqual([
+      "customer.created",
+      "subscription.activated",
+    ]);
     // @lat: [[customer#Free defaults]]
     expect(setups).toEqual(["free"]);
     const usage = { customerId: customer.id, featureId: "credits" };
     expect(await billing.report(usage)).toEqual({ success: true, consumed: 1n });
     const assignments = await jazz.db.all(app.synza_subscription);
     const grants = await jazz.db.all(app.synza_entitlement);
+    expect(await (await send(intent)).json()).toMatchObject({ code: "OUTCOME_UNKNOWN" });
     expect(await billing.getCustomer(customer)).toMatchObject({ name, email: "a@example.com" });
     expect(charges).toBe(0);
     expect((await send(intent)).status).toBe(200);
     expect(await billing.getCustomer(customer)).toMatchObject({ name, email: "a@example.com" });
     name = "Second";
-    expect((await send(missing)).status).toBe(404);
-    expect(await billing.getCustomer(customer)).toMatchObject({ name: "First" });
     for (const body of [intent, { purchaseId: payment.metadata.synza_purchase_id }]) {
       name += "!";
       expect((await send(body)).status).toBe(200);

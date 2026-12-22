@@ -76,63 +76,64 @@ type PaidSelection<Action, E> = Effect.Effect<
 export interface Agreement {
   readonly assignmentId: string;
   readonly customerId: string;
+  readonly interval: string | null;
+  readonly intervalCount: number | null;
+  readonly cutoff: number | undefined;
+  readonly replacementId: string | undefined;
   readonly selection: {
     readonly current: { readonly id: string; readonly phase: "pending" | "scheduled" } | undefined;
-    readonly requestedVersionId: string | undefined;
+    readonly requested: { readonly id: string; readonly planId: string } | undefined;
   };
-  readonly notify: Notify;
 }
 
-/** Capture the binding in the admission transaction. Run the request only after acceptance. */
-type Renewal = Effect.Effect<Effect.Effect<RenewalEvidence, Failure | SynzaError>, Failure>;
+type Renewal<E> = Effect.Effect<RenewalEvidence | { changed: string; failure: E }, E>;
 
+export type ChangeSource = Agreement & { readonly priceId: string | undefined };
 export type { ReplacementTerms };
 
 export type StartRoute =
   | { readonly route: "direct" }
   | { readonly route: "checkout"; readonly destinations: CheckoutDestinations };
 
-export interface SubscriptionProvider<Action = PaymentAction> {
-  readonly replace: (
-    tx: JazzTransaction,
-    assignmentId: string,
-    customerId: string,
-    target: ReplacementTerms,
-  ) => Effect.Effect<PaidSelection<Action>, Failure>;
+export interface ReservedStart {
+  readonly selectionId: string;
+  readonly owner: CustomerAssociation;
+  readonly priceId: string;
+  readonly route: StartRoute;
+}
+
+export interface SubscriptionProvider<Action = PaymentAction, E extends Failure = Failure> {
+  readonly upgrade: (
+    source: ChangeSource,
+    target: ReplacementTerms & { timing: "immediate" },
+  ) => PaidSelection<Action, E>;
+  readonly scheduleChange: (
+    source: ChangeSource,
+    target: ReplacementTerms & { timing: "periodEnd" },
+  ) => PaidSelection<Action, E>;
   readonly continueChange: (
-    tx: JazzTransaction,
     assignmentId: string,
     customerId: string,
     selectionId: string,
     timing: ReplacementTerms["timing"],
-  ) => Effect.Effect<PaidSelection<Action>, Failure>;
-  readonly cancel: (tx: JazzTransaction, agreement: Agreement) => Renewal;
-  readonly resume: (
-    tx: JazzTransaction,
-    agreement: Agreement,
-    replacementTiming?: ReplacementTerms["timing"],
-  ) => Renewal;
+  ) => PaidSelection<Action, E>;
+  readonly cancel: (agreement: Agreement) => Renewal<E>;
+  readonly resume: (agreement: Agreement) => Renewal<E>;
+  readonly withdraw: (agreement: Agreement, timing: ReplacementTerms["timing"]) => Renewal<E>;
   readonly hasPendingMutation: (
     tx: JazzTransaction,
     assignmentId: string,
     customerId: string,
-  ) => Effect.Effect<boolean, Failure>;
-  readonly canStartDirect: (customer: string) => Effect.Effect<boolean, Failure>;
-  readonly bindStart: (
-    tx: JazzTransaction,
-    selectionId: string,
-    owner: CustomerAssociation,
-    priceId: string,
-    route: StartRoute,
-  ) => Effect.Effect<PaidSelection<Action>, Failure>;
-  readonly continueStart: (
-    tx: JazzTransaction,
-    selectionId: string,
-    customerId: string,
-  ) => Effect.Effect<PaidSelection<Action>, Failure>;
-  readonly observations: Observations;
+  ) => Effect.Effect<boolean, E>;
+  readonly canStartDirect: (customer: string) => Effect.Effect<boolean, E>;
+  readonly supportsCurrency: (currency: string, existing: string) => boolean;
+  readonly bindStart: (tx: JazzTransaction, start: ReservedStart) => Effect.Effect<void, E>;
+  readonly start: (start: ReservedStart) => PaidSelection<Action, E>;
+  readonly continueStart: (selectionId: string, customerId: string) => PaidSelection<Action, E>;
+  readonly observations: Observations<E>;
 }
 export interface RenewalEvidence {
+  readonly sourcePriceId?: string | undefined;
   readonly changed: string | undefined;
   readonly outcome: "end" | "clear" | "terminated" | "unknown" | "refused";
 }

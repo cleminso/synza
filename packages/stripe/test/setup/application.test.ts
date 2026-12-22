@@ -107,9 +107,43 @@ it("assigns only enabled defaults and allows explicit selection of the others", 
   }
 });
 
+// @lat: [[customer#Identify HTTP requests]]
+it("keeps the authorized profile without backfilling defaults after publication", async () => {
+  const billing = createSynza({
+    ...options,
+    plans: [free],
+    storage: { type: "memory" },
+    identify: () => ({ id: customerId, name: "First" }),
+  });
+  try {
+    const response = await billing.handler(
+      new Request("https://shop.test/synza/api/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ planId: free.id }),
+      }),
+    );
+    expect(response.status).toBe(404);
+    expect(await billing.getCustomer({ id: customerId })).toMatchObject({
+      name: "First",
+      subscriptions: [],
+      entitlements: [],
+    });
+    await billing.publishCatalog({ approve: () => true });
+    await billing.upsertCustomer({ id: customerId });
+    expect(await billing.getCustomer({ id: customerId })).toMatchObject({
+      name: "First",
+      subscriptions: [],
+      entitlements: [],
+    });
+  } finally {
+    await billing.close();
+  }
+});
+
 // @lat: [[customer#Free defaults]]
 // @lat: [[authorization#Host boundary]]
-it("authorizes Free selection before profile writes and assigns the selected default only once", async () => {
+it("authorizes setup before profile writes and assigns the selected default only once", async () => {
   const other = plan({
     id: "other",
     group: "main",
@@ -145,7 +179,6 @@ it("authorizes Free selection before profile writes and assigns the selected def
     );
   const target = { planId: other.id };
   try {
-    assert.strictEqual((await send(target)).status, 404);
     await billing.publishCatalog({ approve: () => true });
     for (const body of [
       { planId: "denied" },
@@ -160,14 +193,11 @@ it("authorizes Free selection before profile writes and assigns the selected def
     assert.lengthOf(await jazz.db.all(app.synza_subscription), 2);
     await billing.report(usage);
     name = "Changed";
-    for (const invalid of [
-      { interval: "month" },
-      { intervalCount: 1 },
-      { forceCheckout: true },
-      { timing: "periodEnd" },
-    ])
-      assert.strictEqual((await send({ ...target, ...invalid })).status, 400);
+    assert.strictEqual((await send({ ...target, timing: "periodEnd" })).status, 400);
     assert.strictEqual((await billing.getCustomer({ id: customerId }))?.name, "First");
+    for (const invalid of [{ interval: "month" }, { intervalCount: 1 }, { forceCheckout: true }])
+      assert.strictEqual((await send({ ...target, ...invalid })).status, 400);
+    assert.strictEqual((await billing.getCustomer({ id: customerId }))?.name, name);
     assert.strictEqual((await send(target)).status, 200);
     assert.strictEqual((await billing.getCustomer({ id: customerId }))?.name, name);
     assert.deepStrictEqual((await billing.check(usage)).balance, { remaining: 1n });

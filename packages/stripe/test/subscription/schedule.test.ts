@@ -1,5 +1,5 @@
-import { expect, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { assert, expect, it } from "@effect/vitest";
+import { Effect, Latch } from "effect";
 import { TestClock } from "effect/testing";
 import { createJazz, memory } from "jazz-tools/backend";
 import type Stripe from "stripe";
@@ -14,7 +14,7 @@ import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "jso
 import { publishCatalog } from "../../../synza/src/catalog/publication.ts";
 import { prepareCatalog } from "../../../synza/src/catalog/versions.ts";
 import { report, check } from "../../../synza/src/entitlement/usage.ts";
-import { executeSubscribe } from "../../../synza/src/subscription/operations.ts";
+import { subscribe } from "../../../synza/src/subscription/subscribe.ts";
 import { saveCustomer } from "../../../synza/test/customer/save.ts";
 import { authorityClients } from "../../../synza/test/jazz/authority.ts";
 import { beforeFirstCommit } from "../../../synza/test/jazz/beforeFirstCommit.ts";
@@ -26,6 +26,8 @@ import {
   plus,
   setupPlanChange,
   simulateReplacement,
+  authorityContext,
+  origin,
 } from "./fixture.ts";
 
 const source = { customerId: "org", planId: "go" };
@@ -33,7 +35,7 @@ const annual = { customerId: "org", planId: "plus", interval: "year" } as const;
 const quarterly = { ...annual, interval: "month", intervalCount: 3 } as const;
 const canceled = { status: "scheduled" };
 const resumed = { status: "accepted" };
-const scheduled = { status: "scheduled", paymentUrl: null };
+const scheduled = { status: "scheduled", paymentUrl: null } as const;
 const boundary = 2000000000;
 const get = "GET /v1/subscriptions/sub_one";
 const migrate = "POST /v1/subscription_schedules";
@@ -212,6 +214,81 @@ it("ignores historical timing when reselecting a scheduled replacement after act
     await close();
   }
 });
+
+// @lat: [[authorization#Host boundary]]
+it.each(["cycle", "Free occurrence"])(
+  "rejects stale HTTP approval after a different %s on the same assignment",
+  async (change) => {
+    const { billing, jazz, options, original, calls, apply, close } = await setup(quarterly);
+    const entered = Latch.makeUnsafe();
+    const release = Latch.makeUnsafe();
+    const browser = createSynza({
+      ...options,
+      plans: [...options.plans, plus],
+      storage: { type: "host", load: () => ({ jazz, app }) },
+      identify: async ({ action }) => {
+        if (action === "cancel") {
+          entered.openUnsafe();
+          await Effect.runPromise(release.await);
+          return { id: "org", name: "Ignored" };
+        }
+        return { id: "org", name: "Selected" };
+      },
+    });
+    const free = { customerId: "org", planId: "free" };
+    const selections = () => jazz.db.all(app.synza_subscription);
+    const grants = () => jazz.db.all(app.synza_entitlement);
+    const scheduledFree = () => jazz.db.all(app.synza_subscription.where({ phase: "scheduled" }));
+    try {
+      await billing.upsertCustomer({ id: "org", name: "Original" });
+      if (change === "Free occurrence") expect(await billing.subscribe(free)).toEqual(scheduled);
+      const [prior] = await scheduledFree();
+      const response = browser.handler(
+        new Request(`${origin}/synza/api/subscribe`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ planId: "free" }),
+        }),
+      );
+      await Promise.race([
+        Effect.runPromise(entered.await),
+        response.then(() => {
+          throw Error("Expected cancellation approval");
+        }),
+      ]);
+      // @lat: [[customer#Identify HTTP requests]]
+      expect((await billing.getCustomer({ id: "org" }))?.name).toBe("Selected");
+      if (change === "cycle") {
+        expect(await billing.subscribe(annual)).toEqual(scheduled);
+        apply();
+        expect(await billing.subscribe(annual)).toEqual(accepted);
+      } else {
+        expect(await billing.resume({ customerId: "org", planId: "plus" })).toEqual(resumed);
+        expect(await billing.subscribe(free)).toEqual(scheduled);
+        const [next] = await scheduledFree();
+        expect(next.id).not.toBe(prior.id);
+        expect(next.boundaryAt).toEqual(prior.boundaryAt);
+      }
+      const before = await selections();
+      expect(before.find((row) => row.id === original)).toMatchObject({
+        endedAt: null,
+        billingInterval: change === "cycle" ? "year" : "month",
+      });
+      const balances = await grants();
+      calls.length = 0;
+      release.openUnsafe();
+      expect((await response).status).toBe(409);
+      expect(calls).toEqual([]);
+      expect(await selections()).toEqual(before);
+      expect(await grants()).toEqual(balances);
+      expect((await billing.getCustomer({ id: "org" }))?.name).toBe("Selected");
+    } finally {
+      release.openUnsafe();
+      await browser.close();
+      await close();
+    }
+  },
+);
 
 // @lat: [[subscription#Change the billing cycle]]
 it("requires a ready choice on the assigned version, even without a Group", async () => {
@@ -617,6 +694,69 @@ it("preserves restrictions despite ambiguous scheduled terms, then grants once o
   }
 });
 
+// @lat: [[subscription#Change the billing cycle]]
+it.effect.each(["setup", "selection"])(
+  "accepts the requested cycle applied to the same assignment during %s",
+  (stage) =>
+    Effect.gen(function* () {
+      const { left, right } = yield* authorityClients({ app, permissions });
+      yield* TestClock.setTime((boundary - 600) * 1000);
+      const fixture = checkout();
+      fixture.item.current_period_end = boundary;
+      fixture.item.price.id = "price_plus";
+      const catalog = prepareCatalog([go, plus], "usd");
+      const ctx = authorityContext(right, catalog, fixture.options);
+      yield* publishCatalog(ctx, { approve: () => true });
+      yield* saveCustomer(left, app, { id: "org" });
+      assert.deepEqual(yield* subscribe(ctx, quarterly), accepted);
+      const { apply, original } = simulateSchedule(fixture);
+      const winner = Effect.gen(function* () {
+        ctx.identify = () => ({ id: "org", name: "Winner", email: "winner@example.com" });
+        assert.deepEqual(
+          yield* subscribe.execute(
+            ctx,
+            new Request(`${origin}/synza/api/subscribe`, { method: "POST" }),
+            annual,
+          ),
+          scheduled,
+        );
+        apply();
+        yield* TestClock.setTime((boundary + 1) * 1000);
+        assert.deepEqual(yield* subscribe(ctx, annual), accepted);
+        fixture.calls.length = 0;
+      });
+      const retry = authorityContext(beforeFirstCommit(left, winner), catalog, fixture.options);
+      retry.identify = ({ action }) =>
+        action === "subscribe" ? { id: "org", name: "Retry" } : null;
+      assert.deepEqual(
+        yield* stage === "selection"
+          ? subscribe(retry, annual)
+          : subscribe.execute(
+              retry,
+              new Request(`${origin}/synza/api/subscribe`, { method: "POST" }),
+              annual,
+            ),
+        accepted,
+      );
+      assert.deepInclude((yield* left.all(app.synza_customer))[0], {
+        name: stage === "setup" ? "Retry" : "Winner",
+        email: "winner@example.com",
+      });
+      assert.deepStrictEqual(fixture.calls, []);
+      const assignments = yield* left.all(app.synza_subscription.where({ phase: "accepted" }));
+      assert.lengthOf(assignments, 1);
+      assert.deepInclude(assignments[0], {
+        id: original,
+        billingInterval: "year",
+        billingIntervalCount: 1,
+      });
+      assert.lengthOf(
+        yield* left.all(app.synza_activity_log.where({ kind: "subscription.cycle_changed" })),
+        1,
+      );
+    }),
+);
+
 // @lat: [[allowance#Reset and lifecycle ordering]]
 it.effect("serializes Report with delayed scheduled activation across Jazz clients", () =>
   Effect.gen(function* () {
@@ -627,31 +767,16 @@ it.effect("serializes Report with delayed scheduled activation across Jazz clien
     item.current_period_end = boundary;
     const plans = [go, plus];
     const catalog = prepareCatalog(plans, "usd");
-    const provider = options.provider.connect(right, app, catalog);
-    const ctx = {
-      db: right,
-      tables: app,
-      catalog,
-      provider,
-      destinations: { approvedReturnOrigins: [], returnUrlBase: undefined },
-    };
-    yield* publishCatalog(
-      {
-        ...ctx,
-
-        storage: { type: "host", appId: "test" },
-        destination: options.provider.destination,
-      },
-      { approve: () => true },
-    );
+    const ctx = authorityContext(right, catalog, options);
+    yield* publishCatalog(ctx, { approve: () => true });
     yield* saveCustomer(left, app, { id: "org" });
-    expect(yield* executeSubscribe(ctx, { ...source, intervalCount: 3 })).toEqual(accepted);
+    assert.deepEqual(yield* subscribe(ctx, { ...source, intervalCount: 3 }), accepted);
     const { apply, original } = simulateSchedule(fixture);
-    expect(yield* executeSubscribe(ctx, annual)).toEqual(scheduled);
-    expect((yield* report({ db: left, tables: app, plans }, usage)).success).toBe(true);
+    assert.deepEqual(yield* subscribe(ctx, annual), scheduled);
+    assert.isTrue((yield* report({ db: left, tables: app, plans }, usage)).success);
     apply();
     yield* TestClock.setTime((boundary + 1) * 1000);
-    const compete = executeSubscribe(ctx, annual).pipe(
+    const compete = subscribe(ctx, annual).pipe(
       Effect.map((result) => {
         expect(result).toEqual(accepted);
       }),

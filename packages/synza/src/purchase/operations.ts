@@ -6,16 +6,12 @@ import { commands } from "#api/commands.ts";
 import { approve, approveCheckout } from "#api/destinations.ts";
 import type { CheckoutDestinations, Destinations } from "#api/destinations.ts";
 import { defineEndpoint } from "#api/http.ts";
-import { notifyCustomer } from "#api/notifications.ts";
-import type { Handlers } from "#api/notifications.ts";
 import { defineOperation } from "#api/operation.ts";
 import { pageResult, readPage } from "#api/pagination.ts";
 import { selectPurchaseOffer } from "#catalog/offers.ts";
 import type { PurchaseOffer } from "#catalog/offers.ts";
 import type { CatalogProvider } from "#catalog/publication.ts";
-import { saveProfile } from "#customer/operations.ts";
 import { requireCustomerId } from "#customer/read.ts";
-import type { Customer } from "#customer/read.ts";
 import { AcceptanceUnknown, billingTransaction } from "#jazz/billingTransaction.ts";
 import type {
   SynzaCustomer,
@@ -24,7 +20,6 @@ import type {
   SynzaPurchaseInteraction,
 } from "#jazz/bindings/jazz.generated.ts";
 import type { BillingContext } from "#setup/context.ts";
-import type { Observations } from "#subscription/read.ts";
 
 import { acceptPayment } from "./acceptance.ts";
 import type { PaymentEvidence, PaymentState } from "./acceptance.ts";
@@ -83,10 +78,8 @@ type PurchaseResources<Action, E> = Pick<
   BillingContext,
   "db" | "tables" | "catalog" | "destinations"
 > & {
-  readonly on?: Handlers | undefined;
   readonly provider: {
     readonly catalog: Pick<CatalogProvider, "mappings">;
-    readonly subscription: { readonly observations: Observations };
     readonly purchase: PurchaseProvider<Action, E>;
   };
 };
@@ -104,7 +97,7 @@ export const purchase = Object.assign(
     command: commands.purchase,
     input: Input.readRequest,
     execute: (ctx, input, { destinations, caller }) =>
-      executePurchase(ctx, input, destinations, caller.profile),
+      executePurchase(ctx, input, destinations, caller.customer.id),
   }),
 );
 
@@ -112,9 +105,9 @@ const executePurchase = Effect.fnUntraced(function* <Action, E>(
   ctx: PurchaseResources<Action, E>,
   input: Command,
   destinations: Option.Option<CheckoutDestinations>,
-  profile?: Customer,
+  nativeId?: string,
 ) {
-  const work = yield* preparePurchase(ctx, input, destinations, profile);
+  const work = yield* preparePurchase(ctx, input, destinations, nativeId);
   if (!work.payment) return accepted(work.purchaseId);
   const result = work.payment.pipe(
     Effect.flatMap((evidence) =>
@@ -133,36 +126,32 @@ const preparePurchase = Effect.fnUntraced(function* <Action, E>(
   ctx: PurchaseResources<Action, E>,
   input: Command,
   destinations: Option.Option<CheckoutDestinations>,
-  profile: Customer | undefined,
+  nativeId: string | undefined,
 ) {
-  const { db, tables, catalog, provider } = ctx;
+  const { db, tables, provider } = ctx;
   const { customerId } = input;
-  // A retry may observe a replacement Customer. Never redirect the call.
-  let nativeId: string | undefined;
   let captured: { offer: PurchaseOffer; route: PaymentRoute } | undefined;
   let attemptedId: string | undefined;
   const prepare = billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       attemptedId = undefined;
-      const current = yield* tx.one(tables.synza_customer.where({ customerId }));
-      const existing = Option.getOrUndefined(current);
-      nativeId ??= existing?.id;
-      if (existing?.id !== nativeId) return yield* new Errors.ChangedCustomer({ customerId });
-      if (!existing && (!profile || "purchaseId" in input)) {
+      const owner = Option.getOrUndefined(
+        yield* tx.one(tables.synza_customer.where({ customerId })),
+      );
+      // Bind trusted calls on first read. HTTP setup already bound its owner.
+      nativeId ??= owner?.id;
+      if (owner?.id !== nativeId) return yield* new Errors.ChangedCustomer({ customerId });
+      if (!owner) {
         return yield* new Errors.PurchaseResourceNotFound({
           reason: { _tag: "Customer", customerId },
         });
       }
-      // @lat: [[customer#Identify HTTP requests]]
-      if (existing && ("purchaseId" in input || input.requestId)) {
+      if ("purchaseId" in input || input.requestId) {
         const key =
           "purchaseId" in input ? { id: input.purchaseId } : { requestId: input.requestId };
-        const row = yield* tx.one(tables.synza_purchase.where({ customerId: existing.id, ...key }));
-        if (Option.isSome(row)) {
-          const work = yield* resume(tx, tables, provider.purchase, row.value, input);
-          if (profile && !captured) yield* saveProfile(tx, tables, profile, existing, catalog);
-          return work;
-        }
+        const row = yield* tx.one(tables.synza_purchase.where({ customerId: owner.id, ...key }));
+        if (Option.isSome(row))
+          return yield* resume(tx, tables, provider.purchase, row.value, input);
       }
       if ("purchaseId" in input)
         return yield* new Errors.PurchaseResourceNotFound({
@@ -177,17 +166,11 @@ const preparePurchase = Effect.fnUntraced(function* <Action, E>(
         new Input.InvalidPurchaseInput({ reason: { _tag: "CheckoutDestinations", customerId } });
       if (interaction === "hosted" && Option.isNone(destinations))
         return yield* missingDestinations();
-      const saved =
-        profile && !captured
-          ? yield* saveProfile(tx, tables, profile, existing, catalog)
-          : undefined;
-      const owner = saved?.customer ?? Option.getOrThrow(current);
-      const activatedOwner = saved?.activated ? owner.id : undefined;
       const amount = offer.amountCents * quantity;
       const route =
         captured?.route ??
         (yield* provider.purchase.selectRoute(tx, owner, interaction, destinations, amount));
-      if ("prerequisite" in route) return { ...route, offer, ownerId: owner.id, activatedOwner };
+      if ("prerequisite" in route) return { ...route, offer };
       // @lat: [[purchase#Payment interaction]]
       if (route.route === "unavailable") {
         if (interaction !== "unattended") return yield* missingDestinations();
@@ -214,7 +197,7 @@ const preparePurchase = Effect.fnUntraced(function* <Action, E>(
       };
       const { payment } = yield* provider.purchase.bind(tx, terms, offer.priceId, route);
       attemptedId = purchaseId;
-      return { purchaseId, payment, inclusions: offer.inclusions, activatedOwner };
+      return { purchaseId, payment, inclusions: offer.inclusions };
     }),
   ).pipe(
     Effect.mapError((error) =>
@@ -229,11 +212,7 @@ const preparePurchase = Effect.fnUntraced(function* <Action, E>(
     ),
   );
   let work = yield* prepare;
-  if ("activatedOwner" in work && work.activatedOwner)
-    yield* notifyCustomer(ctx, work.activatedOwner);
   while ("prerequisite" in work) {
-    // Published terms and mappings are retained. Only identity and request ownership can change.
-    nativeId = work.ownerId;
     captured = { offer: work.offer, route: yield* work.prerequisite };
     work = yield* prepare;
   }

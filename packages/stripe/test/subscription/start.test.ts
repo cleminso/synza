@@ -2,8 +2,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { expect, it } from "@effect/vitest";
-import { Effect, Logger, Option } from "effect";
+import { assert, expect, it } from "@effect/vitest";
+import { Effect, Logger } from "effect";
 import { TestClock } from "effect/testing";
 import { createJazz, memory, sqlite } from "jazz-tools/backend";
 import { Jazz, JazzError } from "jazz-tools/effect";
@@ -17,14 +17,58 @@ import { createSynza as scoped } from "synza/effect";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 
+import { publishCatalog } from "../../../synza/src/catalog/publication.ts";
 import { acceptVersion, prepareCatalog } from "../../../synza/src/catalog/versions.ts";
-import { executeSubscribe } from "../../../synza/src/subscription/operations.ts";
+import { subscribe } from "../../../synza/src/subscription/subscribe.ts";
 import { saveCustomer } from "../../../synza/test/customer/save.ts";
 import { authorityClients } from "../../../synza/test/jazz/authority.ts";
 import { beforeFirstCommit } from "../../../synza/test/jazz/beforeFirstCommit.ts";
-import { checkout, input, usage, accepted, origin, go } from "./fixture.ts";
+import { authorityContext, checkout, input, usage, accepted, origin, go } from "./fixture.ts";
 
 const direct = { customerId: "org", planId: "go", intervalCount: 3 } as const;
+
+// @lat: [[subscription#Pending payments and unknown outcomes]]
+it.effect.each(["setup", "selection"])("joins the winning Checkout during %s", (stage) =>
+  Effect.gen(function* () {
+    const { left, right } = yield* authorityClients({ app, permissions });
+    const { options, calls, session } = checkout();
+    const catalog = prepareCatalog(options.plans, "usd");
+    yield* publishCatalog(authorityContext(right, catalog, options), { approve: () => true });
+    const select = (db: JazzDb) => {
+      const ctx = authorityContext(db, catalog, options);
+      ctx.identify = ({ action }) => (action === "subscribe" ? { id: "org" } : null);
+      return subscribe.execute(
+        ctx,
+        new Request(`${origin}/synza/api/subscribe`, { method: "POST" }),
+        input,
+      );
+    };
+    const open = { status: "interaction_required", paymentUrl: session.url } as const;
+    const winner = select(right).pipe(
+      Effect.map((result) => {
+        assert.deepEqual(result, open);
+      }),
+    );
+    const db = beforeFirstCommit(left, winner);
+    if (stage === "selection") {
+      yield* saveCustomer(left, app, { id: "org" }, catalog);
+      assert.deepEqual(yield* subscribe(authorityContext(db, catalog, options), input), open);
+    } else assert.deepEqual(yield* select(db), open);
+    assert.lengthOf(
+      calls.filter((call) => call === "POST /v1/checkout/sessions"),
+      1,
+    );
+    const sources = yield* left.all(app.synza_subscription.where({ phase: "accepted" }));
+    assert.lengthOf(sources, 1);
+    const [source] = sources;
+    const pending = yield* left.all(app.synza_subscription.where({ phase: "pending" }));
+    assert.lengthOf(pending, 1);
+    assert.deepInclude(pending[0], {
+      id: session.client_reference_id,
+      sourceAssignmentId: source.id,
+    });
+  }),
+);
 
 // @lat: [[subscription#Change currency]]
 // @lat: [[stripe#Currency changes]]
@@ -224,8 +268,18 @@ it("keeps initial Free access and accepts Checkout once across command and deliv
     );
   try {
     await billing.publishCatalog({ approve: () => true });
-    expect((await send({ ...input, intervalCount: undefined })).status).toBe(400);
+    // @lat: [[customer#Identify HTTP requests]]
+    calls.length = 0;
+    expect((await send({ ...input, intervalCount: 0 })).status).toBe(400);
     expect(await billing.getCustomer({ id: "org" })).toBeNull();
+    expect(notices).toEqual([]);
+    expect((await send({ ...input, intervalCount: undefined })).status).toBe(400);
+    expect(await billing.getCustomer({ id: "org" })).toMatchObject({
+      subscriptions: [{ planId: "free" }],
+    });
+    expect((await billing.check(usage)).balance).toEqual({ remaining: 10n });
+    expect(notices).toEqual(["customer.updated"]);
+    expect(calls).toEqual([]);
     const open = { status: "interaction_required", paymentUrl: session.url };
     expect(await (await send(input)).json()).toEqual(open);
     expect(Object.fromEntries(state.request)).toMatchObject({
@@ -312,20 +366,11 @@ it.effect.each(["same", "group", "currency"] as const)(
         }),
       );
       const start = (db: JazzDb, competing: boolean) =>
-        executeSubscribe(
-          {
-            db,
-            tables: app,
-            catalog: competing ? other : catalog,
-            on: undefined,
-            destinations: { approvedReturnOrigins: [origin], returnUrlBase: undefined },
-            provider: options.provider.connect(db, app, competing ? other : catalog),
-          },
-          { ...input, planId: competing ? competitor.id : go.id },
-          undefined,
-          Option.some(input),
-        );
-      const open = { status: "interaction_required", paymentUrl: session.url };
+        subscribe(authorityContext(db, competing ? other : catalog, options), {
+          ...input,
+          planId: competing ? competitor.id : go.id,
+        });
+      const open = { status: "interaction_required", paymentUrl: session.url } as const;
       const first = start(
         beforeFirstCommit(
           left,

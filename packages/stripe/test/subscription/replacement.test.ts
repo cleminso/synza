@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 
 import { createSynza } from "synza";
@@ -10,7 +10,7 @@ import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "jso
 import { publishCatalog } from "../../../synza/src/catalog/publication.ts";
 import { prepareCatalog } from "../../../synza/src/catalog/versions.ts";
 import { report, check } from "../../../synza/src/entitlement/usage.ts";
-import { executeSubscribe } from "../../../synza/src/subscription/operations.ts";
+import { subscribe } from "../../../synza/src/subscription/subscribe.ts";
 import { saveCustomer } from "../../../synza/test/customer/save.ts";
 import { authorityClients } from "../../../synza/test/jazz/authority.ts";
 import { beforeFirstCommit } from "../../../synza/test/jazz/beforeFirstCommit.ts";
@@ -24,6 +24,7 @@ import {
   setupPlanChange,
   simulateReplacement,
   usage,
+  authorityContext,
 } from "./fixture.ts";
 
 const start = { customerId: "org", planId: "go", intervalCount: 3 } as const;
@@ -35,6 +36,62 @@ const annual = {
 } as const;
 const send = "POST /v1/subscriptions/sub_one";
 
+// @lat: [[subscription#Pending payments and unknown outcomes]]
+it.effect.each(["setup", "selection"])(
+  "continues the identical pending upgrade during %s",
+  (stage) =>
+    Effect.gen(function* () {
+      const { left, right } = yield* authorityClients({ app, permissions });
+      const fixture = checkout();
+      const catalog = prepareCatalog([go, plus], "usd");
+      const ctx = authorityContext(right, catalog, fixture.options);
+      yield* publishCatalog(ctx, { approve: () => true });
+      yield* saveCustomer(left, app, { id: "org" });
+      yield* subscribe(ctx, start);
+      const { remote } = simulateReplacement(fixture);
+      const payment = {
+        status: "interaction_required",
+        paymentUrl: null,
+        requiredAction: {
+          type: "use_stripe_sdk",
+          paymentIntentId: fixture.intent.id,
+          clientSecret: fixture.intent.client_secret,
+        },
+      } as const;
+      const select = (db: typeof left, name: string) => {
+        const caller = authorityContext(db, catalog, fixture.options);
+        caller.identify = ({ action }) => (action === "subscribe" ? { id: "org", name } : null);
+        return subscribe.execute(
+          caller,
+          new Request(`${origin}/synza/api/subscribe`, { method: "POST" }),
+          upgrade,
+        );
+      };
+      const winner = select(right, "Winner").pipe(
+        Effect.map((result) => {
+          assert.deepEqual(result, payment);
+        }),
+      );
+      const db = beforeFirstCommit(left, winner);
+      const result = yield* stage === "setup"
+        ? select(db, "Retry")
+        : subscribe(authorityContext(db, catalog, fixture.options), upgrade);
+      assert.deepEqual(result, payment);
+      assert.deepInclude((yield* left.all(app.synza_customer))[0], {
+        name: stage === "setup" ? "Retry" : "Winner",
+      });
+      assert.lengthOf(
+        fixture.calls.filter((call) => call === send),
+        1,
+      );
+      const pending = yield* left.all(app.synza_subscription.where({ phase: "pending" }));
+      assert.deepStrictEqual(
+        pending.map(({ id }) => id),
+        [remote.pending_update?.metadata.synza_subscription_id],
+      );
+    }),
+);
+
 // @lat: [[allowance#Reset and lifecycle ordering]]
 it.effect("serializes a competing Report against Fresh activation across Jazz clients", () =>
   Effect.gen(function* () {
@@ -42,25 +99,10 @@ it.effect("serializes a competing Report against Fresh activation across Jazz cl
     const { options, state, subscription, item } = checkout();
     const plans = [go, plus];
     const catalog = prepareCatalog(plans, "usd");
-    const provider = options.provider.connect(right, app, catalog);
-    const ctx = {
-      db: right,
-      tables: app,
-      catalog,
-      provider,
-      destinations: { approvedReturnOrigins: [], returnUrlBase: undefined },
-    };
-    yield* publishCatalog(
-      {
-        ...ctx,
-
-        storage: { type: "host", appId: "test" },
-        destination: options.provider.destination,
-      },
-      { approve: () => true },
-    );
+    const ctx = authorityContext(right, catalog, options);
+    yield* publishCatalog(ctx, { approve: () => true });
     yield* saveCustomer(left, app, { id: "org" });
-    yield* executeSubscribe(ctx, start);
+    yield* subscribe(ctx, start);
     const source = subscription.metadata.synza_subscription_id;
     expect((yield* report({ db: left, tables: app, plans }, usage)).success).toBe(true);
     Object.assign(subscription, {
@@ -78,7 +120,7 @@ it.effect("serializes a competing Report against Fresh activation across Jazz cl
       };
       return Response.json({ ...subscription, pending_update: null, latest_invoice: null });
     };
-    const compete = executeSubscribe(ctx, upgrade).pipe(
+    const compete = subscribe(ctx, upgrade).pipe(
       Effect.map((result) => {
         expect(result).toEqual(accepted);
       }),
@@ -555,7 +597,10 @@ it("requires Resume on the assigned Plan before upgrading during End", async () 
     expect(actions).toEqual(["subscribe:plus", "resume:go"]);
     expect(calls).toEqual([]);
     expect(remote.cancel_at_period_end).toBe(true);
-    expect((await billing.getCustomer({ id: "org" }))?.name).not.toBe("Selected");
+    // @lat: [[customer#Identify HTTP requests]]
+    expect((await billing.getCustomer({ id: "org" }))?.name).toBe("Selected");
+    expect(await billing.getCustomer({ id: "other" })).toBeNull();
+    expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
     permitted = true;
     expect(await (await request()).json()).toMatchObject({ status: "interaction_required" });
     expect(remote.cancel_at_period_end).toBe(false);

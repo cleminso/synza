@@ -1,5 +1,5 @@
-import { expect, it } from "@effect/vitest";
-import { Effect, Option } from "effect";
+import { assert, expect, it } from "@effect/vitest";
+import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { createJazz, memory } from "jazz-tools/backend";
 import { Jazz } from "jazz-tools/effect";
@@ -12,11 +12,11 @@ import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "jso
 
 import { acceptVersion, prepareCatalog } from "../../../synza/src/catalog/versions.ts";
 import { report, check } from "../../../synza/src/entitlement/usage.ts";
-import { executeSubscribe } from "../../../synza/src/subscription/operations.ts";
+import { subscribe } from "../../../synza/src/subscription/subscribe.ts";
 import { saveCustomer } from "../../../synza/test/customer/save.ts";
 import { authorityClients } from "../../../synza/test/jazz/authority.ts";
 import { beforeFirstCommit } from "../../../synza/test/jazz/beforeFirstCommit.ts";
-import { checkout, input, usage, accepted, origin, go } from "./fixture.ts";
+import { authorityContext, checkout, input, usage, accepted, go } from "./fixture.ts";
 const direct = { customerId: "org", planId: "go", intervalCount: 3 } as const;
 
 // @lat: [[subscription#Renewal and payment failure]]
@@ -527,24 +527,12 @@ it.effect("rechecks a competing Report at restriction and preserves accepted usa
         });
       }),
     );
-    const provider = options.provider.connect(right, app, catalog);
+    const ctx = authorityContext(right, catalog, options);
     const { customerId, planId, intervalCount } = input;
-    yield* executeSubscribe(
-      {
-        db: right,
-        tables: app,
-        catalog,
-        on: undefined,
-        destinations: { approvedReturnOrigins: [origin], returnUrlBase: undefined },
-        provider,
-      },
-      { customerId, planId, intervalCount },
-      undefined,
-      Option.none(),
-    );
-    expect((yield* report({ db: left, tables: app, plans: [go] }, usage)).success).toBe(true);
+    yield* subscribe(ctx, { customerId, planId, intervalCount });
+    assert.isTrue((yield* report({ db: left, tables: app, plans: [go] }, usage)).success);
     subscription.status = "unpaid";
-    const restrict = provider.webhook(
+    const restrict = ctx.provider.webhook(
       event("customer.subscription.updated", subscription),
       () => Effect.void,
     );
@@ -553,7 +541,7 @@ it.effect("rechecks a competing Report at restriction and preserves accepted usa
         .success,
     ).toBe(false);
     subscription.status = "active";
-    yield* provider.webhook(
+    yield* ctx.provider.webhook(
       event("customer.subscription.resumed", subscription),
       () => Effect.void,
     );
@@ -561,7 +549,7 @@ it.effect("rechecks a competing Report at restriction and preserves accepted usa
       remaining: 99n,
     });
     subscription.status = "canceled";
-    const end = provider.webhook(
+    const end = ctx.provider.webhook(
       event("customer.subscription.deleted", subscription),
       () => Effect.void,
     );

@@ -8,7 +8,7 @@ import { plan } from "synza/catalog";
 
 import { acceptVersion, prepareCatalog } from "#catalog/versions.ts";
 import { check, report } from "#entitlement/usage.ts";
-import { executeSubscribe } from "#subscription/operations.ts";
+import { subscribe as executeSubscribe } from "#subscription/subscribe.ts";
 
 import { free, freeSelectionContext } from "../customer/free.ts";
 import { saveCustomer, seedAllocation } from "../customer/save.ts";

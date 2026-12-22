@@ -1,6 +1,6 @@
 # Customer lifecycle
 
-Once an operation resolves or creates a native Customer, keep that identity through retries, provider work and acceptance. Never redirect work to a replacement with the same public ID.
+Local operations rely on [[authorization#Host boundary|stable public IDs]]. Keep financial obligations, provider work and delayed results bound to the original native Customer through retries and acceptance.
 
 ## Contents
 
@@ -16,11 +16,13 @@ Once an operation resolves or creates a native Customer, keep that identity thro
 
 Accept a unique Customer, initial profile, eligible [[customer#Free defaults]], allocations and required [[storage#Activity acceptance|activity]] together. Repeated or concurrent creation must not duplicate grants, refill allowances or restart resets.
 
+Accept [[customer#Identify HTTP requests|HTTP setup]] independently of the commercial command. Complete any [[webhook#When handlers run|setup dispatch]] before the command reads current state. Bind the command to the original native Customer, not to a snapshot of its assignments.
+
 For an existing Customer, apply the [[customer#Create or update a Customer|profile field rules]] to the current profile. Skip the profile write if no value changes.
 
 Confirm [[storage#Jazz transaction acceptance|local acceptance]] before reporting success or starting provider work that depends on it. An unknown outcome does not imply rollback.
 
-On a confirmed conflict, Save may use a competing creation if it initially found no Customer. If a previously resolved Customer disappeared or changed identity, return `CONFLICT`.
+On a confirmed conflict, Save may use a competing creation if it initially found no Customer. If a previously resolved Customer is missing, return `CONFLICT`. Do not recreate it.
 
 ## Provider association
 

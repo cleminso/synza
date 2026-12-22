@@ -26,7 +26,7 @@ Use [[billingApi#Client commands]] for command inputs and [[selectPlan]] for exa
 
 1. Match the Customer, Plan and Group. Separate the assignment from any confirmed End or Change.
 2. Check [[subscription#Pending payments and unknown outcomes|unresolved work]] before starting a purchase or reporting success.
-3. Use the matrices below. Authorize the [[authorization#Host boundary|actual effect]] before writes or provider requests.
+3. Use the matrices below. Authorize the [[authorization#Host boundary|actual effect]] before Subscription writes or provider requests.
 4. Verify provider facts. Commands and notifications use the same [[storage#Acceptance composition|Core acceptance rules]].
 
 | Current agreement | Future intent | Request | Outcome |
@@ -57,7 +57,7 @@ Verify that the old action no longer applies before confirming its replacement. 
 
 ## New subscriptions
 
-Free Starts activate immediately without provider work. At Customer creation, apply [[customer#Free defaults|initial selection precedence]].
+Free Starts activate immediately without provider work. Evaluate selection against the assignments present after [[customer#Free defaults|Customer setup]].
 
 For paid Starts, authorize the current eligible Customer default, not a specific instrument. An eligible replacement can be used. Use Checkout when none qualifies, when `forceCheckout: true` or when [[authorization#Host boundary|disclosure]] requires it.
 

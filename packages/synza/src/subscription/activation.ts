@@ -2,8 +2,9 @@
 import { Data, DateTime, Effect, Option } from "effect";
 import type { JazzError, JazzTransaction } from "jazz-tools/effect";
 
-import { selectFreeDefaults, selectFreeOffer } from "#catalog/selection.ts";
-import type { Offer } from "#catalog/selection.ts";
+import { selectFreeOffer } from "#catalog/offers.ts";
+import type { FreeOffer } from "#catalog/offers.ts";
+import type { BillingCycle } from "#catalog/prices.ts";
 import type { Catalog } from "#catalog/versions.ts";
 import { firstResetAt } from "#entitlement/period.ts";
 import type { InvalidAllowancePeriod } from "#entitlement/period.ts";
@@ -25,15 +26,16 @@ export const activateDefaults = Effect.fnUntraced(function* (
   catalog: Catalog,
   customerId: string,
   activatedAt: Date,
-  explicit?: Offer,
 ) {
-  const offers = yield* selectFreeDefaults(tx, tables, catalog, explicit);
-  const defaults = new Map<string | null, string>();
-  for (const offer of offers) {
-    const id = yield* activateFree(tx, tables, customerId, activatedAt, offer);
-    defaults.set(offer.planVersion.groupId, id);
+  let activated = false;
+  for (const entry of catalog.entries) {
+    if (!entry.plan.default) continue;
+    const offer = yield* selectFreeOffer(tx, tables, entry);
+    if (Option.isNone(offer)) continue;
+    yield* activateFree(tx, tables, customerId, activatedAt, offer.value);
+    activated = true;
   }
-  return defaults;
+  return activated;
 });
 
 // @lat: [[subscription#Change a Plan#Replacement allowances]]
@@ -42,7 +44,7 @@ export const activateFree = Effect.fnUntraced(function* (
   tables: typeof app,
   customerId: string,
   activatedAt: Date,
-  { planVersion, inclusions }: Offer,
+  { planVersion, inclusions }: FreeOffer,
   source?: SynzaSubscription,
 ) {
   const assignment = yield* tx.insert(tables.synza_subscription, {
@@ -53,7 +55,6 @@ export const activateFree = Effect.fnUntraced(function* (
     eligibility: "eligible",
   });
   yield* grant(tx, tables, assignment, activatedAt, inclusions, source);
-  return assignment.id;
 });
 
 type StartEvidence =
@@ -125,15 +126,12 @@ class UnresolvedSubscription extends Data.TaggedError("UnresolvedSubscription")<
   cause?: InvalidCommitment;
 }> {}
 
-export interface ReplacementTerms {
+export type ReplacementTerms = BillingCycle & {
   readonly planId: string;
   readonly planVersionId: string;
-  readonly interval: "month" | "year";
-  readonly intervalCount: number;
   readonly priceId: string;
   readonly sameCycle: boolean;
-  readonly timing: "immediate" | "periodEnd";
-}
+} & ({ readonly timing: "immediate" } | { readonly timing: "periodEnd" });
 
 // @lat: [[subscription#Change a Plan#Paid change admission]]
 export const reserveReplacement: (

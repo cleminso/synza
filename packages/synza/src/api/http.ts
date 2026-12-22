@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import type { BillingContext } from "#setup/context.ts";
 import type { PaymentAction } from "#setup/provider.ts";
 
-import { authorize } from "./authorization.ts";
+import { resolveCommand } from "./authorization.ts";
 import type { BrowserCommand, Command, Requests, Results } from "./commands.ts";
 import { errors, isServerCode, SynzaError } from "./error.ts";
 import { failure } from "./failure.ts";
@@ -83,7 +83,7 @@ export function defineEndpoint<
   execute: (
     ctx: BillingContext,
     input: Input & { customerId: string },
-    authorization: Effect.Success<ReturnType<typeof authorize>>,
+    resolved: Effect.Success<ReturnType<typeof resolveCommand>>,
   ) => Effect.Effect<Results<PaymentAction>[NoInfer<A>], Failure>;
 }) {
   return {
@@ -93,11 +93,11 @@ export function defineEndpoint<
       // Keep the decoded input separate from the copy given to the host.
       // The decoder and action share A. TypeScript loses that relation in the union.
       const command = { action: endpoint.command.action, input: { ...input } } as Command;
-      const authorization = yield* authorize(ctx, request, command);
+      const resolved = yield* resolveCommand(ctx, request, command);
       const result = yield* endpoint.execute(
         ctx,
-        { ...input, customerId: authorization.caller.profile.id },
-        authorization,
+        { ...input, customerId: resolved.caller.customer.customerId },
+        resolved,
       );
       // @lat: [[billingApi#Shared representations]]
       // Check a snapshot so serialization cannot reread provider getters.

@@ -14,11 +14,12 @@ Use the host rules for billing requests and the Jazz rules for direct database a
 
 The Caller is the person or code that sends the request. The Customer is the billing identity that the request affects.
 
-- The host must authorize the commercial effect before any billing effect, including a Customer write. Apply the same permissions to equivalent outcomes, regardless of command name.
+- The first HTTP approval authorizes [[customer#Identify HTTP requests|Customer setup]], including eligible Free defaults. Refuse the request here if the Caller cannot perform setup.
+- Authorize each commercial effect before its writes or provider requests. Apply the same permissions to equivalent outcomes, regardless of command name. Refusing an additional permission blocks the transition, not the accepted setup.
 - Authorize End through `cancel`, including any scheduled Change it replaces. This is not Resume. Selecting Free from paid also requires `subscribe`.
 - A new paid selection that withdraws End or a scheduled Change requires both `subscribe` and `resume`. Permission to subscribe alone never authorizes Resume.
 - A Customer ID or permission to select the Customer does not authorize the action.
-- Refuse a change of Customer, source or authorized effect during execution or retry.
+- Refuse a change of authorized public Customer ID, source or commercial effect during execution or retry.
 - Trusted calls for a Customer require the Customer ID but no Caller record or object. The host handles Caller attribution when needed.
 
 The host obtains and retains consent for the intended use. Neither preparation nor successful payment proves consent. Do not charge without authorization or when a mandatory provider or mandate requirement is unmet.
@@ -33,7 +34,9 @@ For interactive payments, communicate the amount, currency and payment method po
 | [Cancel](../domain/subscription.md#cancel-and-move-to-free) | End stops renewal, not an outstanding payment. Without a selected target, only an eligible default can activate. |
 | Select Free from paid | Name the selected Plan. Paid access stops at cutoff. Free starts on verified termination. |
 
-The host owns the accuracy and freshness of the billed Customer's [[billingApi#Customer resolution|identified profile]]. Keep public IDs stable through authorization and outstanding requests. Prevent reuse until deletion is resolved and old requests and retries have stopped.
+The host owns the accuracy and freshness of the billed Customer's [[billingApi#Customer resolution|identified profile]]. Only the host enforces public ID stability during authorization and outstanding local requests. Do not reuse an ID until deletion is confirmed and all prior requests and retries have stopped.
+
+Local retries can resolve the public ID again. Premature reuse can apply a profile update or usage deduction to the replacement. Synza preserves [[customerLifecycle|native ownership]] for financial obligations, provider work and late results.
 
 ### HTTP controls
 

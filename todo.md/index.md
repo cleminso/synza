@@ -22,6 +22,7 @@
 ### Customers
 
 - [x] Save, read, list and delete [Customers](../lat.md/domain/customer.md). Preserve omitted profile fields. Accept initial Free assignments, grants and Activity together.
+- [x] [HTTP setup](../packages/stripe/test/api/http.test.ts) precedes commercial execution. A rejected Plan can leave Free access. Setup handlers can read, select or delete before the command reads the original Customer's state.
 - [x] Reuse an [exclusive Stripe association](../lat.md/architecture/customerLifecycle.md#provider-association). Require confirmed provider cleanup before deleting linked Customer data.
 - [x] List [saved Payment Methods](../lat.md/domain/customer.md#list-payment-methods) and derive the default from the observed preference. Initial coverage is best effort.
 - [ ] Verify late notifications cannot recreate a deleted Customer or affect a replacement with the same public ID.
@@ -52,7 +53,9 @@ Use the [configured API and webhook versions](../lat.md/interfaces/stripe.md#int
 
 #### Command integration
 
-- [ ] Verify denial of equivalent unauthorized transitions and [profile refresh without creation](../lat.md/domain/customer.md#identify-http-requests) on Cancel and Resume.
+- [x] Reject a Free selection without [Cancel authority](../packages/stripe/test/subscription/renewal.test.ts) and an upgrade during End without [Resume authority for the same Customer](../packages/stripe/test/subscription/replacement.test.ts). Both refusals keep the authorized profile refresh without calling Stripe.
+- [x] [HTTP Cancel and Resume](../packages/stripe/test/subscription/renewal.test.ts) refresh an existing profile and preserve omitted email. Both reject a missing Customer without creating one or calling Stripe.
+- [ ] Verify that [a new paid selection that withdraws a scheduled Change](../lat.md/architecture/authorization.md#host-boundary) requires Resume authorization.
 - [ ] Verify invalid [HTTP results](../lat.md/interfaces/billingApi.md#shared-representations) do not repeat billing.
 
 #### Customer integration
@@ -123,7 +126,7 @@ Use the [configured API and webhook versions](../lat.md/interfaces/stripe.md#int
 ### HTTP and browser SDK
 
 - [x] Derive request, trusted input and result types from [command contracts](../packages/synza/src/api/commands.ts). Share hosted URL and Stripe action checks. Infer the provider action for `subscribe` and `purchase`.
-- [x] Expose [Subscription](../packages/synza/src/subscription/subscribe.ts), [Cancel and Resume](../packages/synza/src/subscription/renewal.ts) and [Purchase](../packages/synza/src/purchase/operations.ts) commands at the configured root. Check origins, inputs, destinations and [authorization](../lat.md/interfaces/billingApi.md#customer-resolution) before writes. Validate responses before sending them.
+- [x] Expose [Subscription](../packages/synza/src/subscription/subscribe.ts), [Cancel and Resume](../packages/synza/src/subscription/renewal.ts) and [Purchase](../packages/synza/src/purchase/operations.ts) commands at the configured root. Check origins, inputs, destinations and [initial authorization](../lat.md/interfaces/billingApi.md#customer-resolution) before setup. Validate responses before sending them.
 - [x] [The browser SDK](../packages/synza/src/api/client.ts) validates the root, sends credentials and distinguishes server, transport and response errors. [SDK tests](../packages/synza/test/api/client.test.ts) check all four command routes, rejection of supplied Customer IDs and no retry after invalid Subscribe responses.
 - [x] [Endpoint tests](../packages/synza/test/api/endpoint.test.ts) check authorization before execution and rejection of undeclared result fields.
 - [x] Verify Plan inference, Unicode mounts and [execution for the authorized Customer](../packages/stripe/test/api/http.test.ts). The [client bundle](../packages/synza/src/api/client.ts) excludes Effect, Jazz and server initialization.

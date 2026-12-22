@@ -6,11 +6,42 @@ import { isStripeAuthenticationAction } from "synza/provider";
 import { commands } from "#api/commands.ts";
 import { toSynzaError } from "#api/failure.ts";
 import { defineEndpoint, errorResponse } from "#api/http.ts";
-import { prepareCatalog } from "#catalog/versions.ts";
+import { acceptVersion, prepareCatalog } from "#catalog/versions.ts";
 import { readRequest } from "#subscription/api.ts";
 
 import { free, freeSelectionContext } from "../customer/free.ts";
 import { app, database } from "../jazz/memory.ts";
+
+// @lat: [[customer#Identify HTTP requests]]
+it.effect("passes the persisted Customer to the command after accepting initial grants", () =>
+  Effect.gen(function* () {
+    const db = yield* database;
+    const catalog = prepareCatalog([free], "usd");
+    yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
+    const ctx = freeSelectionContext(db, app, catalog);
+    ctx.identify = () => ({ id: "org", metadata: { team: "a" } });
+    const endpoint = defineEndpoint({
+      command: commands.subscribe,
+      input: readRequest,
+      execute: Effect.fnUntraced(function* (_, input, { caller }) {
+        const customers = yield* db.all(app.synza_customer);
+        assert.lengthOf(customers, 1);
+        assert.deepStrictEqual(caller.customer, customers[0]);
+        assert.deepInclude(caller.customer, {
+          customerId: input.customerId,
+          metadata: { team: "a" },
+        });
+        const grants = yield* db.all(app.synza_entitlement);
+        assert.lengthOf(grants, 1);
+        assert.include(grants[0], { customerId: customers[0].id, balance: 10n });
+        return { status: "accepted", paymentUrl: null } as const;
+      }),
+    });
+    yield* endpoint.execute(ctx, new Request("https://shop.test/synza/api/subscribe"), {
+      planId: free.id,
+    });
+  }),
+);
 
 // @lat: [[billingApi#Shared representations]]
 it("rejects an inherited Stripe secret even when the action has three own fields", () => {

@@ -106,7 +106,9 @@ Evaluate [[webhook#invoice.updated]] independently. Attempt `customer.updated` a
 
 Notify for accepted assignments, replacements, eligibility changes, cycle changes, changes to confirmed future intent and termination. A pending selection or intermediate provider step alone does not qualify. See [[subscription]].
 
-Customer creation with one or more [[customer#Free defaults]] triggers one setup dispatch after acceptance, outside retries and before optional provider synchronization.
+Customer creation with one or more [[customer#Free defaults]] triggers one setup dispatch after acceptance, outside retries and before optional provider synchronization or commercial execution.
+
+The event reports an accepted change, not command completion. If the command accepts another change, dispatch again. A handler can read or change state between the two operations. A later refusal does not retract the setup event.
 
 Do not dispatch `customer.updated` for:
 
