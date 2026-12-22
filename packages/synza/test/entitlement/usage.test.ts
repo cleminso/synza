@@ -80,6 +80,7 @@ it.effect("spends by reset and start, then by Entitlement ID for ties and purcha
               featureId,
               limit: 2n,
               balance: 2n,
+              resetInterval: "week",
               nextResetAt: new Date(activatedAt.getTime() + 7 * day),
             },
             { id },
@@ -270,9 +271,9 @@ it.effect("skips ended terms without removing historical grants", () =>
   }),
 );
 
-// @lat: [[allowance#Atomic acceptance]]
+// @lat: [[entitlement#Check Feature access]]
 for (const defect of ["missing inclusion", "duplicate inclusion"]) {
-  it.effect(`rejects an ineligible assignment with ${defect} despite a valid grant`, () =>
+  it.effect(`uses accepted grants despite a ${defect} and respects suspension`, () =>
     Effect.gen(function* () {
       const db = yield* setup;
       const catalog = prepareCatalog([extra], "usd");
@@ -280,9 +281,6 @@ for (const defect of ["missing inclusion", "duplicate inclusion"]) {
       const [customer] = yield* db.all(app.synza_customer);
       const assignment = yield* seedAllocation(db, app, customer.id, extra.id);
       const { planVersionId } = assignment;
-      const [allocation] = yield* db.all(
-        app.synza_entitlement.where({ subscriptionId: assignment.id }),
-      );
       yield* db.serializableTransaction((tx) =>
         Effect.gen(function* () {
           yield* tx.update(app.synza_subscription, assignment.id, { eligibility: "ineligible" });
@@ -300,16 +298,78 @@ for (const defect of ["missing inclusion", "duplicate inclusion"]) {
       );
       const read = db.all(app.synza_entitlement.orderBy("id"));
       const before = yield* read;
-      const expected = { _tag: "InvalidEntitlementSource", entitlementId: allocation.id } as const;
-      const checkError = yield* Effect.flip(check({ db, tables: app, plans: [] }, target));
-      assert.include(checkError, expected);
-      const reportError = yield* Effect.flip(report({ db, tables: app, plans: [] }, target));
-      assert.include(reportError, expected);
-      const after = yield* read;
-      assert.deepStrictEqual(after, before);
+      const ctx = { db, tables: app, plans: [] };
+      assert.deepStrictEqual(yield* check(ctx, target), {
+        allowed: true,
+        balance: { remaining: 10n },
+      });
+      assert.deepStrictEqual(yield* report(ctx, { ...target, amount: 11 }), {
+        success: false,
+        consumed: 0n,
+      });
+      assert.deepStrictEqual(yield* read, before);
+      yield* db.serializableTransaction((tx) =>
+        tx.update(app.synza_subscription, assignment.id, { eligibility: "eligible" }),
+      );
+      yield* TestClock.adjust("1 day");
+      assert.deepStrictEqual(yield* check(ctx, target), {
+        allowed: true,
+        balance: { remaining: 20n },
+      });
+      assert.deepStrictEqual(yield* report(ctx, { ...target, amount: 12 }), {
+        success: true,
+        consumed: 12n,
+      });
+      const summary = yield* getCustomer(customerReadContext(db, app), { id: "org" });
+      assert.strictEqual(
+        summary?.entitlements.reduce(
+          (sum, row) => (row.kind === "metered" ? sum + row.remaining : sum),
+          0n,
+        ),
+        8n,
+      );
     }),
   );
 }
+
+// @lat: [[entitlement#Grant allocations]]
+it.effect("a changed inclusion cannot alter the granted limit or reset schedule", () =>
+  Effect.gen(function* () {
+    const db = yield* database;
+    const catalog = prepareCatalog([free], "usd");
+    const { planVersionId } = yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
+    yield* saveCustomer(db, app, { id: "org" }, catalog);
+    const ctx = { db, tables: app, plans: [] };
+    assert.deepStrictEqual(yield* report(ctx, { ...target, amount: 8 }), {
+      success: true,
+      consumed: 8n,
+    });
+    const [inclusion] = yield* db.all(app.synza_plan_feature.where({ planVersionId }));
+    yield* db.serializableTransaction((tx) =>
+      tx.update(app.synza_plan_feature, inclusion.id, { limit: 50n, resetInterval: "week" }),
+    );
+    yield* TestClock.adjust("1 day");
+    assert.deepStrictEqual(yield* check(ctx, { ...target, required: 11 }), {
+      allowed: false,
+      balance: { remaining: 10n },
+    });
+    assert.deepStrictEqual(yield* report(ctx, { ...target, amount: 9 }), {
+      success: true,
+      consumed: 9n,
+    });
+    const customer = yield* getCustomer(customerReadContext(db, app), { id: "org" });
+    assert.deepStrictEqual(customer?.entitlements, [
+      {
+        featureId: "credits",
+        kind: "metered",
+        limit: 10n,
+        remaining: 1n,
+        resetInterval: "day",
+        resetAt: new Date(2 * 86_400_000),
+      },
+    ]);
+  }),
+);
 
 // @lat: [[allowance#Stored period marker]]
 it.effect(

@@ -3,7 +3,7 @@ import type { JazzDb } from "jazz-tools/effect";
 
 import { prepareCatalog } from "#catalog/versions.ts";
 import { acceptCustomer, decodeUpsert } from "#customer/operations.ts";
-import { firstResetAt } from "#entitlement/period.ts";
+import { grantSubscription } from "#entitlement/grants.ts";
 import type { app } from "#jazz/bindings/jazz.generated.ts";
 import type { Observations } from "#subscription/read.ts";
 
@@ -46,18 +46,7 @@ export const seedAllocation = Effect.fnUntraced(function* (
         eligibility: "eligible",
       });
       const features = yield* tx.all(tables.synza_plan_feature.where({ planVersionId }));
-      for (const { featureId, limit, resetInterval } of features) {
-        yield* tx.insert(tables.synza_entitlement, {
-          customerId,
-          subscriptionId: assignment.id,
-          featureId,
-          limit,
-          balance: limit,
-          nextResetAt: resetInterval
-            ? yield* Effect.fromResult(firstResetAt(activatedAt, resetInterval))
-            : null,
-        });
-      }
+      yield* grantSubscription(tx, tables, assignment, activatedAt, features);
       return assignment;
     }),
   );

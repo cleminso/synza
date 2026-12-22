@@ -1,43 +1,66 @@
-/* Resolve eligible allocations and summarize balances without consuming them. */
-import { Data, Effect, Option, Result } from "effect";
+/* Read accepted grants and calculate their spendable balances without writing resets. */
+import { Data, Effect, Result } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import type {
   app,
   SynzaEntitlement,
+  SynzaEntitlementResetInterval,
   SynzaFeature,
-  SynzaPlanFeature,
-  SynzaPlanFeatureResetInterval,
-  SynzaPlanVersion,
   SynzaPurchase,
   SynzaSubscription,
 } from "#jazz/bindings/jazz.generated.ts";
 
 import { currentPeriod } from "./period.ts";
-import type { InvalidAllowancePeriod } from "./period.ts";
+
+// @lat: [[entitlement#Check Feature access]]
+export const featureAllocations = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: Tables & Pick<typeof app, "synza_subscription">,
+  customerId: string,
+  feature: SynzaFeature,
+  now: Date,
+) {
+  const assignments = yield* tx.all(
+    tables.synza_subscription
+      .where({ customerId, phase: "accepted", endedAt: null })
+      .include({ allocations: tables.synza_entitlement.where({ featureId: feature.id }) }),
+  );
+  return yield* resolveAllocations(tx, tables, [customerId], assignments, now, feature);
+});
 
 // @lat: [[customer#Customer summaries]]
 export const entitlementSummaries = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: AllocationTables,
+  tables: Tables,
   customerIds: string[],
   assignments: readonly Assignment[],
   now: Date,
 ) {
-  const rows = yield* effectiveAllocations(tx, tables, customerIds, assignments, now);
+  const grants = yield* resolveAllocations(tx, tables, customerIds, assignments, now);
   const summaries = new Map<string, EntitlementSummary[]>();
-  for (const { customerId, id: _id, start: _start, ...summary } of rows) {
-    const group = summaries.get(customerId);
-    if (group) group.push(summary);
+  for (const { customerId, featureId, limit, remaining, period } of grants) {
+    const summary: EntitlementSummary =
+      limit === null
+        ? { featureId, kind: "boolean" }
+        : {
+            featureId,
+            kind: "metered",
+            limit,
+            remaining,
+            ...(period && { resetInterval: period.resetInterval, resetAt: period.resetAt }),
+          };
+    const customer = summaries.get(customerId);
+    if (customer) customer.push(summary);
     else summaries.set(customerId, [summary]);
   }
   return summaries;
 });
 
-// @lat: [[allowance#Atomic acceptance]]
-export const effectiveAllocations = Effect.fnUntraced(function* (
+// @lat: [[entitlement#Check Feature access]]
+const resolveAllocations = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: AllocationTables,
+  tables: Tables,
   customerIds: string[],
   assignments: readonly Assignment[],
   now: Date,
@@ -52,270 +75,148 @@ export const effectiveAllocations = Effect.fnUntraced(function* (
       })
       .include({ purchase: true }),
   );
-  const current: Allocation[] = purchases.map((row) => ({ ...row, subscription: null }));
-  for (const subscription of assignments) {
-    for (const grant of subscription.allocations)
-      current.push({ ...grant, subscription, purchase: null });
+  const eligible = yield* Effect.fromResult(selectEligibleGrants(assignments, purchases, now));
+  if (!eligible.length) return [];
+  const definitions = feature
+    ? [feature]
+    : yield* tx.all(
+        tables.synza_feature.where({
+          id: { in: [...new Set(eligible.map(({ grant }) => grant.featureId))] },
+        }),
+      );
+  const byId = new Map(definitions.map((row) => [row.id, row]));
+  const rows = [];
+  for (const { grant, anchor } of eligible) {
+    const definition = byId.get(grant.featureId);
+    if (!definition) return yield* Effect.fromResult(invalid(grant, "featureId"));
+    rows.push(yield* Effect.fromResult(calculateBalance(grant, definition, anchor, now)));
   }
-  if (!current.length) return [];
-  const planVersionIds = new Set<string>();
-  const featureIds = new Set<string>();
-  for (const allocation of current) {
-    const { subscription } = allocation;
-    if (!feature) featureIds.add(allocation.featureId);
-    if (subscription) planVersionIds.add(subscription.planVersionId);
-  }
-
-  let definitions: readonly SynzaFeature[];
-  if (feature) definitions = [feature];
-  else definitions = yield* tx.all(tables.synza_feature.where({ id: { in: [...featureIds] } }));
-
-  let inclusions: readonly Inclusion[];
-  if (planVersionIds.size) {
-    inclusions = yield* tx.all(
-      tables.synza_plan_feature
-        .where({
-          planVersionId: { in: [...planVersionIds] },
-          ...(feature && { featureId: feature.id }),
-        })
-        .include({ planVersion: tables.synza_plan_version.select("id") }),
-    );
-  } else inclusions = [];
-  return yield* Effect.fromResult(resolveAllocations(current, definitions, inclusions, now));
+  return rows;
 });
 
-// @lat: [[entitlement#Check Feature access]]
-function resolveAllocations(
-  allocations: readonly Allocation[],
-  definitions: readonly SynzaFeature[],
-  inclusions: readonly Inclusion[],
+function selectEligibleGrants(
+  assignments: readonly Assignment[],
+  purchases: readonly (SynzaEntitlement & { purchase: SynzaPurchase | null })[],
   now: Date,
 ) {
   return Result.gen(function* () {
-    const featuresById = new Map(definitions.map((feature) => [feature.id, feature]));
-    const inclusionsByVersionAndFeature = new Map<string, Inclusion | null>();
-    for (const inclusion of inclusions) {
-      const key = `${inclusion.planVersionId}:${inclusion.featureId}`;
-      inclusionsByVersionAndFeature.set(
-        key,
-        inclusionsByVersionAndFeature.has(key) ? null : inclusion,
-      );
-    }
-
-    const effective: EffectiveAllocation[] = [];
-    const seenSubscriptionFeatures = new Set<string>();
-    for (const allocation of allocations) {
-      const {
-        id: entitlementId,
-        customerId,
-        subscriptionId,
-        subscription,
-        purchaseId,
-        purchase,
-        featureId,
-      } = allocation;
-      const invalid = (field: SourceField, message: string) =>
-        Result.fail(new InvalidEntitlementSource({ entitlementId, field, message }));
-
-      if ((subscriptionId === null) === (purchaseId === null))
-        return yield* invalid(
-          "subscriptionId/purchaseId",
-          "Restore exactly one source: a Subscription or a Purchase.",
-        );
-      const source = subscription ?? purchase;
-      if (!source)
-        return yield* invalid(
-          subscriptionId === null ? "purchaseId" : "subscriptionId",
-          "Restore the referenced source.",
-        );
-      if (source.customerId !== customerId)
-        return yield* invalid("customerId", "Restore the source link for the same Customer.");
-
-      const feature = featuresById.get(featureId);
-      if (!feature) return yield* invalid("featureId", "Restore the referenced Feature.");
-
-      let recurring: Option.Option<RecurringTerms>;
-      if ("acceptedAt" in source) {
-        if (source.acceptedAt === null)
-          return yield* invalid("acceptedAt", "Restore the recorded Purchase acceptance date.");
-        if (!(source.acceptedAt <= now)) continue;
-        recurring = Option.none();
-      } else {
-        const key = `${source.id}:${featureId}`;
-        if (seenSubscriptionFeatures.has(key))
-          return yield* invalid(
-            "featureId",
-            "Reconcile duplicates to keep one allocation per source and Feature.",
-          );
-        seenSubscriptionFeatures.add(key);
-
-        const inclusion = inclusionsByVersionAndFeature.get(`${source.planVersionId}:${featureId}`);
-        recurring = yield* subscriptionTerms(entitlementId, source, inclusion, now);
-        if (Option.isNone(recurring)) continue;
+    const eligible: { grant: SynzaEntitlement; anchor: Date | null }[] = [];
+    for (const source of assignments) {
+      if (source.phase !== "accepted" || source.endedAt !== null) continue;
+      const seen = new Set<string>();
+      for (const grant of source.allocations) {
+        if (grant.purchaseId !== null || grant.subscriptionId !== source.id)
+          return yield* invalid(grant, "subscriptionId/purchaseId");
+        if (grant.customerId !== source.customerId) return yield* invalid(grant, "customerId");
+        if (seen.has(grant.featureId))
+          return yield* invalid(grant, "featureId", "Keep one allocation per source and Feature.");
+        seen.add(grant.featureId);
+        if (!source.activatedAt) return yield* invalid(grant, "activatedAt");
+        if (!source.eligibility) return yield* invalid(grant, "eligibility");
+        if (
+          source.eligibility === "eligible" &&
+          source.activatedAt <= now &&
+          (source.accessEndsAt === null || now < source.accessEndsAt)
+        )
+          eligible.push({ grant, anchor: source.activatedAt });
       }
-
-      const terms = yield* evaluate(allocation, feature, recurring, now);
-      effective.push({ customerId, id: entitlementId, ...terms });
     }
-    return effective;
+    const purchasedFeatures = new Set<string>();
+    for (const grant of purchases) {
+      if (grant.purchaseId === null) return yield* invalid(grant, "subscriptionId/purchaseId");
+      const { purchase } = grant;
+      if (!purchase) return yield* invalid(grant, "purchaseId");
+      if (purchase.customerId !== grant.customerId) return yield* invalid(grant, "customerId");
+      const key = `${grant.purchaseId}:${grant.featureId}`;
+      if (purchasedFeatures.has(key))
+        return yield* invalid(grant, "featureId", "Keep one allocation per source and Feature.");
+      purchasedFeatures.add(key);
+      if (!purchase.acceptedAt) return yield* invalid(grant, "acceptedAt");
+      if (purchase.acceptedAt <= now) eligible.push({ grant, anchor: null });
+    }
+    return eligible;
   });
-}
-
-// @lat: [[entitlement#Check Feature access]]
-function subscriptionTerms(
-  entitlementId: string,
-  source: SynzaSubscription,
-  inclusion: Inclusion | null | undefined,
-  now: Date,
-): Result.Result<Option.Option<RecurringTerms>, InvalidEntitlementSource> {
-  const invalid = (field: SourceField, message: string) =>
-    Result.fail(new InvalidEntitlementSource({ entitlementId, field, message }));
-  if (!inclusion)
-    return invalid(
-      "featureId",
-      "Restore exactly one inclusion for this Feature in the source Plan version.",
-    );
-  if (!inclusion.planVersion)
-    return invalid("planVersionId", "Restore the referenced Plan version.");
-
-  const { phase, accessEndsAt, activatedAt, eligibility } = source;
-  if (phase !== "accepted" || (accessEndsAt !== null && accessEndsAt <= now))
-    return Result.succeed(Option.none());
-  if (activatedAt === null)
-    return invalid("activatedAt", "Restore the accepted Subscription activation date.");
-  if (eligibility === null)
-    return invalid("eligibility", "Restore the recorded Subscription eligibility.");
-  if (!(activatedAt <= now) || eligibility !== "eligible") return Result.succeed(Option.none());
-  return Result.succeed(Option.some({ inclusion, activatedAt }));
 }
 
 // @lat: [[allowance#Stored period marker]]
-function evaluate(
-  allocation: SynzaEntitlement,
-  feature: SynzaFeature,
-  subscription: Option.Option<RecurringTerms>,
+function calculateBalance(
+  grant: SynzaEntitlement,
+  { featureId, kind }: SynzaFeature,
+  anchor: Date | null,
   now: Date,
-): Result.Result<AllocationTerms, InvalidEntitlementAccounting | InvalidAllowancePeriod> {
-  const invalid = (field: AccountingField, message: string) =>
-    Result.fail(new InvalidEntitlementAccounting({ entitlementId: allocation.id, field, message }));
-  const { featureId, kind } = feature;
-  const { limit, balance, nextResetAt } = allocation;
-  const recurring = Option.getOrUndefined(subscription);
-  const resetInterval = recurring?.inclusion.resetInterval ?? null;
-  if (kind === "boolean") {
-    const message = "Restore null for this Boolean Feature field.";
-    if (recurring && recurring.inclusion.limit !== null) return invalid("inclusion.limit", message);
-    if (resetInterval !== null) return invalid("resetInterval", message);
-    if (limit !== null) return invalid("limit", message);
-    if (balance !== null) return invalid("balance", message);
-    if (nextResetAt !== null) return invalid("nextResetAt", message);
-    return Result.succeed({ featureId, kind });
-  }
-  if (
-    limit === null ||
-    (recurring && limit !== recurring.inclusion.limit) ||
-    limit <= 0n ||
-    limit > Number.MAX_SAFE_INTEGER
-  )
-    return invalid("limit", "Restore the granted limit as a positive safe integer.");
-  if (balance === null || balance < 0n || balance > limit)
-    return invalid(
-      "balance",
-      "Restore the recorded balance between zero and the limit, inclusive.",
+) {
+  return Result.gen(function* () {
+    const { id, customerId, limit, balance, resetInterval, nextResetAt } = grant;
+    const invalidAccounting = (field: string, message = `Restore the accepted ${field}.`) =>
+      Result.fail(new InvalidEntitlementAccounting({ entitlementId: id, field, message }));
+    if (kind === "boolean") {
+      if (limit !== null) return yield* invalidAccounting("limit");
+      if (balance !== null) return yield* invalidAccounting("balance");
+      if (resetInterval !== null) return yield* invalidAccounting("resetInterval");
+      if (nextResetAt !== null) return yield* invalidAccounting("nextResetAt");
+      return { id, customerId, featureId, limit, remaining: balance, period: null };
+    }
+    if (limit === null || limit <= 0n || limit > Number.MAX_SAFE_INTEGER)
+      return yield* invalidAccounting("limit");
+    if (balance === null || balance < 0n || balance > limit)
+      return yield* invalidAccounting("balance", "Restore a balance between zero and the limit.");
+    if (!anchor) {
+      if (resetInterval !== null) return yield* invalidAccounting("resetInterval");
+      if (nextResetAt !== null) return yield* invalidAccounting("nextResetAt");
+      return { id, customerId, featureId, limit, remaining: balance, period: null };
+    }
+    if (!resetInterval) return yield* invalidAccounting("resetInterval");
+    if (!nextResetAt) return yield* invalidAccounting("nextResetAt");
+    const { start, resetAt, resetDue } = yield* currentPeriod(
+      anchor,
+      resetInterval,
+      nextResetAt,
+      now,
+      id,
     );
-  if (!recurring) {
-    if (nextResetAt !== null) return invalid("nextResetAt", "Restore null for a Purchase.");
-    return Result.succeed({ featureId, kind, limit, remaining: balance });
-  }
-  if (resetInterval === null)
-    return invalid("resetInterval", "Restore the Plan inclusion reset interval.");
-  if (nextResetAt === null)
-    return invalid("nextResetAt", "Restore the recorded next reset boundary.");
-  const period = currentPeriod(
-    recurring.activatedAt,
-    resetInterval,
-    nextResetAt,
-    now,
-    allocation.id,
-  );
-  if (Result.isFailure(period)) return Result.fail(period.failure);
-  const { start, resetAt, resetDue } = period.success;
-  return Result.succeed({
-    featureId,
-    kind,
-    limit,
-    remaining: resetDue ? limit : balance,
-    resetInterval,
-    resetAt,
-    start,
+    return {
+      id,
+      customerId,
+      featureId,
+      limit,
+      remaining: resetDue ? limit : balance,
+      period: { start, resetAt, resetInterval },
+    };
   });
 }
 
-interface BooleanSummary {
-  readonly featureId: string;
-  readonly kind: "boolean";
-}
-
-interface MeteredSummary {
+type Tables = Pick<typeof app, "synza_entitlement" | "synza_feature">;
+export type Allocation = Result.Result.Success<ReturnType<typeof calculateBalance>>;
+type Assignment = SynzaSubscription & { readonly allocations: readonly SynzaEntitlement[] };
+interface Units {
   readonly featureId: string;
   readonly kind: "metered";
   readonly limit: bigint;
   readonly remaining: bigint;
 }
-
-interface RecurringSummary extends MeteredSummary {
-  readonly resetInterval: SynzaPlanFeatureResetInterval;
+interface Recurring extends Units {
+  readonly resetInterval: SynzaEntitlementResetInterval;
   readonly resetAt: Date;
 }
+export type EntitlementSummary =
+  | { readonly featureId: string; readonly kind: "boolean" }
+  | Units
+  | Recurring;
 
-export type EntitlementSummary = BooleanSummary | MeteredSummary | RecurringSummary;
-
-interface RecurringTerms {
-  readonly inclusion: SynzaPlanFeature;
-  readonly activatedAt: Date;
+function invalid(
+  grant: SynzaEntitlement,
+  field: string,
+  message = `Restore the allocation's ${field}.`,
+) {
+  return Result.fail(new InvalidEntitlementSource({ entitlementId: grant.id, field, message }));
 }
-
-type MeteredTerms =
-  | (MeteredSummary & { readonly start?: never; readonly resetAt?: never })
-  | (RecurringSummary & { readonly start: Date });
-type AllocationTerms = (BooleanSummary & { readonly start?: never }) | MeteredTerms;
-interface AllocationIdentity {
-  readonly customerId: string;
-  readonly id: string;
-}
-type EffectiveAllocation = AllocationIdentity & AllocationTerms;
-export type MeteredAllocation = AllocationIdentity & MeteredTerms;
-
-type SourceField =
-  | "subscriptionId/purchaseId"
-  | "subscriptionId"
-  | "purchaseId"
-  | "customerId"
-  | "featureId"
-  | "planVersionId"
-  | "activatedAt"
-  | "eligibility"
-  | "acceptedAt";
-type AccountingField = "inclusion.limit" | "limit" | "balance" | "resetInterval" | "nextResetAt";
-
 class InvalidEntitlementSource extends Data.TaggedError("InvalidEntitlementSource")<{
   entitlementId: string;
-  field: SourceField;
+  field: string;
   message: string;
 }> {}
 class InvalidEntitlementAccounting extends Data.TaggedError("InvalidEntitlementAccounting")<{
   entitlementId: string;
-  field: AccountingField;
+  field: string;
   message: string;
 }> {}
-
-type AllocationTables = Pick<
-  typeof app,
-  "synza_entitlement" | "synza_feature" | "synza_plan_feature" | "synza_plan_version"
->;
-type Assignment = SynzaSubscription & { readonly allocations: readonly SynzaEntitlement[] };
-type Allocation = SynzaEntitlement & {
-  readonly purchase: SynzaPurchase | null;
-  readonly subscription: SynzaSubscription | null;
-};
-type Inclusion = SynzaPlanFeature & { readonly planVersion: Pick<SynzaPlanVersion, "id"> | null };

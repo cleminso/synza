@@ -1,4 +1,4 @@
-/* Check access and deduct usage against the same effective allowances. */
+/* Check access or accept a full deduction against current allowances. */
 import {
   BigInt as BigIntMath,
   Data,
@@ -13,158 +13,119 @@ import type { JazzTransaction } from "jazz-tools/effect";
 
 import { defineOperation } from "#api/operation.ts";
 import { declaredFeature } from "#catalog/declarations.ts";
-import type { Plan } from "#catalog/declarations.ts";
 import { requireCustomerId } from "#customer/read.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
-import type { app } from "#jazz/bindings/jazz.generated.ts";
 import type { BillingContext } from "#setup/context.ts";
 
-import { effectiveAllocations } from "./allocations.ts";
-import type { MeteredAllocation } from "./allocations.ts";
+import { featureAllocations } from "./allocations.ts";
+import type { Allocation } from "./allocations.ts";
 
+type Context = Pick<BillingContext, "db" | "tables" | "plans">;
 const target = { customerId: Schema.NonEmptyString, featureId: Schema.NonEmptyString };
-const quantity = Schema.optional(Schema.Int.check(Schema.isGreaterThan(0)));
+const quantity = Schema.Int.check(Schema.isGreaterThan(0)).pipe(
+  Schema.withDecodingDefault(Effect.succeed(1)),
+);
 
 // @lat: [[entitlement#Check Feature access]]
-export const check = defineOperation(usageInput({ ...target, required: quantity }))(
-  Effect.fnUntraced(function* (
-    { db, tables, plans }: Pick<BillingContext, "db" | "tables" | "plans">,
-    request,
-  ) {
-    const { kind, hasAllocation, remaining } = yield* billingTransaction(db, (tx) =>
-      allowance(tx, tables, plans, request),
+export const check = defineOperation(input({ ...target, required: quantity }))(
+  Effect.fnUntraced(function* (ctx: Context, request) {
+    const { kind, present, remaining } = yield* billingTransaction(ctx.db, (tx) =>
+      allowance(tx, ctx, request),
     );
-    if (!hasAllocation || kind === "boolean") return { allowed: hasAllocation, balance: null };
-    return { allowed: remaining >= BigInt(request.required ?? 1), balance: { remaining } };
+    if (!present || kind === "boolean") return { allowed: present, balance: null };
+    return { allowed: remaining >= BigInt(request.required), balance: { remaining } };
   }),
 );
 
 // @lat: [[entitlement#Report access or usage]]
-export const report = defineOperation(usageInput({ ...target, amount: quantity }))(
-  Effect.fnUntraced(function* (
-    { db, tables, plans }: Pick<BillingContext, "db" | "tables" | "plans">,
-    request,
-  ) {
-    const amount = BigInt(request.amount ?? 1);
-    return yield* billingTransaction(db, (tx) =>
+export const report = defineOperation(input({ ...target, amount: quantity }))(
+  (ctx: Context, request) =>
+    billingTransaction(ctx.db, (tx) =>
       Effect.gen(function* () {
-        const { kind, hasAllocation, units, remaining } = yield* allowance(
-          tx,
-          tables,
-          plans,
-          request,
-        );
-        if (kind === "boolean") return { success: hasAllocation, consumed: null };
+        const { kind, present, remaining, grants } = yield* allowance(tx, ctx, request);
+        if (kind === "boolean") return { success: present, consumed: null };
+        const amount = BigInt(request.amount);
         if (remaining < amount) return { success: false, consumed: 0n } as const;
-
-        for (const { id, changes } of deductions(units, amount)) {
-          yield* tx.update(tables.synza_entitlement, id, changes);
+        const spendable = [];
+        for (const grant of grants) {
+          if (grant.remaining !== null && grant.remaining > 0n) spendable.push(grant);
+        }
+        let needed = amount;
+        for (const row of spendable.sort(spendingOrder)) {
+          const spend = BigIntMath.min(row.remaining, needed);
+          yield* tx.update(ctx.tables.synza_entitlement, row.id, {
+            balance: row.remaining - spend,
+            ...(row.period && { nextResetAt: row.period.resetAt }),
+          });
+          needed -= spend;
+          if (needed === 0n) break;
         }
         return { success: true, consumed: amount } as const;
       }),
-    );
-  }),
+    ),
 );
 
 // @lat: [[allowance#Atomic acceptance]]
 const allowance = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: Tables,
-  plans: readonly Plan[],
-  request: { readonly customerId: string; readonly featureId: string },
+  { tables, plans }: Context,
+  request: { customerId: string; featureId: string },
 ) {
-  const { customerId, featureId } = request;
   const now = yield* DateTime.nowAsDate;
-  const ownerId = yield* requireCustomerId(tx, tables, customerId);
-
-  const feature = yield* tx.one(tables.synza_feature.where({ featureId }));
-  if (Option.isNone(feature)) {
+  const customerId = yield* requireCustomerId(tx, tables, request.customerId);
+  const { featureId } = request;
+  const stored = yield* tx.one(tables.synza_feature.where({ featureId }));
+  if (Option.isNone(stored)) {
     const declared = declaredFeature(plans, featureId);
     if (Option.isNone(declared)) return yield* new UnknownFeature({ featureId });
-    return { kind: declared.value.kind, hasAllocation: false, units: [], remaining: 0n };
+    return { kind: declared.value.kind, present: false, remaining: 0n, grants: [] };
   }
-
-  const assignments = yield* tx.all(
-    tables.synza_subscription
-      .where({ customerId: ownerId, phase: "accepted", endedAt: null })
-      .include({ allocations: tables.synza_entitlement.where({ featureId: feature.value.id }) }),
-  );
-  const allocations = yield* effectiveAllocations(
-    tx,
-    tables,
-    [ownerId],
-    assignments,
-    now,
-    feature.value,
-  );
-
-  const units: MeteredAllocation[] = [];
+  const feature = stored.value;
+  const grants = yield* featureAllocations(tx, tables, customerId, feature, now);
   let remaining = 0n;
-  for (const row of allocations) {
-    if (row.kind !== "metered" || row.remaining === 0n) continue;
-    units.push(row);
-    remaining += row.remaining;
-  }
-  return { kind: feature.value.kind, hasAllocation: allocations.length > 0, units, remaining };
+  for (const grant of grants) remaining += grant.remaining ?? 0n;
+  return { kind: feature.kind, present: grants.length > 0, remaining, grants };
 });
 
 // @lat: [[allowance#Allocation ordering]]
-function* deductions(units: MeteredAllocation[], amount: bigint) {
-  units.sort((a, b) => {
-    if (a.resetAt && b.resetAt) return recurringOrder(a, b);
-    if (a.resetAt) return -1;
-    if (b.resetAt) return 1;
-    return Order.String(a.id, b.id);
-  });
-  let outstanding = amount;
-  for (const row of units) {
-    const spent = BigIntMath.min(row.remaining, outstanding);
-    yield {
-      id: row.id,
-      changes: {
-        balance: row.remaining - spent,
-        ...("resetAt" in row && { nextResetAt: row.resetAt }),
-      },
-    };
-    outstanding -= spent;
-    if (outstanding === 0n) return;
-  }
+function spendingOrder(a: Allocation, b: Allocation) {
+  if (a.period && b.period)
+    return (
+      Order.Date(a.period.resetAt, b.period.resetAt) ||
+      Order.Date(a.period.start, b.period.start) ||
+      Order.String(a.id, b.id)
+    );
+  if (a.period) return -1;
+  if (b.period) return 1;
+  return Order.String(a.id, b.id);
 }
 
-const recurringOrder = Order.Struct({ resetAt: Order.Date, start: Order.Date, id: Order.String });
-
-const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
-
-function usageInput<Fields extends Schema.Struct.Fields>(fields: Fields) {
+const format = SchemaIssue.makeFormatterStandardSchemaV1();
+function input<Fields extends Schema.Struct.Fields>(fields: Fields) {
   const decode = Schema.decodeUnknownEffect(Schema.Struct(fields), { onExcessProperty: "error" });
-  function invalid(cause: Schema.SchemaError) {
-    const key = formatIssue(cause.issue).issues[0]?.path?.[0];
-    const field = String(typeof key === "object" ? key.key : (key ?? "input"));
-    const error = (message: string) => new InvalidUsageInput({ cause, field, message });
-    if (key === undefined) return error("Supply an object with customerId and featureId.");
-    if (Object.hasOwn(target, field)) return error(`Use a non-empty string for ${field}.`);
-    if (Object.hasOwn(fields, field)) return error(`Use a positive safe integer for ${field}.`);
-    return error(`Remove unexpected field ${field}.`);
-  }
-  return (input: unknown) => decode(input).pipe(Effect.mapError(invalid));
+  return (value: unknown) =>
+    decode(value).pipe(
+      Effect.mapError((cause) => {
+        const key = format(cause.issue).issues[0]?.path?.[0];
+        const field =
+          key === undefined ? undefined : String(typeof key === "object" ? key.key : key);
+        const message = inputMessage(fields, field);
+        return new InvalidUsageInput({ field: field ?? "input", message, cause });
+      }),
+    );
 }
-
-type Tables = Pick<
-  typeof app,
-  | "synza_customer"
-  | "synza_subscription"
-  | "synza_feature"
-  | "synza_entitlement"
-  | "synza_plan_feature"
-  | "synza_plan_version"
->;
-
+function inputMessage(fields: Schema.Struct.Fields, field: string | undefined) {
+  if (field === undefined) return "Supply an object with customerId and featureId.";
+  if (Object.hasOwn(target, field)) return `Use a non-empty string for ${field}.`;
+  if (Object.hasOwn(fields, field)) return `Use a positive safe integer for ${field}.`;
+  return `Remove unexpected field ${field}.`;
+}
 class InvalidUsageInput extends Data.TaggedError("InvalidUsageInput")<{
-  cause: Schema.SchemaError;
   field: string;
   message: string;
+  cause: Schema.SchemaError;
 }> {}
 class UnknownFeature extends Data.TaggedError("UnknownFeature")<{ featureId: string }> {
   readonly field = "featureId";
-  override readonly message = "Unknown featureId. Use a declared or retained Feature ID.";
+  override readonly message = "Use a declared or retained Feature ID.";
 }

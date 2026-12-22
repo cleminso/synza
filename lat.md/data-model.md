@@ -68,7 +68,7 @@ Plans retain exact versions and inclusion terms. Customers receive Entitlements 
 | Purchase                       | One-time Plan purchase without a Subscription. [[purchase]] owns captured terms, accepted payment, and grants.                                                                                                  |
 | Entitlement                    | Allocation from exactly one Subscription or accepted Purchase, with matching Customer ownership. [[entitlement#Check Feature access]] owns source and Feature constraints.                                      |
 
-[[entitlement#Grant allocations]] requires one source per Entitlement despite both schema relations being optional. The allocation stores the granted limit. Recurring reset intervals reside on the assigned version's inclusion.
+[[entitlement#Grant allocations]] requires one source per Entitlement despite both schema relations being optional. The allocation stores the granted limit and, for recurring units, the reset interval and next reset boundary.
 
 A Customer can hold several allocations for the same Feature. Effective access and combined balance are derived, not another authoritative allocation.
 

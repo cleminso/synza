@@ -6,7 +6,8 @@ import { selectFreeOffer } from "#catalog/offers.ts";
 import type { FreeOffer } from "#catalog/offers.ts";
 import type { BillingCycle } from "#catalog/prices.ts";
 import type { Catalog } from "#catalog/versions.ts";
-import { firstResetAt } from "#entitlement/period.ts";
+import { grantSubscription } from "#entitlement/grants.ts";
+import type { InvalidGrant } from "#entitlement/grants.ts";
 import type { InvalidAllowancePeriod } from "#entitlement/period.ts";
 import type {
   app,
@@ -54,7 +55,7 @@ export const activateFree = Effect.fnUntraced(function* (
     activatedAt,
     eligibility: "eligible",
   });
-  yield* grant(tx, tables, assignment, activatedAt, inclusions, source);
+  yield* finishActivation(tx, tables, assignment, activatedAt, inclusions, source);
 });
 
 type StartEvidence =
@@ -779,10 +780,10 @@ const activateSelection = Effect.fnUntraced(function* (
     eligibility: "eligible",
     ...boundary,
   });
-  yield* grant(tx, tables, target, activatedAt, inclusions, source);
+  yield* finishActivation(tx, tables, target, activatedAt, inclusions, source);
 });
 
-const grant = Effect.fnUntraced(function* (
+const finishActivation = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: typeof app,
   assignment: SynzaSubscription,
@@ -798,20 +799,7 @@ const grant = Effect.fnUntraced(function* (
     billingIntervalCount,
   } = assignment;
   if (source) yield* tx.update(tables.synza_subscription, source.id, { endedAt: activatedAt });
-  // @lat: [[entitlement#Grant allocations]]
-  for (const { featureId, limit, resetInterval } of inclusions) {
-    const nextResetAt = resetInterval
-      ? yield* Effect.fromResult(firstResetAt(activatedAt, resetInterval))
-      : null;
-    yield* tx.insert(tables.synza_entitlement, {
-      customerId,
-      subscriptionId,
-      featureId,
-      limit,
-      balance: limit,
-      nextResetAt,
-    });
-  }
+  yield* grantSubscription(tx, tables, assignment, activatedAt, inclusions);
   // @lat: [[activity#Activity kinds]]
   yield* tx.insert(tables.synza_activity_log, {
     kind: source ? "subscription.replaced" : "subscription.activated",

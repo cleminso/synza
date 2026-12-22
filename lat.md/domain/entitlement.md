@@ -24,11 +24,13 @@ Accept exactly one allocation per applicable included Feature with each [[purcha
 
 Bind each allocation to one source, its Customer and the exact inclusion on its accepted Plan version. Establish the Feature, effective limit and reset terms once. Preserve these facts across retries and upgrades. Separate acquisitions can grant the same Feature.
 
-Establish source integrity at acceptance. Supported billing operations preserve it. Ending an assignment retains its accounting history. Customer deletion removes allocations and sources together.
+Subscription and Purchase supply the accepted version's inclusions. Reuse selected inclusions when available. Otherwise load them at acceptance. Accept the source and its grants together. Competing acceptances must not duplicate grants or restore spent units.
+
+Store the effective limit and recurring reset interval on the allocation. Use the assignment activation as the reset anchor. Ending an assignment retains its accounting history. Customer deletion removes allocations and sources together.
 
 ## Check Feature access
 
-Effective access comes from eligible Entitlements and their source terms.
+Effective access comes from accepted allocations and current source eligibility. Do not reconstruct or revalidate Plan inclusions during Check, Report or Customer summaries.
 
 `check({ customerId, featureId, required? })` evaluates current access without consuming or reserving units. `required` defaults to `1`.
 

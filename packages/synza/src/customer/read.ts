@@ -154,6 +154,5 @@ type ReadTables = Pick<
   | "synza_feature"
   | "synza_subscription"
   | "synza_plan_version"
-  | "synza_plan_feature"
   | "synza_entitlement"
 >;

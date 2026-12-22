@@ -3,6 +3,7 @@ import { DateTime, Effect, Option } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import type { CheckoutDestinations } from "#api/destinations.ts";
+import { grantPurchase } from "#entitlement/grants.ts";
 import type { app, SynzaPlanFeature } from "#jazz/bindings/jazz.generated.ts";
 
 import { InvalidPurchase } from "./terms.ts";
@@ -28,15 +29,22 @@ export const acceptPayment = Effect.fnUntraced(function* <E>(
       planVersionId,
       reason: { _tag: "MissingPurchase", customerId },
     });
+  // @lat: [[purchase#Grant access or units]]
+  if (row.value.quantity !== terms.quantity)
+    return yield* new InvalidPurchase({
+      purchaseId,
+      planVersionId,
+      reason: { _tag: "QuantityMismatch", expected: row.value.quantity, received: terms.quantity },
+    });
   const accepted = row.value.acceptedAt !== null;
   yield* evidence.record(tx, accepted);
   if (accepted) return true;
-  if (settled) yield* grant(tx, tables, terms, selected);
+  if (settled) yield* settle(tx, tables, terms, selected);
   return settled;
 });
 
 // @lat: [[purchase#Accept payment]]
-const grant = Effect.fnUntraced(function* (
+const settle = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: Tables,
   terms: PurchaseTerms,
@@ -47,18 +55,7 @@ const grant = Effect.fnUntraced(function* (
   yield* tx.update(tables.synza_purchase, purchaseId, { acceptedAt });
   const inclusions =
     selected ?? (yield* tx.all(tables.synza_plan_feature.where({ planVersionId })));
-  // @lat: [[purchase#Grant access or units]]
-  for (const inclusion of inclusions) {
-    const { featureId } = inclusion;
-    const limit = inclusion.limit === null ? null : inclusion.limit * terms.quantity;
-    yield* tx.insert(tables.synza_entitlement, {
-      customerId,
-      purchaseId,
-      featureId,
-      limit,
-      balance: limit,
-    });
-  }
+  yield* grantPurchase(tx, tables, terms, inclusions);
   // @lat: [[activity#Activity kinds]]
   yield* tx.insert(tables.synza_activity_log, {
     customerId,

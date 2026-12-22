@@ -153,6 +153,14 @@
       },
       {
         "column_type": {
+          "type": "Enum",
+          "variants": ["day", "week", "month", "year"]
+        },
+        "name": "resetInterval",
+        "nullable": true
+      },
+      {
+        "column_type": {
           "type": "Timestamp"
         },
         "name": "nextResetAt",

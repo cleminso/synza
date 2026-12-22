@@ -94,7 +94,14 @@
         "nullable": true
       }
     ],
-    "indexed_columns": ["customerId"]
+    "indexed_columns": ["customerId"],
+    "relations": {
+      "subscriptions": {
+        "kind": "reverse",
+        "table": "synza_subscription",
+        "relation": "customer"
+      }
+    }
   },
   "synza_entitlement": {
     "columns": [
@@ -142,6 +149,14 @@
           "type": "BigInt"
         },
         "name": "balance",
+        "nullable": true
+      },
+      {
+        "column_type": {
+          "type": "Enum",
+          "variants": ["day", "week", "month", "year"]
+        },
+        "name": "resetInterval",
         "nullable": true
       },
       {
@@ -476,6 +491,11 @@
         "kind": "forward",
         "table": "synza_subscription",
         "column": "sourceAssignmentId"
+      },
+      "allocations": {
+        "kind": "reverse",
+        "table": "synza_entitlement",
+        "relation": "subscription"
       }
     }
   }

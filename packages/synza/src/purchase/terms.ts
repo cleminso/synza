@@ -63,6 +63,7 @@ export interface PurchaseTerms {
 }
 
 type PurchaseFailure =
+  | { readonly _tag: "QuantityMismatch"; readonly expected: bigint; readonly received: bigint }
   | { readonly _tag: "MissingPlanVersion" }
   | { readonly _tag: "InvalidPlanTerms"; readonly field: "prices" | "priceCurrency" }
   | { readonly _tag: "MissingPurchase"; readonly customerId: string }

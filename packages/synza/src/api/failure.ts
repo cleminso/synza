@@ -33,6 +33,7 @@ const codes = {
   ApprovalFailed: "INTERNAL_ERROR",
   SchemaError: "INTERNAL_ERROR",
   InvalidAllowancePeriod: "INTERNAL_ERROR",
+  InvalidGrant: "INTERNAL_ERROR",
   InvalidEntitlementSource: "INTERNAL_ERROR",
   InvalidEntitlementAccounting: "INTERNAL_ERROR",
   InvalidPurchase: "INTERNAL_ERROR",

@@ -147,6 +147,8 @@ export const billingTables = {
         limit: s.bigint().optional(),
         /** Remaining units in the stored allowance period, or the purchase balance. */
         balance: s.bigint().optional(),
+        /** Accepted recurring interval. The assignment supplies the activation anchor. */
+        resetInterval: s.enum("day", "week", "month", "year").optional(),
         /** Recurring period end; purchased units do not reset. */
         nextResetAt: s.timestamp().optional(),
       },

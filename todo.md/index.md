@@ -70,9 +70,10 @@ Use the [configured API and webhook versions](../lat.md/interfaces/stripe.md#int
 
 #### Entitlement integration
 
-- [ ] Verify [atomic grants](../lat.md/domain/entitlement.md#grant-allocations) for paid Starts and replacements under retries, competing deliveries and lost acceptance. Check Report ordering with independent Jazz clients.
+- [x] [Two Jazz clients](../packages/stripe/test/entitlement/authority.test.ts) on one [local authority](../packages/synza/test/jazz/authority.ts) cannot overspend. Tests cover both orders of Report and Free replacement.
+- [ ] Verify [atomic grants](../lat.md/domain/entitlement.md#grant-allocations) for paid Starts and replacements under retries, competing deliveries and lost acceptance. Check Report ordering against paid activation.
 - [ ] Complete [allowance changes](../lat.md/domain/entitlement.md#handle-subscription-changes) across renewal, restoration, Resume, cycle changes, Fresh replacement and termination. Preserve consumption and reset anchors where required.
-- [ ] Decide whether [reset terms](../lat.md/domain/entitlement.md#reset-recurring-allowances) need immutable storage. Verify grant integrity before removing commercial term reconstruction from [allowance evaluation](../packages/synza/src/entitlement/allocations.ts).
+- [x] [Competing Core acceptances](../packages/synza/test/entitlement/grants.test.ts) for paid Starts and settled Purchases grant each Feature once and preserve usage. Tests use two Jazz clients and synthetic settlement evidence.
 
 ### One-time purchases
 
@@ -84,7 +85,7 @@ Use the [configured API and webhook versions](../lat.md/interfaces/stripe.md#int
 ### Entitlements and usage
 
 - [x] Expose [Check and Report](../lat.md/domain/entitlement.md) for Boolean and metered Features. Apply eligibility, spending order, recurring resets and all-or-nothing deductions.
-- [x] Use accepted Purchase limits without rereading inclusions. Exclude ended allocations. See [Subscription grant checks](#entitlement-integration).
+- [x] [Evaluate accepted limits and reset intervals](../packages/synza/src/entitlement/allocations.ts) without rereading Plan inclusions. Exclude ended assignments. See [grant checks](#entitlement-integration).
 
 ### Invoices
 

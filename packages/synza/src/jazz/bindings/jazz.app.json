@@ -2,7 +2,7 @@
   "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "71e40f07537f4a4ad5cc0782d0f46c7c2df24fe96259398486bd48b427ac6b08"
+    "sha256": "209feba8906ec92d03066bd673cdc293313780fab907bd1ce8b92d7fbc7b92ae"
   },
   "tables": {
     "synza_activity_log": {
@@ -36,6 +36,7 @@
         "featureId": "uuid",
         "limit": "bigint?",
         "balance": "bigint?",
+        "resetInterval": { "enum": ["day", "week", "month", "year"], "optional": true },
         "nextResetAt": "timestamp?"
       },
       "relations": {
