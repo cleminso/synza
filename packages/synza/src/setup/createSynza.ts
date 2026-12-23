@@ -9,7 +9,7 @@ import type { ClassifiedFailure } from "#api/failure.ts";
 import { errorResponse, handleRequest } from "#api/http.ts";
 import type { FinancialPage } from "#api/pagination.ts";
 import { FeatureConflict, InvalidCatalog } from "#catalog/declarations.ts";
-import { publishCatalog } from "#catalog/publication.ts";
+import { previewCatalog, syncCatalog } from "#catalog/publication.ts";
 import type { CustomerIdInput } from "#customer/input.ts";
 import { deleteCustomer, upsertCustomer } from "#customer/operations.ts";
 import type { CustomerInput } from "#customer/operations.ts";
@@ -105,7 +105,8 @@ function application<const O extends SynzaOptions>(input: O) {
     options,
     ready: () => runtime.ready,
     close: () => runtime.close,
-    publishCatalog: bind(publishCatalog),
+    previewCatalog: bind(previewCatalog),
+    syncCatalog: bind(syncCatalog),
     upsertCustomer: (input: CustomerInput) => run((ctx) => upsertCustomer(ctx, input)),
     getCustomer: (input: CustomerIdInput) => run((ctx) => getCustomer(ctx, input)),
     listCustomers: bind(listCustomers),

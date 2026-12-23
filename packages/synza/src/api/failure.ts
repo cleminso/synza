@@ -13,9 +13,11 @@ const codes = {
   UnknownFeature: "INVALID_INPUT",
   InvalidFinancialPage: "INVALID_INPUT",
   InvalidPurchaseInput: "INVALID_INPUT",
+  InvalidOfferSelection: "INVALID_INPUT",
   ReturnOriginDenied: "FORBIDDEN",
   PaymentRequired: "PAYMENT_REQUIRED",
   MissingCustomer: "NOT_FOUND",
+  OfferUnavailable: "NOT_FOUND",
   PurchaseResourceNotFound: "NOT_FOUND",
   PurchaseOutcomeUnknown: "OUTCOME_UNKNOWN",
   UnresolvedSubscription: "OUTCOME_UNKNOWN",
@@ -27,21 +29,28 @@ const codes = {
   PurchaseConflict: "CONFLICT",
   CustomerConflict: "CONFLICT",
   FeatureConflict: "CONFLICT",
+  CycleConflict: "CONFLICT",
   MappingConflict: "CONFLICT",
+  PriceReferenceConflict: "CONFLICT",
   // A confirmed rejection is not a lost authority verdict.
   JazzWriteRejected: "INTERNAL_ERROR",
-  ApprovalFailed: "INTERNAL_ERROR",
+  PublicationUnknown: "OUTCOME_UNKNOWN",
+  ResourceInvalid: "INVALID_INPUT",
   SchemaError: "INTERNAL_ERROR",
   InvalidAllowancePeriod: "INTERNAL_ERROR",
   InvalidGrant: "INTERNAL_ERROR",
   InvalidEntitlementSource: "INTERNAL_ERROR",
   InvalidEntitlementAccounting: "INTERNAL_ERROR",
   InvalidPurchase: "INTERNAL_ERROR",
+  InvalidPlanPrices: "INTERNAL_ERROR",
   InvalidCommitment: "INTERNAL_ERROR",
   InvalidSubscription: "INTERNAL_ERROR",
 } as const satisfies Record<string, ServerErrorCode>;
 
-export type CoreFailureTag = keyof typeof codes | "PurchaseContinuationFailed";
+export type CoreFailureTag =
+  | keyof typeof codes
+  | "PurchaseContinuationFailed"
+  | "CatalogSyncFailed";
 
 // A plain { _tag: string } absorbs Core errors when TypeScript infers generator unions.
 export type ProviderFailure = { readonly _tag: string } & Brand.Brand<"ProviderFailure">;
@@ -51,7 +60,7 @@ export type ClassifiedFailure =
   | ProviderFailure
   | { readonly _tag: keyof typeof codes }
   | {
-      readonly _tag: "PurchaseContinuationFailed";
+      readonly _tag: "PurchaseContinuationFailed" | "CatalogSyncFailed";
       readonly cause: Redacted.Redacted<ClassifiedFailure>;
     };
 
@@ -78,7 +87,7 @@ function errorCode(
 ): ServerErrorCode {
   if (error instanceof SynzaError) return isServerCode(error.code) ? error.code : "INTERNAL_ERROR";
   if (!Predicate.hasProperty(error, "_tag")) return "INTERNAL_ERROR";
-  if (error._tag === "PurchaseContinuationFailed") {
+  if (error._tag === "PurchaseContinuationFailed" || error._tag === "CatalogSyncFailed") {
     if (Predicate.hasProperty(error, "cause") && Redacted.isRedacted(error.cause))
       return errorCode(Redacted.value(error.cause), providerCode);
     return "INTERNAL_ERROR";

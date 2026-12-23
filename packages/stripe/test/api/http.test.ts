@@ -58,7 +58,7 @@ it("resolves the browser Customer through the mounted handler", async () => {
     billing.handler(new Request(url, init)),
   );
   try {
-    await billing.publishCatalog({ approve: () => true });
+    await billing.syncCatalog();
     expect(await sdk.subscribe({ planId: "free" })).toEqual({
       status: "accepted",
       paymentUrl: null,
@@ -86,7 +86,7 @@ it("executes for the same Customer ID that passed authorization", async () => {
     }),
   });
   try {
-    await billing.publishCatalog({ approve: () => true });
+    await billing.syncCatalog();
     const response = await billing.handler(
       command("subscribe", { planId: free.id, customerId: customer.id }),
     );
@@ -240,7 +240,7 @@ it.each(["subscribe", "purchase"])("keeps setup for an unknown Plan on %s", asyn
     on: { "customer.updated": updated },
   });
   try {
-    await billing.publishCatalog({ approve: () => true });
+    await billing.syncCatalog();
     for (const allowedOrigin of [frontend, origin]) {
       const input = { ...selection, customerId: customer.id };
       const request = command(action, input);
@@ -276,7 +276,7 @@ it("requires an existing Customer for continuation, Cancel and Resume", async ()
   });
   const missing = { purchaseId: "ce68ecfb-5888-49a2-9482-0a9c152bb324" };
   try {
-    await billing.publishCatalog({ approve: () => true });
+    await billing.syncCatalog();
     calls.length = 0;
     for (const action of ["purchase", "cancel", "resume"]) {
       const response = await billing.handler(
@@ -336,7 +336,7 @@ it.each(["read", "select", "delete", "replace"])(
       },
     });
     try {
-      await billing.publishCatalog({ approve: () => true });
+      await billing.syncCatalog();
       calls.length = 0;
       const response = await billing.handler(command("subscribe", { planId: other.id }));
       const deleted = action === "delete";
@@ -437,7 +437,7 @@ it("keeps setup across rejected quantity, provider failure and Purchase retries"
   const send = (body: object) => billing.handler(command("purchase", body));
   const intent = { planId: "pack", requestId: "one" };
   try {
-    await billing.publishCatalog({ approve: () => true });
+    await billing.syncCatalog();
     expect((await send({ ...intent, quantity: 500_000 })).status).toBe(400);
     expect(creates).toBe(0);
     expect(charges).toBe(0);

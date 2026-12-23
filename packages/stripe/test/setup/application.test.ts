@@ -60,10 +60,11 @@ it.effect("matches server API keys and rejects unknown fields before HTTP identi
     const invalid = { planId: free.id, customerId, timing: "immediate" };
     for (const action of ["subscribe", "cancel", "resume", "purchase"] as const) {
       const error = yield* Effect.flip(Unify.unify(scoped[action](invalid)));
-      expect(error.code).toBe("INVALID_INPUT");
-      yield* Effect.promise(() =>
-        expect(billing[action](invalid)).rejects.toMatchObject({ code: "INVALID_INPUT" }),
+      assert.strictEqual(error.code, "INVALID_INPUT");
+      const { cause } = yield* Effect.flip(
+        Effect.tryPromise<unknown>(() => billing[action](invalid)),
       );
+      assert.deepInclude(cause, { code: "INVALID_INPUT" });
       const response = yield* scoped.handler(
         new Request(`https://shop.test/synza/api/${action}`, {
           method: "POST",
@@ -71,9 +72,9 @@ it.effect("matches server API keys and rejects unknown fields before HTTP identi
           body: JSON.stringify(invalid),
         }),
       );
-      expect(response.status).toBe(400);
+      assert.strictEqual(response.status, 400);
     }
-    expect(identified).toBe(false);
+    assert.isFalse(identified);
   }),
 );
 
@@ -89,7 +90,7 @@ it("assigns only enabled defaults and allows explicit selection of the others", 
     storage: { type: "memory" },
   });
   try {
-    await billing.publishCatalog({ approve: () => true });
+    await billing.syncCatalog();
     await billing.upsertCustomer({ id: customerId });
     const assignments = async () =>
       (await billing.getCustomer({ id: customerId }))?.subscriptions
@@ -129,7 +130,7 @@ it("keeps the authorized profile without backfilling defaults after publication"
       subscriptions: [],
       entitlements: [],
     });
-    await billing.publishCatalog({ approve: () => true });
+    await billing.syncCatalog();
     await billing.upsertCustomer({ id: customerId });
     expect(await billing.getCustomer({ id: customerId })).toMatchObject({
       name: "First",
@@ -179,7 +180,7 @@ it("authorizes setup before profile writes and assigns the selected default only
     );
   const target = { planId: other.id };
   try {
-    await billing.publishCatalog({ approve: () => true });
+    await billing.syncCatalog();
     for (const body of [
       { planId: "denied" },
       { ...target, customerId: "other" },
@@ -278,14 +279,9 @@ it.effect("reports a Feature conflict introduced during approval as CONFLICT", (
       plans: [plan({ id: "other", includes: [feature({ id: "credits", kind: "boolean" })()] })],
     });
     yield* Effect.addFinalizer(() => Effect.promise(() => other.close()));
-    const failure = yield* Effect.flip(
-      billing.publishCatalog({
-        approve: async () => {
-          await other.publishCatalog({ approve: () => true });
-          return true;
-        },
-      }),
-    );
+    yield* billing.previewCatalog();
+    yield* Effect.promise(() => other.syncCatalog());
+    const failure = yield* Effect.flip(billing.syncCatalog());
     assert.instanceOf(failure, SynzaError);
     assert.strictEqual(failure.code, "CONFLICT");
   }),
@@ -299,7 +295,7 @@ it("preserves spent units across profile updates through the Promise API", async
     storage: { type: "host", load: () => ({ jazz, app }) },
   });
   try {
-    assert.strictEqual((await billing.publishCatalog({ approve: () => true })).status, "complete");
+    assert.isEmpty((await billing.syncCatalog()).warnings);
     const created = await billing.upsertCustomer({ id: customerId, metadata: { tier: "a" } });
     assert.deepStrictEqual(created, { id: customerId, metadata: { tier: "a" } });
     // @lat: [[entitlement#Check Feature access]]
@@ -338,7 +334,7 @@ it.effect("runs scoped Effect operations with the same safe failures", () =>
     const failure = yield* Effect.flip(billing.check(usage));
     assert.instanceOf(failure, SynzaError);
     assert.strictEqual(failure.code, "NOT_FOUND");
-    yield* billing.publishCatalog({ approve: () => true });
+    yield* billing.syncCatalog();
     const saved = yield* billing.upsertCustomer({ id: customerId });
     assert.deepStrictEqual(saved, { id: customerId });
     // @lat: [[entitlement#Check Feature access]]
@@ -384,7 +380,7 @@ it("activates published defaults once per lifetime and isolates setup handlers",
   });
   try {
     await billing.upsertCustomer({ id: "early" });
-    await billing.publishCatalog({ approve: () => true });
+    await billing.syncCatalog();
     await billing.upsertCustomer({ id: "early", name: "Updated" });
     assert.deepStrictEqual((await billing.getCustomer({ id: "early" }))?.subscriptions, []);
     assert.isEmpty(calls);
@@ -474,7 +470,7 @@ it.each(["pending", "unconfirmed"])(
       }),
     });
     try {
-      await billing.publishCatalog({ approve: () => true });
+      await billing.syncCatalog();
       await billing.upsertCustomer({ id: customerId });
       await expect(billing.listPaymentMethods({ customerId })).resolves.toMatchObject({
         data: [],

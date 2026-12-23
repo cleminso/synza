@@ -1,4 +1,4 @@
-import { expect, expectTypeOf, it } from "@effect/vitest";
+import { assert, expect, expectTypeOf, it } from "@effect/vitest";
 import { Effect, Exit, Result, Schema } from "effect";
 
 import { stripe } from "@synza/stripe";
@@ -188,9 +188,9 @@ it.effect("preserves declaration defects at setup", () =>
       const exit = yield* Effect.exit(
         Effect.sync(() => createSynza({ ...options, plans: [broken] })),
       );
-      expect(Result.getOrThrow(Exit.findDefect(exit))).toBe(defect);
+      assert.strictEqual(Result.getOrThrow(Exit.findDefect(exit)), defect);
       const scoped = yield* Effect.exit(createScopedSynza({ ...options, plans: [broken] }));
-      expect(Result.getOrThrow(Exit.findDefect(scoped))).toBe(defect);
+      assert.strictEqual(Result.getOrThrow(Exit.findDefect(scoped)), defect);
     }
   }),
 );
@@ -206,7 +206,7 @@ it.effect("reports invalid configuration, catalog and provider terms as input fa
       { ...options, plans: [long] },
     ]) {
       const error = yield* Effect.flip(createScopedSynza(input));
-      expect(error.code).toBe("INVALID_INPUT");
+      assert.strictEqual(error.code, "INVALID_INPUT");
     }
   }),
 );

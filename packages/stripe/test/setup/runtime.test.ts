@@ -218,14 +218,14 @@ it.effect("releases managed Jazz on scope exit without retrying a failed open", 
         const billing = yield* createScopedSynza({ ...options, storage: { type: "memory" } });
         // @lat: [[boundaries#Failures and diagnostics]]
         const error = yield* Effect.flip(billing.ready());
-        expect(error.code).toBe("SERVICE_UNAVAILABLE");
+        assert.strictEqual(error.code, "SERVICE_UNAVAILABLE");
         if (!Redacted.isRedacted(error.cause)) throw new Error("Expected a private cause");
-        expect(Redacted.value(error.cause)).toBe(cause);
-        expect(close).not.toHaveBeenCalled();
+        assert.strictEqual(Redacted.value(error.cause), cause);
+        assert.isEmpty(close.mock.calls);
       }),
     );
-    expect(ready).toHaveBeenCalledTimes(1);
-    expect(close).toHaveBeenCalledTimes(1);
+    assert.lengthOf(ready.mock.calls, 1);
+    assert.lengthOf(close.mock.calls, 1);
   }),
 );
 
@@ -277,12 +277,12 @@ it.effect("cancels one waiter and drains admitted work before shutdown", () =>
     );
     yield* gate.open;
     yield* Deferred.await(entered);
-    expect(load).toHaveBeenCalledTimes(1);
+    assert.lengthOf(load.mock.calls, 1);
     const closing = yield* Effect.forkChild(runtime.close, { startImmediately: true });
-    expect((yield* Effect.flip(runtime.ready)).code).toBe("SERVICE_UNAVAILABLE");
-    expect(closing.pollUnsafe()).toBeUndefined();
+    assert.strictEqual((yield* Effect.flip(runtime.ready)).code, "SERVICE_UNAVAILABLE");
+    assert.isUndefined(closing.pollUnsafe());
     yield* Deferred.succeed(finish, 42);
-    expect(yield* Fiber.join(active)).toBe(42);
+    assert.strictEqual(yield* Fiber.join(active), 42);
     yield* Fiber.join(closing);
   }),
 );

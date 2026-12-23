@@ -42,7 +42,7 @@ const List = Schema.Struct({
   ...paginationFields,
   planIds: Schema.optional(Schema.Array(Schema.String)),
 });
-export type CustomerQuery = typeof List.Encoded;
+type CustomerQuery = typeof List.Encoded;
 const decodeList = customerInput(List);
 
 // @lat: [[customer#List Customers]]

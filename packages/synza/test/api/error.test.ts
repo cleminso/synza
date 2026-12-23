@@ -24,6 +24,17 @@ it("keeps Core failure tags visible beside open provider failures", () => {
 });
 
 // @lat: [[boundaries#Failures and diagnostics]]
+it.each([
+  ["OfferUnavailable", "NOT_FOUND"],
+  ["InvalidOfferSelection", "INVALID_INPUT"],
+  ["CycleConflict", "CONFLICT"],
+  ["InvalidPlanPrices", "INTERNAL_ERROR"],
+] as const)("maps %s to %s without provider classification", (_tag, code) => {
+  const error = toSynzaError({ _tag }, () => assert.fail("Unexpected provider classification"));
+  assert.strictEqual(error.code, code);
+});
+
+// @lat: [[boundaries#Failures and diagnostics]]
 it("keeps rejected writes distinct from unknown acceptance and keeps SDK failures private", async () => {
   const classify = (error: unknown) => toSynzaError(error, () => undefined);
   assert.strictEqual(classify({ _tag: "AcceptanceUnknown" }).code, "OUTCOME_UNKNOWN");

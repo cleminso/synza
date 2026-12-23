@@ -177,4 +177,4 @@ const decodeMethod = Schema.decodeUnknownEffect(
     ),
   }),
 );
-export class PaymentMethodConflict extends Data.TaggedError("PaymentMethodConflict") {}
+class PaymentMethodConflict extends Data.TaggedError("PaymentMethodConflict") {}

@@ -16,7 +16,7 @@ export const metadata = Schema.Unknown.check(
     return "Use a plain record of string metadata values.";
   }),
 ).pipe(Schema.decodeTo(Schema.Record(Schema.String, Schema.String)));
-export const customerId = Schema.Struct({ id: Schema.NonEmptyString });
+const customerId = Schema.Struct({ id: Schema.NonEmptyString });
 export type CustomerIdInput = typeof customerId.Type;
 export const decodeCustomerId = customerInput(customerId);
 

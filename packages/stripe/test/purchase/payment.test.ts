@@ -22,8 +22,8 @@ import { errorCode } from "#setup/error.ts";
 import { apiVersion } from "#setup/protocol.ts";
 import { webhookRequest } from "#webhook/events.ts";
 
-import { publishCatalog } from "../../../synza/src/catalog/publication.ts";
-import { prepareCatalog } from "../../../synza/src/catalog/versions.ts";
+import { syncCatalog } from "../../../synza/src/catalog/publication.ts";
+import { acceptVersion, prepareCatalog } from "../../../synza/src/catalog/versions.ts";
 import { deleteCustomer } from "../../../synza/src/customer/operations.ts";
 import { check, report } from "../../../synza/src/entitlement/usage.ts";
 import type { PurchaseInput, PurchaseKey } from "../../../synza/src/purchase/contracts.ts";
@@ -188,10 +188,7 @@ const store = Effect.fnUntraced(function* (
     } as const;
   };
   const ctx = context(db);
-  yield* publishCatalog(
-    { ...ctx, storage: { type: "memory", appId: "shop" }, destination: "shop" },
-    { approve: () => true },
-  );
+  yield* syncCatalog({ ...ctx, storage: { type: "memory", appId: "shop" }, destination: "shop" });
   yield* saveCustomer(db, app, { id: buyer.customerId });
   const deliver = (
     id: string,
@@ -487,6 +484,7 @@ it.effect("distinguishes unavailable offers from ready Plans that are not one-ti
     const plans = [
       plan({ id: "free" }),
       plan({ id: "monthly", prices: [{ amount: 2, interval: "month" }] }),
+      plan({ id: "quarterly", prices: [{ amount: 6, interval: "month", intervalCount: 3 }] }),
       plan({
         id: "cycles",
         prices: [
@@ -499,15 +497,16 @@ it.effect("distinguishes unavailable offers from ready Plans that are not one-ti
     const refused = (planId: string) => Effect.flip(purchase(ctx, { ...buyer, planId }));
     for (const { id } of plans)
       assert.strictEqual((yield* refused(id))._tag, "PurchaseResourceNotFound");
-    yield* publishCatalog(
-      { ...ctx, storage: { type: "memory", appId: "shop" }, destination: "shop" },
-      { approve: () => true },
-    );
+    for (const entry of ctx.catalog.entries) {
+      if (!entry.plan.prices) continue;
+      yield* acceptVersion(db, app, entry, "usd");
+      assert.strictEqual((yield* refused(entry.plan.id))._tag, "PurchaseResourceNotFound");
+    }
+    yield* syncCatalog({ ...ctx, storage: { type: "memory", appId: "shop" }, destination: "shop" });
     const requests = shop.requests;
-    for (const id of ["free", "monthly"])
+    for (const { id } of plans)
       assert.strictEqual((yield* refused(id))._tag, "InvalidPurchaseInput");
-    for (const id of ["cycles", "pack"])
-      assert.strictEqual((yield* refused(id))._tag, "PurchaseResourceNotFound");
+    assert.strictEqual((yield* refused("pack"))._tag, "PurchaseResourceNotFound");
     assert.strictEqual(shop.requests, requests);
     assert.isEmpty(yield* db.all(app.synza_purchase));
   }),
@@ -682,18 +681,15 @@ it.effect("settles the original allowance after another version reuses its Check
       plan({ id: "pack", prices: [{ amount: 2 }], includes: [credits({ limit: 2000 })] }),
     ];
     const catalog = prepareCatalog(plans, "usd");
-    const result = yield* publishCatalog(
-      {
-        db,
-        tables: app,
-        provider: ctx.provider,
-        storage: { type: "memory", appId: "shop" },
-        destination: "shop",
-        catalog,
-      },
-      { approve: () => true },
-    );
-    assert.strictEqual(result.status, "complete");
+    const result = yield* syncCatalog({
+      db,
+      tables: app,
+      provider: ctx.provider,
+      storage: { type: "memory", appId: "shop" },
+      destination: "shop",
+      catalog,
+    });
+    assert.isEmpty(result.warnings);
     assert.strictEqual(shop.requests, before);
     const rows = yield* db.all(app.synza_stripe_plan);
     assert.deepStrictEqual(
@@ -965,17 +961,14 @@ it.effect("multiple lifetime licenses grant Boolean access once, with no balance
       plan({ id: "license", allowQuantity: true, prices: [{ amount: 2 }], includes: [flag()] }),
     ];
     const catalog = prepareCatalog(plans, "usd");
-    yield* publishCatalog(
-      {
-        db,
-        tables: app,
-        storage: { type: "memory", appId: "shop" },
-        destination: "shop",
-        provider: ctx.provider,
-        catalog,
-      },
-      { approve: () => true },
-    );
+    yield* syncCatalog({
+      db,
+      tables: app,
+      storage: { type: "memory", appId: "shop" },
+      destination: "shop",
+      provider: ctx.provider,
+      catalog,
+    });
     Object.assign(shop.intent, { amount: 600, amount_received: 600, status: "succeeded" });
     const { purchaseId } = yield* purchase(
       { ...ctx, catalog },
@@ -1010,7 +1003,7 @@ it.effect("pages accepted purchases by acceptance date and descending ID through
         webhookSecret: "whsec_shop",
       }),
     });
-    yield* billing.publishCatalog({ approve: () => true });
+    yield* billing.syncCatalog();
     yield* billing.upsertCustomer({ id: buyer.customerId });
     Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
     const first = yield* billing.purchase(buy);
@@ -1264,7 +1257,7 @@ it.effect("executes the original Checkout command even if identify changes its c
         webhookSecret: "whsec_shop",
       }),
     });
-    yield* billing.publishCatalog({ approve: () => true });
+    yield* billing.syncCatalog();
     const response = yield* billing.handler(
       new Request("https://shop.test/synza/api/purchase", {
         method: "POST",
@@ -1314,7 +1307,7 @@ it.effect(
               }
             : provider,
         });
-        yield* billing.publishCatalog({ approve: () => true });
+        yield* billing.syncCatalog();
         const response = yield* billing.handler(
           new Request("https://shop.test/synza/api/purchase", {
             method: "POST",

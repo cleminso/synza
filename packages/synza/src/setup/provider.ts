@@ -179,18 +179,11 @@ export type { ServerErrorCode as SynzaErrorCode } from "#api/error.ts";
 export type { Notify } from "#api/notifications.ts";
 export { billingTransaction, AcceptanceUnknown } from "#jazz/billingTransaction.ts";
 export type { BillingReads } from "#jazz/billingTransaction.ts";
-export { MappingConflict } from "#catalog/mappings.ts";
-export { isPriceList } from "#catalog/prices.ts";
 export { InvalidCatalog } from "#catalog/declarations.ts";
 export type { PriceMapping } from "#catalog/mappings.ts";
 export type { Price } from "#catalog/prices.ts";
-export { publicationFailure, publicationChoices } from "#catalog/publication.ts";
-export type {
-  CatalogProvider,
-  ChoiceResult,
-  PaidOffer,
-  PublicationError,
-} from "#catalog/publication.ts";
+export { preparePlanSync } from "#catalog/publication.ts";
+export type { CatalogProvider, PaidOffer } from "#catalog/publication.ts";
 export type { BillingChoice } from "#catalog/prices.ts";
 export type { Catalog } from "#catalog/versions.ts";
 export type { CheckoutDestinations } from "#api/destinations.ts";
