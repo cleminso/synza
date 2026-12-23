@@ -15,6 +15,108 @@ import { stripeClient } from "../customer/client.ts";
 import { customerWithDefault } from "../payment-method/card.ts";
 import { checkout } from "./checkout.ts";
 
+// @lat: [[customer#Free defaults]]
+it("authorizes subscribe and preserves consumption from the setup notification", async () => {
+  const actions: string[] = [];
+  const updated = vi.fn(async () => {
+    await billing.report({ customerId: customer.id, featureId: "credits", amount: 4 });
+  });
+  const billing = createSynza({
+    ...config,
+    plans: [free],
+    identify: ({ action }) => {
+      actions.push(action);
+      return customer;
+    },
+    on: { "customer.updated": updated },
+  });
+  const sdk = createSynzaClient<typeof billing>({ baseURL: `${origin}/synza` });
+  expectTypeOf(sdk.subscribe).parameter(0).not.toHaveProperty("customerId");
+  expectTypeOf(sdk.subscribe).parameter(0).toHaveProperty("planId").toEqualTypeOf<"free">();
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) =>
+    billing.handler(new Request(url, init)),
+  );
+  try {
+    await billing.syncCatalog();
+    const result = await sdk.subscribe({ planId: free.id });
+    expect(result).toEqual({ status: "accepted", paymentUrl: null });
+    expect(actions).toEqual(["subscribe"]);
+    expect(updated).toHaveBeenCalledTimes(1);
+    expect(
+      await billing.check({ customerId: customer.id, featureId: "credits", required: 7 }),
+    ).toEqual({ allowed: false, balance: { remaining: 6n } });
+  } finally {
+    vi.unstubAllGlobals();
+    await billing.close();
+  }
+});
+
+// @lat: [[authorization#Host boundary]]
+it("does not apply the command to a Customer recreated by the default handler", async () => {
+  let recreated = false;
+  const billing = createSynza({
+    ...config,
+    plans: [free],
+    identify: () => customer,
+    on: {
+      "customer.updated": async () => {
+        if (recreated) return;
+        recreated = true;
+        await billing.deleteCustomer(customer);
+        await billing.upsertCustomer({ ...customer, name: "Replacement" });
+      },
+    },
+  });
+  try {
+    await billing.syncCatalog();
+    const response = await billing.handler(command("subscribe", { planId: free.id }));
+    expect(response.status).toBe(409);
+    expect(await billing.getCustomer(customer)).toMatchObject({
+      name: "Replacement",
+      subscriptions: [{ planId: free.id }],
+    });
+  } finally {
+    await billing.close();
+  }
+});
+
+// @lat: [[subscription#New subscriptions#Billing cycle selection]]
+it("rejects Free billing options on Start and reselection and rejects unauthorized setup", async () => {
+  const manual = plan({ id: "manual" });
+  const identify = vi.fn(() => {
+    throw new SynzaError("FORBIDDEN");
+  });
+  const billing = createSynza({ ...config, plans: [manual], identify });
+  const input = { customerId: customer.id, planId: manual.id };
+  try {
+    await billing.syncCatalog();
+    expect((await billing.handler(command("subscribe", { planId: manual.id }))).status).toBe(403);
+    expect(await billing.getCustomer(customer)).toBeNull();
+    await billing.upsertCustomer(customer);
+    for (const existing of [false, true]) {
+      if (existing)
+        expect(await billing.subscribe({ ...input, forceCheckout: false })).toEqual({
+          status: "accepted",
+          paymentUrl: null,
+        });
+      const invalid: object[] = [
+        { interval: "month" },
+        { intervalCount: 1 },
+        { forceCheckout: true },
+        { timing: "immediate" },
+      ];
+      for (const options of invalid) {
+        await expect(billing.subscribe({ ...input, ...options })).rejects.toMatchObject({
+          code: "INVALID_INPUT",
+        });
+      }
+      expect((await billing.getCustomer(customer))?.subscriptions).toHaveLength(existing ? 1 : 0);
+    }
+  } finally {
+    await billing.close();
+  }
+});
+
 // @lat: [[billingApi#Client commands]]
 it("resolves the browser Customer through the mounted handler", async () => {
   const billing = createSynza({
@@ -163,9 +265,8 @@ it("rejects missing identification and sanitizes host failures", async () => {
     },
   });
   try {
-    expect((await anonymous.handler(command("purchase"))).status).toBe(401);
-    for (const action of ["subscribe", "cancel", "resume"])
-      expect((await anonymous.handler(command(action))).status).toBe(404);
+    for (const action of ["purchase", "subscribe", "cancel", "resume"])
+      expect((await anonymous.handler(command(action))).status).toBe(401);
     expect((await billing.handler(command("purchase"))).status).toBe(401);
     expect((await billing.handler(command("purchase", { planId: "denied" }))).status).toBe(403);
     expect(await billing.getCustomer(customer)).toBeNull();

@@ -232,9 +232,11 @@ type Assigned = Pick<SynzaSubscription, "billingInterval" | "billingIntervalCoun
   >;
 };
 
-class OfferUnavailable extends Data.TaggedError("OfferUnavailable")<{ planId: string }> {}
+export class OfferUnavailable extends Data.TaggedError("OfferUnavailable")<{ planId: string }> {}
 
-class InvalidOfferSelection extends Data.TaggedError("InvalidOfferSelection")<{ planId: string }> {}
+export class InvalidOfferSelection extends Data.TaggedError("InvalidOfferSelection")<{
+  planId: string;
+}> {}
 
 class InvalidPlanPrices extends Data.TaggedError("InvalidPlanPrices")<{ planVersionId: string }> {}
 

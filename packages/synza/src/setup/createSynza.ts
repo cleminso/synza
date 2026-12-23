@@ -23,6 +23,8 @@ import type { PurchaseKey } from "#purchase/contracts.ts";
 import { purchase } from "#purchase/operations.ts";
 import { getPurchase, listPurchases } from "#purchase/read.ts";
 import type { PurchaseSummary, PurchaseList } from "#purchase/read.ts";
+import { cancel, resume } from "#subscription/commands.ts";
+import { subscribe } from "#subscription/operations.ts";
 
 import type { BillingContext } from "./context.ts";
 import { InvalidConfiguration, resolveOptions } from "./options.ts";
@@ -30,7 +32,7 @@ import type { ActionOf, ResolvedOptions, SynzaOptions } from "./options.ts";
 import { createRuntime } from "./runtime.ts";
 
 // @lat: [[billingApi#Client commands]]
-const commands = { purchase } satisfies {
+const commands = { purchase, subscribe, cancel, resume } satisfies {
   [A in keyof Requests]: { path: `/api/${A}` };
 };
 const clientCommands = Object.values(commands);

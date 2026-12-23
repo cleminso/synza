@@ -6,6 +6,7 @@ import type { Notify } from "synza/provider";
 
 import { stripeCustomerOwner } from "#customer/provider.ts";
 import type { StripeContext } from "#setup/context.ts";
+import { subscriptionWork } from "#subscription/events.ts";
 import { processWebhook, UnhandledWebhook } from "#webhook/processing.ts";
 import type { Delivery } from "#webhook/verification.ts";
 
@@ -52,61 +53,88 @@ export const invoiceEvent = Effect.fnUntraced(function* (
   const observedAt = new Date(event.created * 1000);
   const blocked = event.type === "invoice.finalization_failed";
 
-  const result = yield* processWebhook(
-    db,
-    tables,
-    event,
-    invoiceId,
-    Effect.fnUntraced(function* (tx: JazzTransaction) {
-      if (operation === "lifecycle") {
-        // Never acknowledge outstanding lifecycle work as a display-only observation.
-        if (!standaloneInvoice(event.data.object))
-          return yield* new UnhandledWebhook({ eventId: event.id, domain: "invoice" });
-        const linked = yield* tx.one(
-          tables.synza_stripe_subscription.where({ stripeInvoiceId: invoiceId }).select("id"),
-        );
-        if (Option.isSome(linked))
-          return yield* new UnhandledWebhook({ eventId: event.id, domain: "invoice" });
-      }
+  const work =
+    operation === "lifecycle" && !standaloneInvoice(event.data.object)
+      ? subscriptionWork(ctx, event, notify)
+      : undefined;
+  const result = work
+    ? yield* processWebhook(db, tables, event, invoiceId, {
+        read: work.read,
+        accept: Effect.fnUntraced(function* (
+          tx: JazzTransaction,
+          evidence: Effect.Success<typeof work.read>,
+        ) {
+          const { changed } = yield* work.accept(tx, evidence);
+          return { changed, display: yield* project(tx) };
+        }),
+      }).pipe(Effect.tapErrorTag(["InvoiceOwnerConflict", "SubscriptionUnknown"], work.restrict))
+    : yield* processWebhook(
+        db,
+        tables,
+        event,
+        invoiceId,
+        Effect.fnUntraced(function* (tx: JazzTransaction) {
+          if (operation === "lifecycle") {
+            // Never acknowledge outstanding lifecycle work as a display-only observation.
+            const linked = yield* tx.one(
+              tables.synza_stripe_subscription.where({ stripeInvoiceId: invoiceId }).select("id"),
+            );
+            if (
+              Option.isSome(linked) ||
+              Option.isSome(
+                yield* tx.one(
+                  tables.synza_stripe_subscription
+                    .where({ replacementInvoiceId: invoiceId })
+                    .select("id"),
+                ),
+              )
+            )
+              return yield* new UnhandledWebhook({ eventId: event.id, domain: "invoice" });
+          }
 
-      // @lat: [[invoice#Synchronize invoice observations]]
-      if (blocked) return;
-      const snapshot = invoiceSnapshot(invoiceId, event.data.object);
-      if (Option.isNone(snapshot)) return "skipped" as const;
-      const { stripeCustomerId, summary } = snapshot.value;
-      const owner = Option.getOrUndefined(yield* stripeCustomerOwner(tx, tables, stripeCustomerId));
-      if (!owner) return;
-      const { customerId, publicCustomerId } = owner;
-      const rows = tables.synza_stripe_invoice;
-      const matches = yield* tx.all(rows.where({ stripeInvoiceId: invoiceId }).limit(2));
-      const [existing] = matches;
-      if (matches.length > 1 || (existing && existing.customerId !== customerId))
-        return yield* new InvoiceOwnerConflict();
-      if (existing?.observedAt && existing.observedAt > observedAt) return;
-      const values = { customerId, observedAt, ...summary };
-      if (existing) yield* tx.update(rows, existing.id, values);
-      else yield* tx.insert(rows, values);
-
-      // @lat: [[webhook#invoice.updated]]
-      const invoice = invoiceSummary(summary);
-      if (
-        existing &&
-        (existing.status !== null || existing.observedAt) &&
-        Equal.equals(invoiceSummary(existing), invoice)
-      )
-        return;
-      return {
-        name: "invoice.updated" as const,
-        payload: { customerId: publicCustomerId, invoice },
-      };
-    }),
-  );
+          return { changed: undefined, display: yield* project(tx) };
+        }),
+      );
   if (Option.isNone(result)) return;
-  if (blocked) return yield* reportFinalization(event, invoiceId);
-  const display = result.value;
+  const { changed, display } = result.value;
+  if (blocked) yield* reportFinalization(event, invoiceId);
   if (display === "skipped")
-    return yield* Effect.logWarning("Skipped optional invoice display", { invoiceId });
-  if (display) yield* notify({ invoice: display });
+    yield* Effect.logWarning("Skipped optional invoice display", { invoiceId });
+  const invoice = display === "skipped" ? undefined : display;
+  if (changed || invoice) yield* notify({ changed, invoice });
+
+  // @lat: [[invoice#Synchronize invoice observations]]
+  function* project(tx: JazzTransaction) {
+    if (blocked) return;
+    const snapshot = invoiceSnapshot(invoiceId, event.data.object);
+    if (Option.isNone(snapshot)) return "skipped" as const;
+    const { stripeCustomerId, summary } = snapshot.value;
+    const owner = Option.getOrUndefined(yield* stripeCustomerOwner(tx, tables, stripeCustomerId));
+    if (!owner) return;
+    const { customerId, publicCustomerId } = owner;
+    const rows = tables.synza_stripe_invoice;
+    const matches = yield* tx.all(rows.where({ stripeInvoiceId: invoiceId }).limit(2));
+    const [existing] = matches;
+    if (matches.length > 1 || (existing && existing.customerId !== customerId))
+      return yield* new InvoiceOwnerConflict();
+    if (existing?.observedAt && existing.observedAt > observedAt) return;
+    const values = { customerId, observedAt, ...summary };
+    if (existing) yield* tx.update(rows, existing.id, values);
+    else yield* tx.insert(rows, values);
+
+    // @lat: [[webhook#invoice.updated]]
+    const invoice = invoiceSummary(summary);
+    if (
+      existing &&
+      (existing.status !== null || existing.observedAt) &&
+      Equal.equals(invoiceSummary(existing), invoice)
+    )
+      return;
+    return {
+      name: "invoice.updated" as const,
+      payload: { customerId: publicCustomerId, invoice },
+    };
+  }
 });
 
 // @lat: [[stripe#Verification by operation#Invoice evidence]]

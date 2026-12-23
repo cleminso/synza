@@ -146,6 +146,7 @@ function failureCode(error: unknown) {
       case "InvalidPurchase":
         return "ATTRIBUTION";
       case "PaymentMismatch":
+      case "StartUnknown":
       case "InvalidStripeResponse":
       case "InvalidWebhookPayload":
         return "INVALID_EVIDENCE";

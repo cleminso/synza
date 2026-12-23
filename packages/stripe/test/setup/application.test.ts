@@ -57,6 +57,11 @@ it.effect("matches server API keys and rejects unknown fields before HTTP identi
       (instance) => Effect.promise(() => instance.close()),
     );
     expectTypeOf<keyof typeof billing>().toEqualTypeOf<keyof typeof scoped>();
+    // @lat: [[subscription#Subscription results]]
+    yield* scoped.syncCatalog();
+    yield* scoped.upsertCustomer({ id: customerId });
+    const selected = yield* scoped.subscribe({ customerId, planId: free.id });
+    assert.deepStrictEqual(selected, { status: "accepted", paymentUrl: null });
     const invalid = { planId: free.id, customerId, timing: "immediate" };
     const error = yield* Effect.flip(scoped.purchase(invalid));
     assert.strictEqual(error.code, "INVALID_INPUT");

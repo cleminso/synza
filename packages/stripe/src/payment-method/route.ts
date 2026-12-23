@@ -47,7 +47,7 @@ export const paymentRoute = Effect.fnUntraced(function* (
   };
 });
 
-const paymentPreference = Effect.fnUntraced(function* (stripe: Stripe, customerRef: string) {
+export const paymentPreference = Effect.fnUntraced(function* (stripe: Stripe, customerRef: string) {
   const customer = yield* read(customerRef, "read payment preference", () =>
     stripe.customers.retrieve(
       customerRef,

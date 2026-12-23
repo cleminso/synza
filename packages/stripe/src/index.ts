@@ -1,5 +1,5 @@
 /* Bind Stripe to the host's billing database without starting storage or calling the provider. */
-import { Result, Schema, SchemaIssue } from "effect";
+import { Effect, Result, Schema, SchemaIssue } from "effect";
 import Stripe from "stripe";
 
 import type { PaymentProvider } from "synza/provider";
@@ -17,6 +17,10 @@ import { purchaseProvider } from "#purchase/provider.ts";
 import type { StripeContext } from "#setup/context.ts";
 import { errorCode } from "#setup/error.ts";
 import type { StripeFailure } from "#setup/error.ts";
+import { changeProvider } from "#subscription/change.ts";
+import { endProvider } from "#subscription/end.ts";
+import { startProvider } from "#subscription/provider.ts";
+import { upgradeProvider } from "#subscription/upgrade.ts";
 import { webhookRequest } from "#webhook/events.ts";
 
 export type { StripeAuthenticationAction };
@@ -52,7 +56,26 @@ export function stripe(options: StripeOptions): PaymentProvider<StripeAuthentica
         invoices: invoices.bind(null, tables),
         paymentMethods: paymentMethods.bind(null, tables),
         purchase: purchaseProvider(ctx),
-        subscription: { observations: observations.bind(null, tables) },
+        subscription: {
+          // @lat: [[subscription#Pending payments and unknown outcomes]]
+          hasConflictingExecution: (tx, currentAssignmentId) =>
+            tx
+              .all(
+                tables.synza_stripe_subscription
+                  .where({ currentAssignmentId })
+                  .select("pendingMutation", "replacementSubscriptionId"),
+              )
+              .pipe(
+                Effect.map((rows) =>
+                  rows.some((row) => !!row.pendingMutation || !!row.replacementSubscriptionId),
+                ),
+              ),
+          observations: observations.bind(null, tables),
+          start: startProvider(ctx),
+          upgrade: upgradeProvider(ctx),
+          end: endProvider(ctx),
+          change: changeProvider(ctx),
+        },
         webhook: (request, notify) => webhookRequest(ctx, webhook, request, notify),
       };
     },

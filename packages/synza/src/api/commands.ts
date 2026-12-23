@@ -5,10 +5,19 @@ import type {
   PurchaseRequest,
   PurchaseResult,
 } from "#purchase/contracts.ts";
+import type {
+  CancelResult,
+  EndInput,
+  EndCommandRequest,
+  ResumeResult,
+  SubscribeInput,
+  SubscribeRequest,
+  SubscribeResult,
+} from "#subscription/contracts.ts";
 
 import { isBrowserAction } from "./actions.ts";
 import type { BrowserAction } from "./actions.ts";
-import { only, record } from "./validation.ts";
+import { nonBlank, only, record } from "./validation.ts";
 
 interface Contract<Request, Input, Result, BrowserInput = Omit<Input, "customerId">> {
   request: Request;
@@ -18,6 +27,9 @@ interface Contract<Request, Input, Result, BrowserInput = Omit<Input, "customerI
 }
 
 interface Contracts<Id extends string = string, Action = BrowserAction> {
+  subscribe: Contract<SubscribeRequest, SubscribeInput<Id>, SubscribeResult<Action>>;
+  cancel: Contract<EndCommandRequest, EndInput<Id>, CancelResult>;
+  resume: Contract<EndCommandRequest, EndInput<Id>, ResumeResult>;
   purchase: Contract<
     PurchaseRequest,
     PurchaseInput<Id>,
@@ -39,6 +51,17 @@ export type Command = {
 
 // @lat: [[billingApi#Client commands]]
 export const commands = {
+  subscribe: defineCommand("subscribe", isSubscription),
+  cancel: defineCommand(
+    "cancel",
+    (value): value is CancelResult =>
+      record(value) && value.status === "scheduled" && only(value, "status"),
+  ),
+  resume: defineCommand(
+    "resume",
+    (value): value is ResumeResult =>
+      record(value) && value.status === "accepted" && only(value, "status"),
+  ),
   purchase: defineCommand("purchase", isPurchase),
 } satisfies { [A in keyof Requests]: BrowserCommand<A> };
 
@@ -53,6 +76,39 @@ function defineCommand<A extends keyof Requests>(
   accepts: BrowserCommand<NoInfer<A>>["accepts"],
 ): BrowserCommand<A> {
   return { action, path: `/api/${action}`, accepts };
+}
+
+// @lat: [[subscription#Subscription results]]
+function isSubscription(value: unknown): value is SubscribeResult<BrowserAction> {
+  if (!record(value)) return false;
+  if (value.status === "pending" && "reason" in value)
+    return (
+      value.paymentUrl === null &&
+      only(value, "status", "paymentUrl", "reason") &&
+      (value.reason === "customer_location" ||
+        value.reason === "provider" ||
+        value.reason === "unknown")
+    );
+  if (value.status !== "interaction_required")
+    return (
+      (value.status === "accepted" || value.status === "pending" || value.status === "scheduled") &&
+      value.paymentUrl === null &&
+      only(value, "status", "paymentUrl")
+    );
+  if (!interaction(value) || !only(value, "status", "paymentUrl", "requiredAction", "invoice"))
+    return false;
+  if (!("invoice" in value)) return true;
+  const { invoice } = value;
+  return (
+    value.paymentUrl !== null &&
+    record(invoice) &&
+    only(invoice, "invoiceId", "status", "currency", "totalAmount", "hostedUrl") &&
+    nonBlank(invoice.invoiceId) &&
+    nonBlank(invoice.currency) &&
+    nonBlank(invoice.status) &&
+    Number.isSafeInteger(invoice.totalAmount) &&
+    (invoice.hostedUrl === null || invoice.hostedUrl === value.paymentUrl)
+  );
 }
 
 // @lat: [[purchase#Purchase results]]

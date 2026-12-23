@@ -10,6 +10,7 @@ const codes = {
   InvalidPaymentTotal: "INVALID_INPUT",
   InvalidWebhookSignature: "INVALID_INPUT",
   PaymentDispatchUnknown: "OUTCOME_UNKNOWN",
+  StartUnknown: "OUTCOME_UNKNOWN",
   AmbiguousAssignment: "OUTCOME_UNKNOWN",
   PaymentMismatch: "OUTCOME_UNKNOWN",
   PaymentNotLocated: "OUTCOME_UNKNOWN",

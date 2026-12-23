@@ -142,6 +142,7 @@ function checkout() {
     itemPage: new URLSearchParams(),
     lost: false,
     failInvoice: false,
+    adjustments: new Map<string, typeof invoice>(),
     failSubscription: false,
     failItems: false,
     refuseDirect: false,
@@ -153,6 +154,7 @@ function checkout() {
     beforeReturn: async () => {},
     beforePreference: async () => {},
     beforeSubscription: async () => {},
+    beforeInvoicePayments: () => {},
     schedule: async (_path: string, _body: URLSearchParams): Promise<Response> => {
       throw new Error("unexpected Schedule request");
     },
@@ -171,8 +173,12 @@ function checkout() {
   const client = stripeClient(async (method, path, body) => {
     const call = `${method} ${path}`;
     calls.push(call);
+    if (method === "GET" && path.startsWith("/v1/invoices/in_change"))
+      return Response.json(state.adjustments.get(path.split("/").at(-1)!) ?? {});
     if (path.startsWith("/v1/subscription_schedules")) return state.schedule(path, body);
     switch (call) {
+      case "DELETE /v1/customers/cus_org":
+        return Response.json({ object: "customer", id: "cus_org", deleted: true });
       case "GET /v1/customers/cus_org":
         await state.beforePreference();
         state.preference = body;
@@ -232,6 +238,7 @@ function checkout() {
           return Response.json({ error: { type: "invalid_request_error" } }, { status: 400 });
         return Response.json(invoice);
       case "GET /v1/invoice_payments":
+        state.beforeInvoicePayments();
         return Response.json({ error: { type: "invalid_request_error" } }, { status: 400 });
       case "POST /v1/products":
         return Response.json({ id: "prod_go" });
@@ -358,7 +365,10 @@ export function simulateReplacement({
   state,
 }: ReturnType<typeof checkout>) {
   const remote = Object.assign(subscription, {
+    schedule: null as string | null,
+    billing_cycle_anchor: item.current_period_start,
     pending_update: null as null | {
+      billing_cycle_anchor: number;
       metadata: typeof subscription.metadata;
       subscription_items: (typeof item)[];
       cancel_at_period_end: null;
@@ -371,7 +381,8 @@ export function simulateReplacement({
     },
   });
   const adjustment = structuredClone(invoice);
-  adjustment.id = "in_change";
+  adjustment.id = `in_change${state.adjustments.size}`;
+  state.adjustments.set(adjustment.id, adjustment);
   adjustment.billing_reason = "subscription_update";
   adjustment.payments.data[0].invoice = adjustment.id;
   adjustment.status = "open";
@@ -379,6 +390,9 @@ export function simulateReplacement({
     const pending = remote.pending_update!;
     remote.metadata = pending.metadata;
     item.price = pending.subscription_items[0].price;
+    remote.billing_cycle_anchor = item.current_period_start = pending.billing_cycle_anchor;
+    item.current_period_end += 100;
+    if (remote.cancel_at_period_end) remote.cancel_at = item.current_period_end;
     remote.pending_update = null;
     adjustment.status = "paid";
   };
@@ -388,6 +402,7 @@ export function simulateReplacement({
     state.request = body;
     const metadata = { synza_subscription_id: body.get("metadata[synza_subscription_id]")! };
     remote.pending_update = {
+      billing_cycle_anchor: item.current_period_start + 10,
       metadata,
       subscription_items: [{ ...item, price: { id: body.get("items[0][price]")! } }],
       cancel_at_period_end: null,

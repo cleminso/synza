@@ -32,13 +32,19 @@ Exact list totals require all matching IDs.
 
 ### Subscriptions
 
-The legacy commands and Stripe execution are removed. The [Subscription contract](../lat.md/domain/subscription.md) is under review. [Default assignment](../packages/synza/src/customer/defaults.ts) and [Customer summaries](../packages/synza/src/customer/subscriptions.ts) remain available.
-
-- [ ] Agree on commercial rules before restoring Free selection, Direct and Checkout Starts, upgrades, scheduled Plan and cycle changes, Cancel and Resume.
-- [ ] Restore shared acceptance for commands and provider events, including payment continuation, eligibility, cutoff and Free fallback.
+- [x] [Select Free](../packages/synza/src/subscription/operations.ts) through both server APIs, HTTP and the browser SDK. Share [activation](../packages/synza/src/subscription/activation.ts) with Customer defaults. [Local Jazz tests](../packages/synza/test/subscription/free.test.ts) cover preserved consumption, Fresh replacement, rollback and competing Starts.
+- [x] [Start a paid Plan](../packages/stripe/test/subscription/start.test.ts) through Direct or Checkout. Exclude incompatible [currencies](../lat.md/interfaces/stripe.md#currency-changes) across Groups for the same Stripe Customer. [Recover the original payment](../packages/stripe/test/subscription/verification.test.ts) without repeating creation. Commands and [signed deliveries](../packages/stripe/test/subscription/events.test.ts) share activation, grants and Activity. Late deliveries can link the original Invoice after replacement and termination.
+- [x] Verify [Direct and Checkout expiry](../packages/stripe/test/subscription/expiry.test.ts) and independent selection after release. A matching late Direct closure or [delayed Checkout completion](../packages/stripe/test/subscription/events.test.ts) preserves the successor, consumption and Activity.
+- [x] [Cancel and Resume](../packages/stripe/test/subscription/api.test.ts) existing paid agreements. [Core](../packages/stripe/test/subscription/agreement.test.ts) checks Resume no-ops and Free successor versions. [End](../packages/stripe/test/subscription/end.test.ts) preserves access loss at an earlier cutoff and the authorized Free version across interruption. Refusal releases only a new reservation.
+- [x] [Observe renewal, restriction and restoration](../packages/stripe/test/subscription/agreement.test.ts) without replacing grants. Apply the cutoff separately from termination and Free fallback.
+- [x] [Upgrade immediately](../packages/stripe/test/subscription/upgrade.test.ts) on the same paid cycle without a Schedule. Continue the original adjustment, verify application and grant Fresh once. Cancel follows the resulting cutoff. Restore a verified source independently of payment details. Notify accepted changes even if payment interaction fails. Close settled work after termination without changing the successor.
+- [x] [Schedule paid Plan and cycle changes](../packages/stripe/test/subscription/schedule.test.ts). Require explicit Resume for Subscription-controlled End. Preserve confirmed intent and enforce restrictions during failed verification. Cancel or resume renewal without withdrawing an applied target awaiting eligibility. Reconcile release without a Schedule event.
+- [x] [Upgrade during the final release phase](../packages/stripe/test/subscription/schedule.test.ts). Reconcile application or expiry across detachment. Reject attached pending Cancel. Require the full paid period for Schedule-controlled Cancel after application.
 - [ ] Revisit scenario assertions at `02e56d6` in both `test/subscription` directories and the API, Setup and Entitlement suites. Cover retries with identical, competing and recreated sources, reentrant selection, paid grant rollback and competing paid activation. The [Checkout fixture](../packages/stripe/test/api/checkout.ts) retains the shared exports.
 - [ ] Check remaining [command matrix](../lat.md/domain/subscription.md#subscription-command-decisions) cases against Customer summaries, access, balances and Activity. Include cycle application and abandonment without a commercial change.
-- [ ] Verify [uncertain outcomes](../lat.md/domain/subscription.md#pending-payments-and-unknown-outcomes) across lost responses, competing commands, stale deliveries and Customer ID reuse. Delayed payments must not activate a successor or reopen closed work.
+- [x] Reject stale activation for [Direct and Checkout Starts](../packages/stripe/test/subscription/verification.test.ts) and [scheduled changes](../packages/stripe/test/subscription/schedule.test.ts). Retain a verified Direct Subscription across a failed Invoice read and an owned Schedule across access loss.
+- [x] [Recover upgrade anchors and Resume](../packages/stripe/test/subscription/upgrade.test.ts) without extending source access. Verify [all item pages](../packages/stripe/test/subscription/agreement.test.ts) and [distinct Checkout deliveries](../packages/stripe/test/subscription/events.test.ts). Keep uncertain mutations reserved after SDK retries.
+- [ ] Verify remaining [uncertain outcomes](../lat.md/domain/subscription.md#pending-payments-and-unknown-outcomes) across lost responses, competing commands, stale deliveries and Customer ID reuse. Delayed payments must not activate a successor or reopen closed work.
 
 Local checks use Jazz and a Stripe SDK transport double. [Provider observations](stripeAudit.md) do not establish live Synza behavior. Isolated Stripe checks did not reproduce unpaid application after a pause.
 
@@ -54,8 +60,9 @@ Use the [configured API and webhook versions](../lat.md/interfaces/stripe.md#int
 
 #### Command integration
 
-- [ ] Verify [authorization](../lat.md/architecture/authorization.md#host-boundary) for Free selection and changes to future intent. Keep accepted profile changes on refusal without calling Stripe.
-- [ ] Check that HTTP Cancel and Resume refresh an existing profile, preserve omitted email and reject a missing Customer without creation or provider calls.
+- [x] Check [Free selection authorization and default setup](../packages/stripe/test/api/http.test.ts), including Customer ID reuse during setup.
+- [x] [HTTP Cancel and Resume](../packages/stripe/test/subscription/api.test.ts) refresh existing profiles and preserve omitted email. Paid-to-Free requires both permissions for the same Customer. Refusal preserves the first profile.
+- [x] Verify [withdrawal authorization](../packages/stripe/test/subscription/api.test.ts) for scheduled paid changes against the assigned Plan and Customer.
 - [ ] Verify invalid [HTTP results](../lat.md/interfaces/billingApi.md#shared-representations) do not repeat billing.
 
 #### Customer integration
@@ -137,7 +144,9 @@ Chrome checks used local endpoints for same-origin and cross-origin cookies. The
 ### Webhook processing
 
 - [x] Verify raw [Stripe deliveries](../lat.md/interfaces/webhook.md#supported-events) before receipt creation. Route Customer, Payment Method, Purchase and Invoice observations. Skip provider work on completed duplicates.
-- [ ] Restore Subscription, Schedule, subscription Checkout and linked Invoice lifecycle processing. These deliveries must not be acknowledged as successful while unhandled.
+- [x] Process [existing agreements and linked Invoices](../packages/stripe/src/subscription/events.ts). Keep [verified restrictions](../packages/stripe/test/subscription/end.test.ts) when Invoice attribution fails.
+- [x] Process [immediate upgrade deliveries](../packages/stripe/src/subscription/events.ts) and preserve original Start attribution across replacements.
+- [x] Process [owned Schedule deliveries](../packages/stripe/src/subscription/events.ts). Keep unverified intent retryable. Local tests use simulated Stripe.
 - [x] Retain bounded diagnostics for unresolved work. Clear diagnostics on resolution. See [host notifications](#host-notifications).
 - [ ] Check [Invoice attribution](../lat.md/interfaces/stripe.md#invoice-evidence) and blocked collection. Do not complete delivery while required payment or lifecycle work remains unresolved.
 - [ ] Verify [receipt completion](../lat.md/architecture/webhookProcessing.md#receipt-and-effect-acceptance) with grants and accounting across overlapping deliveries and command retries. Verify rejection and uncertain completion through HTTP.

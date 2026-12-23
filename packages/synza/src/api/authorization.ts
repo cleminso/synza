@@ -21,9 +21,13 @@ export const resolveCommand = Effect.fnUntraced(function* (
   request: Request,
   command: Command,
 ) {
-  const destinations = yield* approveCheckout(ctx.destinations, command.input);
+  const existingOnly = command.action === "cancel" || command.action === "resume";
+  const destinations = yield* approveCheckout(ctx.destinations, existingOnly ? {} : command.input);
   // Decide from the validated request before the host can mutate its copy.
-  const mode = command.input.purchaseId === undefined ? "upsert" : "existing";
+  const mode =
+    existingOnly || (command.action === "purchase" && command.input.purchaseId !== undefined)
+      ? "existing"
+      : "upsert";
   const { id, customer: identity } = yield* identifyCustomer(ctx, request, command);
   const { email, name, metadata } = identity;
   const profile = yield* decodeProfile({ id, email, name, metadata });
@@ -33,6 +37,21 @@ export const resolveCommand = Effect.fnUntraced(function* (
     caller: {
       kind: "http" as const,
       customer,
+      // @lat: [[billingApi#Customer resolution]]
+      authorizeCancel: (planId: string) =>
+        Effect.asVoid(
+          identifyCustomer(ctx, request, {
+            action: "cancel",
+            input: { planId, customerId: id },
+          }),
+        ),
+      authorizeResume: (planId: string) =>
+        Effect.asVoid(
+          identifyCustomer(ctx, request, {
+            action: "resume",
+            input: { planId, customerId: id },
+          }),
+        ),
     },
   };
 });

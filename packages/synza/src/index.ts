@@ -5,6 +5,7 @@ export { SynzaError, type SynzaErrorCode } from "./api/error.ts";
 export type { SynzaOptions } from "./setup/options.ts";
 export type { PaymentAction, PaymentProvider } from "./setup/provider.ts";
 export type { PurchaseResult } from "./purchase/contracts.ts";
+export type { CancelResult, ResumeResult, SubscribeResult } from "#subscription/contracts.ts";
 export type { PurchaseSummary, PurchaseList } from "./purchase/read.ts";
 export type { Customer, CustomerSummary } from "#customer/read.ts";
 export type { SubscriptionSummary } from "#customer/subscriptions.ts";

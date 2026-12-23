@@ -1,0 +1,524 @@
+import { expect, it } from "vitest";
+
+import { app } from "#jazz/bindings/jazz.generated.ts";
+
+import { accepted, input, setupPlanChange, simulateReplacement, usage } from "../api/checkout.ts";
+
+const direct = { ...input, forceCheckout: false };
+const unknown = { code: "OUTCOME_UNKNOWN" };
+type Fixture = Awaited<ReturnType<typeof setupPlanChange>>;
+
+// @lat: [[webhookProcessing#Concurrency and ordering]]
+for (const command of [direct, input]) {
+  const route = command.forceCheckout ? "Checkout" : "Direct";
+  // @lat: [[stripe#Operation identity and correlation]]
+  it.each(["owned", "other Subscription", "recreated Customer"])(
+    `${route} checks retained ownership on deletion: %s`,
+    async (path) => {
+      const {
+        billing,
+        jazz: { db },
+        state,
+        subscription,
+        event,
+        pay,
+        calls,
+        close,
+      } = await setupPlanChange();
+      try {
+        if (command.forceCheckout) {
+          await billing.subscribe(command);
+          pay();
+          subscription.status = "paused";
+          await expect(billing.subscribe(command)).rejects.toMatchObject(unknown);
+        } else {
+          state.failInvoice = true;
+          await expect(billing.subscribe(command)).rejects.toMatchObject(unknown);
+          state.failInvoice = false;
+        }
+        const [original] = await db.all(app.synza_stripe_subscription);
+        expect(original.stripeSubscriptionId).toBe(subscription.id);
+        subscription.status = "active";
+        const deleted = {
+          ...subscription,
+          status: "canceled",
+          id: path === "other Subscription" ? "sub_other" : subscription.id,
+        };
+        const send = () => billing.handler(event("customer.subscription.deleted", deleted));
+        let activity = await db.all(app.synza_activity_log.orderBy("id"));
+        calls.length = 0;
+        state.beforeSubscription = async () => {
+          state.beforeSubscription = async () => {};
+          if (path === "recreated Customer") {
+            await billing.deleteCustomer({ id: "org" });
+            await billing.upsertCustomer({ id: "org" });
+            activity = await db.all(app.synza_activity_log.orderBy("id"));
+          }
+          state.failSubscription = true;
+          expect((await send()).ok).toBe(false);
+        };
+        if (path === "other Subscription")
+          expect(await billing.subscribe(command)).toEqual(accepted);
+        else {
+          await expect(billing.subscribe(command)).rejects.toMatchObject(
+            path === "recreated Customer" ? { code: "CONFLICT" } : unknown,
+          );
+          expect(await db.all(app.synza_activity_log.orderBy("id"))).toEqual(activity);
+          expect(await billing.report(usage)).toEqual({ success: true, consumed: 1n });
+          expect((await billing.check(usage)).balance).toEqual({ remaining: 9n });
+          if (path === "recreated Customer")
+            expect(await db.all(app.synza_stripe_subscription)).toEqual([]);
+          else
+            expect(await db.all(app.synza_stripe_subscription)).toEqual([
+              { ...original, observationRevision: original.observationRevision + 1 },
+            ]);
+        }
+        expect(await db.all(app.synza_stripe_webhook_event)).toMatchObject([
+          { status: "failed", processedAt: null },
+        ]);
+        expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
+      } finally {
+        await close();
+      }
+    },
+  );
+  // @lat: [[webhookProcessing#Concurrency and ordering]]
+  it.each(["command", "delivery", "foreign Customer", "foreign selection"])(
+    `${route} orders signed deletion before a failed read: %s`,
+    async (path) => {
+      const { billing, jazz, state, subscription, pay, calls, event, close } =
+        await setupPlanChange();
+      try {
+        const delivery = path === "delivery";
+        if (command.forceCheckout) {
+          await billing.subscribe(command);
+          pay();
+        } else if (delivery) {
+          state.lost = true;
+          await expect(billing.subscribe(command)).rejects.toMatchObject(unknown);
+        }
+        const before = await jazz.db.all(app.synza_activity_log);
+        const grants = await jazz.db.all(app.synza_entitlement.orderBy("id"));
+        const hook = command.forceCheckout || delivery ? "beforeSubscription" : "beforeReturn";
+        state[hook] = async () => {
+          state[hook] = async () => {};
+          const deleted = structuredClone(subscription);
+          deleted.status = "canceled";
+          if (path === "foreign Customer") deleted.customer = "cus_other";
+          if (path === "foreign selection") deleted.metadata.synza_subscription_id = "other";
+          state.failSubscription = true;
+          expect((await billing.handler(event("customer.subscription.deleted", deleted))).ok).toBe(
+            false,
+          );
+        };
+        if (path.startsWith("foreign")) {
+          expect(await billing.subscribe(command)).toEqual(accepted);
+          expect((await billing.check(usage)).balance).toEqual({ remaining: 100n });
+        } else {
+          if (delivery) {
+            const request = command.forceCheckout
+              ? event()
+              : event("customer.subscription.created", subscription);
+            expect((await billing.handler(request)).ok).toBe(false);
+          } else await expect(billing.subscribe(command)).rejects.toMatchObject(unknown);
+          expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+            {
+              currentAssignmentId: null,
+              stripeSubscriptionId: null,
+              stripeInvoiceId: null,
+              stripeCheckoutSessionId: command.forceCheckout ? "cs_one" : null,
+            },
+          ]);
+          expect(await jazz.db.all(app.synza_entitlement.orderBy("id"))).toEqual(grants);
+          expect(await jazz.db.all(app.synza_activity_log)).toEqual(before);
+          expect(await billing.report(usage)).toEqual({ success: true, consumed: 1n });
+          expect((await billing.check(usage)).balance).toEqual({ remaining: 9n });
+        }
+        const receipts = await jazz.db.all(app.synza_stripe_webhook_event);
+        expect(receipts).toHaveLength(delivery ? 2 : 1);
+        for (const receipt of receipts)
+          expect(receipt).toMatchObject({ status: "failed", processedAt: null });
+        expect(
+          calls.filter(
+            (c) => c.startsWith("POST /v1/subscriptions") || c.startsWith("POST /v1/checkout"),
+          ),
+        ).toHaveLength(1);
+      } finally {
+        await close();
+      }
+    },
+  );
+  it.each(["past_due", "unpaid", "canceled", "deleted", "paused", "cutoff", "incomplete"])(
+    `${route} rejects an older active Start after %s`,
+    async (status) => {
+      const { billing, jazz, state, subscription, pay, calls, event, notices, close } =
+        await setupPlanChange();
+      try {
+        if (command.forceCheckout) {
+          await billing.subscribe(command);
+          pay();
+        }
+        notices.length = 0;
+        const before = await jazz.db.all(app.synza_activity_log);
+        const hook = command.forceCheckout ? "beforeSubscription" : "beforeReturn";
+        const type = status === "deleted" || status === "paused" ? status : "updated";
+        const deliver = () => billing.handler(event(`customer.subscription.${type}`, subscription));
+        let response: number | undefined;
+        state[hook] = async () => {
+          state[hook] = async () => {};
+          if (status === "cutoff") subscription.cancel_at = 100;
+          else subscription.status = status === "deleted" ? "canceled" : status;
+          response = (await deliver()).status;
+        };
+        await expect(billing.subscribe(command)).rejects.toMatchObject(unknown);
+        expect(response).toBe(status === "incomplete" ? 204 : 503);
+        expect((await billing.check(usage)).balance).toEqual({ remaining: 10n });
+        expect(await jazz.db.all(app.synza_activity_log)).toEqual(before);
+        expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+          { currentAssignmentId: null, stripeSubscriptionId: subscription.id },
+        ]);
+        expect(notices).toEqual([]);
+        if (status === "past_due") {
+          subscription.status = "active";
+          expect((await deliver()).status).toBe(204);
+          await billing.report(usage);
+          expect((await deliver()).status).toBe(204);
+          expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
+          expect(notices).toEqual(["customer.updated"]);
+        }
+        const path = command.forceCheckout ? "checkout/sessions" : "subscriptions";
+        expect(calls.filter((call) => call === `POST /v1/${path}`)).toHaveLength(1);
+      } finally {
+        await close();
+      }
+    },
+  );
+}
+
+// @lat: [[webhookProcessing#Concurrency and ordering]]
+it("an unavailable Invoice does not contradict the creator's active Start", async () => {
+  const { billing, state, event, subscription, jazz, calls, close } = await setupPlanChange();
+  try {
+    let response: number | undefined;
+    state.beforeReturn = async () => {
+      state.failInvoice = true;
+      response = (await billing.handler(event("customer.subscription.created", subscription)))
+        .status;
+    };
+    expect(await billing.subscribe(direct)).toEqual(accepted);
+    expect(response).toBe(503);
+    expect(await jazz.db.all(app.synza_stripe_webhook_event)).toMatchObject([{ status: "failed" }]);
+    expect((await billing.check(usage)).balance).toEqual({ remaining: 100n });
+    expect(calls.filter((call) => call === "POST /v1/subscriptions")).toHaveLength(1);
+  } finally {
+    await close();
+  }
+});
+
+// @lat: [[stripe#Verification by operation]]
+it("does not claim a lost Direct Start from matching metadata and the wrong Price", async () => {
+  const { billing, state, event, subscription, item, jazz, close } = await setupPlanChange();
+  try {
+    state.lost = true;
+    await expect(billing.subscribe(direct)).rejects.toMatchObject(unknown);
+    item.price.id = "price_other";
+    expect((await billing.handler(event("customer.subscription.created", subscription))).ok).toBe(
+      false,
+    );
+    expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+      { stripeSubscriptionId: null, currentAssignmentId: null },
+    ]);
+    expect((await billing.check(usage)).balance).toEqual({ remaining: 10n });
+  } finally {
+    await close();
+  }
+});
+
+// @lat: [[stripe#Verification by operation]]
+it("retains a lost Direct Start when delivery cannot verify the Invoice", async () => {
+  const { billing, state, event, subscription, jazz, calls, close } = await setupPlanChange();
+  try {
+    state.lost = true;
+    await expect(billing.subscribe(direct)).rejects.toMatchObject(unknown);
+    state.failInvoice = true;
+    const deliver = () => billing.handler(event("customer.subscription.created", subscription));
+    expect((await deliver()).status).toBe(503);
+    expect(await jazz.db.all(app.synza_stripe_webhook_event)).toMatchObject([
+      { status: "failed", processedAt: null },
+    ]);
+    expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+      { stripeSubscriptionId: subscription.id, stripeInvoiceId: null, currentAssignmentId: null },
+    ]);
+    expect((await billing.check(usage)).balance).toEqual({ remaining: 10n });
+    state.hidden = true;
+    state.failInvoice = false;
+    expect(await billing.subscribe(direct)).toEqual(accepted);
+    expect((await deliver()).status).toBe(204);
+    expect((await billing.check(usage)).balance).toEqual({ remaining: 100n });
+    expect(calls).not.toContain("GET /v1/subscriptions");
+    expect(calls.filter((call) => call === "POST /v1/subscriptions")).toHaveLength(1);
+  } finally {
+    await close();
+  }
+});
+
+// @lat: [[stripe#Verification by operation]]
+const conflicts: Record<string, (fixture: Fixture) => void> = {
+  Customer: ({ subscription }) => {
+    subscription.customer = "cus_other";
+  },
+  currency: ({ subscription }) => {
+    subscription.currency = "eur";
+  },
+  Price: ({ item }) => {
+    item.price.id = "price_other";
+  },
+  quantity: ({ item }) => {
+    item.quantity = 2;
+  },
+  period: ({ item }) => {
+    item.current_period_end = item.current_period_start;
+  },
+  "extra item": ({ subscription, item }) => {
+    subscription.items.data.push({ ...item, id: "si_other" });
+  },
+  "Invoice Customer": ({ invoice }) => {
+    invoice.customer = "cus_other";
+  },
+  "Invoice parent": ({ invoice }) => {
+    invoice.parent.subscription_details.subscription = "sub_other";
+  },
+  "Invoice currency": ({ invoice }) => {
+    invoice.currency = "eur";
+  },
+  "Invoice selection": ({ invoice }) => {
+    invoice.parent.subscription_details.metadata = { synza_subscription_id: "other" };
+  },
+  "renewal Invoice": ({ invoice }) => {
+    invoice.billing_reason = "subscription_cycle";
+  },
+};
+
+it.each(Object.entries(conflicts))("refuses conflicting Start evidence: %s", async (_, change) => {
+  const fixture = await setupPlanChange();
+  const { billing, close, calls } = fixture;
+  try {
+    const customer = { id: input.customerId };
+    const before = await billing.getCustomer(customer);
+    change(fixture);
+    await expect(billing.subscribe(direct)).rejects.toMatchObject(unknown);
+    expect((await billing.getCustomer(customer))?.subscriptions).toEqual(before?.subscriptions);
+    expect(calls.filter((call) => call === "POST /v1/subscriptions")).toHaveLength(1);
+  } finally {
+    await close();
+  }
+});
+
+// @lat: [[stripe#Operation identity and correlation]]
+it("refuses conflicting creation Invoice links on the settled Session and Subscription", async () => {
+  const { billing, pay, session, close } = await setupPlanChange();
+  try {
+    await billing.subscribe(input);
+    pay();
+    session.invoice = "in_other";
+    await expect(billing.subscribe(input)).rejects.toMatchObject(unknown);
+    session.invoice = "in_one";
+    expect(await billing.subscribe(input)).toEqual(accepted);
+  } finally {
+    await close();
+  }
+});
+
+// @lat: [[stripe#Remote execution and local acceptance]]
+it("does not release a Start when an SDK retry reports a missing Price", async () => {
+  const { state, billing, close, calls } = await setupPlanChange();
+  try {
+    state.retry = true;
+    state.refuseDirect = true;
+    await expect(billing.subscribe(direct)).rejects.toMatchObject(unknown);
+    await expect(billing.subscribe({ ...direct, planId: "plus" })).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(calls.filter((call) => call === "POST /v1/subscriptions")).toHaveLength(2);
+  } finally {
+    await close();
+  }
+});
+
+// @lat: [[stripe#Remote execution and local acceptance]]
+it("keeps an upgrade pending when an SDK retry reports a missing Price", async () => {
+  const fixture = await setupPlanChange();
+  const { billing, item, jazz, state, close } = fixture;
+  try {
+    item.current_period_end = 2100000000;
+    simulateReplacement(fixture);
+    await billing.subscribe(direct);
+    let attempts = 0;
+    state.update = async () => {
+      if (++attempts === 1) return Response.json({ error: { type: "api_error" } }, { status: 500 });
+      return Response.json(
+        {
+          error: {
+            type: "invalid_request_error",
+            code: "resource_missing",
+            param: "items[0][price]",
+          },
+        },
+        { status: 400 },
+      );
+    };
+    await expect(
+      billing.subscribe({ customerId: "org", planId: "plus", interval: "month", intervalCount: 3 }),
+    ).rejects.toMatchObject(unknown);
+    expect(attempts).toBe(2);
+    const [pending] = await jazz.db.all(app.synza_subscription.where({ phase: "pending" }));
+    expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+      { replacementSubscriptionId: pending.id },
+    ]);
+  } finally {
+    await close();
+  }
+});
+
+// @lat: [[subscription#Pending payments and unknown outcomes]]
+it("permits a new purchase after a definitive Price refusal", async () => {
+  const { state, billing, close, calls } = await setupPlanChange();
+  try {
+    state.refuseDirect = true;
+    await expect(billing.subscribe(direct)).rejects.toMatchObject({ code: "CONFLICT" });
+    state.refuseDirect = false;
+    expect(await billing.subscribe(direct)).toEqual(accepted);
+    expect(calls.filter((call) => call === "POST /v1/subscriptions")).toHaveLength(2);
+  } finally {
+    await close();
+  }
+});
+
+// @lat: [[stripe#Operation identity and correlation]]
+it("uses a retained Invoice to locate the Subscription before listing Customer history", async () => {
+  const { billing, calls, jazz, invoice, subscription, close } = await setupPlanChange();
+  try {
+    subscription.status = "incomplete";
+    invoice.status = "open";
+    expect((await billing.subscribe(direct)).status).toBe("interaction_required");
+    const [binding] = await jazz.db.all(app.synza_stripe_subscription);
+    expect(binding.stripeInvoiceId).toBe(invoice.id);
+    await jazz.db.serializableTransaction((tx) =>
+      tx.update(app.synza_stripe_subscription, binding.id, { stripeSubscriptionId: null }),
+    );
+    subscription.status = "active";
+    invoice.status = "paid";
+    expect(await billing.subscribe(direct)).toEqual(accepted);
+    expect(calls).not.toContain("GET /v1/subscriptions");
+    expect(calls).toContain("GET /v1/invoices/in_one");
+    expect(calls.filter((call) => call === "POST /v1/subscriptions")).toHaveLength(1);
+  } finally {
+    await close();
+  }
+});
+
+// @lat: [[stripe#Operation identity and correlation]]
+it("continues the original open Invoice when latest_invoice is a paid renewal", async () => {
+  const { subscription, billing, invoice, close, calls } = await setupPlanChange();
+  try {
+    subscription.status = "incomplete";
+    invoice.status = "open";
+    const initial = await billing.subscribe(direct);
+    expect(initial.status).toBe("interaction_required");
+    subscription.status = "active";
+    subscription.latest_invoice = {
+      ...invoice,
+      id: "in_renewal",
+      billing_reason: "subscription_cycle",
+      status: "paid",
+    };
+    expect(await billing.subscribe(direct)).toEqual(initial);
+    expect(calls).toContain("GET /v1/invoices/in_one");
+    expect(calls.filter((call) => call === "POST /v1/subscriptions")).toHaveLength(1);
+  } finally {
+    await close();
+  }
+});
+
+// @lat: [[stripe#Verification by operation]]
+it("refuses a settled Session when the current Subscription belongs to a different Customer", async () => {
+  const { billing, subscription, pay, close, calls } = await setupPlanChange();
+  try {
+    await billing.subscribe(input);
+    pay();
+    subscription.customer = "cus_other";
+    await expect(billing.subscribe(input)).rejects.toMatchObject(unknown);
+    expect((await billing.getCustomer({ id: input.customerId }))?.subscriptions).toMatchObject([
+      { planId: "free" },
+    ]);
+    expect(calls.filter((call) => call === "POST /v1/checkout/sessions")).toHaveLength(1);
+  } finally {
+    await close();
+  }
+});
+
+// @lat: [[stripe#Operation identity and correlation]]
+it.each([input, direct])(
+  "checks all pages after a lost response (Checkout: $forceCheckout)",
+  async (command) => {
+    const { billing, calls, state, close } = await setupPlanChange();
+    try {
+      state.lost = true;
+      await expect(billing.subscribe(command)).rejects.toMatchObject(unknown);
+      state.ambiguous = true;
+      const path = command.forceCheckout ? "/v1/checkout/sessions" : "/v1/subscriptions";
+      await expect(billing.subscribe(command)).rejects.toMatchObject(unknown);
+      expect(calls.filter((call) => call === `GET ${path}`)).toHaveLength(2);
+      state.ambiguous = false;
+      state.hidden = true;
+      await expect(billing.subscribe(command)).rejects.toMatchObject(unknown);
+      state.hidden = false;
+      expect((await billing.subscribe(command)).status).toBe(
+        command.forceCheckout ? "interaction_required" : "accepted",
+      );
+      expect(calls.filter((call) => call === `POST ${path}`)).toHaveLength(1);
+    } finally {
+      await close();
+    }
+  },
+);
+
+// @lat: [[stripe#Verification by operation]]
+it("keeps the Direct Subscription when the creation Invoice read fails", async () => {
+  const { billing, jazz, subscription, calls, state, close } = await setupPlanChange();
+  try {
+    const grants = await jazz.db.all(app.synza_entitlement);
+    state.failInvoice = true;
+    await expect(billing.subscribe(direct)).rejects.toMatchObject(unknown);
+    expect((await billing.getCustomer({ id: input.customerId }))?.subscriptions).toMatchObject([
+      { planId: "free" },
+    ]);
+    expect(await jazz.db.all(app.synza_entitlement)).toEqual(grants);
+    expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+      { stripeSubscriptionId: subscription.id, currentAssignmentId: null },
+    ]);
+    state.failInvoice = false;
+    state.hidden = true;
+    expect(await billing.subscribe(direct)).toEqual(accepted);
+    expect(calls).not.toContain("GET /v1/subscriptions");
+    expect(calls.filter((call) => call === "POST /v1/subscriptions")).toHaveLength(1);
+  } finally {
+    await close();
+  }
+});
+
+// @lat: [[stripe#Verification by operation]]
+it("waits for Checkout settlement even with a paid creation Invoice", async () => {
+  const { billing, calls, pay, session, close } = await setupPlanChange();
+  try {
+    expect((await billing.subscribe(input)).status).toBe("interaction_required");
+    pay();
+    session.payment_status = "unpaid";
+    expect((await billing.subscribe(input)).status).toBe("pending");
+    session.payment_status = "paid";
+    expect(await billing.subscribe(input)).toEqual(accepted);
+    expect(calls.filter((call) => call === "POST /v1/checkout/sessions")).toHaveLength(1);
+  } finally {
+    await close();
+  }
+});

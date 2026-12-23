@@ -13,6 +13,10 @@ import type { InvoiceSummary } from "#invoice/list.ts";
 import type { app, SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
 import type { PaymentMethodSummary } from "#payment-method/list.ts";
 import type { PurchaseProvider } from "#purchase/operations.ts";
+import type { ChangeProvider } from "#subscription/change.ts";
+import type { EndProvider } from "#subscription/end.ts";
+import type { StartProvider } from "#subscription/start.ts";
+import type { UpgradeProvider } from "#subscription/upgrade.ts";
 
 export interface PaymentAction {
   readonly type: string;
@@ -49,8 +53,22 @@ interface ProviderOperations<Action extends PaymentAction, E extends Failure> {
     customerId: string,
   ) => Effect.Effect<ReadonlyArray<PaymentMethodSummary>, E>;
   readonly purchase: PurchaseProvider<Action, E>;
-  readonly subscription: { readonly observations: Observations<E> };
+  readonly subscription: SubscriptionOperations<Action, E> & {
+    readonly observations: Observations<E>;
+  };
   readonly webhook: (request: Request, notify: Notify) => Effect.Effect<void, E>;
+}
+
+export interface SubscriptionOperations<Action, E> {
+  /** Report unresolved execution only. Core owns current-Plan admission. */
+  readonly hasConflictingExecution?: (
+    tx: JazzTransaction,
+    assignmentId: string,
+  ) => Effect.Effect<boolean, E>;
+  readonly start?: StartProvider<Action, E>;
+  readonly upgrade?: UpgradeProvider<Action, E>;
+  readonly change?: ChangeProvider<E>;
+  readonly end?: EndProvider<E>;
 }
 
 export interface CustomerAssociation {
@@ -78,6 +96,41 @@ export interface CustomerProvider<E extends Failure = Failure> extends CustomerD
 }
 
 export type { PurchaseProvider, PaymentRoute } from "#purchase/operations.ts";
+export {
+  readStartTerms,
+  type StartProvider,
+  type StartRoute,
+  type StartTerms,
+  type StartEvidence,
+  type StartState,
+} from "#subscription/start.ts";
+export { acceptStart } from "#subscription/activation.ts";
+export {
+  reserveUpgrade,
+  acceptUpgrade,
+  acceptReplacement,
+  type ReplacementEvidence,
+  type ReplacementResult,
+  type UpgradeProvider,
+  type UpgradeRequest,
+} from "#subscription/upgrade.ts";
+export { acceptAgreement, type AgreementFacts } from "#subscription/agreement.ts";
+export {
+  reserveChange,
+  acceptChange,
+  type ChangeRequest,
+  type ChangeProvider,
+} from "#subscription/change.ts";
+export {
+  admitEnd,
+  acceptEnd,
+  reserveBoundEnd,
+  reserveEnd,
+  SubscriptionUnknown,
+  type EndRequest,
+  type EndProvider,
+} from "#subscription/end.ts";
+export { SubscriptionConflict } from "#subscription/start.ts";
 export type { ServerErrorCode as SynzaErrorCode } from "#api/error.ts";
 export type { Notify } from "#api/notifications.ts";
 export { billingTransaction, AcceptanceUnknown } from "#jazz/billingTransaction.ts";

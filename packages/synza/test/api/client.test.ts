@@ -9,7 +9,7 @@ afterEach(() => {
 // @lat: [[billingApi#Client commands]]
 it("exposes only browser commands and sends each selection to its own route", async () => {
   const client = createSynzaClient({ baseURL: "https://shop.test/billing" });
-  const actions = ["purchase"] as const;
+  const actions = ["cancel", "purchase", "resume", "subscribe"] as const;
   expect(Object.keys(client).sort()).toEqual([...actions].sort());
   const request = vi
     .fn<typeof fetch>()
@@ -28,11 +28,31 @@ it("exposes only browser commands and sends each selection to its own route", as
   expect(request).toHaveBeenCalledTimes(actions.length);
 });
 
+// @lat: [[billingApi#Shared representations]]
+it("distinguishes scheduled selection from Cancel and Resume", async () => {
+  const client = createSynzaClient();
+  const scheduled = { status: "scheduled", paymentUrl: null };
+  const input = { planId: "go" };
+  vi.stubGlobal("fetch", async () => Response.json(scheduled));
+  expect(await client.subscribe(input)).toEqual(scheduled);
+  await expect(client.cancel(input)).rejects.toMatchObject({ code: "RESPONSE_ERROR" });
+  vi.stubGlobal("fetch", async () => Response.json({ status: "scheduled" }));
+  expect(await client.cancel(input)).toEqual({ status: "scheduled" });
+  await expect(client.resume(input)).rejects.toMatchObject({ code: "RESPONSE_ERROR" });
+  await expect(client.subscribe(input)).rejects.toMatchObject({ code: "RESPONSE_ERROR" });
+  vi.stubGlobal("fetch", async () => Response.json({ status: "accepted" }));
+  expect(await client.resume(input)).toEqual({ status: "accepted" });
+  await expect(client.cancel(input)).rejects.toMatchObject({ code: "RESPONSE_ERROR" });
+});
+
 // @lat: [[billingApi#Customer resolution]]
 it("does not send a supplied Customer identity", async () => {
   const request = vi.fn<typeof fetch>();
   vi.stubGlobal("fetch", request);
   const selection = { planId: "free", customerId: "someone" };
+  await expect(createSynzaClient().subscribe(selection)).rejects.toMatchObject({
+    code: "INVALID_INPUT",
+  });
   await expect(createSynzaClient().purchase(selection)).rejects.toMatchObject({
     code: "INVALID_INPUT",
   });
@@ -144,7 +164,7 @@ it("sends credentialed POSTs without exposing server operations", async () => {
     .mockResolvedValueOnce(Response.json({ status: "pending", paymentUrl: null, purchaseId: id }));
   vi.stubGlobal("fetch", request);
   const client = createSynzaClient();
-  expect(Object.keys(client)).toEqual(["purchase"]);
+  expect(Object.keys(client).sort()).toEqual(["cancel", "purchase", "resume", "subscribe"]);
   const input = { planId: "pack" };
   expect(await client.purchase(input)).toEqual({
     status: "accepted",
