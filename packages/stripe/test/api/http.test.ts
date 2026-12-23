@@ -13,7 +13,7 @@ import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "jso
 import { free } from "../../../synza/test/customer/free.ts";
 import { stripeClient } from "../customer/client.ts";
 import { customerWithDefault } from "../payment-method/card.ts";
-import { checkout } from "../subscription/fixture.ts";
+import { checkout } from "./checkout.ts";
 
 // @lat: [[billingApi#Client commands]]
 it("resolves the browser Customer through the mounted handler", async () => {
@@ -24,16 +24,11 @@ it("resolves the browser Customer through the mounted handler", async () => {
     identify: () => customer,
   });
   const sdk = createSynzaClient<typeof billing>({ baseURL: `${origin}/café///` });
-  expectTypeOf(sdk.subscribe).parameter(0).toHaveProperty("planId").toEqualTypeOf<"free">();
-  expectTypeOf(sdk.subscribe).parameter(0).not.toHaveProperty("customerId");
+  expectTypeOf(sdk.purchase).parameter(0).not.toHaveProperty("customerId");
   type Purchase = Parameters<typeof sdk.purchase>[0];
   type PurchaseResult = Awaited<ReturnType<typeof sdk.purchase>>;
-  type SubscriptionResult = Awaited<ReturnType<typeof sdk.subscribe>>;
   expectTypeOf<
     Extract<PurchaseResult, { requiredAction: unknown }>["requiredAction"]
-  >().toEqualTypeOf<StripeAuthenticationAction>();
-  expectTypeOf<
-    Extract<SubscriptionResult, { requiredAction: unknown }>["requiredAction"]
   >().toEqualTypeOf<StripeAuthenticationAction>();
   // @lat: [[purchase#Buy a Plan]]
   expectTypeOf<{ planId: "free" }>().toExtend<Purchase>();
@@ -59,14 +54,13 @@ it("resolves the browser Customer through the mounted handler", async () => {
   );
   try {
     await billing.syncCatalog();
-    expect(await sdk.subscribe({ planId: "free" })).toEqual({
-      status: "accepted",
-      paymentUrl: null,
-    });
-    expect(await billing.getCustomer(customer)).toMatchObject({ id: customer.id });
-    const error = await sdk.cancel({ planId: "free" }).catch((e: unknown) => e);
+    const error = await sdk.purchase({ planId: "free" }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(SynzaError);
-    expect(error).toMatchObject({ code: "CONFLICT", status: 409 });
+    expect(error).toMatchObject({ code: "INVALID_INPUT", status: 400 });
+    expect(await billing.getCustomer(customer)).toMatchObject({
+      id: customer.id,
+      subscriptions: [{ planId: free.id }],
+    });
   } finally {
     vi.unstubAllGlobals();
     await billing.close();
@@ -88,9 +82,9 @@ it("executes for the same Customer ID that passed authorization", async () => {
   try {
     await billing.syncCatalog();
     const response = await billing.handler(
-      command("subscribe", { planId: free.id, customerId: customer.id }),
+      command("purchase", { planId: free.id, customerId: customer.id }),
     );
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(400);
     expect(await billing.getCustomer(customer)).toMatchObject(customer);
     expect(await billing.getCustomer({ id: "other" })).toBeNull();
   } finally {
@@ -169,9 +163,9 @@ it("rejects missing identification and sanitizes host failures", async () => {
     },
   });
   try {
-    for (const action of ["purchase", "subscribe", "cancel", "resume"]) {
-      expect((await anonymous.handler(command(action))).status).toBe(401);
-    }
+    expect((await anonymous.handler(command("purchase"))).status).toBe(401);
+    for (const action of ["subscribe", "cancel", "resume"])
+      expect((await anonymous.handler(command(action))).status).toBe(404);
     expect((await billing.handler(command("purchase"))).status).toBe(401);
     expect((await billing.handler(command("purchase", { planId: "denied" }))).status).toBe(403);
     expect(await billing.getCustomer(customer)).toBeNull();
@@ -227,7 +221,8 @@ it("rejects mismatches and denied destinations before setup", async () => {
 });
 
 // @lat: [[customer#Identify HTTP requests]]
-it.each(["subscribe", "purchase"])("keeps setup for an unknown Plan on %s", async (action) => {
+it("keeps setup for an unknown Purchase Plan", async () => {
+  const action = "purchase";
   const profile = { ...customer, name: "Acme" };
   const identify = vi.fn(() => profile);
   const frontend = "https://app.example";
@@ -262,7 +257,7 @@ it.each(["subscribe", "purchase"])("keeps setup for an unknown Plan on %s", asyn
 });
 
 // @lat: [[customer#Identify HTTP requests]]
-it("requires an existing Customer for continuation, Cancel and Resume", async () => {
+it("requires an existing Customer for Purchase continuation", async () => {
   const { options, calls } = checkout();
   const updated = vi.fn();
   const billing = createSynza({
@@ -278,13 +273,9 @@ it("requires an existing Customer for continuation, Cancel and Resume", async ()
   try {
     await billing.syncCatalog();
     calls.length = 0;
-    for (const action of ["purchase", "cancel", "resume"]) {
-      const response = await billing.handler(
-        command(action, action === "purchase" ? missing : selection),
-      );
-      expect(response.status).toBe(404);
-      expect(await billing.getCustomer(customer)).toBeNull();
-    }
+    const response = await billing.handler(command("purchase", missing));
+    expect(response.status).toBe(404);
+    expect(await billing.getCustomer(customer)).toBeNull();
     expect(updated).not.toHaveBeenCalled();
     await billing.upsertCustomer({ ...customer, name: "First", email: "a@example.com" });
     expect((await billing.handler(command("purchase", missing))).status).toBe(404);
@@ -300,8 +291,8 @@ it("requires an existing Customer for continuation, Cancel and Resume", async ()
 });
 
 // @lat: [[webhook#When handlers run]]
-it.each(["read", "select", "delete", "replace"])(
-  "observes setup handler changes before explicit Free selection: %s",
+it.each(["read", "delete", "replace"])(
+  "observes setup handler changes before Purchase admission: %s",
   async (action) => {
     const { options, calls } = checkout();
     const other = plan({
@@ -329,8 +320,6 @@ it.each(["read", "select", "delete", "replace"])(
             if (action === "replace")
               await billing.upsertCustomer({ ...customer, name: "Replacement" });
           }
-          if (action === "select")
-            await billing.subscribe({ customerId: customer.id, planId: other.id });
           completed = true;
         },
       },
@@ -338,7 +327,7 @@ it.each(["read", "select", "delete", "replace"])(
     try {
       await billing.syncCatalog();
       calls.length = 0;
-      const response = await billing.handler(command("subscribe", { planId: other.id }));
+      const response = await billing.handler(command("purchase", { planId: other.id }));
       const deleted = action === "delete";
       expect(completed).toBe(true);
       if (action === "replace") {
@@ -356,14 +345,14 @@ it.each(["read", "select", "delete", "replace"])(
         expect(calls).toEqual([]);
         return;
       }
-      expect(observed).toEqual(deleted ? [["free"]] : [["free"], ["free", "other"]]);
-      expect(response.status).toBe(deleted ? 409 : 200);
+      expect(observed).toEqual([["free"]]);
+      expect(response.status).toBe(deleted ? 409 : 400);
       if (deleted) expect(await response.json()).toMatchObject({ code: "CONFLICT" });
       expect(await jazz.db.all(app.synza_customer)).toHaveLength(deleted ? 0 : 1);
-      expect(await jazz.db.all(app.synza_subscription)).toHaveLength(deleted ? 0 : 2);
-      expect(await jazz.db.all(app.synza_entitlement)).toHaveLength(deleted ? 0 : 2);
+      expect(await jazz.db.all(app.synza_subscription)).toHaveLength(deleted ? 0 : 1);
+      expect(await jazz.db.all(app.synza_entitlement)).toHaveLength(deleted ? 0 : 1);
       const activations = app.synza_activity_log.where({ kind: "subscription.activated" });
-      expect(await jazz.db.all(activations)).toHaveLength(deleted ? 1 : 2);
+      expect(await jazz.db.all(activations)).toHaveLength(1);
       expect(calls).toEqual([]);
     } finally {
       await billing.close();
@@ -473,6 +462,41 @@ it("keeps setup across rejected quantity, provider failure and Purchase retries"
     expect((await billing.check(usage)).balance).toEqual({ remaining: 9n });
     expect(await jazz.db.all(app.synza_subscription)).toEqual(assignments);
     expect(await jazz.db.all(app.synza_entitlement)).toEqual(grants);
+  } finally {
+    await billing.close();
+    await jazz.close();
+  }
+});
+
+// @lat: [[webhookProcessing#Receipt and effect acceptance]]
+it("keeps unhandled recurring deliveries retryable without fulfilling a Purchase", async () => {
+  const { options, calls, event, subscription, session, pay } = checkout();
+  const jazz = createJazz({ app, permissions, store: memory() });
+  const billing = createSynza({
+    ...options,
+    storage: { type: "host", load: () => ({ jazz, app }) },
+  });
+  try {
+    pay();
+    for (const [type, resource] of [
+      ["checkout.session.completed", session],
+      ["customer.subscription.updated", subscription],
+      ["subscription_schedule.updated", { object: "subscription_schedule", id: "sub_sched_one" }],
+    ] as const) {
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        const response = await billing.handler(event(type, resource));
+        expect(response.status).toBe(500);
+        const receipts = await jazz.db.all(
+          app.synza_stripe_webhook_event.where({ eventType: type }),
+        );
+        expect(receipts).toMatchObject([
+          { status: "failed", processedAt: null, attemptCount: attempt },
+        ]);
+      }
+    }
+    expect(await jazz.db.all(app.synza_purchase)).toEqual([]);
+    expect(await jazz.db.all(app.synza_entitlement)).toEqual([]);
+    expect(calls).toEqual([]);
   } finally {
     await billing.close();
     await jazz.close();

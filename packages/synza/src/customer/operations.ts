@@ -9,13 +9,13 @@ import { AcceptanceUnknown, billingTransaction } from "#jazz/billingTransaction.
 import type { app, SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
 import type { BillingContext } from "#setup/context.ts";
 import type { CustomerAssociation, CustomerDeletion, CustomerProvider } from "#setup/provider.ts";
-import { activateDefaults } from "#subscription/activation.ts";
-import type { Observations } from "#subscription/read.ts";
 
+import { activateDefaults } from "./defaults.ts";
 import { customerInput, decodeCustomerId, profile } from "./input.ts";
 import type { CustomerIdInput } from "./input.ts";
 import { MissingCustomer, publicCustomer } from "./read.ts";
 import type { Customer } from "./read.ts";
+import type { Observations } from "./subscriptions.ts";
 
 const Upsert = Schema.Struct({
   ...profile.fields,

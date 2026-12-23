@@ -55,15 +55,6 @@ export const processWebhook = Effect.fnUntraced(function* <B, F, A = never, E = 
         const row = yield* receipt(tx);
         if (Option.isSome(row) && row.value.status === "processed") return Option.none<B>();
         const result = yield* accept(tx);
-        // An accepted effect can leave other work on this delivery unfinished.
-        if (Predicate.hasProperty(result, "unfinished") && result.unfinished) {
-          yield* recordOutcome(tx, row, {
-            status: "failed",
-            failedAt: yield* DateTime.nowAsDate,
-            lastFailureCode: failureCode(result.unfinished),
-          });
-          return Option.some(result);
-        }
         const processedAt = yield* DateTime.nowAsDate;
         yield* recordOutcome(tx, row, {
           status: "processed",
@@ -142,13 +133,6 @@ export function hasDetachmentReceipt(
 function failureCode(error: unknown) {
   if (Predicate.hasProperty(error, "_tag")) {
     switch (error._tag) {
-      case "SubscriptionUnresolved":
-        if (
-          Predicate.hasProperty(error, "diagnostic") &&
-          (error.diagnostic === "INVALID_EVIDENCE" || error.diagnostic === "ATTRIBUTION")
-        )
-          return error.diagnostic;
-        return "LOCAL_ACCEPTANCE";
       case "StripeReadFailed":
         return "PROVIDER_READ";
       case "UnhandledWebhook":
@@ -162,7 +146,6 @@ function failureCode(error: unknown) {
       case "InvalidPurchase":
         return "ATTRIBUTION";
       case "PaymentMismatch":
-      case "UnresolvedSubscription":
       case "InvalidStripeResponse":
       case "InvalidWebhookPayload":
         return "INVALID_EVIDENCE";

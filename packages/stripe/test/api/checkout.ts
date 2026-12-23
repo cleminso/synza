@@ -417,7 +417,7 @@ export async function setupPlanChange(offer = plus) {
     await billing.close();
     await jazz.close();
   };
-  await billing.publishCatalog({ approve: () => true });
+  await billing.syncCatalog();
   await billing.upsertCustomer({ id: "org" });
   return { ...fixture, billing, jazz, notices, close };
 }

@@ -7,10 +7,12 @@ import { commands } from "#api/commands.ts";
 import { toSynzaError } from "#api/failure.ts";
 import { defineEndpoint, errorResponse } from "#api/http.ts";
 import { acceptVersion, prepareCatalog } from "#catalog/versions.ts";
-import { readRequest } from "#subscription/api.ts";
+import { readRequest } from "#purchase/contracts.ts";
 
 import { free, freeSelectionContext } from "../customer/free.ts";
 import { app, database } from "../jazz/memory.ts";
+
+const purchaseId = "ce68ecfb-5888-49a2-9482-0a9c152bb324";
 
 // @lat: [[customer#Identify HTTP requests]]
 it.effect("passes the persisted Customer to the command after accepting initial grants", () =>
@@ -21,7 +23,7 @@ it.effect("passes the persisted Customer to the command after accepting initial 
     const ctx = freeSelectionContext(db, app, catalog);
     ctx.identify = () => ({ id: "org", metadata: { team: "a" } });
     const endpoint = defineEndpoint({
-      command: commands.subscribe,
+      command: commands.purchase,
       input: readRequest,
       execute: Effect.fnUntraced(function* (_, input, { caller }) {
         const customers = yield* db.all(app.synza_customer);
@@ -34,11 +36,11 @@ it.effect("passes the persisted Customer to the command after accepting initial 
         const grants = yield* db.all(app.synza_entitlement);
         assert.lengthOf(grants, 1);
         assert.include(grants[0], { customerId: customers[0].id, balance: 10n });
-        return { status: "accepted", paymentUrl: null } as const;
+        return { purchaseId, status: "accepted", paymentUrl: null } as const;
       }),
     });
-    yield* endpoint.execute(ctx, new Request("https://shop.test/synza/api/subscribe"), {
-      planId: free.id,
+    yield* endpoint.execute(ctx, new Request("https://shop.test/synza/api/purchase"), {
+      planId: "pack",
     });
   }),
 );
@@ -58,12 +60,13 @@ it("rejects an inherited Stripe secret even when the action has three own fields
 it.effect("authorizes before execution and returns only a checked response snapshot", () =>
   Effect.gen(function* () {
     const db = yield* database;
-    const request = new Request("https://shop.test/synza/api/subscribe");
+    const request = new Request("https://shop.test/synza/api/purchase");
     for (const extra of [false, true]) {
       const ctx = freeSelectionContext(db, app, prepareCatalog([free], "usd"));
       let executions = 0;
       let read = false;
       const result = {
+        purchaseId,
         status: "interaction_required" as const,
         get paymentUrl() {
           if (read) return "private";
@@ -73,7 +76,7 @@ it.effect("authorizes before execution and returns only a checked response snaps
         ...(extra ? { diagnostic: "private" } : {}),
       };
       const endpoint = defineEndpoint({
-        command: commands.subscribe,
+        command: commands.purchase,
         input: readRequest,
         execute: () =>
           Effect.sync(() => {
@@ -81,7 +84,7 @@ it.effect("authorizes before execution and returns only a checked response snaps
             return result;
           }),
       });
-      const input = { planId: free.id };
+      const input = { planId: "pack" };
       // @lat: [[billingApi#Customer resolution]]
       const denied = yield* Effect.flip(endpoint.execute(ctx, request, input));
       assert.strictEqual(toSynzaError(denied, () => undefined).code, "UNAUTHENTICATED");
@@ -99,6 +102,7 @@ it.effect("authorizes before execution and returns only a checked response snaps
       } else {
         const response = Response.json(yield* output);
         assert.deepStrictEqual(yield* Effect.promise(() => response.json()), {
+          purchaseId,
           status: "interaction_required",
           paymentUrl: "https://shop.test/pay",
         });

@@ -1,5 +1,5 @@
 import { assert, it, expect, expectTypeOf } from "@effect/vitest";
-import { Effect, Unify } from "effect";
+import { Effect } from "effect";
 import { createJazz, memory } from "jazz-tools/backend";
 
 import { stripe } from "@synza/stripe";
@@ -58,28 +58,26 @@ it.effect("matches server API keys and rejects unknown fields before HTTP identi
     );
     expectTypeOf<keyof typeof billing>().toEqualTypeOf<keyof typeof scoped>();
     const invalid = { planId: free.id, customerId, timing: "immediate" };
-    for (const action of ["subscribe", "cancel", "resume", "purchase"] as const) {
-      const error = yield* Effect.flip(Unify.unify(scoped[action](invalid)));
-      assert.strictEqual(error.code, "INVALID_INPUT");
-      const { cause } = yield* Effect.flip(
-        Effect.tryPromise<unknown>(() => billing[action](invalid)),
-      );
-      assert.deepInclude(cause, { code: "INVALID_INPUT" });
-      const response = yield* scoped.handler(
-        new Request(`https://shop.test/synza/api/${action}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(invalid),
-        }),
-      );
-      assert.strictEqual(response.status, 400);
-    }
+    const error = yield* Effect.flip(scoped.purchase(invalid));
+    assert.strictEqual(error.code, "INVALID_INPUT");
+    const { cause } = yield* Effect.flip(
+      Effect.tryPromise<unknown>(() => billing.purchase(invalid)),
+    );
+    assert.deepInclude(cause, { code: "INVALID_INPUT" });
+    const response = yield* scoped.handler(
+      new Request("https://shop.test/synza/api/purchase", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(invalid),
+      }),
+    );
+    assert.strictEqual(response.status, 400);
     assert.isFalse(identified);
   }),
 );
 
 // @lat: [[catalog#Choose default Plans]]
-it("assigns only enabled defaults and allows explicit selection of the others", async () => {
+it("assigns only enabled defaults", async () => {
   const billing = createSynza({
     ...options,
     plans: [
@@ -97,12 +95,6 @@ it("assigns only enabled defaults and allows explicit selection of the others", 
         .map((row) => row.planId)
         .sort();
     expect(await assignments()).toEqual(["free"]);
-    for (const planId of ["manual", "optional"] as const)
-      expect(await billing.subscribe({ customerId, planId })).toEqual({
-        status: "accepted",
-        paymentUrl: null,
-      });
-    expect(await assignments()).toEqual(["free", "manual", "optional"]);
   } finally {
     await billing.close();
   }
@@ -118,7 +110,7 @@ it("keeps the authorized profile without backfilling defaults after publication"
   });
   try {
     const response = await billing.handler(
-      new Request("https://shop.test/synza/api/subscribe", {
+      new Request("https://shop.test/synza/api/purchase", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ planId: free.id }),
@@ -144,7 +136,7 @@ it("keeps the authorized profile without backfilling defaults after publication"
 
 // @lat: [[customer#Free defaults]]
 // @lat: [[authorization#Host boundary]]
-it("authorizes setup before profile writes and assigns the selected default only once", async () => {
+it("authorizes setup before profile writes and assigns defaults only once", async () => {
   const other = plan({
     id: "other",
     group: "main",
@@ -160,7 +152,7 @@ it("authorizes setup before profile writes and assigns the selected default only
     plans: [other, extra],
     storage: { type: "host", load: () => ({ jazz, app }) },
     identify: ({ action, input }) => {
-      if (action !== "subscribe" || input.planId === "denied") throw new SynzaError("FORBIDDEN");
+      if (action !== "purchase" || input.planId === "denied") throw new SynzaError("FORBIDDEN");
       Object.assign(input, { planId: "free" });
       return { id: customerId, name };
     },
@@ -172,7 +164,7 @@ it("authorizes setup before profile writes and assigns the selected default only
   });
   const send = (body: object) =>
     billing.handler(
-      new Request("https://shop.test/synza/api/subscribe", {
+      new Request("https://shop.test/synza/api/purchase", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -189,8 +181,9 @@ it("authorizes setup before profile writes and assigns the selected default only
       assert.strictEqual((await send(body)).status, 403);
     assert.isNull(await billing.getCustomer({ id: customerId }));
     const response = await send(target);
-    assert.strictEqual(response.status, 200);
-    assert.deepStrictEqual(await response.json(), { status: "accepted", paymentUrl: null });
+    // Free Plans cannot be purchased. The authorized setup still stands.
+    assert.strictEqual(response.status, 400);
+    assert.include(await response.json(), { code: "INVALID_INPUT" });
     assert.lengthOf(await jazz.db.all(app.synza_subscription), 2);
     await billing.report(usage);
     name = "Changed";
@@ -198,8 +191,8 @@ it("authorizes setup before profile writes and assigns the selected default only
     assert.strictEqual((await billing.getCustomer({ id: customerId }))?.name, "First");
     for (const invalid of [{ interval: "month" }, { intervalCount: 1 }, { forceCheckout: true }])
       assert.strictEqual((await send({ ...target, ...invalid })).status, 400);
-    assert.strictEqual((await billing.getCustomer({ id: customerId }))?.name, name);
-    assert.strictEqual((await send(target)).status, 200);
+    assert.strictEqual((await billing.getCustomer({ id: customerId }))?.name, "First");
+    assert.strictEqual((await send(target)).status, 400);
     assert.strictEqual((await billing.getCustomer({ id: customerId }))?.name, name);
     assert.deepStrictEqual((await billing.check(usage)).balance, { remaining: 1n });
     assert.deepStrictEqual(changes, [["extra", "other"]]);

@@ -7,8 +7,8 @@ import { invoiceEvent } from "#invoice/provider.ts";
 import { methodEvent } from "#payment-method/methods.ts";
 import { purchaseEvent } from "#purchase/provider.ts";
 import type { StripeContext } from "#setup/context.ts";
-import { subscriptionEvent } from "#subscription/events.ts";
 
+import { processWebhook, UnhandledWebhook } from "./processing.ts";
 import {
   verifyDelivery,
   decodeResource,
@@ -47,8 +47,7 @@ export const webhookRequest = Effect.fnUntraced(function* (
     });
   if (route.kind === "checkout.session" && resource.mode !== "payment") {
     if (resource.mode === "setup") return;
-    if (resource.mode === "subscription")
-      return yield* subscriptionEvent(ctx, event, resource.id, notify);
+    if (resource.mode === "subscription") return yield* unsupported("subscription");
     return yield* new InvalidDelivery({ reason: { _tag: "CheckoutMode", eventId } });
   }
 
@@ -60,11 +59,18 @@ export const webhookRequest = Effect.fnUntraced(function* (
       return yield* invoiceEvent(ctx, event, resource.id, route.operation, notify);
     case "subscription":
     case "subscription_schedule":
-      return yield* subscriptionEvent(ctx, event, resource.id, notify);
+      return yield* unsupported(route.kind);
     case "checkout.session":
     case "payment_intent":
       yield* purchaseEvent(ctx, event, route.kind, resource.id);
       return;
+  }
+
+  // Keep prior receipts final. New lifecycle events must remain retryable.
+  function unsupported(domain: "subscription" | "subscription_schedule") {
+    return processWebhook(ctx.db, ctx.tables, event, resource.id, () =>
+      Effect.fail(new UnhandledWebhook({ eventId, domain })),
+    ).pipe(Effect.asVoid);
   }
 });
 

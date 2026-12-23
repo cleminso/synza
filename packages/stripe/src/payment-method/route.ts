@@ -47,15 +47,6 @@ export const paymentRoute = Effect.fnUntraced(function* (
   };
 });
 
-// @lat: [[stripe#Payment route selection]]
-export const canStartDirect = Effect.fnUntraced(function* (stripe: Stripe, customerRef: string) {
-  const preference = yield* paymentPreference(stripe, customerRef);
-  // Only a configured fallback competes with implicit collection. Attached sources do not.
-  if (preference.default_source === undefined)
-    return yield* invalidResponse(customerRef, "default_source");
-  return preference.default_source === null && preference.card !== undefined;
-});
-
 const paymentPreference = Effect.fnUntraced(function* (stripe: Stripe, customerRef: string) {
   const customer = yield* read(customerRef, "read payment preference", () =>
     stripe.customers.retrieve(

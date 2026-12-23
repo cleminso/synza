@@ -32,10 +32,11 @@ Exact list totals require all matching IDs.
 
 ### Subscriptions
 
-- [x] Support Free selection, Direct and Checkout Starts, same-cycle upgrades, scheduled Plan and cycle changes, Cancel and Resume. Core selects [timing](../lat.md/domain/subscription.md#change-timing).
-- [x] Distinguish [plain cancellation from a selected Free target](../lat.md/domain/subscription.md#cancel-and-move-to-free). Only a confirmed target takes precedence over the current default at termination.
-- [x] Authorize [withdrawal of confirmed intent](../lat.md/interfaces/billingApi.md#customer-resolution) before paid replacement. Block competing selections during pending payment. Allow independently verified cancellation.
-- [x] Share [acceptance](../packages/synza/src/subscription/activation.ts) across commands and provider events. Keep assignment, eligibility, future intent and payment separate.
+The legacy commands and Stripe execution are removed. The [Subscription contract](../lat.md/domain/subscription.md) is under review. [Default assignment](../packages/synza/src/customer/defaults.ts) and [Customer summaries](../packages/synza/src/customer/subscriptions.ts) remain available.
+
+- [ ] Agree on commercial rules before restoring Free selection, Direct and Checkout Starts, upgrades, scheduled Plan and cycle changes, Cancel and Resume.
+- [ ] Restore shared acceptance for commands and provider events, including payment continuation, eligibility, cutoff and Free fallback.
+- [ ] Revisit scenario assertions at `02e56d6` in both `test/subscription` directories and the API, Setup and Entitlement suites. Cover retries with identical, competing and recreated sources, reentrant selection, paid grant rollback and competing paid activation. The [Checkout fixture](../packages/stripe/test/api/checkout.ts) retains the shared exports.
 - [ ] Check remaining [command matrix](../lat.md/domain/subscription.md#subscription-command-decisions) cases against Customer summaries, access, balances and Activity. Include cycle application and abandonment without a commercial change.
 - [ ] Verify [uncertain outcomes](../lat.md/domain/subscription.md#pending-payments-and-unknown-outcomes) across lost responses, competing commands, stale deliveries and Customer ID reuse. Delayed payments must not activate a successor or reopen closed work.
 
@@ -53,9 +54,8 @@ Use the [configured API and webhook versions](../lat.md/interfaces/stripe.md#int
 
 #### Command integration
 
-- [x] Reject a Free selection without [Cancel authority](../packages/stripe/test/subscription/renewal.test.ts) and an upgrade during End without [Resume authority for the same Customer](../packages/stripe/test/subscription/replacement.test.ts). Both refusals keep the authorized profile refresh without calling Stripe.
-- [x] [HTTP Cancel and Resume](../packages/stripe/test/subscription/renewal.test.ts) refresh an existing profile and preserve omitted email. Both reject a missing Customer without creating one or calling Stripe.
-- [ ] Verify that [a new paid selection that withdraws a scheduled Change](../lat.md/architecture/authorization.md#host-boundary) requires Resume authorization.
+- [ ] Verify [authorization](../lat.md/architecture/authorization.md#host-boundary) for Free selection and changes to future intent. Keep accepted profile changes on refusal without calling Stripe.
+- [ ] Check that HTTP Cancel and Resume refresh an existing profile, preserve omitted email and reject a missing Customer without creation or provider calls.
 - [ ] Verify invalid [HTTP results](../lat.md/interfaces/billingApi.md#shared-representations) do not repeat billing.
 
 #### Customer integration
@@ -70,10 +70,10 @@ Use the [configured API and webhook versions](../lat.md/interfaces/stripe.md#int
 
 #### Entitlement integration
 
-- [x] [Two Jazz clients](../packages/stripe/test/entitlement/authority.test.ts) on one [local authority](../packages/synza/test/jazz/authority.ts) cannot overspend. Tests cover both orders of Report and Free replacement.
+- [x] [Two Jazz clients](../packages/stripe/test/entitlement/authority.test.ts) on one [local authority](../packages/synza/test/jazz/authority.ts) cannot overspend. Tests cover Report against a transaction that replaces an allocation, not a Subscription command.
 - [ ] Verify [atomic grants](../lat.md/domain/entitlement.md#grant-allocations) for paid Starts and replacements under retries, competing deliveries and lost acceptance. Check Report ordering against paid activation.
 - [ ] Complete [allowance changes](../lat.md/domain/entitlement.md#handle-subscription-changes) across renewal, restoration, Resume, cycle changes, Fresh replacement and termination. Preserve consumption and reset anchors where required.
-- [x] [Competing Core acceptances](../packages/synza/test/entitlement/grants.test.ts) for paid Starts and settled Purchases grant each Feature once and preserve usage. Tests use two Jazz clients and synthetic settlement evidence.
+- [x] [Competing Core acceptances](../packages/synza/test/entitlement/grants.test.ts) for Free defaults and settled Purchases grant each Feature once and preserve usage.
 
 ### One-time purchases
 
@@ -126,9 +126,9 @@ Use the [configured API and webhook versions](../lat.md/interfaces/stripe.md#int
 
 ### HTTP and browser SDK
 
-- [x] Derive request, trusted input and result types from [command contracts](../packages/synza/src/api/commands.ts). Share hosted URL and Stripe action checks. Infer the provider action for `subscribe` and `purchase`.
-- [x] Expose [Subscription](../packages/synza/src/subscription/subscribe.ts), [Cancel and Resume](../packages/synza/src/subscription/renewal.ts) and [Purchase](../packages/synza/src/purchase/operations.ts) commands at the configured root. Check origins, inputs, destinations and [initial authorization](../lat.md/interfaces/billingApi.md#customer-resolution) before setup. Validate responses before sending them.
-- [x] [The browser SDK](../packages/synza/src/api/client.ts) validates the root, sends credentials and distinguishes server, transport and response errors. [SDK tests](../packages/synza/test/api/client.test.ts) check all four command routes, rejection of supplied Customer IDs and no retry after invalid Subscribe responses.
+- [x] Derive request, trusted input and result types from [command contracts](../packages/synza/src/api/commands.ts). Infer the provider action for `purchase`.
+- [x] Expose [Purchase](../packages/synza/src/purchase/operations.ts) at the configured root. Check origins, inputs, destinations and [initial authorization](../lat.md/interfaces/billingApi.md#customer-resolution) before setup. Validate responses before sending them.
+- [x] [The browser SDK](../packages/synza/src/api/client.ts) validates the root, sends credentials and distinguishes server, transport and response errors. [SDK tests](../packages/synza/test/api/client.test.ts) check Purchase routing, rejection of supplied Customer IDs and no retry after invalid responses.
 - [x] [Endpoint tests](../packages/synza/test/api/endpoint.test.ts) check authorization before execution and rejection of undeclared result fields.
 - [x] Verify Plan inference, Unicode mounts and [execution for the authorized Customer](../packages/stripe/test/api/http.test.ts). The [client bundle](../packages/synza/src/api/client.ts) excludes Effect, Jazz and server initialization.
 
@@ -136,7 +136,8 @@ Chrome checks used local endpoints for same-origin and cross-origin cookies. The
 
 ### Webhook processing
 
-- [x] Verify raw [Stripe deliveries](../lat.md/interfaces/webhook.md#supported-events) before receipt creation. Route Customer, Payment Method, Purchase, Invoice and Subscription events. Skip provider work on completed duplicates.
+- [x] Verify raw [Stripe deliveries](../lat.md/interfaces/webhook.md#supported-events) before receipt creation. Route Customer, Payment Method, Purchase and Invoice observations. Skip provider work on completed duplicates.
+- [ ] Restore Subscription, Schedule, subscription Checkout and linked Invoice lifecycle processing. These deliveries must not be acknowledged as successful while unhandled.
 - [x] Retain bounded diagnostics for unresolved work. Clear diagnostics on resolution. See [host notifications](#host-notifications).
 - [ ] Check [Invoice attribution](../lat.md/interfaces/stripe.md#invoice-evidence) and blocked collection. Do not complete delivery while required payment or lifecycle work remains unresolved.
 - [ ] Verify [receipt completion](../lat.md/architecture/webhookProcessing.md#receipt-and-effect-acceptance) with grants and accounting across overlapping deliveries and command retries. Verify rejection and uncertain completion through HTTP.

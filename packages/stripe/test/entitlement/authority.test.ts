@@ -1,18 +1,18 @@
 import { assert, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { DateTime, Effect } from "effect";
 import { TestClock } from "effect/testing";
 import type { JazzDb } from "jazz-tools/effect";
 
 import { feature, plan } from "synza/catalog";
+import { billingTransaction } from "synza/provider";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 
 import { acceptVersion, prepareCatalog } from "../../../synza/src/catalog/versions.ts";
 import { deleteCustomer } from "../../../synza/src/customer/operations.ts";
+import { grantSubscription } from "../../../synza/src/entitlement/grants.ts";
 import { check, report } from "../../../synza/src/entitlement/usage.ts";
-import { subscribe } from "../../../synza/src/subscription/subscribe.ts";
-import { freeSelectionContext } from "../../../synza/test/customer/free.ts";
 import { saveCustomer, seedAllocation } from "../../../synza/test/customer/save.ts";
 import { authorityClients } from "../../../synza/test/jazz/authority.ts";
 import { beforeFirstCommit } from "../../../synza/test/jazz/beforeFirstCommit.ts";
@@ -141,87 +141,19 @@ it.effect("clients cannot overspend or grant access after accepted revocation", 
   }),
 );
 
-// @lat: [[authorization#Host boundary]]
-it.effect.each(["identical", "competing", "recreated"] as const)(
-  "preserves the authorized source across a retry with a %s selection",
-  (scenario) =>
-    Effect.gen(function* () {
-      const { left, right } = yield* clients;
-      const catalog = prepareCatalog(
-        [plan({ id: "a", group: "base" }), plan({ id: "b", group: "base" })],
-        "usd",
-      );
-      for (const entry of catalog.entries) {
-        yield* acceptVersion(right, app, entry, catalog.currency);
-      }
-      const select = (db: JazzDb, planId: string) =>
-        subscribe(freeSelectionContext(db, app, catalog), { customerId: "org", planId });
-      const compete = Effect.gen(function* () {
-        if (scenario === "recreated") {
-          yield* deleteCustomer(
-            {
-              db: right,
-              tables: app,
-              provider: {
-                customer: {
-                  readAssociation: () => Effect.succeedNone,
-                  deleteRemote: () => Effect.die("Unlinked Customer"),
-                  removeRecords: () => Effect.void,
-                },
-              },
-            },
-            { id: "org" },
-          );
-          yield* saveCustomer(right, app, { id: "org" });
-        }
-        assert.deepStrictEqual(yield* select(right, "a"), { status: "accepted", paymentUrl: null });
-      });
-      const selection = select(
-        beforeFirstCommit(left, compete),
-        scenario === "competing" ? "b" : "a",
-      );
-      if (scenario === "identical")
-        assert.deepStrictEqual(yield* selection, { status: "accepted", paymentUrl: null });
-      else assert.include(yield* Effect.flip(selection), { code: "CONFLICT" });
-      const rows = yield* right.all(
-        app.synza_subscription.where({ endedAt: null }).include({ planVersion: true }),
-      );
-      assert.deepStrictEqual(
-        rows.map((row) => row.planVersion?.planId),
-        ["a"],
-      );
-      const events = yield* right.all(app.synza_activity_log);
-      assert.lengthOf(
-        events.filter((row) => row.kind.startsWith("subscription.")),
-        1,
-      );
-    }),
-);
-
 // @lat: [[customer#Free defaults]]
-it.effect("concurrent identical HTTP Starts create one assignment and keep accepted usage", () =>
+it.effect("concurrent Customer saves create one default assignment and keep accepted usage", () =>
   Effect.gen(function* () {
     const { left, right } = yield* authorityClients({ app, permissions });
     const catalog = prepareCatalog([free], "usd");
     yield* acceptVersion(left, app, catalog.entries[0], catalog.currency);
-    const start = (db: JazzDb) => {
-      const ctx = freeSelectionContext(db, app, catalog);
-      ctx.identify = ({ action }) => (action === "subscribe" ? { id: "org" } : null);
-      return subscribe.execute(
-        ctx,
-        new Request("https://shop.test/synza/api/subscribe", { method: "POST" }),
-        {
-          planId: free.id,
-        },
-      );
-    };
-    const accepted = { status: "accepted", paymentUrl: null } as const;
+    const start = (db: JazzDb) => saveCustomer(db, app, { id: "org" }, catalog);
     const winner = Effect.gen(function* () {
-      assert.deepStrictEqual(yield* start(right), accepted);
+      assert.strictEqual((yield* start(right)).customerId, "org");
       const result = yield* report({ db: right, tables: app, plans: [] }, { ...target, amount: 8 });
       assert.deepStrictEqual(result, { success: true, consumed: 8n });
     });
-    assert.deepStrictEqual(yield* start(beforeFirstCommit(left, winner)), accepted);
+    assert.strictEqual((yield* start(beforeFirstCommit(left, winner))).customerId, "org");
     assert.lengthOf(yield* left.all(app.synza_customer), 1);
     assert.lengthOf(yield* left.all(app.synza_subscription), 1);
     assert.lengthOf(yield* left.all(app.synza_activity_log), 2);
@@ -243,15 +175,30 @@ it.effect.each(["replacement", "report"] as const)(
         includes: [credits({ limit: 5, reset: "day" })],
       });
       const catalog = prepareCatalog([next], "usd");
-      yield* acceptVersion(right, app, catalog.entries[0], catalog.currency);
+      const { planVersionId } = yield* acceptVersion(
+        right,
+        app,
+        catalog.entries[0],
+        catalog.currency,
+      );
       const [original] = yield* right.all(app.synza_entitlement);
-      const replace = Effect.fnUntraced(function* (db: JazzDb) {
-        const result = yield* subscribe(freeSelectionContext(db, app, catalog), {
-          customerId: "org",
-          planId: next.id,
-        });
-        assert.deepStrictEqual(result, { status: "accepted", paymentUrl: null });
-      });
+      const replace = (db: JazzDb) =>
+        billingTransaction(db, (tx) =>
+          Effect.gen(function* () {
+            const [source] = yield* tx.all(app.synza_subscription.where({ endedAt: null }));
+            const activatedAt = yield* DateTime.nowAsDate;
+            yield* tx.update(app.synza_subscription, source.id, { endedAt: activatedAt });
+            const assignment = yield* tx.insert(app.synza_subscription, {
+              customerId: source.customerId,
+              planVersionId,
+              activatedAt,
+              phase: "accepted",
+              eligibility: "eligible",
+            });
+            const inclusions = yield* tx.all(app.synza_plan_feature.where({ planVersionId }));
+            yield* grantSubscription(tx, app, assignment, activatedAt, inclusions);
+          }),
+        );
       const spend = Effect.fnUntraced(function* (db: JazzDb) {
         const result = yield* report({ db, tables: app, plans: [] }, { ...target, amount: 7 });
         assert.deepStrictEqual(

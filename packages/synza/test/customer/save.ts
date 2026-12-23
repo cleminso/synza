@@ -3,9 +3,9 @@ import type { JazzDb } from "jazz-tools/effect";
 
 import { prepareCatalog } from "#catalog/versions.ts";
 import { acceptCustomer, decodeUpsert } from "#customer/operations.ts";
+import type { Observations } from "#customer/subscriptions.ts";
 import { grantSubscription } from "#entitlement/grants.ts";
 import type { app } from "#jazz/bindings/jazz.generated.ts";
-import type { Observations } from "#subscription/read.ts";
 
 const observations: Observations = () => Effect.succeed(new Map());
 export const localSubscriptions = { observations };

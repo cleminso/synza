@@ -1,11 +1,11 @@
 /* Await optional host callbacks outside billing acceptance and retries. */
 import { Effect, Option, Schema } from "effect";
 
+import { currentSelections, subscriptionSummaries } from "#customer/subscriptions.ts";
+import type { Observations, SubscriptionSummary } from "#customer/subscriptions.ts";
 import type { InvoiceSummary } from "#invoice/list.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 import type { BillingContext } from "#setup/context.ts";
-import { currentSelections, subscriptionSummaries } from "#subscription/read.ts";
-import type { Observations, SubscriptionSummary } from "#subscription/read.ts";
 
 interface CustomerUpdated {
   readonly name: "customer.updated";

@@ -1,10 +1,8 @@
 /* Share stable resources across operations, never request facts or transaction state. */
 import { Schema } from "effect";
-import type { Effect } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 
 import type { ProviderFailure } from "#api/failure.ts";
-import { notifyCustomer } from "#api/notifications.ts";
 import type { Catalog } from "#catalog/versions.ts";
 import type { app } from "#jazz/bindings/jazz.generated.ts";
 
@@ -32,7 +30,6 @@ export function createBillingContext<O extends SynzaOptions>(
     db,
     tables,
     catalog,
-    (customerId): Effect.Effect<void> => notifyCustomer(ctx, customerId),
   );
   const ctx = {
     db,

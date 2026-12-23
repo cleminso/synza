@@ -11,7 +11,6 @@ import { billingTransaction } from "#jazz/billingTransaction.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 import { acceptPayment } from "#purchase/acceptance.ts";
 import { purchaseTerms } from "#purchase/terms.ts";
-import { acceptStart } from "#subscription/activation.ts";
 
 import { customerReadContext, saveCustomer } from "../customer/save.ts";
 import { authorityClients } from "../jazz/authority.ts";
@@ -20,9 +19,10 @@ import { app, database } from "../jazz/memory.ts";
 
 const credits = feature({ id: "credits", kind: "metered", unit: "credit" });
 const access = feature({ id: "access", kind: "boolean" });
-const paid = plan({
-  id: "paid",
-  prices: [{ amount: 10, interval: "month" }],
+const free = plan({
+  id: "free",
+  group: "base",
+  default: true,
   includes: [credits({ limit: 10, reset: "week" }), access()],
 });
 const pack = plan({
@@ -131,10 +131,9 @@ it.effect(
 it.effect("a duplicate inclusion rolls back activation and all grants", () =>
   Effect.gen(function* () {
     const db = yield* database;
-    const catalog = prepareCatalog([paid], "usd");
+    const catalog = prepareCatalog([free], "usd");
     const { planVersionId } = yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
-    const { id: customerId } = yield* saveCustomer(db, app, { id: "org" });
-    const selection = yield* billingTransaction(db, (tx) =>
+    yield* billingTransaction(db, (tx) =>
       Effect.gen(function* () {
         const [term] = yield* tx.all(app.synza_plan_feature.where({ planVersionId }));
         yield* tx.insert(app.synza_plan_feature, {
@@ -143,34 +142,19 @@ it.effect("a duplicate inclusion rolls back activation and all grants", () =>
           limit: term.limit,
           resetInterval: term.resetInterval,
         });
-        return yield* tx.insert(app.synza_subscription, {
-          customerId,
-          planVersionId,
-          phase: "pending",
-          billingInterval: "month",
-          billingIntervalCount: 1,
-        });
       }),
     );
-    const error = yield* Effect.flip(
-      billingTransaction(db, (tx) =>
-        acceptStart(
-          tx,
-          app,
-          { ...selection, sourceAssignment: null },
-          { status: "settled", eligible: true, cutoff: null },
-        ),
-      ),
-    );
+    const error = yield* Effect.flip(saveCustomer(db, app, { id: "org" }, catalog));
     assert.include(error, { _tag: "InvalidGrant", planVersionId });
-    assert.deepStrictEqual(yield* db.all(app.synza_subscription), [selection]);
+    assert.isEmpty(yield* db.all(app.synza_customer));
+    assert.isEmpty(yield* db.all(app.synza_subscription));
     assert.isEmpty(yield* db.all(app.synza_entitlement));
     assert.isEmpty(yield* db.all(app.synza_activity_log.where({ kind: "subscription.activated" })));
   }),
 );
 
 // @lat: [[entitlement#Grant allocations]]
-for (const offer of [paid, pack]) {
+for (const offer of [free, pack]) {
   it.effect(`competing ${offer.id} acceptances grant each Feature once and preserve usage`, () =>
     Effect.gen(function* () {
       const { left, right } = yield* authorityClients({ app, permissions });
@@ -181,58 +165,37 @@ for (const offer of [paid, pack]) {
         catalog.entries[0],
         catalog.currency,
       );
-      const { id: customerId } = yield* saveCustomer(left, app, { id: "org" });
-      const recurring = offer === paid;
-      const { id } = yield* billingTransaction(left, (tx) =>
-        Effect.gen(function* () {
-          if (recurring)
-            return yield* tx.insert(app.synza_subscription, {
-              customerId,
-              planVersionId,
-              phase: "pending",
-              billingInterval: "month",
-              billingIntervalCount: 1,
-            });
-          return yield* tx.insert(app.synza_purchase, {
+      const recurring = offer === free;
+      const reservePurchase = Effect.gen(function* () {
+        const { id: customerId } = yield* saveCustomer(left, app, { id: "org" });
+        return yield* billingTransaction(left, (tx) =>
+          tx.insert(app.synza_purchase, {
             customerId,
             planVersionId,
             quantity: 2n,
             interaction: "interactive",
             route: "direct",
-          });
-        }),
-      );
-      const accept = (db: JazzDb) =>
-        billingTransaction(db, (tx) =>
-          Effect.gen(function* () {
-            if (recurring) {
-              const selection = Option.getOrThrow(
-                yield* tx.one(
-                  app.synza_subscription.where({ id }).include({ sourceAssignment: true }),
-                ),
-              );
-              const decision = yield* acceptStart(tx, app, selection, {
-                status: "settled",
-                cutoff: null,
-                eligible: true,
-              });
-              assert.strictEqual(
-                decision,
-                selection.phase === "pending" ? "activated" : "accepted",
-              );
-            } else {
-              const purchase = Option.getOrThrow(yield* tx.one(app.synza_purchase.where({ id })));
-              const terms = yield* purchaseTerms(tx, app, purchase);
-              assert.isTrue(
-                yield* acceptPayment(tx, app, {
-                  terms,
-                  state: { status: "settled" },
-                  record: () => Effect.void,
-                }),
-              );
-            }
           }),
         );
+      });
+      const reserved = recurring ? undefined : yield* reservePurchase;
+      const accept = (db: JazzDb) => {
+        if (!reserved) return saveCustomer(db, app, { id: "org" }, catalog).pipe(Effect.asVoid);
+        const { id } = reserved;
+        return billingTransaction(db, (tx) =>
+          Effect.gen(function* () {
+            const purchase = Option.getOrThrow(yield* tx.one(app.synza_purchase.where({ id })));
+            const terms = yield* purchaseTerms(tx, app, purchase);
+            assert.isTrue(
+              yield* acceptPayment(tx, app, {
+                terms,
+                state: { status: "settled" },
+                record: () => Effect.void,
+              }),
+            );
+          }),
+        );
+      };
       const acceptedIds = new Map<string, string>();
       const winner = Effect.gen(function* () {
         yield* accept(right);
@@ -247,6 +210,10 @@ for (const offer of [paid, pack]) {
         );
       });
       yield* accept(beforeFirstCommit(left, winner));
+      const { id, customerId } =
+        reserved ?? Option.getOrThrow(yield* left.one(app.synza_subscription));
+      assert.lengthOf(yield* left.all(app.synza_customer), 1);
+      assert.lengthOf(yield* left.all(app.synza_subscription), recurring ? 1 : 0);
       const grants = yield* left.all(app.synza_entitlement.include({ feature: true }));
       assert.lengthOf(grants, 2);
       assert.deepStrictEqual(new Map(grants.map((row) => [row.featureId, row.id])), acceptedIds);

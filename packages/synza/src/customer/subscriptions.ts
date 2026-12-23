@@ -1,69 +1,9 @@
-/* Read commitments for command admission and confirmed selections for Customer summaries. */
-import { Data, Effect, Option } from "effect";
+/* Read confirmed assignments and scheduled terms for Customer summaries. */
+import { Data, Effect } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import type { ProviderFailure } from "#api/failure.ts";
-import type { app, SynzaPlanVersion, SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
-
-export type Commitment = SynzaSubscription & {
-  planVersion: Pick<SynzaPlanVersion, "id" | "planId" | "groupId" | "prices" | "priceCurrency">;
-};
-
-// @lat: [[subscription#New subscriptions#Plan selection]]
-export function occupiesPlanOrGroup(
-  { planVersion }: Commitment,
-  planId: string,
-  groupId: string | null,
-) {
-  return planVersion.planId === planId || (groupId !== null && planVersion.groupId === groupId);
-}
-
-// @lat: [[subscription#New subscriptions#Plan selection]]
-export const readSubscriber = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: typeof app,
-  customerId: string,
-) {
-  const customer = yield* tx.one(
-    tables.synza_customer.where({ customerId }).include({ subscriptions: commitments(tables) }),
-  );
-  if (Option.isNone(customer)) return { owner: undefined, selections: [] };
-  const { subscriptions: selections, ...owner } = customer.value;
-  if (!selections.every(hasPlanVersion))
-    return yield* new InvalidCommitment({ customerId: owner.id });
-  return { owner, selections };
-});
-
-export const readCommitments = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: Pick<typeof app, "synza_subscription" | "synza_plan_version">,
-  customerId: string,
-  excludeAssignmentId: string,
-) {
-  const rows = yield* tx.all(
-    commitments(tables).where({ customerId, id: { ne: excludeAssignmentId } }),
-  );
-  if (!rows.every(hasPlanVersion)) return yield* new InvalidCommitment({ customerId });
-  return rows;
-});
-
-function commitments(tables: Pick<typeof app, "synza_subscription" | "synza_plan_version">) {
-  return tables.synza_subscription
-    .where({ endedAt: null, phase: { in: ["accepted", "scheduled", "pending"] } })
-    .include({
-      planVersion: tables.synza_plan_version.select("planId", "groupId", "prices", "priceCurrency"),
-    });
-}
-
-function hasPlanVersion(
-  row: SynzaSubscription & { planVersion: Commitment["planVersion"] | null },
-): row is Commitment {
-  return row.planVersion !== null;
-}
-
-export class InvalidCommitment extends Data.TaggedError("InvalidCommitment")<{
-  customerId: string;
-}> {}
+import type { app, SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
 
 export interface SubscriptionSummary {
   readonly planId: string;

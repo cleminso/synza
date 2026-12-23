@@ -20,12 +20,10 @@ const codes = {
   OfferUnavailable: "NOT_FOUND",
   PurchaseResourceNotFound: "NOT_FOUND",
   PurchaseOutcomeUnknown: "OUTCOME_UNKNOWN",
-  UnresolvedSubscription: "OUTCOME_UNKNOWN",
   UncertainSave: "OUTCOME_UNKNOWN",
   AcceptanceUnknown: "OUTCOME_UNKNOWN",
   JazzError: "SERVICE_UNAVAILABLE",
   ChangedCustomer: "CONFLICT",
-  SubscriptionConflict: "CONFLICT",
   PurchaseConflict: "CONFLICT",
   CustomerConflict: "CONFLICT",
   FeatureConflict: "CONFLICT",
@@ -43,7 +41,6 @@ const codes = {
   InvalidEntitlementAccounting: "INTERNAL_ERROR",
   InvalidPurchase: "INTERNAL_ERROR",
   InvalidPlanPrices: "INTERNAL_ERROR",
-  InvalidCommitment: "INTERNAL_ERROR",
   InvalidSubscription: "INTERNAL_ERROR",
 } as const satisfies Record<string, ServerErrorCode>;
 
