@@ -194,6 +194,10 @@ export type {
 export type { BillingChoice } from "#catalog/prices.ts";
 export type { Catalog } from "#catalog/versions.ts";
 export type { CheckoutDestinations } from "#api/destinations.ts";
-export { acceptPayment } from "#purchase/acceptance.ts";
-export { purchaseTerms, type PurchaseTerms } from "#purchase/terms.ts";
-export { PaymentRequired } from "#purchase/errors.ts";
+export {
+  acceptProviderPayment as acceptPayment,
+  type PaymentState,
+  type Payment,
+} from "#purchase/acceptance.ts";
+export { purchaseTerms, readPurchaseReservation, type PurchaseTerms } from "#purchase/terms.ts";
+export { PaymentRequired } from "#purchase/contracts.ts";

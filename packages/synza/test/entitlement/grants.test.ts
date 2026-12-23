@@ -46,6 +46,7 @@ it.effect("a duplicate purchased allocation cannot increase access or fund a ded
           planVersionId,
           quantity: 1n,
           interaction: "interactive",
+          route: "direct",
         });
         const terms = yield* purchaseTerms(tx, app, purchase);
         yield* acceptPayment(tx, app, {
@@ -96,6 +97,7 @@ it.effect(
             planVersionId,
             quantity: 2n,
             interaction: "interactive",
+            route: "direct",
           });
           return yield* purchaseTerms(tx, app, purchase);
         }),
@@ -196,6 +198,7 @@ for (const offer of [paid, pack]) {
             planVersionId,
             quantity: 2n,
             interaction: "interactive",
+            route: "direct",
           });
         }),
       );

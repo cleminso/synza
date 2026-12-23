@@ -78,7 +78,6 @@ it.effect("reads only the selected version's accepted mappings in the caller's t
         logicalReads = 0;
         const selected = yield* select;
         assert.strictEqual(logicalReads, 3);
-        assert(selected.kind === "oneTime");
         assert.strictEqual(selected.planVersionId, planVersionId);
         assert.deepStrictEqual(loaded, [planVersionId, planVersionId]);
         assert.strictEqual(selected.priceId, "price");

@@ -9,7 +9,7 @@ import { toSynzaError } from "#api/failure.ts";
 import type { ClassifiedFailure } from "#api/failure.ts";
 import { errorResponse } from "#api/http.ts";
 import type { getCustomer } from "#customer/read.ts";
-import { PurchaseContinuationFailed } from "#purchase/errors.ts";
+import { PurchaseContinuationFailed } from "#purchase/operations.ts";
 import type { BillingContext } from "#setup/context.ts";
 
 // @lat: [[boundaries#Failures and diagnostics]]

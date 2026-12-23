@@ -19,9 +19,10 @@ import { listInvoices } from "#invoice/list.ts";
 import type { InvoiceList } from "#invoice/list.ts";
 import { listPaymentMethods } from "#payment-method/list.ts";
 import type { PaymentMethodList } from "#payment-method/list.ts";
-import type { PurchaseKey } from "#purchase/input.ts";
-import { getPurchase, listPurchases, purchase } from "#purchase/operations.ts";
-import type { PurchaseSummary, PurchaseList } from "#purchase/operations.ts";
+import type { PurchaseKey } from "#purchase/contracts.ts";
+import { purchase } from "#purchase/operations.ts";
+import { getPurchase, listPurchases } from "#purchase/read.ts";
+import type { PurchaseSummary, PurchaseList } from "#purchase/read.ts";
 import { cancel, resume } from "#subscription/renewal.ts";
 import { subscribe } from "#subscription/subscribe.ts";
 

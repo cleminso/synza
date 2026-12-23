@@ -64,6 +64,7 @@ it.effect(
             const { id: purchaseId } = yield* tx.insert(app.synza_purchase, {
               quantity: 1n,
               interaction: "interactive",
+              route: "direct",
               customerId,
               planVersionId,
               acceptedAt: now,
@@ -106,6 +107,7 @@ it.effect(
           const row = yield* tx.insert(app.synza_purchase, {
             quantity: 2n,
             interaction: "interactive",
+            route: "direct",
             customerId,
             planVersionId,
             acceptedAt: now,
@@ -236,6 +238,7 @@ for (const [scenario, field] of [
           const purchase = yield* tx.insert(app.synza_purchase, {
             quantity: 1n,
             interaction: "interactive",
+            route: "direct",
             customerId: owner,
             planVersionId,
             acceptedAt: scenario === "unaccepted" ? null : now,
@@ -293,6 +296,7 @@ for (const [fields, field] of [
             const purchase = yield* tx.insert(app.synza_purchase, {
               quantity: 1n,
               interaction: "interactive",
+              route: "direct",
               customerId,
               planVersionId,
               acceptedAt: now,

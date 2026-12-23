@@ -362,6 +362,14 @@
       },
       {
         "column_type": {
+          "type": "Enum",
+          "variants": ["direct", "hosted", "unavailable"]
+        },
+        "name": "route",
+        "nullable": false
+      },
+      {
+        "column_type": {
           "type": "Uuid"
         },
         "name": "planVersionId",
@@ -660,14 +668,6 @@
           "type": "Uuid"
         },
         "name": "purchaseId",
-        "nullable": false
-      },
-      {
-        "column_type": {
-          "type": "Enum",
-          "variants": ["direct", "checkout", "unavailable"]
-        },
-        "name": "paymentRoute",
         "nullable": false
       },
       {

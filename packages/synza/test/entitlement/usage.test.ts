@@ -98,6 +98,7 @@ it.effect("spends by reset and start, then by Entitlement ID for ties and purcha
               planVersionId: purchase.planVersionId,
               quantity: 1n,
               interaction: "interactive",
+              route: "direct",
               acceptedAt: new Date(0),
             },
             { id: purchaseId },

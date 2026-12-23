@@ -3,6 +3,7 @@ import { Data, Effect } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import type { app, SynzaPlanFeature, SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
+import { purchaseLimit } from "#purchase/terms.ts";
 import type { PurchaseTerms } from "#purchase/terms.ts";
 
 import { firstResetAt } from "./period.ts";
@@ -54,7 +55,7 @@ export const grantPurchase = Effect.fnUntraced(function* (
   const seen = new Set<string>();
   for (const inclusion of inclusions) {
     const { featureId } = inclusion;
-    const limit = inclusion.limit === null ? null : inclusion.limit * quantity;
+    const limit = purchaseLimit(inclusion.limit, quantity);
     if (
       inclusion.planVersionId !== planVersionId ||
       seen.has(featureId) ||

@@ -577,13 +577,14 @@ it.effect(
             const purchase = yield* tx.insert(app.synza_purchase, {
               quantity: 1n,
               interaction: "interactive",
+              route: "direct",
               customerId,
               planVersionId: purchaseVersion.planVersionId,
               acceptedAt: new Date(0),
             });
             yield* tx.insert(app.synza_stripe_purchase, {
               purchaseId: purchase.id,
-              paymentRoute: "direct",
+              stripePaymentIntentId: `pi_${suffix}`,
             });
             yield* tx.insert(app.synza_stripe_subscription, {
               stripeCustomerMappingId: mappingId,

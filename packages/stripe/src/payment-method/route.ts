@@ -26,12 +26,12 @@ export const paymentRoute = Effect.fnUntraced(function* (
   const association = yield* customerMapping(tx, tables, customer.id);
   if (Option.isSome(association) && interaction === "hosted" && Option.isSome(destinations))
     return {
-      route: "checkout",
+      route: "hosted",
       customerRef: association.value.providerId,
       ...destinations.value,
     } as const;
   return {
-    prerequisite: Effect.gen(function* () {
+    resolve: Effect.gen(function* () {
       const owner = Option.isSome(association)
         ? association.value
         : yield* createAndBind(db, tables, stripe, customer);
@@ -41,7 +41,7 @@ export const paymentRoute = Effect.fnUntraced(function* (
         if (methodId) return { route: "direct", customerRef, methodId } as const;
       }
       if (interaction !== "unattended" && Option.isSome(destinations))
-        return { route: "checkout", customerRef, ...destinations.value } as const;
+        return { route: "hosted", customerRef, ...destinations.value } as const;
       return { route: "unavailable", customerRef } as const;
     }),
   };

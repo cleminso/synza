@@ -185,7 +185,6 @@ it.effect("selects one-time terms only with an accepted mapping", () =>
           pack.id,
         );
         assert.deepStrictEqual(offer, {
-          kind: "oneTime",
           allowQuantity: false,
           planVersionId,
           priceId: planVersionId,

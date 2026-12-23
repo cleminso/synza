@@ -79,7 +79,7 @@ Use the [configured API and webhook versions](../lat.md/interfaces/stripe.md#int
 
 - [x] Support [Purchase](../lat.md/domain/purchase.md) by Plan, Customer-scoped request ID or Purchase ID. Support Direct, hosted and server-only unattended payment, quantity, lookup and history.
 - [x] Continue the original payment after interruption. Accept verified settlement and grants once across commands and webhooks.
-- [ ] Verify competing first claims across separate Jazz backends.
+- [x] Verify [competing first payment claims](../packages/stripe/test/purchase/payment.test.ts) across two Jazz backends on one local authority. Reject conflicting attribution and webhooks for unavailable reservations. Stripe uses a test double.
 - [ ] Verify payment and recovery against live Stripe.
 
 ### Entitlements and usage

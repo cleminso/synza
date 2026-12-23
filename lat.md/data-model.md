@@ -97,7 +97,7 @@ One Stripe Subscription can span several assignments. Free assignments need no p
 
 Stripe `status` and item period dates record observations. Synza applies [[subscription#Renewal and payment failure]] to decide eligibility. Item periods do not set access or allowance deadlines.
 
-`synza_purchase` records the optional `requestId`, quantity and [[purchase#Payment interaction|authorized interaction]]. `synza_stripe_purchase` records the selected route or absence of an eligible method. Neither proves settlement. [[stripe#Operation identity and correlation]] describes payment references.
+`synza_purchase` records the optional `requestId`, quantity, [[purchase#Payment interaction|authorized interaction]] and selected route, including an unavailable route. `synza_stripe_purchase` retains [[stripe#Operation identity and correlation|payment references]] when known. A route or reference does not prove settlement.
 
 `synza_stripe_plan` maps an exact Plan version and price choice to a Stripe Price. Recurring choices include the interval and count. A shared Stripe Price does not identify local inclusion terms.
 

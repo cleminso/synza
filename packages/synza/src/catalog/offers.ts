@@ -54,7 +54,6 @@ export const resolvePurchaseOffer = Effect.fnUntraced(function* (
   const inclusions = yield* tx.all(ctx.tables.synza_plan_feature.where({ planVersionId }));
 
   return {
-    kind: "oneTime",
     planVersionId,
     priceId: refs[0].priceId,
     inclusions,

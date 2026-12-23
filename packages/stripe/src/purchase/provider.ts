@@ -1,64 +1,53 @@
-/* Connect Synza purchases to Stripe payments. */
-import { Data, Effect, Option, Schema } from "effect";
+/* Select, execute and reconcile Stripe payments for Core Purchase reservations. */
+import { Data, Effect, Option } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
-import { acceptPayment, billingTransaction, PaymentRequired, purchaseTerms } from "synza/provider";
-import type { PaymentRoute, PurchaseProvider, PurchaseTerms } from "synza/provider";
+import {
+  acceptPayment,
+  billingTransaction,
+  purchaseTerms,
+  readPurchaseReservation,
+} from "synza/provider";
+import type {
+  PaymentRoute,
+  PurchaseProvider,
+  PurchaseTerms,
+  StripeAuthenticationAction,
+} from "synza/provider";
 
 import { readPriceMappings } from "#catalog/mappings.ts";
 import { customerMapping } from "#customer/provider.ts";
-import type { StripeAuthenticationAction } from "#payment-method/authentication.ts";
 import { paymentRoute } from "#payment-method/route.ts";
 import type { RouteFailure } from "#payment-method/route.ts";
 import type { StripeContext } from "#setup/context.ts";
-import type { InvalidStripeResponse } from "#setup/read.ts";
 import { processWebhook } from "#webhook/processing.ts";
 import type { Delivery } from "#webhook/verification.ts";
 
+import { discoverPaymentOrigin, resolvePaymentResource } from "./discovery.ts";
+import { createPayment } from "./requests.ts";
 import {
-  createIntent,
-  createSession,
-  discoverPayment,
-  invoiceGeneratedIntent,
-  paymentSource,
-} from "./requests.ts";
-import type { Payment, Links, Resources } from "./requests.ts";
-import { observe, PaymentMismatch } from "./verification.ts";
-
-type Tables = StripeContext["tables"];
-
-type Failure =
-  | RouteFailure
-  | InvalidPaymentTotal
-  | Effect.Error<ReturnType<typeof executePayment | typeof loadPayment | typeof recordPayment>>;
+  conflict,
+  verifyPayment,
+  signedPurchaseReference,
+  resolveEventEvidence,
+  PaymentMismatch,
+  PaymentReferenceConflict,
+} from "./verification.ts";
+import type { PaymentReferences, PaymentSource, StripePayment } from "./verification.ts";
 
 export function purchaseProvider(
   ctx: StripeContext,
-): PurchaseProvider<StripeAuthenticationAction, Failure> {
+): PurchaseProvider<StripeAuthenticationAction, PurchaseFailure> {
   return {
-    selectRoute: (tx, owner, interaction, urls, amount) =>
-      amount < 50n || amount > 99_999_999n
-        ? Effect.fail(new InvalidPaymentTotal({ amount }))
-        : paymentRoute(tx, ctx, owner, interaction, urls),
-    // @lat: [[stripe#Verification by operation#Purchase payments]]
-    bind: Effect.fnUntraced(function* (tx, terms, priceId, selected) {
-      const { purchaseId } = terms;
-      yield* tx.insert(ctx.tables.synza_stripe_purchase, {
-        purchaseId,
-        paymentRoute: selected.route,
-      });
-      const payment = executePayment(ctx, { terms, ...selected, priceId }).pipe(
-        Effect.catchTag("InvalidStripeResponse", invalidEvidence(purchaseId)),
-      );
-      return { payment };
-    }),
-    resume: Effect.fnUntraced(function* (tx, terms) {
-      const current = yield* loadPayment(tx, ctx.tables, terms);
-      const payment = paymentEvidence(ctx.tables, ctx.stripe, current).pipe(
-        Effect.catchTag("InvalidStripeResponse", invalidEvidence(terms.purchaseId)),
-      );
-      return { payment };
-    }),
+    eligibleRoute: (tx, { customer, amount: amountCents, interaction, destinations }) =>
+      amountCents < 50n || amountCents > 99_999_999n
+        ? Effect.fail(new InvalidPaymentTotal({ amount: amountCents }))
+        : paymentRoute(tx, ctx, customer, interaction, destinations),
+    pay: (terms, route, priceId) => collectPayment(ctx, terms, route, priceId),
+    inspect: (tx, terms) =>
+      Effect.map(readPurchasePayment(tx, ctx.tables, terms), (payment) =>
+        verifyCommandPayment(ctx, payment),
+      ),
   };
 }
 
@@ -70,240 +59,263 @@ export const purchaseEvent = (
   resourceId: string,
 ) =>
   processWebhook(ctx.db, ctx.tables, event, resourceId, {
-    read: verifyPayment(ctx, kind, resourceId, event.data.object),
-    accept: (tx, evidence) =>
-      evidence
-        ? acceptPayment(tx, ctx.tables, evidence)
-        : excludeInvoiceIntent(tx, ctx.tables, resourceId),
+    read: verifyEvent(ctx, kind, resourceId, event.data.object),
+    accept: (tx, payment) =>
+      payment
+        ? acceptPayment(tx, ctx.tables, payment)
+        : assertNoPurchaseOwner(tx, ctx.tables, resourceId),
   }).pipe(Effect.asVoid);
 
-// A Purchase can acquire the reference during provider discovery.
-const excludeInvoiceIntent = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: Tables,
-  intentId: string,
+// @lat: [[purchase#Handle uncertain payment]]
+const collectPayment = Effect.fnUntraced(function* (
+  ctx: StripeContext,
+  terms: PurchaseTerms,
+  route: Exclude<PaymentRoute, { route: "unavailable" }>,
+  priceId: string,
 ) {
-  const purchase = yield* tx.one(
-    tables.synza_stripe_purchase.where({ stripePaymentIntentId: intentId }).select("purchaseId"),
+  const source = yield* createPayment(ctx.stripe, terms, route, priceId);
+  const payment = { terms, customerRef: route.customerRef, priceId };
+  return yield* verifyCommandPayment(ctx, payment, source).pipe(
+    Effect.tapError((error) => {
+      // A malformed Intent link does not invalidate the returned Session ID.
+      if (!source.session || error._tag !== "PaymentMismatch" || error.field !== "payment_intent")
+        return Effect.void;
+      return retainSession(ctx, terms, source.session.id);
+    }),
   );
-  if (Option.isSome(purchase))
-    return yield* mismatch(purchase.value.purchaseId, "Invoice PaymentIntent");
-  return false;
 });
+
+function retainSession({ db, tables }: StripeContext, terms: PurchaseTerms, sessionId: string) {
+  const { purchaseId, customerId } = terms;
+  return billingTransaction(db, (tx) =>
+    Effect.gen(function* () {
+      const row = yield* readPurchaseReservation(tx, tables, purchaseId);
+      if (Option.isNone(row) || row.value.customerId !== customerId || row.value.route !== "hosted")
+        return yield* conflict({}, purchaseId);
+      yield* recordPaymentReferences(
+        tx,
+        tables,
+        purchaseId,
+        { sessionId },
+        row.value.acceptedAt !== null,
+      );
+    }),
+  );
+}
 
 // @lat: [[purchase#Purchase results]]
-// After dispatch, malformed evidence cannot establish the payment outcome.
-const invalidEvidence = (purchaseId: string) => (cause: InvalidStripeResponse) =>
-  new PaymentMismatch({ source: "stripe", purchaseId, field: cause.field, cause });
+function verifyCommandPayment(ctx: StripeContext, payment: StripePayment, created?: PaymentSource) {
+  return Effect.gen(function* () {
+    const source = created ?? (yield* resolvePaymentResource(ctx.stripe, payment));
+    return yield* paymentEvidence(ctx, payment, source);
+  }).pipe(
+    Effect.catchTag("InvalidStripeResponse", (cause) =>
+      Effect.fail(
+        new PaymentMismatch({
+          purchaseId: payment.terms.purchaseId,
+          field: cause.field,
+          cause,
+        }),
+      ),
+    ),
+  );
+}
 
-const executePayment = Effect.fnUntraced(function* (
+const verifyEvent = Effect.fnUntraced(function* (
   ctx: StripeContext,
-  payment: { terms: PurchaseTerms; priceId: string } & PaymentRoute,
-) {
-  if (payment.route === "unavailable")
-    return yield* new PaymentRequired({ purchaseId: payment.terms.purchaseId });
-  const created =
-    payment.route === "direct"
-      ? yield* createIntent(ctx.stripe, payment)
-      : yield* createSession(ctx.stripe, payment);
-  const { links } = created;
-  const linked = { ...payment, ...links };
-  if ("invalidIntent" in created && created.invalidIntent) {
-    // The Session is the only usable continuation when its Intent reference is malformed.
-    yield* billingTransaction(ctx.db, (tx) => recordPayment(tx, ctx.tables, linked));
-    return yield* created.invalidIntent;
-  }
-  return yield* paymentEvidence(ctx.tables, ctx.stripe, linked, links, created.resources);
-});
-
-// @lat: [[stripe#Verification by operation#Purchase payments]]
-const verifyPayment = Effect.fnUntraced(function* (
-  { db, tables, stripe: client }: StripeContext,
   kind: "payment_intent" | "checkout.session",
   resourceId: string,
   input: unknown,
 ) {
-  const source = yield* paymentSource(client, kind, resourceId, input);
-  const load = (candidate: { purchaseId: Option.Option<string>; links: Links }) =>
-    billingTransaction(db, (tx) =>
-      Effect.gen(function* () {
-        const purchaseId = yield* attribution(tx, tables, candidate.purchaseId, candidate.links);
-        const row = yield* tx.one(tables.synza_purchase.where({ id: purchaseId }));
-        const purchase = yield* Effect.fromOption(row, () =>
-          mismatch(purchaseId, "purchase record"),
-        );
-        const terms = yield* purchaseTerms(tx, tables, purchase);
-        return yield* loadPayment(tx, tables, terms);
-      }),
-    );
-  const retained = yield* load(source).pipe(
-    Effect.catchTag("PaymentReferenceConflict", (error) =>
-      error.reason === "Missing" ? Effect.undefined : Effect.fail(error),
-    ),
-  );
-  const intent = source.resources.intent;
-  if (
-    intent?.status === "canceled" &&
-    (intent.cancellation_reason === "void_invoice" ||
-      intent.cancellation_reason === "failed_invoice")
-  ) {
-    if (retained) return yield* mismatch(retained.terms.purchaseId, "Invoice cancellation");
-    return undefined;
+  const claim = signedPurchaseReference(kind, resourceId, input);
+  const retained = claim ? yield* readEventPayment(ctx, claim) : undefined;
+  const source = yield* resolveEventEvidence(ctx.stripe, kind, resourceId, input);
+  const payment = retained ?? (yield* readEventPayment(ctx, source));
+  if (payment) {
+    const resource = yield* resolvePaymentResource(ctx.stripe, payment, source);
+    return yield* paymentEvidence(ctx, payment, resource);
   }
-  const { links, resources, purchaseId } = retained
-    ? source
-    : yield* discoverPayment(client, source);
-  if (!retained && intent && Option.isNone(links.sessionId)) {
-    if (yield* invoiceGeneratedIntent(client, intent)) return undefined;
-    return yield* new PaymentReferenceConflict({ reason: "Missing", links, purchaseId });
-  }
-  const payment = retained ?? (yield* load({ links, purchaseId }));
-  if (Option.isSome(links.sessionId) && payment.route !== "checkout")
-    return yield* mismatch(payment.terms.purchaseId, "paymentRoute");
-  return yield* paymentEvidence(tables, client, payment, links, resources);
+  const resource = yield* discoverPaymentOrigin(ctx.stripe, source);
+  if (!resource) return;
+  const original = yield* readEventPayment(ctx, resource);
+  if (!original)
+    return yield* new PaymentReferenceConflict({
+      reason: "Missing",
+      links: { intentId: resource.intentId, sessionId: resource.sessionId },
+    });
+  return yield* paymentEvidence(ctx, original, resource);
 });
 
-const loadPayment = Effect.fnUntraced(function* (
+function readEventPayment({ db, tables }: StripeContext, source: PaymentSource) {
+  return billingTransaction(db, (tx) =>
+    Effect.gen(function* () {
+      const purchaseId = yield* resolvePurchaseId(tx, tables, source, source.purchaseId);
+      if (!purchaseId) return;
+      const row = yield* readPurchaseReservation(tx, tables, purchaseId);
+      if (Option.isNone(row) || (row.value.route === "direct" && source.sessionId))
+        return yield* conflict(source, purchaseId);
+      const terms = yield* purchaseTerms(tx, tables, row.value);
+      return yield* readPurchasePayment(tx, tables, terms, source);
+    }),
+  );
+}
+
+// An Intent may have acquired a Purchase binding during Invoice discovery.
+const assertNoPurchaseOwner = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: Tables,
+  intentId: string,
+) {
+  const purchaseId = yield* resolvePurchaseId(tx, tables, { intentId });
+  if (purchaseId) return yield* conflict({ intentId }, purchaseId);
+  return false;
+});
+
+const readPurchasePayment = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: Tables,
   terms: PurchaseTerms,
+  incoming?: PaymentReferences,
 ) {
-  const { purchaseId } = terms;
-  const current = yield* binding(tx, tables, purchaseId);
-  const association = yield* customerMapping(tx, tables, terms.customerId);
-  if (Option.isNone(association))
-    return yield* new PurchaseCustomerMappingConflict({
-      customerId: terms.customerId,
-      reason: "Missing",
-    });
-  const route = current.paymentRoute;
-  if (route === "unavailable") return yield* new PaymentRequired({ purchaseId });
+  const stored = yield* readBinding(tx, tables, terms.purchaseId, incoming);
+  const mapping = yield* customerMapping(tx, tables, terms.customerId);
+  if (Option.isNone(mapping))
+    return yield* new PurchaseCustomerMappingConflict({ customerId: terms.customerId });
   const payment = {
     terms,
-    customerRef: association.value.providerId,
-    sessionId: Option.fromNullishOr(current.stripeCheckoutSessionId),
-    intentId: Option.fromNullishOr(current.stripePaymentIntentId),
+    customerRef: mapping.value.providerId,
+    sessionId: stored?.stripeCheckoutSessionId ?? undefined,
+    intentId: stored?.stripePaymentIntentId ?? undefined,
   };
-  if (route === "direct") return { ...payment, route } as const;
-  const priceId = yield* priceFor(tx, tables, terms.planVersionId);
-  return { ...payment, route, priceId } as const;
+  if (terms.route !== "hosted") return payment;
+  const prices = yield* readPriceMappings(tx, tables, terms.planVersionId);
+  if (prices.length !== 1 || prices[0].interval !== "once")
+    return yield* new InvalidPurchasePrice({ planVersionId: terms.planVersionId });
+  return { ...payment, priceId: prices[0].priceId };
 });
 
 // @lat: [[stripe#Verification by operation#Purchase payments]]
 const paymentEvidence = Effect.fnUntraced(function* (
-  tables: Tables,
-  client: StripeContext["stripe"],
-  payment: Payment & Links,
-  links: Links = payment,
-  resources?: Resources,
+  { stripe, tables }: StripeContext,
+  payment: StripePayment,
+  source: PaymentSource,
 ) {
-  const observation = yield* observe(client, payment, links, resources);
-  const { purchaseId } = payment.terms;
-  const { sessionId, intentId } = links;
-  if (Option.isSome(sessionId) && !Option.contains(observation.sessionId, sessionId.value))
-    return yield* mismatch(purchaseId, "stripeCheckoutSessionId");
-  if (Option.isSome(intentId) && !Option.contains(observation.intentId, intentId.value))
-    return yield* mismatch(purchaseId, "stripePaymentIntentId");
-  const evidence = { ...payment, ...observation };
+  const observation = yield* verifyPayment(stripe, payment, source);
+  const { terms } = payment;
   return {
-    terms: payment.terms,
+    terms,
     state: observation.state,
     record: (tx: JazzTransaction, accepted: boolean) =>
-      recordPayment(tx, tables, evidence, accepted && observation.state.status !== "settled"),
+      recordPaymentReferences(
+        tx,
+        tables,
+        terms.purchaseId,
+        observation,
+        accepted && observation.state.status !== "settled",
+      ),
   };
 });
 
-// @lat: [[stripe#Operation identity and correlation]]
-const recordPayment = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: Tables,
-  payment: Payment & Links,
-  stale = false,
-) {
-  const { purchaseId } = payment.terms;
-  const current = yield* binding(tx, tables, purchaseId);
-  const sessionId = Option.getOrNull(payment.sessionId);
-  // A webhook can bind the Intent before the Session creation response arrives.
-  const intentId = Option.getOrElse(payment.intentId, () => current.stripePaymentIntentId);
-  if (current.paymentRoute !== payment.route) return yield* mismatch(purchaseId, "paymentRoute");
-  if (current.stripeCheckoutSessionId && current.stripeCheckoutSessionId !== sessionId)
-    return yield* mismatch(purchaseId, "stripeCheckoutSessionId");
-  if (current.stripePaymentIntentId && current.stripePaymentIntentId !== intentId)
-    return yield* mismatch(purchaseId, "stripePaymentIntentId");
-  yield* attribution(tx, tables, Option.some(purchaseId), {
-    sessionId: payment.sessionId,
-    intentId: Option.fromNullishOr(intentId),
-  });
-  if (stale) return;
-  if (current.stripeCheckoutSessionId === sessionId && current.stripePaymentIntentId === intentId)
-    return;
-  yield* tx.update(tables.synza_stripe_purchase, current.id, {
-    stripeCheckoutSessionId: sessionId,
-    stripePaymentIntentId: intentId,
-  });
-});
-
-const binding = Effect.fnUntraced(function* (
+// @lat: [[purchase#Accept payment]]
+const recordPaymentReferences = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: Tables,
   purchaseId: string,
+  links: PaymentReferences,
+  preserveReferences: boolean,
 ) {
-  const rows = yield* tx.all(tables.synza_stripe_purchase.where({ purchaseId }));
-  if (rows.length !== 1) return yield* mismatch(purchaseId, "Stripe binding", rows.length);
-  return rows[0];
+  const current = yield* readBinding(tx, tables, purchaseId, links);
+  const { sessionId, intentId } = links;
+  const stripeCheckoutSessionId = current?.stripeCheckoutSessionId ?? sessionId ?? null;
+  const stripePaymentIntentId = current?.stripePaymentIntentId ?? intentId ?? null;
+  if (!stripeCheckoutSessionId && !stripePaymentIntentId) return yield* conflict(links, purchaseId);
+  yield* resolvePurchaseId(
+    tx,
+    tables,
+    {
+      sessionId: stripeCheckoutSessionId ?? undefined,
+      intentId: stripePaymentIntentId ?? undefined,
+    },
+    purchaseId,
+  );
+  if (preserveReferences) return;
+  if (!current) {
+    yield* tx.insert(tables.synza_stripe_purchase, {
+      purchaseId,
+      stripeCheckoutSessionId,
+      stripePaymentIntentId,
+    });
+  } else if (
+    current.stripeCheckoutSessionId !== stripeCheckoutSessionId ||
+    current.stripePaymentIntentId !== stripePaymentIntentId
+  ) {
+    yield* tx.update(tables.synza_stripe_purchase, current.id, {
+      stripeCheckoutSessionId,
+      stripePaymentIntentId,
+    });
+  }
+});
+
+// Empty predicates protect competing first inserts, including different Purchases claiming one payment.
+const readBinding = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: Tables,
+  purchaseId: string,
+  incoming: PaymentReferences = {},
+) {
+  const rows = yield* tx.all(tables.synza_stripe_purchase.where({ purchaseId }).limit(2));
+  const current = rows[0];
+  const { sessionId, intentId } = incoming;
+  if (
+    rows.length > 1 ||
+    (current?.stripeCheckoutSessionId &&
+      sessionId &&
+      current.stripeCheckoutSessionId !== sessionId) ||
+    (current?.stripePaymentIntentId && intentId && current.stripePaymentIntentId !== intentId)
+  )
+    return yield* conflict(incoming, purchaseId);
+  return current;
 });
 
 // @lat: [[stripe#Operation identity and correlation]]
-const attribution = Effect.fnUntraced(function* (
+const resolvePurchaseId = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: Tables,
-  purchaseId: Option.Option<string>,
-  links: Links,
+  links: PaymentReferences,
+  claim?: string,
 ) {
-  const sessionId = Option.getOrNull(links.sessionId);
-  const intentId = Option.getOrNull(links.intentId);
-  const rows = tables.synza_stripe_purchase;
-  const sessions = sessionId
-    ? yield* tx.all(rows.where({ stripeCheckoutSessionId: sessionId }))
+  const table = tables.synza_stripe_purchase;
+  const sessions = links.sessionId
+    ? yield* tx.all(table.where({ stripeCheckoutSessionId: links.sessionId }).limit(2))
     : [];
-  const intents = intentId ? yield* tx.all(rows.where({ stripePaymentIntentId: intentId })) : [];
-  const matches = [...sessions, ...intents];
-  const reference = Option.orElse(purchaseId, () => Option.fromUndefinedOr(matches[0]?.purchaseId));
-  const conflict = (reason: PaymentReferenceConflict["reason"]) =>
-    new PaymentReferenceConflict({ reason, links, purchaseId: reference });
-  if (Option.isNone(reference)) return yield* conflict("Missing");
-  const owner = reference.value;
-  if (!validId(owner)) return yield* conflict("Invalid");
-  if (matches.some((row) => row.purchaseId !== owner)) return yield* conflict("Conflicting");
-  return owner;
+  const intents = links.intentId
+    ? yield* tx.all(table.where({ stripePaymentIntentId: links.intentId }).limit(2))
+    : [];
+  const purchaseId = claim ?? sessions[0]?.purchaseId ?? intents[0]?.purchaseId;
+  if (
+    sessions.length > 1 ||
+    intents.length > 1 ||
+    (sessions[0] && sessions[0].purchaseId !== purchaseId) ||
+    (intents[0] && intents[0].purchaseId !== purchaseId)
+  )
+    return yield* conflict(links);
+  return purchaseId;
 });
 
-const priceFor = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: Tables,
-  planVersionId: string,
-) {
-  const prices = yield* readPriceMappings(tx, tables, planVersionId);
-  if (prices.length !== 1 || prices[0].interval !== "once")
-    return yield* new InvalidPurchasePrice({ planVersionId, count: prices.length });
-  return prices[0].priceId;
-});
+type Tables = StripeContext["tables"];
+type PurchaseFailure =
+  | RouteFailure
+  | InvalidPaymentTotal
+  | Effect.Error<
+      ReturnType<
+        typeof collectPayment | typeof readPurchasePayment | typeof recordPaymentReferences
+      >
+    >;
 
-class PaymentReferenceConflict extends Data.TaggedError("PaymentReferenceConflict")<{
-  reason: "Missing" | "Invalid" | "Conflicting";
-  links: Links;
-  purchaseId: Option.Option<string>;
-}> {}
 class InvalidPaymentTotal extends Data.TaggedError("InvalidPaymentTotal")<{ amount: bigint }> {}
-class InvalidPurchasePrice extends Data.TaggedError("InvalidPurchasePrice")<{
-  planVersionId: string;
-  count: number;
-}> {}
 class PurchaseCustomerMappingConflict extends Data.TaggedError("PurchaseCustomerMappingConflict")<{
   customerId: string;
-  reason: "Missing";
 }> {}
-const validId = Schema.is(Schema.String.check(Schema.isUUID()));
-
-const mismatch = (purchaseId: string, field: string, count?: number) =>
-  new PaymentMismatch({ source: "binding", purchaseId, field, count });
+class InvalidPurchasePrice extends Data.TaggedError("InvalidPurchasePrice")<{
+  planVersionId: string;
+}> {}

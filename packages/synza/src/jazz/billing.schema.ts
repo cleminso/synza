@@ -114,7 +114,7 @@ export const billingTables = {
     .indexOnly(["customerId", "planVersionId", "sourceAssignmentId"])
     .compositeIndex(["customerId", "phase"]),
 
-  /** One-time selections of a Plan versions. */
+  /** One-time purchases of a Plan version. */
   synza_purchase: s
     .table({
       /** Native `synza_customer.id`. */
@@ -122,6 +122,7 @@ export const billingTables = {
       requestId: s.string().optional(),
       quantity: s.bigint(),
       interaction: s.enum("interactive", "hosted", "unattended"),
+      route: s.enum("direct", "hosted", "unavailable"),
       planVersionId: s.uuid(),
       acceptedAt: s.timestamp().optional(),
     })

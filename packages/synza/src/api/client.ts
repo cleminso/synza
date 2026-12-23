@@ -1,10 +1,9 @@
 /* Send authorized browser commands without loading Synza server configuration. */
-import type { BrowserPurchase } from "#purchase/input.ts";
 import type { PaymentProvider } from "#setup/provider.ts";
 
 import type { BrowserAction } from "./actions.ts";
 import { commands } from "./commands.ts";
-import type { BrowserCommand, Requests, Results } from "./commands.ts";
+import type { BrowserCommand, BrowserInputs, Requests, Results } from "./commands.ts";
 import { errors, isServerCode, SynzaError } from "./error.ts";
 import { record } from "./validation.ts";
 
@@ -18,13 +17,8 @@ type ActionFor<B extends Server> = B["options"] extends {
   ? Extract<BrowserAction, Action>
   : BrowserAction;
 
-type ClientInput<A extends keyof Requests, Id extends string> = {
-  [K in keyof Requests[A] as Exclude<K, "customerId">]: K extends "planId" ? Id : Requests[A][K];
-};
 type ClientMethods<Id extends string, Action> = {
-  readonly [A in keyof Requests]: (
-    input: A extends "purchase" ? BrowserPurchase<Id> : ClientInput<A, Id>,
-  ) => Promise<Results<Action>[A]>;
+  readonly [A in keyof Requests]: (input: BrowserInputs<Id>[A]) => Promise<Results<Action>[A]>;
 };
 
 export interface SynzaClient<

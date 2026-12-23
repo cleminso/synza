@@ -164,6 +164,8 @@ Translate recognized external failures at the integration boundary. Validate ret
 
 Map internal failures to [[billingApi#Shared errors]] only at the public boundary. Different internal failures can share one public code. Do not expose private details to distinguish them.
 
+Check known tags before widening to an open provider interface. Map unknown failures safely. Classify a wrapped Purchase failure by its cause. Keep the known Purchase ID private for recovery: uncertain preparation can require lookup, while uncertain acceptance can permit continuation by ID. Multiple matches alone do not prove duplicate charges.
+
 | Evidence                                                  | Required distinction                                                                                             |
 | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | Confirmed authority rejection                             | Only confirmed conflicts permit database reevaluation under [[storage#Jazz transaction acceptance]].             |

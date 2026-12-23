@@ -2,7 +2,7 @@
   "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "209feba8906ec92d03066bd673cdc293313780fab907bd1ce8b92d7fbc7b92ae"
+    "sha256": "2718d5a29bf10f239d06de5b95cef8be7cb4c6e7bd95f4744d2ef2ff82844c56"
   },
   "tables": {
     "synza_activity_log": {
@@ -96,6 +96,7 @@
         "requestId": "string?",
         "quantity": "bigint",
         "interaction": { "enum": ["interactive", "hosted", "unattended"] },
+        "route": { "enum": ["direct", "hosted", "unavailable"] },
         "planVersionId": "uuid",
         "acceptedAt": "timestamp?"
       },

@@ -2,6 +2,8 @@
 
 A Purchase acquires a declared one-time Plan. It can grant lifetime access, prepaid units or a license fulfilled by the host. It does not settle an invoice or collect a debt for past usage.
 
+Standalone charges for arbitrary amounts without a Plan are outside Synza's current scope.
+
 ## Contents
 
 Use `purchase` to buy or continue. Use server reads to inspect local acquisitions.
@@ -28,11 +30,13 @@ Authorize each call under [[authorization#Host boundary]]. Only a new HTTP Purch
 
 Reject other identity combinations with `INVALID_INPUT`. All three forms use the same payment and acceptance rules.
 
-The caller chooses `requestId` for one purchase intent, not for an HTTP attempt or provider request. Bind it to the internal Customer and Purchase for the Purchase lifetime, even after definitive failure. Use a new ID for a new intent. No binding transfers to a replacement Customer.
+`requestId` is optional. The host can use it to identify one commercial intent across retries, not an HTTP attempt or provider request. Bind it to the internal Customer and Purchase for the Purchase lifetime, even after definitive failure. Use a new ID for a new intent. No binding transfers to a replacement Customer.
 
 For an existing intent, return `CONFLICT` if the Plan ID, normalized quantity or an explicit payment requirement conflicts. Use captured terms before considering new admission. A changed declaration or omitted Plan does not invalidate a continuation.
 
 For a new Purchase, select a [[catalog#Publish and update Plans#Purchase selection|ready one-time offer]]. Before requesting payment, establish the Purchase identity, original Customer, exact Plan version, quantity and [[purchase#Payment interaction|payment requirements]]. Apply [[purchase#Grant access or units]].
+
+Return `NOT_FOUND` for an unavailable offer. Return `INVALID_INPUT` for a published Free or recurring Plan, regardless of its billing cycles.
 
 Purchases occupy no subscription slot. Separate Purchases and Subscriptions can coexist in the same Group.
 
@@ -50,11 +54,17 @@ Customers must be able to prepare a method for unattended use without a Subscrip
 
 Preserve the original requirements on continuation, including when the caller omits them. A new default method or return destination does not redirect an existing payment. Apply [[billingApi#Return destinations]] to navigation.
 
+Resolve eligibility before reservation. A failed preference lookup is not a refusal. Reserve the selected route with the Purchase. Only the caller that receives confirmation of a new reservation can initiate collection. Other callers inspect the original payment.
+
+If unattended payment is unavailable, retain the refusal for a named intent only. A later method change or provider notification cannot turn that refusal into a payment or a grant.
+
 ## Accept payment
 
 Verify that payment satisfies the original Customer's Purchase and captured commercial terms. A redirect, event name or metadata alone does not prove settlement. [[stripe#Verification by operation#Purchase payments]] owns Stripe evidence.
 
 One payment can fulfill at most one Purchase. Do not grant on ambiguous or conflicting attribution. Accept payment attribution, Purchase acceptance, configured grants and [[activity#Activity kinds|purchase activity]] together under [[storage#Acceptance composition]].
+
+Commands and verified deliveries can establish the first payment references. Check exclusive ownership of the Purchase and each payment reference in the acceptance transaction. Never clear or replace a retained reference. After acceptance, only compatible settlement evidence can add a missing reference.
 
 Accept once, including when commands and verified notifications compete. Preserve the original Customer identity. Late work cannot recreate a deleted Customer, affect a replacement or restore consumed units.
 
@@ -120,7 +130,7 @@ Apply the same settlement and fulfillment criteria to every payment source.
 
 | Situation | Outcome |
 | --- | --- |
-| Two workers submit the same recharge intent | One Purchase and at most one obligation. Neither worker can assume that a missing payment ID permits another charge. |
+| Two workers submit the same Plan and quantity with the same `requestId` for one Customer | One Purchase and at most one obligation. Neither worker can assume that a missing payment ID permits another charge. |
 | A pack costs $10 and grants 1,000 credits. Quantity is three. | Commercial total $30. Grant 3,000 credits once. |
 | The host disables quantity and changes the price | Continue the original three packs on their original terms. Reject a new three-pack request. |
 | Retry the same intent with quantity two | `CONFLICT`. Do not amend the Purchase. |
@@ -130,9 +140,8 @@ Apply the same settlement and fulfillment criteria to every payment source.
 
 ## Host responsibilities
 
-The host owns licensing, recharge policy and consent. Reuse the ordinary Purchase command for manual and automatic top-ups.
+The host owns licensing, payment consent and refund policy.
 
 - Deduplicate license fulfillment by accepted `purchaseId`. Issue the purchased quantity. The host owns activation, device limits, update rights and release eligibility. Optional [[webhook#Handler delivery|handlers]] do not guarantee fulfillment.
-- Set recharge thresholds, spending limits and triggers. Identify one recharge intent across retries.
 - Ensure off-session preparation. Enrollment must explicitly cover the current Customer default, including eligible replacements, the trigger or frequency and the amount calculation. Do not charge a replacement outside that consent.
 - Decide refund policy. Provider refunds, disputes and revocation do not automatically change Synza grants.

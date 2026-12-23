@@ -113,8 +113,6 @@ export const stripeTables = {
   synza_stripe_purchase: s
     .table({
       purchaseId: s.uuid(),
-      /** Distinguish no eligible method from a dispatch with a lost response. */
-      paymentRoute: s.enum("direct", "checkout", "unavailable"),
       stripeCheckoutSessionId: s.string().optional(),
       stripePaymentIntentId: s.string().optional(),
     })

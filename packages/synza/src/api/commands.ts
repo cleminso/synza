@@ -1,6 +1,10 @@
 /* Share browser command paths, wire types and result checks without loading server code. */
-import type { PurchaseInput, PurchaseRequest } from "#purchase/input.ts";
-import type { PurchaseResult } from "#purchase/response.ts";
+import type {
+  BrowserPurchase,
+  PurchaseInput,
+  PurchaseRequest,
+  PurchaseResult,
+} from "#purchase/contracts.ts";
 import type {
   RenewalInput,
   RenewalRequest,
@@ -14,9 +18,10 @@ import { isBrowserAction } from "./actions.ts";
 import type { BrowserAction } from "./actions.ts";
 import { exact, only, record } from "./validation.ts";
 
-interface Contract<Request, Input, Result> {
+interface Contract<Request, Input, Result, BrowserInput = Omit<Input, "customerId">> {
   request: Request;
   input: Input;
+  browser: BrowserInput;
   result: Result;
 }
 
@@ -24,11 +29,19 @@ interface Contracts<Id extends string = string, Action = BrowserAction> {
   subscribe: Contract<SubscribeRequest, SubscribeInput<Id>, SubscribeResult<Action>>;
   cancel: Contract<RenewalRequest, RenewalInput<Id>, typeof renewalResults.cancel>;
   resume: Contract<RenewalRequest, RenewalInput<Id>, typeof renewalResults.resume>;
-  purchase: Contract<PurchaseRequest, PurchaseInput<Id>, PurchaseResult<Action>>;
+  purchase: Contract<
+    PurchaseRequest,
+    PurchaseInput<Id>,
+    PurchaseResult<Action>,
+    BrowserPurchase<Id>
+  >;
 }
 
 export type Requests = { [A in keyof Contracts]: Contracts[A]["request"] };
 export type Inputs<Id extends string> = { [A in keyof Contracts]: Contracts<Id>[A]["input"] };
+export type BrowserInputs<Id extends string> = {
+  [A in keyof Contracts]: Contracts<Id>[A]["browser"];
+};
 export type Results<Action> = { [A in keyof Contracts]: Contracts<string, Action>[A]["result"] };
 
 export type Command = {
