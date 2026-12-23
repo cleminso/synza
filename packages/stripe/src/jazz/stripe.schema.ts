@@ -51,7 +51,7 @@ export const stripeTables = {
         paymentRoute: s.enum("direct", "checkout"),
         /** An unchanged lifecycle confirmation also invalidates earlier provider reads. */
         observationRevision: s.int().default(0),
-        /** Exclusive Stripe request key for End, clearance or Schedule release. */
+        /** Exclusive Stripe request key for End, clearance, Schedule attachment or phase edits. */
         pendingMutation: s.string().optional(),
         /** External ID; absent before provider creation completes. */
         stripeSubscriptionId: s.string().optional(),
@@ -61,10 +61,14 @@ export const stripeTables = {
          */
         currentAssignmentId: s.uuid().optional(),
         /**
-         * Native `synza_subscription.id` of the paid replacement.
+         * Native `synza_subscription.id` of the immediate paid replacement.
          * @remarks Core tracks the phase on the same selection through confirmation.
          */
         replacementSubscriptionId: s.uuid().optional(),
+        /** Adjustment for the unresolved replacement, never the Start Invoice. */
+        replacementInvoiceId: s.string().optional(),
+        /** Verified reset anchor of the pending update, if Stripe supplied one. */
+        replacementAnchorAt: s.timestamp().optional(),
         /** External ID of the item bound to the accepted terms. */
         stripeSubscriptionItemId: s.string().optional(),
         /** Current Synza-owned external Schedule linkage. */
@@ -104,6 +108,7 @@ export const stripeTables = {
       "stripeSubscriptionId",
       "currentAssignmentId",
       "replacementSubscriptionId",
+      "replacementInvoiceId",
       "stripeCheckoutSessionId",
       "stripeInvoiceId",
       "stripeSubscriptionScheduleId",
