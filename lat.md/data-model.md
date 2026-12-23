@@ -117,6 +117,6 @@ Activity records grant no access, drive no billing replay, and establish no comp
 
 Contracts define required behavior. The schema diagram describes declarations; it does not establish contract enforcement or complete purchase representation.
 
-[[storage#Billing state]] owns storage responsibilities; [[storage#Exact quantity representation]] owns exact quantities. [[boundaries#Execution layers#Domain building blocks]] separates domain meaning from technical mechanisms.
+[[storage#Billing state]] owns storage responsibilities; [[storage#Exact quantity representation]] owns exact quantities. [[boundaries#Execution layers]] distinguishes observations from accepted facts.
 
 Representation changes, uniqueness enforcement, query plans, migrations, and new APIs require separate review and approval.

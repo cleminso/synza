@@ -130,7 +130,7 @@ Derive tables, fields, relationships, and indexes from required reads, writes, a
 
 ## Jazz transaction acceptance
 
-Wait for the Jazz authority to accept a transaction before reporting success.
+Wait for the Jazz authority to accept a transaction before reporting success. The callback produces a proposed result. Resolution of `txId` establishes local commit. Only successful authority confirmation establishes acceptance.
 
 - Use Jazz `db.serializableTransaction(...)` for billing invariants. `db.transaction(...)` is mergeable; waiting for it does not make its reads serializable.
 - Read and write the invariant's facts through the transaction handle. Jazz validates its recorded reads and writes at the authority.

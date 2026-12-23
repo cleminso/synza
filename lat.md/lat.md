@@ -27,6 +27,8 @@ For integration, start with [[cli|CLI setup]] and [[runtime|Runtime configuratio
 References explain concepts, current declarations, and coverage. They do not add billing rules.
 
 - [Glossary](../GLOSSARY.md) — Domain terms.
+- [[anatomy|Synza anatomy]] — Server-owned libraries, typed SDKs, billing execution and change impact.
+- [[cookbook|Implementation cookbook]] — Engineering defaults and reference operations, not additional requirements.
 - [[workflow|Workflow coverage]] — Outcome summaries and rule owners.
 - [[data-model|Data model]] — Billing concepts, current record declarations, and rule owners.
 - **Stripe** — [[stripe#Provider references|Provider constraints, facts, and evidence limits]].

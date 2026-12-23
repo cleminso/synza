@@ -8,7 +8,6 @@ Read the trust boundary, then follow the owning contracts.
 
 - [Trust boundary](#trust-boundary)
 - [Execution layers](#execution-layers)
-  - [Domain building blocks](#domain-building-blocks)
 - [Application composition](#application-composition)
 - [Provider coordination](#provider-coordination)
   - [Provider facts and local reads](#provider-facts-and-local-reads)
@@ -47,71 +46,28 @@ The application coordinates Customer, Subscription and Purchase operations. Core
 
 Domain contracts own decisions. [[storage#Jazz transaction acceptance|Storage]] owns authority acceptance and conflict handling.
 
-### Domain building blocks
+A command requests a change. A [[webhook|provider delivery]] supplies observations. Neither is an accepted business fact. [[webhook#Register handlers|Host callbacks]] report accepted changes. A stored projection needs a specific read requirement and separate replay and delivery guarantees.
 
-Use these questions to choose the building blocks an operation needs. They do not prescribe a file layout.
-
-Start with the required outcome. Specify a technical mechanism only when the guarantee depends on it. Distinct failure causes can require the same billing decision.
-
-Engineering guidance: read each required fact once per consistency boundary. Read it again only if it can change and the change affects the decision. A database retry cannot refresh external evidence.
-
-| Axis                | Question                           | Examples                                                                |
-| ------------------- | ---------------------------------- | ----------------------------------------------------------------------- |
-| Responsibility      | Who owns these rules and outcomes? | Customers, Catalog, Subscriptions, Allowances                           |
-| Code role           | What does the code do?             | Model and rules, orchestration, storage, boundary adaptation            |
-| Operation type      | What work is performed?            | Command, query, observation, reconciliation                             |
-| Technical primitive | What mechanism supports the work?  | Serializable transaction, receipt, request step, revision, scope |
-
-| Concept                 | Use in Synza                                                                                                                                                                                                     |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Model                   | Domain types, invariants, and decisions in business terms.                                                                                                                                                       |
-| Command                 | A request to change state.                                                                                                                                                                                       |
-| Aggregate               | The facts and rules that must stay consistent to preserve an invariant.                                                                                                                                          |
-| Event                   | An accepted business fact. Keep it separate from provider notifications ([[webhook]]) and host callbacks ([[webhook#Register handlers]]).                                                                        |
-| View or query           | A result derived from accepted billing state.                                                                                                                                                                    |
-| Projection              | A stored read model derived from accepted changes. Add one only for a specific read requirement. Specify replay and delivery guarantees separately.                                                              |
-| Policy                  | A business rule. Use pure functions for decisions. Handle event-triggered execution separately.                                                                                                                  |
-| API                     | Caller-facing input, result, and error contracts over shared operations. Domain topics own operation contracts; [[billingApi]] owns shared calling rules.                                                        |
-| Observation             | Obtain and record selected provider facts without requesting a provider mutation. Identity and ownership checks do not make an observation proof of settlement or access. See [[invoice]]. |
-| Evidence                | Facts used to establish a specific claim, such as applied terms or an accepted provider payment outcome. [[stripe#Verification by operation]] owns Stripe evidence requirements.                                 |
-| Verification            | Check whether evidence establishes the required claim. Observations also require verification of identity, ownership, and completeness.                                                                          |
-| Reconciliation          | Compare provider facts with local billing state and determine permitted local changes. See [[stripe#Remote execution and local acceptance]] and [[webhookProcessing]].                                           |
-| Acceptance              | Confirm related local changes at the Jazz authority after checking the relevant conditions. Provider calls stay outside database-only retries. See [[storage#Jazz transaction acceptance]].                      |
-| Orchestration           | Coordinate facts, decisions, provider work, and local acceptance in the order the operation requires.                                                                                                            |
-| Storage and persistence | Read and retain required billing state. Persistence alone proves neither authority acceptance nor production durability. [[storage]] owns database access and resource ownership.                                |
-
-An observation can refresh local facts. Specify the direction of each synchronization. For example, [[stripe#Customer synchronization]] sends accepted local profile details to the provider.
+Verify observation identity, ownership and completeness. An [[invoice|Invoice]] observation can refresh a local record without proving settlement or access. [[stripe#Verification by operation]] defines evidence for each claim. Synchronization can also run in the other direction: [[stripe#Customer synchronization]] sends accepted local profile details to Stripe.
 
 ## Application composition
 
-Organize code around complete operations. Separate business decisions, dependencies, provider evidence, and local acceptance.
+Core owns billing decisions. Integrations supply provider evidence. See the [[cookbook]] for implementation choices.
 
 - `synza` owns public methods, HTTP ingress, request resolution, local workflows and billing acceptance rules. Integrations coordinate paid execution and compose Core operations with provider records in one Jazz transaction. Core uses no provider SDK types, credentials, or notification variants.
 - The host supplies one payment provider. `synza` defines operation contracts and does not import an integration. `@synza/stripe` uses `synza/provider` and owns Stripe requests, verification, webhook processing and provider records.
 - The integration combines the table declarations. The coordinator passes one Jazz transaction to billing and provider operations for [[storage#Acceptance composition]]. Neither participant opens a nested transaction.
 - Entry points adapt authorized inputs and results for shared operations. Trusted calls do not depend on automatic HTTP setup.
-- Pure functions return decisions or refusals from supplied facts. Effect obtains facts, reads the relevant clock, generates identities, and coordinates I/O. Keep provider calls outside database-only retries.
+- Separate decisions from I/O. Effect obtains facts, reads the relevant clock, generates identities and coordinates I/O.
 - Decode the required facts. Check ownership, settlement, eligibility, and freshness separately from data format. Distinguish unknown values from absent values. Keep omission, preservation, replacement, and clearing distinct.
 
-For operations that use provider facts, the retry boundary is local. Each operation defines when provider work is required.
-
-```text
-Provider work outside the database retry
-└── Supply verified facts for local acceptance
-    ├── Serializable transaction: read fresh local facts, decide, and write
-    └── Await authority acceptance
-        ├── Accepted → return the accepted outcome
-        ├── Confirmed conflict → retry only the transaction
-        └── Other rejection or uncertain outcome → follow the operation's failure rules
-```
-
-A database retry cannot refresh provider facts. See [[storage#Jazz transaction acceptance]].
+Each operation determines when provider work is required. A [[storage#Jazz transaction acceptance|database retry]] cannot refresh provider facts. Keep provider requests and host callbacks outside retries.
 
 The [[runtime#Runtime lifetime|runtime]] acquires stable dependencies in one scope. The private `BillingContext` makes them available to shared operations. Pass each call's facts, transactions, evidence, and mutable progress explicitly. Keep them out of shared state. Preserve the call's tracing, interruption, and execution context.
 
 Keep dependencies acyclic. Core completion does not call selection; provider synchronization reads accepted Customer facts rather than invoking Save. [[webhook#Handler execution|Notifications]] use accepted values or read-only summaries, not maintenance queries or configured facades.
 
-Promise and Effect methods call the same billing operation. When a caller supplies a transaction, package APIs must use it instead of starting another.
+When a caller supplies a transaction, package APIs must use it instead of starting another.
 
 Declaration entry points preserve the same declaration meaning under [[catalog]]. Branding and registration are implementation choices under [[catalog#Validate declarations]]. Public summaries remain compatibility projections, not internal policy inputs.
 
@@ -168,7 +124,7 @@ Check known tags before widening to an open provider interface. Map unknown fail
 
 | Evidence                                                  | Required distinction                                                                                             |
 | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Confirmed authority rejection                             | Only confirmed conflicts permit database reevaluation under [[storage#Jazz transaction acceptance]].             |
+| Confirmed authority rejection                             | Only confirmed conflicts permit database reevaluation under [[storage#Jazz transaction acceptance]]. An unhandled `JazzWriteRejected` maps to `INTERNAL_ERROR`, not a lost verdict or commercial conflict. |
 | Uncertain authority acceptance                            | Follow the owning workflow's uncertainty rules; missing evidence does not prove rollback.                        |
 | Unknown provider execution                                | Apply the owning workflow's retry rules; preserve the original request where required.                           |
 | Unavailable provider read                                 | The provider claim remains unverified. Assess local acceptance separately.                                       |

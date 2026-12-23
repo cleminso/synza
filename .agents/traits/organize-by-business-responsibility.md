@@ -8,8 +8,9 @@ purpose: Let a developer find the rule to change from the business question.
 ---
 
 For example, `api/destinations.ts` decides which return URLs the host permits.
-`purchase/operations.ts` decides when a purchase requires both Checkout URLs.
+`purchase/operations.ts` decides when a Purchase requires Checkout destinations.
 Share the approval rule without moving the purchase decision into it.
 
-`purchase/errors.ts` groups recovery information used across purchase operations.
-That does not mean every domain needs an `errors.ts` file.
+Use the owner of the rule even when several operations report the same error.
+For example, `purchase/terms.ts` owns `InvalidPurchase`. Reads and acceptance
+use that error without a separate error module.
