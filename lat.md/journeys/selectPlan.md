@@ -23,10 +23,12 @@ Use [[billingApi#Client commands]] or the trusted server commands. The host expl
 | New Customer, Free not marked as default | Create the Customer, then explicitly select Free | No initial assignment in that Group. Activate Free on selection. |
 | None, card saved but no Customer default | Start a paid Plan | Use Checkout. Do not infer a default from the saved card. |
 | Monthly Go, End confirmed | Select monthly Go again | Conflict. End remains. |
-| Monthly Go, End confirmed | Select monthly Go Plus | Authorize withdrawal and upgrade. Verify both. |
+| Monthly Go, End confirmed | Select monthly Go Plus | Conflict. Explicitly Resume before requesting the upgrade. |
 | Monthly Go Plus, yearly Go scheduled | Select monthly Go | Replace the target. Keep one scheduled Change. |
 | Monthly Go, no End | Caller may subscribe but may not cancel. Select Free. | Forbidden. No change. |
 | Monthly Go, yearly Go scheduled | Select monthly Go | Conflict. Use `resume` to withdraw the switch. |
+| Monthly Go, Schedule-controlled End | Select yearly Go | Replace End. Authorize `subscribe` and `resume`; do not execute a separate Resume. |
+| Monthly Go, Subscription-controlled End | Select yearly Go | Conflict. Require explicit Resume before scheduling. |
 
 ## Start and Change scenarios
 
@@ -35,11 +37,11 @@ Compare [[subscription#Change a Plan#Change timing]] with [[subscription#Change 
 | Agreement and request | Access and allowances | Financial consequence |
 | --- | --- | --- |
 | Free → Go via Checkout; browser returns without verified payment | Keep Free. No Go units. | Continue the original payment. |
-| Monthly Go → monthly Go Plus, applied and paid | Replace Go. Grant full Go Plus units. | Invoice the prorated adjustment. |
+| Monthly Go → monthly Go Plus, applied and paid | Replace Go. Grant Fresh Go Plus units. | Apply [[subscription#Change a Plan#Change charging]]. |
 | Monthly Go → monthly Go Plus, payment pending | Keep eligible Go and its balances. | Continue the original payment. |
 | Provider cannot protect Go on upgrade payment failure | Refuse. Do not schedule instead. | No charge. |
 | Yearly Go → monthly Go Plus | Keep Go until verified replacement. | Bill the new cycle at the agreed boundary. |
-| Active monthly Go with an unpaid source Invoice → higher-priced monthly Go Plus | Permit the upgrade. Grant Go Plus only on verified activation. | Use native proration. The adjustment does not settle the source debt. |
+| Active monthly Go with an unpaid source Invoice → higher-priced monthly Go Plus | Permit the upgrade. Grant Go Plus only on verified activation. | Apply the same charging rule and ordinary debt treatment. |
 | `past_due` Go Plus → cheaper Go at period end | Allow scheduling. Preserve existing eligibility. Do not activate Go while `past_due`. | No immediate adjustment. Collection continues. |
 | `past_due` monthly Go → higher-priced monthly Go Plus | Refuse the upgrade. Do not schedule it. | No new charge. |
 | Go becomes `past_due` during an authorized upgrade | Continue the original payment. Refuse a new immediate upgrade. | Do not create another obligation. |
@@ -54,7 +56,8 @@ Apply [[subscription#Cancel and move to Free]]. A request does not establish a c
 | Situation | Outcome |
 | --- | --- |
 | Yearly Go Plus scheduled; Customer selects Free from monthly Go | Replace the paid switch with End and a scheduled Free entry at the verified cutoff. |
-| Upgrade requires authentication; Customer cancels | Before cancellation, explain that the purchase can still complete. See [[authorization#Host boundary]]. Return `scheduled` for confirmed End. |
+| Upgrade requires authentication; Customer cancels | Return `scheduled` for verified End. Disclose outstanding payment and the moving cutoff under [[authorization#Host boundary]]. |
+| Canceled pending upgrade applies | Preserve End at the resulting agreement's verified cutoff, not the source's old cutoff. |
 | Customer selects Free while an upgrade needs payment | `CONFLICT`. Do not start a competing selection. |
 | Cutoff passes without verified termination | Stop Go access. Do not grant Free yet. |
 | Go → `cancel`; Free has no default flag | End Go at verified termination. Grant nothing. |
@@ -93,6 +96,7 @@ Apply [[subscription#Pending payments and unknown outcomes]]. See [[stripe#Opera
 | Two backends request monthly Go with different payment preferences | One financial obligation. Continue the authorized purchase. |
 | Direct response lost; default card removed | Reconcile the direct payment. Do not switch to Checkout. |
 | Checkout response lost; a card becomes available | Continue the original Session if verified. Otherwise report uncertainty. No independent card charge. |
-| Invoice paid; upgrade not applied | Keep eligible Go. Return `pending` if no action is needed. |
+| Invoice paid; upgrade not applied | Keep eligible Go; return `pending`. Fresh Go Plus units wait for activation, not the billing anchor. |
+| Reported upgrade expiration passes; closure unverified | Keep the obligation unresolved. Do not start a competing purchase. |
 | Provider confirms rejection without any possible obligation | Permit a corrected purchase. |
 | Notification activates Go Plus before the command returns; Customer spends 10 of 100 units | Keep 90 units. No second replacement or activity. |

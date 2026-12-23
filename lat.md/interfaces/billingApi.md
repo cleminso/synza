@@ -139,9 +139,9 @@ Changes that `identify` makes to its input do not change the validated command. 
 | --- | --- |
 | Cancel, including replacement of a scheduled Change | `cancel` only |
 | Select Free from paid, including replacement of a scheduled Change | `subscribe` → `cancel` |
-| Select new paid terms that withdraw End or a scheduled Change | `subscribe` → `resume` |
+| Direct scheduled replacement of End or a Change | `subscribe` → `resume` authorization within this request |
 
-Use the assigned paid `planId` for the second call. Both calls must identify the same Customer. Only the first supplies the profile and authorizes setup. The second authorizes the additional transition.
+The second callback uses the assigned paid `planId` and must identify the same Customer. Only the first supplies the profile and authorizes setup. Additional authorization does not execute Resume. Conflicting immediate upgrades require explicit [[subscription#Subscription command decisions|Resume]].
 
 Return null for `UNAUTHENTICATED`; deny an action with `SynzaError` code `FORBIDDEN`. Unexpected callback failures become safe `INTERNAL_ERROR` responses.
 
@@ -182,7 +182,9 @@ Synza validates browser command results against the public response shape before
 
 Validate and serialize the same snapshot so getters cannot change the result. Distinguish omission from an invalid present field. Check exact keys, status combinations, UUIDs and safe integers where specified. The SDK accepts success only with HTTP 200 and a valid body.
 
-Return financial query amounts and allowance quantities as native `bigint` without server-side conversion. [[subscription#Subscription results]] separates hosted navigation from the optional JSON-compatible interaction summary.
+Return financial query amounts and allowance quantities as native `bigint` without server-side conversion.
+
+For [[subscription#Subscription results]], `paymentUrl` carries verified Checkout or hosted Invoice navigation; otherwise it is null. The optional interaction summary includes `invoiceId`, `currency`, `status`, nullable `hostedUrl` and safe-integer `totalAmount` in minor units. If any required field is missing or unsafe, omit the summary and keep the continuation.
 
 For subscriptions and purchases, `interaction_required` means the Customer can continue the original payment under the authorized requirements. Supply a usable hosted URL or `requiredAction`. The provider defines the action type. `@synza/stripe` exports this action for Stripe SDK authentication:
 

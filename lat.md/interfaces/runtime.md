@@ -85,6 +85,8 @@ Integration packages use `synza/provider` from the [export map](../../packages/s
 
 The payment provider supplies the schema for its public [[billingApi#Shared representations|payment action]]. Response validation does not replace verification of the payment.
 
+For current-Plan selection, a provider can report conflicting execution in the admission transaction. Do not contact the provider remotely. Core decides whether to admit the selection.
+
 Binding and runtime internals remain private. Test aliases are not package APIs or plain-Node aliases. Production uses native package resolution; workspace resolution does not prove installed-package compatibility.
 
 ## Storage support and compatibility

@@ -17,7 +17,7 @@ The Caller is the person or code that sends the request. The Customer is the bil
 - The first HTTP approval authorizes [[customer#Identify HTTP requests|Customer setup]], including eligible Free defaults. Refuse the request here if the Caller cannot perform setup.
 - Authorize each commercial effect before its writes or provider requests. Apply the same permissions to equivalent outcomes, regardless of command name. Refusing an additional permission blocks the transition, not the accepted setup.
 - Authorize End through `cancel`, including any scheduled Change it replaces. This is not Resume. Selecting Free from paid also requires `subscribe`.
-- A new paid selection that withdraws End or a scheduled Change requires both `subscribe` and `resume`. Permission to subscribe alone never authorizes Resume.
+- Direct scheduled replacement of End or a Change requires both `subscribe` and `resume` authorization, not a separate Resume command. An immediate upgrade with conflicting intent instead requires explicit [[subscription#Subscription command decisions|Resume first]].
 - A Customer ID or permission to select the Customer does not authorize the action.
 - Refuse a change of authorized public Customer ID, source or commercial effect during execution or retry.
 - Trusted calls for a Customer require the Customer ID but no Caller record or object. The host handles Caller attribution when needed.
@@ -28,10 +28,10 @@ For interactive payments, communicate the amount, currency and payment method po
 
 | Action | Explain before consent |
 | --- | --- |
-| Immediate upgrade | Proration, continued eligible source access during payment and fresh allowances only on activation. |
+| Immediate upgrade | Explain [[subscription#Change a Plan#Change charging]], delayed access, retained eligible source access and Fresh activation. |
 | Scheduled Change | Boundary, new price and cycle. A cycle switch alone preserves usage. |
-| Replace End or Change | Which action is withdrawn. Withdrawal can succeed even if the new purchase fails. |
-| [Cancel](../domain/subscription.md#cancel-and-move-to-free) | End stops renewal, not an outstanding payment. Without a selected target, only an eligible default can activate. |
+| Replace End or Change | Every changed commitment, even with one mutation. Explicit Resume is independent of the later purchase's success. |
+| [Cancel](../domain/subscription.md#cancel-and-move-to-free) | Outstanding payment remains. An upgrade can complete and move the cutoff to the resulting agreement's period end. |
 | Select Free from paid | Name the selected Plan. Paid access stops at cutoff. Free starts on verified termination. |
 
 The host owns the accuracy and freshness of the billed Customer's [[billingApi#Customer resolution|identified profile]]. Only the host enforces public ID stability during authorization and outstanding local requests. Do not reuse an ID until deletion is confirmed and all prior requests and retries have stopped.
