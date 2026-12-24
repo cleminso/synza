@@ -298,11 +298,13 @@ const resolveSessionEvidence = Effect.fnUntraced(function* (
   const signed = input.payment_intent;
   const source = yield* sessionEvidence(evidence);
   if (!Predicate.isObject(signed)) return source;
-  // An unpaid Session can advance while its signed, expanded Intent is still processing.
+  if (!isIntent(signed)) return yield* invalidResponse(resourceId, "payment_intent");
+  // Only unfinished Intents can advance to settlement after the signed observation.
   const original =
-    input.payment_status === "unpaid" ? { ...session, payment_status: "unpaid" } : session;
+    input.payment_status === "unpaid" && unfinished(signed.status)
+      ? { ...session, payment_status: "unpaid" }
+      : session;
   if (
-    !isIntent(signed) ||
     !compatibleIntent(original, signed) ||
     (source.intent && contradictsIntent(signed, source.intent))
   )

@@ -1666,9 +1666,11 @@ it.effect.each(["paid", "unpaid"])(
           metadata: { synza_purchase_id: purchaseId },
         },
       };
+      const before = shop.requests;
       yield* deliver("evt_processing", "checkout.session.completed", {
         event: { data: { object } },
       });
+      assert.strictEqual(shop.requests - before, payment_status === "paid" ? 2 : 1);
       // @lat: [[webhookProcessing#Operator diagnostics]]
       const [receipt] = yield* receipts;
       assert.deepInclude(receipt, { status: "processed", lastFailureCode: null });
@@ -1681,6 +1683,67 @@ it.effect.each(["paid", "unpaid"])(
       });
       assert.lengthOf(yield* activity, payment_status === "paid" ? 1 : 0);
       assert.strictEqual((yield* access).allowed, payment_status === "paid");
+    }),
+);
+
+// @lat: [[stripe#Verification by operation#Purchase payments]]
+it.effect.each([
+  { status: "canceled", amount_received: 0, accepted: false },
+  { status: "succeeded", amount_received: 100, accepted: false },
+  { status: "succeeded", amount_received: 200, accepted: true },
+])(
+  "a refreshed paid Session checks the signed $status Intent with $amount_received received",
+  ({ status, amount_received, accepted }) =>
+    Effect.gen(function* () {
+      const { purchase, shop, deliver, receipts, access, activity, history, db } = yield* store();
+      const { purchaseId } = yield* purchase(checkout);
+      Object.assign(shop.session, {
+        status: "complete",
+        payment_status: "paid",
+        payment_intent: shop.intent.id,
+      });
+      const object = {
+        ...shop.session,
+        payment_status: "unpaid",
+        payment_intent: {
+          ...shop.intent,
+          status,
+          amount_received,
+          metadata: { synza_purchase_id: purchaseId },
+        },
+      };
+      const send = () =>
+        deliver("evt_terminal", "checkout.session.completed", { event: { data: { object } } });
+      const before = shop.requests;
+      // @lat: [[webhookProcessing#Receipt and effect acceptance]]
+      if (accepted) {
+        yield* send();
+        assert.strictEqual(shop.requests - before, 2);
+        yield* send();
+        assert.strictEqual(shop.requests - before, 2);
+        assert.deepInclude((yield* receipts)[0], {
+          status: "processed",
+          attemptCount: 1,
+          lastFailureCode: null,
+        });
+      } else {
+        for (const attemptCount of [1, 2]) {
+          const result = yield* Effect.result(send());
+          assert.ok(result._tag === "Failure");
+          assert.strictEqual(result.failure._tag, "InvalidStripeResponse");
+          assert.strictEqual(shop.requests - before, attemptCount);
+          assert.deepInclude((yield* receipts)[0], {
+            status: "failed",
+            attemptCount,
+            lastFailureCode: "INVALID_EVIDENCE",
+          });
+        }
+      }
+      assert.lengthOf(shop.payments, 1);
+      assert.strictEqual((yield* access).allowed, accepted);
+      assert.lengthOf(yield* db.all(app.synza_entitlement.where({ purchaseId })), accepted ? 1 : 0);
+      assert.lengthOf(yield* activity, accepted ? 1 : 0);
+      assert.strictEqual((yield* history).total, accepted ? 1 : 0);
     }),
 );
 
