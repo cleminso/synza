@@ -36,8 +36,13 @@ export const resolveInvoicePayment = Effect.fnUntraced(function* (
     case "succeeded":
     case "requires_capture":
       return pending;
+    case "requires_action": {
+      const action = authenticationAction(intent);
+      if (action === "invalidSecret") return yield* invalidResponse(invoice.id, "client_secret");
+      if (action) return { status: "authentication", action };
+      break;
+    }
     case "requires_confirmation":
-    case "requires_action":
     case "requires_payment_method":
     case "canceled":
     case undefined:
@@ -46,20 +51,6 @@ export const resolveInvoicePayment = Effect.fnUntraced(function* (
       return yield* invalidResponse(invoice.id, "PaymentIntent status");
   }
 
-  // @lat: [[billingApi#Shared representations]]
-  if (
-    intent?.status === "requires_action" &&
-    intent.next_action?.type === "use_stripe_sdk" &&
-    intent.client_secret != null
-  ) {
-    const secret = intent.client_secret;
-    if (typeof secret !== "string" || !secret || /\s/.test(secret))
-      return yield* invalidResponse(invoice.id, "client_secret");
-    return {
-      status: "authentication",
-      action: authenticationAction(intent.id, secret),
-    };
-  }
   const hostedUrl = paymentUrl(invoice.hosted_invoice_url);
   if (!hostedUrl) return { status: "payment_required" };
   return {

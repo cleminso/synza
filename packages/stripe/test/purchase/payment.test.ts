@@ -1358,6 +1358,9 @@ it.effect("authentication continues the original charge; cancellation grants not
     });
     const replay = yield* purchase(key);
     assert.deepStrictEqual(replay, result);
+    Object.assign(shop.intent, { client_secret: null });
+    const unavailable = yield* Effect.flip(purchase(key));
+    assert.strictEqual(unavailable._tag, "PaymentRequired");
     Object.assign(shop.intent, { client_secret: 42 });
     const local = yield* getPurchase(key);
     assert.isNull(local?.acceptedAt);

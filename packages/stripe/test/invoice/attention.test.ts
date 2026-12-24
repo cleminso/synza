@@ -161,6 +161,7 @@ it.effect("rejects ambiguous, malformed or foreign evidence even with a hosted U
       { id: "pi_other" },
       { currency: "eur" },
       { status: "unknown" },
+      { client_secret: `${intent.client_secret} invalid` },
     ]) {
       const error = yield* Effect.flip(
         observe({ ...intent, ...changes }, { hosted_invoice_url: hostedUrl }),

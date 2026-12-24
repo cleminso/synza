@@ -98,16 +98,11 @@ const verifyIntent = Effect.fnUntraced(function* (payment: StripePayment, intent
       return pending;
     case "requires_action": {
       // @lat: [[stripe#Payment route selection]]
-      if (interaction === "unattended" || intent.next_action?.type !== "use_stripe_sdk")
-        return required;
-      const secret = intent.client_secret;
-      if (secret == null) return required;
-      if (typeof secret !== "string" || !secret || /\s/.test(secret))
-        return yield* mismatch(payment, "client_secret");
-      return {
-        status: "authentication",
-        action: authenticationAction(intent.id, secret),
-      } satisfies PaymentState<StripeAuthenticationAction>;
+      if (interaction === "unattended") return required;
+      const action = authenticationAction(intent);
+      if (action === "invalidSecret") return yield* mismatch(payment, "client_secret");
+      if (!action) return required;
+      return { status: "authentication", action } as const;
     }
     case "canceled":
     case "requires_payment_method":
