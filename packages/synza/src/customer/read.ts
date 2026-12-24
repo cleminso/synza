@@ -9,6 +9,7 @@ import type { EntitlementSummary } from "#entitlement/allocations.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 import type { app, SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
 import type { BillingContext } from "#setup/context.ts";
+import { openSubscriptions } from "#subscription/terms.ts";
 
 import { customerInput, decodeCustomerId, metadata } from "./input.ts";
 import { currentSelections, subscriptionSummaries } from "./subscriptions.ts";
@@ -25,7 +26,7 @@ export const getCustomer = defineOperation(decodeCustomerId)((
 ) => {
   return billingTransaction(db, (tx) =>
     Effect.gen(function* () {
-      const customer = yield* tx.one(tables.synza_customer.where({ customerId: id }));
+      const customer = yield* readCustomerProfile(tx, tables, id);
       if (Option.isNone(customer)) return null;
       const [result] = yield* summaries(
         tx,
@@ -85,6 +86,41 @@ export const listCustomers = defineOperation((input: CustomerQuery = {}) => deco
     }),
   );
 });
+
+export function readCustomerProfile(
+  tx: JazzTransaction,
+  tables: Pick<ReadTables, "synza_customer">,
+  customerId: string,
+) {
+  return tx.one(tables.synza_customer.where({ customerId }));
+}
+
+type SubscriptionTables = Pick<
+  ReadTables,
+  "synza_customer" | "synza_subscription" | "synza_plan_version"
+>;
+
+// Selection needs the profile for provider routing, not the public billing summary.
+export function readCustomerWithSubscriptions(
+  tx: JazzTransaction,
+  tables: SubscriptionTables,
+  customerId: string,
+) {
+  return tx.one(
+    tables.synza_customer
+      .where({ customerId })
+      .include({ subscriptions: openSubscriptions(tables) }),
+  );
+}
+
+export function readSubscriptionOwner(
+  tx: JazzTransaction,
+  tables: SubscriptionTables,
+  where: { customerId: string } | { id: string },
+  subscriptions = openSubscriptions(tables),
+) {
+  return tx.one(tables.synza_customer.where(where).select("id").include({ subscriptions }));
+}
 
 export const requireCustomerId = Effect.fnUntraced(function* (
   tx: JazzTransaction,

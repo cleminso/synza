@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
+import type { SynzaStripeSubscription } from "#jazz/bindings/jazz.generated.ts";
 
 import { accepted, input, setupPlanChange, simulateReplacement, usage } from "../api/checkout.ts";
 
@@ -215,6 +216,99 @@ it("an unavailable Invoice does not contradict the creator's active Start", asyn
   }
 });
 
+// @lat: [[storage#Acceptance composition]]
+it.each([
+  { evidence: "current", code: "INTERNAL_ERROR", diagnostic: "LOCAL_ACCEPTANCE" },
+  { evidence: "superseded", code: "OUTCOME_UNKNOWN", diagnostic: "INVALID_EVIDENCE" },
+  { evidence: "claimed Invoice", code: "OUTCOME_UNKNOWN", diagnostic: "INVALID_EVIDENCE" },
+])(
+  "checks $evidence Start evidence before a failing grant",
+  async ({ evidence, code, diagnostic }) => {
+    const {
+      billing,
+      jazz: { db },
+      invoice,
+      subscription,
+      state,
+      event,
+      calls,
+      notices,
+      close,
+    } = await setupPlanChange();
+    try {
+      await billing.report(usage);
+      state.failInvoice = true;
+      await expect(billing.subscribe(direct)).rejects.toMatchObject(unknown);
+      state.failInvoice = false;
+      const links = app.synza_stripe_subscription;
+      const [binding] = await db.all(links);
+      const [target] = await db.all(app.synza_subscription.where({ id: binding.id }));
+      const features = app.synza_plan_feature;
+      const [{ id: _id, ...copy }] = await db.all(
+        features.where({ planVersionId: target.planVersionId }),
+      );
+      const duplicate = await db.serializableTransaction((tx) => tx.insert(features, copy));
+      await duplicate.wait();
+      if (evidence === "claimed Invoice") {
+        const claim = await db.serializableTransaction((tx) =>
+          tx.insert(links, {
+            stripeCustomerMappingId: binding.stripeCustomerMappingId,
+            paymentRoute: "direct",
+            stripeSubscriptionId: "sub_other",
+            replacementInvoiceId: invoice.id,
+          }),
+        );
+        await claim.wait();
+      }
+      let revision = binding.observationRevision;
+      if (evidence === "superseded") {
+        state.beforeSubscription = async () => {
+          revision++;
+          const update = await db.serializableTransaction((tx) =>
+            tx.update(links, binding.id, { observationRevision: revision }),
+          );
+          await update.wait();
+        };
+      }
+      const snapshot = async () => ({
+        assignments: await db.all(app.synza_subscription.orderBy("id")),
+        grants: await db.all(app.synza_entitlement.orderBy("id")),
+        activity: await db.all(app.synza_activity_log.orderBy("id")),
+      });
+      const before = await snapshot();
+      notices.length = 0;
+      await expect(billing.subscribe(direct)).rejects.toMatchObject({ code });
+      const send = () => billing.handler(event("customer.subscription.created", subscription));
+      expect((await send()).ok).toBe(false);
+      expect(await db.all(app.synza_stripe_webhook_event)).toMatchObject([
+        { status: "failed", processedAt: null, lastFailureCode: diagnostic },
+      ]);
+      expect(await snapshot()).toEqual(before);
+      if (evidence === "superseded") expect(revision).toBe(binding.observationRevision + 2);
+      expect(await db.all(links.where({ id: binding.id }))).toEqual([
+        { ...binding, observationRevision: revision },
+      ]);
+      expect((await billing.check(usage)).balance).toEqual({ remaining: 9n });
+      expect(notices).toEqual([]);
+      if (evidence === "current") {
+        const repair = await db.serializableTransaction((tx) =>
+          tx.delete(features, duplicate.value.id),
+        );
+        await repair.wait();
+        expect((await send()).status).toBe(204);
+        expect((await send()).status).toBe(204);
+        expect(await db.all(links)).toMatchObject([
+          { stripeInvoiceId: invoice.id, currentAssignmentId: target.id },
+        ]);
+        expect(notices).toEqual(["customer.updated"]);
+      }
+      expect(calls.filter((call) => call === "POST /v1/subscriptions")).toHaveLength(1);
+    } finally {
+      await close();
+    }
+  },
+);
+
 // @lat: [[stripe#Verification by operation]]
 it("does not claim a lost Direct Start from matching metadata and the wrong Price", async () => {
   const { billing, state, event, subscription, item, jazz, close } = await setupPlanChange();
@@ -264,6 +358,12 @@ it("retains a lost Direct Start when delivery cannot verify the Invoice", async 
 
 // @lat: [[stripe#Verification by operation]]
 const conflicts: Record<string, (fixture: Fixture) => void> = {
+  "missing cancel_at": ({ subscription }) => {
+    Reflect.deleteProperty(subscription, "cancel_at");
+  },
+  "missing cancel_at_period_end": ({ subscription }) => {
+    Reflect.deleteProperty(subscription, "cancel_at_period_end");
+  },
   Customer: ({ subscription }) => {
     subscription.customer = "cus_other";
   },
@@ -299,6 +399,49 @@ const conflicts: Record<string, (fixture: Fixture) => void> = {
   },
 };
 
+// @lat: [[stripe#Operation identity and correlation]]
+it.each(["creation", "recovery"])("rejects an adjustment Invoice during Start %s", async (path) => {
+  const {
+    billing,
+    jazz: { db },
+    state,
+    invoice,
+    calls,
+    close,
+  } = await setupPlanChange();
+  try {
+    const table = app.synza_stripe_subscription;
+    let original: SynzaStripeSubscription | undefined;
+    const claim = async () => {
+      const [start] = await db.all(table);
+      const inserted = await db.serializableTransaction((tx) =>
+        tx.insert(table, {
+          stripeCustomerMappingId: start.stripeCustomerMappingId,
+          paymentRoute: "direct",
+          stripeSubscriptionId: "sub_other",
+          replacementInvoiceId: invoice.id,
+        }),
+      );
+      original = await inserted.wait();
+    };
+    if (path === "creation") state.beforeReturn = claim;
+    else {
+      state.failInvoice = true;
+      await expect(billing.subscribe(direct)).rejects.toMatchObject(unknown);
+      state.failInvoice = false;
+      await claim();
+    }
+    await expect(billing.subscribe(direct)).rejects.toMatchObject(unknown);
+    expect(await db.all(table.where({ stripeInvoiceId: invoice.id }))).toEqual([]);
+    expect(await db.all(table.where({ replacementInvoiceId: invoice.id }))).toEqual([original]);
+    expect((await billing.check(usage)).balance).toEqual({ remaining: 10n });
+    expect(calls.filter((call) => call === "POST /v1/subscriptions")).toHaveLength(1);
+  } finally {
+    await close();
+  }
+});
+
+// @lat: [[stripe#Operation identity and correlation]]
 it.each(Object.entries(conflicts))("refuses conflicting Start evidence: %s", async (_, change) => {
   const fixture = await setupPlanChange();
   const { billing, close, calls } = fixture;
@@ -308,6 +451,8 @@ it.each(Object.entries(conflicts))("refuses conflicting Start evidence: %s", asy
     change(fixture);
     await expect(billing.subscribe(direct)).rejects.toMatchObject(unknown);
     expect((await billing.getCustomer(customer))?.subscriptions).toEqual(before?.subscriptions);
+    expect(calls).not.toContain("GET /v1/invoices");
+    expect(calls).not.toContain("GET /v1/subscriptions");
     expect(calls.filter((call) => call === "POST /v1/subscriptions")).toHaveLength(1);
   } finally {
     await close();

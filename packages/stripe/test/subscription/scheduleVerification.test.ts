@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 
 import {
   inspectSchedule,
+  matchesFinalPhase,
   matchesFuture,
   scheduleUpdate,
   singleItem,
@@ -122,7 +123,10 @@ it("checks both links, current phase, defaults and every remaining item", () => 
   const { sub, schedule, current, future } = fixture();
   current.metadata = null;
   schedule.phases.unshift({ ...current, start_date: 1, end_date: start });
-  expect(inspectSchedule(schedule, sub)).toBe(current);
+  const owned = inspectSchedule(schedule, sub)!;
+  expect(owned.current).toBe(current);
+  expect(owned.future).toBe(future);
+  expect(matchesFinalPhase(owned, null)).toBe(false);
   for (const change of [
     { status: "released" },
     { subscription: "sub_other" },
@@ -146,7 +150,7 @@ it("requires matching trial terms and preserves the paid-term boundary", () => {
   sub.trial_end = boundary;
   expect(inspectSchedule(schedule, sub)).toBeUndefined();
   current.trial_end = boundary;
-  expect(inspectSchedule(schedule, sub)).toBe(current);
+  expect(inspectSchedule(schedule, sub)?.current).toBe(current);
   expect(scheduleUpdate(current, target).phases?.[0].trial_end).toBe(boundary);
   sub.trial_end = boundary + 1;
   expect(inspectSchedule(schedule, sub)).toBeUndefined();
@@ -191,23 +195,24 @@ it("preserves the current phase and changes only the future and end behavior", (
 });
 
 it("requires one full target cycle, including leap day adjustment", () => {
-  const { schedule, future } = fixture();
-  expect(matchesFuture(schedule, target, boundary)).toBe(true);
-  expect(matchesFuture(schedule, target, boundary + 1)).toBe(false);
-  expect(matchesFuture({ ...schedule, end_behavior: "cancel" }, target, boundary)).toBe(false);
+  const { schedule, sub, future } = fixture();
+  const owned = inspectSchedule(schedule, sub)!;
+  expect(matchesFuture(owned, target, boundary)).toBe(true);
+  expect(matchesFuture(owned, target, boundary + 1)).toBe(false);
+  expect(matchesFuture({ ...owned, endBehavior: "cancel" }, target, boundary)).toBe(false);
   for (const change of [
     { selectionId: "other" },
     { priceId: "price_other" },
     { intervalCount: 2 },
     { currency: "eur" },
   ]) {
-    expect(matchesFuture(schedule, { ...target, ...change }, boundary)).toBe(false);
+    expect(matchesFuture(owned, { ...target, ...change }, boundary)).toBe(false);
   }
   future.billing_cycle_anchor = "automatic";
-  expect(matchesFuture(schedule, target, boundary)).toBe(false);
+  expect(matchesFuture(owned, target, boundary)).toBe(false);
   future.billing_cycle_anchor = "phase_start";
   future.proration_behavior = "always_invoice";
-  expect(matchesFuture(schedule, target, boundary)).toBe(false);
+  expect(matchesFuture(owned, target, boundary)).toBe(false);
 });
 
 // @lat: [[stripe#Subscription operations]]
@@ -216,15 +221,16 @@ it.each([
   ["2024-01-31", 1, "2024-02-29"],
   ["2024-11-30", 3, "2025-02-28"],
 ] as const)("verifies a Stripe phase from %s for %i months", (from, intervalCount, until) => {
-  const { schedule, current, future } = fixture();
+  const { schedule, current, future, sub } = fixture();
   const seconds = Date.parse(`${from}T12:00:00Z`) / 1000;
   current.start_date = schedule.current_phase!.start_date = seconds - 86400;
   current.end_date = schedule.current_phase!.end_date = future.start_date = seconds;
   future.end_date = Date.parse(`${until}T12:00:00Z`) / 1000;
   const monthly = { ...target, interval: "month", intervalCount } as const;
-  expect(matchesFuture(schedule, monthly, seconds)).toBe(true);
+  const owned = inspectSchedule(schedule, sub)!;
+  expect(matchesFuture(owned, monthly, seconds)).toBe(true);
   future.end_date += 86400;
-  expect(matchesFuture(schedule, monthly, seconds)).toBe(false);
+  expect(matchesFuture(owned, monthly, seconds)).toBe(false);
 });
 
 it("rejects custom future terms and conflicting expanded Prices", () => {
@@ -245,6 +251,5 @@ it("rejects custom future terms and conflicting expanded Prices", () => {
     const changed = { ...future, ...change } as Stripe.SubscriptionSchedule.Phase;
     schedule.phases[1] = changed;
     expect(inspectSchedule(schedule, sub)).toBeUndefined();
-    expect(matchesFuture(schedule, target, boundary)).toBe(false);
   }
 });

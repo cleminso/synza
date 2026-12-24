@@ -1,7 +1,7 @@
 import { assert, expect, expectTypeOf, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
-import { Jazz, JazzError } from "jazz-tools/effect";
+import { Jazz, JazzError, JazzWriteRejected } from "jazz-tools/effect";
 import { vi } from "vitest";
 
 import type { StripeAuthenticationAction } from "@synza/stripe";
@@ -16,7 +16,7 @@ import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "jso
 
 import { syncCatalog } from "../../../synza/src/catalog/publication.ts";
 import { prepareCatalog } from "../../../synza/src/catalog/versions.ts";
-import { upsertCustomer } from "../../../synza/src/customer/operations.ts";
+import { deleteCustomer, upsertCustomer } from "../../../synza/src/customer/operations.ts";
 import { report } from "../../../synza/src/entitlement/usage.ts";
 import { subscribe } from "../../../synza/src/subscription/operations.ts";
 import { authorityClients } from "../../../synza/test/jazz/authority.ts";
@@ -26,6 +26,7 @@ import {
   accepted,
   authorityContext,
   checkout,
+  go,
   input,
   setupPlanChange,
   usage,
@@ -348,6 +349,190 @@ it("preserves providers with only subscription observations and refuses unsuppor
     expect(calls).toEqual([]);
   } finally {
     await billing.close();
+    await close();
+  }
+});
+
+function retryAfter(db: JazzDb, change: Effect.Effect<void, unknown>): JazzDb {
+  const rejected = new JazzWriteRejected({
+    transactionId: "tx",
+    code: "serialization_conflict",
+    reason: "concurrent selection",
+  });
+  let first = true;
+  return {
+    ...db,
+    serializableTransaction: (body) =>
+      db
+        .serializableTransaction((tx) =>
+          body(tx).pipe(Effect.tap(() => (first ? Effect.fail(rejected) : Effect.void))),
+        )
+        .pipe(
+          Effect.tapError((error) => {
+            if (error !== rejected) return Effect.void;
+            first = false;
+            return Effect.orDie(change);
+          }),
+        ),
+  };
+}
+
+// @lat: [[authorization#Host boundary]]
+it.effect("rejects a Start retry for a replacement Customer with the same empty assignments", () =>
+  Effect.gen(function* () {
+    const db = yield* memoryDatabase({ app, permissions });
+    const { options, calls } = checkout();
+    const catalog = prepareCatalog([go], "usd");
+    const ctx = authorityContext(db, catalog, options);
+    yield* syncCatalog(ctx);
+    const customer = { id: direct.customerId };
+    yield* upsertCustomer(ctx, customer);
+    const [original] = yield* db.all(app.synza_customer);
+    calls.length = 0;
+    const replace = Effect.gen(function* () {
+      yield* deleteCustomer(ctx, customer);
+      yield* upsertCustomer(ctx, customer);
+    });
+    const racing = authorityContext(retryAfter(db, replace), catalog, options);
+    const failure = yield* Effect.flip(subscribe(racing, direct));
+    assert.strictEqual(failure._tag, "SubscriptionConflict");
+    const [replacement] = yield* db.all(app.synza_customer);
+    assert.notStrictEqual(replacement.id, original.id);
+    assert.isEmpty(calls);
+    assert.isEmpty(yield* db.all(app.synza_stripe_customer));
+    assert.isEmpty(yield* db.all(app.synza_subscription));
+    assert.isEmpty(yield* db.all(app.synza_stripe_subscription));
+    assert.isEmpty(yield* db.all(app.synza_entitlement));
+  }),
+);
+
+// @lat: [[authorization#Host boundary]]
+it.effect("does not turn Free reselection into cancellation of a competing paid Start", () =>
+  Effect.gen(function* () {
+    const db = yield* memoryDatabase({ app, permissions });
+    const { options, calls } = checkout();
+    const catalog = prepareCatalog(options.plans, "usd");
+    const ctx = authorityContext(db, catalog, options);
+    yield* syncCatalog(ctx);
+    yield* upsertCustomer(ctx, { id: "org", upsertProviderCustomer: true });
+    const snapshot = Effect.gen(function* () {
+      return {
+        subscriptions: yield* db.all(app.synza_subscription.orderBy("id")),
+        bindings: yield* db.all(app.synza_stripe_subscription.orderBy("id")),
+        grants: yield* db.all(app.synza_entitlement.orderBy("id")),
+      };
+    });
+    let before: Effect.Success<typeof snapshot> | undefined;
+    const winner = Effect.gen(function* () {
+      assert.deepStrictEqual(yield* subscribe(ctx, direct), accepted);
+      yield* report(ctx, usage);
+      before = yield* snapshot;
+      const active = before.subscriptions.filter((row) => !row.endedAt);
+      assert.lengthOf(active, 1);
+      assert.deepInclude(active[0], {
+        phase: "accepted",
+        billingInterval: "month",
+        accessEndsAt: null,
+      });
+      assert.deepInclude(
+        before.grants.find((grant) => grant.subscriptionId === active[0].id),
+        {
+          balance: 99n,
+        },
+      );
+      calls.length = 0;
+    });
+    const racing = authorityContext(retryAfter(db, winner), catalog, options);
+    const failure = yield* Effect.flip(subscribe(racing, { customerId: "org", planId: "free" }));
+    assert.strictEqual(failure._tag, "SubscriptionConflict");
+    assert.isEmpty(calls);
+    assert.deepStrictEqual(yield* snapshot, before);
+  }),
+);
+
+// @lat: [[authorization#Host boundary]]
+it.effect("does not turn inspection into creation when the payment closes during a retry", () =>
+  Effect.gen(function* () {
+    const db = yield* memoryDatabase({ app, permissions });
+    const { options, session, calls } = checkout();
+    const catalog = prepareCatalog(options.plans, "usd");
+    const ctx = authorityContext(db, catalog, options);
+    yield* syncCatalog(ctx);
+    yield* upsertCustomer(ctx, { id: "org", upsertProviderCustomer: true });
+    yield* subscribe(ctx, input);
+    const [original] = yield* db.all(app.synza_subscription.where({ phase: "pending" }));
+    const grants = yield* db.all(app.synza_entitlement);
+    calls.length = 0;
+    const racing = retryAfter(
+      db,
+      Effect.gen(function* () {
+        session.status = "expired";
+        assert.strictEqual((yield* Effect.flip(subscribe(ctx, input)))._tag, "PaymentRequired");
+      }),
+    );
+    const failure = yield* Effect.flip(
+      subscribe(authorityContext(racing, catalog, options), input),
+    );
+    assert.deepStrictEqual(calls, ["GET /v1/checkout/sessions/cs_one"]);
+    assert.strictEqual(failure._tag, "SubscriptionConflict");
+    assert.deepStrictEqual(
+      yield* db.all(app.synza_subscription.where({ billingInterval: "month" })),
+      [{ ...original, phase: "closed" }],
+    );
+    assert.deepStrictEqual(yield* db.all(app.synza_entitlement), grants);
+  }),
+);
+
+// @lat: [[authorization#Host boundary]]
+it("does not dispatch Direct if Checkout replaced the source during routing", async () => {
+  const { billing, state, close, pay, calls, jazz, session } = await setupPlanChange();
+  const snapshot = async () => ({
+    subscriptions: await jazz.db.all(app.synza_subscription.orderBy("id")),
+    bindings: await jazz.db.all(app.synza_stripe_subscription.orderBy("id")),
+    grants: await jazz.db.all(app.synza_entitlement.orderBy("id")),
+    activity: await jazz.db.all(app.synza_activity_log.orderBy("id")),
+  });
+  let winner: Awaited<ReturnType<typeof snapshot>> | undefined;
+  try {
+    state.beforePreference = async () => {
+      await billing.subscribe(input);
+      pay();
+      expect(await billing.subscribe(input)).toEqual(accepted);
+      winner = await snapshot();
+      calls.length = 0;
+    };
+    await expect(billing.subscribe(direct)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(calls).toEqual([]);
+    const after = await snapshot();
+    expect(after).toEqual(winner);
+    expect(after.subscriptions.filter((row) => !row.endedAt)).toMatchObject([
+      { id: session.client_reference_id, phase: "accepted", billingInterval: "month" },
+    ]);
+  } finally {
+    await close();
+  }
+});
+
+// @lat: [[subscription#Pending payments and unknown outcomes]]
+it("inspects the winning Checkout instead of dispatching Direct after preference lookup", async () => {
+  const { billing, state, close, session, calls, jazz } = await setupPlanChange();
+  try {
+    calls.length = 0;
+    state.beforePreference = async () => {
+      expect((await billing.subscribe(input)).paymentUrl).toBe(session.url);
+    };
+    expect(await billing.subscribe(direct)).toEqual({
+      status: "interaction_required",
+      paymentUrl: session.url,
+    });
+    expect(calls.filter((call) => call.startsWith("POST"))).toEqual([
+      "POST /v1/customers",
+      "POST /v1/checkout/sessions",
+    ]);
+    expect(await jazz.db.all(app.synza_subscription.where({ phase: "pending" }))).toMatchObject([
+      { id: session.client_reference_id },
+    ]);
+  } finally {
     await close();
   }
 });

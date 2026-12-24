@@ -46,7 +46,7 @@ Converge when entry differences end. Pass approved destinations instead of compe
 
 Prefer `Effect.fn` or `Effect.fnUntraced` for reusable generators and `Effect.gen` for inline work. Extract a participant for shared atomic behavior or a substantial independent decision.
 
-Show the sequence in the owning operation. Prefer returning facts over callbacks unless the callback controls when or where work runs. For example, `evidence.record(tx, accepted)` composes provider writes with grants in the current `billingTransaction` without remote effects. See [[storage#Jazz transaction acceptance]].
+Show the sequence in the owning operation. Prefer direct calls with a shared transaction for [[boundaries#Provider coordination|paid Subscription acceptance]]. Use a callback only when it must control where or when work runs. Keep remote effects outside [[storage#Jazz transaction acceptance|transaction retries]].
 
 When dispatch depends on a confirmed reservation, defer it. Constructing the Effect must start no remote work. Running it must not require the preparation transaction. An Effect return type alone guarantees neither property.
 

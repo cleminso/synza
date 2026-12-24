@@ -298,8 +298,9 @@ it.effect("keeps confirmed monthly readiness when annual creation and verificati
     const provider = { catalog: catalogProvider({ db, tables: app, stripe: client }) };
     const offer = yield* resolveOffer(
       db,
-      { tables: app, provider, catalog },
+      { tables: app, provider },
       { planId: recurring.id, interval: "month" },
+      catalog.entries[0],
     );
     assert(offer.kind === "recurring");
     assert.strictEqual(offer.version.id, version.id);

@@ -12,7 +12,7 @@ Use this guide for one decision at a time. Run a provider experiment only if the
 
 ## Select a question
 
-Complete Increment 5 first. Before 6A, check the [Schedule rules](../lat.md/interfaces/stripe.md#subscription-operations) that affect the design. After Subscription implementation, review the remaining domains in priority order. Keep financial safety in the increment that introduces the operation.
+For the [Subscription refactor](subscriptionRefactor.md), check the [Schedule rules](../lat.md/interfaces/stripe.md#subscription-operations) and other provider assumptions that affect the selected workflow. Increment numbers identify historical evidence, not implementation order. Review the remaining domains in priority order after Subscription implementation.
 
 | Priority | Owner                                              | Question                                                                                                                             |
 | -------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |

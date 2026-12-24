@@ -1,8 +1,9 @@
 /* Route verified deliveries by original payment and current agreement ownership. */
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option, Predicate, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
+import type Stripe from "stripe";
 
-import { acceptStart, billingTransaction, SubscriptionUnknown } from "synza/provider";
+import { billingTransaction, SubscriptionUnknown } from "synza/provider";
 import type { Notify } from "synza/provider";
 
 import type { StripeContext } from "#setup/context.ts";
@@ -11,13 +12,12 @@ import { processWebhook, UnhandledWebhook } from "#webhook/processing.ts";
 import type { Delivery } from "#webhook/verification.ts";
 
 import {
-  bindingFor,
+  readAgreement,
   changeTerms,
-  checkBinding,
-  checkStartInvoice,
+  checkAgreement,
+  checkInvoiceClaim,
   confirmedIntent,
   detachedSchedule,
-  mutation,
   observe,
   recordAgreement,
   restrictAgreement,
@@ -25,13 +25,12 @@ import {
   instant,
 } from "./agreement.ts";
 import type { Observation } from "./agreement.ts";
-import { recordChange, scheduledTerms, verifyChange } from "./change.ts";
+import { recordChange, verifyChange } from "./change.ts";
 import { retrieveSubscription } from "./discovery.ts";
-import { endTerms, verifyEnd } from "./end.ts";
-import { prepareStartEvent } from "./provider.ts";
+import { renewalTerms, verifyRenewal } from "./end.ts";
+import { prepareStartEvent, isSettledSession, recordStart } from "./start.ts";
+import type { StartEvent } from "./start.ts";
 import { recordUpgrade, verifyUpgrade } from "./upgrade.ts";
-import { isSettledSession } from "./verification.ts";
-import type { StartEvent } from "./verification.ts";
 
 // @lat: [[webhookProcessing#Receipt and effect acceptance]]
 export const subscriptionEvent = Effect.fnUntraced(function* (
@@ -41,68 +40,40 @@ export const subscriptionEvent = Effect.fnUntraced(function* (
   notify: Notify,
 ) {
   const work = subscriptionWork(ctx, event, notify);
-  const result = yield* processWebhook(ctx.db, ctx.tables, event, resourceId, work).pipe(
-    Effect.tapErrorTag("SubscriptionUnknown", work.restrict),
-  );
+  const result = yield* processWebhook(ctx.db, ctx.tables, event, resourceId, work);
   if (Option.isSome(result) && result.value.changed)
     yield* notify({ changed: result.value.changed });
 });
 
 export function subscriptionWork(ctx: StripeContext, event: Delivery, notify: Notify) {
-  // The read and acceptance can both fail. Retain independent evidence only once.
-  let loss: ReturnType<typeof restrictAgreement> = Effect.void;
-  function restrict() {
-    const work = loss;
-    loss = Effect.void;
-    return work;
-  }
-  const read = readEvidence(ctx, event, (observation, anchor) => {
-    loss = restrictAgreement(ctx, observation, (changed) => notify({ changed }), anchor);
-  }).pipe(Effect.tapError(restrict));
   return {
-    read,
-    restrict,
-    accept: Effect.fnUntraced(function* (
-      tx: JazzTransaction,
-      evidence: Effect.Success<typeof read>,
-    ) {
-      if ("terms" in evidence) return yield* acceptStart(tx, ctx.tables, evidence);
-      if (evidence.obsolete) {
-        // @lat: [[stripe#Operation identity and correlation]]
-        // The lifecycle effect is obsolete, not the original Start's financial attribution.
-        const { binding, invoiceId } = evidence;
-        if (invoiceId && !binding.row.stripeInvoiceId) {
-          const current = yield* checkBinding(tx, ctx, binding);
-          yield* checkStartInvoice(tx, ctx, current, invoiceId);
-          yield* tx.update(ctx.tables.synza_stripe_subscription, current.id, {
-            stripeInvoiceId: invoiceId,
-          });
-        }
-        return { changed: undefined };
-      }
-      if (evidence.change || evidence.upgrade) {
-        const result = evidence.change
-          ? yield* recordChange(tx, ctx, evidence.change, evidence.invoiceId)
-          : yield* recordUpgrade(tx, ctx, evidence.upgrade, evidence.invoiceId);
-        if (result.outcome === "unknown") return yield* new SubscriptionUnknown();
-        return result;
-      }
-      return yield* recordAgreement(tx, ctx, evidence.observation, {
-        ...confirmedIntent(evidence.observation),
-        invoiceId: evidence.invoiceId,
-        clearChangeId: evidence.clearChangeId,
-        detached: evidence.detached,
-      });
-    }),
+    read: readEvidence(ctx, event, notify),
+    accept: (tx: JazzTransaction, evidence: Evidence) => acceptEvidence(ctx, tx, evidence),
+    rejected: (evidence: Evidence, error: unknown) =>
+      (error instanceof SubscriptionUnknown || Predicate.isTagged(error, "InvoiceOwnerConflict")) &&
+      "observation" in evidence
+        ? preserveLoss(
+            ctx,
+            notify,
+            evidence.observation,
+            evidence.kind === "upgrade" ? evidence.pendingAnchor : undefined,
+          )
+        : Effect.void,
   };
 }
 
-// @lat: [[stripe#Operation identity and correlation]]
-const readEvidence = Effect.fnUntraced(function* (
+const preserveLoss = Effect.fnUntraced(function* (
   ctx: StripeContext,
-  event: Delivery,
-  retain: (observation: Observation, pendingAnchor?: Date) => void,
+  notify: Notify,
+  observation: Observation,
+  anchor?: Date,
 ) {
+  const changed = yield* restrictAgreement(ctx, observation, anchor);
+  if (changed) yield* notify({ changed });
+});
+
+// @lat: [[stripe#Operation identity and correlation]]
+function references(event: Delivery) {
   const object = event.data.object;
   const invoice = isLinkedInvoice(object) ? object : undefined;
   const subscription = isSubscription(object) ? object : undefined;
@@ -132,179 +103,204 @@ const readEvidence = Effect.fnUntraced(function* (
   const customerRef = id(
     subscription?.customer ?? schedule?.customer ?? invoice?.customer ?? checkout?.customer ?? null,
   );
-  const unsupported = () =>
-    new UnhandledWebhook({
-      eventId: event.id,
-      domain: invoice ? "invoice" : schedule ? "subscription_schedule" : "subscription",
-    });
-  const work = yield* billingTransaction(ctx.db, (tx) =>
-    Effect.gen(function* () {
-      if (reference && validId(reference)) {
-        const binding = yield* bindingFor(tx, ctx, { stripeSubscriptionId: reference });
-        if (binding) {
-          if (customerRef !== binding.customerRef) return yield* unsupported();
-          // The accepted Start proves the original terms. Current terms can reflect End or termination.
-          if (session) {
-            const { row } = binding;
-            if (
-              row.paymentRoute !== "checkout" ||
-              !validId(session.id) ||
-              session.id !== row.stripeCheckoutSessionId ||
-              (session.client_reference_id !== null && session.client_reference_id !== row.id) ||
-              (session.invoice !== null &&
-                (!validId(invoiceId) || (row.stripeInvoiceId && invoiceId !== row.stripeInvoiceId)))
-            )
-              return yield* unsupported();
-          }
-          return {
-            binding,
-            scheduled:
-              binding.row.stripeSubscriptionScheduleId &&
-              !binding.row.replacementSubscriptionId &&
-              !deleted
-                ? yield* Effect.result(
-                    Effect.gen(function* () {
-                      const target = yield* scheduledTerms(tx, ctx, binding);
-                      const pending = mutation(binding.row.pendingMutation);
-                      if (pending?.action === "cancel" || pending?.action === "resume") {
-                        const terms = yield* endTerms(tx, ctx, binding, target);
-                        return { target, end: { action: pending.action, terms } };
-                      }
-                      return { target, end: undefined };
-                    }),
-                  )
-                : undefined,
-            // Only replacement work depends on Price attribution. Keep the owned binding usable.
-            replacement:
-              binding.row.replacementSubscriptionId && !deleted
-                ? yield* Effect.result(
-                    changeTerms(tx, ctx, binding, binding.row.replacementSubscriptionId),
-                  )
-                : undefined,
-          };
-        }
+  const unsupported = new UnhandledWebhook({
+    eventId: event.id,
+    domain: invoice ? "invoice" : schedule ? "subscription_schedule" : "subscription",
+  });
+  return {
+    invoice,
+    subscription,
+    schedule,
+    deleted,
+    session,
+    parent,
+    creation,
+    invoiceId,
+    reference,
+    checkout,
+    customerRef,
+    unsupported,
+  };
+}
+
+type References = ReturnType<typeof references>;
+const resolveOperation = Effect.fnUntraced(function* (
+  ctx: StripeContext,
+  tx: JazzTransaction,
+  event: Delivery,
+  refs: References,
+) {
+  const { reference, customerRef, session, invoiceId, unsupported } = refs;
+  if (reference && validId(reference)) {
+    const binding = yield* readAgreement(ctx, tx, reference);
+    if (binding) {
+      if (customerRef !== binding.stripeCustomerMapping.stripeCustomerId) return yield* unsupported;
+      // The accepted Start proves the original terms. Current terms can reflect End or termination.
+      if (session) {
+        if (
+          binding.paymentRoute !== "checkout" ||
+          !validId(session.id) ||
+          session.id !== binding.stripeCheckoutSessionId ||
+          (session.client_reference_id !== null && session.client_reference_id !== binding.id) ||
+          (session.invoice !== null &&
+            (!validId(invoiceId) ||
+              (binding.stripeInvoiceId && invoiceId !== binding.stripeInvoiceId)))
+        )
+          return yield* unsupported;
       }
-      const start = (links: StartEvent["links"], selectionId?: string | null) =>
-        prepareStartEvent(
-          tx,
-          ctx,
-          { id: event.id, type: event.type, session, links },
-          selectionId,
-          customerRef,
-        );
-      if (creation && reference)
-        return yield* start(
-          { invoiceId: invoice.id, subscriptionId: reference },
-          parent?.metadata?.synza_subscription_id,
-        );
-      if (
-        subscription &&
-        (deleted ||
-          [
-            "customer.subscription.created",
-            "customer.subscription.updated",
-            "customer.subscription.paused",
-          ].includes(event.type)) &&
-        hasStartMetadata(object)
-      )
-        return yield* start(
-          { subscriptionId: subscription.id },
-          object.metadata?.synza_subscription_id,
-        );
-      if (checkout) return yield* start({ sessionId: checkout.id }, checkout.client_reference_id);
-      return yield* unsupported();
-    }),
+      return {
+        binding,
+        scheduled:
+          binding.stripeSubscriptionScheduleId &&
+          !binding.replacementSubscriptionId &&
+          !refs.deleted
+            ? yield* Effect.result(renewalTerms(ctx, tx, binding))
+            : undefined,
+        // Only replacement work depends on Price attribution. Keep the owned binding usable.
+        replacement:
+          binding.replacementSubscriptionId && !refs.deleted
+            ? yield* Effect.result(changeTerms(ctx, tx, binding, binding.replacementSubscriptionId))
+            : undefined,
+      };
+    }
+  }
+  const { invoice, subscription, checkout, creation, parent, deleted } = refs;
+  let links: StartEvent["links"];
+  let selectionId: string | null | undefined;
+  if (creation && reference && invoice) {
+    links = { invoiceId: invoice.id, subscriptionId: reference };
+    selectionId = parent?.metadata?.synza_subscription_id;
+  } else if (
+    subscription &&
+    (deleted ||
+      [
+        "customer.subscription.created",
+        "customer.subscription.updated",
+        "customer.subscription.paused",
+        "customer.subscription.resumed",
+      ].includes(event.type)) &&
+    hasStartMetadata(event.data.object)
+  ) {
+    links = { subscriptionId: subscription.id };
+    selectionId = event.data.object.metadata?.synza_subscription_id;
+  } else if (checkout) {
+    links = { sessionId: checkout.id };
+    selectionId = checkout.client_reference_id;
+  } else return yield* unsupported;
+  return yield* prepareStartEvent(
+    tx,
+    ctx,
+    { id: event.id, type: event.type, session, links },
+    selectionId,
+    customerRef,
   );
-  if ("payment" in work) return yield* work.payment;
+});
+
+type Bound = Extract<Effect.Success<ReturnType<typeof resolveOperation>>, { binding: unknown }>;
+const readEvidence = Effect.fnUntraced(function* (
+  ctx: StripeContext,
+  event: Delivery,
+  notify: Notify,
+) {
+  const refs = references(event);
+  const work = yield* billingTransaction(ctx.db, (tx) => resolveOperation(ctx, tx, event, refs));
+  if (!("binding" in work)) return { kind: "start", start: yield* work } as const;
+  const { invoice, subscription, deleted, parent, creation, invoiceId, unsupported } = refs;
   const { binding } = work;
-  const { row, source } = binding;
+  const source = binding.currentAssignment;
   const conflict =
     invoice &&
     (!validId(invoice.id) ||
       (creation
-        ? (row.stripeInvoiceId && row.stripeInvoiceId !== invoice.id) ||
+        ? (binding.stripeInvoiceId && binding.stripeInvoiceId !== invoice.id) ||
           (parent?.metadata?.synza_subscription_id &&
-            parent.metadata.synza_subscription_id !== row.id)
-        : invoice.id === row.stripeInvoiceId ||
+            parent.metadata.synza_subscription_id !== binding.id)
+        : invoice.id === binding.stripeInvoiceId ||
           (invoice.billing_reason !== "subscription_cycle" &&
             invoice.billing_reason !== "subscription_update") ||
-          (invoice.id === row.replacementInvoiceId &&
+          (invoice.id === binding.replacementInvoiceId &&
             invoice.billing_reason !== "subscription_update")));
   const replacementEvent =
     event.type === "customer.subscription.pending_update_expired" ||
     event.type === "customer.subscription.pending_update_applied" ||
     invoice?.billing_reason === "subscription_update";
   if (source.endedAt && !(work.replacement && replacementEvent)) {
-    if (conflict) return yield* unsupported();
-    return { obsolete: true, binding, invoiceId } as const;
+    if (conflict) return yield* unsupported;
+    // The lifecycle effect is obsolete, not the original Start's financial attribution.
+    return { kind: "history", binding, invoiceId } as const;
   }
   const sub = deleted
     ? undefined
     : yield* retrieveSubscription(
         ctx.stripe,
-        binding.subscriptionId,
+        binding.stripeSubscriptionId,
         work.replacement ? "invoice" : "terms",
       );
   const observation = sub
     ? yield* observe(ctx, binding, sub)
     : terminal(binding, instant(subscription?.ended_at));
-  if (source.endedAt && observation.status !== "canceled") return yield* unsupported();
+  if (source.endedAt && observation.status !== "canceled") return yield* unsupported;
   // @lat: [[webhookProcessing#Receipt and effect acceptance]]
-  // An unresolved delivery can still invalidate earlier observations or restrict access.
-  retain(observation);
+  const evidence = yield* verifyLifecycle(
+    ctx,
+    refs,
+    work,
+    observation,
+    sub,
+    replacementEvent,
+    !!conflict,
+  ).pipe(Effect.tapError(() => preserveLoss(ctx, notify, observation)));
+  if (evidence.kind === "upgrade" && evidence.failure) {
+    yield* preserveLoss(ctx, notify, observation, evidence.pendingAnchor);
+    return yield* evidence.failure;
+  }
+  return evidence;
+});
+
+const verifyLifecycle = Effect.fnUntraced(function* (
+  ctx: StripeContext,
+  refs: References,
+  work: Bound,
+  observation: Observation,
+  sub: Stripe.Subscription | undefined,
+  replacementEvent: boolean,
+  conflict: boolean,
+) {
+  const { invoice, invoiceId, schedule, parent, unsupported } = refs;
+  const { binding } = work;
   if (observation.itemFailure) return yield* observation.itemFailure;
   // The creation response is the only ownership proof. Do not supersede its
   // reservation with a routine observation before the attachment checkpoint.
-  const attaching =
-    mutation(row.pendingMutation)?.action === "attach" && observation.status !== "canceled";
+  const attaching = binding.mutation?.action === "attach" && observation.status !== "canceled";
   // A delayed Schedule event can trigger a fresh read of the owned Subscription.
   // Never accept an unowned attachment from the event or from that read.
   const foreign =
     schedule &&
-    schedule.id !== row.stripeSubscriptionScheduleId &&
-    (sub?.schedule === undefined || id(sub.schedule) !== row.stripeSubscriptionScheduleId);
+    schedule.id !== binding.stripeSubscriptionScheduleId &&
+    (sub?.schedule === undefined || id(sub.schedule) !== binding.stripeSubscriptionScheduleId);
   if (foreign || attaching || conflict || (observation.incomplete && !work.scheduled))
-    return yield* unsupported();
+    return yield* unsupported;
   // @lat: [[webhook#Supported events]]
   if (work.scheduled && sub && observation.status !== "canceled") {
-    const { target, end } = yield* Effect.fromResult(work.scheduled);
-    const verified = end
-      ? yield* verifyEnd(ctx, observation, sub, end.action, end.terms).pipe(
-          Effect.mapError(() => unsupported()),
-        )
+    const terms = yield* Effect.fromResult(work.scheduled);
+    const target = terms?.scheduled;
+    const verified = terms?.source
+      ? yield* verifyRenewal(ctx, observation, sub, terms).pipe(Effect.mapError(() => unsupported))
       : undefined;
-    if (verified && !verified.appliedId) {
+    if (verified && !verified.applied) {
       return {
-        obsolete: false,
-        observation: { ...verified.current, restore: undefined },
-        clearChangeId: target?.target.selectionId,
+        kind: "agreement",
+        observation: terms?.action ? { ...verified.current, restore: undefined } : verified.current,
         invoiceId,
+        clearChangeId: target?.target.selectionId,
+        detached: verified.detached,
       } as const;
     }
     if (target) {
-      const change = yield* verifyChange(
-        ctx,
-        verified?.current ?? observation,
-        sub,
-        target,
-        verified?.owned?.schedule,
-      );
-      retain(change.observation);
-      return {
-        obsolete: false,
-        observation: change.observation,
-        change,
-        invoiceId,
-      } as const;
+      const change = verified?.applied ?? (yield* verifyChange(ctx, observation, sub, target));
+      return { kind: "change", ...change, invoiceId } as const;
     }
-    if (observation.incomplete) return yield* unsupported();
-    if (detachedSchedule(binding, sub))
-      return {
-        obsolete: false,
-        observation,
-        detached: true,
-        invoiceId,
-      } as const;
+    if (observation.incomplete) return yield* unsupported;
   }
   if (work.replacement && sub) {
     const replacement = yield* Effect.fromResult(work.replacement);
@@ -313,16 +309,68 @@ const readEvidence = Effect.fnUntraced(function* (
       parent?.metadata?.synza_subscription_id === replacement.target.selectionId
         ? invoice.id
         : undefined;
-    const upgrade = yield* verifyUpgrade(ctx, observation, sub, replacement, {
-      adjustment,
-      lifecycle: !replacementEvent,
-    });
-    retain(observation, upgrade.pendingAnchor);
-    if (upgrade.failure) return yield* upgrade.failure;
-    return { obsolete: false, observation, upgrade, invoiceId } as const;
+    const upgrade = yield* verifyUpgrade(
+      ctx,
+      observation,
+      sub,
+      replacement,
+      replacementEvent ? { kind: "delivery", adjustment } : { kind: "lifecycle" },
+    );
+    return { kind: "upgrade", ...upgrade, invoiceId } as const;
   }
-  return { obsolete: false, observation, invoiceId } as const;
+  return {
+    kind: "agreement",
+    observation,
+    invoiceId,
+    clearChangeId: undefined,
+    detached: !!sub && detachedSchedule(binding, sub),
+  } as const;
 });
+
+type Evidence = Effect.Success<ReturnType<typeof readEvidence>>;
+// @lat: [[webhookProcessing#Receipt and effect acceptance]]
+const acceptEvidence = Effect.fnUntraced(function* (
+  ctx: StripeContext,
+  tx: JazzTransaction,
+  evidence: Evidence,
+) {
+  switch (evidence.kind) {
+    case "start":
+      return yield* recordStart(ctx, tx, evidence.start);
+    case "history": {
+      const { binding, invoiceId } = evidence;
+      if (invoiceId && !binding.stripeInvoiceId) {
+        const current = yield* checkAgreement(ctx, tx, binding);
+        yield* checkInvoiceClaim(ctx, tx, current.stripeInvoiceId, invoiceId);
+        yield* tx.update(ctx.tables.synza_stripe_subscription, current.id, {
+          stripeInvoiceId: invoiceId,
+        });
+      }
+      return { changed: undefined };
+    }
+    case "change":
+      return yield* recordChange(ctx, tx, evidence, evidence.invoiceId).pipe(
+        Effect.flatMap(confirmed),
+      );
+    case "upgrade":
+      return yield* recordUpgrade(ctx, tx, evidence, evidence.invoiceId).pipe(
+        Effect.flatMap(confirmed),
+      );
+    case "agreement":
+      return yield* recordAgreement(ctx, tx, evidence.observation, {
+        ...confirmedIntent(evidence.observation),
+        invoiceId: evidence.invoiceId,
+        clearChangeId: evidence.clearChangeId,
+        detached: evidence.detached,
+      });
+  }
+});
+
+function confirmed(result: { outcome: string; changed: string | undefined }) {
+  return result.outcome === "unknown"
+    ? Effect.fail(new SubscriptionUnknown())
+    : Effect.succeed(result);
+}
 
 const reference = Schema.Union([Schema.String, Schema.Struct({ id: Schema.String })]);
 const metadata = Schema.optional(

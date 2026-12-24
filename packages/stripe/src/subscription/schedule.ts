@@ -1,26 +1,24 @@
 /* Inspect Stripe Schedule terms and construct replacements for the remaining phases. */
 import type Stripe from "stripe";
 
+import type { SubscriptionTerms } from "synza/provider";
+
 import { id, validId, validPage } from "#setup/read.ts";
 
 type Phase = Stripe.SubscriptionSchedule.Phase;
 
-export type ScheduleTarget = {
-  selectionId: string;
-  priceId: string;
-  interval: "month" | "year";
-  intervalCount: number;
-  currency: string;
-};
+type PhaseTerms = Pick<
+  SubscriptionTerms,
+  "selectionId" | "priceId" | "interval" | "intervalCount" | "currency"
+>;
 
 export function singleItem(
   sub: Stripe.Subscription,
-  terms: Pick<ScheduleTarget, "priceId" | "currency">,
+  terms?: Pick<SubscriptionTerms, "priceId" | "currency">,
 ): Stripe.SubscriptionItem | undefined {
   const items = sub.items;
   if (
     sub.collection_method !== "charge_automatically" ||
-    sub.currency !== terms.currency ||
     !validPage(items) ||
     items.has_more ||
     items.data.length !== 1
@@ -30,17 +28,24 @@ export function singleItem(
   if (
     item?.quantity === 1 &&
     validId(item.price?.id) &&
-    item.price.id === terms.priceId &&
-    (item.price.currency === undefined || item.price.currency === terms.currency) &&
+    (!terms || matchesTerms(sub, item, terms)) &&
+    (item.price.currency === undefined || item.price.currency === sub.currency) &&
     (item.subscription === undefined || item.subscription === sub.id)
   )
     return item;
 }
 
+export function matchesTerms(
+  sub: Stripe.Subscription,
+  item: Stripe.SubscriptionItem,
+  terms: Pick<SubscriptionTerms, "priceId" | "currency">,
+) {
+  return sub.currency === terms.currency && item.price.id === terms.priceId;
+}
+
 // @lat: [[stripe#Subscription operations]]
-export function supportsAttachment(sub: Stripe.Subscription): boolean {
-  const priceId = sub.items?.data?.[0]?.price?.id;
-  const item = singleItem(sub, { priceId, currency: sub.currency });
+export function supportsAttachment(sub: Stripe.Subscription, source?: SubscriptionTerms): boolean {
+  const item = singleItem(sub, source);
   return (
     !!item &&
     supportsItem(item) &&
@@ -56,10 +61,7 @@ export function supportsAttachment(sub: Stripe.Subscription): boolean {
   );
 }
 
-export function inspectSchedule(
-  schedule: Stripe.SubscriptionSchedule,
-  sub: Stripe.Subscription,
-): Phase | undefined {
+export function inspectSchedule(schedule: Stripe.SubscriptionSchedule, sub: Stripe.Subscription) {
   if (
     !validId(schedule.id) ||
     id(sub.schedule) !== schedule.id ||
@@ -70,19 +72,6 @@ export function inspectSchedule(
     !supportsAttachment(sub)
   )
     return;
-  const current = currentPhase(schedule);
-  if (
-    current &&
-    current.currency === sub.currency &&
-    id(current.items[0].price) === sub.items.data[0].price.id &&
-    (sub.status === "trialing"
-      ? current.trial_end === current.end_date && current.trial_end === sub.trial_end
-      : current.trial_end == null || current.trial_end === sub.trial_end)
-  )
-    return current;
-}
-
-function currentPhase(schedule: Stripe.SubscriptionSchedule): Phase | undefined {
   const active = schedule.current_phase;
   const phases = schedule.phases;
   const defaults = schedule.default_settings;
@@ -102,10 +91,15 @@ function currentPhase(schedule: Stripe.SubscriptionSchedule): Phase | undefined 
   if (
     current.end_date !== active.end_date ||
     !supportsPhase(current) ||
+    current.currency !== sub.currency ||
+    id(current.items[0].price) !== sub.items.data[0].price.id ||
+    (sub.status === "trialing"
+      ? current.trial_end !== current.end_date || current.trial_end !== sub.trial_end
+      : current.trial_end != null && current.trial_end !== sub.trial_end) ||
     phases.slice(0, index).some((past) => !(past?.end_date <= current.start_date))
   )
     return;
-  const future = phases[index + 1];
+  const future = phases.length > index + 1 ? phases[index + 1] : undefined;
   if (
     phases.length > index + 1 &&
     (future?.start_date !== current.end_date ||
@@ -115,8 +109,10 @@ function currentPhase(schedule: Stripe.SubscriptionSchedule): Phase | undefined 
       !supportsPhase(future))
   )
     return;
-  return current;
+  return { id: schedule.id, endBehavior: schedule.end_behavior, current, future } as const;
 }
+
+type InspectedSchedule = NonNullable<ReturnType<typeof inspectSchedule>>;
 
 function supportsSettings(
   settings: Stripe.Subscription | Stripe.SubscriptionSchedule.DefaultSettings | Phase,
@@ -172,7 +168,7 @@ function supportsPhase(phase: Phase) {
 // @lat: [[stripe#Subscription operations]]
 export function scheduleUpdate(
   current: Phase,
-  change: ScheduleTarget | "cancel" | "resume",
+  change: PhaseTerms | "cancel" | "resume",
 ): Stripe.SubscriptionScheduleUpdateParams {
   const boundary = current.end_date;
   const item = current.items[0];
@@ -209,17 +205,28 @@ export function scheduleUpdate(
 }
 
 // @lat: [[stripe#Subscription operations]]
+export function matchesFinalPhase(
+  { endBehavior, current, future }: InspectedSchedule,
+  cutoff: Date | null,
+) {
+  return (
+    !future &&
+    (cutoff
+      ? endBehavior === "cancel" && cutoff.getTime() === current.end_date * 1000
+      : endBehavior === "release")
+  );
+}
+
+// @lat: [[stripe#Subscription operations]]
 export function matchesFuture(
-  schedule: Stripe.SubscriptionSchedule,
-  target: ScheduleTarget,
+  { endBehavior, current, future }: InspectedSchedule,
+  target: PhaseTerms,
   boundary: number,
 ): boolean {
-  const current = currentPhase(schedule);
-  const future = schedule.phases?.at(-1);
-  if (!current || !future || current === future || current.end_date !== boundary) return false;
+  if (!future || current.end_date !== boundary) return false;
   const price = future.items[0].price;
   return (
-    schedule.end_behavior === "release" &&
+    endBehavior === "release" &&
     future.currency === target.currency &&
     future.metadata?.synza_subscription_id === target.selectionId &&
     future.billing_cycle_anchor === "phase_start" &&
@@ -233,7 +240,7 @@ export function matchesFuture(
   );
 }
 
-function cycleEnd(boundary: number, target: ScheduleTarget) {
+function cycleEnd(boundary: number, target: PhaseTerms) {
   const end = new Date(boundary * 1000);
   const day = end.getUTCDate();
   const months = target.intervalCount * (target.interval === "year" ? 12 : 1);

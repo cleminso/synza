@@ -1,6 +1,8 @@
-/* Resolve the existing payment continuation for a verified unpaid initial invoice. */
-import { Effect, Predicate, Result, Schema } from "effect";
+/* Resolve the existing payment continuation for a verified unpaid subscription invoice. */
+import { Effect, Predicate, Schema } from "effect";
 import type Stripe from "stripe";
+
+import type { StripeAuthenticationAction, SubscriptionPaymentState } from "synza/provider";
 
 import { authenticationAction } from "#payment-method/authentication.ts";
 import { options } from "#setup/protocol.ts";
@@ -11,74 +13,69 @@ export const resolveInvoicePayment = Effect.fnUntraced(function* (
   client: Stripe,
   invoice: Stripe.Invoice,
   stripeCustomerId: string,
-) {
+): Effect.fn.Return<
+  SubscriptionPaymentState<StripeAuthenticationAction>,
+  Effect.Error<ReturnType<typeof currentIntent>>
+> {
   if (invoice?.object !== "invoice" || !validId(invoice.id))
     return yield* invalidResponse("invoice", "invoice identity");
   if (!validId(stripeCustomerId) || id(invoice.customer) !== stripeCustomerId)
     return yield* invalidResponse(invoice.id, "invoice Customer");
-  const intent =
-    invoice.status === "open" ? yield* currentIntent(client, invoice, stripeCustomerId) : undefined;
-  return yield* Effect.fromResult(continuation(invoice, intent));
-});
+  // @lat: [[subscription#Subscription results]]
+  if (invoice.status === "draft") {
+    const error = invoice.last_finalization_error;
+    if (error == null) return pending;
+    if (typeof error.type !== "string" || !error.type.trim())
+      return yield* invalidResponse(invoice.id, "last_finalization_error");
+    return { status: "pending", reason: finalizationReason(invoice) };
+  }
+  if (invoice.status !== "open") return yield* invalidResponse(invoice.id, "open invoice");
+  const intent = yield* currentIntent(client, invoice, stripeCustomerId);
+  switch (intent?.status) {
+    case "processing":
+    case "succeeded":
+    case "requires_capture":
+      return pending;
+    case "requires_confirmation":
+    case "requires_action":
+    case "requires_payment_method":
+    case "canceled":
+    case undefined:
+      break;
+    default:
+      return yield* invalidResponse(invoice.id, "PaymentIntent status");
+  }
 
-// @lat: [[subscription#Subscription results]]
-function continuation(invoice: Stripe.Invoice, intent?: Stripe.PaymentIntent) {
-  return Result.gen(function* () {
-    if (invoice.status === "draft") {
-      const error = invoice.last_finalization_error;
-      if (error == null) return pending;
-      if (typeof error.type !== "string" || !error.type.trim())
-        return yield* Result.fail(invalidResponse(invoice.id, "last_finalization_error"));
-      return { _tag: "FinalizationFailed", reason: finalizationReason(invoice) } as const;
-    }
-    if (invoice.status !== "open")
-      return yield* Result.fail(invalidResponse(invoice.id, "open invoice"));
-    switch (intent?.status) {
-      case "processing":
-      case "succeeded":
-      case "requires_capture":
-        return pending;
-      case "requires_confirmation":
-      case "requires_action":
-      case "requires_payment_method":
-      case "canceled":
-      case undefined:
-        break;
-      default:
-        return yield* Result.fail(invalidResponse(invoice.id, "PaymentIntent status"));
-    }
-
-    // @lat: [[billingApi#Shared representations]]
-    if (
-      intent?.status === "requires_action" &&
-      intent.next_action?.type === "use_stripe_sdk" &&
-      intent.client_secret != null
-    ) {
-      const secret = intent.client_secret;
-      if (typeof secret !== "string" || !secret || /\s/.test(secret))
-        return yield* Result.fail(invalidResponse(invoice.id, "client_secret"));
-      return {
-        _tag: "Authentication",
-        requiredAction: authenticationAction(intent.id, secret),
-      } as const;
-    }
-    const hostedUrl = paymentUrl(invoice.hosted_invoice_url);
-    if (!hostedUrl) return { _tag: "NoContinuation" } as const;
+  // @lat: [[billingApi#Shared representations]]
+  if (
+    intent?.status === "requires_action" &&
+    intent.next_action?.type === "use_stripe_sdk" &&
+    intent.client_secret != null
+  ) {
+    const secret = intent.client_secret;
+    if (typeof secret !== "string" || !secret || /\s/.test(secret))
+      return yield* invalidResponse(invoice.id, "client_secret");
     return {
-      _tag: "HostedInvoice",
-      paymentUrl: hostedUrl,
-      ...(Number.isSafeInteger(invoice.total) && {
-        invoice: {
-          invoiceId: invoice.id,
-          currency: invoice.currency,
-          status: "open" as const,
-          totalAmount: invoice.total,
-          hostedUrl,
-        },
-      }),
-    } as const;
-  });
-}
+      status: "authentication",
+      action: authenticationAction(intent.id, secret),
+    };
+  }
+  const hostedUrl = paymentUrl(invoice.hosted_invoice_url);
+  if (!hostedUrl) return { status: "payment_required" };
+  return {
+    status: "invoice",
+    url: hostedUrl,
+    ...(Number.isSafeInteger(invoice.total) && {
+      invoice: {
+        invoiceId: invoice.id,
+        currency: invoice.currency,
+        status: "open",
+        totalAmount: invoice.total,
+        hostedUrl,
+      },
+    }),
+  };
+});
 
 // @lat: [[stripe#Verification by operation#Invoice evidence]]
 export function finalizationReason(input: unknown) {
@@ -180,4 +177,4 @@ const isInvoicePayment = Schema.is(
   }),
 );
 
-const pending = { _tag: "Pending" } as const;
+const pending = { status: "pending" } as const;

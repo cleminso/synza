@@ -12,11 +12,11 @@ it.effect("draft invoices cannot prompt for payment before finalization", () =>
     const client = stripeClient(() => assert.fail("Draft invoices need no payment lookup"));
     const draft = { status: "draft", payments: undefined, hosted_invoice_url: hostedUrl };
     assert.deepStrictEqual(yield* resolveInvoicePayment(client, invoice(draft), "cus_owner"), {
-      _tag: "Pending",
+      status: "pending",
     });
     const failed = invoice({ ...draft, last_finalization_error: { type: "api_error" } });
     assert.deepStrictEqual(yield* resolveInvoicePayment(client, failed, "cus_owner"), {
-      _tag: "FinalizationFailed",
+      status: "pending",
       reason: "provider",
     });
     const location = invoice({
@@ -25,7 +25,7 @@ it.effect("draft invoices cannot prompt for payment before finalization", () =>
       last_finalization_error: { type: "invalid_request_error", message: "private" },
     });
     assert.deepStrictEqual(yield* resolveInvoicePayment(client, location, "cus_owner"), {
-      _tag: "FinalizationFailed",
+      status: "pending",
       reason: "customer_location",
     });
   }),
@@ -41,8 +41,8 @@ it.effect("prefers expanded SDK authentication over hosted navigation without a 
       invoice({ payments, hosted_invoice_url: hostedUrl }),
       "cus_owner",
     );
-    assert(result._tag === "Authentication");
-    assert.equal(result.requiredAction.clientSecret, intent.client_secret);
+    assert(result.status === "authentication");
+    assert.equal(result.action.clientSecret, intent.client_secret);
   }),
 );
 
@@ -79,8 +79,8 @@ it.effect("continues only the open default payment across invoice payment pages"
     });
     const payments = page([{ ...payment, id: "inpay_old", status: "canceled" }], true);
     const result = yield* resolveInvoicePayment(client, invoice({ payments }), "cus_owner");
-    assert(result._tag === "Authentication");
-    assert.deepEqual(result.requiredAction, {
+    assert(result.status === "authentication");
+    assert.deepEqual(result.action, {
       type: "use_stripe_sdk",
       paymentIntentId: intent.id,
       clientSecret: intent.client_secret,
@@ -95,13 +95,13 @@ it.effect("does not prompt during processing or offer an unusable continuation",
       { ...intent, status: "processing" },
       { hosted_invoice_url: hostedUrl },
     );
-    assert.deepEqual(processing, { _tag: "Pending" });
+    assert.deepEqual(processing, { status: "pending" });
     for (const url of ["http://pay.test", "https://user:password@pay.test", null]) {
       const missing = yield* observe(
         { ...intent, client_secret: null },
         { hosted_invoice_url: url },
       );
-      assert.deepEqual(missing, { _tag: "NoContinuation" });
+      assert.deepEqual(missing, { status: "payment_required" });
     }
   }),
 );
@@ -110,9 +110,9 @@ it.effect("does not prompt during processing or offer an unusable continuation",
 it.effect("keeps hosted navigation independent of summary amounts and payment attempts", () =>
   Effect.gen(function* () {
     const changes = { hosted_invoice_url: hostedUrl, attempted: true };
-    const hosted = { _tag: "HostedInvoice", paymentUrl: hostedUrl } as const;
+    const hosted = { status: "invoice", url: hostedUrl } as const;
     const confirmation = { ...intent, status: "requires_confirmation" };
-    assert.deepStrictEqual(yield* observe(confirmation), { _tag: "NoContinuation" });
+    assert.deepStrictEqual(yield* observe(confirmation), { status: "payment_required" });
     assert.deepStrictEqual(yield* observe(confirmation, changes), {
       ...hosted,
       invoice: {
@@ -131,7 +131,7 @@ it.effect("keeps hosted navigation independent of summary amounts and payment at
     }
     assert.deepStrictEqual(
       yield* observe({ ...intent, status: "requires_payment_method" }, { attempted: true }),
-      { _tag: "NoContinuation" },
+      { status: "payment_required" },
     );
   }),
 );

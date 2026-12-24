@@ -19,7 +19,7 @@ import { errorCode } from "#setup/error.ts";
 import type { StripeFailure } from "#setup/error.ts";
 import { changeProvider } from "#subscription/change.ts";
 import { endProvider } from "#subscription/end.ts";
-import { startProvider } from "#subscription/provider.ts";
+import { startProvider } from "#subscription/start.ts";
 import { upgradeProvider } from "#subscription/upgrade.ts";
 import { webhookRequest } from "#webhook/events.ts";
 
@@ -71,10 +71,10 @@ export function stripe(options: StripeOptions): PaymentProvider<StripeAuthentica
                 ),
               ),
           observations: observations.bind(null, tables),
-          start: startProvider(ctx),
+          ...startProvider(ctx),
           upgrade: upgradeProvider(ctx),
           end: endProvider(ctx),
-          change: changeProvider(ctx),
+          scheduleChange: changeProvider(ctx),
         },
         webhook: (request, notify) => webhookRequest(ctx, webhook, request, notify),
       };

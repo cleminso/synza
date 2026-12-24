@@ -59,7 +59,7 @@ export const invoiceEvent = Effect.fnUntraced(function* (
       : undefined;
   const result = work
     ? yield* processWebhook(db, tables, event, invoiceId, {
-        read: work.read,
+        ...work,
         accept: Effect.fnUntraced(function* (
           tx: JazzTransaction,
           evidence: Effect.Success<typeof work.read>,
@@ -67,7 +67,7 @@ export const invoiceEvent = Effect.fnUntraced(function* (
           const { changed } = yield* work.accept(tx, evidence);
           return { changed, display: yield* project(tx) };
         }),
-      }).pipe(Effect.tapErrorTag(["InvoiceOwnerConflict", "SubscriptionUnknown"], work.restrict))
+      })
     : yield* processWebhook(
         db,
         tables,

@@ -13,7 +13,7 @@ import type { CustomerAssociation, CustomerDeletion, CustomerProvider } from "#s
 import { activateDefaults } from "./defaults.ts";
 import { customerInput, decodeCustomerId, profile } from "./input.ts";
 import type { CustomerIdInput } from "./input.ts";
-import { MissingCustomer, publicCustomer } from "./read.ts";
+import { MissingCustomer, publicCustomer, readCustomerProfile } from "./read.ts";
 import type { Customer } from "./read.ts";
 import type { Observations } from "./subscriptions.ts";
 
@@ -124,11 +124,10 @@ export const acceptCustomer = Effect.fnUntraced(function* (
   mode: "upsert" | "existing",
 ) {
   const { db, tables, catalog } = ctx;
-  const target = tables.synza_customer.where({ customerId: profile.id });
   let found = false;
   const { customer, activated } = yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
-      const previous = Option.getOrUndefined(yield* tx.one(target));
+      const previous = Option.getOrUndefined(yield* readCustomerProfile(tx, tables, profile.id));
       if (found && !previous) return yield* new CustomerConflict({ customerId: profile.id });
       found = previous !== undefined;
 

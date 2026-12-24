@@ -288,6 +288,10 @@ function checkout() {
         });
       case "GET /v1/checkout/sessions/cs_one":
         return Response.json(session);
+      case "GET /v1/subscription_items/si_one":
+        if (state.failItems)
+          return Response.json({ error: { type: "invalid_request_error" } }, { status: 400 });
+        return Response.json({ ...item, subscription: subscription.id });
       case "GET /v1/subscription_items":
         if (state.failItems)
           return Response.json({ error: { type: "invalid_request_error" } }, { status: 400 });

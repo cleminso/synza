@@ -6,31 +6,38 @@ import type { SynzaPlanVersion, SynzaSubscription } from "#jazz/bindings/jazz.ge
 
 import { checkedMappings, findPriceMapping } from "./mappings.ts";
 import type { ReadMappings } from "./mappings.ts";
-import { isPriceList } from "./prices.ts";
+import { isPriceList, sameCycle } from "./prices.ts";
 import type { Price, BillingCycle } from "./prices.ts";
 import { findMatchingVersion } from "./versions.ts";
 import type { Catalog, CatalogEntry, CatalogTables } from "./versions.ts";
 
+export function findEntry(catalog: Catalog, planId: string) {
+  return catalog.entries.find(({ plan }) => plan.id === planId);
+}
+
 // @lat: [[subscription#New subscriptions#Billing cycle selection]]
 export const resolveOffer = Effect.fnUntraced(function* (
   tx: BillingReads,
-  ctx: Defaults & Billing,
+  ctx: Pick<Defaults, "tables"> & Billing,
   input: Choice & { readonly planId: string },
+  entry: CatalogEntry | undefined,
+  mappings?: ReadMappings,
 ) {
   const { planId } = input;
-  const { plan, version } = yield* publishedPlan(tx, ctx, planId);
+  const { plan, version } = yield* publishedPlan(tx, ctx.tables, planId, entry);
   const { prices } = plan;
   if (!prices) return yield* freeOffer(tx, ctx.tables, version);
 
+  const read = mappings ?? ctx.provider.catalog.mappings;
   if (prices[0].interval === "once") {
-    yield* requirePrice(tx, ctx, version, prices, prices[0]);
+    yield* requirePrice(tx, read, version, prices, prices[0]);
     return yield* new InvalidOfferSelection({ planId });
   }
 
   const price = chooseCycle(prices, input);
   if (!price) return yield* new InvalidOfferSelection({ planId });
 
-  const priceId = yield* requirePrice(tx, ctx, version, prices, price);
+  const priceId = yield* requirePrice(tx, read, version, prices, price);
   return { kind: "recurring", version, priceId, ...price } as const;
 });
 
@@ -40,7 +47,8 @@ export const resolvePurchaseOffer = Effect.fnUntraced(function* (
   ctx: Defaults & Billing,
   planId: string,
 ) {
-  const { plan, version } = yield* publishedPlan(tx, ctx, planId);
+  const entry = findEntry(ctx.catalog, planId);
+  const { plan, version } = yield* publishedPlan(tx, ctx.tables, planId, entry);
   const { prices, allowQuantity } = plan;
   if (!prices) return yield* new InvalidOfferSelection({ planId });
 
@@ -64,12 +72,12 @@ export const resolvePurchaseOffer = Effect.fnUntraced(function* (
 });
 
 // @lat: [[subscription#Change the billing cycle]]
-export const resolveCycle = Effect.fnUntraced(function* <A extends Assigned>(
+export const resolveCycle = Effect.fnUntraced(function* (
   tx: BillingReads,
   ctx: Billing,
   assignment: Assigned,
   input: Choice,
-  captured?: A,
+  mappings = ctx.provider.catalog.mappings,
 ) {
   const version = assignment.planVersion;
   if (!isPriceList(version.prices))
@@ -78,11 +86,7 @@ export const resolveCycle = Effect.fnUntraced(function* <A extends Assigned>(
   const price = chooseCycle(version.prices, input);
   if (!price) return yield* new CycleConflict({ planVersionId: version.id });
 
-  if (matchesBillingCycle(assignment, price)) return { kind: "unchanged" } as const;
-  if (captured && matchesTerms(captured, version.id, price))
-    return { kind: "captured", selection: captured } as const;
-
-  const priceId = yield* requirePrice(tx, ctx, version, version.prices, price);
+  const priceId = yield* requirePrice(tx, mappings, version, version.prices, price);
   return { kind: "recurring", version, priceId, ...price } as const;
 });
 
@@ -111,15 +115,15 @@ export function getTerms(
 }
 
 // @lat: [[catalog#Publish and update Plans#Purchase selection]]
-const publishedPlan = Effect.fnUntraced(function* (
+export const publishedPlan = Effect.fnUntraced(function* (
   tx: BillingReads,
-  ctx: Defaults,
+  tables: Tables,
   planId: string,
+  entry: CatalogEntry | undefined,
 ) {
-  const entry = ctx.catalog.entries.find((e) => e.plan.id === planId);
-  if (!entry) return yield* new OfferUnavailable({ planId });
+  if (entry?.plan.id !== planId) return yield* new OfferUnavailable({ planId });
 
-  const match = yield* findMatchingVersion(tx, ctx.tables, entry);
+  const match = yield* findMatchingVersion(tx, tables, entry);
   if (Option.isNone(match)) return yield* new OfferUnavailable({ planId });
 
   return { plan: entry.plan, version: match.value };
@@ -127,18 +131,12 @@ const publishedPlan = Effect.fnUntraced(function* (
 
 const requirePrice = Effect.fnUntraced(function* (
   tx: BillingReads,
-  ctx: Billing,
+  mappings: ReadMappings,
   { id: planVersionId, planId }: Pick<SynzaPlanVersion, "id" | "planId">,
   prices: readonly Price[],
   price: Price,
 ) {
-  const ref = yield* findPriceMapping(
-    tx,
-    planVersionId,
-    prices,
-    price,
-    ctx.provider.catalog.mappings,
-  );
+  const ref = yield* findPriceMapping(tx, planVersionId, prices, price, mappings);
   if (Option.isNone(ref)) return yield* new OfferUnavailable({ planId });
   return ref.value.priceId;
 });
@@ -159,7 +157,7 @@ export const selectFreeOffer = Effect.fnUntraced(function* (
   tables: Tables,
   entry: CatalogEntry | undefined,
 ) {
-  if (!entry || entry.plan.prices) return Option.none();
+  if (!entry || !isFreeEntry(entry)) return Option.none();
 
   const version = yield* findMatchingVersion(tx, tables, entry);
   if (Option.isNone(version)) return Option.none();
@@ -180,42 +178,45 @@ function matchesBillingCycle(row: Assigned, cycle: BillingCycle) {
   return row.billingInterval === cycle.interval && row.billingIntervalCount === cycle.intervalCount;
 }
 
-export function matchesSelection(row: Assigned, input: Choice) {
+export function matchesRequestedCycle(row: Assigned, input: Choice) {
   const { prices } = row.planVersion;
   const choice = isPriceList(prices) ? chooseCycle(prices, input) : undefined;
   return choice !== undefined && matchesBillingCycle(row, choice);
 }
 
-export function matchesTerms(row: Assigned, planVersionId: string, cycle: BillingCycle) {
-  return row.planVersion.id === planVersionId && matchesBillingCycle(row, cycle);
-}
-
-// @lat: [[subscription#Change a Plan#Change timing]]
-export function comparePrices(
-  row: Assigned,
-  target: BillingCycle & { readonly amountCents: string },
+// @lat: [[catalog#Publish and update Plans#Purchase selection]]
+// The assigned cycle belongs to the retained version, not the current declaration.
+export const resolveAssignedPrice = Effect.fnUntraced(function* (
+  tx: BillingReads,
+  version: Assigned["planVersion"],
+  cycle: BillingCycle,
+  mappings: ReadMappings,
 ) {
-  const { prices } = row.planVersion;
-  if (!isPriceList(prices)) return;
-
-  const source = prices.find((p) => p.interval !== "once" && matchesBillingCycle(row, p));
-  if (!source) return;
-
+  const { id: planVersionId, prices, priceCurrency: currency } = version;
+  if (!currency || !isPriceList(prices)) return;
+  const ref = yield* findPriceMapping(tx, planVersionId, prices, cycle, mappings);
+  if (Option.isNone(ref)) return;
+  const price = prices.find((p) => sameCycle(p, cycle));
+  if (!price) return;
   return {
-    sameCycle: matchesBillingCycle(row, target),
-    higherAmount: BigInt(target.amountCents) > BigInt(source.amountCents),
+    planVersionId,
+    currency,
+    priceId: ref.value.priceId,
+    amountCents: price.amountCents,
+    ...cycle,
   };
-}
+});
 
-export function isUnpriced(version: Pick<SynzaPlanVersion, "prices">) {
-  return version.prices === null;
+export function isFreeEntry(entry: CatalogEntry) {
+  return !entry.plan.prices;
 }
 
 export function isFreeVersion(version: Pick<SynzaPlanVersion, "prices" | "priceCurrency">) {
-  return isUnpriced(version) && version.priceCurrency === null;
+  return version.prices === null && version.priceCurrency === null;
 }
 
 export type PurchaseOffer = Effect.Success<ReturnType<typeof resolvePurchaseOffer>>;
+export type RecurringOffer = Effect.Success<ReturnType<typeof resolveCycle>>;
 export type FreeOffer = Effect.Success<ReturnType<typeof freeOffer>>;
 
 type Tables = Pick<CatalogTables, "synza_plan_version" | "synza_plan_feature">;

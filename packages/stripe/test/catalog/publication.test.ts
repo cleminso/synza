@@ -9,7 +9,12 @@ import type { Catalog } from "synza/provider";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 
-import { resolveCycle, resolveOffer } from "../../../synza/src/catalog/offers.ts";
+import {
+  findEntry,
+  matchesRequestedCycle,
+  resolveCycle,
+  resolveOffer,
+} from "../../../synza/src/catalog/offers.ts";
 import { previewCatalog, syncCatalog } from "../../../synza/src/catalog/publication.ts";
 import { acceptVersion, prepareCatalog } from "../../../synza/src/catalog/versions.ts";
 import { free } from "../../../synza/test/customer/free.ts";
@@ -176,25 +181,19 @@ it.effect("interprets retained cycles before reading billing references", () =>
       throw new Error("Unexpected Jazz read");
     };
     const noReads = { one: unexpectedRead, all: unexpectedRead };
-    assert.deepStrictEqual(yield* resolveCycle(noReads, offline, source, { interval: "month" }), {
-      kind: "unchanged",
-    });
+    assert.isTrue(matchesRequestedCycle(source, { interval: "month" }));
     assert.deepInclude(yield* Effect.flip(resolveCycle(noReads, offline, source, {})), {
       _tag: "CycleConflict",
     });
     const captured = { ...source, billingIntervalCount: 3 };
     const requested = { interval: "month", intervalCount: 3 } as const;
-    assert.deepStrictEqual(yield* resolveCycle(noReads, offline, source, requested, captured), {
-      kind: "captured",
-      selection: captured,
-    });
-    assert.deepInclude(yield* Effect.flip(resolveCycle(noReads, offline, source, {}, captured)), {
-      _tag: "CycleConflict",
-    });
+    assert.isTrue(matchesRequestedCycle(captured, requested));
+    assert.isFalse(matchesRequestedCycle(captured, {}));
+    assert.isFalse(matchesRequestedCycle(source, requested));
     yield* syncCatalog(connect(prepareCatalog([{ ...go, group: "other" }], "usd")));
     const [other] = yield* ctx.db.all(app.synza_plan_version.where({ planId: go.id, version: 2n }));
-    const otherVersion = { ...captured, planVersion: other };
-    const target = yield* resolveCycle(ctx.db, ctx, source, requested, otherVersion);
+    assert.notStrictEqual(other.id, planVersion.id);
+    const target = yield* resolveCycle(ctx.db, ctx, source, requested);
     assert.deepInclude(target, { kind: "recurring", priceId: "quarterly", version: planVersion });
   }),
 );
@@ -475,7 +474,12 @@ it.effect("keeps ready cycles selectable and retries only missing choices", () =
     assert("cause" in failed && Redacted.isRedacted(failed.cause));
     assert.deepInclude(Redacted.value(failed.cause), { statusCode: 400 });
     assert.notInclude(JSON.stringify(failed.cause), "Rejected");
-    const monthly = yield* resolveOffer(ctx.db, ctx, { planId: go.id, interval: "month" });
+    const monthly = yield* resolveOffer(
+      ctx.db,
+      ctx,
+      { planId: go.id, interval: "month" },
+      findEntry(ctx.catalog, go.id),
+    );
     assert(monthly.kind === "recurring");
     assert.strictEqual(monthly.priceId, "monthly");
     const preview = yield* previewCatalog(ctx);

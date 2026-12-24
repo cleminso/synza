@@ -171,6 +171,42 @@ it("keeps the Free reservation when an SDK retry refuses End", async () => {
   }
 });
 
+// @lat: [[webhookProcessing#Concurrency and ordering]]
+it("does not dispatch an older Cancel after a competing Cancel was refused", async () => {
+  const { billing, state, calls, jazz, notices, close } = await setupPlanChange();
+  try {
+    await billing.subscribe(direct);
+    const before = await jazz.db.all(app.synza_subscription);
+    const activity = await jazz.db.all(app.synza_activity_log.orderBy("id"));
+    calls.length = notices.length = 0;
+    state.update = async () =>
+      Response.json(
+        { error: { type: "invalid_request_error", code: "parameter_invalid_empty" } },
+        { status: 400 },
+      );
+    let competingFailure: unknown;
+    state.beforeSubscription = async () => {
+      state.beforeSubscription = async () => {};
+      await billing.cancel(current).catch((error: unknown) => {
+        competingFailure = error;
+      });
+    };
+    await expect(billing.cancel(current)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
+    expect(competingFailure).toMatchObject({ code: "CONFLICT" });
+    expect(calls.filter((call) => call.startsWith("POST "))).toEqual([
+      "POST /v1/subscriptions/sub_one",
+    ]);
+    expect(await jazz.db.all(app.synza_subscription)).toEqual(before);
+    expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+      { pendingMutation: null },
+    ]);
+    expect(await jazz.db.all(app.synza_activity_log.orderBy("id"))).toEqual(activity);
+    expect(notices).toEqual([]);
+  } finally {
+    await close();
+  }
+});
+
 // @lat: [[subscription#Cancel and move to Free]]
 it.each(["new", "scheduled"])(
   "releases only a new Free reservation on refusal: %s",

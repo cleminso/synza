@@ -75,6 +75,15 @@ Declaration entry points preserve the same declaration meaning under [[catalog]]
 
 Core owns commercial decisions and local acceptance. Integrations establish provider support, execute authorized changes, verify evidence and reconcile uncertain outcomes. Never substitute a different outcome for an unsupported request.
 
+For paid Subscriptions, distinguish the owner of the decision from the owner of the transaction:
+
+- Core selects the permitted transition and exact terms. It obtains the required authorization and defines reservation and acceptance rules. Local Free activation needs no payment integration.
+- The integration receives authorized intent. It coordinates financial execution or recovery, including any required provider checkpoints. It supplies verified facts to the same Core acceptance operation for a command or a delivery. A delivery does not repeat the command.
+- The integration composes Core acceptance and provider records in one Jazz transaction. Use the supplied transaction for [[webhookProcessing#Receipt and effect acceptance|delivery completion]]. Core determines the commercial consequences. The integration records provider references against that decision.
+- The integration returns the operation-specific outcome to the command, including any accepted change and required interaction. Core maps the public result. Follow [[webhook#Handler execution]] for notification, including when later work fails.
+
+Reservation, provider checkpoints and final acceptance prove different facts. Preserve [[storage#Acceptance composition|atomic changes]] and independently verified restrictions. An external response cannot confirm local acceptance.
+
 Rely on documented provider guarantees for the configured API version and mode. Verify the facts Synza needs to accept a result or recover safely. Add an independent runtime check only when it changes a Synza decision and prevents a concrete business failure.
 
 Catalog continuation follows [[catalogPublication#Continuation and concurrency]]. Customer synchronization and removal follow [[customerLifecycle]] and [[stripe#Customer synchronization]].

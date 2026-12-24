@@ -32,6 +32,7 @@ Exact list totals require all matching IDs.
 
 ### Subscriptions
 
+- [ ] Follow the [Subscription refactor handoff](subscriptionRefactor.md) before Phase 2. Prove the Paid Start and Upgrade design together. The capability checks below do not establish architectural compliance.
 - [x] [Select Free](../packages/synza/src/subscription/operations.ts) through both server APIs, HTTP and the browser SDK. Share [activation](../packages/synza/src/subscription/activation.ts) with Customer defaults. [Local Jazz tests](../packages/synza/test/subscription/free.test.ts) cover preserved consumption, Fresh replacement, rollback and competing Starts.
 - [x] [Start a paid Plan](../packages/stripe/test/subscription/start.test.ts) through Direct or Checkout. Exclude incompatible [currencies](../lat.md/interfaces/stripe.md#currency-changes) across Groups for the same Stripe Customer. [Recover the original payment](../packages/stripe/test/subscription/verification.test.ts) without repeating creation. Commands and [signed deliveries](../packages/stripe/test/subscription/events.test.ts) share activation, grants and Activity. Late deliveries can link the original Invoice after replacement and termination.
 - [x] Verify [Direct and Checkout expiry](../packages/stripe/test/subscription/expiry.test.ts) and independent selection after release. A matching late Direct closure or [delayed Checkout completion](../packages/stripe/test/subscription/events.test.ts) preserves the successor, consumption and Activity.

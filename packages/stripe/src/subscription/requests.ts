@@ -2,16 +2,23 @@
 import { Data, Effect, Redacted } from "effect";
 import Stripe from "stripe";
 
-import type { CheckoutDestinations } from "synza/provider";
+import { SubscriptionUnknown } from "synza/provider";
+import type { CheckoutDestinations, SubscriptionTerms } from "synza/provider";
 
 import { options, stripeError } from "#setup/protocol.ts";
 
-import type { StripeStart } from "./verification.ts";
+export interface StartRequest extends Pick<
+  SubscriptionTerms,
+  "selectionId" | "priceId" | "currency"
+> {
+  readonly customerRef: string;
+  readonly route: "direct" | "checkout";
+}
 
 // @lat: [[stripe#Remote execution and local acceptance]]
 export const createStart = Effect.fnUntraced(function* (
   client: Stripe,
-  start: StripeStart,
+  start: StartRequest,
   destinations?: CheckoutDestinations,
 ) {
   const { selectionId, customerRef: customer, priceId: price, currency, route } = start;
@@ -59,6 +66,41 @@ export const createStart = Effect.fnUntraced(function* (
 });
 
 // @lat: [[stripe#Remote execution and local acceptance]]
+export function createSchedule(client: Stripe, subscriptionId: string, selectionId: string) {
+  return Effect.tryPromise({
+    try: () =>
+      client.subscriptionSchedules.create(
+        { from_subscription: subscriptionId },
+        { ...options, idempotencyKey: `attach:${selectionId}`, maxNetworkRetries: 0 },
+      ),
+    catch: (cause) => unknownOutcome(stripeError(cause)),
+  });
+}
+
+export function updateSchedule(
+  client: Stripe,
+  scheduleId: string,
+  params: Stripe.SubscriptionScheduleUpdateParams,
+  key: string,
+) {
+  return dispatchMutation(
+    client,
+    key,
+    (request) =>
+      client.subscriptionSchedules.update(
+        scheduleId,
+        { ...params, expand: ["subscription"] },
+        { ...request, maxNetworkRetries: 0 },
+      ),
+    ["phases[1][items][0][price]"],
+  ).pipe(Effect.mapError(unknownOutcome));
+}
+
+// @lat: [[boundaries#Failures and diagnostics]]
+export const unknownOutcome = (cause: unknown) =>
+  new SubscriptionUnknown({ cause: Redacted.make(cause) });
+
+// @lat: [[stripe#Remote execution and local acceptance]]
 export function dispatchMutation<A>(
   client: Stripe,
   idempotencyKey: string,
@@ -98,6 +140,7 @@ export function dispatchMutation<A>(
 
 export class StartUnknown extends Data.TaggedError("StartUnknown")<{
   readonly field: string;
+  readonly failureCode?: "PROVIDER_READ" | "INVALID_EVIDENCE" | "ATTRIBUTION";
   readonly blocksActivation?: boolean;
   readonly cause?: Redacted.Redacted<unknown> | undefined;
   readonly sessionId?: string | undefined;

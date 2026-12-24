@@ -20,6 +20,7 @@ export const processWebhook = Effect.fnUntraced(function* <B, F, A = never, E = 
     | ((tx: JazzTransaction) => Effect.Effect<B, F>)
     | {
         read: Effect.Effect<A, E>;
+        rejected?: (evidence: A, error: unknown) => Effect.Effect<void, E>;
         accept: (tx: JazzTransaction, evidence: A) => Effect.Effect<B, F>;
       },
 ) {
@@ -47,7 +48,9 @@ export const processWebhook = Effect.fnUntraced(function* <B, F, A = never, E = 
   const prior = yield* billingTransaction(db, receipt).pipe(Effect.mapError(acceptanceError));
   if (Option.isSome(prior) && prior.value.status === "processed") return Option.none<B>();
   const evidence = yield* work.read.pipe(Effect.onErrorFilter(Cause.findError, recordFailure));
-  return yield* commit((tx) => work.accept(tx, evidence));
+  return yield* commit((tx) => work.accept(tx, evidence)).pipe(
+    Effect.tapError((error) => work.rejected?.(evidence, error) ?? Effect.void),
+  );
 
   function commit(accept: (tx: JazzTransaction) => Effect.Effect<B, F>) {
     return billingTransaction(db, (tx) =>
@@ -145,8 +148,15 @@ function failureCode(error: unknown) {
       case "PaymentMethodConflict":
       case "InvalidPurchase":
         return "ATTRIBUTION";
-      case "PaymentMismatch":
       case "StartUnknown":
+        if (
+          Predicate.hasProperty(error, "failureCode") &&
+          (error.failureCode === "PROVIDER_READ" || error.failureCode === "ATTRIBUTION")
+        )
+          return error.failureCode;
+        return "INVALID_EVIDENCE";
+      case "SubscriptionUnknown":
+      case "PaymentMismatch":
       case "InvalidStripeResponse":
       case "InvalidWebhookPayload":
         return "INVALID_EVIDENCE";

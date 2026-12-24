@@ -1,6 +1,6 @@
 # Core and Stripe implementation review
 
-Start [Phase 2](index.md#phase-2-core-and-stripe-review) after Subscription behavior and provider ownership align with [Lat](../lat.md/lat.md). Review one workflow at a time.
+For Subscription implementation, use the [refactor handoff](subscriptionRefactor.md#fresh-session-prompt). This guide is for the separate read-only [Phase 2 review](index.md#phase-2-core-and-stripe-review) after Subscription behavior and provider ownership align with [Lat](../lat.md/lat.md).
 
 ## Contents
 

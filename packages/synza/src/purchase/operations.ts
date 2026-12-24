@@ -5,6 +5,7 @@ import type { JazzTransaction } from "jazz-tools/effect";
 import { commands } from "#api/commands.ts";
 import { approveCheckout } from "#api/destinations.ts";
 import type { CheckoutDestinations } from "#api/destinations.ts";
+import { PaymentRequired } from "#api/failure.ts";
 import { defineEndpoint } from "#api/http.ts";
 import { defineOperation } from "#api/operation.ts";
 import { resolvePurchaseOffer } from "#catalog/offers.ts";
@@ -20,7 +21,7 @@ import type { BillingContext } from "#setup/context.ts";
 
 import { acceptCommandPayment } from "./acceptance.ts";
 import type { Payment } from "./acceptance.ts";
-import { InvalidPurchaseInput, PaymentRequired, readCommand, readRequest } from "./contracts.ts";
+import { InvalidPurchaseInput, readCommand, readRequest } from "./contracts.ts";
 import { purchaseAgreement, purchaseLimit, purchaseTerms, totalCents } from "./terms.ts";
 import type { PurchaseTerms } from "./terms.ts";
 

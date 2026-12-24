@@ -1,5 +1,5 @@
 /* Translate internal failures at the server boundary without exposing provider data. */
-import { Predicate, Redacted } from "effect";
+import { Data, Predicate, Redacted } from "effect";
 import type { Brand } from "effect";
 
 import { isServerCode, SynzaError } from "./error.ts";
@@ -95,3 +95,5 @@ function errorCode(
   }
   return known(error._tag) ? codes[error._tag] : (providerCode(error) ?? "INTERNAL_ERROR");
 }
+
+export class PaymentRequired extends Data.TaggedError("PaymentRequired")<{ purchaseId?: string }> {}

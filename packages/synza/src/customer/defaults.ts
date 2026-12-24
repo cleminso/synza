@@ -15,7 +15,8 @@ export const activateDefaults = Effect.fnUntraced(function* (
   customerId: string,
   activatedAt: Date,
 ) {
-  const offers = yield* resolveDefaults(tx, { tables, catalog });
-  for (const offer of offers) yield* activateFree(tx, tables, customerId, offer, activatedAt);
+  const ctx = { tables, catalog };
+  const offers = yield* resolveDefaults(tx, ctx);
+  for (const offer of offers) yield* activateFree(ctx, tx, customerId, offer, activatedAt);
   return offers.length > 0;
 });

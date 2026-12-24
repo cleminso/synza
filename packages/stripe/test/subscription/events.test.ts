@@ -392,6 +392,7 @@ it.each([
   "checkout.session.async_payment_succeeded",
   "customer.subscription.created",
   "customer.subscription.updated",
+  "customer.subscription.resumed",
 ])("activates Checkout once from %s and skips reads on replay", async (type) => {
   const { billing, jazz, pay, subscription, event, calls, notices, close } =
     await setupPlanChange();
@@ -481,27 +482,51 @@ it("settles a Direct Start and observes a distinct renewal Invoice", async () =>
 });
 
 // @lat: [[stripe#Remote execution and local acceptance]]
-it("accepts a paid Checkout delivery before the open Session response returns", async () => {
-  const { billing, jazz, state, pay, event, notices, close } = await setupPlanChange();
-  try {
-    notices.length = 0;
-    let status: number | undefined;
-    state.beforeReturn = async () => {
-      pay();
-      status = (await billing.handler(event())).status;
-      await billing.report(usage);
-    };
-    expect(await billing.subscribe(input)).toEqual(accepted);
-    expect(status).toBe(204);
-    expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
-    expect(
-      await jazz.db.all(app.synza_activity_log.where({ kind: "subscription.replaced" })),
-    ).toHaveLength(1);
-    expect(notices).toEqual(["customer.updated"]);
-  } finally {
-    await close();
-  }
-});
+it.each(["eligible", "restricted"])(
+  "preserves Checkout activation before the open Session response returns: %s",
+  async (eligibility) => {
+    const { billing, jazz, state, pay, event, subscription, notices, close } =
+      await setupPlanChange();
+    try {
+      notices.length = 0;
+      let status: number | undefined;
+      const grants = () => jazz.db.all(app.synza_entitlement.orderBy("id"));
+      let consumed: Awaited<ReturnType<typeof grants>> | undefined;
+      state.beforeReturn = async () => {
+        pay();
+        status = (await billing.handler(event())).status;
+        expect(await billing.report(usage)).toEqual({ success: true, consumed: 1n });
+        consumed = await grants();
+        if (eligibility === "restricted") {
+          subscription.status = "unpaid";
+          expect(
+            (await billing.handler(event("customer.subscription.updated", subscription))).status,
+          ).toBe(204);
+        }
+      };
+      expect(await billing.subscribe(input)).toEqual(accepted);
+      expect(status).toBe(204);
+      // @lat: [[webhookProcessing#Concurrency and ordering]]
+      expect(await grants()).toEqual(consumed);
+      if (eligibility === "restricted") {
+        expect((await billing.check(usage)).allowed).toBe(false);
+        expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+          { status: "unpaid" },
+        ]);
+      } else expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
+      expect(
+        await jazz.db.all(app.synza_activity_log.where({ kind: "subscription.replaced" })),
+      ).toHaveLength(1);
+      expect(notices).toEqual(
+        eligibility === "restricted"
+          ? ["customer.updated", "customer.updated"]
+          : ["customer.updated"],
+      );
+    } finally {
+      await close();
+    }
+  },
+);
 
 // @lat: [[webhookProcessing#Receipt and effect acceptance]]
 it("rolls back activation on conflicting Invoice rows and accepts both changes on retry", async () => {
@@ -532,6 +557,27 @@ it("rolls back activation on conflicting Invoice rows and accepts both changes o
     expect(await db.all(rows)).toMatchObject([{ id: original, status: "paid" }]);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 100n });
     expect(notices.sort()).toEqual(["customer.updated", "invoice.updated"]);
+  } finally {
+    await close();
+  }
+});
+
+// @lat: [[webhookProcessing#Failure and continuation]]
+it("distinguishes a provider read failure during Start recovery from invalid evidence", async () => {
+  const { billing, jazz, invoice, subscription, state, event, close } = await setupPlanChange();
+  try {
+    invoice.status = "open";
+    subscription.status = "incomplete";
+    await billing.subscribe({ ...input, forceCheckout: false });
+    state.failSubscription = true;
+    const send = () => billing.handler(event("customer.subscription.updated", subscription));
+    expect((await send()).ok).toBe(false);
+    expect(await jazz.db.all(app.synza_stripe_webhook_event)).toMatchObject([
+      { status: "failed", lastFailureCode: "PROVIDER_READ" },
+    ]);
+    state.failSubscription = false;
+    expect((await send()).status).toBe(204);
+    expect((await billing.check(usage)).balance).toEqual({ remaining: 10n });
   } finally {
     await close();
   }

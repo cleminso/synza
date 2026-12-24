@@ -5,7 +5,7 @@ import { Jazz } from "jazz-tools/effect";
 import { expect } from "vitest";
 
 import { plan } from "synza/catalog";
-import { acceptAgreement, acceptEnd, admitEnd } from "synza/provider";
+import { acceptEnd, acceptAgreement, admitEnd } from "synza/provider";
 import type { AgreementFacts } from "synza/provider";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
@@ -33,7 +33,7 @@ const startPaid = Effect.gen(function* () {
     catalog = prepareCatalog([free], "usd"),
   ) =>
     db.serializableTransaction((tx) =>
-      acceptAgreement(tx, app, catalog, {
+      acceptAgreement({ tables: app, catalog }, tx, {
         customerId: paid.customerId,
         assignmentId: paid.id,
         ...facts,
@@ -95,7 +95,12 @@ it.effect(
       } as const;
       const confirm = (freeVersionId: string, confirmFreeId?: string) =>
         db.serializableTransaction((tx) =>
-          acceptEnd(tx, app, catalog, { ...request, freeVersionId }, { cutoff, confirmFreeId }),
+          acceptEnd(
+            { tables: app, catalog },
+            tx,
+            { ...request, freeVersionId },
+            { cutoff, confirmFreeId },
+          ),
         );
       assert.deepStrictEqual(yield* confirm(version.id), {
         outcome: "scheduled",
@@ -355,6 +360,33 @@ it("activates a Fresh default once and keeps it after late paid evidence", async
     expect(
       await jazz.db.all(app.synza_activity_log.where({ kind: "subscription.activated" })),
     ).toHaveLength(2);
+  } finally {
+    await close();
+  }
+});
+
+// @lat: [[stripe#Verification by operation#Lifecycle changes]]
+it("keeps an explicit cutoff when the bound item cannot be retrieved", async () => {
+  const { billing, jazz, subscription, item, state, event, close } = await setupPlanChange();
+  try {
+    expect(await billing.subscribe(direct)).toEqual(accepted);
+    subscription.items = {
+      ...subscription.items,
+      data: [{ ...item, id: "si_other" }],
+      has_more: true,
+    };
+    subscription.cancel_at = 200;
+    state.failItems = true;
+    expect((await billing.handler(event("customer.subscription.updated", subscription))).ok).toBe(
+      false,
+    );
+    expect((await billing.check(usage)).allowed).toBe(false);
+    expect(await jazz.db.all(app.synza_subscription.where({ endedAt: null }))).toMatchObject([
+      { accessEndsAt: new Date(200_000) },
+    ]);
+    expect(await jazz.db.all(app.synza_stripe_webhook_event)).toMatchObject([
+      { status: "failed", lastFailureCode: "PROVIDER_READ" },
+    ]);
   } finally {
     await close();
   }

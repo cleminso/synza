@@ -6,11 +6,24 @@ import { options } from "#setup/protocol.ts";
 import { id, invalidResponse, read, validId, validPage } from "#setup/read.ts";
 
 import { StartUnknown } from "./requests.ts";
-import type { StripeStart } from "./verification.ts";
+import type { StartRequest } from "./requests.ts";
 
 // @lat: [[stripe#Operation identity and correlation]]
-export const findStart = Effect.fnUntraced(function* (client: Stripe, start: StripeStart) {
-  const { customerRef: customer, selectionId, route, subscriptionId } = start;
+export const findStart = Effect.fnUntraced(function* (
+  client: Stripe,
+  start: StartRequest & {
+    readonly subscriptionId?: string | undefined;
+    readonly sessionId?: string | undefined;
+  },
+  need: "terms" | "invoice" | "payment",
+) {
+  const { customerRef: customer, selectionId, route, subscriptionId, sessionId } = start;
+  if (route === "direct" && subscriptionId)
+    return yield* retrieveSubscription(client, subscriptionId, need);
+  if (sessionId)
+    return yield* read(sessionId, "checkout.sessions.retrieve", () =>
+      client.checkout.sessions.retrieve(sessionId, {}, options),
+    );
   const seen = new Set<string>();
   let match: Stripe.Subscription | Stripe.Checkout.Session | undefined;
   let cursor: string | undefined;
@@ -75,12 +88,6 @@ export function retrieveSubscription(
   );
 }
 
-export function retrieveSession(client: Stripe, sessionId: string) {
-  return read(sessionId, "checkout.sessions.retrieve", () =>
-    client.checkout.sessions.retrieve(sessionId, {}, options),
-  );
-}
-
 export function retrieveInvoice(client: Stripe, invoiceId: string, webhook: boolean) {
   return read(invoiceId, "invoices.retrieve", () =>
     client.invoices.retrieve(
@@ -96,7 +103,7 @@ export const creationInvoice = Effect.fnUntraced(function* (
   client: Stripe,
   subscription: Stripe.Subscription,
   invoiceId: string | undefined,
-  creating: boolean,
+  origin: "creation" | "recovery",
   webhook: boolean,
 ) {
   const latest = subscription.latest_invoice;
@@ -108,9 +115,10 @@ export const creationInvoice = Effect.fnUntraced(function* (
         ? latest
         : yield* retrieveInvoice(client, reference, webhook);
     if (invoice?.id !== reference) return yield* invalidResponse(reference, "Invoice");
-    if (creating || invoiceId || invoice.billing_reason === "subscription_create") return invoice;
+    if (origin === "creation" || invoiceId || invoice.billing_reason === "subscription_create")
+      return invoice;
   }
-  if (creating) return yield* invalidResponse(subscription.id, "creation Invoice");
+  if (origin === "creation") return yield* invalidResponse(subscription.id, "creation Invoice");
 
   // Renewal may have advanced latest_invoice before recovery.
   let match: Stripe.Invoice | undefined;

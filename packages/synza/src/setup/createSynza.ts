@@ -23,8 +23,7 @@ import type { PurchaseKey } from "#purchase/contracts.ts";
 import { purchase } from "#purchase/operations.ts";
 import { getPurchase, listPurchases } from "#purchase/read.ts";
 import type { PurchaseSummary, PurchaseList } from "#purchase/read.ts";
-import { cancel, resume } from "#subscription/commands.ts";
-import { subscribe } from "#subscription/operations.ts";
+import { cancel, resume, subscribe } from "#subscription/operations.ts";
 
 import type { BillingContext } from "./context.ts";
 import { InvalidConfiguration, resolveOptions } from "./options.ts";

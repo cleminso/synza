@@ -84,9 +84,19 @@ it.effect("reads only the selected version's accepted mappings in the caller's t
 
         // @lat: [[subscription#New subscriptions#Billing cycle selection]]
         logicalReads = 0;
-        const subscription = yield* Effect.flip(resolveOffer(reads, ctx, { planId: pack.id }));
+        const subscription = yield* Effect.flip(
+          resolveOffer(reads, ctx, { planId: pack.id }, catalog.entries[0]),
+        );
         assert.deepInclude(subscription, { _tag: "InvalidOfferSelection" });
         assert.strictEqual(logicalReads, 2);
+
+        // @lat: [[catalog#Publish and update Plans#Purchase selection]]
+        logicalReads = 0;
+        const mismatch = yield* Effect.flip(
+          resolveOffer(reads, ctx, { planId: monthly.id }, catalog.entries[1]),
+        );
+        assert.deepInclude(mismatch, { _tag: "OfferUnavailable", planId: monthly.id });
+        assert.strictEqual(logicalReads, 0);
 
         // @lat: [[purchase#Buy a Plan]]
         logicalReads = 0;

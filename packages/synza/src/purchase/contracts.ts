@@ -62,7 +62,6 @@ export type PurchaseResult<Action = PaymentAction> = { readonly purchaseId: stri
     }
 );
 
-export class PaymentRequired extends Data.TaggedError("PaymentRequired")<{ purchaseId?: string }> {}
 export class InvalidPurchaseInput extends Data.TaggedError("InvalidPurchaseInput")<{
   field: "input" | "selection" | "planId" | "quantity" | "destinations";
   cause?: Redacted.Redacted<unknown>;
