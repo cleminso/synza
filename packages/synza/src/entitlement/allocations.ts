@@ -156,8 +156,7 @@ function calculateBalance(
       if (nextResetAt !== null) return yield* invalidAccounting("nextResetAt");
       return { id, customerId, featureId, limit, remaining: balance, period: null };
     }
-    if (limit === null || limit <= 0n || limit > Number.MAX_SAFE_INTEGER)
-      return yield* invalidAccounting("limit");
+    if (limit === null || !isValidMeteredLimit(limit)) return yield* invalidAccounting("limit");
     if (balance === null || balance < 0n || balance > limit)
       return yield* invalidAccounting("balance", "Restore a balance between zero and the limit.");
     if (!anchor) {
@@ -183,6 +182,12 @@ function calculateBalance(
       period: { start, resetAt, resetInterval },
     };
   });
+}
+
+// The limit applies to one metered allocation, not the combined balance.
+// @lat: [[purchase#Grant access or units]]
+export function isValidMeteredLimit(limit: bigint): boolean {
+  return limit > 0n && limit <= Number.MAX_SAFE_INTEGER;
 }
 
 type Tables = Pick<typeof app, "synza_entitlement" | "synza_feature">;

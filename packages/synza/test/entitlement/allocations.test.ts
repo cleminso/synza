@@ -282,6 +282,8 @@ for (const [fields, field] of [
   [{ limit: 10n, balance: 11n }, "balance"],
   [{ limit: 10n, balance: -1n }, "balance"],
   [{ limit: 0n, balance: 0n }, "limit"],
+  [{ limit: -1n, balance: 0n }, "limit"],
+  [{ limit: BigInt(Number.MAX_SAFE_INTEGER) + 1n, balance: 0n }, "limit"],
   [{ limit: 10n, balance: null }, "balance"],
   [{ limit: 10n, balance: 5n, nextResetAt: now }, "nextResetAt"],
   [{ limit: null, balance: 0n }, "balance"],

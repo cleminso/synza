@@ -6,6 +6,7 @@ import type { app, SynzaPlanFeature, SynzaSubscription } from "#jazz/bindings/ja
 import { purchaseLimit } from "#purchase/terms.ts";
 import type { PurchaseTerms } from "#purchase/terms.ts";
 
+import { isValidMeteredLimit } from "./allocations.ts";
 import { firstResetAt } from "./period.ts";
 
 type Tables = Pick<typeof app, "synza_entitlement">;
@@ -25,7 +26,7 @@ export const grantSubscription = Effect.fnUntraced(function* (
       version !== planVersionId ||
       seen.has(featureId) ||
       (limit === null) !== (resetInterval === null) ||
-      (limit !== null && (limit <= 0n || limit > Number.MAX_SAFE_INTEGER))
+      (limit !== null && !isValidMeteredLimit(limit))
     )
       return yield* new InvalidGrant({ planVersionId, featureId });
     seen.add(featureId);
@@ -60,7 +61,7 @@ export const grantPurchase = Effect.fnUntraced(function* (
       inclusion.planVersionId !== planVersionId ||
       seen.has(featureId) ||
       inclusion.resetInterval !== null ||
-      (limit !== null && (limit <= 0n || limit > Number.MAX_SAFE_INTEGER))
+      (limit !== null && !isValidMeteredLimit(limit))
     )
       return yield* new InvalidGrant({ planVersionId, featureId });
     seen.add(featureId);

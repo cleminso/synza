@@ -11,6 +11,7 @@ import { defineOperation } from "#api/operation.ts";
 import { resolvePurchaseOffer } from "#catalog/offers.ts";
 import type { PurchaseOffer } from "#catalog/offers.ts";
 import type { CatalogProvider } from "#catalog/publication.ts";
+import { isValidMeteredLimit } from "#entitlement/allocations.ts";
 import { AcceptanceUnknown, billingTransaction } from "#jazz/billingTransaction.ts";
 import type {
   SynzaCustomer,
@@ -191,7 +192,7 @@ const admitOffer = Effect.fnUntraced(function* (
     (quantity !== 1n && !offer.allowQuantity) ||
     offer.inclusions.some(({ limit }) => {
       const effective = purchaseLimit(limit, quantity);
-      return effective !== null && (effective <= 0n || effective > Number.MAX_SAFE_INTEGER);
+      return effective !== null && !isValidMeteredLimit(effective);
     })
   )
     return yield* new InvalidPurchaseInput({ field: "quantity" });
