@@ -1,6 +1,6 @@
 # Review a Synza change
 
-Select questions for the affected guarantee. For architectural discovery, sketch the smallest correct workflow from [Lat](../lat.md/lat.md) before studying the implementation, history or tests. Tests constrain behavior, not architecture.
+Select questions for the affected guarantee. Compare the [complete workflow](../lat.md/cookbook.md#review-the-complete-workflow) with its approved design. Tests constrain behavior, not architecture.
 
 ## Contents
 

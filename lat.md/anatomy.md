@@ -8,6 +8,8 @@ The operation and domain matrices show how far a change can reach.
 
 - [Server-owned libraries with typed client SDKs](#server-owned-libraries-with-typed-client-sdks)
 - [Synza execution](#synza-execution)
+- [Subscription workflows](#subscription-workflows)
+- [Lifecycle and execution](#lifecycle-and-execution)
 - [Commercial constraints](#commercial-constraints)
 - [Dependency lifetimes](#dependency-lifetimes)
 - [Execution models](#execution-models)
@@ -16,9 +18,7 @@ The operation and domain matrices show how far a change can reach.
 
 ## Server-owned libraries with typed client SDKs
 
-1. The host configures a library inside its server
-2. Synza exposes methods to trusted server code and a selected set of operations over HTTP
-3. Browser needs the public contract, not a copy of the server
+The host configures Synza on the server. The browser needs the public contract, not a copy of the server.
 
 ```text
 Configuration + operation declarations
@@ -56,26 +56,16 @@ Two connections cross the client boundary. At **compile time**, types describe v
 `createSynza` resolves configuration and binds server methods. The runtime opens storage and connects the provider on demand. A trusted call does not make an HTTP request to its own server.
 
 ```text
-Command entry
-  ├── Trusted host → Promise or Effect method
-  │   └── Decode authorized input
-  └── Browser → SDK → HTTP checks
-      └── Decode input → Host authorization
-  ↓
-Billing operation
-  ├── Local work
-  └── Provider request → Verify evidence
-  ↓
-Local acceptance in Jazz
+Trusted host → Promise or Effect → Decode authorized input ──┐
+Browser → SDK → HTTP checks → Decode → Host authorization ───┴→ Shared operation
 
-Stripe webhook
-  ↓
-Verify delivery → Reconcile provider evidence
-  ↓
-Local acceptance in Jazz
+Shared operation → Establish facts → Decide → Check authorization for the actual effect
+  ├── Read → Return summary
+  ├── Local change → Accept in Jazz → Confirm
+  └── Paid Subscription → Follow the paid command sequence below
 ```
 
-The diagram shows paths that change billing state. A local read can return a summary directly. A webhook can confirm work without replaying the command that started it.
+The application coordinates the call. Core owns commercial policy. The integration coordinates paid execution. Jazz confirms local acceptance. Effect expresses execution, dependencies and failures; it adds no business layer.
 
 | Surface           | Example                                         | Caller receives                                  |
 | ----------------- | ----------------------------------------------- | ------------------------------------------------ |
@@ -85,6 +75,50 @@ The diagram shows paths that change billing state. A local read can return a sum
 | Host notification | `customer.updated`                              | A best-effort summary after an accepted change   |
 
 [[billingApi#Execution surfaces]] describes the calls. [[boundaries#Application composition]] explains how Core and the integration share work.
+
+## Subscription workflows
+
+Follow one [[subscription#Subscription command decisions|commercial decision]] through the operation. These sequences show responsibilities, not mandatory functions or separate transactions.
+
+| Selected work | Sequence |
+| --- | --- |
+| Unchanged | Check conflicting work where required → Return without new effects |
+| Local Free | Select and activate in one transaction → Confirm → Notify if changed |
+| Paid Start | Resolve route → Reserve selection and binding → Confirm → Create payment |
+| Immediate Upgrade | Verify source, Schedule and payment support → Reserve replacement and binding → Confirm → Update |
+| Scheduled Change | Verify control and boundary → Reserve → Confirm → Establish Schedule ownership before editing → Verify the edit |
+| Cancel | Verify the agreement and outstanding work → Confirm End without changing the Free selection or withdrawing an applied target |
+| Paid to Free | Reject a conflicting commitment, including an applied target awaiting activation → Confirm End with the authorized Free version |
+| Resume | Identify the confirmed End or Change → Clear or withdraw only permitted intent, or return unchanged |
+| Unfinished payment | Load the original terms and binding → Inspect the original payment or adjustment → Never create a second obligation |
+
+```text
+Paid command → New execution or recovery ─────────────────────┐
+Delivery → Verify signature → Identify original obligation ───┴→ Verify evidence
+  ↓
+One Jazz transaction for acceptance
+  ├── Recheck owner, obligation, competing work and evidence freshness
+  ├── Core accepts commercial effects, grants and required Activity
+  ├── Integration records provider facts and checks Invoice ownership
+  └── Delivery only: complete the receipt with all required effects
+  ↓
+Authority confirms → Notify accepted changes → Return outcome or acknowledge
+```
+
+Use [[boundaries#Provider coordination]] for ownership and [[webhookProcessing#Receipt and effect acceptance]] for unresolved deliveries. An independent restriction or verified reference can survive incomplete evidence without completing the receipt.
+
+## Lifecycle and execution
+
+The command selects work. Evidence can arrive through that command, another operation or a delivery. The origin does not change the commercial rule.
+
+| Evidence | Existing assignment | Target |
+| --- | --- | --- |
+| Payment recovery in progress | Preserve accepted eligibility. Do not restore. | Do not activate. |
+| Verified restriction | Stop access even if replacement payment is unresolved. | Payment alone cannot activate it. |
+| Eligible status with matching source terms | Check cutoff and succession before restoration. Keep consumption and reset anchors. | Verify target application and required payment separately. |
+| Scheduled target applied but not eligible | Cancel can establish End. Resume can clear that End. | Neither withdraws the applied target. Preserve the cutoff on activation. |
+
+See [[subscription#Renewal and payment failure]], [[subscription#Scheduled activation]] and [[stripe#Verification by operation]]. The integration verifies which terms apply. Core decides the consequences for each assignment.
 
 ## Commercial constraints
 

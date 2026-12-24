@@ -19,11 +19,12 @@ Start with [Lat](lat.md/lat.md) for approved behavior and the affected [Todo cap
 
 ## Code changes
 
-- For operation design, use the relevant [cookbook decision](lat.md/cookbook.md). Inspect comparable operations and installed APIs. Consult reference projects for specific questions, not templates. Distinguish protocol pins from tested compatibility.
+- For operation design, start with the owning commercial contract and [workflow](lat.md/anatomy.md). Apply [representation rules](lat.md/architecture/boundaries.md#commercial-representations) and the [cookbook](lat.md/cookbook.md). Inspect comparable operations and installed APIs. Use existing code and reference projects as evidence, not templates. Distinguish protocol pins from tested compatibility.
+- Treat the approved design as acceptance criteria. [Review the complete workflow](lat.md/cookbook.md#review-the-complete-workflow) for architectural compliance separately from commercial correctness. If a guarantee requires a different design, show the conflict and obtain approval before deviating.
 - Group code by business responsibility. Show the workflow first. Start hand-written source files, except tests, with a purpose sentence. Use [selected traits](.agents/README.md) for details. Name IDs by role, amounts by unit and files relative to their folder. Use one domain term per concept.
 - Use [named package APIs](lat.md/interfaces/runtime.md#package-integration-interfaces) across production packages and `synza/effect` for host-facing Effect imports. In Synza and Stripe, use `#folder/file.ts` instead of parent-relative source imports. Keep `./`, fixtures and filesystem paths relative.
 - Before broad restructuring, show what moves or stays, including tests, fixtures, generated files, exports, configuration and links. Move files in the working tree, not the index. Preserve scenarios, assertions, fixture exports and generated data. Update imports, discovery, diagnostics and evidence links together.
-- Inspect the complete diff and affected callers before independent review. Apply relevant [review questions](.agents/review.md). Report confirmed issues and justified exceptions. Moving code alone is not simplification.
+- Inspect the complete diff and affected callers before independent review. Apply relevant [review questions](.agents/review.md). Report confirmed issues and justified exceptions.
 
 ## Testing
 
