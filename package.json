@@ -8,6 +8,7 @@
     "url": "https://github.com/cleminso/synza"
   },
   "workspaces": [
+    "docs",
     "demo/*",
     "packages/*",
     "e2e"
