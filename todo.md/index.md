@@ -6,7 +6,6 @@
 
 - [Business capabilities](#business-capabilities)
 - [Integration capabilities](#integration-capabilities)
-- [Phase 2: Core and Stripe review](#phase-2-core-and-stripe-review)
 - [Work method](#work-method)
 
 ## Business capabilities
@@ -32,7 +31,7 @@ Exact list totals require all matching IDs.
 
 ### Subscriptions
 
-- [ ] Follow the [Subscription refactor handoff](subscriptionRefactor.md) before Phase 2. Prove the Paid Start and Upgrade design together. The capability checks below do not establish architectural compliance.
+- [ ] [Review Paid Start and Upgrade together](../lat.md/cookbook.md#review-the-complete-workflow). Check architectural compliance separately from commercial outcomes.
 - [x] [Select Free](../packages/synza/src/subscription/operations.ts) through both server APIs, HTTP and the browser SDK. Share [activation](../packages/synza/src/subscription/activation.ts) with Customer defaults. [Local Jazz tests](../packages/synza/test/subscription/free.test.ts) cover preserved consumption, Fresh replacement, rollback and competing Starts.
 - [x] [Start a paid Plan](../packages/stripe/test/subscription/start.test.ts) through Direct or Checkout. Exclude incompatible [currencies](../lat.md/interfaces/stripe.md#currency-changes) across Groups for the same Stripe Customer. [Recover the original payment](../packages/stripe/test/subscription/verification.test.ts) without repeating creation. Commands and [signed deliveries](../packages/stripe/test/subscription/events.test.ts) share activation, grants and Activity. Late deliveries can link the original Invoice after replacement and termination.
 - [x] Verify [Direct and Checkout expiry](../packages/stripe/test/subscription/expiry.test.ts) and independent selection after release. A matching late Direct closure or [delayed Checkout completion](../packages/stripe/test/subscription/events.test.ts) preserves the successor, consumption and Activity.
@@ -47,7 +46,7 @@ Exact list totals require all matching IDs.
 - [x] [Recover upgrade anchors and Resume](../packages/stripe/test/subscription/upgrade.test.ts) without extending source access. Verify [all item pages](../packages/stripe/test/subscription/agreement.test.ts) and [distinct Checkout deliveries](../packages/stripe/test/subscription/events.test.ts). Keep uncertain mutations reserved after SDK retries.
 - [ ] Verify remaining [uncertain outcomes](../lat.md/domain/subscription.md#pending-payments-and-unknown-outcomes) across lost responses, competing commands, stale deliveries and Customer ID reuse. Delayed payments must not activate a successor or reopen closed work.
 
-Local checks use Jazz and a Stripe SDK transport double. [Provider observations](stripeAudit.md) do not establish live Synza behavior. Isolated Stripe checks did not reproduce unpaid application after a pause.
+Local checks use Jazz and a Stripe SDK transport double. Isolated Stripe checks did not reproduce unpaid application after a pause. They do not verify live Synza behavior.
 
 #### Stripe verification
 
@@ -127,7 +126,7 @@ Use the [configured API and webhook versions](../lat.md/interfaces/stripe.md#int
 ### Stripe
 
 - [x] Bind the client and webhook secret. Keep display observations separate from payment evidence.
-- [ ] Use the [Stripe audit](stripeAudit.md) for unresolved provider assumptions. Require a named operation and missing evidence before adding Charge events.
+- [ ] Before adding Charge events, identify the operation and the evidence it lacks.
 - [ ] Support [independent payment preparation](../lat.md/domain/purchase.md#payment-interaction) for a linked Customer. Verify first-card setup, mandates, off-session use and default changes with and without a Subscription override.
 - [ ] Expose [Customer Portal](../lat.md/journeys/openCustomerPortal.md) through both server APIs and HTTP. Handle competing first use. Verify authorization, return URLs and independent sessions on retry.
 - [ ] Verify Portal sessions, payment preferences and automatic card updates against live Stripe. Reassess the Direct card-only restriction if payment types or settlement rules change.
@@ -164,10 +163,6 @@ Chrome checks used local endpoints for same-origin and cross-origin cookies. The
 - [ ] Restrict [simulation](../lat.md/interfaces/simulation.md) to authorized, explicitly enabled, isolated test calls. Create a test Customer with billing time set before defaults. Support read-only clock inspection.
 - [ ] Accept only the confirmed target. Keep billing time separate from operational time. Recover interrupted advances on the original Stripe test clock.
 - [ ] Verify rejected calls, lifecycle changes and lazy resets. Clock readiness alone is insufficient.
-
-## Phase 2: Core and Stripe review
-
-- [ ] After Subscription behavior and provider ownership align with Lat, run the [implementation review](implementationReview.md). Record confirmed gaps under the owning capability.
 
 ## Work method
 
