@@ -175,14 +175,15 @@ const store = Effect.fnUntraced(function* (
   const catalog = prepareCatalog(plans, "usd");
   const context = (db: JazzDb, stripe = client) => {
     const resources = { db, tables: app, stripe, catalog };
+    const publication = catalogProvider(resources);
     return {
       db,
       tables: app,
       catalog,
       provider: {
-        catalog: catalogProvider(resources),
+        catalog: publication,
         subscription: localSubscriptions,
-        purchase: purchaseProvider(resources),
+        purchase: purchaseProvider({ ...resources, mappings: publication.mappings }),
       },
       destinations: { approvedReturnOrigins: ["https://shop.test"], returnUrlBase: undefined },
     } as const;
@@ -216,6 +217,7 @@ const store = Effect.fnUntraced(function* (
         tables: app,
         stripe: client,
         db: options.database ?? db,
+        mappings: ctx.provider.catalog.mappings,
         catalog,
       },
       { secret, livemode: false, account: "acct_shop" },

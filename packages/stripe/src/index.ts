@@ -49,9 +49,16 @@ export function stripe(options: StripeOptions): PaymentProvider<StripeAuthentica
     destination: `${account}:${livemode ? "live" : "test"}`,
     connect(db, tables, catalog) {
       if (!isStripeApp(tables)) throw new Error("Expected the Stripe billing app");
-      const ctx: StripeContext = { db, tables, stripe: client, catalog };
+      const publication = catalogProvider({ db, tables, stripe: client });
+      const ctx: StripeContext = {
+        db,
+        tables,
+        stripe: client,
+        catalog,
+        mappings: publication.mappings,
+      };
       return {
-        catalog: catalogProvider(ctx),
+        catalog: publication,
         customer: customerProvider(ctx),
         invoices: invoices.bind(null, tables),
         paymentMethods: paymentMethods.bind(null, tables),
@@ -71,9 +78,9 @@ export function stripe(options: StripeOptions): PaymentProvider<StripeAuthentica
                 ),
               ),
           observations: observations.bind(null, tables),
-          ...startProvider(ctx),
+          start: startProvider(ctx),
           upgrade: upgradeProvider(ctx),
-          end: endProvider(ctx),
+          renew: endProvider(ctx),
           scheduleChange: changeProvider(ctx),
         },
         webhook: (request, notify) => webhookRequest(ctx, webhook, request, notify),

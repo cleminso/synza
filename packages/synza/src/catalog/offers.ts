@@ -6,7 +6,7 @@ import type { SynzaPlanVersion, SynzaSubscription } from "#jazz/bindings/jazz.ge
 
 import { checkedMappings, findPriceMapping } from "./mappings.ts";
 import type { ReadMappings } from "./mappings.ts";
-import { isPriceList, sameCycle } from "./prices.ts";
+import { isPriceList } from "./prices.ts";
 import type { Price, BillingCycle } from "./prices.ts";
 import { findMatchingVersion } from "./versions.ts";
 import type { Catalog, CatalogEntry, CatalogTables } from "./versions.ts";
@@ -38,7 +38,7 @@ export const resolveOffer = Effect.fnUntraced(function* (
   if (!price) return yield* new InvalidOfferSelection({ planId });
 
   const priceId = yield* requirePrice(tx, read, version, prices, price);
-  return { kind: "recurring", version, priceId, ...price } as const;
+  return yield* recurringOffer(version, price, priceId);
 });
 
 // @lat: [[purchase#Buy a Plan]]
@@ -87,8 +87,32 @@ export const resolveCycle = Effect.fnUntraced(function* (
   if (!price) return yield* new CycleConflict({ planVersionId: version.id });
 
   const priceId = yield* requirePrice(tx, mappings, version, version.prices, price);
-  return { kind: "recurring", version, priceId, ...price } as const;
+  return yield* recurringOffer(version, price, priceId);
 });
+
+// @lat: [[catalog#Actions]]
+function recurringOffer<V extends Assigned["planVersion"]>(
+  version: V,
+  price: Extract<Price, BillingCycle>,
+  priceId: string,
+) {
+  const currency = version.priceCurrency;
+  if (!currency) return Effect.fail(new InvalidPlanPrices({ planVersionId: version.id }));
+  return Effect.succeed({
+    kind: "recurring",
+    version,
+    ...recurringPrice(version.id, currency, price, priceId),
+  } as const);
+}
+
+function recurringPrice(
+  planVersionId: string,
+  currency: RecurringPrice["currency"],
+  { interval, intervalCount, amountCents }: Extract<Price, BillingCycle>,
+  priceId: string,
+): RecurringPrice {
+  return { planVersionId, currency, priceId, interval, intervalCount, amountCents };
+}
 
 // @lat: [[catalog#Choose default Plans]]
 export function resolveDefault(tx: BillingReads, ctx: Defaults, group: string) {
@@ -196,15 +220,9 @@ export const resolveAssignedPrice = Effect.fnUntraced(function* (
   if (!currency || !isPriceList(prices)) return;
   const ref = yield* findPriceMapping(tx, planVersionId, prices, cycle, mappings);
   if (Option.isNone(ref)) return;
-  const price = prices.find((p) => sameCycle(p, cycle));
+  const price = chooseCycle(prices, cycle);
   if (!price) return;
-  return {
-    planVersionId,
-    currency,
-    priceId: ref.value.priceId,
-    amountCents: price.amountCents,
-    ...cycle,
-  };
+  return recurringPrice(planVersionId, currency, price, ref.value.priceId);
 });
 
 export function isFreeEntry(entry: CatalogEntry) {
@@ -216,6 +234,11 @@ export function isFreeVersion(version: Pick<SynzaPlanVersion, "prices" | "priceC
 }
 
 export type PurchaseOffer = Effect.Success<ReturnType<typeof resolvePurchaseOffer>>;
+export interface RecurringPrice extends Extract<Price, BillingCycle> {
+  readonly planVersionId: string;
+  readonly currency: NonNullable<SynzaPlanVersion["priceCurrency"]>;
+  readonly priceId: string;
+}
 export type RecurringOffer = Effect.Success<ReturnType<typeof resolveCycle>>;
 export type FreeOffer = Effect.Success<ReturnType<typeof freeOffer>>;
 

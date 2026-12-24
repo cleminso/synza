@@ -24,6 +24,34 @@ const assigned = {
 };
 
 // @lat: [[customer#Customer summaries]]
+it.effect("never reports a partial applied billing cycle on Get or List", () =>
+  Effect.gen(function* () {
+    const db = yield* database;
+    const paid = plan({ id: "pro", prices: [{ amount: 2, interval: "month" }] });
+    const catalog = prepareCatalog([paid], "usd");
+    const { planVersionId } = yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
+    const { id: customerId } = yield* saveCustomer(db, app, { id: "org" });
+    const row = yield* db.serializableTransaction((tx) =>
+      tx.insert(app.synza_subscription, {
+        customerId,
+        planVersionId,
+        phase: "accepted",
+        activatedAt: new Date(0),
+        eligibility: "eligible",
+        billingInterval: "month",
+      }),
+    );
+    const ctx = customerReadContext(db, app);
+    assert.strictEqual(
+      (yield* Effect.flip(getCustomer(ctx, { id: "org" })))._tag,
+      "InvalidSubscription",
+    );
+    assert.strictEqual((yield* Effect.flip(listCustomers(ctx)))._tag, "InvalidSubscription");
+    assert.deepStrictEqual(yield* db.all(app.synza_subscription), [row]);
+  }),
+);
+
+// @lat: [[customer#Customer summaries]]
 it.effect("get and list show the same effective allowance without writing a reset", () =>
   Effect.gen(function* () {
     const db = yield* database;

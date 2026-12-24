@@ -51,8 +51,7 @@ it.effect(
     Effect.gen(function* () {
       const { paid } = yield* startPaid;
       const request = {
-        customerId: paid.customerId,
-        assignmentId: paid.id,
+        source: paid,
         action: "resume",
       } as const;
       assert.strictEqual(yield* admitEnd(request, paid, undefined), "noop");
@@ -69,7 +68,7 @@ it.effect(
         yield* admitEnd(request, { ...paid, accessEndsAt: new Date(200_000) }, undefined),
         "verify",
       );
-      const stale = { ...request, assignmentId: "different" };
+      const stale = { ...request, source: { ...paid, id: "different" } };
       assert.strictEqual(
         (yield* Effect.flip(admitEnd(stale, paid, undefined)))._tag,
         "SubscriptionConflict",
@@ -88,8 +87,7 @@ it.effect(
       const cutoff = new Date(4_000_000_000_000);
       yield* accept({ cutoff });
       const request = {
-        customerId: paid.customerId,
-        assignmentId: paid.id,
+        source: paid,
         action: "cancel",
         freeVersionId: version.id,
       } as const;
@@ -99,7 +97,9 @@ it.effect(
             { tables: app, catalog },
             tx,
             { ...request, freeVersionId },
-            { cutoff, confirmFreeId },
+            { cutoff },
+            undefined,
+            confirmFreeId,
           ),
         );
       assert.deepStrictEqual(yield* confirm(version.id), {
@@ -139,7 +139,7 @@ it.effect.each([null, new Date(4_000_000_000_000)])(
         { ...paid, accessEndsAt: cutoff, eligibility: "ineligible" },
       ]);
       assert.isFalse((yield* check).allowed);
-      yield* accept({ eligibility: "eligible" });
+      yield* accept({ condition: "active" });
       assert.deepStrictEqual((yield* check).balance, { remaining: 99n });
       assert.deepStrictEqual(yield* db.all(app.synza_entitlement.orderBy("id")), grants);
     }),
@@ -205,7 +205,7 @@ it.effect(
       assert.deepInclude(scheduled[0], { id: selected.id, boundaryAt: cutoff });
       yield* accept({ terminated: true }, other);
       yield* report;
-      assert.deepStrictEqual(yield* accept({ eligibility: "eligible", cutoff: null }), {
+      assert.deepStrictEqual(yield* accept({ condition: "active", cutoff: null }), {
         changed: undefined,
       });
       const current = yield* db.all(

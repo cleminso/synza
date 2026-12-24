@@ -1320,6 +1320,30 @@ it.each(["resume", "recover", "terminate", "detached", "lost"])(
 );
 
 // @lat: [[subscription#Scheduled activation]]
+it("Cancel confirms a lost edit without granting the applied active target", async () => {
+  const { billing, control, advance, apply, schedule, jazz, grants, writes, remote } =
+    await setup();
+  const [source] = await jazz.db.all(current);
+  const before = await grants();
+  control.loseEdit = true;
+  await expect(billing.subscribe(annual)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
+  control.loseEdit = false;
+  const id = schedule.phases[1].metadata.synza_subscription_id;
+  advance();
+  apply();
+  expect(remote.status).toBe("active");
+  expect(await billing.cancel(go)).toEqual({ status: "scheduled" });
+  expect(remote.cancel_at).toBeGreaterThan(0);
+  const accessEndsAt = new Date(remote.cancel_at! * 1000);
+  expect(await jazz.db.all(current)).toEqual([{ ...source, accessEndsAt }]);
+  expect(await jazz.db.all(future)).toMatchObject([{ id, activatedAt: null }]);
+  expect(await grants()).toEqual(before);
+  expect(await billing.subscribe(annual)).toEqual(accepted);
+  expect(await jazz.db.all(current)).toMatchObject([{ id, accessEndsAt }]);
+  expect(writes()).toEqual([attach, edit, edit]);
+});
+
+// @lat: [[subscription#Scheduled activation]]
 it("verifies a lost paid edit before Cancel and retains the applied target", async () => {
   const { billing, control, remote, advance, apply, schedule, jazz, writes, notices } =
     await setup();

@@ -61,7 +61,9 @@ interface ProviderOperations<Action extends PaymentAction, E extends Failure> {
   readonly webhook: (request: Request, notify: Notify) => Effect.Effect<void, E>;
 }
 
-export interface SubscriptionOperations<Action, E> extends Partial<StartProvider<Action, E>> {
+export interface SubscriptionOperations<Action, E> {
+  readonly renew?: EndProvider<E>;
+  readonly start?: StartProvider<Action, E>;
   /** Report unresolved execution only. Core owns current-Plan admission. */
   readonly hasConflictingExecution?: (
     tx: JazzTransaction,
@@ -69,7 +71,6 @@ export interface SubscriptionOperations<Action, E> extends Partial<StartProvider
   ) => Effect.Effect<boolean, E>;
   readonly upgrade?: UpgradeProvider<Action, E>;
   readonly scheduleChange?: ChangeProvider<E>;
-  readonly end?: EndProvider<E>;
 }
 
 export interface CustomerAssociation {
@@ -99,12 +100,10 @@ export interface CustomerProvider<E extends Failure = Failure> extends CustomerD
 export type { PurchaseProvider, PaymentRoute } from "#purchase/operations.ts";
 export type {
   StartProvider,
-  StartRoute,
-  StartResult,
+  PaymentOutcome,
+  UpgradeOutcome,
+  PaymentInteraction,
   UpgradeProvider,
-  UpgradeResult,
-  PaidChange,
-  ChangeRequest,
   ChangeProvider,
   EndRequest,
   EndProvider,
@@ -112,32 +111,33 @@ export type {
 } from "#subscription/contracts.ts";
 export {
   resolveTerms,
-  readScheduledChange,
-  changeMappings,
+  resolveChange,
+  resolveScheduledChange,
   commercialFields,
   type SubscriptionWithVersion,
-  type SubscriptionTerms,
+  type PricedSubscription,
+  type VersionedSubscription,
 } from "#subscription/terms.ts";
-export { readStart, acceptStart } from "#subscription/activation.ts";
+export type { RecurringPrice } from "#catalog/offers.ts";
+export { reserveStart, readStart, acceptStart } from "#subscription/activation.ts";
+export { acceptAgreement, independentFacts, type AgreementFacts } from "#subscription/agreement.ts";
 export {
-  acceptAgreement,
   admitEnd,
+  reconcileEnd,
+  checkpointEnd,
+  endAfterUpgrade,
   reserveEnd,
   acceptEnd,
-  type AgreementFacts,
-} from "#subscription/agreement.ts";
+} from "#subscription/renewal.ts";
 export {
   reserveChange,
   refuseChange,
   acceptUpgrade,
   acceptChange,
-  type ReplacementEvidence,
+  type ScheduledChange,
+  type AdjustmentEvidence,
 } from "#subscription/change.ts";
-export {
-  SubscriptionConflict,
-  SubscriptionUnknown,
-  type SubscriptionPaymentState,
-} from "#subscription/contracts.ts";
+export { SubscriptionConflict, SubscriptionUnknown } from "#subscription/contracts.ts";
 export type { ServerErrorCode as SynzaErrorCode } from "#api/error.ts";
 export type { Notify } from "#api/notifications.ts";
 export { billingTransaction, AcceptanceUnknown } from "#jazz/billingTransaction.ts";

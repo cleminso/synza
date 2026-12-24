@@ -2,7 +2,7 @@
 import { Effect, Predicate, Schema } from "effect";
 import type Stripe from "stripe";
 
-import type { StripeAuthenticationAction, SubscriptionPaymentState } from "synza/provider";
+import type { StripeAuthenticationAction, PaymentInteraction } from "synza/provider";
 
 import { authenticationAction } from "#payment-method/authentication.ts";
 import { options } from "#setup/protocol.ts";
@@ -14,7 +14,7 @@ export const resolveInvoicePayment = Effect.fnUntraced(function* (
   invoice: Stripe.Invoice,
   stripeCustomerId: string,
 ): Effect.fn.Return<
-  SubscriptionPaymentState<StripeAuthenticationAction>,
+  PaymentInteraction<StripeAuthenticationAction>,
   Effect.Error<ReturnType<typeof currentIntent>>
 > {
   if (invoice?.object !== "invoice" || !validId(invoice.id))

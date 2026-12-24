@@ -1,13 +1,13 @@
 /* Define Subscription command inputs, results and shared failures. */
 import { Data, Effect, Schema } from "effect";
-import type { Redacted } from "effect";
-import type { JazzTransaction } from "jazz-tools/effect";
+import type { Redacted, Result } from "effect";
 
 import type { CheckoutDestinations } from "#api/destinations.ts";
-import type { SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
-import type { CustomerAssociation, PaymentAction } from "#setup/provider.ts";
+import type { RecurringPrice } from "#catalog/offers.ts";
+import type { SynzaCustomer, SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
+import type { PaymentAction } from "#setup/provider.ts";
 
-import type { RecurringTerms, SubscriptionTerms, SubscriptionWithVersion } from "./terms.ts";
+import type { PricedSubscription, VersionedSubscription } from "./terms.ts";
 
 // @lat: [[subscription#New subscriptions#Billing cycle selection]]
 const fields = {
@@ -77,13 +77,6 @@ export type SubscribeResult<Action = PaymentAction> =
       readonly requiredAction: Action;
     };
 
-export type SubscriptionPaymentState<A> =
-  | { status: "active" | "closed" | "payment_required" }
-  | { status: "pending"; reason?: Extract<SubscribeResult, { status: "pending" }>["reason"] }
-  | { status: "checkout"; url: string; destinations: CheckoutDestinations }
-  | { status: "invoice"; url: string; invoice?: InteractionInvoice | undefined }
-  | { status: "authentication"; action: A };
-
 export class SubscriptionConflict extends Data.TaggedError("SubscriptionConflict")<{
   planId?: string;
   selectionId?: string;
@@ -109,48 +102,9 @@ function decoder<A>(schema: Schema.Decoder<A>) {
   return (raw: unknown) =>
     decode(raw).pipe(Effect.mapError((cause) => new InvalidSubscriptionInput({ cause })));
 }
-
-/** Active confirms the original Start, not the assignment's current eligibility. */
-export interface StartResult<A> {
-  readonly state: SubscriptionPaymentState<A>;
-  readonly changed: string | undefined;
-}
-export interface StartRoute extends CustomerAssociation {
-  readonly route: "direct" | "checkout";
-}
-
-/** The inner Effect runs only after the authority accepts this attempt. */
-export interface StartProvider<A, E> {
-  readonly route: (
-    tx: JazzTransaction,
-    customer: SynzaCustomer,
-    forceCheckout: boolean,
-  ) => Effect.Effect<StartRoute | { resolve: Effect.Effect<StartRoute, E> }, E>;
-  readonly reserveStart: (
-    tx: JazzTransaction,
-    terms: SubscriptionTerms,
-    route: StartRoute,
-    destinations: CheckoutDestinations | undefined,
-    obligations: readonly SubscriptionWithVersion[],
-  ) => Effect.Effect<Effect.Effect<StartResult<A>, E>, E>;
-  readonly inspectStart: (
-    tx: JazzTransaction,
-    terms: SubscriptionTerms,
-  ) => Effect.Effect<Effect.Effect<StartResult<A>, E>, E>;
-}
-export interface PaidChange {
-  readonly source: SubscriptionTerms;
-  readonly target: RecurringTerms | SubscriptionTerms;
-}
-export interface ChangeRequest extends PaidChange {
-  readonly cutoff: Date | null;
-  readonly previous: SubscriptionTerms | { readonly selectionId: string } | undefined;
-  readonly boundary: Date | null | undefined;
-}
 export interface EndRequest {
   readonly action: "cancel" | "resume";
-  readonly customerId: string;
-  readonly assignmentId: string;
+  readonly source: SynzaSubscription;
   readonly freeVersionId?: string | undefined;
   readonly scheduledChangeId?: string | undefined;
 }
@@ -161,22 +115,52 @@ export interface RenewalResult<E> {
   readonly changed?: string | undefined;
   readonly failure?: E | undefined;
 }
-export interface UpgradeResult<A, E> {
-  readonly changed?: string | undefined;
-  readonly payment: Effect.Effect<SubscriptionPaymentState<A>, E>;
+
+export type PaymentInteraction<A> =
+  | { status: "payment_required" }
+  | { status: "pending"; reason?: Extract<SubscribeResult, { status: "pending" }>["reason"] }
+  | { status: "checkout"; url: string; destinations: CheckoutDestinations }
+  | { status: "invoice"; url: string; invoice?: InteractionInvoice | undefined }
+  | { status: "authentication"; action: A };
+
+// @lat: [[webhook#Handler execution]]
+export interface PaymentOutcome<A, E> {
+  readonly changed: string | undefined;
+  readonly result: Result.Result<"accepted" | PaymentInteraction<A>, E>;
 }
+
+// @lat: [[webhook#When handlers run]]
+// A confirmed restriction must be reported before reading the adjustment interaction.
+export type UpgradeOutcome<A, E> =
+  | PaymentOutcome<A, E>
+  | {
+      readonly changed: string;
+      readonly readInteraction: Effect.Effect<PaymentInteraction<A>, E>;
+    };
+
+export type StartProvider<A, E> = (
+  customer: SynzaCustomer,
+  source: VersionedSubscription | undefined,
+  price: RecurringPrice,
+  pendingId: string | undefined,
+  forceCheckout: boolean,
+  destinations: CheckoutDestinations | undefined,
+) => Effect.Effect<PaymentOutcome<A, E>, E>;
+
 export type UpgradeProvider<A, E> = (
-  tx: JazzTransaction,
-  request: PaidChange,
-  current: SubscriptionWithVersion,
-) => Effect.Effect<Effect.Effect<UpgradeResult<A, E>, E>, E>;
+  source: VersionedSubscription,
+  sourcePrice: RecurringPrice,
+  target: RecurringPrice,
+  pending: VersionedSubscription | undefined,
+) => Effect.Effect<UpgradeOutcome<A, E>, E>;
+
 export type ChangeProvider<E> = (
-  tx: JazzTransaction,
-  request: ChangeRequest,
-  current: SubscriptionWithVersion,
-) => Effect.Effect<Effect.Effect<RenewalResult<E>, E>, E>;
-export type EndProvider<E> = (
-  tx: JazzTransaction,
-  request: EndRequest,
-  current: SubscriptionWithVersion,
-) => Effect.Effect<Effect.Effect<RenewalResult<E>, E>, E>;
+  source: VersionedSubscription,
+  sourcePrice: RecurringPrice,
+  target: RecurringPrice,
+  previousId: string | undefined,
+  prior: PricedSubscription | undefined,
+  existing: VersionedSubscription | undefined,
+) => Effect.Effect<RenewalResult<E>, E>;
+
+export type EndProvider<E> = (request: EndRequest) => Effect.Effect<RenewalResult<E>, E>;

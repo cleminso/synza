@@ -4,6 +4,7 @@ import type { JazzDb } from "jazz-tools/effect";
 
 import { billingTransaction } from "synza/provider";
 
+import { catalogProvider } from "#catalog/publication.ts";
 import { customerProvider, syncCustomer } from "#customer/provider.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
@@ -302,6 +303,7 @@ const observed = Effect.fnUntraced(function* (provided?: JazzDb) {
         tables: app,
         stripe,
         catalog: { currency: "usd", entries: [] },
+        mappings: catalogProvider({ db: storage, tables: app, stripe }).mappings,
       },
       webhook,
       new Request("https://shop.test/synza/webhook", {

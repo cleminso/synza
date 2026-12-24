@@ -3,25 +3,25 @@ import { Data, Effect, Redacted } from "effect";
 import Stripe from "stripe";
 
 import { SubscriptionUnknown } from "synza/provider";
-import type { CheckoutDestinations, SubscriptionTerms } from "synza/provider";
+import type { CheckoutDestinations, RecurringPrice } from "synza/provider";
 
 import { options, stripeError } from "#setup/protocol.ts";
 
-export interface StartRequest extends Pick<
-  SubscriptionTerms,
-  "selectionId" | "priceId" | "currency"
-> {
-  readonly customerRef: string;
-  readonly route: "direct" | "checkout";
-}
+import type { StartBinding } from "./start.ts";
 
 // @lat: [[stripe#Remote execution and local acceptance]]
 export const createStart = Effect.fnUntraced(function* (
   client: Stripe,
-  start: StartRequest,
+  binding: StartBinding,
+  selected: RecurringPrice,
   destinations?: CheckoutDestinations,
 ) {
-  const { selectionId, customerRef: customer, priceId: price, currency, route } = start;
+  const {
+    id: selectionId,
+    paymentRoute: route,
+    stripeCustomerMapping: { stripeCustomerId: customer },
+  } = binding;
+  const { priceId: price, currency } = selected;
   const metadata = { synza_subscription_id: selectionId };
   if (route === "checkout" && !destinations)
     return yield* new StartUnknown({ field: "Checkout destinations" });

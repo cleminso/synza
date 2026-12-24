@@ -3,7 +3,7 @@ import { Effect, Option, Predicate, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
-import { billingTransaction, SubscriptionUnknown } from "synza/provider";
+import { billingTransaction, resolveChange, SubscriptionUnknown } from "synza/provider";
 import type { Notify } from "synza/provider";
 
 import type { StripeContext } from "#setup/context.ts";
@@ -13,10 +13,8 @@ import type { Delivery } from "#webhook/verification.ts";
 
 import {
   readAgreement,
-  changeTerms,
   checkAgreement,
   checkInvoiceClaim,
-  confirmedIntent,
   detachedSchedule,
   observe,
   recordAgreement,
@@ -28,7 +26,7 @@ import type { Observation } from "./agreement.ts";
 import { recordChange, verifyChange } from "./change.ts";
 import { retrieveSubscription } from "./discovery.ts";
 import { renewalTerms, verifyRenewal } from "./end.ts";
-import { prepareStartEvent, isSettledSession, recordStart } from "./start.ts";
+import { prepareStartEvent, isSettledSession, recordStart, resolveStart } from "./start.ts";
 import type { StartEvent } from "./start.ts";
 import { recordUpgrade, verifyUpgrade } from "./upgrade.ts";
 
@@ -159,7 +157,14 @@ const resolveOperation = Effect.fnUntraced(function* (
         // Only replacement work depends on Price attribution. Keep the owned binding usable.
         replacement:
           binding.replacementSubscriptionId && !refs.deleted
-            ? yield* Effect.result(changeTerms(ctx, tx, binding, binding.replacementSubscriptionId))
+            ? yield* Effect.result(
+                resolveChange(
+                  ctx,
+                  tx,
+                  binding.currentAssignment,
+                  binding.replacementSubscriptionId,
+                ),
+              )
             : undefined,
       };
     }
@@ -204,7 +209,8 @@ const readEvidence = Effect.fnUntraced(function* (
 ) {
   const refs = references(event);
   const work = yield* billingTransaction(ctx.db, (tx) => resolveOperation(ctx, tx, event, refs));
-  if (!("binding" in work)) return { kind: "start", start: yield* work } as const;
+  if ("start" in work)
+    return { kind: "start", start: yield* resolveStart(ctx, work.start) } as const;
   const { invoice, subscription, deleted, parent, creation, invoiceId, unsupported } = refs;
   const { binding } = work;
   const source = binding.currentAssignment;
@@ -290,9 +296,10 @@ const verifyLifecycle = Effect.fnUntraced(function* (
     if (verified && !verified.applied) {
       return {
         kind: "agreement",
-        observation: terms?.action ? { ...verified.current, restore: undefined } : verified.current,
+        observation: verified.current,
+        renewalOnly: !!terms?.action,
         invoiceId,
-        clearChangeId: target?.target.selectionId,
+        withdrawnId: target?.target.row.id,
         detached: verified.detached,
       } as const;
     }
@@ -306,7 +313,7 @@ const verifyLifecycle = Effect.fnUntraced(function* (
     const replacement = yield* Effect.fromResult(work.replacement);
     const adjustment =
       invoice?.billing_reason === "subscription_update" &&
-      parent?.metadata?.synza_subscription_id === replacement.target.selectionId
+      parent?.metadata?.synza_subscription_id === replacement.target.row.id
         ? invoice.id
         : undefined;
     const upgrade = yield* verifyUpgrade(
@@ -322,7 +329,8 @@ const verifyLifecycle = Effect.fnUntraced(function* (
     kind: "agreement",
     observation,
     invoiceId,
-    clearChangeId: undefined,
+    withdrawnId: undefined,
+    renewalOnly: false,
     detached: !!sub && detachedSchedule(binding, sub),
   } as const;
 });
@@ -357,12 +365,7 @@ const acceptEvidence = Effect.fnUntraced(function* (
         Effect.flatMap(confirmed),
       );
     case "agreement":
-      return yield* recordAgreement(ctx, tx, evidence.observation, {
-        ...confirmedIntent(evidence.observation),
-        invoiceId: evidence.invoiceId,
-        clearChangeId: evidence.clearChangeId,
-        detached: evidence.detached,
-      });
+      return yield* recordAgreement(ctx, tx, evidence);
   }
 });
 

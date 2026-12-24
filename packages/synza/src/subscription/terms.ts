@@ -1,93 +1,104 @@
 /* Bind each recurring agreement to its selected version and billing reference. */
 import { Data, Effect, Option } from "effect";
 import type { RowOf } from "jazz-tools";
-import type { JazzError, JazzTransaction } from "jazz-tools/effect";
+import type { JazzTransaction } from "jazz-tools/effect";
 
 import type { ReadMappings, PriceMapping } from "#catalog/mappings.ts";
 import { resolveAssignedPrice } from "#catalog/offers.ts";
-import type { RecurringOffer } from "#catalog/offers.ts";
-import type { BillingCycle } from "#catalog/prices.ts";
-import type { app, SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
+import type { RecurringPrice } from "#catalog/offers.ts";
+import type { app } from "#jazz/bindings/jazz.generated.ts";
 
-export interface RecurringTerms extends BillingCycle {
-  readonly planVersionId: string;
-  readonly priceId: string;
-  readonly currency: string;
-}
-
-export interface SubscriptionTerms extends RecurringTerms {
-  readonly selectionId: string;
-  readonly customerId: string;
-  readonly sourceAssignmentId: string | null;
-}
+import { SubscriptionUnknown } from "./contracts.ts";
 
 export const commercialFields = ["planId", "groupId", "prices", "priceCurrency"] as const;
 export type SubscriptionWithVersion = RowOf<ReturnType<typeof openSubscriptions>>;
-export type Assignment = SubscriptionWithVersion & {
+export type VersionedSubscription = SubscriptionWithVersion & {
   readonly planVersion: NonNullable<SubscriptionWithVersion["planVersion"]>;
 };
 
-export function openSubscriptions(
-  tables: Pick<typeof app, "synza_subscription" | "synza_plan_version">,
-) {
+type SubscriptionTables = Pick<typeof app, "synza_subscription" | "synza_plan_version">;
+export function openSubscriptions(tables: SubscriptionTables) {
   return tables.synza_subscription
     .where({ endedAt: null, phase: { in: ["accepted", "scheduled", "pending"] } })
     .include({ planVersion: tables.synza_plan_version.select("id", ...commercialFields) });
 }
 
-export function bindTerms(row: SynzaSubscription, terms: RecurringTerms): SubscriptionTerms {
-  return {
-    ...terms,
-    selectionId: row.id,
-    customerId: row.customerId,
-    sourceAssignmentId: row.sourceAssignmentId,
-  };
+// @lat: [[customer#Customer summaries]]
+export function currentSelections(tables: SubscriptionTables) {
+  return tables.synza_subscription
+    .where({ phase: { in: ["accepted", "scheduled"] }, endedAt: null })
+    .include({ planVersion: tables.synza_plan_version.select("planId", "priceCurrency") });
 }
+type Selection = RowOf<ReturnType<typeof currentSelections>>;
 
-export function offerTerms(offer: RecurringOffer, currency: string): RecurringTerms {
-  const { version, priceId, interval, intervalCount } = offer;
-  return { planVersionId: version.id, priceId, interval, intervalCount, currency };
-}
-
-export function matchesTerms(row: SubscriptionWithVersion, terms: SubscriptionTerms) {
+// @lat: [[subscription#Assignment, commitment and decision]]
+export function isConfirmedSelection(row: Selection): row is Selection & {
+  planVersion: NonNullable<Selection["planVersion"]>;
+} {
+  if (!row.planVersion || row.endedAt) return false;
+  const cycle =
+    row.planVersion.priceCurrency === null
+      ? row.billingInterval === null && row.billingIntervalCount === null
+      : row.billingInterval !== null &&
+        row.billingIntervalCount !== null &&
+        row.billingIntervalCount > 0;
   return (
-    row.customerId === terms.customerId &&
-    row.planVersionId === terms.planVersionId &&
-    row.billingInterval === terms.interval &&
-    row.billingIntervalCount === terms.intervalCount &&
-    row.planVersion?.priceCurrency === terms.currency &&
-    row.sourceAssignmentId === terms.sourceAssignmentId
+    cycle &&
+    (row.phase === "accepted"
+      ? row.activatedAt !== null && row.eligibility !== null
+      : row.phase === "scheduled" && row.boundaryAt !== null)
   );
 }
 
-type SubscriptionTables = Pick<typeof app, "synza_subscription" | "synza_plan_version">;
+type TermsContext = { readonly tables: SubscriptionTables; readonly mappings: ReadMappings };
 
 // @lat: [[subscription#Change a Plan#Paid change admission]]
-export const readScheduledChange = Effect.fnUntraced(function* (
-  { tables }: { readonly tables: SubscriptionTables },
+export const resolveScheduledChange = Effect.fnUntraced(function* (
+  ctx: TermsContext,
   tx: JazzTransaction,
-  sourceAssignmentId: string,
-): Effect.fn.Return<SubscriptionWithVersion | undefined, JazzError> {
+  source: SubscriptionWithVersion,
+) {
+  const { tables } = ctx;
   const rows = yield* tx.all(
     tables.synza_subscription
-      .where({ sourceAssignmentId, timing: "periodEnd", phase: { in: ["pending", "scheduled"] } })
+      .where({
+        sourceAssignmentId: source.id,
+        timing: "periodEnd",
+        phase: { in: ["pending", "scheduled"] },
+      })
       .include({ planVersion: tables.synza_plan_version.select("id", ...commercialFields) }),
   );
-  let scheduled: SubscriptionWithVersion | undefined;
-  for (const row of rows) {
-    if (!row.billingInterval) continue;
-    if (row.phase === "pending") return row;
-    scheduled ??= row;
-  }
-  return scheduled;
+  const paid = rows.filter((row) => row.billingInterval !== null);
+  const selection = paid.find((row) => row.phase === "pending") ?? paid[0];
+  if (!selection) return;
+  if (!selection.boundaryAt) return yield* new SubscriptionUnknown();
+  const change = yield* resolveChange(ctx, tx, source, selection);
+  return { ...change, boundary: selection.boundaryAt };
+});
+
+// @lat: [[subscription#Pending payments and unknown outcomes]]
+export const resolveChange = Effect.fnUntraced(function* (
+  ctx: TermsContext,
+  tx: JazzTransaction,
+  assignment: SubscriptionWithVersion,
+  selection: string | SubscriptionWithVersion,
+) {
+  const terms = { tables: ctx.tables, mappings: changeMappings(ctx.mappings) };
+  const source = yield* resolveTerms(terms, tx, assignment);
+  const target = yield* resolveTerms(terms, tx, selection);
+  if (
+    target.row.sourceAssignmentId !== assignment.id ||
+    target.row.customerId !== assignment.customerId
+  )
+    return yield* new SubscriptionUnknown();
+  return { source, target };
 });
 
 // @lat: [[subscription#Pending payments and unknown outcomes]]
 export const resolveTerms = Effect.fnUntraced(function* (
-  { tables }: { readonly tables: SubscriptionTables },
+  { tables, mappings }: TermsContext,
   tx: JazzTransaction,
   selection: string | SubscriptionWithVersion,
-  mappings: ReadMappings,
 ) {
   let row: SubscriptionWithVersion;
   if (typeof selection === "string") {
@@ -99,10 +110,31 @@ export const resolveTerms = Effect.fnUntraced(function* (
     if (Option.isNone(stored)) return yield* new InvalidSubscription({ subscriptionId: selection });
     row = stored.value;
   } else row = selection;
-  return (yield* assignedTerms(tx, row, mappings)).terms;
+  if (!hasVersion(row)) return yield* new InvalidSubscription({ subscriptionId: row.id });
+  return { row, price: yield* retainedPrice(tx, row, mappings) };
 });
 
-export const assignedTerms = Effect.fnUntraced(function* (
+export type PricedSubscription = Effect.Success<ReturnType<typeof resolveTerms>>;
+
+export function hasVersion(row: SubscriptionWithVersion): row is VersionedSubscription {
+  return row.planVersion !== null;
+}
+
+// @lat: [[subscription#New subscriptions#Plan selection]]
+export function matchesRecurringTerms(
+  row: SubscriptionWithVersion,
+  price: RecurringPrice,
+): row is VersionedSubscription {
+  return (
+    row.planVersion?.id === price.planVersionId &&
+    row.planVersionId === price.planVersionId &&
+    row.planVersion.priceCurrency === price.currency &&
+    row.billingInterval === price.interval &&
+    row.billingIntervalCount === price.intervalCount
+  );
+}
+
+export const retainedPrice = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   row: SubscriptionWithVersion,
   mappings: ReadMappings,
@@ -112,11 +144,10 @@ export const assignedTerms = Effect.fnUntraced(function* (
     return yield* new InvalidSubscription({ subscriptionId: row.id });
   const price = yield* resolveAssignedPrice(tx, planVersion, { interval, intervalCount }, mappings);
   if (!price) return yield* new InvalidSubscription({ subscriptionId: row.id });
-  const { amountCents, ...terms } = price;
-  return { terms: bindTerms(row, terms), amountCents };
+  return price;
 });
 
-class InvalidSubscription extends Data.TaggedError("InvalidSubscription")<{
+export class InvalidSubscription extends Data.TaggedError("InvalidSubscription")<{
   subscriptionId: string;
 }> {}
 

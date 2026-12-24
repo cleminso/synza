@@ -8,6 +8,7 @@ import { apiVersion, stripe } from "@synza/stripe";
 import { createSynza } from "synza";
 import { createSynza as createScopedSynza } from "synza/effect";
 
+import { catalogProvider } from "#catalog/publication.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 import { webhookRequest } from "#webhook/events.ts";
@@ -523,6 +524,7 @@ const setup = Effect.fnUntraced(function* (provided?: JazzDb) {
         tables: app,
         stripe: client,
         catalog: { currency: "usd", entries: [] },
+        mappings: catalogProvider({ db: storage, tables: app, stripe: client }).mappings,
       },
       { secret, livemode: false, account: "acct_one" },
       request(type, created, changes),

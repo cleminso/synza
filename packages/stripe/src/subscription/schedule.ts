@@ -1,20 +1,18 @@
 /* Inspect Stripe Schedule terms and construct replacements for the remaining phases. */
 import type Stripe from "stripe";
 
-import type { SubscriptionTerms } from "synza/provider";
+import type { RecurringPrice } from "synza/provider";
 
 import { id, validId, validPage } from "#setup/read.ts";
 
 type Phase = Stripe.SubscriptionSchedule.Phase;
-
-type PhaseTerms = Pick<
-  SubscriptionTerms,
-  "selectionId" | "priceId" | "interval" | "intervalCount" | "currency"
->;
+type ItemPrice = { readonly priceId: string; readonly currency: string };
+type PhasePrice = Pick<RecurringPrice, "interval" | "intervalCount" | "currency" | "priceId">;
+type PhaseTarget = { readonly row: { readonly id: string }; readonly price: PhasePrice };
 
 export function singleItem(
   sub: Stripe.Subscription,
-  terms?: Pick<SubscriptionTerms, "priceId" | "currency">,
+  terms?: ItemPrice,
 ): Stripe.SubscriptionItem | undefined {
   const items = sub.items;
   if (
@@ -38,13 +36,13 @@ export function singleItem(
 export function matchesTerms(
   sub: Stripe.Subscription,
   item: Stripe.SubscriptionItem,
-  terms: Pick<SubscriptionTerms, "priceId" | "currency">,
+  terms: ItemPrice,
 ) {
   return sub.currency === terms.currency && item.price.id === terms.priceId;
 }
 
 // @lat: [[stripe#Subscription operations]]
-export function supportsAttachment(sub: Stripe.Subscription, source?: SubscriptionTerms): boolean {
+export function supportsAttachment(sub: Stripe.Subscription, source?: ItemPrice): boolean {
   const item = singleItem(sub, source);
   return (
     !!item &&
@@ -168,7 +166,7 @@ function supportsPhase(phase: Phase) {
 // @lat: [[stripe#Subscription operations]]
 export function scheduleUpdate(
   current: Phase,
-  change: PhaseTerms | "cancel" | "resume",
+  change: PhaseTarget | "cancel" | "resume",
 ): Stripe.SubscriptionScheduleUpdateParams {
   const boundary = current.end_date;
   const item = current.items[0];
@@ -187,16 +185,18 @@ export function scheduleUpdate(
       proration_behavior: current.proration_behavior,
     },
   ];
-  if (typeof change !== "string")
+  if (typeof change !== "string") {
+    const { price, row } = change;
     phases.push({
       start_date: boundary,
-      duration: { interval: change.interval, interval_count: change.intervalCount },
-      currency: change.currency,
-      items: [{ price: change.priceId, quantity: 1 }],
+      duration: { interval: price.interval, interval_count: price.intervalCount },
+      currency: price.currency,
+      items: [{ price: price.priceId, quantity: 1 }],
       billing_cycle_anchor: "phase_start",
       proration_behavior: "none",
-      metadata: { synza_subscription_id: change.selectionId },
+      metadata: { synza_subscription_id: row.id },
     });
+  }
   return {
     end_behavior: change === "cancel" ? "cancel" : "release",
     proration_behavior: "none",
@@ -220,27 +220,28 @@ export function matchesFinalPhase(
 // @lat: [[stripe#Subscription operations]]
 export function matchesFuture(
   { endBehavior, current, future }: InspectedSchedule,
-  target: PhaseTerms,
+  target: PhaseTarget,
   boundary: number,
 ): boolean {
   if (!future || current.end_date !== boundary) return false;
   const price = future.items[0].price;
+  const { price: expected, row } = target;
   return (
     endBehavior === "release" &&
-    future.currency === target.currency &&
-    future.metadata?.synza_subscription_id === target.selectionId &&
+    future.currency === expected.currency &&
+    future.metadata?.synza_subscription_id === row.id &&
     future.billing_cycle_anchor === "phase_start" &&
     future.proration_behavior === "none" &&
-    id(price) === target.priceId &&
+    id(price) === expected.priceId &&
     (typeof price === "string" ||
       (!price.deleted &&
-        price.recurring?.interval === target.interval &&
-        price.recurring.interval_count === target.intervalCount)) &&
-    future.end_date === cycleEnd(boundary, target)
+        price.recurring?.interval === expected.interval &&
+        price.recurring.interval_count === expected.intervalCount)) &&
+    future.end_date === cycleEnd(boundary, expected)
   );
 }
 
-function cycleEnd(boundary: number, target: PhaseTerms) {
+function cycleEnd(boundary: number, target: PhasePrice) {
   const end = new Date(boundary * 1000);
   const day = end.getUTCDate();
   const months = target.intervalCount * (target.interval === "year" ? 12 : 1);

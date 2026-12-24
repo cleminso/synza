@@ -1,6 +1,5 @@
 /* Coordinate Subscribe, Cancel and Resume and run only confirmed work. */
-import { Data, DateTime, Effect, Option } from "effect";
-import type { JazzTransaction } from "jazz-tools/effect";
+import { Data, Effect, Option } from "effect";
 
 import { commands } from "#api/commands.ts";
 import type { BrowserCommand, Results } from "#api/commands.ts";
@@ -17,7 +16,6 @@ import { billingTransaction } from "#jazz/billingTransaction.ts";
 import type { BillingContext } from "#setup/context.ts";
 import type { PaymentAction, SubscriptionOperations } from "#setup/provider.ts";
 
-import { activateFree } from "./activation.ts";
 import {
   readCommand,
   readEndCommand,
@@ -29,21 +27,12 @@ import {
 import type {
   EndInput,
   SubscribeInput,
-  SubscriptionPaymentState,
-  StartRoute,
-  StartResult,
+  PaymentInteraction,
+  UpgradeOutcome,
   RenewalResult,
 } from "./contracts.ts";
-import {
-  assignmentPosition,
-  checkExecution,
-  readPosition,
-  evaluateSelection,
-  bindPosition,
-} from "./selection.ts";
-import type { Admission, PlanPosition, Selection } from "./selection.ts";
-import { bindTerms, resolveTerms } from "./terms.ts";
-import type { Assignment, RecurringTerms } from "./terms.ts";
+import { assignmentPosition, decide, bindPosition } from "./selection.ts";
+import type { Admission } from "./selection.ts";
 
 export const subscribe = Object.assign(
   defineOperation(readCommand)(
@@ -71,184 +60,88 @@ const accepted = { status: "accepted", paymentUrl: null } as const;
 const selectPlan = Effect.fnUntraced(function* <A, E, F = never>(
   ctx: Context<A, E>,
   input: SubscribeInput,
-  approved: Option.Option<CheckoutDestinations>,
+  destinations: Option.Option<CheckoutDestinations>,
   caller?: Caller<F>,
 ) {
-  const destinations = Option.getOrUndefined(approved);
   const identity: Admission = { nativeId: caller?.customer.id };
-  const execute = yield* billingTransaction(ctx.db, (tx) =>
-    Effect.gen(function* () {
-      const position = yield* readPosition(ctx, tx, input, identity);
-      const decision = yield* evaluateSelection(ctx, tx, position, input);
-      switch (decision.kind) {
-        case "unchanged":
-          return Effect.succeed(accepted);
-        case "free":
-          yield* activateFree(
-            ctx,
-            tx,
-            position.customer.id,
-            decision,
-            yield* DateTime.nowAsDate,
-            position.current,
-          );
-          return Effect.as(notifyCustomer(ctx, position.customer.id), accepted);
-        case "continue":
-          return yield* inspectStart(ctx, tx, decision.selection);
-        case "start":
-          return yield* startPayment(ctx, tx, position, input, decision.terms, destinations);
-        case "change":
-          return yield* changePlan(ctx, tx, decision, caller);
-        case "end":
-          return yield* endPlan(ctx, tx, decision, caller);
-      }
-    }),
-  );
-  return yield* execute;
-});
-
-// @lat: [[subscription#Pending payments and unknown outcomes]]
-const inspectStart = Effect.fnUntraced(function* <A, E>(
-  ctx: Context<A, E>,
-  tx: JazzTransaction,
-  selection: Assignment,
-) {
-  const inspect = ctx.provider.subscription.inspectStart;
-  if (!inspect) return yield* new InvalidOfferSelection({ planId: selection.planVersion.planId });
-  const terms = yield* resolveTerms(ctx, tx, selection, ctx.provider.catalog.mappings);
-  return finishStart(ctx, yield* inspect(tx, terms));
-});
-
-// @lat: [[stripe#Payment route selection]]
-const startPayment = Effect.fnUntraced(function* <A, E>(
-  ctx: Context<A, E>,
-  tx: JazzTransaction,
-  position: PlanPosition,
-  input: SubscribeInput,
-  terms: RecurringTerms,
-  destinations: CheckoutDestinations | undefined,
-) {
-  const { route, reserveStart } = ctx.provider.subscription;
-  const { planId, forceCheckout } = input;
-  if (!route || !reserveStart || (forceCheckout && !destinations))
-    return yield* new InvalidOfferSelection({ planId });
-  // @lat: [[subscription#Pending payments and unknown outcomes]]
-  const reserve = function* (
-    writes: JazzTransaction,
-    { customer, current }: PlanPosition,
-    paymentRoute: StartRoute,
-  ) {
-    if (paymentRoute.route === "checkout" && !destinations) return yield* new PaymentRequired({});
-    const row = yield* writes.insert(ctx.tables.synza_subscription, {
-      customerId: customer.id,
-      planVersionId: terms.planVersionId,
-      phase: "pending",
-      sourceAssignmentId: current?.id ?? null,
-      billingInterval: terms.interval,
-      billingIntervalCount: terms.intervalCount,
-    });
-    const execute = yield* reserveStart(
-      writes,
-      bindTerms(row, terms),
-      paymentRoute,
-      destinations,
-      customer.subscriptions,
-    );
-    return finishStart(ctx, execute, planId);
-  };
-  const selected = yield* route(tx, position.customer, forceCheckout ?? false);
-  if ("route" in selected) return yield* reserve(tx, position, selected);
-  // A competing Start can win during preference lookup. Only inspect its payment.
-  return Effect.gen(function* () {
-    const resolved = yield* selected.resolve;
-    const execute = yield* billingTransaction(ctx.db, (writes) =>
-      Effect.gen(function* () {
-        const fresh = yield* readPosition(ctx, writes, input, position.identity);
-        if (fresh.pending) return yield* inspectStart(ctx, writes, fresh.pending);
-        if (fresh.current?.billingInterval) {
-          yield* checkExecution(ctx.provider.subscription, writes, fresh.current.id);
-          return Effect.succeed(accepted);
-        }
-        return yield* reserve(writes, fresh, resolved);
-      }),
-    );
-    return yield* execute;
-  });
-});
-
-// @lat: [[subscription#New subscriptions#Activation]]
-const finishStart = Effect.fnUntraced(function* <A, E>(
-  ctx: Context<A, E>,
-  execute: Effect.Effect<StartResult<A>, E>,
-  createdPlanId?: string,
-) {
-  const { state, changed } = yield* execute;
-  if (changed) yield* notifyCustomer(ctx, changed);
-  if (createdPlanId && state.status === "closed")
-    return yield* new SubscriptionConflict({ planId: createdPlanId });
-  return yield* paymentResult(ctx.destinations, state);
-});
-
-// @lat: [[authorization#Host boundary]]
-const changePlan = Effect.fnUntraced(function* <A, E, F>(
-  ctx: Context<A, E>,
-  tx: JazzTransaction,
-  change: Extract<Selection, { kind: "change" }>,
-  caller?: Caller<F>,
-) {
-  const { upgrade, scheduleChange } = ctx.provider.subscription;
-  const { current, planId } = change;
+  const decision = yield* billingTransaction(ctx.db, (tx) => decide(ctx, tx, input, identity));
+  const { planId } = input;
   const conflict = new SubscriptionConflict({ planId });
-  if (change.timing === "immediate") {
-    if (!upgrade) return yield* conflict;
-    const execute = yield* upgrade(tx, change.request, current);
-    return Effect.gen(function* () {
-      const { changed, payment } = yield* execute;
-      if (changed) yield* notifyCustomer(ctx, changed);
-      return yield* paymentResult(ctx.destinations, yield* payment);
-    });
+  switch (decision.kind) {
+    case "unchanged":
+      return accepted;
+    case "free":
+      yield* notifyCustomer(ctx, decision.customerId);
+      return accepted;
+    case "start": {
+      const { start } = ctx.provider.subscription;
+      if (!start || (!decision.pending && input.forceCheckout && Option.isNone(destinations)))
+        return yield* new InvalidOfferSelection({ planId });
+      const outcome = yield* start(
+        decision.customer,
+        decision.source,
+        decision.price,
+        decision.pending?.id,
+        input.forceCheckout ?? false,
+        Option.getOrUndefined(destinations),
+      );
+      return yield* completePayment(ctx, outcome);
+    }
+    case "upgrade": {
+      const { upgrade } = ctx.provider.subscription;
+      if (!upgrade) return yield* conflict;
+      const outcome = yield* upgrade(
+        decision.source,
+        decision.sourcePrice,
+        decision.target,
+        decision.pending,
+      );
+      return yield* completePayment(ctx, outcome);
+    }
+    case "schedule": {
+      const { scheduleChange } = ctx.provider.subscription;
+      if (!scheduleChange) return yield* conflict;
+      if (caller && decision.withdrawsIntent)
+        yield* caller.authorizeResume(decision.source.planVersion.planId);
+      const result = yield* scheduleChange(
+        decision.source,
+        decision.sourcePrice,
+        decision.target,
+        decision.previousId,
+        decision.prior,
+        decision.existing,
+      );
+      const outcome = yield* renewalOutcome(ctx, result);
+      if (outcome === "accepted") return accepted;
+      if (outcome !== "scheduled") return yield* conflict;
+      return scheduled;
+    }
+    case "end": {
+      const { renew } = ctx.provider.subscription;
+      if (!renew) return yield* conflict;
+      if (caller) yield* caller.authorizeCancel(decision.source.planVersion.planId);
+      const result = yield* renew(decision);
+      if ((yield* renewalOutcome(ctx, result)) !== "scheduled") return yield* conflict;
+      return scheduled;
+    }
   }
-  if (!scheduleChange) return yield* conflict;
-  const execute = yield* scheduleChange(tx, change.request, current);
-  return Effect.gen(function* () {
-    if (caller && change.withdraw) yield* caller.authorizeResume(current.planVersion.planId);
-    const outcome = yield* renewalOutcome(ctx, yield* execute);
-    if (outcome === "accepted") return accepted;
-    if (outcome !== "scheduled") return yield* conflict;
-    return scheduled;
-  });
 });
-
 const scheduled = { status: "scheduled", paymentUrl: null } as const;
-// @lat: [[subscription#Cancel and move to Free]]
-const endPlan = Effect.fnUntraced(function* <A, E, F>(
-  ctx: Context<A, E>,
-  tx: JazzTransaction,
-  { source, planId, freeVersionId, scheduledChangeId }: Extract<Selection, { kind: "end" }>,
-  caller?: Caller<F>,
-) {
-  const { end } = ctx.provider.subscription;
-  const conflict = new SubscriptionConflict({ planId });
-  if (!end) return yield* conflict;
-  const execute = yield* end(
-    tx,
-    {
-      action: "cancel",
-      customerId: source.customerId,
-      assignmentId: source.id,
-      freeVersionId,
-      scheduledChangeId,
-    },
-    source,
-  );
-  return Effect.gen(function* () {
-    if (caller) yield* caller.authorizeCancel(source.planVersion.planId);
-    if ((yield* renewalOutcome(ctx, yield* execute)) !== "scheduled") return yield* conflict;
-    return scheduled;
-  });
-});
 
 // @lat: [[webhook#Handler execution]]
+const completePayment = Effect.fnUntraced(function* <A, E>(
+  ctx: Context<A, E>,
+  outcome: UpgradeOutcome<A, E>,
+) {
+  if (outcome.changed) yield* notifyCustomer(ctx, outcome.changed);
+  const interaction =
+    "readInteraction" in outcome
+      ? yield* outcome.readInteraction
+      : yield* Effect.fromResult(outcome.result);
+  if (interaction === "accepted") return accepted;
+  return yield* paymentResult(ctx.destinations, interaction);
+});
+
 const renewalOutcome = Effect.fnUntraced(function* <A, E>(
   ctx: Context<A, E>,
   result: RenewalResult<E>,
@@ -267,50 +160,43 @@ const changeRenewal = Effect.fnUntraced(function* <A extends "cancel" | "resume"
   expected: Results<PaymentAction>[A],
   nativeId?: string,
 ) {
-  const { tables } = ctx;
   const identity: Admission = { nativeId };
-  const execute = yield* billingTransaction(ctx.db, (tx) =>
+  const { current, paidChange } = yield* billingTransaction(ctx.db, (tx) =>
     Effect.gen(function* () {
       const customer = Option.getOrUndefined(
-        yield* readSubscriptionOwner(tx, tables, { customerId }),
+        yield* readSubscriptionOwner(tx, ctx.tables, { customerId }),
       );
       if (!customer) return yield* new MissingCustomer({ customerId });
       const position = yield* Effect.fromResult(assignmentPosition(customer.subscriptions, planId));
-      const { current, scheduled } = position;
+      const { current, paidChange } = position;
       if (!current || current !== position.named) return yield* new MissingSubscription();
-      const end = ctx.provider.subscription.end;
-      if (
-        !bindPosition(identity, customer.id, position) ||
-        isFreeVersion(current.planVersion) ||
-        !end
-      )
+      if (!bindPosition(identity, customer.id, position) || isFreeVersion(current.planVersion))
         return yield* new SubscriptionConflict({ planId });
-      return yield* end(
-        tx,
-        {
-          action,
-          customerId: customer.id,
-          assignmentId: current.id,
-          scheduledChangeId: scheduled?.billingInterval ? scheduled.id : undefined,
-        },
-        current,
-      );
+      return { current, paidChange };
     }),
   );
-  const outcome = yield* renewalOutcome(ctx, yield* execute);
+  const { renew } = ctx.provider.subscription;
+  if (!renew) return yield* new SubscriptionConflict({ planId });
+  const outcome = yield* renewalOutcome(
+    ctx,
+    yield* renew({
+      action,
+      source: current,
+      scheduledChangeId: paidChange?.id,
+    }),
+  );
   if (outcome === "terminated") return yield* new MissingSubscription();
   if (outcome === "refused") return yield* new SubscriptionConflict({ planId });
   if (outcome !== expected.status) return yield* new SubscriptionUnknown();
   return { ...expected };
 });
+
 // @lat: [[subscription#Subscription results]]
 const paymentResult = Effect.fnUntraced(function* <A>(
   policy: BillingContext["destinations"],
-  state: SubscriptionPaymentState<A>,
+  state: PaymentInteraction<A>,
 ) {
   switch (state.status) {
-    case "active":
-      return accepted;
     case "pending":
       return {
         status: "pending",
@@ -332,7 +218,6 @@ const paymentResult = Effect.fnUntraced(function* <A>(
         paymentUrl: null,
         requiredAction: state.action,
       } as const;
-    case "closed":
     case "payment_required":
       return yield* new PaymentRequired({});
   }

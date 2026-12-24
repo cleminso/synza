@@ -1,19 +1,29 @@
 /* Confirm End or clearance without repeating an uncertain Stripe update. */
 import { Effect, Random } from "effect";
-import type { Result } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
 import {
   acceptAgreement,
+  reconcileEnd,
+  checkpointEnd,
+  endAfterUpgrade,
   acceptEnd,
   admitEnd,
   billingTransaction,
   reserveEnd,
+  resolveChange,
+  resolveTerms,
   SubscriptionConflict,
   SubscriptionUnknown,
 } from "synza/provider";
-import type { EndProvider, EndRequest, RenewalResult, SubscriptionTerms } from "synza/provider";
+import type {
+  AgreementFacts,
+  EndProvider,
+  EndRequest,
+  RenewalResult,
+  PricedSubscription,
+} from "synza/provider";
 
 import type { StripeContext } from "#setup/context.ts";
 import type { StripeFailure } from "#setup/error.ts";
@@ -21,21 +31,17 @@ import type { StripeFailure } from "#setup/error.ts";
 import {
   readAgreement,
   updateAgreement,
-  changeTerms,
-  selectionTerms,
   checkAgreement,
   confirmedIntent,
   detachedSchedule,
   observe,
   ownedSchedule,
   persistAgreement,
-  recordAgreement,
   restrictAgreement,
-  restriction,
   updatedSubscription,
 } from "./agreement.ts";
 import type { Agreement, Observation } from "./agreement.ts";
-import { inspectChange, recordChange, scheduledTerms } from "./change.ts";
+import { inspectChange, scheduledTerms } from "./change.ts";
 import { retrieveSubscription } from "./discovery.ts";
 import { dispatchMutation, unknownOutcome, updateSchedule } from "./requests.ts";
 import { matchesFinalPhase, matchesFuture, scheduleUpdate, singleItem } from "./schedule.ts";
@@ -43,71 +49,39 @@ import { pendingUpgrade, verifyUpgrade, recordUpgrade } from "./upgrade.ts";
 
 // @lat: [[subscription#Subscription command decisions]]
 export function endProvider(ctx: StripeContext): EndProvider<StripeFailure> {
-  return Effect.fnUntraced(function* (tx, request, current) {
-    const binding = yield* readAgreement(ctx, tx, current);
-    if (!binding) return yield* new SubscriptionConflict({ selectionId: request.assignmentId });
-    const pending = binding.mutation;
-    const recovering =
-      pending?.action === "schedule" && request.action === "cancel" && !request.freeVersionId;
-    const unresolved =
-      pending?.action === "cancel" || pending?.action === "resume" ? pending.action : undefined;
-    if (pending && !unresolved && !recovering) return yield* new SubscriptionUnknown();
-    const admission = yield* admitEnd(request, binding.currentAssignment, unresolved);
-    if (admission === "noop") return Effect.succeed({ outcome: "accepted" } as const);
-    const replacement = binding.replacementSubscriptionId
-      ? yield* changeTerms(ctx, tx, binding, binding.replacementSubscriptionId)
-      : undefined;
-    const selectionId = recovering ? pending.selectionId : request.scheduledChangeId;
-    const terms = yield* Effect.result(
-      renewalTerms(ctx, tx, binding, request.action, selectionId, replacement?.source),
-    );
-    return executeEnd(ctx, binding, request, replacement, terms);
-  });
+  return (request) => end(ctx, request);
 }
 
-// A delivery discovers the pending operation. A command must match its authorized selection.
-export const renewalTerms = Effect.fnUntraced(function* (
+const end = Effect.fnUntraced(function* (
   ctx: StripeContext,
-  tx: JazzTransaction,
-  binding: Agreement,
-  action?: EndRequest["action"],
-  selectionId?: string,
-  source?: SubscriptionTerms,
-) {
-  if (!binding.stripeSubscriptionScheduleId) {
-    if (selectionId) return yield* new SubscriptionUnknown();
-    return;
-  }
-  const scheduled = !action || selectionId ? yield* scheduledTerms(ctx, tx, binding) : undefined;
-  if (selectionId && scheduled?.target.selectionId !== selectionId)
-    return yield* new SubscriptionUnknown();
-  const pending = binding.mutation;
-  const renewal =
-    action ??
-    (pending?.action === "cancel" || pending?.action === "resume" ? pending.action : undefined);
-  // A delivery can observe clearance of a confirmed End without an outstanding request.
-  if (!renewal && (scheduled || pending || !binding.currentAssignment.accessEndsAt))
-    return { scheduled };
-  return {
-    action: renewal,
-    scheduled,
-    source:
-      scheduled?.source ?? source ?? (yield* selectionTerms(ctx, tx, binding.currentAssignment)),
-  };
-});
-type Terms = Effect.Success<ReturnType<typeof renewalTerms>>;
-type Replacement = Effect.Success<ReturnType<typeof changeTerms>>;
-type Renewal = Effect.Success<ReturnType<typeof verifyRenewal>>;
-type EndResult = RenewalResult<StripeFailure>;
-
-// @lat: [[stripe#Subscription operations]]
-const executeEnd = Effect.fnUntraced(function* (
-  ctx: StripeContext,
-  binding: Agreement,
   request: EndRequest,
-  replacement: Replacement | undefined,
-  terms: Result.Result<Terms, StripeFailure>,
 ): Effect.fn.Return<EndResult, StripeFailure> {
+  const work = yield* billingTransaction(ctx.db, (tx) =>
+    Effect.gen(function* () {
+      const binding = yield* readAgreement(ctx, tx, request.source);
+      if (!binding) return yield* new SubscriptionConflict({ selectionId: request.source.id });
+      const pending = binding.mutation;
+      const unresolved = pending?.action === "attach" ? "unknown" : pending?.action;
+      const admission = yield* admitEnd(request, binding.currentAssignment, unresolved);
+      if (admission === "noop") return;
+      const replacement = binding.replacementSubscriptionId
+        ? yield* resolveChange(
+            ctx,
+            tx,
+            binding.currentAssignment,
+            binding.replacementSubscriptionId,
+          )
+        : undefined;
+      const selectionId =
+        pending?.action === "schedule" ? pending.selectionId : request.scheduledChangeId;
+      const terms = yield* Effect.result(
+        renewalTerms(ctx, tx, binding, request.action, selectionId, replacement?.source),
+      );
+      return { binding, replacement, terms };
+    }),
+  );
+  if (!work) return { outcome: "accepted" };
+  const { binding, replacement, terms } = work;
   const { mutation, currentAssignment: source } = binding;
   // The stored cutoff cannot distinguish explicit cancellation from period end or Schedule control.
   const sub = yield* retrieveSubscription(ctx.stripe, binding.stripeSubscriptionId, "terms").pipe(
@@ -134,140 +108,166 @@ const executeEnd = Effect.fnUntraced(function* (
     return { outcome: "unknown", changed, failure: verified.failure };
   }
   const evidence = verified.success;
-  const { current, applied, confirmed, detached } = evidence;
-  if (
-    applied &&
-    (request.freeVersionId || (request.action === "resume" && !source.accessEndsAt && !mutation))
-  ) {
-    const changed = yield* restrictAgreement(ctx, current);
-    return {
-      outcome: "refused",
-      changed,
-      failure: new SubscriptionConflict({ selectionId: source.id }),
-    };
+  const { current, owned, applied, confirmed, detached } = evidence;
+  const adjustment =
+    !confirmed && replacement && !pendingPayment
+      ? yield* verifyUpgrade(ctx, current, sub, replacement, { kind: "end", owned })
+      : undefined;
+  if (!adjustment) {
+    const outcome = reconcileEnd(
+      request,
+      source,
+      current,
+      !!applied,
+      confirmed || (!binding.stripeSubscriptionScheduleId && !sub.schedule),
+      confirmedIntent(current),
+    );
+    if (outcome === "refused")
+      return { outcome: "refused", changed: yield* restrictAgreement(ctx, current) };
+    if (outcome === "unknown") return yield* new SubscriptionUnknown();
+    if (outcome === "confirmed")
+      return yield* recordEnd(
+        ctx,
+        request,
+        current,
+        detached,
+        applied?.change.target.row.id,
+        anchor,
+      );
   }
-  // An applied target remains pending commercial activation even if renewal stops.
-  const end = applied ? { ...request, scheduledChangeId: undefined } : request;
-  if (confirmed) return yield* recordEnd(ctx, end, current, detached, anchor);
-  const prior = yield* reconcileEnd(
-    ctx,
-    end,
-    sub,
-    evidence,
-    pendingPayment ? undefined : replacement,
-    anchor,
-  );
+  const form = request.action === "cancel" ? "end" : sub.cancel_at_period_end ? "resume" : "clear";
+  const nonce = `${form}:${request.source.id}.${yield* Random.nextInt}`;
+  const prior = yield* billingTransaction(ctx.db, prepare);
   if ("outcome" in prior) return prior;
+  const changed = "key" in prior ? undefined : prior.changed;
   const dispatched = yield* Effect.result(
-    dispatchEnd(ctx, end, prior.binding, sub, evidence, schedule, anchor),
+    Effect.gen(function* () {
+      // @lat: [[storage#Acceptance composition]]
+      // A recovered edit or restriction must survive failure of the dependent reservation.
+      const reserved =
+        "key" in prior
+          ? prior
+          : yield* billingTransaction(ctx.db, (tx) =>
+              checkAgreement(ctx, tx, prior.binding).pipe(
+                Effect.flatMap((row) => reserve(tx, row)),
+              ),
+            );
+      return yield* dispatchEnd(ctx, request, reserved, evidence, schedule, form);
+    }),
   );
   if (dispatched._tag === "Failure")
-    return { outcome: "unknown", changed: prior.changed, failure: dispatched.failure };
-  return { ...dispatched.success, changed: dispatched.success.changed ?? prior.changed };
-});
+    return { outcome: "unknown", changed, failure: dispatched.failure };
+  return { ...dispatched.success, changed: dispatched.success.changed ?? changed };
 
-const reconcileEnd = Effect.fnUntraced(function* (
-  ctx: StripeContext,
-  request: EndRequest,
-  sub: Stripe.Subscription,
-  { current, applied, owned }: Renewal,
-  replacement: Replacement | undefined,
-  anchor?: Date,
-): Effect.fn.Return<
-  EndResult | { binding: Agreement; changed?: string | undefined },
-  StripeFailure
-> {
-  const { binding } = current;
-  const { mutation, currentAssignment: source } = binding;
-  const cancel = request.action === "cancel";
-  // @lat: [[subscription#Pending payments and unknown outcomes]]
-  if (replacement) {
-    const upgrade = yield* verifyUpgrade(ctx, current, sub, replacement, { kind: "end", owned });
-    const result = yield* billingTransaction(ctx.db, (tx) => recordUpgrade(ctx, tx, upgrade));
-    const { changed } = result;
-    if (result.outcome !== "closed")
-      return {
-        changed,
-        outcome:
-          result.outcome === "activated" || result.outcome === "alreadyActive"
-            ? "refused"
-            : "unknown",
-      };
-    if (current.cutoff === undefined || (mutation && !upgrade.facts.cleared))
-      return { outcome: "unknown", changed };
-    if (cancel === (current.cutoff !== null))
-      return { outcome: cancel ? "scheduled" : "accepted", changed };
-    return result.binding ? { binding: result.binding, changed } : { outcome: "refused", changed };
+  function prepare(tx: JazzTransaction) {
+    return Effect.gen(function* () {
+      // @lat: [[subscription#Pending payments and unknown outcomes]]
+      if (adjustment) {
+        const result = yield* recordUpgrade(ctx, tx, adjustment);
+        const outcome = endAfterUpgrade(
+          request,
+          result,
+          current,
+          !!mutation && !adjustment.cleared,
+        );
+        if (outcome !== "proceed") return { outcome, changed: result.changed } as const;
+        return continuation("binding" in result ? result.binding : undefined, result.changed);
+      }
+      const row = yield* checkAgreement(ctx, tx, binding);
+      const checkpoint = yield* checkpointEnd(
+        ctx,
+        tx,
+        row.currentAssignment,
+        current,
+        mutation?.action === "schedule" ? applied?.change : undefined,
+      );
+      if (!checkpoint) return yield* reserve(tx, row);
+      const next = yield* persistAgreement(ctx, tx, current, {
+        clear: mutation?.action === "schedule",
+        pendingAnchor: anchor,
+      });
+      return continuation(next, checkpoint.changed);
+    });
   }
-  // A repeat that cannot confirm the request must not invalidate the creator's response.
-  if (
-    mutation &&
-    !applied &&
-    !confirmedIntent(current).clear &&
-    !current.eligibility &&
-    current.cutoff?.getTime() === source.accessEndsAt?.getTime()
-  )
-    return yield* new SubscriptionUnknown();
-  if (
-    !binding.stripeSubscriptionScheduleId &&
-    !sub.schedule &&
-    current.cutoff !== undefined &&
-    (mutation || cancel === (current.cutoff !== null))
-  )
-    return yield* recordEnd(ctx, request, current, false, anchor);
-  const earlier = current.cutoff && source.accessEndsAt && current.cutoff < source.accessEndsAt;
-  const recovered = mutation && applied;
-  if (
-    recovered ||
-    earlier ||
-    (current.eligibility === "ineligible" && source.eligibility !== "ineligible")
-  ) {
-    // Application proves the lost edit. Cancel does not grant or restore access.
-    const { changed, next } = yield* billingTransaction(ctx.db, (tx) =>
-      recovered
-        ? recordChange(ctx, tx, { ...recovered, eligibility: current.eligibility })
-        : recordAgreement(ctx, tx, restriction(current), { pendingAnchor: anchor }),
-    );
-    return next ? { binding: next, changed } : { outcome: "refused", changed };
-  }
-  return { binding };
-});
 
-// @lat: [[stripe#Remote execution and local acceptance]]
-const dispatchEnd = Effect.fnUntraced(function* (
-  ctx: StripeContext,
-  request: EndRequest,
-  owner: Agreement,
-  sub: Stripe.Subscription,
-  { current, owned, applied, detached }: Renewal,
-  schedule: Terms,
-  anchor?: Date,
-): Effect.fn.Return<EndResult, StripeFailure> {
-  const cancel = request.action === "cancel";
-  const appliedId = applied?.change.target.selectionId;
-  const { assignmentId } = request;
-  const conflict = new SubscriptionConflict({ selectionId: assignmentId });
-  if ((sub.schedule && !owned) || current.cutoff === undefined) return yield* conflict;
-  const form = cancel ? "end" : sub.cancel_at_period_end ? "resume" : "clear";
-  const nonce = `${assignmentId}.${yield* Random.nextInt}`;
-  const reserved = yield* billingTransaction(ctx.db, (tx) =>
-    Effect.gen(function* () {
-      const row = yield* checkAgreement(ctx, tx, owner);
+  function continuation(
+    next: Agreement | undefined,
+    changed: string | undefined,
+  ): EndResult | { binding: Agreement; changed: string | undefined } {
+    return next ? { binding: next, changed } : { outcome: "refused" as const, changed };
+  }
+
+  function reserve(
+    tx: JazzTransaction,
+    row: Agreement,
+  ): Effect.Effect<EndReservation, StripeFailure> {
+    return Effect.gen(function* () {
+      if ((sub.schedule && !owned) || current.cutoff === undefined)
+        return yield* new SubscriptionConflict({ selectionId: request.source.id });
       const successor = yield* reserveEnd(ctx, tx, request, row.currentAssignment);
       // A retry of End on an applied target must never become a source withdrawal.
-      const key = `${form}:${nonce}:${successor?.selectionId ?? ""}${appliedId ? `:${appliedId}` : ""}`;
+      const appliedId = applied?.change.target.row.id;
+      const key = `${nonce}:${successor?.selectionId ?? ""}${appliedId ? `:${appliedId}` : ""}`;
       const next = yield* updateAgreement(ctx, tx, row, {
         pendingMutation: key,
         ...(anchor && { replacementAnchorAt: anchor }),
         ...(detached && { stripeSubscriptionScheduleId: null }),
       });
-      return {
-        key,
-        withdrawOnRefusal: successor?.withdrawOnRefusal,
-        binding: next,
-      };
-    }),
-  );
+      return { key, withdrawOnRefusal: successor?.withdrawOnRefusal, binding: next };
+    });
+  }
+});
+
+// A delivery discovers the pending operation. A command must match its authorized selection.
+export const renewalTerms = Effect.fnUntraced(function* (
+  ctx: StripeContext,
+  tx: JazzTransaction,
+  binding: Agreement,
+  action?: EndRequest["action"],
+  selectionId?: string,
+  source?: PricedSubscription,
+) {
+  if (!binding.stripeSubscriptionScheduleId) {
+    if (selectionId) return yield* new SubscriptionUnknown();
+    return;
+  }
+  const scheduled = !action || selectionId ? yield* scheduledTerms(ctx, tx, binding) : undefined;
+  if (selectionId && scheduled?.target.row.id !== selectionId)
+    return yield* new SubscriptionUnknown();
+  const pending = binding.mutation;
+  const renewal =
+    action ??
+    (pending?.action === "cancel" || pending?.action === "resume" ? pending.action : undefined);
+  // A delivery can observe clearance of a confirmed End without an outstanding request.
+  if (!renewal && (scheduled || pending || !binding.currentAssignment.accessEndsAt))
+    return { scheduled };
+  return {
+    action: renewal,
+    scheduled,
+    source:
+      scheduled?.source ?? source ?? (yield* resolveTerms(ctx, tx, binding.currentAssignment)),
+  };
+});
+type Terms = Effect.Success<ReturnType<typeof renewalTerms>>;
+type Renewal = Effect.Success<ReturnType<typeof verifyRenewal>>;
+type EndResult = RenewalResult<StripeFailure>;
+interface EndReservation {
+  readonly key: string;
+  readonly binding: Agreement;
+  readonly withdrawOnRefusal: AgreementFacts | undefined;
+}
+
+// @lat: [[stripe#Remote execution and local acceptance]]
+const dispatchEnd = Effect.fnUntraced(function* (
+  ctx: StripeContext,
+  request: EndRequest,
+  reserved: EndReservation,
+  { owned, detached }: Renewal,
+  schedule: Terms,
+  form: "clear" | "resume" | "end",
+): Effect.fn.Return<EndResult, StripeFailure> {
+  const cancel = request.action === "cancel";
+  const conflict = new SubscriptionConflict({ selectionId: request.source.id });
   if (owned) {
     const params = scheduleUpdate(owned.current, request.action);
     const result = yield* updateSchedule(ctx.stripe, owned.id, params, reserved.key);
@@ -287,7 +287,8 @@ const dispatchEnd = Effect.fnUntraced(function* (
   const result = yield* dispatchMutation(
     ctx.stripe,
     reserved.key,
-    (options) => ctx.stripe.subscriptions.update(owner.stripeSubscriptionId, params, options),
+    (options) =>
+      ctx.stripe.subscriptions.update(reserved.binding.stripeSubscriptionId, params, options),
     "parameter_invalid_empty",
   ).pipe(Effect.mapError(unknownOutcome));
   if (result === null) {
@@ -329,7 +330,13 @@ const confirmResponse = Effect.fnUntraced(function* (
       Effect.flatMap((after) =>
         after.owned?.current.end_date !== phaseEnd
           ? Effect.fail(new SubscriptionUnknown())
-          : recordEnd(ctx, request, after.current),
+          : recordEnd(
+              ctx,
+              request,
+              after.current,
+              after.detached,
+              after.applied?.change.target.row.id,
+            ),
       ),
     ),
   );
@@ -344,18 +351,21 @@ function recordEnd(
   request: EndRequest,
   observation: Observation,
   detached = false,
+  appliedId?: string,
   pendingAnchor?: Date,
 ) {
   const intent = confirmedIntent(observation);
   return billingTransaction(ctx.db, (tx) =>
     Effect.gen(function* () {
       yield* checkAgreement(ctx, tx, observation.binding);
-      const result = yield* acceptEnd(ctx, tx, request, {
-        cutoff: observation.cutoff,
-        terminated: observation.status === "canceled",
-        eligibility: observation.eligibility,
-        confirmFreeId: intent.confirmFreeId,
-      });
+      const result = yield* acceptEnd(
+        ctx,
+        tx,
+        request,
+        observation,
+        appliedId,
+        intent?.confirmFreeId,
+      );
       yield* persistAgreement(ctx, tx, observation, { ...intent, detached, pendingAnchor });
       return result;
     }),
@@ -397,14 +407,14 @@ export const verifyRenewal = Effect.fnUntraced(function* (
     return yield* unknown;
   const change = scheduled && (yield* inspectChange(observation, sub, scheduled, owned));
   const applied = change?.application ? change : undefined;
-  const appliedId = applied?.change.target.selectionId;
+  const appliedId = applied?.change.target.row.id;
   const current = change?.observation ?? observation;
   const { cutoff } = current;
   if (pending?.action === "schedule") {
     if (!appliedId || appliedId !== pending.selectionId || cutoff !== null) return yield* unknown;
   } else if (pending && (pending.action !== action || pending.appliedId !== appliedId))
     return yield* unknown;
-  if (!scheduled && singleItem(sub, source)?.id !== binding.stripeSubscriptionItemId)
+  if (!scheduled && singleItem(sub, source.price)?.id !== binding.stripeSubscriptionItemId)
     return yield* unknown;
   const period = applied?.application?.period ?? observation.period;
   if (!period || cutoff === undefined) return yield* unknown;

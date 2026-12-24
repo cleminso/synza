@@ -3,84 +3,82 @@ import { DateTime, Effect, Option } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import { getTerms } from "#catalog/offers.ts";
+import type { RecurringPrice } from "#catalog/offers.ts";
 import type { BillingContext } from "#setup/context.ts";
 
 import { activateSelection, conflictsWithPlan } from "./activation.ts";
-import { applyAgreement, readAgreement } from "./agreement.ts";
+import { applyAgreement, independentFacts, readAgreement } from "./agreement.ts";
+import type { AgreementEvidence } from "./agreement.ts";
 import { SubscriptionConflict, SubscriptionUnknown } from "./contracts.ts";
-import type { PaidChange } from "./contracts.ts";
-import { bindTerms, matchesTerms } from "./terms.ts";
-import type { SubscriptionTerms, SubscriptionWithVersion } from "./terms.ts";
+import { matchesRecurringTerms } from "./terms.ts";
+import type {
+  VersionedSubscription,
+  PricedSubscription,
+  SubscriptionWithVersion,
+} from "./terms.ts";
 
 type Context = Pick<BillingContext, "tables" | "catalog">;
-
-type Reservation = PaidChange &
-  (
-    | { readonly timing: "immediate" }
-    | {
-        readonly timing: "periodEnd";
-        readonly boundary: Date;
-        readonly cutoff: Date | null;
-        readonly previousId: string | undefined;
-      }
-  );
+type Condition = AgreementEvidence["condition"];
 
 // @lat: [[subscription#Change a Plan#Paid change admission]]
 export const reserveChange = Effect.fnUntraced(function* (
   ctx: Pick<Context, "tables">,
   tx: JazzTransaction,
-  request: Reservation,
+  source: VersionedSubscription,
+  sourcePrice: RecurringPrice,
+  target: RecurringPrice,
+  condition: Condition,
+  schedule?: { readonly boundary: Date; readonly previousId: string | undefined },
 ) {
   const { tables } = ctx;
-  const { source, target, timing } = request;
-  const conflict = new SubscriptionConflict({ selectionId: source.selectionId });
-  if ("selectionId" in target) return yield* conflict;
-  if (timing === "periodEnd") {
-    const { boundary, cutoff } = request;
-    const now = yield* DateTime.nowAsDate;
-    if (!(boundary > now) || (cutoff && cutoff <= now)) return yield* conflict;
-  }
-  const position = yield* readAgreement(ctx, tx, source.customerId, source.selectionId);
+  const conflict = new SubscriptionConflict({ selectionId: source.id });
+  const timing = schedule ? "periodEnd" : "immediate";
+  const position = yield* readAgreement(ctx, tx, source.customerId, source.id);
   const current = position?.current;
   if (
     !position ||
     !current?.planVersion ||
     current.phase !== "accepted" ||
-    !matchesTerms(current, source)
+    !matches(current, source, sourcePrice) ||
+    current.accessEndsAt?.getTime() !== source.accessEndsAt?.getTime()
   )
     return yield* conflict;
   const previous = position.scheduled[0];
-  if (timing === "immediate") {
-    if (current.accessEndsAt || previous) return yield* conflict;
-  } else if (
-    current.accessEndsAt?.getTime() !== request.cutoff?.getTime() ||
-    previous?.id !== request.previousId
-  )
+  if (previous?.id !== schedule?.previousId || (!schedule && current.accessEndsAt))
     return yield* conflict;
+  const pending = position.selections.find((row) => row.phase === "pending");
+  if (pending) {
+    if (pending.timing !== timing || !matchesRecurringTerms(pending, target))
+      return yield* conflict;
+    return { kind: "continue", row: pending } as const;
+  }
+  if (schedule) {
+    const now = yield* DateTime.nowAsDate;
+    if (
+      !(schedule.boundary > now) ||
+      (current.accessEndsAt && current.accessEndsAt <= now) ||
+      (condition !== "active" && condition !== "trial" && condition !== "recovering")
+    )
+      return yield* conflict;
+  } else if (condition !== "active") return yield* conflict;
 
   const version =
     target.planVersionId === current.planVersionId
       ? current.planVersion
       : Option.getOrUndefined(yield* getTerms(tx, tables, target.planVersionId));
-  if (
-    !version ||
-    !compatibleChange(current.planVersion, version) ||
-    target.currency !== source.currency ||
-    (timing === "immediate" && version.id === current.planVersionId) ||
-    hasCompetingSelection(position.rows, current, previous, version)
-  )
+  if (!version || hasCompetingSelection(position.rows, current, previous, version))
     return yield* conflict;
   const selection = yield* tx.insert(tables.synza_subscription, {
     customerId: source.customerId,
     sourceAssignmentId: current.id,
     phase: "pending",
     timing,
-    boundaryAt: timing === "periodEnd" ? request.boundary : null,
+    boundaryAt: schedule?.boundary ?? null,
     planVersionId: target.planVersionId,
     billingInterval: target.interval,
     billingIntervalCount: target.intervalCount,
   });
-  return bindTerms(selection, target);
+  return { kind: "created", row: { ...selection, planVersion: version } } as const;
 });
 
 type Version = NonNullable<SubscriptionWithVersion["planVersion"]>;
@@ -109,24 +107,23 @@ function hasCompetingSelection(
   );
 }
 
-interface ChangeFacts {
-  readonly source: SubscriptionTerms;
-  readonly target: SubscriptionTerms;
+export interface ScheduledChange {
+  readonly source: PricedSubscription;
+  readonly target: PricedSubscription;
   readonly boundary: Date;
-  readonly state: "scheduled" | "applied" | "rejected";
-  readonly eligibility: "eligible" | "ineligible" | undefined;
-  readonly cutoff: Date | null | undefined;
 }
 
 // @lat: [[subscription#Scheduled activation]]
 export const acceptChange = Effect.fnUntraced(function* (
   ctx: Context,
   tx: JazzTransaction,
-  facts: ChangeFacts,
+  { source, target, boundary }: ScheduledChange,
+  ...[state, evidence]:
+    | [state: "rejected"]
+    | [state: "scheduled" | "applied" | "retained", evidence: AgreementEvidence]
 ) {
   const { tables } = ctx;
-  const { source, target, boundary, state, eligibility, cutoff } = facts;
-  const { customerId } = source;
+  const { customerId } = source.row;
   const position = yield* readChange(ctx, tx, source, target, "periodEnd");
   const { current, selection } = position;
   if (
@@ -140,6 +137,7 @@ export const acceptChange = Effect.fnUntraced(function* (
     yield* tx.update(tables.synza_subscription, selection.id, { phase: "closed" });
     return { outcome: "refused", changed: undefined } as const;
   }
+  const { condition, cutoff } = evidence;
   const previous = position.scheduled[0];
   const now = yield* DateTime.nowAsDate;
   const activity = {
@@ -153,7 +151,7 @@ export const acceptChange = Effect.fnUntraced(function* (
   const activate =
     state === "applied" &&
     now >= boundary &&
-    eligibility === "eligible" &&
+    condition === "active" &&
     cutoff !== undefined &&
     (!cutoff || cutoff > now);
   if (confirmed && cutoff !== null) return yield* new SubscriptionUnknown();
@@ -164,10 +162,10 @@ export const acceptChange = Effect.fnUntraced(function* (
       customerId,
       assignmentId: current.id,
       cutoff,
-      eligibility:
-        state === "scheduled" || eligibility === "ineligible" || (cycleOnly && activate)
-          ? eligibility
-          : undefined,
+      condition:
+        state === "scheduled" || condition === "restricted" || (cycleOnly && activate)
+          ? condition
+          : "unknown",
       clearChangeId: confirmed && previous?.billingInterval ? previous.id : undefined,
     },
     position,
@@ -180,9 +178,9 @@ export const acceptChange = Effect.fnUntraced(function* (
       effectiveAt: boundary,
       details: {
         targetAssignmentId: selection.id,
-        targetPlanVersionId: target.planVersionId,
-        interval: target.interval,
-        intervalCount: target.intervalCount,
+        targetPlanVersionId: target.price.planVersionId,
+        interval: target.price.interval,
+        intervalCount: target.price.intervalCount,
       },
     });
   }
@@ -193,8 +191,8 @@ export const acceptChange = Effect.fnUntraced(function* (
   // @lat: [[subscription#Change the billing cycle]]
   if (cycleOnly) {
     yield* tx.update(tables.synza_subscription, current.id, {
-      billingInterval: target.interval,
-      billingIntervalCount: target.intervalCount,
+      billingInterval: target.price.interval,
+      billingIntervalCount: target.price.intervalCount,
     });
     yield* tx.update(tables.synza_subscription, selection.id, { phase: "closed" });
     yield* tx.insert(tables.synza_activity_log, {
@@ -202,10 +200,10 @@ export const acceptChange = Effect.fnUntraced(function* (
       kind: "subscription.cycle_changed",
       effectiveAt: now,
       details: {
-        previousInterval: source.interval,
-        previousIntervalCount: source.intervalCount,
-        interval: target.interval,
-        intervalCount: target.intervalCount,
+        previousInterval: source.price.interval,
+        previousIntervalCount: source.price.intervalCount,
+        interval: target.price.interval,
+        intervalCount: target.price.intervalCount,
       },
     });
   } else {
@@ -219,18 +217,13 @@ export const acceptChange = Effect.fnUntraced(function* (
   } as const;
 });
 
-export interface ReplacementEvidence {
-  readonly source: SubscriptionTerms;
-  readonly target: SubscriptionTerms;
+export interface AdjustmentEvidence {
   readonly application: "pending" | "applied" | "absent" | "unknown";
   readonly payment: "paid" | "void" | "outstanding" | "unverified";
-  readonly eligibility: "eligible" | "ineligible" | "trial" | undefined;
-  readonly terminated: boolean;
-  readonly cutoff: Date | null | undefined;
   readonly cleared: boolean;
 }
 
-interface ReplacementResult {
+export interface ReplacementResult {
   readonly assignmentId?: string;
   readonly outcome: "activated" | "alreadyActive" | "closed" | "pending" | "unknown";
   readonly changed: string | undefined;
@@ -240,10 +233,12 @@ interface ReplacementResult {
 export const acceptUpgrade = Effect.fnUntraced(function* (
   ctx: Context,
   tx: JazzTransaction,
-  evidence: ReplacementEvidence,
+  source: PricedSubscription,
+  target: PricedSubscription,
+  agreement: AgreementEvidence,
+  { application, payment, cleared }: AdjustmentEvidence,
 ) {
-  const { source, target, application, payment, eligibility, terminated, cutoff, cleared } =
-    evidence;
+  const { condition, terminated, cutoff } = agreement;
   const { tables } = ctx;
   const position = yield* readChange(ctx, tx, source, target, "immediate");
   const { selection, current } = position;
@@ -258,12 +253,12 @@ export const acceptUpgrade = Effect.fnUntraced(function* (
   if (expired || (terminated && settled)) {
     yield* tx.update(tables.synza_subscription, selection.id, { phase: "closed" });
     outcome = "closed";
-  } else if (settled && eligibility === "eligible") {
+  } else if (settled && condition === "active") {
     if (yield* activateUpgrade(ctx, tx, position, cutoff, cleared))
       return {
         outcome: "activated",
         assignmentId: selection.id,
-        changed: source.customerId,
+        changed: source.row.customerId,
       } satisfies ReplacementResult;
     outcome = "unknown";
   } else {
@@ -274,26 +269,17 @@ export const acceptUpgrade = Effect.fnUntraced(function* (
   // @lat: [[subscription#Renewal and payment failure]]
   // A verified pending update leaves the source in force, even without its payment details.
   const sourceCurrent = application === "pending" || expired;
+  const loss = current && independentFacts(current, agreement);
   const { changed } = yield* applyAgreement(
     ctx,
     tx,
     {
-      customerId: source.customerId,
-      assignmentId: source.selectionId,
+      customerId: source.row.customerId,
+      assignmentId: source.row.id,
       terminated,
       // A later target cutoff belongs to activation, not to the still-assigned source.
-      cutoff:
-        sourceCurrent ||
-        (cleared && cutoff === null) ||
-        (cutoff && (!current?.accessEndsAt || cutoff < current.accessEndsAt))
-          ? cutoff
-          : undefined,
-      eligibility:
-        eligibility === "ineligible"
-          ? "ineligible"
-          : sourceCurrent && eligibility && cutoff !== undefined
-            ? "eligible"
-            : undefined,
+      cutoff: sourceCurrent || (cleared && cutoff === null) ? cutoff : loss?.cutoff,
+      condition: sourceCurrent && cutoff !== undefined ? condition : loss?.condition,
     },
     position,
   );
@@ -304,8 +290,8 @@ export const acceptUpgrade = Effect.fnUntraced(function* (
 export const refuseChange = Effect.fnUntraced(function* (
   ctx: Pick<Context, "tables">,
   tx: JazzTransaction,
-  source: SubscriptionTerms,
-  target: SubscriptionTerms,
+  source: PricedSubscription,
+  target: PricedSubscription,
 ) {
   const { tables } = ctx;
   const { selection } = yield* readChange(ctx, tx, source, target, "immediate");
@@ -317,16 +303,16 @@ export const refuseChange = Effect.fnUntraced(function* (
 const readChange = Effect.fnUntraced(function* (
   ctx: Pick<Context, "tables">,
   tx: JazzTransaction,
-  source: SubscriptionTerms,
-  target: SubscriptionTerms,
+  source: PricedSubscription,
+  target: PricedSubscription,
   timing: "periodEnd" | "immediate",
 ) {
-  const position = yield* readAgreement(ctx, tx, source.customerId, source.selectionId);
-  const selection = position?.selections.find((row) => row.id === target.selectionId);
+  const position = yield* readAgreement(ctx, tx, source.row.customerId, source.row.id);
+  const selection = position?.selections.find((row) => row.id === target.row.id);
   if (
     !position ||
     !selection?.planVersion ||
-    !matchesTerms(selection, target) ||
+    !matches(selection, target.row, target.price) ||
     selection.timing !== timing ||
     (timing === "immediate" && !selection.planVersion.groupId) ||
     (selection.phase !== "pending" &&
@@ -334,7 +320,7 @@ const readChange = Effect.fnUntraced(function* (
   )
     return yield* new SubscriptionUnknown();
   const { current } = position;
-  if (current && (!matchesTerms(current, source) || current.phase !== "accepted"))
+  if (current && (!matches(current, source.row, source.price) || current.phase !== "accepted"))
     return yield* new SubscriptionUnknown();
   return { ...position, selection, version: selection.planVersion };
 });
@@ -373,3 +359,16 @@ const activateUpgrade = Effect.fnUntraced(function* (
     });
   return true;
 });
+
+function matches(
+  row: SubscriptionWithVersion,
+  expected: VersionedSubscription,
+  price: RecurringPrice,
+) {
+  return (
+    row.id === expected.id &&
+    row.customerId === expected.customerId &&
+    row.sourceAssignmentId === expected.sourceAssignmentId &&
+    matchesRecurringTerms(row, price)
+  );
+}

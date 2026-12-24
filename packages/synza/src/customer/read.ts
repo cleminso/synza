@@ -9,10 +9,10 @@ import type { EntitlementSummary } from "#entitlement/allocations.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 import type { app, SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
 import type { BillingContext } from "#setup/context.ts";
-import { openSubscriptions } from "#subscription/terms.ts";
+import { currentSelections, openSubscriptions } from "#subscription/terms.ts";
 
 import { customerInput, decodeCustomerId, metadata } from "./input.ts";
-import { currentSelections, subscriptionSummaries } from "./subscriptions.ts";
+import { subscriptionSummaries } from "./subscriptions.ts";
 import type { SubscriptionSummary, Observations } from "./subscriptions.ts";
 
 type CustomerReads = Pick<BillingContext, "db" | "tables"> & {

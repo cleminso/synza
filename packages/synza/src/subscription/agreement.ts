@@ -2,27 +2,52 @@
 import { DateTime, Effect, Option, Result } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
-import { getTerms, isFreeVersion, resolveDefault } from "#catalog/offers.ts";
+import { isFreeVersion, resolveDefault } from "#catalog/offers.ts";
 import { readSubscriptionOwner } from "#customer/read.ts";
 import type { SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
 import type { BillingContext } from "#setup/context.ts";
 
 import { activateFree, activateSelection, conflictsWithPlan } from "./activation.ts";
-import type { EndRequest } from "./contracts.ts";
-import { SubscriptionConflict, SubscriptionUnknown } from "./contracts.ts";
+import { SubscriptionConflict } from "./contracts.ts";
 import type { SubscriptionWithVersion } from "./terms.ts";
 
 type Context = Pick<BillingContext, "tables" | "catalog">;
 
+export interface AgreementEvidence {
+  readonly condition: "active" | "trial" | "restricted" | "recovering" | "unknown";
+  readonly cutoff: Date | null | undefined;
+  readonly terminated: boolean;
+}
+
 export interface AgreementFacts {
   readonly customerId: string;
   readonly assignmentId: string;
-  readonly eligibility?: "eligible" | "ineligible" | undefined;
+  readonly condition?: AgreementEvidence["condition"] | undefined;
   readonly cutoff?: Date | null | undefined;
   readonly terminated?: boolean | undefined;
   readonly confirmFreeId?: string | undefined;
   readonly withdrawFreeId?: string | undefined;
   readonly clearChangeId?: string | undefined;
+}
+
+// @lat: [[subscription#Renewal and payment failure]]
+// An incomplete observation cannot extend access, restore it or withdraw a successor.
+export function independentFacts(
+  source: SynzaSubscription,
+  evidence: AgreementEvidence,
+  confirmedFreeId?: string,
+): AgreementFacts | undefined {
+  const { cutoff, terminated, condition } = evidence;
+  const earlier = cutoff && (!source.accessEndsAt || cutoff < source.accessEndsAt);
+  if (!terminated && condition !== "restricted" && !earlier) return;
+  return {
+    customerId: source.customerId,
+    assignmentId: source.id,
+    terminated,
+    cutoff: earlier ? cutoff : undefined,
+    condition: condition === "restricted" ? condition : undefined,
+    confirmFreeId: terminated ? confirmedFreeId : undefined,
+  };
 }
 
 // @lat: [[subscription#Pending payments and unknown outcomes]]
@@ -152,11 +177,12 @@ export const applyAgreement = Effect.fnUntraced(function* (
   const stopped = source.accessEndsAt !== null && source.accessEndsAt <= now;
   const canRestore = !cutoff || cutoff > now;
   let eligibility = source.eligibility;
-  if (facts.eligibility === "ineligible" || (stopped && canRestore && !facts.eligibility))
-    eligibility = "ineligible";
-  else if (facts.eligibility === "eligible" && canRestore) eligibility = "eligible";
+  const restricted = facts.condition === "restricted";
+  const verified = facts.condition === "active" || facts.condition === "trial";
+  if (restricted || (stopped && canRestore && !verified)) eligibility = "ineligible";
+  else if (verified && canRestore) eligibility = "eligible";
   const transition = eligibility !== source.eligibility;
-  if (transition && facts.eligibility)
+  if (transition && (restricted || verified))
     yield* tx.insert(tables.synza_activity_log, {
       ...activity,
       kind: "subscription.eligibility_changed",
@@ -253,150 +279,4 @@ const terminate = Effect.fnUntraced(function* (
       conflictsWithPlan(row, offer.value.planVersion),
   );
   if (!occupied) yield* activateFree(ctx, tx, customerId, offer.value, now);
-});
-
-// @lat: [[subscription#Subscription command decisions]]
-export const admitEnd = Effect.fnUntraced(function* (
-  request: EndRequest,
-  source: SynzaSubscription | undefined,
-  unresolved: EndRequest["action"] | undefined,
-) {
-  if (
-    !source ||
-    source.id !== request.assignmentId ||
-    source.customerId !== request.customerId ||
-    source.phase !== "accepted" ||
-    source.endedAt ||
-    !source.billingInterval ||
-    (request.action === "resume" && request.freeVersionId)
-  )
-    return yield* new SubscriptionConflict({ selectionId: request.assignmentId });
-  if (unresolved && unresolved !== request.action) return yield* new SubscriptionUnknown();
-  if (
-    request.action === "resume" &&
-    !source.accessEndsAt &&
-    !request.scheduledChangeId &&
-    !unresolved
-  )
-    return "noop" as const;
-  return "verify" as const;
-});
-
-// @lat: [[subscription#Pending payments and unknown outcomes]]
-// The provider has already read this assignment in the reservation transaction.
-export const reserveEnd = Effect.fnUntraced(function* (
-  ctx: Pick<Context, "tables">,
-  tx: JazzTransaction,
-  request: EndRequest,
-  source: SynzaSubscription | undefined,
-) {
-  if ((yield* admitEnd(request, source, undefined)) === "noop")
-    return yield* new SubscriptionUnknown();
-  const { freeVersionId, scheduledChangeId, customerId, assignmentId } = request;
-  if (!freeVersionId) return;
-  const position = yield* endAssignments(ctx, tx, request);
-  const { current } = position;
-  if (current.accessEndsAt && current.accessEndsAt <= (yield* DateTime.nowAsDate))
-    return yield* new SubscriptionConflict({ selectionId: assignmentId });
-  const target = yield* selectFree(ctx, tx, position, freeVersionId, scheduledChangeId);
-  // A refusal releases only a selection created for this dispatch.
-  const withdrawOnRefusal: AgreementFacts | undefined =
-    target.phase === "pending"
-      ? { customerId, assignmentId, withdrawFreeId: target.id }
-      : undefined;
-  return { selectionId: target.id, withdrawOnRefusal };
-});
-
-const endAssignments = Effect.fnUntraced(function* (
-  ctx: Pick<Context, "tables">,
-  tx: JazzTransaction,
-  { customerId, assignmentId }: EndRequest,
-) {
-  const position = yield* readAgreement(ctx, tx, customerId, assignmentId);
-  const current = position?.current;
-  if (!position || !current?.billingInterval || current.phase !== "accepted")
-    return yield* new SubscriptionUnknown();
-  return { ...position, current };
-});
-
-// @lat: [[subscription#Cancel and move to Free]]
-const selectFree = Effect.fnUntraced(function* (
-  { tables }: Pick<Context, "tables">,
-  tx: JazzTransaction,
-  { current: source, selections: rows }: Effect.Success<ReturnType<typeof endAssignments>>,
-  freeVersionId: string,
-  scheduledChangeId?: string,
-) {
-  const conflict = new SubscriptionConflict({ selectionId: source.id });
-  const selections = rows.filter((row) => row.id !== scheduledChangeId);
-  if (selections.some((s) => s.billingInterval || s.phase === "pending")) return yield* conflict;
-  const same = selections.find((s) => s.planVersionId === freeVersionId);
-  const version =
-    same?.planVersion ?? Option.getOrUndefined(yield* getTerms(tx, tables, freeVersionId));
-  if (
-    !version?.groupId ||
-    !isFreeVersion(version) ||
-    version.groupId !== source.planVersion?.groupId
-  )
-    return yield* conflict;
-  if (same) return same;
-  const target = yield* tx.insert(tables.synza_subscription, {
-    customerId: source.customerId,
-    sourceAssignmentId: source.id,
-    planVersionId: freeVersionId,
-    phase: "pending",
-    timing: "periodEnd",
-  });
-  return { ...target, planVersion: version };
-});
-
-// @lat: [[subscription#Cancel and move to Free]]
-export const acceptEnd = Effect.fnUntraced(function* (
-  ctx: Context,
-  tx: JazzTransaction,
-  request: EndRequest,
-  evidence: {
-    readonly cutoff: Date | null | undefined;
-    readonly terminated?: boolean;
-    readonly eligibility?: "ineligible" | undefined;
-    readonly confirmFreeId?: string | undefined;
-  },
-) {
-  const position = yield* endAssignments(ctx, tx, request);
-  const { selections, current } = position;
-  const { action, freeVersionId, scheduledChangeId } = request;
-  const { cutoff, terminated, confirmFreeId } = evidence;
-  let outcome: "terminated" | "unknown" | "accepted" | "scheduled" | "refused";
-  let target: SubscriptionWithVersion | undefined;
-  if (terminated) outcome = "terminated";
-  else if (cutoff === undefined || (action === "cancel") !== (cutoff !== null)) outcome = "unknown";
-  else if (!cutoff) outcome = "accepted";
-  else if (!freeVersionId) outcome = "scheduled";
-  else if (confirmFreeId) {
-    const reserved = selections.find((row) => row.id === confirmFreeId);
-    if (reserved?.planVersionId !== freeVersionId) return yield* new SubscriptionUnknown();
-    outcome = "scheduled";
-  } else {
-    const now = yield* DateTime.nowAsDate;
-    if (cutoff <= now || (current.accessEndsAt && current.accessEndsAt <= now)) outcome = "refused";
-    else {
-      target = yield* selectFree(ctx, tx, position, freeVersionId, scheduledChangeId);
-      outcome = "scheduled";
-    }
-  }
-  // @lat: [[subscription#Resume]]
-  // Clearance alone is not evidence of restored eligibility.
-  const facts: AgreementFacts = {
-    customerId: request.customerId,
-    assignmentId: request.assignmentId,
-    cutoff: evidence.cutoff,
-    terminated: evidence.terminated,
-    eligibility: evidence.eligibility,
-    confirmFreeId: target?.id ?? evidence.confirmFreeId,
-    clearChangeId:
-      outcome === "scheduled" || outcome === "accepted" ? request.scheduledChangeId : undefined,
-  };
-  if (target?.phase === "pending") selections.push(target);
-  const accepted = yield* applyAgreement(ctx, tx, facts, position);
-  return { ...accepted, outcome };
 });

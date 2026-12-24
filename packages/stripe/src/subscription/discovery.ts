@@ -6,18 +6,24 @@ import { options } from "#setup/protocol.ts";
 import { id, invalidResponse, read, validId, validPage } from "#setup/read.ts";
 
 import { StartUnknown } from "./requests.ts";
-import type { StartRequest } from "./requests.ts";
+import type { StartBinding } from "./start.ts";
 
 // @lat: [[stripe#Operation identity and correlation]]
 export const findStart = Effect.fnUntraced(function* (
   client: Stripe,
-  start: StartRequest & {
+  start: {
+    readonly binding: StartBinding;
     readonly subscriptionId?: string | undefined;
     readonly sessionId?: string | undefined;
   },
   need: "terms" | "invoice" | "payment",
 ) {
-  const { customerRef: customer, selectionId, route, subscriptionId, sessionId } = start;
+  const { subscriptionId, sessionId } = start;
+  const {
+    id: selectionId,
+    paymentRoute: route,
+    stripeCustomerMapping: { stripeCustomerId: customer },
+  } = start.binding;
   if (route === "direct" && subscriptionId)
     return yield* retrieveSubscription(client, subscriptionId, need);
   if (sessionId)

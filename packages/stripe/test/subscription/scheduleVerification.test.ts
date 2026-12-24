@@ -13,11 +13,13 @@ import {
 const boundary = Date.UTC(2024, 1, 29, 12) / 1000;
 const start = Date.UTC(2024, 0, 29, 12) / 1000;
 const target = {
-  selectionId: "next",
-  priceId: "price_next",
-  currency: "usd",
-  interval: "year",
-  intervalCount: 1,
+  row: { id: "next" },
+  price: {
+    priceId: "price_next",
+    currency: "usd",
+    interval: "year",
+    intervalCount: 1,
+  },
 } as const;
 
 function fixture() {
@@ -91,7 +93,7 @@ it("requires a complete automatic collection with one matching item", () => {
   const terms = { priceId: "price_now", currency: "usd" };
   const item = sub.items.data[0]!;
   expect(singleItem(sub, terms)).toBe(item);
-  expect(singleItem(sub, target)).toBeUndefined();
+  expect(singleItem(sub, target.price)).toBeUndefined();
   expect(singleItem({ ...sub, currency: "eur" }, terms)).toBeUndefined();
   expect(singleItem({ ...sub, collection_method: "send_invoice" }, terms)).toBeUndefined();
   expect(singleItem({ ...sub, items: { ...sub.items, has_more: true } }, terms)).toBeUndefined();
@@ -200,13 +202,15 @@ it("requires one full target cycle, including leap day adjustment", () => {
   expect(matchesFuture(owned, target, boundary)).toBe(true);
   expect(matchesFuture(owned, target, boundary + 1)).toBe(false);
   expect(matchesFuture({ ...owned, endBehavior: "cancel" }, target, boundary)).toBe(false);
+  expect(matchesFuture(owned, { ...target, row: { id: "other" } }, boundary)).toBe(false);
   for (const change of [
-    { selectionId: "other" },
     { priceId: "price_other" },
     { intervalCount: 2 },
     { currency: "eur" },
-  ]) {
-    expect(matchesFuture(owned, { ...target, ...change }, boundary)).toBe(false);
+  ] as const) {
+    expect(
+      matchesFuture(owned, { ...target, price: { ...target.price, ...change } }, boundary),
+    ).toBe(false);
   }
   future.billing_cycle_anchor = "automatic";
   expect(matchesFuture(owned, target, boundary)).toBe(false);
@@ -226,7 +230,10 @@ it.each([
   current.start_date = schedule.current_phase!.start_date = seconds - 86400;
   current.end_date = schedule.current_phase!.end_date = future.start_date = seconds;
   future.end_date = Date.parse(`${until}T12:00:00Z`) / 1000;
-  const monthly = { ...target, interval: "month", intervalCount } as const;
+  const monthly = {
+    ...target,
+    price: { ...target.price, interval: "month", intervalCount },
+  } as const;
   const owned = inspectSchedule(schedule, sub)!;
   expect(matchesFuture(owned, monthly, seconds)).toBe(true);
   future.end_date += 86400;
