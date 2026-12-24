@@ -18,12 +18,12 @@ export type RouteFailure = Effect.Error<
 // @lat: [[stripe#Payment route selection]]
 export const paymentRoute = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  { db, tables, stripe }: StripeContext,
+  ctx: StripeContext,
   customer: SynzaCustomer,
   interaction: PurchaseTerms["interaction"],
   destinations: Option.Option<CheckoutDestinations>,
 ) {
-  const association = yield* customerMapping(tx, tables, customer.id);
+  const association = yield* customerMapping(tx, ctx.tables, customer.id);
   if (Option.isSome(association) && interaction === "hosted" && Option.isSome(destinations))
     return {
       route: "hosted",
@@ -34,10 +34,10 @@ export const paymentRoute = Effect.fnUntraced(function* (
     resolve: Effect.gen(function* () {
       const owner = Option.isSome(association)
         ? association.value
-        : yield* createAndBind(db, tables, stripe, customer);
+        : yield* createAndBind(ctx, customer);
       const customerRef = owner.providerId;
       if (interaction !== "hosted") {
-        const { card: methodId } = yield* paymentPreference(stripe, customerRef);
+        const { card: methodId } = yield* paymentPreference(ctx.stripe, customerRef);
         if (methodId) return { route: "direct", customerRef, methodId } as const;
       }
       if (interaction !== "unattended" && Option.isSome(destinations))

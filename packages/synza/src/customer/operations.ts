@@ -123,7 +123,7 @@ export const acceptCustomer = Effect.fnUntraced(function* (
   profile: Customer,
   mode: "upsert" | "existing",
 ) {
-  const { db, tables, catalog } = ctx;
+  const { db, tables } = ctx;
   let found = false;
   const { customer, activated } = yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
@@ -151,7 +151,7 @@ export const acceptCustomer = Effect.fnUntraced(function* (
         recordedAt,
         details: {},
       });
-      const activated = yield* activateDefaults(tx, tables, catalog, customer.id, recordedAt);
+      const activated = yield* activateDefaults(ctx, tx, customer.id, recordedAt);
       return { customer, activated };
     }),
   ).pipe(

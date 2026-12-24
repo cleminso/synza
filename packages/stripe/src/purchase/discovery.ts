@@ -3,7 +3,7 @@ import { Data, Effect } from "effect";
 import type Stripe from "stripe";
 
 import { options } from "#setup/protocol.ts";
-import { id, invalidResponse, read, validId, validPage } from "#setup/read.ts";
+import { id, invalidResponse, read, referenceId, validId, validPage } from "#setup/read.ts";
 
 import { retrieveIntent, retrieveSession } from "./requests.ts";
 import {
@@ -15,7 +15,6 @@ import {
   isSession,
   mismatch,
   PaymentReferenceConflict,
-  referenceId,
   sessionEvidence,
 } from "./verification.ts";
 import type { PaymentSource, StripePayment } from "./verification.ts";

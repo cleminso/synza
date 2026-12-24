@@ -2,7 +2,7 @@
 import { DateTime, Effect, Option } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
-import { getTerms } from "#catalog/offers.ts";
+import { readPlanVersion } from "#catalog/offers.ts";
 import type { RecurringPrice } from "#catalog/offers.ts";
 import type { BillingContext } from "#setup/context.ts";
 
@@ -65,7 +65,7 @@ export const reserveChange = Effect.fnUntraced(function* (
   const version =
     target.planVersionId === current.planVersionId
       ? current.planVersion
-      : Option.getOrUndefined(yield* getTerms(tx, tables, target.planVersionId));
+      : Option.getOrUndefined(yield* readPlanVersion(tx, tables, target.planVersionId));
   if (!version || hasCompetingSelection(position.rows, current, previous, version))
     return yield* conflict;
   const selection = yield* tx.insert(tables.synza_subscription, {

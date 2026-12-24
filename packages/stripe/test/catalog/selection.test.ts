@@ -50,14 +50,11 @@ it.effect("reads only the selected version's accepted mappings in the caller's t
             return rows;
           }),
         };
+        const mappings = (attempt: BillingReads, id: string) => readPriceMappings(attempt, app, id);
         const ctx = {
           tables: app,
           catalog,
-          provider: {
-            catalog: {
-              mappings: (attempt: BillingReads, id: string) => readPriceMappings(attempt, app, id),
-            },
-          },
+          provider: { catalog: { mappings } },
         };
         const select = resolvePurchaseOffer(reads, ctx, pack.id);
         const mapping = {
@@ -85,7 +82,7 @@ it.effect("reads only the selected version's accepted mappings in the caller's t
         // @lat: [[subscription#New subscriptions#Billing cycle selection]]
         logicalReads = 0;
         const subscription = yield* Effect.flip(
-          resolveOffer(reads, ctx, { planId: pack.id }, catalog.entries[0]),
+          resolveOffer(reads, app, { planId: pack.id }, catalog.entries[0], mappings),
         );
         assert.deepInclude(subscription, { _tag: "InvalidOfferSelection" });
         assert.strictEqual(logicalReads, 2);
@@ -93,7 +90,7 @@ it.effect("reads only the selected version's accepted mappings in the caller's t
         // @lat: [[catalog#Publish and update Plans#Purchase selection]]
         logicalReads = 0;
         const mismatch = yield* Effect.flip(
-          resolveOffer(reads, ctx, { planId: monthly.id }, catalog.entries[1]),
+          resolveOffer(reads, app, { planId: monthly.id }, catalog.entries[1], mappings),
         );
         assert.deepInclude(mismatch, { _tag: "OfferUnavailable", planId: monthly.id });
         assert.strictEqual(logicalReads, 0);

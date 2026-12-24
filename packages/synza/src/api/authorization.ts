@@ -35,7 +35,6 @@ export const resolveCommand = Effect.fnUntraced(function* (
   return {
     destinations,
     caller: {
-      kind: "http" as const,
       customer,
       // @lat: [[billingApi#Customer resolution]]
       authorizeCancel: (planId: string) =>

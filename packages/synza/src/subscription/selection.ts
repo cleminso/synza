@@ -154,7 +154,10 @@ export const decide = Effect.fnUntraced(function* <A, E>(
       const price = yield* retainedPrice(tx, existing, ctx.provider.catalog.mappings);
       return { kind: "start", customer, source: current, price, pending: existing } as const;
     }
-    const offer = yield* resolveOffer(tx, ctx, input, entry);
+    // Free selection must not access the provider.
+    const offer = yield* resolveOffer(tx, tables, input, entry, (reads, versionId) =>
+      ctx.provider.catalog.mappings(reads, versionId),
+    );
     if (offer.kind === "free") {
       if (!bindVersion(identity, offer.planVersion.id)) return yield* conflict;
       yield* activateFree(ctx, tx, customer.id, offer, yield* DateTime.nowAsDate, current);
@@ -173,9 +176,9 @@ export const decide = Effect.fnUntraced(function* <A, E>(
   const samePlan = paid.planVersion.planId === planId;
   let target: RecurringPrice;
   if (existing) target = yield* retainedPrice(tx, existing, mappings);
-  else if (samePlan) target = yield* resolveCycle(tx, ctx, paid, input, mappings);
+  else if (samePlan) target = yield* resolveCycle(tx, paid, input, mappings);
   else {
-    const offer = yield* resolveOffer(tx, ctx, input, entry, mappings);
+    const offer = yield* resolveOffer(tx, tables, input, entry, mappings);
     if (offer.kind !== "recurring" || !compatibleChange(paid.planVersion, offer.version))
       return yield* conflict;
     target = offer;

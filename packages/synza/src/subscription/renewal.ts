@@ -2,7 +2,7 @@
 import { DateTime, Effect, Option } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
-import { getTerms, isFreeVersion } from "#catalog/offers.ts";
+import { isFreeVersion, readPlanVersion } from "#catalog/offers.ts";
 import type { SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
 import type { BillingContext } from "#setup/context.ts";
 
@@ -178,7 +178,7 @@ const selectFree = Effect.fnUntraced(function* (
   if (selections.some((s) => s.billingInterval || s.phase === "pending")) return yield* conflict;
   const same = selections.find((s) => s.planVersionId === freeVersionId);
   const version =
-    same?.planVersion ?? Option.getOrUndefined(yield* getTerms(tx, tables, freeVersionId));
+    same?.planVersion ?? Option.getOrUndefined(yield* readPlanVersion(tx, tables, freeVersionId));
   if (
     !version?.groupId ||
     !isFreeVersion(version) ||

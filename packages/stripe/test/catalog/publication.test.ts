@@ -174,15 +174,13 @@ it.effect("interprets retained cycles before reading billing references", () =>
     yield* syncCatalog(ctx);
     const [planVersion] = yield* ctx.db.all(app.synza_plan_version.where({ planId: go.id }));
     const source = { planVersion, billingInterval: "month", billingIntervalCount: 1 } as const;
-    const offline = {
-      provider: { catalog: { mappings: () => Effect.die("Unexpected mapping read") } },
-    };
+    const unexpectedMapping = () => Effect.die("Unexpected mapping read");
     const unexpectedRead = (): never => {
       throw new Error("Unexpected Jazz read");
     };
     const noReads = { one: unexpectedRead, all: unexpectedRead };
     assert.isTrue(matchesRequestedCycle(source, { interval: "month" }));
-    assert.deepInclude(yield* Effect.flip(resolveCycle(noReads, offline, source, {})), {
+    assert.deepInclude(yield* Effect.flip(resolveCycle(noReads, source, {}, unexpectedMapping)), {
       _tag: "CycleConflict",
     });
     const captured = { ...source, billingIntervalCount: 3 };
@@ -193,7 +191,7 @@ it.effect("interprets retained cycles before reading billing references", () =>
     yield* syncCatalog(connect(prepareCatalog([{ ...go, group: "other" }], "usd")));
     const [other] = yield* ctx.db.all(app.synza_plan_version.where({ planId: go.id, version: 2n }));
     assert.notStrictEqual(other.id, planVersion.id);
-    const target = yield* resolveCycle(ctx.db, ctx, source, requested);
+    const target = yield* resolveCycle(ctx.db, source, requested, ctx.provider.catalog.mappings);
     assert.deepInclude(target, { kind: "recurring", priceId: "quarterly", version: planVersion });
   }),
 );
@@ -476,9 +474,10 @@ it.effect("keeps ready cycles selectable and retries only missing choices", () =
     assert.notInclude(JSON.stringify(failed.cause), "Rejected");
     const monthly = yield* resolveOffer(
       ctx.db,
-      ctx,
+      ctx.tables,
       { planId: go.id, interval: "month" },
       findEntry(ctx.catalog, go.id),
+      ctx.provider.catalog.mappings,
     );
     assert(monthly.kind === "recurring");
     assert.strictEqual(monthly.priceId, "monthly");

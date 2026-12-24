@@ -208,33 +208,22 @@ const continuePurchase = Effect.fnUntraced(function* <A, E>(
   quantity: bigint,
 ) {
   const purchaseId = row.id;
-  const continuation = yield* resolveContinuation(tx, ctx.tables, row, input, quantity);
-  if (continuation.kind === "accepted") return continuation;
-  const payment = yield* ctx.provider.purchase
-    .inspect(tx, continuation.terms)
-    .pipe(Effect.mapError((cause) => withPurchaseId(input, purchaseId, cause)));
-  return { kind: "payment", purchaseId, payment, inclusions: undefined } as const;
-});
-
-// Accepted request IDs still need a terms check. A Purchase ID already identifies the agreement.
-const resolveContinuation = Effect.fnUntraced(function* (
-  tx: JazzTransaction,
-  tables: BillingContext["tables"],
-  row: SynzaPurchase,
-  input: PurchaseCommand,
-  quantity: bigint,
-) {
-  const purchaseId = row.id;
   if (input.interaction !== undefined && input.interaction !== row.interaction)
     return yield* new PurchaseConflict({ purchaseId });
+
+  // Accepted request IDs still need a terms check. A Purchase ID already identifies the agreement.
   const accepted = { kind: "accepted", purchaseId } as const;
   if (row.acceptedAt && input.purchaseId) return accepted;
-  const terms = yield* purchaseTerms(tx, tables, row);
+  const terms = yield* purchaseTerms(tx, ctx.tables, row);
   if (input.planId && (terms.planId !== input.planId || terms.quantity !== quantity))
     return yield* new PurchaseConflict({ purchaseId });
   if (row.acceptedAt) return accepted;
   if (row.route === "unavailable") return yield* new PaymentRequired({ purchaseId });
-  return { kind: "inspect", terms } as const;
+
+  const payment = yield* ctx.provider.purchase
+    .inspect(tx, terms)
+    .pipe(Effect.mapError((cause) => withPurchaseId(input, purchaseId, cause)));
+  return { kind: "payment", purchaseId, payment, inclusions: undefined } as const;
 });
 
 // @lat: [[purchase#Purchase results]]

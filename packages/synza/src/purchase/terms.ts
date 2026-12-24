@@ -2,7 +2,7 @@
 import { Data, Effect, Option } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
-import { getTerms } from "#catalog/offers.ts";
+import { readPlanVersion } from "#catalog/offers.ts";
 import type { PurchaseOffer } from "#catalog/offers.ts";
 import { getOneTimePrice } from "#catalog/prices.ts";
 import type { app, SynzaPlanVersion, SynzaPurchase } from "#jazz/bindings/jazz.generated.ts";
@@ -23,7 +23,7 @@ export const purchaseTerms = Effect.fnUntraced(function* (
   tables: TermsTables,
   row: SynzaPurchase,
 ) {
-  const version = yield* getTerms(tx, tables, row.planVersionId);
+  const version = yield* readPlanVersion(tx, tables, row.planVersionId);
   return yield* agreementFromVersion(row, Option.getOrUndefined(version));
 });
 

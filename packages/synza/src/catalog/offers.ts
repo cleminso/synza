@@ -18,26 +18,25 @@ export function findEntry(catalog: Catalog, planId: string) {
 // @lat: [[subscription#New subscriptions#Billing cycle selection]]
 export const resolveOffer = Effect.fnUntraced(function* (
   tx: BillingReads,
-  ctx: Pick<Defaults, "tables"> & Billing,
+  tables: Tables,
   input: Choice & { readonly planId: string },
   entry: CatalogEntry | undefined,
-  mappings?: ReadMappings,
+  mappings: ReadMappings,
 ) {
   const { planId } = input;
-  const { plan, version } = yield* publishedPlan(tx, ctx.tables, planId, entry);
+  const { plan, version } = yield* publishedPlan(tx, tables, planId, entry);
   const { prices } = plan;
-  if (!prices) return yield* freeOffer(tx, ctx.tables, version);
+  if (!prices) return yield* freeOffer(tx, tables, version);
 
-  const read = mappings ?? ctx.provider.catalog.mappings;
   if (prices[0].interval === "once") {
-    yield* requirePrice(tx, read, version, prices, prices[0]);
+    yield* requirePrice(tx, mappings, version, prices, prices[0]);
     return yield* new InvalidOfferSelection({ planId });
   }
 
   const price = chooseCycle(prices, input);
   if (!price) return yield* new InvalidOfferSelection({ planId });
 
-  const priceId = yield* requirePrice(tx, read, version, prices, price);
+  const priceId = yield* requirePrice(tx, mappings, version, prices, price);
   return yield* recurringOffer(version, price, priceId);
 });
 
@@ -74,10 +73,9 @@ export const resolvePurchaseOffer = Effect.fnUntraced(function* (
 // @lat: [[subscription#Change the billing cycle]]
 export const resolveCycle = Effect.fnUntraced(function* (
   tx: BillingReads,
-  ctx: Billing,
   assignment: Assigned,
   input: Choice,
-  mappings = ctx.provider.catalog.mappings,
+  mappings: ReadMappings,
 ) {
   const version = assignment.planVersion;
   if (!isPriceList(version.prices))
@@ -130,7 +128,7 @@ export const resolveDefaults = Effect.fnUntraced(function* (tx: BillingReads, ct
   return offers;
 });
 
-export function getTerms(
+export function readPlanVersion(
   tx: BillingReads,
   tables: Pick<Tables, "synza_plan_version">,
   planVersionId: string,

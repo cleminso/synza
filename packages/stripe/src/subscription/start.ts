@@ -108,16 +108,14 @@ export function startProvider(
 }
 
 const resolveRoute = Effect.fnUntraced(function* (
-  { db, tables, stripe }: StripeContext,
+  ctx: StripeContext,
   customer: SynzaCustomer,
   forceCheckout: boolean,
 ) {
-  const link = yield* customerMapping(db, tables, customer.id);
-  const owner = Option.isSome(link)
-    ? link.value
-    : yield* createAndBind(db, tables, stripe, customer);
+  const link = yield* customerMapping(ctx.db, ctx.tables, customer.id);
+  const owner = Option.isSome(link) ? link.value : yield* createAndBind(ctx, customer);
   if (!forceCheckout) {
-    const preference = yield* paymentPreference(stripe, owner.providerId);
+    const preference = yield* paymentPreference(ctx.stripe, owner.providerId);
     if (preference.default_source === undefined)
       return yield* invalidResponse(owner.providerId, "default_source");
     if (preference.card && preference.default_source === null)

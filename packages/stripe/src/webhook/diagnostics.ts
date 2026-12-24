@@ -1,6 +1,8 @@
 /* Select bounded facts from a signed Stripe observation for database inspection. */
 import { Predicate, Schema } from "effect";
 
+import { referenceId } from "#setup/read.ts";
+
 // @lat: [[webhookProcessing#Operator diagnostics]]
 export function diagnosticPayload(input: unknown) {
   const payload: Record<string, string | number | boolean | null> = {};
@@ -70,8 +72,3 @@ export function diagnosticPayload(input: unknown) {
 }
 
 const isPurchaseId = Schema.is(Schema.String.check(Schema.isUUID()));
-
-function referenceId(value: unknown) {
-  const id = Predicate.isObject(value) ? value.id : value;
-  return typeof id === "string" ? id : undefined;
-}

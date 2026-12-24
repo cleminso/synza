@@ -295,12 +295,13 @@ it.effect("keeps confirmed monthly readiness when annual creation and verificati
       stripePriceId: "monthly",
     });
     const catalog = prepareCatalog([recurring], "usd");
-    const provider = { catalog: catalogProvider({ db, tables: app, stripe: client }) };
+    const { mappings } = catalogProvider({ db, tables: app, stripe: client });
     const offer = yield* resolveOffer(
       db,
-      { tables: app, provider },
+      app,
       { planId: recurring.id, interval: "month" },
       catalog.entries[0],
+      mappings,
     );
     assert(offer.kind === "recurring");
     assert.strictEqual(offer.version.id, version.id);

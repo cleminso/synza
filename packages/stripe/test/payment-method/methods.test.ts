@@ -235,7 +235,10 @@ it.effect(
         calls.push(`${method} ${path}`);
         return Response.json({ object: "customer", id: "cus_org", deleted: method === "DELETE" });
       });
-      yield* syncCustomer(beforeFirstCommit(left, preference(10, "pm_a")), app, stripe, org);
+      yield* syncCustomer(
+        { db: beforeFirstCommit(left, preference(10, "pm_a")), tables: app, stripe },
+        org,
+      );
       const [mapping] = yield* right.all(app.synza_stripe_customer.where({ customerId: org.id }));
       assert.deepInclude(mapping, { stripeCustomerId: "cus_org", observedDefaultMethodId: "pm_a" });
       yield* deleteCustomer(

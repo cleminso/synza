@@ -5,7 +5,7 @@ import type Stripe from "stripe";
 import type { PaymentState, PurchaseTerms, StripeAuthenticationAction } from "synza/provider";
 
 import { authenticationAction } from "#payment-method/authentication.ts";
-import { invalidResponse, paymentUrl, validId } from "#setup/read.ts";
+import { invalidResponse, paymentUrl, referenceId, validId } from "#setup/read.ts";
 
 import { retrieveIntent, retrieveSession, retrieveItems } from "./requests.ts";
 
@@ -425,11 +425,6 @@ export function isInvoiceCancellation(intent: Intent) {
     (intent.cancellation_reason === "void_invoice" ||
       intent.cancellation_reason === "failed_invoice")
   );
-}
-
-export function referenceId(value: unknown) {
-  const key = Predicate.isObject(value) ? value.id : value;
-  return typeof key === "string" ? key : undefined;
 }
 
 export function mismatch(payment: StripePayment, field: string, cause?: unknown) {

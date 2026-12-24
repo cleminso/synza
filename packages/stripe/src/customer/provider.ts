@@ -1,7 +1,6 @@
 /* Bind Stripe Customers to native Customers and coordinate removal. */
 import { Data, Effect, Option } from "effect";
-import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
-import type Stripe from "stripe";
+import type { JazzTransaction } from "jazz-tools/effect";
 
 import { billingTransaction } from "synza/provider";
 import type { BillingReads, CustomerAssociation, CustomerProvider } from "synza/provider";
@@ -12,14 +11,11 @@ import type { StripeFailure } from "#setup/error.ts";
 
 import { remove, synchronize } from "./requests.ts";
 
-export function customerProvider({
-  db,
-  tables,
-  stripe,
-}: Pick<StripeContext, "db" | "tables" | "stripe">) {
+export function customerProvider(ctx: Pick<StripeContext, "db" | "tables" | "stripe">) {
+  const { tables, stripe } = ctx;
   return {
-    associate: (customer) => createAndBind(db, tables, stripe, customer),
-    sync: (customer) => syncCustomer(db, tables, stripe, customer),
+    associate: (customer) => createAndBind(ctx, customer),
+    sync: (customer) => syncCustomer(ctx, customer),
     readAssociation: (tx, id) => customerMapping(tx, tables, id),
     deleteRemote: (id) => remove(stripe, id),
     removeRecords: (tx, id, association, purchases) =>
@@ -29,18 +25,17 @@ export function customerProvider({
 
 // @lat: [[stripe#Customer synchronization]]
 export const syncCustomer = Effect.fnUntraced(function* (
-  db: JazzDb,
-  tables: SyncTables,
-  client: Stripe,
+  ctx: SyncContext,
   customer: SynzaCustomer,
 ) {
+  const { db, tables, stripe } = ctx;
   const association = yield* billingTransaction(db, (tx) =>
     liveCustomerMapping(tx, tables, customer.id),
   );
   if (Option.isSome(association)) {
-    yield* synchronize(client, customer, association.value.providerId);
+    yield* synchronize(stripe, customer, association.value.providerId);
   } else {
-    yield* createAndBind(db, tables, client, customer);
+    yield* createAndBind(ctx, customer);
   }
 });
 
@@ -80,13 +75,11 @@ const removeRecords = Effect.fnUntraced(function* (
 
 // @lat: [[customerLifecycle#Provider association]]
 export const createAndBind = Effect.fnUntraced(function* (
-  db: JazzDb,
-  tables: SyncTables,
-  client: Stripe,
+  { db, tables, stripe }: SyncContext,
   customer: SynzaCustomer,
 ) {
   const customerId = customer.id;
-  const stripeCustomerId = yield* synchronize(client, customer, null);
+  const stripeCustomerId = yield* synchronize(stripe, customer, null);
   return yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const current = yield* liveCustomerMapping(tx, tables, customerId);
@@ -162,6 +155,7 @@ export const stripeCustomerOwner = Effect.fnUntraced(function* (
 
 class CustomerMappingConflict extends Data.TaggedError("CustomerMappingConflict") {}
 type CustomerMappingTable = Pick<typeof app, "synza_stripe_customer">;
+type SyncContext = Pick<StripeContext, "db" | "stripe"> & { readonly tables: SyncTables };
 type SyncTables = Pick<typeof app, "synza_customer" | "synza_stripe_customer">;
 type CustomerTables = SyncTables &
   Pick<

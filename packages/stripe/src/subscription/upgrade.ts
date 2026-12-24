@@ -69,7 +69,7 @@ export function upgradeProvider(
     const observation = yield* observe(ctx, binding, sub);
     const original = { row: source, price: sourcePrice };
     if (pending)
-      return yield* finish(
+      return yield* completeUpgrade(
         ctx,
         observation,
         sub,
@@ -99,7 +99,7 @@ export function upgradeProvider(
         reserved.binding.stripeSubscriptionId,
         "payment",
       ).pipe(Effect.mapError(unknownOutcome));
-      return yield* finish(
+      return yield* completeUpgrade(
         ctx,
         yield* observe(ctx, reserved.binding, latest),
         latest,
@@ -114,7 +114,7 @@ export function upgradeProvider(
       );
       return yield* conflict;
     }
-    return yield* finish(
+    return yield* completeUpgrade(
       ctx,
       yield* observe(ctx, reserved.binding, result),
       result,
@@ -243,7 +243,7 @@ const upgradeSchedule = Effect.fnUntraced(function* (
   return false;
 });
 
-const finish = Effect.fnUntraced(function* (
+const completeUpgrade = Effect.fnUntraced(function* (
   ctx: StripeContext,
   observation: Observation,
   sub: Stripe.Subscription,

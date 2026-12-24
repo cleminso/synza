@@ -46,6 +46,11 @@ export function id(value: string | { id: string } | null) {
   return typeof value === "string" ? value : (value?.id ?? null);
 }
 
+export function referenceId(value: unknown) {
+  const key = Predicate.isObject(value) ? value.id : value;
+  return typeof key === "string" ? key : undefined;
+}
+
 export class InvalidStripeResponse extends Data.TaggedError("InvalidStripeResponse")<{
   resourceId: string;
   field: string;

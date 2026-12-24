@@ -37,9 +37,7 @@ export const reserveStart = Effect.fnUntraced(function* (
   pendingId: string | undefined,
 ): Effect.fn.Return<StartReservation, JazzError | SubscriptionConflict> {
   const { tables } = ctx;
-  const owner = Option.getOrUndefined(
-    yield* readSubscriptionOwner(tx, tables, { id: customerId }, openSubscriptions(tables)),
-  );
+  const owner = Option.getOrUndefined(yield* readSubscriptionOwner(tx, tables, { id: customerId }));
   const version = Option.getOrUndefined(
     yield* tx.one(
       tables.synza_plan_version
