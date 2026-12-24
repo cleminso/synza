@@ -30,7 +30,14 @@ Store the effective limit and recurring reset interval on the allocation. Use th
 
 ## Check Feature access
 
-Effective access comes from accepted allocations and current source eligibility. Do not reconstruct or revalidate Plan inclusions during Check, Report or Customer summaries.
+Use accepted allocations and current source eligibility. Do not reconstruct or revalidate Plan inclusions during Check, Report or Customer summaries.
+
+| Concept | Question |
+| --- | --- |
+| Allocation | What did one accepted source grant for this Feature? |
+| Eligibility | Can this source contribute now, given activation, restrictions and cutoffs? |
+| Effective access | Do eligible allocations grant access or cover the requested units? |
+| Consumption | Which metered balances did an accepted Report reduce? |
 
 `check({ customerId, featureId, required? })` evaluates current access without consuming or reserving units. `required` defaults to `1`.
 
@@ -38,7 +45,7 @@ Trusted server calls require an existing Customer. Promise and Effect surfaces s
 
 Reject unexpected own enumerable fields with `INVALID_INPUT` before evaluating access or deducting units. Both calls accept `customerId` and `featureId`. Only `check` accepts `required`. Only `report` accepts `amount`.
 
-- Combined access and balance are derived from source allocations, not stored as a second authoritative allocation.
+- Derive combined access and balance. Do not store a second authoritative allocation.
 - Trust accepted source relationships. Missing or conflicting source facts encountered during evaluation are operational errors, not denials. Ordinary reads need not search for allocations outside the selected sources.
 - Metered Features have finite allowances. Boolean Features provide access without quantity accounting.
 - [[catalog#Define Features]] and [[catalog#Include Features in Plans]] own Feature kind, accounting unit, limit, and reset interval.

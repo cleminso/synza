@@ -6,6 +6,7 @@ An assignment gives a Customer the terms of one exact Plan version. A selection 
 
 Use [[billingApi#Client commands]] for command inputs and [[selectPlan]] for examples.
 
+- [Assignment, commitment and decision](#assignment-commitment-and-decision)
 - [Subscription command decisions](#subscription-command-decisions)
 - [Billing and allowances](#billing-and-allowances)
 - [New subscriptions](#new-subscriptions)
@@ -21,11 +22,29 @@ Use [[billingApi#Client commands]] for command inputs and [[selectPlan]] for exa
 - [Subscription results](#subscription-results)
 - [Change currency](#change-currency)
 
+## Assignment, commitment and decision
+
+Separate what the Customer has, what Synza must preserve and what the command may do. These are business concepts, not three required records.
+
+| Concept | Question | Immediate Upgrade example |
+| --- | --- | --- |
+| Assignment | Which exact Plan version is assigned? | Basic version 2 remains assigned until replacement or termination. Eligibility controls access. |
+| Commitment | Which authorized intent must survive interruption? | The reservation identifies Pro version 3, the selected cycle and the original Basic assignment. |
+| Decision | What may this command do? | Upgrade immediately, continue the original adjustment or refuse conflicting work. |
+
+```text
+Command → Decide and authorize → Reserve the replacement
+Provider response or recovery → Verify application, payment and eligibility
+Core acceptance → If permitted, activate Pro once with Fresh allowances
+```
+
+Financial execution is separate. A reservation does not prove dispatch. A pending payment is not a confirmed future action. An End can have no successor. Apply [[subscription#Renewal and payment failure]] to the source independently of target payment.
+
 ## Subscription command decisions
 
 `subscribe` selects a Plan and cycle. `cancel` stops renewal. `resume` withdraws a confirmed End or Change. Name the assigned paid Plan for both commands.
 
-Separate the current agreement, confirmed future intent and [[subscription#Pending payments and unknown outcomes|unfinished payment]]. Authorize the [[authorization#Host boundary|actual effect]] before writes or provider requests. Commands and notifications use the same acceptance criteria.
+Authorize the [[authorization#Host boundary|actual effect]] before writes or provider requests. Commands and notifications use the same acceptance criteria.
 
 | Current agreement | Future intent | Request | Outcome |
 | --- | --- | --- | --- |

@@ -20,7 +20,13 @@ Use `purchase` to buy or continue. Use server reads to inspect local acquisition
 
 ## Buy a Plan
 
-Authorize each call under [[authorization#Host boundary]]. Only a new HTTP Purchase can [[customer#Identify HTTP requests|initialize a Customer]]. A `requestId` can name new or existing work.
+Authorize each call under [[authorization#Host boundary]]. Only a new HTTP Purchase can [[customer#Identify HTTP requests|initialize a Customer]].
+
+| Concept | Question | Owner |
+| --- | --- | --- |
+| Intent | Is this a new acquisition or the same Purchase? | The input rules below identify the work. |
+| Payment | Does verified settlement belong to this Customer and these captured terms? | [[purchase#Accept payment]] |
+| Fulfillment | What does acceptance grant, and what remains for the host? | [[purchase#Grant access or units]], [[purchase#Host responsibilities]] |
 
 | `purchase` input | Meaning |
 | --- | --- |

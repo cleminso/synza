@@ -23,6 +23,13 @@ Manage Customers with server methods or identify them for HTTP billing commands.
 
 Your application supplies a stable, non-empty Customer ID for the billed person or organization. IDs must be unique within the billing store. Customer methods use `id`; other billing commands use `customerId`.
 
+| Concept | Identifies or describes | Does not establish |
+| --- | --- | --- |
+| Public ID | The Customer named by the host | Ownership of earlier work after ID reuse |
+| Native identity | The original Customer record bound to a billing obligation | Permission to act |
+| Profile | Accepted Customer details | A change of owner |
+| Provider association | The link to the corresponding provider Customer | Payment readiness or settlement |
+
 ## Create or update a Customer
 
 `upsertCustomer` creates a missing Customer or updates an existing profile. It returns the accepted public profile (`Customer`), not a later observation or a billing summary.

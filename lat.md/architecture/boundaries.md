@@ -9,6 +9,7 @@ Read the trust boundary, then follow the owning contracts.
 - [Trust boundary](#trust-boundary)
 - [Execution layers](#execution-layers)
 - [Application composition](#application-composition)
+- [Commercial representations](#commercial-representations)
 - [Provider coordination](#provider-coordination)
   - [Provider facts and local reads](#provider-facts-and-local-reads)
 - [Failures and diagnostics](#failures-and-diagnostics)
@@ -71,18 +72,51 @@ When a caller supplies a transaction, package APIs must use it instead of starti
 
 Declaration entry points preserve the same declaration meaning under [[catalog]]. Branding and registration are implementation choices under [[catalog#Validate declarations]]. Public summaries remain compatibility projections, not internal policy inputs.
 
+## Commercial representations
+
+Use one canonical representation per business concept. Give each business decision one owner. Consumers use established values directly and call the owner for shared rules.
+
+Use [[storage#Jazz records and queries|generated or query-derived Jazz records]] directly when they contain the required facts. The domain owns their commercial meaning. It does not need a separate copy of the data to own the rule.
+
+Establish a fact where its owner first has sufficient evidence. State what the result proves and how long the proof holds. Establish immutable terms once for the selected identity. Recheck mutable conditions at the decision that depends on them.
+
+| Question | What the owner establishes | What the consumer can rely on |
+| --- | --- | --- |
+| Is the selection reportable? | Subscription checks the lifecycle fields and whether the version requires a complete billing cycle or no cycle. | Customer can report the confirmed selection. This does not establish payment readiness. |
+| Does this target refer to this source? | Subscription checks the source reference and common Customer. | The records are related. The integration still checks the execution binding. Core still decides whether to replace the source. |
+| Which commitment may the command withdraw? | Core identifies the authorized effect and the relevant local selection. | The integration verifies provider control and application. It does not infer the requested effect from nullable billing fields. |
+| Can this assignment contribute to a balance? | Subscription establishes accepted eligibility and cutoff. Entitlement evaluates these with allocation and accounting facts. | The result applies to that evaluation. It does not authorize a later deduction. |
+
+| When | Required boundary |
+| --- | --- |
+| Consumers need different fields | Use the established value directly. A narrower input type does not require a copy. Translate only at a boundary that requires it, such as a provider protocol or storage format. |
+| Several consumers reconstruct a missing fact | Check the producer first. Extend its value if the fact shares its meaning, authority and lifetime. Otherwise compose the existing values. |
+| Consumers ask different questions | Keep the fact with its owner. Distinguish assignment, eligibility and effective access. |
+| A decision selects one branch | Use control flow unless the decision must be retained, communicated or independently verified. Consumers must not decide the authorized intent again. |
+| A commitment must survive interruption | Retain the authorized identity and exact terms. Recover from stored facts, not the current offer. |
+| A fact can change | Recheck it where it affects consistency. Reject a changed owner or commercial effect. |
+| A new representation seems necessary | Identify the distinct concept, identity, invariant, authority or lifetime. A new caller alone is insufficient. |
+
+One representation does not require one database query, one object for the whole domain or one result type for every operation. See [[data-model#Commercial values]].
+
 ## Provider coordination
 
 Core owns commercial decisions and local acceptance. Integrations establish provider support, execute authorized changes, verify evidence and reconcile uncertain outcomes. Never substitute a different outcome for an unsupported request.
 
-For paid Subscriptions, distinguish the owner of the decision from the owner of the transaction:
+Execution establishes what happened. Core applies the same lifecycle rule to equivalent evidence regardless of which workflow obtained it. Keep transaction preparation, retries and deferred execution out of business interfaces unless a named consistency guarantee requires them.
 
-- Core selects the permitted transition and exact terms. It obtains the required authorization and defines reservation and acceptance rules. Local Free activation needs no payment integration.
-- The integration receives authorized intent. It coordinates financial execution or recovery, including any required provider checkpoints. It supplies verified facts to the same Core acceptance operation for a command or a delivery. A delivery does not repeat the command.
-- The integration composes Core acceptance and provider records in one Jazz transaction. Use the supplied transaction for [[webhookProcessing#Receipt and effect acceptance|delivery completion]]. Core determines the commercial consequences. The integration records provider references against that decision.
-- The integration returns the operation-specific outcome to the command, including any accepted change and required interaction. Core maps the public result. Follow [[webhook#Handler execution]] for notification, including when later work fails.
+| Question | Owner | Limit |
+| --- | --- | --- |
+| Which transition and exact terms apply? | Core selects. The application obtains host authorization for the actual effect. | Stripe does not repeat selection. Local Free activation needs no payment integration. |
+| What is reserved? | Core defines the commercial checks and writes. The integration coordinates paid work and records the binding atomically with the reservation. | A reservation identifies intent. It does not prove dispatch, payment or activation. |
+| What did the provider do? | The integration executes or recovers the original operation, including required checkpoints. | Keep SDK objects and provider protocols outside Core. A displayed `billingStatus` does not decide access. |
+| What does the evidence prove? | The integration verifies ownership, applied terms, attributable payment and lifecycle facts separately. | Do not infer target payment from source renewal or eligibility from payment. |
+| What changes commercially? | Core applies the same acceptance operation for commands and deliveries. | The integration composes Core effects and provider records in one Jazz transaction. Use the supplied transaction for [[webhookProcessing#Receipt and effect acceptance]]. |
+| What does the caller receive? | The integration returns the operation outcome, accepted changes and required interaction. The application notifies and maps the public result. | Follow [[webhook#Handler execution]] even if later work fails. A delivery acknowledges processing, not a replayed command. |
 
 Reservation, provider checkpoints and final acceptance prove different facts. Preserve [[storage#Acceptance composition|atomic changes]] and independently verified restrictions. An external response cannot confirm local acceptance.
+
+Keep commercial permission separate from provider capability even when both checks reject the same input. For example, [[subscription#Change a Plan#Paid change admission]] permits a trial change only at a supported boundary. [[stripe#Subscription operations]] requires Stripe to verify that boundary on the actual agreement. Neither check replaces the other. Do not apply new-work admission to recovery.
 
 Rely on documented provider guarantees for the configured API version and mode. Verify the facts Synza needs to accept a result or recover safely. Add an independent runtime check only when it changes a Synza decision and prevents a concrete business failure.
 

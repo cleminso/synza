@@ -21,9 +21,12 @@ Use these rules to separate current state, retained activity, and billing author
 
 Synza prioritizes operator administration, activity inspection, and basic operational metrics. Customer self-service is a separate surface under [[openCustomerPortal]].
 
-Current records answer what is true now. The activity log answers which selected occurrences happened. It does not determine assignments, access, allowance balances, or invoice amounts.
+| Question | Source | Limit |
+| --- | --- | --- |
+| What is true now? | Current billing records | Activity does not determine assignments, access, balances or Invoice amounts. |
+| Which selected commercial changes occurred? | Durable occurrences in `synza_activity_log` | Not a complete payment history or billing replay. |
+| What happened to a delivery? | [[webhookProcessing]] receipt and diagnostics | A delivery attempt does not prove a commercial change. |
 
-- Use `synza_activity_log` for selected durable activity records.
 - MRR, churn, reactivation classification, revenue, and financial-growth reporting are excluded.
 - This scope adds no complete payment history, standalone PaymentIntent recording, refunds, disputes, orders, seats, or accounting reports.
 - [[ideas#Deferred#Deferred usage analytics|Historical usage analytics]] remains deferred.

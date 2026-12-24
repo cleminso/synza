@@ -50,7 +50,14 @@ Direct Start restricts the Subscription to cards. Stripe applies that restrictio
 
 An integration verifies provider facts; Synza decides local acceptance, lifecycle eligibility, and allowance consequences.
 
-Verify the intended Customer, operation, terms, and required payment. A returned Subscription, active status, Checkout creation, or missing notification alone cannot prove activation. Distinguish verified facts, confirmed operation failure, and unknown outcomes.
+| Responsibility | Question |
+| --- | --- |
+| Binding | Which provider resources belong to the original Customer and operation? |
+| Execution | Which authorized request was sent? What remains uncertain? |
+| Observation | Which applied terms, payment and lifecycle facts can Stripe verify? |
+| Reconciliation | What can the integration confirm, rule out or leave unresolved against the original obligation? |
+
+Verify the intended Customer, operation, terms and required payment. A returned Subscription, active status, Checkout creation or missing notification alone cannot prove activation. Unknown execution is not confirmed failure.
 
 Keep provider SDK fields out of domain policy. [[domain#Responsibility map]] identifies the owner of each business outcome. [[subscription#Subscription results]] defines subscription results, not provider responses.
 

@@ -6,12 +6,45 @@ This reference connects billing concepts, current records, and owning contracts.
 
 Read the relationships, then follow the rule owners for constraints and transitions.
 
+- [Commercial values](#commercial-values)
+- [Fact lifetimes](#fact-lifetimes)
 - [Record structure](#record-structure)
 - [Core relationships](#core-relationships)
 - [Selections and lifecycle](#selections-and-lifecycle)
 - [Provider records](#provider-records)
 - [Activity records](#activity-records)
 - [Representation boundary](#representation-boundary)
+
+## Commercial values
+
+Start from the commercial contract. The rows describe business concepts, not required types, tables or joins. Apply [[boundaries#Commercial representations]] before adding a representation.
+
+| Established value and owner | How consumers use it |
+| --- | --- |
+| [[customer#Customer identity]] | Commands bind the native owner. Deliveries check that same owner, not the current holder of a public ID. |
+| Recurring price: [[catalog#Actions]] | Subscription compares amounts and cycles. Stripe uses the payment reference and verifies the selected terms. |
+| [[subscription#Assignment, commitment and decision]] | Customer reports assignments and confirmed changes. Entitlement evaluates access. Recovery follows the original commitment. |
+| Captured terms: [[purchase#Buy a Plan]] | Direct payment verification checks the commercial total. Checkout verifies the selected item and quantity, not equality with the Catalog total. Grants use the captured version and quantity. |
+| [[domain#Payment responsibilities]] | Core accepts verified outcomes. The application returns required interactions. |
+| [[entitlement#Check Feature access]] | Check, Report and Customer summaries use accepted allocations, not the current Catalog. |
+| [[stripe#Provider boundary]] | Execution and delivery use the binding to locate the original financial operation. |
+| [[invoice#Synchronize invoice observations]] | Customer-scoped lists display finalized summaries without deciding access. |
+| Activity: [[activity#Scope]] | Operators inspect retained occurrences without replaying billing decisions. |
+
+## Fact lifetimes
+
+Ask what established the fact and what could invalidate its use. The same row can retain an identity across several transitions without proving that an earlier decision still applies.
+
+| Fact | Established by | Limit on reuse |
+| --- | --- | --- |
+| Selected recurring terms | Catalog resolves an exact version, billing choice and payment reference. | New admission and recovery can use different lookups. Recovery follows the retained version and choice, not the latest offer. |
+| Commercial commitment | Core reserves the selection. Jazz confirms the reservation and its execution binding together for paid work. | The identity survives interruption. It does not prove that the provider received the request. |
+| Provider application | The integration correlates the observed change with the original execution. | Treat application as payment evidence only where [[stripe#Verification by operation]] permits it. Core still decides activation. |
+| Assigned Plan | Core accepts activation. | The assignment can remain current while access is restricted. An ended assignment can still identify historical work. |
+| Purchase total | Purchase combines the captured quantity with the exact version's unit amount. | Continuation uses the original terms. A later offer cannot change the total. |
+| Effective balance | Entitlement evaluates accepted allocations, access and resets for the accounting instant. | A read describes that instant. Report evaluates again in the transaction that deducts usage. |
+
+For example, a scheduled target can apply at the provider before Core can activate it. The source remains assigned. A confirmed End can then coexist with the applied target. A single choice between “End” and “Change” would lose one fact. See [[subscription#Scheduled activation]].
 
 ## Record structure
 

@@ -15,6 +15,7 @@ Separate resource management, store choice, and authority acceptance from billin
 - [Store options](#store-options)
 - [Backup and restore](#backup-and-restore)
 - [Billing state](#billing-state)
+- [Jazz records and queries](#jazz-records-and-queries)
 - [Jazz transaction acceptance](#jazz-transaction-acceptance)
 - [Acceptance composition](#acceptance-composition)
 - [Operation acceptance owners](#operation-acceptance-owners)
@@ -128,6 +129,24 @@ Core assignments and Entitlements also exist for Free Plans without a provider s
 
 Derive tables, fields, relationships, and indexes from required reads, writes, and acceptance guarantees. Table layout does not redefine business policy. Draft schemas do not authorize migrations or changes to stored state.
 
+## Jazz records and queries
+
+Jazz supplies typed records. Choose a query that preserves the evidence the decision needs, including the difference between a missing row and an unresolved relationship.
+
+| Jazz facility | What it supplies | What Synza must still establish |
+| --- | --- | --- |
+| Generated row type | Declared columns, nullability and enum variants | Which combinations are valid. An interval and count can each be nullable without a partial cycle being valid. |
+| JSON column | The declared JSON shape. Plan version `prices` permits general JSON. | Catalog checks the price list and the selected choice before using them as commercial terms. |
+| `select` and `include` | The requested fields and relationships. Use `RowOf` to derive the result type. | A forward include can be null. Check a required relationship before relying on it. |
+| `where` | A filter on the returned rows | Do not assume the generated TypeScript fields narrow to the filter literals. Narrow only what the consumer needs. |
+| `one` | The first match, or no match | A single result does not prove uniqueness. If competing records change the decision, account for them. |
+
+Use `requireIncludes()` only when excluding a source row with an unresolved required relationship is correct. During Plan selection, dropping a Subscription with a missing version could make an occupied position appear vacant. Keep the row and handle the missing version explicitly.
+
+The Effect interface preserves the query result type. `one` represents absence with `Option`; a failed read is not an empty result. Do not turn either a failed read or invalid commercial evidence into permission to create new work.
+
+See [[boundaries#Commercial representations]] for commercial ownership and [[cookbook#Use established values]] for examples.
+
 ## Jazz transaction acceptance
 
 Wait for the Jazz authority to accept a transaction before reporting success. The callback produces a proposed result. Resolution of `txId` establishes local commit. Only successful authority confirmation establishes acceptance.
@@ -146,6 +165,10 @@ Jazz runs the callback once. Synza handles the result as follows:
 | Timeout or unknown outcome                                   | Follow the operation's recovery rules. A timeout neither cancels the transaction nor proves rejection.                     |
 
 Check the rejection code on `PersistedWriteRejectedError` (Promise) or `JazzWriteRejected` (Effect). A conflict alone is not a business refusal. Store opening follows [[runtime#Runtime lifetime]], not transaction retry rules.
+
+Keep the authorized identity outside the retryable callback. On each attempt, read the mutable facts that affect the decision through `tx`. For example, recheck the owner and competing commitments before reservation. Do not select a new target to make a retry succeed.
+
+An interruption while waiting for the verdict does not withdraw a submitted transaction.
 
 Authority acceptance concerns the selected authority, not a replication quorum. A memory authority can accept writes without providing durable production storage.
 

@@ -22,6 +22,21 @@ Start with declarations, then publish them before offering them to Customers.
 
 Declarations define offers; publication makes matching versions available.
 
+| Concept | What it establishes |
+| --- | --- |
+| Declaration | The host's intended Plans, Features, prices and inclusions. |
+| Plan version | Exact retained terms. A version number does not decide which offer to select. |
+| Offer | The matching terms for a new selection, including the requested billing choice when paid. |
+| Recurring price | Exact version, currency, amount in cents, interval, count and payment reference. Different versions can share a reference. |
+| Readiness | Whether the selected terms and required billing reference are available locally. This does not prove remote availability. |
+
+```text
+New selection → Match the published version and requested cycle ─┐
+Continuation  → Load the retained version and selected cycle ────┴→ Resolve the same recurring price fields
+```
+
+See [[catalog#Publish and update Plans#Purchase selection]]. A continuation does not require the current offer to match.
+
 | Action                     | Business result                                                                               | Owning contract                                                                           |
 | -------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Declare offers             | Define valid Features, Plans, prices, and inclusions.                                         | [[catalog#Define Features]], [[catalog#Validate declarations]]                            |

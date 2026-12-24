@@ -27,7 +27,11 @@ Keep one coherent summary per external Invoice in the configured provider scope.
 
 At acceptance, verify the original native Customer and compare provider event timestamps for this Invoice. Ignore older observations. Accept ties in either order. Advance the timestamp even if the public summary is unchanged.
 
-Invoice summaries do not establish payment or access. A missing, invalid or stale summary does not prevent a billing decision based on independently verified evidence. A failed event does not reverse previously accepted billing changes.
+| Concept | Authority | Limit |
+| --- | --- | --- |
+| Invoice | Provider billing record | Finalization alone does not prove settlement. |
+| Payment evidence | Integration verification for the original obligation | A billing decision can proceed independently of a missing, invalid or stale summary. |
+| Display | Accepted local Invoice summary | Does not establish payment or access. A failed event does not reverse accepted billing changes. |
 
 See [[webhookProcessing#Receipt and effect acceptance]] for combined billing and Invoice updates and [[webhook#invoice.updated]] for host notification.
 
