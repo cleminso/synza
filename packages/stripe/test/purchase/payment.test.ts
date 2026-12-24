@@ -1592,6 +1592,33 @@ it.effect(
 );
 
 // @lat: [[stripe#Verification by operation#Purchase payments]]
+it.effect.each([0, 199])(
+  "checks a processing Intent with signed amount_received %i against settlement",
+  (amount_received) =>
+    Effect.gen(function* () {
+      const { purchase, shop, deliver, activity, access } = yield* store();
+      yield* purchase(buy);
+      const object = { ...shop.intent, status: "processing", amount_received };
+      Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
+      const before = shop.requests;
+      const result = yield* Effect.result(
+        deliver("evt_progress", undefined, { event: { data: { object } } }),
+      );
+      assert.strictEqual(shop.requests - before, 1);
+      if (amount_received === 0) {
+        assert.strictEqual(result._tag, "Success");
+        assert.lengthOf(yield* activity, 1);
+        assert.isTrue((yield* access).allowed);
+      } else {
+        assert.ok(result._tag === "Failure");
+        assert.strictEqual(result.failure._tag, "InvalidStripeResponse");
+        assert.isEmpty(yield* activity);
+        assert.isFalse((yield* access).allowed);
+      }
+    }),
+);
+
+// @lat: [[stripe#Verification by operation#Purchase payments]]
 it.effect("retrieval cannot erase contradictory signed ownership or settlement evidence", () =>
   Effect.gen(function* () {
     const { purchase, shop, deliver, activity, access } = yield* store();

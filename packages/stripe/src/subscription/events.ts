@@ -211,21 +211,10 @@ const readEvidence = Effect.fnUntraced(function* (
   const work = yield* billingTransaction(ctx.db, (tx) => resolveOperation(ctx, tx, event, refs));
   if ("start" in work)
     return { kind: "start", start: yield* resolveStart(ctx, work.start) } as const;
-  const { invoice, subscription, deleted, parent, creation, invoiceId, unsupported } = refs;
+  const { invoice, subscription, deleted, invoiceId, unsupported } = refs;
   const { binding } = work;
   const source = binding.currentAssignment;
-  const conflict =
-    invoice &&
-    (!validId(invoice.id) ||
-      (creation
-        ? (binding.stripeInvoiceId && binding.stripeInvoiceId !== invoice.id) ||
-          (parent?.metadata?.synza_subscription_id &&
-            parent.metadata.synza_subscription_id !== binding.id)
-        : invoice.id === binding.stripeInvoiceId ||
-          (invoice.billing_reason !== "subscription_cycle" &&
-            invoice.billing_reason !== "subscription_update") ||
-          (invoice.id === binding.replacementInvoiceId &&
-            invoice.billing_reason !== "subscription_update")));
+  const conflict = conflictsWithInvoiceBinding(refs, binding);
   const replacementEvent =
     event.type === "customer.subscription.pending_update_expired" ||
     event.type === "customer.subscription.pending_update_applied" ||
@@ -254,7 +243,7 @@ const readEvidence = Effect.fnUntraced(function* (
     observation,
     sub,
     replacementEvent,
-    !!conflict,
+    conflict,
   ).pipe(Effect.tapError(() => preserveLoss(ctx, notify, observation)));
   if (evidence.kind === "upgrade" && evidence.failure) {
     yield* preserveLoss(ctx, notify, observation, evidence.pendingAnchor);
@@ -262,6 +251,28 @@ const readEvidence = Effect.fnUntraced(function* (
   }
   return evidence;
 });
+
+// @lat: [[stripe#Operation identity and correlation]]
+function conflictsWithInvoiceBinding(
+  { invoice, creation, parent }: References,
+  binding: Bound["binding"],
+) {
+  if (!invoice) return false;
+  if (!validId(invoice.id)) return true;
+  if (creation)
+    return Boolean(
+      (binding.stripeInvoiceId && binding.stripeInvoiceId !== invoice.id) ||
+      (parent?.metadata?.synza_subscription_id &&
+        parent.metadata.synza_subscription_id !== binding.id),
+    );
+  return (
+    invoice.id === binding.stripeInvoiceId ||
+    (invoice.billing_reason !== "subscription_cycle" &&
+      invoice.billing_reason !== "subscription_update") ||
+    (invoice.id === binding.replacementInvoiceId &&
+      invoice.billing_reason !== "subscription_update")
+  );
+}
 
 const verifyLifecycle = Effect.fnUntraced(function* (
   ctx: StripeContext,

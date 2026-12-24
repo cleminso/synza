@@ -258,11 +258,15 @@ const resolveIntentEvidence = Effect.fnUntraced(function* (
   intentId: string,
   input: Record<string, unknown>,
 ) {
-  const intent =
-    isIntent(input) && (input.status === "succeeded" || input.status === "canceled")
-      ? input
-      : yield* retrieveIntent(client, intentId);
-  if (!isIntent(intent) || intent.id !== intentId || contradictsIntent(input, intent))
+  let intent: Intent;
+  if (isIntent(input) && (input.status === "succeeded" || input.status === "canceled")) {
+    intent = input;
+  } else {
+    const retrieved = yield* retrieveIntent(client, intentId);
+    if (!isIntent(retrieved)) return yield* invalidResponse(intentId, "PaymentIntent");
+    intent = retrieved;
+  }
+  if (intent.id !== intentId || contradictsIntent(input, intent))
     return yield* invalidResponse(intentId, "PaymentIntent");
   const purchaseId = intent.metadata?.synza_purchase_id;
   if (purchaseId !== undefined && !isPurchaseId(purchaseId))
@@ -276,14 +280,15 @@ const resolveSessionEvidence = Effect.fnUntraced(function* (
   resourceId: string,
   input: Record<string, unknown>,
 ) {
-  const session =
-    isSession(input) && isPaidSession(input) ? input : yield* retrieveSession(client, resourceId);
-  if (
-    !isSession(session) ||
-    session.id !== resourceId ||
-    session.mode !== "payment" ||
-    contradictsSession(input, session)
-  )
+  let session: Session;
+  if (isSession(input) && isPaidSession(input)) {
+    session = input;
+  } else {
+    const retrieved = yield* retrieveSession(client, resourceId);
+    if (!isSession(retrieved)) return yield* invalidResponse(resourceId, "Checkout Session");
+    session = retrieved;
+  }
+  if (session.id !== resourceId || session.mode !== "payment" || contradictsSession(input, session))
     return yield* invalidResponse(resourceId, "Checkout Session");
   if (session === input) {
     const source: PaymentSource = yield* sessionEvidence(session);
@@ -315,14 +320,18 @@ const resolveSessionEvidence = Effect.fnUntraced(function* (
 });
 
 function contradictsIntent(input: Record<string, unknown>, intent: Intent) {
-  return (
+  if (
     (input.customer !== undefined &&
       referenceId(input.customer) !== referenceId(intent.customer)) ||
     (input.amount !== undefined && input.amount !== intent.amount) ||
-    (input.currency !== undefined && input.currency !== intent.currency) ||
-    (input.amount_received !== undefined &&
-      input.amount_received !== intent.amount_received &&
-      !(input.amount_received === 0 && unfinished(input.status))) ||
+    (input.currency !== undefined && input.currency !== intent.currency)
+  )
+    return true;
+
+  if (input.amount_received !== undefined && input.amount_received !== intent.amount_received) {
+    if (input.amount_received !== 0 || !unfinished(input.status)) return true;
+  }
+  return (
     ((input.status === "succeeded" || input.status === "canceled") &&
       input.status !== intent.status) ||
     (input.cancellation_reason != null &&
@@ -345,16 +354,23 @@ const unfinished = Schema.is(
 );
 
 function contradictsSession(input: Record<string, unknown>, session: Session) {
-  return (
+  if (
     (input.mode !== undefined && input.mode !== session.mode) ||
     (input.customer !== undefined &&
       referenceId(input.customer) !== referenceId(session.customer)) ||
     (input.currency !== undefined && input.currency !== session.currency) ||
     (input.amount_total !== undefined && input.amount_total !== session.amount_total) ||
-    (input.status !== undefined && input.status !== session.status) ||
-    (input.payment_status !== undefined &&
-      input.payment_status !== "unpaid" &&
-      input.payment_status !== session.payment_status) ||
+    (input.status !== undefined && input.status !== session.status)
+  )
+    return true;
+
+  if (
+    input.payment_status !== undefined &&
+    input.payment_status !== "unpaid" &&
+    input.payment_status !== session.payment_status
+  )
+    return true;
+  return (
     (input.client_reference_id != null &&
       input.client_reference_id !== session.client_reference_id) ||
     (input.payment_intent != null &&
