@@ -156,6 +156,7 @@ These scenarios apply the selected kinds without adding billing authority or com
 | A pending unconfirmed target closes | No commercial transition for closure alone. |
 | A scheduled cycle takes effect | Capture `subscription.cycle_changed`, not activation or replacement. |
 | Resume or supersession clears confirmed future intent | Capture `subscription.intent_cleared`. |
+| Verified Resume clearance and paid Upgrade activation are accepted together | Capture clearance of the source End and replacement, once each. |
 
 ## Contract owners
 

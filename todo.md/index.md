@@ -107,7 +107,7 @@ Memory cost still grows with exhausted purchases despite fewer returned rows. A 
 
 ### Activity
 
-- [x] Retain [Activity](../lat.md/domain/activity.md) for Customer creation and deletion, Purchase acceptance and Subscription activation under the original native Customer ID.
+- [x] Retain [selected Activity](../lat.md/domain/activity.md#activity-kinds) under the original native Customer ID. Capture [Resume clearance and Upgrade replacement](../packages/stripe/test/subscription/upgrade.test.ts) together.
 - [x] Write [Purchase quantities](../packages/synza/src/purchase/acceptance.ts) as decimal strings. Earlier numeric details remain unchanged. No Activity reader currently decodes them.
 - [ ] Define inspection filters, ordering, pagination, metric populations, sources and windows. Expose authorized server inspection.
 - [ ] Verify historical isolation after public ID reuse. Report missing coverage separately from zero.

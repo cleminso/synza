@@ -344,6 +344,18 @@ const activateUpgrade = Effect.fnUntraced(function* (
   )
     return yield* new SubscriptionUnknown();
   if (cutoff === undefined || (cutoff && cutoff <= activatedAt)) return false;
+  // @lat: [[activity#Acceptance scenarios]]
+  // Activation bypasses applyAgreement. Preserve a Resume verified with this replacement.
+  if (current.accessEndsAt && !cutoff)
+    yield* tx.insert(tables.synza_activity_log, {
+      kind: "subscription.intent_cleared",
+      synzaCustomerId: current.synzaCustomerId,
+      subscriptionId: current.id,
+      planVersionId: current.planVersionId,
+      recordedAt: activatedAt,
+      effectiveAt: activatedAt,
+      details: { cutoff: current.accessEndsAt.toISOString() },
+    });
   yield* activateSelection(ctx, tx, selection, activatedAt, current, cutoff);
   if (cutoff && cutoff.getTime() !== current.accessEndsAt?.getTime())
     yield* tx.insert(tables.synza_activity_log, {

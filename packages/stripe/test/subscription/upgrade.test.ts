@@ -110,6 +110,48 @@ it.each(["command", "webhook"])(
   },
 );
 
+// @lat: [[activity#Acceptance scenarios]]
+it("records Resume clearance when one delivery also accepts the paid Upgrade", async () => {
+  const { billing, remote, item, apply, state, observer, event, close } = await setup();
+  try {
+    await billing.subscribe(target);
+    await billing.cancel(source);
+    const sourceId = remote.metadata.synza_subscription_id;
+    const cutoff = new Date(item.current_period_end * 1000);
+    const update = state.update;
+    state.update = async (body) => {
+      await update(body);
+      return Response.json({});
+    };
+    await expect(billing.resume(source)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
+    expect(remote.cancel_at).toBeNull();
+    apply();
+    const send = () =>
+      billing.handler(event("customer.subscription.pending_update_applied", remote));
+    expect((await send()).status).toBe(204);
+    expect((await send()).status).toBe(204);
+    expect((await billing.check(usage)).balance).toEqual({ remaining: 200n });
+    const history = await observer.all(app.synza_activity_log);
+    const clearances = history.filter((row) => row.kind === "subscription.intent_cleared");
+    expect(clearances).toMatchObject([
+      { subscriptionId: sourceId, details: { cutoff: cutoff.toISOString() } },
+    ]);
+    const replacements = history.filter(
+      (row) =>
+        row.kind === "subscription.replaced" &&
+        row.subscriptionId === remote.metadata.synza_subscription_id,
+    );
+    expect(replacements).toMatchObject([
+      {
+        subscriptionId: remote.metadata.synza_subscription_id,
+        details: { sourceAssignmentId: sourceId },
+      },
+    ]);
+  } finally {
+    await close();
+  }
+});
+
 // @lat: [[subscription#Resume]]
 it.each(["active", "past_due"])(
   "confirms a lost Resume independently of %s upgrade application",
