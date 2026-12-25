@@ -100,21 +100,12 @@ export function changeProvider(ctx: StripeContext): ChangeProvider<StripeFailure
       if (!matches) return yield* conflict;
     } else if (prior || cutoff) return yield* conflict;
 
-    const reserved = yield* billingTransaction(ctx.db, (tx) =>
+    const { binding: reserved, change } = yield* billingTransaction(ctx.db, (tx) =>
       reserveSchedule(ctx, tx, observation, selection, boundary, owned?.id),
     );
-    const change = { ...reserved.change, boundary };
-    if (reserved.kind === "continue") {
-      const latest = yield* retrieveSubscription(
-        ctx.stripe,
-        binding.stripeSubscriptionId,
-        "terms",
-      ).pipe(Effect.mapError(unknownOutcome));
-      return yield* confirmChange(ctx, yield* observe(ctx, reserved.binding, latest), change);
-    }
     const edit = owned
-      ? { ...owned, binding: reserved.binding }
-      : yield* attach(ctx, reserved.binding, sub, change);
+      ? { ...owned, binding: reserved }
+      : yield* attach(ctx, reserved, sub, change);
     if (!edit) return yield* conflict;
     const update = scheduleUpdate(edit.current, change.target);
     const result = yield* updateSchedule(
@@ -188,25 +179,15 @@ const reserveSchedule = Effect.fnUntraced(function* (
   scheduleId: string | undefined,
 ) {
   const current = yield* checkAgreement(ctx, tx, observation.binding);
-  const reservation = yield* reserveChange(ctx, tx, selection, observation.condition, {
+  const change = yield* reserveChange(ctx, tx, selection, observation.condition, {
     boundary,
     previousId: selection.previousId,
   });
-  const target = reservation.change.target.row;
-  if (reservation.kind === "continue") {
-    if (
-      current.mutation?.action !== "schedule" ||
-      current.mutation.selectionId !== target.id ||
-      target.boundaryAt?.getTime() !== boundary.getTime()
-    )
-      return yield* new SubscriptionUnknown();
-    return { ...reservation, binding: current };
-  }
-  const row = yield* updateAgreement(ctx, tx, current, {
-    pendingMutation: `${scheduleId ? "schedule" : "attach"}:${target.id}`,
+  const binding = yield* updateAgreement(ctx, tx, current, {
+    pendingMutation: `${scheduleId ? "schedule" : "attach"}:${change.target.row.id}`,
     stripeSubscriptionScheduleId: scheduleId ?? null,
   });
-  return { ...reservation, binding: row };
+  return { change: { ...change, boundary }, binding };
 });
 
 const rejectChange = Effect.fnUntraced(function* (

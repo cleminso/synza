@@ -93,20 +93,6 @@ export function upgradeProvider(
     const reserved = yield* billingTransaction(ctx.db, (tx) =>
       reserveUpgrade(ctx, tx, observation, selection, detached),
     );
-    if (reserved.kind === "continue") {
-      const latest = yield* retrieveSubscription(
-        ctx.stripe,
-        reserved.binding.stripeSubscriptionId,
-        "payment",
-      ).pipe(Effect.mapError(unknownOutcome));
-      return yield* completeUpgrade(
-        ctx,
-        yield* observe(ctx, reserved.binding, latest),
-        reserved.change,
-        "continuation",
-        reportChange,
-      );
-    }
     const result = yield* dispatch(ctx.stripe, reserved.binding, reserved.change.target);
     if (!result) {
       yield* billingTransaction(ctx.db, (tx) =>
@@ -159,18 +145,13 @@ const reserveUpgrade = Effect.fnUntraced(function* (
   detached: boolean,
 ) {
   const current = yield* checkAgreement(ctx, tx, observation.binding);
-  const reservation = yield* reserveChange(ctx, tx, selection, observation.condition);
-  const targetId = reservation.change.target.row.id;
-  if (reservation.kind === "continue") {
-    if (current.replacementSubscriptionId !== targetId) return yield* new SubscriptionUnknown();
-    return { ...reservation, binding: current };
-  }
+  const change = yield* reserveChange(ctx, tx, selection, observation.condition);
   const binding = yield* updateAgreement(ctx, tx, current, {
     ...(detached && { stripeSubscriptionScheduleId: null }),
     ...observation.period,
-    replacementSubscriptionId: targetId,
+    replacementSubscriptionId: change.target.row.id,
   });
-  return { ...reservation, binding };
+  return { change, binding };
 });
 
 const rejectUpgrade = Effect.fnUntraced(function* (

@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import { Cause, Effect, Exit, Predicate, Redacted } from "effect";
 import { TestClock } from "effect/testing";
 import { JazzError } from "jazz-tools/effect";
+import type Stripe from "stripe";
 import { expect, onTestFinished, vi } from "vitest";
 
 import { createSynza } from "synza";
@@ -958,6 +959,75 @@ it("replaces Schedule-controlled End directly and withdraws the Change on Resume
   expect(await summary()).toMatchObject([{ planId: "go", cancellationScheduledFor: null }]);
   expect(remote.schedule).toBe(schedule.id);
   expect(schedule.phases).toHaveLength(1);
+});
+
+// @lat: [[stripe#Remote execution and local acceptance]]
+it("recovers a lost Schedule creation response with the original key and parameters", async () => {
+  const { billing, client, state, writes, schedule, remote, observer } = await setup();
+  const transport = state.schedule;
+  const keys: (string | undefined)[] = [];
+  const bodies: string[] = [];
+  client.on("request", (request: Stripe.RequestEvent) => {
+    if (`${request.method} ${request.path}` === attach) keys.push(request.idempotency_key);
+  });
+  let created: Response | undefined;
+  state.schedule = async (path, body) => {
+    if (path !== "/v1/subscription_schedules") return transport(path, body);
+    bodies.push(body.toString());
+    if (created) return created;
+    created = await transport(path, body);
+    throw Object.assign(new Error("timeout"), { code: "ETIMEDOUT" });
+  };
+
+  expect(await billing.subscribe(annual)).toEqual(scheduled);
+  const [target] = await observer.all(future);
+  const key = `attach:${target.id}`;
+  expect(keys).toEqual([key, key]);
+  const expected = `from_subscription=${remote.id}`;
+  expect(bodies).toEqual([expected, expected]);
+  expect(writes()).toEqual([attach, attach, edit]);
+  expect(schedule.phases[1].metadata.synza_subscription_id).toBe(target.id);
+  expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
+    { stripeSubscriptionScheduleId: schedule.id, pendingMutation: null },
+  ]);
+});
+
+// @lat: [[stripe#Remote execution and local acceptance]]
+it("keeps a failed attachment reserved without replay on the next command", async () => {
+  const { billing, state, writes, observer, notices } = await setup();
+  state.schedule = async () => Response.json({ error: { type: "api_error" } }, { status: 503 });
+  const unknown = { code: "OUTCOME_UNKNOWN" };
+  await expect(billing.subscribe(annual)).rejects.toMatchObject(unknown);
+  const [target] = await observer.all(app.synza_subscription.where({ phase: "pending" }));
+  expect(writes()).toEqual([attach, attach]);
+  await expect(billing.subscribe(annual)).rejects.toMatchObject(unknown);
+  expect(writes()).toEqual([attach, attach]);
+  expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
+    { stripeSubscriptionScheduleId: null, pendingMutation: `attach:${target.id}` },
+  ]);
+  expect(await observer.all(future)).toEqual([]);
+  expect(notices).toEqual([]);
+});
+
+// @lat: [[subscription#Pending payments and unknown outcomes]]
+it("preserves a matching Schedule reservation won during the Subscription read", async () => {
+  const { billing, state, writes, observer, control, schedule } = await setup();
+  control.loseEdit = true;
+  let winner: unknown;
+  state.beforeSubscription = async () => {
+    state.beforeSubscription = async () => {};
+    winner = await billing.subscribe(annual).catch((error: unknown) => error);
+  };
+  await expect(billing.subscribe(annual)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
+  expect(winner).toMatchObject({ code: "OUTCOME_UNKNOWN" });
+  const id = schedule.phases[1].metadata.synza_subscription_id;
+  expect(await observer.all(app.synza_subscription.where({ phase: "pending" }))).toMatchObject([
+    { id },
+  ]);
+  control.loseEdit = false;
+  expect(await billing.subscribe(annual)).toEqual(scheduled);
+  expect(await observer.all(future)).toMatchObject([{ id }]);
+  expect(writes()).toEqual([attach, edit]);
 });
 
 // @lat: [[subscription#Pending payments and unknown outcomes]]

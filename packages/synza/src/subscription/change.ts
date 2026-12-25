@@ -28,10 +28,7 @@ export const reserveChange = Effect.fnUntraced(function* (
   request: NewChange,
   condition: Condition,
   schedule?: { readonly boundary: Date; readonly previousId: string | undefined },
-): Effect.fn.Return<
-  { readonly kind: "created" | "continue"; readonly change: Change },
-  JazzError | SubscriptionConflict
-> {
+): Effect.fn.Return<Change, JazzError | SubscriptionConflict | SubscriptionUnknown> {
   const { source, target } = request;
   const { tables } = ctx;
   const conflict = new SubscriptionConflict({ selectionId: source.row.id });
@@ -53,10 +50,8 @@ export const reserveChange = Effect.fnUntraced(function* (
   if (pending) {
     if (pending.timing !== timing || !matchesRecurringTerms(pending, target))
       return yield* conflict;
-    return {
-      kind: "continue",
-      change: { source, target: { row: pending, price: target } },
-    };
+    // Only selection can authorize continuation. A new reservation cannot claim existing work.
+    return yield* new SubscriptionUnknown();
   }
   if (schedule) {
     const now = yield* DateTime.nowAsDate;
@@ -85,7 +80,7 @@ export const reserveChange = Effect.fnUntraced(function* (
     billingIntervalCount: target.intervalCount,
   });
   const row = { ...selection, planVersion: version };
-  return { kind: "created", change: { source, target: { row, price: target } } };
+  return { source, target: { row, price: target } };
 });
 
 type Version = VersionedSubscription["planVersion"];

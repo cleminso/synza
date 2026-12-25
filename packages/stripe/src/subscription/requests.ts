@@ -71,7 +71,7 @@ export function createSchedule(client: Stripe, subscriptionId: string, selection
     try: () =>
       client.subscriptionSchedules.create(
         { from_subscription: subscriptionId },
-        { ...options, idempotencyKey: `attach:${selectionId}`, maxNetworkRetries: 0 },
+        { ...options, idempotencyKey: `attach:${selectionId}` },
       ),
     catch: (cause) => unknownOutcome(stripeError(cause)),
   });
