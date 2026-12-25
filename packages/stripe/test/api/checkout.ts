@@ -4,6 +4,7 @@ import type { JazzDb } from "jazz-tools/effect";
 
 import { apiVersion, stripe } from "@synza/stripe";
 import { createSynza } from "synza";
+import type { SubscriptionSummary } from "synza";
 import { feature, plan } from "synza/catalog";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
@@ -422,11 +423,16 @@ export async function setupPlanChange(offer = plus) {
   const fixture = checkout();
   const jazz = createJazz({ app, permissions, store: memory() });
   const notices: string[] = [];
+  const customerUpdates: { customerId: string; subscriptions: readonly SubscriptionSummary[] }[] =
+    [];
   const billing = createSynza({
     ...fixture.options,
     plans: [...fixture.options.plans, offer],
     storage: { type: "host", load: () => ({ jazz, app }) },
     on: {
+      "customer.updated": ({ payload }) => {
+        customerUpdates.push(payload);
+      },
       "*": ({ event }) => {
         notices.push(event.name);
       },
@@ -479,7 +485,16 @@ export async function setupPlanChange(offer = plus) {
       await repair.wait();
     };
   }
-  return { ...fixture, billing, jazz, notices, close, subscriptionState, claimInvoice };
+  return {
+    ...fixture,
+    billing,
+    jazz,
+    notices,
+    customerUpdates,
+    close,
+    subscriptionState,
+    claimInvoice,
+  };
 }
 
 export function authorityContext(

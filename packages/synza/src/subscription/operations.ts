@@ -117,7 +117,7 @@ const renewalOutcome = Effect.fnUntraced(function* <A, E>(
   result: RenewalResult<E>,
 ) {
   if (result.changed) yield* notifyCustomer(ctx, result.changed);
-  if (result.failure !== undefined) return yield* Effect.fail(result.failure);
+  if (result.failure) return yield* Effect.failCause(result.failure);
   if (result.outcome === "unknown") return yield* new SubscriptionUnknown();
   return result.outcome;
 });

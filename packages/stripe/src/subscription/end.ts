@@ -1,5 +1,5 @@
 /* Confirm End or clearance without repeating an uncertain Stripe update. */
-import { Effect, Random } from "effect";
+import { Cause, Effect, Random } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
@@ -99,7 +99,7 @@ const end = Effect.fnUntraced(function* (
       terms._tag === "Failure"
         ? terms.failure
         : new SubscriptionConflict({ selectionId: source.id });
-    return yield* failedRenewal(ctx, observed, failure, anchor);
+    return yield* failedRenewal(ctx, observed, Cause.fail(failure), anchor);
   }
   const schedule = terms.success;
   const verified = yield* Effect.result(
@@ -108,7 +108,7 @@ const end = Effect.fnUntraced(function* (
     ),
   );
   if (verified._tag === "Failure")
-    return yield* failedRenewal(ctx, observed, verified.failure, anchor);
+    return yield* failedRenewal(ctx, observed, Cause.fail(verified.failure), anchor);
   const evidence = verified.success;
   const { current, owned, applied, confirmed, detached } = evidence;
   const adjustment =
@@ -141,12 +141,12 @@ const end = Effect.fnUntraced(function* (
   const nonce = `${form}:${request.source.id}.${yield* Random.nextInt}`;
   const prior = yield* billingTransaction(ctx.db, prepare).pipe(
     Effect.catchTag("SubscriptionUnknown", (failure) =>
-      adjustment ? failedRenewal(ctx, current, failure, anchor) : Effect.fail(failure),
+      adjustment ? failedRenewal(ctx, current, Cause.fail(failure), anchor) : Effect.fail(failure),
     ),
   );
   if ("outcome" in prior) return prior;
   const changed = "key" in prior ? undefined : prior.changed;
-  const dispatched = yield* Effect.result(
+  const dispatched = yield* Effect.exit(
     Effect.gen(function* () {
       // @lat: [[storage#Acceptance composition]]
       // A recovered edit or restriction must survive failure of the dependent reservation.
@@ -161,9 +161,11 @@ const end = Effect.fnUntraced(function* (
       return yield* dispatchEnd(ctx, request, reserved, evidence, schedule, form);
     }),
   );
-  if (dispatched._tag === "Failure")
-    return { outcome: "unknown", changed, failure: dispatched.failure };
-  return { ...dispatched.success, changed: dispatched.success.changed ?? changed };
+  if (dispatched._tag === "Failure") {
+    if (!changed || Cause.hasInterrupts(dispatched.cause)) return yield* dispatched;
+    return { outcome: "unknown", changed, failure: dispatched.cause };
+  }
+  return { ...dispatched.value, changed: dispatched.value.changed ?? changed };
 
   function prepare(tx: JazzTransaction) {
     return Effect.gen(function* () {
@@ -330,24 +332,24 @@ const confirmResponse = Effect.fnUntraced(function* (
 ): Effect.fn.Return<EndResult, StripeFailure> {
   const observed = yield* observe(ctx, binding, latest);
   if (observed.status === "canceled" || !schedule) return yield* recordEnd(ctx, request, observed);
-  const accepted = yield* Effect.result(
-    verifyRenewal(ctx, observed, schedule, response).pipe(
-      Effect.mapError(unknownOutcome),
-      Effect.flatMap((after) =>
-        after.owned?.current.end_date !== phaseEnd
-          ? Effect.fail(new SubscriptionUnknown())
-          : recordEnd(
-              ctx,
-              request,
-              after.current,
-              after.detached,
-              after.applied?.change.target.row.id,
-            ),
-      ),
+  return yield* verifyRenewal(ctx, observed, schedule, response).pipe(
+    Effect.mapError(unknownOutcome),
+    Effect.flatMap((after) =>
+      after.owned?.current.end_date !== phaseEnd
+        ? Effect.fail(new SubscriptionUnknown())
+        : recordEnd(
+            ctx,
+            request,
+            after.current,
+            after.detached,
+            after.applied?.change.target.row.id,
+          ),
+    ),
+    Effect.catchCauseIf(
+      (cause) => cause.reasons.every(Cause.isFailReason),
+      (cause) => failedRenewal(ctx, observed, cause),
     ),
   );
-  if (accepted._tag === "Success") return accepted.success;
-  return yield* failedRenewal(ctx, observed, accepted.failure);
 });
 
 // @lat: [[subscription#Cancel and move to Free]]

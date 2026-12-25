@@ -1,8 +1,70 @@
+import { Effect } from "effect";
 import { expect, it } from "vitest";
+
+import { createSynza } from "synza";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
 
-import { accepted, input, setupPlanChange, simulateReplacement, usage } from "../api/checkout.ts";
+import {
+  accepted,
+  checkout,
+  input,
+  setupPlanChange,
+  simulateReplacement,
+  usage,
+} from "../api/checkout.ts";
+
+// @lat: [[webhook#customer.updated]]
+it("skips both handlers when the Customer is replaced after webhook acceptance", async () => {
+  const { options, pay, event } = checkout();
+  const { provider } = options;
+  const calls: string[] = [];
+  const billing = createSynza({
+    ...options,
+    storage: { type: "memory" },
+    provider: {
+      ...provider,
+      connect(...args: Parameters<typeof provider.connect>) {
+        const operations = provider.connect(...args);
+        return {
+          ...operations,
+          webhook: (request, notify) =>
+            operations.webhook(request, (changes) =>
+              Effect.andThen(Effect.promise(replaceCustomer), notify(changes)),
+            ),
+        };
+      },
+    },
+    on: {
+      "customer.updated": () => {
+        calls.push("named");
+      },
+      "*": ({ event }) => {
+        calls.push(event.name);
+      },
+    },
+  });
+  const customer = { id: "org" };
+  async function replaceCustomer() {
+    expect((await billing.check(usage)).balance).toEqual({ remaining: 100n });
+    await billing.deleteCustomer(customer);
+    await billing.upsertCustomer(customer);
+    expect(calls).toEqual(["named", "customer.updated"]);
+    calls.length = 0;
+  }
+  try {
+    await billing.syncCatalog();
+    await billing.upsertCustomer(customer);
+    await billing.subscribe(input);
+    pay();
+    calls.length = 0;
+    expect((await billing.handler(event())).status).toBe(204);
+    expect((await billing.check(usage)).balance).toEqual({ remaining: 10n });
+    expect(calls).toEqual([]);
+  } finally {
+    await billing.close();
+  }
+});
 
 // @lat: [[webhookProcessing#Receipt and effect acceptance]]
 it.each(["interrupted", "competing recovery", "reused Customer"])(
@@ -14,6 +76,8 @@ it.each(["interrupted", "competing recovery", "reused Customer"])(
       jazz: { db },
       state,
       session,
+      customerUpdates,
+      notices,
       invoice,
       subscription,
       pay,
@@ -71,6 +135,9 @@ it.each(["interrupted", "competing recovery", "reused Customer"])(
           if (path === "reused Customer") {
             await billing.deleteCustomer({ id: "org" });
             await billing.upsertCustomer({ id: "org" });
+            // @lat: [[webhook#customer.updated]]
+            // Exclude the replacement's own Free defaults.
+            customerUpdates.length = notices.length = 0;
           } else expect(await billing.subscribe(target)).toEqual(accepted);
           await billing.report(usage);
           before = await snapshot();
@@ -89,6 +156,8 @@ it.each(["interrupted", "competing recovery", "reused Customer"])(
         const [replacement] = await db.all(app.synza_customer.where({ customerId: "org" }));
         expect(replacement.id).not.toBe(owner.id);
         expect((await billing.check(usage)).balance).toEqual({ remaining: 9n });
+        expect(customerUpdates).toEqual([]);
+        expect(notices).toEqual([]);
       } else {
         expect((await send()).status).toBe(204);
         expect(await db.all(receipt)).toMatchObject([{ status: "processed", attemptCount: 2 }]);
@@ -275,6 +344,13 @@ it.each([
         billing_reason: reason,
       };
       const send = () => billing.handler(event("invoice.paid", snapshot, "evt_conflict"));
+      // @lat: [[webhook#customer.updated]]
+      const { customerUpdates } = fixture;
+      customerUpdates.length = 0;
+      const update = (billingStatus: string) => ({
+        customerId: "org",
+        subscriptions: [{ planId: "go", phase: "assigned", billingStatus }],
+      });
       const receipt = app.synza_stripe_webhook_event.where({ stripeEventId: "evt_conflict" });
       subscription.status = "unpaid";
       calls.length = notices.length = 0;
@@ -288,6 +364,7 @@ it.each([
       ]);
       expect(calls).toEqual(["GET /v1/subscriptions/sub_one"]);
       expect(notices).toEqual(["customer.updated"]);
+      expect(customerUpdates).toMatchObject([update("unpaid")]);
       expect((await billing.check(usage)).allowed).toBe(false);
       expect(await db.all(app.synza_entitlement.orderBy("id"))).toEqual(grants);
       const restricted = await db.all(app.synza_activity_log.orderBy("id"));
@@ -313,6 +390,7 @@ it.each([
       await repair();
       expect((await send()).status).toBe(204);
       expect(await db.all(receipt)).toMatchObject([{ status: "processed", attemptCount: 3 }]);
+      expect(customerUpdates).toMatchObject([update("unpaid"), update("active")]);
       const restored = await billing.check(usage);
       expect(restored.allowed).toBe(true);
       expect(restored.balance).toEqual({ remaining: 99n });

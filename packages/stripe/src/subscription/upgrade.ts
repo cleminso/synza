@@ -1,5 +1,5 @@
 /* Update one bound Stripe item and reconcile only the authorized replacement. */
-import { Effect, Result } from "effect";
+import { Cause, Effect, Result } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
@@ -243,12 +243,12 @@ const completeUpgrade = Effect.fnUntraced(function* (
   const result = yield* billingTransaction(ctx.db, (tx) => recordUpgrade(ctx, tx, evidence)).pipe(
     // @lat: [[stripe#Operation identity and correlation]]
     Effect.catchTag("SubscriptionUnknown", (failure) =>
-      failedRenewal(ctx, observation, failure, evidence.pendingAnchor),
+      failedRenewal(ctx, observation, Cause.fail(failure), evidence.pendingAnchor),
     ),
   );
   // @lat: [[webhook#When handlers run]]
   if (result.changed) yield* reportChange(result.changed);
-  if ("failure" in result) return yield* result.failure;
+  if ("failure" in result) return yield* Effect.failCause(result.failure);
   const { outcome } = result;
   const { failure, invoice, payment } = evidence;
   if (outcome === "activated" || outcome === "alreadyActive") return "accepted";

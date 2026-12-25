@@ -1,6 +1,6 @@
 /* Define Subscription command inputs, results and shared failures. */
 import { Data, Effect, Schema } from "effect";
-import type { Redacted } from "effect";
+import type { Cause, Redacted } from "effect";
 
 import type { CheckoutDestinations } from "#api/destinations.ts";
 import type { RecurringPrice } from "#catalog/offers.ts";
@@ -113,7 +113,7 @@ export interface EndRequest {
 export interface RenewalResult<E> {
   readonly outcome: "scheduled" | "accepted" | "terminated" | "refused" | "unknown";
   readonly changed?: string | undefined;
-  readonly failure?: E | undefined;
+  readonly failure?: Cause.Cause<E> | undefined;
 }
 
 export type PaymentInteraction<A> =

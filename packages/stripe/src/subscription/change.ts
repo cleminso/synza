@@ -1,5 +1,5 @@
 /* Edit an owned Schedule and verify its commercial phase against the bound Subscription. */
-import { DateTime, Effect, Option } from "effect";
+import { Cause, DateTime, Effect, Option } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
@@ -95,7 +95,7 @@ export function changeProvider(ctx: StripeContext): ChangeProvider<StripeFailure
       (id(sub.schedule) !== binding.stripeSubscriptionScheduleId &&
         !(detachedSchedule(binding, sub) && !prior && !cutoff))
     ) {
-      return yield* failedRenewal(ctx, observation, conflict);
+      return yield* failedRenewal(ctx, observation, Cause.fail(conflict));
     }
     const boundary = period.currentPeriodEndAt;
     const seconds = boundary.getTime() / 1000;
@@ -224,7 +224,10 @@ function confirmChange(
     Effect.flatMap((evidence) =>
       billingTransaction(ctx.db, (tx) => recordChange(ctx, tx, evidence)),
     ),
-    Effect.catch((failure) => failedRenewal(ctx, observation, failure)),
+    Effect.catchCauseIf(
+      (cause) => cause.reasons.every(Cause.isFailReason),
+      (cause) => failedRenewal(ctx, observation, cause),
+    ),
   );
 }
 

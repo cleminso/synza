@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Effect, Predicate, Redacted } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Predicate, Redacted, Result } from "effect";
 import { Jazz, JazzError } from "jazz-tools/effect";
 import type { JazzDb } from "jazz-tools/effect";
 import { expect } from "vitest";
@@ -7,7 +7,7 @@ import { expect } from "vitest";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 
 import { prepareCatalog } from "../../../synza/src/catalog/versions.ts";
-import { subscribe } from "../../../synza/src/subscription/operations.ts";
+import { cancel, subscribe } from "../../../synza/src/subscription/operations.ts";
 import { authorityContext, input, setupPlanChange, usage } from "../api/checkout.ts";
 
 const direct = { ...input, forceCheckout: false };
@@ -572,6 +572,74 @@ it("keeps a verified restriction when Cancel receives no usable response", async
     await close();
   }
 });
+
+// @lat: [[webhook#Handler execution]]
+it.effect("reports a confirmed restriction after Cancel defects without losing the defect", () =>
+  Effect.gen(function* () {
+    const { billing, client, subscription, jazz, options } = yield* Effect.acquireRelease(
+      Effect.promise(() => setupPlanChange()),
+      (fixture) => Effect.promise(fixture.close),
+    );
+    yield* Effect.promise(() => billing.subscribe(direct));
+    subscription.status = "unpaid";
+    const defect = new TypeError("unexpected SDK failure");
+    const order: string[] = [];
+    client.subscriptions.update = () => {
+      order.push("update");
+      throw defect;
+    };
+    const ctx = authorityContext(
+      Jazz.fromDb(jazz.db),
+      prepareCatalog(options.plans, "usd"),
+      options,
+    );
+    ctx.on = {
+      "customer.updated": ({ payload }) => {
+        order.push(payload.customerId);
+      },
+    };
+    const exit = yield* Effect.exit(cancel(ctx, current));
+    assert.strictEqual(Result.getOrThrow(Exit.findDefect(exit)), defect);
+    assert.isFalse((yield* Effect.promise(() => billing.check(usage))).allowed);
+    assert.deepStrictEqual(order, ["update", "org"]);
+  }),
+);
+
+// @lat: [[webhook#Handler execution]]
+it.effect("interrupts Cancel during the dependent update without undoing the restriction", () =>
+  Effect.gen(function* () {
+    const { billing, state, subscription, jazz, options } = yield* Effect.acquireRelease(
+      Effect.promise(() => setupPlanChange()),
+      (fixture) => Effect.promise(fixture.close),
+    );
+    yield* Effect.promise(() => billing.subscribe(direct));
+    subscription.status = "unpaid";
+    const entered = yield* Deferred.make<(response: Response) => void>();
+    state.update = () =>
+      new Promise((resolve) => {
+        Deferred.doneUnsafe(entered, Effect.succeed(resolve));
+      });
+    const ctx = authorityContext(
+      Jazz.fromDb(jazz.db),
+      prepareCatalog(options.plans, "usd"),
+      options,
+    );
+    const notices: string[] = [];
+    ctx.on = {
+      "*": ({ event }) => {
+        notices.push(event.name);
+      },
+    };
+    const worker = yield* Effect.forkChild(cancel(ctx, current));
+    const release = yield* Deferred.await(entered);
+    assert.isEmpty(notices);
+    yield* Fiber.interrupt(worker);
+    release(Response.json(subscription));
+    const exit = yield* Fiber.await(worker);
+    assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+    assert.isFalse((yield* Effect.promise(() => billing.check(usage))).allowed);
+  }),
+);
 
 // @lat: [[webhookProcessing#Receipt and effect acceptance]]
 it("restricts independently of conflicting Invoice attribution and retries only remaining work", async () => {

@@ -1,5 +1,5 @@
 /* Verify the existing Stripe agreement and accept only observations that still own it. */
-import { Effect, Schema } from "effect";
+import { Cause, Effect, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
@@ -16,7 +16,6 @@ import type { AgreementFacts } from "synza/provider";
 
 import type { SynzaStripeSubscription, SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
 import type { StripeContext } from "#setup/context.ts";
-import { withPrimaryFailure } from "#setup/error.ts";
 import { options } from "#setup/protocol.ts";
 import { id, read, validId, validPage } from "#setup/read.ts";
 
@@ -420,10 +419,11 @@ export function detachedSchedule(binding: Agreement, sub: Stripe.Subscription) {
 export function failedRenewal<E>(
   ctx: StripeContext,
   observation: Observation,
-  failure: E,
+  failure: Cause.Cause<E>,
   pendingAnchor?: Date,
 ) {
-  return withPrimaryFailure(failure, restrictAgreement(ctx, observation, pendingAnchor)).pipe(
+  return restrictAgreement(ctx, observation, pendingAnchor).pipe(
+    Effect.catchCause((recovery) => Effect.failCause(Cause.combine(failure, recovery))),
     Effect.map((changed) => ({ outcome: "unknown", changed, failure }) as const),
   );
 }

@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Effect, Predicate, Redacted } from "effect";
+import { Cause, Effect, Exit, Predicate, Redacted } from "effect";
 import { TestClock } from "effect/testing";
 import { JazzError } from "jazz-tools/effect";
 import { expect, onTestFinished, vi } from "vitest";
@@ -13,7 +13,7 @@ import { syncCatalog } from "../../../synza/src/catalog/publication.ts";
 import { prepareCatalog } from "../../../synza/src/catalog/versions.ts";
 import { upsertCustomer } from "../../../synza/src/customer/operations.ts";
 import { report, check } from "../../../synza/src/entitlement/usage.ts";
-import { subscribe } from "../../../synza/src/subscription/operations.ts";
+import { cancel, subscribe } from "../../../synza/src/subscription/operations.ts";
 import { memoryDatabase } from "../../../synza/test/jazz/memory.ts";
 import {
   accepted,
@@ -1543,6 +1543,70 @@ it.each(["resume", "recover", "terminate", "detached", "lost"])(
     ]);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 200n });
   },
+);
+
+// @lat: [[boundaries#Failures and diagnostics]]
+it.effect.each(["verification", "acceptance"] as const)(
+  "keeps Cancel %s and recovery failures",
+  (stage) =>
+    Effect.gen(function* () {
+      const db = yield* memoryDatabase({ app, permissions });
+      const f = checkout();
+      const { control, remote, boundary, edits } = simulateSchedule(f);
+      yield* TestClock.setTime((boundary - 600) * 1000);
+      const catalog = prepareCatalog([...f.options.plans, plusPlan], "usd");
+      const ctx = authorityContext(db, catalog, f.options);
+      yield* syncCatalog(ctx);
+      yield* upsertCustomer(ctx, { id: "org", upsertProviderCustomer: true });
+      yield* subscribe(ctx, quarterly);
+      yield* subscribe(ctx, annual);
+      remote.status = "unpaid";
+      control.beforeEdit = async () => {
+        if (stage === "verification") remote.items.data[0].quantity = 2;
+      };
+      const recovery = new JazzError({ operation: "update", cause: "restriction rejected" });
+      const primary = new JazzError({ operation: "update", cause: "End rejected" });
+      let rejected = 0;
+      const failed = authorityContext(
+        {
+          ...db,
+          serializableTransaction: (body) =>
+            db.serializableTransaction((tx) =>
+              body({
+                ...tx,
+                update: (table, id, values) => {
+                  if (edits.length === 2 && Object.is(table, app.synza_stripe_subscription)) {
+                    rejected++;
+                    if (stage === "acceptance" && rejected === 1) return Effect.fail(primary);
+                    return Effect.fail(recovery);
+                  }
+                  return tx.update(table, id, values);
+                },
+              }),
+            ),
+        },
+        catalog,
+        f.options,
+      );
+      const notices: string[] = [];
+      failed.on = {
+        "*": ({ event }) => {
+          notices.push(event.name);
+        },
+      };
+      const exit = yield* Effect.exit(cancel(failed, go));
+      assert.isTrue(Exit.isFailure(exit));
+      if (Exit.isSuccess(exit)) return;
+      assert.lengthOf(edits, 2);
+      assert.strictEqual(rejected, stage === "acceptance" ? 2 : 1);
+      assert.isFalse((yield* check(ctx, usage)).allowed);
+      assert.deepStrictEqual(notices, ["customer.updated"]);
+      const errors = exit.cause.reasons.filter(Cause.isFailReason).map((reason) => reason.error);
+      assert.lengthOf(errors, 2);
+      if (stage === "verification") assert.strictEqual(errors[0]._tag, "SubscriptionUnknown");
+      else assert.strictEqual(errors[0], primary);
+      assert.strictEqual(errors[1], recovery);
+    }),
 );
 
 // @lat: [[subscription#Scheduled activation]]
