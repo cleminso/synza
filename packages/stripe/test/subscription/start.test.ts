@@ -247,6 +247,42 @@ it("accepts a paid Direct Start, replaces Free once and preserves later usage", 
   }
 });
 
+// @lat: [[subscription#Subscription command decisions#Eligibility, payment and uncertainty]]
+it("keeps Free spendable while Direct Start waits for payment", async () => {
+  const { billing, close, calls, subscription, invoice, notices, jazz } = await setupPlanChange();
+  try {
+    subscription.status = "incomplete";
+    invoice.status = "open";
+    const before = await jazz.db.all(app.synza_activity_log.orderBy("id"));
+    notices.length = calls.length = 0;
+    expect((await billing.subscribe(direct)).status).toBe("interaction_required");
+    await expect(
+      billing.subscribe({ ...direct, planId: "plus", interval: "month" }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await billing.report(usage)).toEqual({ success: true, consumed: 1n });
+    expect((await billing.subscribe(input)).status).toBe("interaction_required");
+    const customer = await billing.getCustomer({ id: "org" });
+    expect(customer?.subscriptions).toMatchObject([{ phase: "assigned", planId: "free" }]);
+    expect(customer?.entitlements).toMatchObject([{ featureId: "credits", remaining: 9n }]);
+    expect((await billing.listCustomers({ planIds: ["free"] })).data).toEqual([customer]);
+    expect((await billing.listCustomers({ planIds: ["go"] })).total).toBe(0);
+    expect(await jazz.db.all(app.synza_activity_log.orderBy("id"))).toEqual(before);
+    expect(notices).toEqual([]);
+    invoice.status = "paid";
+    subscription.status = "active";
+    expect(await billing.subscribe(direct)).toEqual(accepted);
+    expect((await billing.check(usage)).balance).toEqual({ remaining: 100n });
+    expect(notices).toEqual(["customer.updated"]);
+    expect(
+      calls.filter(
+        (call) => call.startsWith("POST /v1/subscriptions") || call.startsWith("POST /v1/checkout"),
+      ),
+    ).toEqual(["POST /v1/subscriptions"]);
+  } finally {
+    await close();
+  }
+});
+
 // @lat: [[subscription#Pending payments and unknown outcomes]]
 it("continues authentication on the original Invoice after a default change", async () => {
   const { billing, close, calls, subscription, invoice, state, intent } = await setupPlanChange();

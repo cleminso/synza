@@ -11,6 +11,7 @@ export function simulateSchedule(fixture: ReturnType<typeof checkout>) {
   item.current_period_end = boundary;
   item.current_period_start = boundary - 90 * 86400;
   const remote = Object.assign(subscription, {
+    trial_end: null as number | null,
     schedule: null as string | null,
     pending_update: null,
     billing_cycle_anchor: item.current_period_start,
@@ -54,6 +55,7 @@ export function simulateSchedule(fixture: ReturnType<typeof checkout>) {
           ...remote.metadata,
         }),
       ];
+      schedule.phases[0].trial_end = remote.trial_end;
     } else if (path === `${base}/${schedule.id}/release` && remote.schedule) {
       remote.schedule = schedule.subscription = null;
       schedule.released_subscription = remote.id;
@@ -121,6 +123,7 @@ function metadata(body: URLSearchParams, prefix: string) {
 
 function phase(start: number, end: number, price: string, fields: Record<string, string>) {
   return {
+    trial_end: null as number | null,
     start_date: start,
     end_date: end,
     billing_cycle_anchor: "automatic",
@@ -152,6 +155,7 @@ function readPhase(body: URLSearchParams, index: number, start: number) {
     metadata(body, `${prefix}[metadata]`),
   );
   result.billing_cycle_anchor = get("billing_cycle_anchor") ?? result.billing_cycle_anchor;
+  if (get("trial_end")) result.trial_end = Number(get("trial_end"));
   result.proration_behavior = get("proration_behavior") ?? result.proration_behavior;
   result.items[0].quantity = Number(get("items][0][quantity") ?? 1);
   return result;
