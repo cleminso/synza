@@ -344,7 +344,11 @@ Prevent duplicate financial obligations, not repeated attempts. Continue the ori
 | Overlapping commands | No guaranteed winner or order. Subsequent requests respect completed changes. |
 | Late confirmation | Preserve successors, restrictions, existing grants and consumption. Retain financial attribution without reopening closed selections. |
 
-Persistent uncertainty can require manual investigation under [[stripe#Remote execution and local acceptance]]. No automatic recovery or compensation is promised.
+To continue an unfinished payment, call `subscribe` for the same Customer, Plan and cycle. Do not start another payment to resolve an uncertain result.
+
+If `cancel` cannot confirm End, tell the Customer that renewal may still occur. Retry `cancel` only for the same authorized assignment. If conflicting work still blocks cancellation, ask an authorized operator to [[stripe#Remote execution and local acceptance|investigate with Stripe]]. Do not use `resume` to unblock cancellation.
+
+Persistent uncertainty, including [[stripe#Subscription operations|unconfirmed Schedule attachment]], can require manual investigation. No automatic recovery or compensation is promised.
 
 Verify upgrade and source renewal independently. Upgrade expiry proves neither renewal payment nor eligibility.
 

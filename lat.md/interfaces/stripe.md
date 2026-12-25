@@ -218,6 +218,8 @@ For [Schedule changes](https://docs.stripe.com/billing/subscriptions/subscriptio
 
 Creating a Schedule from a Subscription cannot include custom phases in that request. Attachment alone does not prove ownership. Do not adopt or modify external schedules or import external Price changes. These limits do not suppress verified access restrictions.
 
+Stripe can attach a Schedule before Synza confirms ownership. If the creation response is lost despite SDK retries, neither another `subscribe` call nor a webhook can establish ownership from the attachment alone. Do not create a second Schedule. Follow [[stripe#Remote execution and local acceptance|operator investigation]].
+
 Commands and deliveries can verify detachment from the current owned Subscription. Detachment does not prove withdrawal. For withdrawal verify the original source terms and removal of the future phase. After application verify End or clearance against the applied terms instead.
 
 An owned final Schedule phase with `end_behavior=release` and no future commercial phase permits ordinary direct upgrade, continuation and verified expiry. Attachment alone requires neither Resume nor release. Verify the current phase against the applied item after an automatic split. The paid period can extend beyond release. Permit Schedule-controlled Cancel only when the verified phase ends at the paid item's period end.

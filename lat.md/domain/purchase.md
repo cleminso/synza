@@ -36,7 +36,9 @@ Authorize each call under [[authorization#Host boundary]]. Only a new HTTP Purch
 
 Reject other identity combinations with `INVALID_INPUT`. All three forms use the same payment and acceptance rules.
 
-`requestId` is optional. The host can use it to identify one commercial intent across retries, not an HTTP attempt or provider request. Bind it to the internal Customer and Purchase for the Purchase lifetime, even after definitive failure. Use a new ID for a new intent. No binding transfers to a replacement Customer.
+`requestId` is optional. To identify a Purchase after a lost response, save `requestId` with the Customer ID and intended terms before the first `purchase` call. Reuse it for [[purchase#Handle uncertain payment|the same intent]]. Use a new ID for a new intent.
+
+Synza binds `requestId` to the internal Customer and Purchase for the Purchase lifetime, even after definitive failure. No binding transfers to a replacement Customer.
 
 For an existing intent, return `CONFLICT` if the Plan ID, normalized quantity or an explicit payment requirement conflicts. Use captured terms before considering new admission. A changed declaration or omitted Plan does not invalidate a continuation.
 
