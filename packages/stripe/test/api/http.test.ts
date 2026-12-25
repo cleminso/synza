@@ -253,6 +253,7 @@ it("rejects missing identification and sanitizes host failures", async () => {
   const billing = createSynza({
     ...config,
     identify: async ({ input }) => {
+      if (!("planId" in input)) throw new SynzaError("FORBIDDEN");
       if (input.planId === "denied") throw new SynzaError("FORBIDDEN");
       if (input.planId === "go") return null;
       if (input.planId === "defect")

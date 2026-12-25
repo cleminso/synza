@@ -1,5 +1,13 @@
 /* Share browser command paths, wire types and result checks without loading server code. */
 import type {
+  AddPaymentMethodInput,
+  AddPaymentMethodRequest,
+  AddPaymentMethodResult,
+  SetDefaultPaymentMethodInput,
+  SetDefaultPaymentMethodRequest,
+  SetDefaultPaymentMethodResult,
+} from "#payment-method/operations.ts";
+import type {
   BrowserPurchase,
   PurchaseInput,
   PurchaseRequest,
@@ -27,6 +35,16 @@ interface Contract<Request, Input, Result, BrowserInput = Omit<Input, "customerI
 }
 
 interface Contracts<Id extends string = string, Action = BrowserAction> {
+  addPaymentMethod: Contract<
+    AddPaymentMethodRequest,
+    AddPaymentMethodInput,
+    AddPaymentMethodResult
+  >;
+  setDefaultPaymentMethod: Contract<
+    SetDefaultPaymentMethodRequest,
+    SetDefaultPaymentMethodInput,
+    SetDefaultPaymentMethodResult
+  >;
   subscribe: Contract<SubscribeRequest, SubscribeInput<Id>, SubscribeResult<Action>>;
   cancel: Contract<EndCommandRequest, EndInput<Id>, CancelResult>;
   resume: Contract<EndCommandRequest, EndInput<Id>, ResumeResult>;
@@ -51,6 +69,19 @@ export type Command = {
 
 // @lat: [[billingApi#Client commands]]
 export const commands = {
+  addPaymentMethod: defineCommand(
+    "addPaymentMethod",
+    (value): value is AddPaymentMethodResult =>
+      record(value) &&
+      only(value, "url") &&
+      hostedUrl(value.url) &&
+      !value.url.includes("_secret_"),
+  ),
+  setDefaultPaymentMethod: defineCommand(
+    "setDefaultPaymentMethod",
+    (value): value is SetDefaultPaymentMethodResult =>
+      record(value) && value.status === "accepted" && only(value, "status"),
+  ),
   subscribe: defineCommand("subscribe", isSubscription),
   cancel: defineCommand(
     "cancel",
@@ -137,7 +168,7 @@ function interaction(value: Record<string, unknown>) {
   return value.paymentUrl === null && isBrowserAction(value.requiredAction);
 }
 
-function hostedUrl(value: unknown) {
+function hostedUrl(value: unknown): value is string {
   if (typeof value !== "string" || !/^https:\/\//i.test(value) || /[\s\\\p{Cc}]/u.test(value))
     return false;
   const url = URL.parse(value);

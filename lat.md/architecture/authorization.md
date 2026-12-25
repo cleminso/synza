@@ -19,6 +19,7 @@ The Caller is the person or code that sends the request. The Customer is the bil
 - Authorize End through `cancel`, including any scheduled Change it replaces. This is not Resume. Selecting Free from paid also requires `subscribe`.
 - Direct scheduled replacement of End or a Change requires both `subscribe` and `resume` authorization, not a separate Resume command. Do not restore renewal as an intermediate step. An immediate upgrade with conflicting intent instead requires explicit [[subscription#Subscription command decisions|Resume first]]. Compare [[selectPlan#Commitments through interruption]].
 - A Customer ID or permission to select the Customer does not authorize the action.
+- Authorize `addPaymentMethod` and `setDefaultPaymentMethod` independently. Neither authorizes unattended collection. Explain which future invoices can use a changed default.
 - Refuse a change of authorized public Customer ID, source or commercial effect during execution or retry.
 - Trusted calls for a Customer require the Customer ID but no Caller record or object. The host handles Caller attribution when needed.
 

@@ -10,7 +10,9 @@ afterEach(() => {
 it("exposes only browser commands and sends each selection to its own route", async () => {
   const client = createSynzaClient({ baseURL: "https://shop.test/billing" });
   const actions = ["cancel", "purchase", "resume", "subscribe"] as const;
-  expect(Object.keys(client).sort()).toEqual([...actions].sort());
+  expect(Object.keys(client).sort()).toEqual(
+    [...actions, "addPaymentMethod", "setDefaultPaymentMethod"].sort(),
+  );
   const request = vi
     .fn<typeof fetch>()
     .mockImplementation(async () =>
@@ -26,6 +28,35 @@ it("exposes only browser commands and sends each selection to its own route", as
     );
   }
   expect(request).toHaveBeenCalledTimes(actions.length);
+});
+
+// @lat: [[billingApi#Client commands]]
+it("checks navigation and preference responses on the two saved card routes", async () => {
+  const client = createSynzaClient();
+  const destinations = { successUrl: "/saved", cancelUrl: "/cancel" };
+  const method = { paymentMethodId: "pm_saved" };
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ url: "javascript:bad" }))
+    .mockResolvedValueOnce(
+      Response.json({ url: "https://checkout.example", preparationId: "extra" }),
+    )
+    .mockResolvedValueOnce(Response.json({ status: "accepted", paymentUrl: null }));
+  vi.stubGlobal("fetch", request);
+  await expect(client.addPaymentMethod(destinations)).rejects.toMatchObject({
+    code: "RESPONSE_ERROR",
+  });
+  await expect(client.addPaymentMethod(destinations)).rejects.toMatchObject({
+    code: "RESPONSE_ERROR",
+  });
+  await expect(client.setDefaultPaymentMethod(method)).rejects.toMatchObject({
+    code: "RESPONSE_ERROR",
+  });
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    "/synza/api/addPaymentMethod",
+    "/synza/api/addPaymentMethod",
+    "/synza/api/setDefaultPaymentMethod",
+  ]);
 });
 
 // @lat: [[billingApi#Shared representations]]
@@ -164,7 +195,14 @@ it("sends credentialed POSTs without exposing server operations", async () => {
     .mockResolvedValueOnce(Response.json({ status: "pending", paymentUrl: null, purchaseId: id }));
   vi.stubGlobal("fetch", request);
   const client = createSynzaClient();
-  expect(Object.keys(client).sort()).toEqual(["cancel", "purchase", "resume", "subscribe"]);
+  expect(Object.keys(client).sort()).toEqual([
+    "addPaymentMethod",
+    "cancel",
+    "purchase",
+    "resume",
+    "setDefaultPaymentMethod",
+    "subscribe",
+  ]);
   const input = { planId: "pack" };
   expect(await client.purchase(input)).toEqual({
     status: "accepted",

@@ -12,7 +12,7 @@ import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
 import { authenticationSchema } from "#payment-method/authentication.ts";
 import type { StripeAuthenticationAction } from "#payment-method/authentication.ts";
-import { paymentMethods } from "#payment-method/methods.ts";
+import { paymentMethods } from "#payment-method/observations.ts";
 import { purchaseProvider } from "#purchase/provider.ts";
 import type { StripeContext } from "#setup/context.ts";
 import { errorCode } from "#setup/error.ts";

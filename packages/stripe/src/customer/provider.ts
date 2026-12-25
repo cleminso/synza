@@ -6,6 +6,7 @@ import { billingTransaction } from "synza/provider";
 import type { BillingReads, CustomerAssociation, CustomerProvider } from "synza/provider";
 
 import type { app, SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
+import { openSetup, setDefault } from "#payment-method/management.ts";
 import type { StripeContext } from "#setup/context.ts";
 import type { StripeFailure } from "#setup/error.ts";
 
@@ -14,6 +15,8 @@ import { remove, synchronize } from "./requests.ts";
 export function customerProvider(ctx: Pick<StripeContext, "db" | "tables" | "stripe">) {
   const { tables, stripe } = ctx;
   return {
+    preparePaymentMethod: (id, destinations) => openSetup(stripe, id, destinations),
+    setDefaultPaymentMethod: (id, method) => setDefault(stripe, id, method),
     associate: (customer) => createAndBind(ctx, customer),
     sync: (customer) => syncCustomer(ctx, customer),
     readAssociation: (tx, id) => customerMapping(tx, tables, id),

@@ -28,6 +28,8 @@ const codes = {
   StripeCustomerOutcomeUnknown: "OUTCOME_UNKNOWN",
   WebhookAcceptanceUnknown: "OUTCOME_UNKNOWN",
   StripeReadFailed: "SERVICE_UNAVAILABLE",
+  SetupUnavailable: "SERVICE_UNAVAILABLE",
+  CardUnavailable: "NOT_FOUND",
   CustomerMappingConflict: "CONFLICT",
   InvoiceOwnerConflict: "CONFLICT",
   PaymentMethodConflict: "CONFLICT",

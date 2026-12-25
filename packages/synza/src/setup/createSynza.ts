@@ -19,6 +19,7 @@ import { listInvoices } from "#invoice/list.ts";
 import type { InvoiceList } from "#invoice/list.ts";
 import { listPaymentMethods } from "#payment-method/list.ts";
 import type { PaymentMethodList } from "#payment-method/list.ts";
+import { addPaymentMethod, setDefaultPaymentMethod } from "#payment-method/operations.ts";
 import type { PurchaseKey } from "#purchase/contracts.ts";
 import { purchase } from "#purchase/operations.ts";
 import { getPurchase, listPurchases } from "#purchase/read.ts";
@@ -31,7 +32,14 @@ import type { ActionOf, ResolvedOptions, SynzaOptions } from "./options.ts";
 import { createRuntime } from "./runtime.ts";
 
 // @lat: [[billingApi#Client commands]]
-const commands = { purchase, subscribe, cancel, resume } satisfies {
+const commands = {
+  purchase,
+  subscribe,
+  cancel,
+  resume,
+  addPaymentMethod,
+  setDefaultPaymentMethod,
+} satisfies {
   [A in keyof Requests]: { path: `/api/${A}` };
 };
 const clientCommands = Object.values(commands);

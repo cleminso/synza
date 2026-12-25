@@ -19,7 +19,7 @@ import { customerProvider } from "#customer/provider.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import type { SynzaEntitlement } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
-import { paymentMethods } from "#payment-method/methods.ts";
+import { paymentMethods } from "#payment-method/observations.ts";
 import { purchaseProvider } from "#purchase/provider.ts";
 import { errorCode } from "#setup/error.ts";
 import { apiVersion } from "#setup/protocol.ts";

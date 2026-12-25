@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import type { Notify } from "synza/provider";
 
 import { invoiceEvent } from "#invoice/provider.ts";
-import { methodEvent } from "#payment-method/methods.ts";
+import { methodEvent } from "#payment-method/observations.ts";
 import { purchaseEvent } from "#purchase/provider.ts";
 import type { StripeContext } from "#setup/context.ts";
 import { subscriptionEvent } from "#subscription/events.ts";

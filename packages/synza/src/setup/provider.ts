@@ -3,6 +3,7 @@ import type { Effect, Option, Schema } from "effect";
 import type { CreateJazzOptions } from "jazz-tools/backend";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
+import type { CheckoutDestinations } from "#api/destinations.ts";
 import type { ServerErrorCode } from "#api/error.ts";
 import type { Notify } from "#api/notifications.ts";
 import type { Price } from "#catalog/prices.ts";
@@ -95,6 +96,14 @@ export interface CustomerDeletion<E> {
 }
 
 export interface CustomerProvider<E extends Failure = Failure> extends CustomerDeletion<E> {
+  readonly preparePaymentMethod: (
+    providerId: string,
+    destinations: CheckoutDestinations,
+  ) => Effect.Effect<string, E>;
+  readonly setDefaultPaymentMethod: (
+    providerId: string,
+    paymentMethodId: string,
+  ) => Effect.Effect<void, E>;
   readonly associate: (customer: SynzaCustomer) => Effect.Effect<CustomerAssociation, E>;
   readonly sync: (customer: SynzaCustomer) => Effect.Effect<void, E>;
 }

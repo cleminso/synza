@@ -27,6 +27,7 @@ Each host task owns its methods and result shapes.
 | Check access or report usage               | [[entitlement]]        |
 | Read invoices                              | [[invoice]]            |
 | List saved payment methods | [[customer#List payment methods]] |
+| Add a payment method or select a default | [[customer#Prepare a payment method]], [[customer#Set the Customer default payment method]] |
 | Open provider self-service                 | [[openCustomerPortal]] |
 | Process webhooks or register host handlers | [[webhook]]            |
 
@@ -111,6 +112,8 @@ Reject client roots with queries, fragments, credentials, whitespace, controls, 
 | Cancel            | POST   | `/synza/api/cancel`          |
 | Resume            | POST   | `/synza/api/resume`          |
 | One-time purchase | POST   | `/synza/api/purchase`        |
+| Add payment method | POST | `/synza/api/addPaymentMethod` |
+| Set Customer default | POST | `/synza/api/setDefaultPaymentMethod` |
 | Customer portal   | POST   | `/synza/api/customer-portal` |
 | Stripe webhook    | POST   | `/synza/webhook`             |
 
@@ -131,7 +134,7 @@ HTTP identification resolves and authorizes the Customer. Trusted server calls b
 | Host route or server action | Complete authentication, resolution, and authorization before calling Synza.                                                        |
 | Job or webhook              | Use a trusted explicit ID or verified stored provider association; no request-identification callback is required.                  |
 
-`identify` receives the incoming `request`, action (`subscribe`, `cancel`, `resume`, `purchase`, or `customerPortal`), and validated input. Parse JSON once; the callback must not reread the consumed body. It returns the Customer ID and optional [[customer#Customer summaries|profile]], synchronously or by Promise, or null.
+`identify` receives the incoming `request`, action (`subscribe`, `cancel`, `resume`, `purchase`, `addPaymentMethod`, `setDefaultPaymentMethod`, or `customerPortal`), and validated input. Parse JSON once; the callback must not reread the consumed body. It returns the Customer ID and optional [[customer#Customer summaries|profile]], synchronously or by Promise, or null.
 
 Changes that `identify` makes to its input do not change the validated command. Apply [[authorization#Host boundary]] to the actual transition. Authorize Cancel and Resume independently. An allowed `subscribe` request cannot bypass a denied cancellation.
 

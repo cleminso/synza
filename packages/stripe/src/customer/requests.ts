@@ -115,6 +115,6 @@ class InvalidMetadata extends Data.TaggedError("InvalidMetadata")<{
   customerId: string;
   message: string;
 }> {}
-class OutcomeUnknown extends Data.TaggedError("StripeCustomerOutcomeUnknown")<{
+export class OutcomeUnknown extends Data.TaggedError("StripeCustomerOutcomeUnknown")<{
   cause?: Redacted.Redacted<unknown>;
 }> {}

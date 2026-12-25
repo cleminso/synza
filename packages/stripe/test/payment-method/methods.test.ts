@@ -8,7 +8,7 @@ import { catalogProvider } from "#catalog/publication.ts";
 import { customerProvider, syncCustomer } from "#customer/provider.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
-import { paymentMethods } from "#payment-method/methods.ts";
+import { paymentMethods } from "#payment-method/observations.ts";
 import { apiVersion } from "#setup/protocol.ts";
 import { webhookRequest } from "#webhook/events.ts";
 

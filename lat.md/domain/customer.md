@@ -13,6 +13,8 @@ Manage Customers with server methods or identify them for HTTP billing commands.
 - [Get a Customer](#get-a-customer)
 - [List Customers](#list-customers)
 - [Customer summaries](#customer-summaries)
+- [Prepare a payment method](#prepare-a-payment-method)
+- [Set the Customer default payment method](#set-the-customer-default-payment-method)
 - [Observe saved payment methods](#observe-saved-payment-methods)
 - [List payment methods](#list-payment-methods)
 - [Delete a Customer](#delete-a-customer)
@@ -189,6 +191,22 @@ For resetting allocations, `limit` is the assigned recurring allowance. Purchase
 
 Return `remaining` and, for recurring allowances, `resetAt` for the effective period.
 
+## Prepare a payment method
+
+`addPaymentMethod({ customerId, successUrl, cancelUrl })` returns `{ url }` for hosted card setup. Require an existing linked Customer, not a Subscription, Purchase or charge. Return `NOT_FOUND` for a missing Customer or association.
+
+Approve both [[billingApi#Return destinations]] before setup. Preserve Customer and Subscription preferences. The URL opens an interaction. Neither return, attachment, listing nor event order proves successful preparation. The host owns [[purchase#Host responsibilities|consent and enrollment]].
+
+After interruption, the host can authorize another independent interaction. Do not reserve payment, grant access or track preparation completion. Use [[customer#Observe saved payment methods]] for display. A card may not appear on return or at all.
+
+## Set the Customer default payment method
+
+`setDefaultPaymentMethod({ customerId, paymentMethodId })` selects an attached card for the existing linked Customer. Return `NOT_FOUND` for a missing Customer, association or card not available to this Customer.
+
+Require separate authorization even for the first card. The host decides whether to select it. Require neither a local observation nor a prior Synza setup. Return `{ status: "accepted" }` only on provider confirmation. This does not certify preparation or authorize a charge.
+
+Change only the Customer preference. It can affect future invoices. Preserve Subscription overrides and original payment bindings. A competing change can supersede confirmation. After uncertainty, do not automatically repeat the selection. See [[stripe#Manage saved cards]].
+
 ## Observe saved payment methods
 
 The provider owns instruments and preferences. Local observations support display only. They establish neither authorization, readiness nor settlement. Never use them to select or continue a payment.
@@ -252,7 +270,7 @@ Validate the request and destinations, authorize the initial action, match any s
 | Authorized HTTP action | Missing Customer |
 | --- | --- |
 | Subscribe, Purchase by `planId` (with or without `requestId`), Portal | Create with supplied profile and [[customer#Free defaults]]. |
-| Purchase by `purchaseId`, Cancel, Resume | Return `NOT_FOUND`. Never create to continue prior work. |
+| Purchase by `purchaseId`, Cancel, Resume, Add payment method, Set the Customer default payment method | Return `NOT_FOUND`. Never create. |
 
 Refresh supplied fields on an existing Customer under [[customer#Create or update a Customer]]. Setup needs no billing summary. An unknown Plan, a missing Purchase, a denied additional permission or a provider failure does not undo accepted setup. A rejected Plan can therefore leave a Customer with Free access.
 

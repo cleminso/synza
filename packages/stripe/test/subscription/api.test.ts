@@ -24,6 +24,7 @@ it.each(["End", "Change"])(
       plans: [...f.options.plans, plus],
       storage: { type: "memory" },
       identify: ({ action, input }) => {
+        if (!("planId" in input)) throw new SynzaError("FORBIDDEN");
         actions.push(`${action}:${input.planId}`);
         return action === "resume" && !allow ? { id: "other" } : customer;
       },
@@ -127,6 +128,7 @@ it("reauthorizes the upgrade, requires explicit Resume and continues only its pa
     plans: [...fixture.options.plans, plus],
     storage: { type: "memory" },
     identify: ({ action, input }) => {
+      if (!("planId" in input)) throw new SynzaError("FORBIDDEN");
       actions.push(`${action}:${input.planId}`);
       if (!allowed) throw new SynzaError("FORBIDDEN");
       return customer;
@@ -216,6 +218,7 @@ function setup() {
     ...options,
     storage: { type: "memory" },
     identify: ({ action, input }) => {
+      if (!("planId" in input)) throw new SynzaError("FORBIDDEN");
       actions.push(`${action}:${input.planId}`);
       if (action === "subscribe") return { ...customer, name: "First" };
       if (policy.permission === "deny") throw new SynzaError("FORBIDDEN");

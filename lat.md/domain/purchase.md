@@ -56,7 +56,7 @@ The host authorizes the interaction under [[authorization#Host boundary]]. The p
 | Hosted payment required | Require a hosted payment experience. Do not charge a saved method directly. |
 | Unattended payment required | Require explicit trusted server authorization and an eligible current Customer default. Never start Checkout or return a challenge. |
 
-Customers must be able to prepare a method for unattended use without a Subscription or prior Purchase. [[purchase#Host responsibilities]] governs enrollment. A browser request cannot initiate an unattended charge, even on continuation.
+Customers can [[customer#Prepare a payment method]] for unattended use without a Subscription or prior Purchase. [[purchase#Host responsibilities]] governs enrollment. A browser request cannot initiate an unattended charge, even on continuation.
 
 Preserve the original requirements on continuation, including when the caller omits them. A new default method or return destination does not redirect an existing payment. Apply [[billingApi#Return destinations]] to navigation.
 

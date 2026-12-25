@@ -23,7 +23,7 @@
 - [x] Save, read, list and delete [Customers](../lat.md/domain/customer.md). Preserve omitted profile fields. Accept initial Free assignments, grants and Activity together.
 - [x] [HTTP setup](../packages/stripe/test/api/http.test.ts) precedes commercial execution. A rejected Plan can leave Free access. Setup handlers can read, select or delete before the command reads the original Customer's state.
 - [x] Reuse an [exclusive Stripe association](../lat.md/architecture/customerLifecycle.md#provider-association). Require confirmed provider cleanup before deleting linked Customer data.
-- [x] List [saved Payment Methods](../lat.md/domain/customer.md#list-payment-methods) and derive the default from the observed preference. Initial coverage is best effort. [Pagination](../packages/stripe/src/payment-method/methods.ts) reads display fields for all matches but builds summaries only for the requested page.
+- [x] List [saved Payment Methods](../lat.md/domain/customer.md#list-payment-methods) and derive the default from the observed preference. Initial coverage is best effort. [Pagination](../packages/stripe/src/payment-method/observations.ts) reads display fields for all matches but builds summaries only for the requested page.
 - [ ] Verify late notifications cannot recreate a deleted Customer or affect a replacement with the same public ID.
 - [ ] Verify synchronization and deletion against live Stripe.
 
@@ -136,7 +136,8 @@ Memory cost still grows with exhausted purchases despite fewer returned rows. A 
 
 - [x] Bind the client and webhook secret. Keep display observations separate from payment evidence.
 - [ ] Before adding Charge events, identify the operation and the evidence it lacks.
-- [ ] Support [independent payment preparation](../lat.md/domain/purchase.md#payment-interaction) for a linked Customer. Verify first-card setup, mandates, off-session use and default changes with and without a Subscription override.
+- [x] Open [hosted card setup](../lat.md/domain/customer.md#prepare-a-payment-method) for a linked Customer and authorize default selection separately. [Local tests](../packages/stripe/test/payment-method/management.test.ts) use Jazz and a Stripe transport double.
+- [ ] Verify first-card setup, mandates, off-session use and default changes with and without a Subscription override against live Stripe.
 - [ ] Expose [Customer Portal](../lat.md/journeys/openCustomerPortal.md) through both server APIs and HTTP. Handle competing first use. Verify authorization, return URLs and independent sessions on retry.
 - [ ] Verify Portal sessions, payment preferences and automatic card updates against live Stripe. Reassess the Direct card-only restriction if payment types or settlement rules change.
 

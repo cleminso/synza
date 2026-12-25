@@ -21,13 +21,17 @@ export const resolveCommand = Effect.fnUntraced(function* (
   request: Request,
   command: Command,
 ) {
-  const existingOnly = command.action === "cancel" || command.action === "resume";
-  const destinations = yield* approveCheckout(ctx.destinations, existingOnly ? {} : command.input);
+  const checkout =
+    command.action === "subscribe" ||
+    command.action === "purchase" ||
+    command.action === "addPaymentMethod";
+  const destinations = yield* approveCheckout(ctx.destinations, checkout ? command.input : {});
   // Decide from the validated request before the host can mutate its copy.
   const mode =
-    existingOnly || (command.action === "purchase" && command.input.purchaseId !== undefined)
-      ? "existing"
-      : "upsert";
+    command.action === "subscribe" ||
+    (command.action === "purchase" && command.input.purchaseId === undefined)
+      ? "upsert"
+      : "existing";
   const { id, customer: identity } = yield* identifyCustomer(ctx, request, command);
   const { email, name, metadata } = identity;
   const profile = yield* decodeProfile({ id, email, name, metadata });

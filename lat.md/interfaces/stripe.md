@@ -20,6 +20,7 @@ Use the supported configuration and verify provider facts before accepting billi
 - [Subscription operations](#subscription-operations)
 - [Operation identity and correlation](#operation-identity-and-correlation)
 - [Remote execution and local acceptance](#remote-execution-and-local-acceptance)
+- [Manage saved cards](#manage-saved-cards)
 - [Payment route selection](#payment-route-selection)
 - [Currency changes](#currency-changes)
 - [Customer synchronization](#customer-synchronization)
@@ -339,6 +340,14 @@ Provider errors and interruption do not prove cancellation or rollback.
 Current Stripe state can confirm End or Resume without another mutation only if [[subscription#Pending payments and unknown outcomes|unresolved work]] does not contradict the outcome.
 
 [[webhook#Duplicates, ordering, and retries]] defines receipt redelivery.
+
+## Manage saved cards
+
+Reuse the accepted Customer association. Do not create a Stripe Customer or synchronize the profile. Keep remote requests outside Jazz transactions. Neither command writes display observations.
+
+For [[customer#Prepare a payment method]], create a hosted [setup Session](https://docs.stripe.com/api/checkout/sessions/create?api-version=2026-11-18.endive) for that Customer. Limit eligible methods to cards. Pass both approved destinations unchanged. Stripe collects the card and handles confirmation and authentication. Return only usable navigation for the matching open setup Session. No financial obligation prevents another authorized attempt after a lost response.
+
+For [[customer#Set the Customer default payment method]], verify the selected card's current identity and attachment with Stripe before updating `invoice_settings.default_payment_method`. Confirm the same Customer and selected method in the response. Report `OUTCOME_UNKNOWN` if the write might have applied without confirmation. Do not infer rejection from a lost response.
 
 ## Payment route selection
 

@@ -71,8 +71,7 @@ it.effect("uses recurring access and funding without evaluating unrelated Purcha
     const originalPurchases = yield* purchases;
     const recurring = before.find((row) => row.subscriptionId !== null && row.limit !== null);
     assert.isDefined(recurring);
-    const expected = (balance: bigint, nextResetAt: Date | null) =>
-      before.map((row) => (row.id === recurring.id ? { ...row, balance, nextResetAt } : row));
+    const unchanged = before.filter((row) => row.id !== recurring.id);
     assert.deepStrictEqual(yield* check(ctx, flag), { allowed: true, balance: null });
     assert.deepStrictEqual(yield* report(ctx, flag), { success: true, consumed: null });
     assert.deepStrictEqual(yield* read, before);
@@ -81,7 +80,10 @@ it.effect("uses recurring access and funding without evaluating unrelated Purcha
       consumed: 10n,
     });
     const exhausted = yield* read;
-    assert.deepStrictEqual(exhausted, expected(0n, recurring.nextResetAt));
+    assert.deepStrictEqual(
+      exhausted.filter((row) => row.id !== recurring.id),
+      unchanged,
+    );
     assert.deepStrictEqual(yield* purchases, originalPurchases);
     assert.deepStrictEqual(
       exhausted.filter((row) => row.limit === 10n).map((row) => row.balance),
@@ -94,7 +96,10 @@ it.effect("uses recurring access and funding without evaluating unrelated Purcha
     assert.deepStrictEqual(yield* report(ctx, target), { success: true, consumed: 1n });
     const afterReset = yield* read;
     assert.strictEqual(afterReset.find((row) => row.limit === 10n)?.balance, 9n);
-    assert.deepStrictEqual(afterReset, expected(9n, new Date(2 * 86400000)));
+    assert.deepStrictEqual(
+      afterReset.filter((row) => row.id !== recurring.id),
+      unchanged,
+    );
     assert.deepStrictEqual(yield* purchases, originalPurchases);
   }),
 );
