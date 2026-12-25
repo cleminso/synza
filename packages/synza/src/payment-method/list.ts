@@ -16,8 +16,8 @@ export const listPaymentMethods = defineOperation(readPage)((
   return billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const ownerId = yield* requireCustomerId(tx, tables, page.customerId);
-      const methods = yield* provider.paymentMethods(tx, ownerId);
-      return pageResult(methods.slice(offset, offset + limit), methods.length, page);
+      const { data, total } = yield* provider.paymentMethods(tx, ownerId, limit, offset);
+      return pageResult(data, total, page);
     }),
   );
 });

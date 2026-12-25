@@ -53,7 +53,9 @@ interface ProviderOperations<Action extends PaymentAction, E extends Failure> {
   readonly paymentMethods: (
     tx: JazzTransaction,
     customerId: string,
-  ) => Effect.Effect<ReadonlyArray<PaymentMethodSummary>, E>;
+    limit: number,
+    offset: number,
+  ) => Effect.Effect<{ readonly data: PaymentMethodSummary[]; readonly total: number }, E>;
   readonly purchase: PurchaseProvider<Action, E>;
   readonly subscription: SubscriptionOperations<Action, E> & {
     readonly observations: Observations<E>;

@@ -290,6 +290,26 @@ it.effect("rejects competing Stripe owners and ignores a link without a native C
   }),
 );
 
+// @lat: [[billingApi#Financial query pagination]]
+it.effect("counts all methods and checks preference conflicts even past the last page", () =>
+  Effect.gen(function* () {
+    const { db, send, preference, page, org, requests } = yield* observed();
+    yield* send("payment_method.attached", 1, { ...card, id: "pm_b" });
+    yield* send("payment_method.attached", 2, card);
+    yield* preference(3, "pm_b");
+    const second = yield* page(1, 1);
+    assert.strictEqual(second.total, 2);
+    assert.lengthOf(second.data, 1);
+    assert.deepInclude(second.data[0], { paymentMethodId: "pm_b", isDefault: true });
+    assert.deepStrictEqual(yield* page(1, 2), { data: [], total: 2 });
+    yield* billingTransaction(db, (tx) =>
+      tx.insert(app.synza_stripe_customer, { customerId: org.id, stripeCustomerId: "cus_extra" }),
+    );
+    assert.strictEqual((yield* Effect.flip(page(1, 2)))._tag, "PaymentMethodConflict");
+    assert.isEmpty(requests);
+  }),
+);
+
 const card = {
   object: "payment_method",
   id: "pm_a",
@@ -345,12 +365,15 @@ const observed = Effect.fnUntraced(function* (provided?: JazzDb) {
       () => Effect.die("Payment observations must not trigger host notifications"),
     );
   }
+  const page = (limit: number, offset: number) =>
+    billingTransaction(db, (tx) => paymentMethods(app, tx, org.id, limit, offset));
   return {
     db,
     org,
+    page,
     requests,
     send,
-    list: billingTransaction(db, (tx) => paymentMethods(app, tx, org.id)),
+    list: page(50, 0).pipe(Effect.map(({ data }) => data)),
     preference: (created: number, value: string | null | undefined) =>
       send("customer.updated", created, {
         object: "customer",

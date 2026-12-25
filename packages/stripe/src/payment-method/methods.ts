@@ -23,18 +23,21 @@ export const paymentMethods = Effect.fnUntraced(function* (
   tables: Tables,
   tx: JazzTransaction,
   customerId: string,
+  limit: number,
+  offset: number,
 ) {
   const rows = yield* tx.all(
     tables.synza_stripe_payment_method
       .where({ customerId })
-      .orderBy("stripePaymentMethodId", "asc"),
+      .orderBy("stripePaymentMethodId", "asc")
+      .select("stripePaymentMethodId", "type", "brand", "last4", "expMonth", "expYear"),
   );
-  if (!rows.length) return [];
+  if (!rows.length) return { data: [], total: 0 };
   const links = yield* tx.all(
     tables.synza_stripe_customer.where({ customerId }).select("observedDefaultMethodId").limit(2),
   );
   if (links.length > 1) return yield* new PaymentMethodConflict();
-  return rows.map((row) => ({
+  const data = rows.slice(offset, offset + limit).map((row) => ({
     paymentMethodId: row.stripePaymentMethodId,
     type: row.type,
     isDefault: row.stripePaymentMethodId === links[0]?.observedDefaultMethodId,
@@ -43,6 +46,7 @@ export const paymentMethods = Effect.fnUntraced(function* (
     cardExpMonth: row.expMonth,
     cardExpYear: row.expYear,
   }));
+  return { data, total: rows.length };
 });
 
 // @lat: [[customer#Observe saved payment methods]]

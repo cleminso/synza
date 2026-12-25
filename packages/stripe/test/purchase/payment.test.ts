@@ -935,7 +935,9 @@ it.effect("an unattended payment uses the current provider default, not stale di
       },
     });
     const input = { ...buy, interaction: "unattended" } as const;
-    const displayed = yield* db.serializableTransaction((tx) => paymentMethods(app, tx, owner.id));
+    const { data: displayed } = yield* db.serializableTransaction((tx) =>
+      paymentMethods(app, tx, owner.id, 1, 0),
+    );
     assert.deepInclude(displayed[0], { paymentMethodId: "pm_old", isDefault: true });
     Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
     const before = shop.requests;

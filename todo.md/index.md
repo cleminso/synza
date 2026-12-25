@@ -23,7 +23,7 @@
 - [x] Save, read, list and delete [Customers](../lat.md/domain/customer.md). Preserve omitted profile fields. Accept initial Free assignments, grants and Activity together.
 - [x] [HTTP setup](../packages/stripe/test/api/http.test.ts) precedes commercial execution. A rejected Plan can leave Free access. Setup handlers can read, select or delete before the command reads the original Customer's state.
 - [x] Reuse an [exclusive Stripe association](../lat.md/architecture/customerLifecycle.md#provider-association). Require confirmed provider cleanup before deleting linked Customer data.
-- [x] List [saved Payment Methods](../lat.md/domain/customer.md#list-payment-methods) and derive the default from the observed preference. Initial coverage is best effort.
+- [x] List [saved Payment Methods](../lat.md/domain/customer.md#list-payment-methods) and derive the default from the observed preference. Initial coverage is best effort. [Pagination](../packages/stripe/src/payment-method/methods.ts) reads display fields for all matches but builds summaries only for the requested page.
 - [ ] Verify late notifications cannot recreate a deleted Customer or affect a replacement with the same public ID.
 - [ ] Verify synchronization and deletion against live Stripe.
 
