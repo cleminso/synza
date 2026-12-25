@@ -57,6 +57,9 @@ The conditions under which a plan version offers a feature.
 **Group**:
 A set of Plans with mutually exclusive subscription assignments. One-time purchases are outside this restriction.
 
+**Commercial position**:
+The place for one assignment within a Group or for one independent ungrouped Plan.
+
 ### Access and allowances
 
 **Subscription**:
@@ -94,6 +97,15 @@ A provider-issued billing record.
 
 **Accepted provider payment outcome**:
 Verified provider evidence that satisfies the payment requirement for the original operation.
+
+**Continuation**:
+Further work on the same identified commercial request.
+
+**Discovery**:
+The search for a missing provider resource or relationship.
+
+**Reconciliation**:
+Comparison of provider evidence with the original intent and accepted local state to determine the outcome.
 
 **Payment method**:
 A payment instrument managed by the provider, such as a card.

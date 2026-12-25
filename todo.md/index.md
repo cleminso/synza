@@ -41,7 +41,7 @@ Exact list totals require all matching IDs.
 - [x] [Schedule paid Plan and cycle changes](../packages/stripe/test/subscription/schedule.test.ts). Require explicit Resume for Subscription-controlled End. Preserve confirmed intent and enforce restrictions during failed verification. Cancel or resume renewal without withdrawing an applied target awaiting eligibility. Reconcile release without a Schedule event.
 - [x] [Upgrade during the final release phase](../packages/stripe/test/subscription/schedule.test.ts). Reconcile application or expiry across detachment. Reject attached pending Cancel. Require the full paid period for Schedule-controlled Cancel after application.
 - [ ] Revisit scenario assertions at `02e56d6` in both `test/subscription` directories and the API, Setup and Entitlement suites. Cover retries with identical, competing and recreated sources, reentrant selection, paid grant rollback and competing paid activation. The [Checkout fixture](../packages/stripe/test/api/checkout.ts) retains the shared exports.
-- [ ] Check remaining [command matrix](../lat.md/domain/subscription.md#subscription-command-decisions) cases against Customer summaries, access, balances and Activity. Include cycle application and abandonment without a commercial change.
+- [ ] Check remaining [assignment and future action](../lat.md/domain/subscription.md#assignment-and-future-action) cases with [eligibility, payment and uncertainty](../lat.md/domain/subscription.md#eligibility-payment-and-uncertainty). Compare new admission with continuation. Verify commitments, Customer summaries, access, balances and [Activity](../lat.md/domain/subscription.md#billing-and-allowances), including cycle application and abandonment without a commercial change.
 - [x] Reject stale activation for [Direct and Checkout Starts](../packages/stripe/test/subscription/verification.test.ts) and [scheduled changes](../packages/stripe/test/subscription/schedule.test.ts). Retain a verified Direct Subscription across a failed Invoice read and an owned Schedule across access loss.
 - [x] [Recover upgrade anchors and Resume](../packages/stripe/test/subscription/upgrade.test.ts) without extending source access. Verify [all item pages](../packages/stripe/test/subscription/agreement.test.ts) and [distinct Checkout deliveries](../packages/stripe/test/subscription/events.test.ts). Keep uncertain mutations reserved after SDK retries.
 - [ ] Verify remaining [uncertain outcomes](../lat.md/domain/subscription.md#pending-payments-and-unknown-outcomes) across lost responses, competing commands, stale deliveries and Customer ID reuse. Delayed payments must not activate a successor or reopen closed work.
@@ -68,7 +68,7 @@ Use the [configured API and webhook versions](../lat.md/interfaces/stripe.md#int
 #### Customer integration
 
 - [x] Show assignments, confirmed Free targets and cutoffs in [Customer summaries](../lat.md/domain/customer.md#customer-summaries).
-- [ ] Complete paid change summaries on Get and List. Check continued Free access during incomplete Direct Starts.
+- [ ] Verify [paid Change summaries](../lat.md/domain/customer.md#customer-summaries) on Get and List. Check the [existing projection](../packages/synza/src/customer/subscriptions.ts) for assigned and scheduled cycles, unconfirmed replacement and withdrawal. Complete missing behavior. Check continued Free access during incomplete Direct Starts.
 
 #### Host notifications
 

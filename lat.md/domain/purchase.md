@@ -104,7 +104,7 @@ Use [[billingApi#Shared errors]] for other failures. An error need not include `
 
 ## Handle uncertain payment
 
-Prevent duplicate financial obligations, not repeated attempts. Identifying the Purchase does not guarantee payment recovery.
+Prevent duplicate financial obligations, not repeated attempts. Identifying the Purchase permits continuation. It does not guarantee [[stripe#Operation identity and correlation|discovery]] of the payment or prove settlement.
 
 | Situation | Required outcome |
 | --- | --- |

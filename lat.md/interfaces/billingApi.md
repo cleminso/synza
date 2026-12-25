@@ -212,6 +212,8 @@ The SDK identifies a server error by the code and matching HTTP status. Require 
 
 For [[subscription#Pending payments and unknown outcomes|Subscription commands]], return `OUTCOME_UNKNOWN` when execution or acceptance of a required effect is uncertain. An independent outstanding obligation does not make the requested outcome uncertain. Do not imply rollback, withdrawal or settlement of another obligation. A Customer summary alone cannot establish the outcome.
 
+For example, a verified End can return `scheduled` while an Upgrade still needs payment. An unconfirmed Cancel does not establish End. See [[subscription#Subscription results]] and [[selectPlan#Commitments through interruption]].
+
 | HTTP status | Code                     | Meaning                                                                    |
 | ----------- | ------------------------ | -------------------------------------------------------------------------- |
 | 400         | `INVALID_INPUT`          | Invalid shape or value, including malformed JSON.                          |

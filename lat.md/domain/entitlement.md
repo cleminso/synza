@@ -136,6 +136,8 @@ Recurring allowances reset on an activation-anchored UTC schedule, independently
 
 Restoration keeps assignment identity, allowance clocks, and current-period consumption. Evaluate the [[entitlement#Reset recurring allowances|current period]]; grant no Fresh units or accumulated historical allowances.
 
+Compare assignment, allowance and Activity effects in [[subscription#Billing and allowances]].
+
 [[subscription#Change a Plan#Replacement allowances]] owns Fresh grants and source ineligibility. [[allowance#Reset and lifecycle ordering]] owns ordering with reports and resets.
 
 ## Handle failures and concurrent calls

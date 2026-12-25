@@ -7,6 +7,7 @@ These examples apply [[subscription#Subscription command decisions]] to one Cust
 Each row is independent unless it names an earlier outcome.
 
 - [Selection flow](#selection-flow)
+- [Commitments through interruption](#commitments-through-interruption)
 - [Start and Change scenarios](#start-and-change-scenarios)
 - [Cancellation scenarios](#cancellation-scenarios)
 - [Resume scenarios](#resume-scenarios)
@@ -29,6 +30,41 @@ Use [[billingApi#Client commands]] or the trusted server commands. The host expl
 | Monthly Go, yearly Go scheduled | Select monthly Go | Conflict. Use `resume` to withdraw the switch. |
 | Monthly Go, Schedule-controlled End | Select yearly Go | Replace End. Authorize `subscribe` and `resume`; do not execute a separate Resume. |
 | Monthly Go, Subscription-controlled End | Select yearly Go | Conflict. Require explicit Resume before scheduling. |
+
+## Commitments through interruption
+
+Compare a direct replacement with an independent Resume under [[authorization#Host boundary]]. Only the second sequence deliberately restores ordinary renewal before the next request.
+
+```text
+Monthly Go Plus → monthly Go scheduled → request yearly Go
+  → Edit the owned Schedule directly
+    ├─ Confirmed → yearly Go replaces monthly Go
+    ├─ Definitive refusal → monthly Go remains scheduled
+    └─ Unknown → keep the last confirmed intent; verify the edit
+
+Monthly Go → End confirmed → Customer explicitly resumes Go
+  → Renewal restored → Customer requests immediate Go Plus
+    └─ Definitive refusal → Go can renew without Go Plus
+```
+
+The same distinction protects a Customer who agrees to renew only on different terms. Replacing Schedule-controlled End directly avoids an intermediate renewal on the old terms. A separate Resume would not preserve that condition.
+
+```text
+Go Plus recovering → schedule Go → Stripe applies Go
+  → Still recovering → retain applied target; do not grant Go
+  → Verify eligibility and applied terms before cutoff → activate Go Fresh once
+
+Go → Go Plus awaiting payment → independently confirm End
+  ├─ Upgrade applies and qualifies → verify resulting cutoff; preserve End
+  ├─ Upgrade expires → verify source renewal and cutoff separately
+  └─ Uncertain → preserve the obligation; enforce any accepted cutoff
+
+Go → select Free version 2 → confirm End → publish Free version 3
+  → Cutoff → stop paid access
+  → Verified termination → activate Free version 2 once
+```
+
+The pending Upgrade example assumes Subscription control. With an attached Schedule, [[stripe#Subscription operations]] can prevent cancellation. A refused request is not a confirmed End.
 
 ## Start and Change scenarios
 
@@ -90,6 +126,14 @@ Apply [[subscription#Renewal and payment failure]] independently of any target.
 ## Failure and continuation
 
 Apply [[subscription#Pending payments and unknown outcomes]]. See [[stripe#Operation identity and correlation]] for Stripe evidence.
+
+```text
+Reserve Start → send request → lose response
+  → Use retained links or authenticated event references
+  → If needed, follow provider relationships or search for the original resource
+    ├─ Sufficient evidence → verify terms, payment and eligibility → accept once
+    └─ Insufficient evidence → OUTCOME_UNKNOWN → keep conflicting work blocked
+```
 
 | Observation | Outcome |
 | --- | --- |

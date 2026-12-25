@@ -77,6 +77,8 @@ See [[storage#Activity acceptance]] for storage and duplicate prevention.
 
 Core decides which accepted occurrence requires activity. The adapter verifies provider facts; decoding incoming facts does not itself create activity.
 
+See [[subscription#Billing and allowances]] for the corresponding assignment and grant transitions.
+
 Activity records selected Customer, Subscription and Purchase changes.
 
 | Kind                               | Capture boundary and safe details                                                                                                                                                                       |

@@ -266,7 +266,16 @@ Finalized invoice Subscription metadata is a historical snapshot. Draft metadata
 
 Automatically split Schedule phases can retain predecessor metadata. Phase metadata alone does not identify the current commercial assignment.
 
-Resolve retained bindings and verified event references before Stripe discovery. Discovery locates missing resources. It does not replace [[stripe#Verification by operation]] or authorize another dispatch.
+Resolve retained bindings and verified event references before Stripe discovery. Discovery locates candidates. Reconciliation checks them against the original obligation. Neither a search result nor a missing ID authorizes dispatch.
+
+| Available evidence | Recovery path | Limit |
+| --- | --- | --- |
+| Known resource ID | Retrieve the original resource if needed | Check conflicting links first. |
+| Known related resource | Follow a verified relationship, such as Invoice to Subscription or Intent to Session | The relationship alone does not prove settlement. |
+| Missing Start or Purchase link | Search the original Customer's relevant resources by selection or Purchase identity | A first match cannot establish uniqueness on incomplete results. |
+| Renewal displaced the creation Invoice | Use the original link or locate the creation Invoice for the bound Subscription | Do not substitute a renewal Invoice. |
+
+Automatic discovery can stop before exhausting history. If a decision requires a unique search result, verify the relevant scope or leave the decision unresolved. No match, competing matches and incomplete results do not prove nonexecution. See [[stripe#Remote execution and local acceptance]] for operator investigation.
 
 Preserve original Start references across replacement. A creation Invoice can supply a missing Checkout link after activation. Verify the original selection, Customer and Subscription and exclude conflicting links. Do not replay Start or depend on display rows.
 

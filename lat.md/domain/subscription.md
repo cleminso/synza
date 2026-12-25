@@ -8,6 +8,8 @@ Use [[billingApi#Client commands]] for command inputs and [[selectPlan]] for exa
 
 - [Assignment, commitment and decision](#assignment-commitment-and-decision)
 - [Subscription command decisions](#subscription-command-decisions)
+  - [Assignment and future action](#assignment-and-future-action)
+  - [Eligibility, payment and uncertainty](#eligibility-payment-and-uncertainty)
 - [Billing and allowances](#billing-and-allowances)
 - [New subscriptions](#new-subscriptions)
 - [Change a Plan](#change-a-plan)
@@ -38,43 +40,92 @@ Provider response or recovery → Verify application, payment and eligibility
 Core acceptance → If permitted, activate Pro once with Fresh allowances
 ```
 
-Financial execution is separate. A reservation does not prove dispatch. A pending payment is not a confirmed future action. An End can have no successor. Apply [[subscription#Renewal and payment failure]] to the source independently of target payment.
+Read these dimensions together for one commercial position. They describe decisions, not required storage fields. Not every combination is valid.
+
+| Dimension | Possible facts | What to decide |
+| --- | --- | --- |
+| Assignment | None, Free, paid | Which version and cycle apply now? |
+| Eligibility | Eligible or ineligible, subject to cutoff | Can the Customer use this assignment's allowances? |
+| Billing condition | Active, trial, recovering, restricted, terminated, unknown | What does the latest verified evidence permit? |
+| Confirmed future action | None, Plan Change, cycle Change, End with or without a Free successor | Which commitment must survive a failed replacement? |
+| Payment | None, pending Start, pending Upgrade | Which original payment needs attention? |
+| Execution | Confirmed or unresolved for each operation | What can Synza safely report or repeat? |
+
+```text
+Customer → Group or ungrouped Plan
+           ├─ Current assignment → applied terms, eligibility, allowances
+           ├─ Confirmed future action → Change or End
+           │                                    └─ optional Free successor
+           └─ Unfinished work → payment or mutation under verification
+```
+
+Match the logical Plan before the Group under [[subscription#New subscriptions#Plan selection]]. Keep at most one current assignment and one confirmed future action per position. A pending payment is not a future action. A reservation does not prove dispatch.
+
+For example, a paid assignment can retain eligible access during recovery. An Upgrade can await payment while End is confirmed. A provider can apply a scheduled target before Synza can activate it. See [[subscription#Scheduled activation]].
 
 ## Subscription command decisions
 
 `subscribe` selects a Plan and cycle. `cancel` stops renewal. `resume` withdraws a confirmed End or Change. Name the assigned paid Plan for both commands.
 
-Authorize the [[authorization#Host boundary|actual effect]] before writes or provider requests. Commands and notifications use the same acceptance criteria.
+Authorize the [[authorization#Host boundary|actual effect]] before its writes or provider requests. Commands and notifications use the same acceptance criteria.
 
-| Current agreement | Future intent | Request | Outcome |
-| --- | --- | --- | --- |
-| None, including ended history only | None | Select Free or paid | Start. Never reopen an ended assignment. |
-| Free A | None | Select Free B replacing A in the catalog | Immediate Fresh replacement. |
-| Free | None | Select paid | Start paid. Keep Free until activation. |
-| Free or paid | None | Select assigned Plan and cycle | No change. |
-| Paid | None | Select another paid Plan | Apply [[subscription#Change a Plan#Change timing]] or [[subscription#Change currency]]. |
-| Paid | None | Select another cycle of the same Plan | [[subscription#Change the billing cycle]]. |
-| Paid | None | `cancel` | Request End without selecting a target. |
-| Paid | None | Select Free in the same Group | Request End with a [scheduled Free downgrade](#cancel-and-move-to-free). |
-| Paid | None | `resume` | No change. |
-| Free / no current assignment for the named Plan | Any | `cancel` or `resume` | `CONFLICT` for Free; `NOT_FOUND` if absent. |
+```text
+Identify the original Customer, position and requested effect
+  → Same unfinished work? Continue it under the original terms.
+  → New work? Read the assignment matrix, then apply all relevant conditions.
+  → Check provider support before mutation. Never substitute another effect.
+  → Verify the outcome. Accept each commercial change once.
+```
 
-Keep at most one confirmed future action: End with or without a Free target, or a scheduled paid Change. A pending payment is neither.
+Apply verified restrictions and cutoffs independently of target payment. A refusal of new work must not abandon an existing obligation. Uncertainty blocks conflicting work, not independent positions subject to [[stripe#Currency changes]].
 
-| Request | End confirmed | Change scheduled |
-| --- | --- | --- |
-| Select assigned Plan and cycle | `CONFLICT` | `CONFLICT` |
-| `resume` | Clear End | Withdraw Change |
-| `cancel` | Preserve End and Free target; verify cutoff | Replace Change with End |
-| Select Free before cutoff | Schedule Free at the existing cutoff | Replace Change with End and schedule Free |
-| Select paid terms for the next cycle | Replace Schedule-controlled End only. For Subscription-controlled End, return `CONFLICT`; require explicit Resume first. | Keep identical target and boundary; otherwise replace. |
-| Immediate upgrade | `CONFLICT`; explicit `resume` first | `CONFLICT`; explicit `resume` first |
+### Assignment and future action
 
-Replace future intent directly where supported. Confirm the replacement before reporting it; reconcile uncertainty before another conflicting mutation. Repeats add no charge or activity.
+Read one row per position. The next matrix limits new work. “Replace” means one supported direct replacement, not withdrawal followed by another request. A dash means the operation does not apply.
 
-Never attach or edit a Schedule to remove Subscription-controlled End. Attachment could leave renewal enabled if the edit fails. Direct replacement of Schedule-controlled End requires [[authorization#Host boundary|withdrawal authorization]].
+| Current state | Paid Start | Immediate Upgrade | Scheduled Plan Change | Cycle Change | Cancel | Resume | Select Free |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| None, including ended history only | Start | — | — | — | Not found | Not found | Start |
+| Free | Start; retain Free until activation | — | — | — | Conflict | Conflict | Keep or replace Fresh |
+| Paid, no future action | — | Upgrade | Schedule | Schedule | End | No-op | End with Free |
+| Plan Change scheduled | — | Resume first | Keep identical or replace | Replace | Replace with End | Withdraw Change | Replace with End and Free |
+| Cycle Change scheduled | — | Resume first | Replace | Keep identical or replace | Replace with End | Withdraw Change | Replace with End and Free |
+| Subscription-controlled End | — | Resume first | Resume first | Resume first | Verify cutoff | Clear End | Use existing cutoff |
+| Schedule-controlled End | — | Resume first | Replace End | Replace End | Verify cutoff | Clear End | Use existing cutoff |
+| Paid target applied, awaiting eligibility | — | Conflict | Conflict | Conflict | Verify End | Clear End only | Conflict |
 
-Provider attachment without a future Change or End does not require Resume. [[stripe#Subscription operations]] owns compatibility.
+“Resume first” means `CONFLICT` until explicit Resume. Determine the column by [[subscription#Change a Plan#Change timing]]. Use [[subscription#Change the billing cycle]] for the same Plan and [[subscription#Change currency]] instead of replacement across currencies.
+
+For either End row, Cancel preserves any selected Free version. Resume clears End and its Free target. Select Free before the cutoff for activation on verified termination. After termination, resolve [[subscription#Cancel and move to Free|succession]] before considering a new Start.
+
+Selecting the assigned Plan and cycle does not withdraw an intent. It is a no-op without conflict; return `CONFLICT` with a confirmed End or scheduled Change. For an absent named assignment, Cancel and Resume return `NOT_FOUND`. See [[subscription#Subscription results]].
+
+Replace future intent directly where supported. Confirm the replacement before reporting it. A definitive refusal preserves the previous commitment. Reconcile uncertainty before another conflicting mutation. Repeats add no charge or activity.
+
+Never attach or edit a Schedule to remove Subscription-controlled End. Attachment could leave renewal enabled if the edit fails. Direct paid replacement of Schedule-controlled End or Change requires [[authorization#Host boundary|withdrawal authorization]], not a separate Resume.
+
+### Eligibility, payment and uncertainty
+
+Apply these conditions to the requested effect. “Verify” requires the assignment, authority and provider support from the preceding matrix. It does not guarantee success. “Block” excludes new conflicting work, not verification.
+
+| Condition | New Upgrade | New Plan or cycle schedule | Cancel | Resume | Select Free | Preserve or continue |
+| --- | --- | --- | --- | --- | --- | --- |
+| Active | Permit | Permit | Verify | Verify | Verify | Accepted terms |
+| Mapped trial | Block | Supported paid-term boundary only | Verify | Verify | Verify | Trial terms and grants |
+| Payment recovery | Block | Permit | Verify | Verify | Verify | Existing eligibility; no restoration |
+| Restricted | Block | Block | Verify | Verify | Verify End | Restriction until verified restoration |
+| Pending or uncertain paid Start | Block | Block | No assigned paid target | No assigned paid target | Block competing selection | Same Start; retain any Free source |
+| Verified pending Upgrade | Block | Block | Verify independently | Verify End clearance only | Block | Original adjustment and eligible source |
+| Pending Upgrade with attached Schedule | Block | Block | Refuse | Require provider support | Block | Adjustment across release |
+| Upgrade execution uncertain | Block | Block | Verify original update first | No contradictory mutation | Block | Same Upgrade |
+| Schedule edit uncertain | Block | Block | Verify original edit first | No contradictory mutation | Block competing selection | Same edit and last confirmed intent |
+| Cancel uncertain | Block | Block | Verify End | Block | No competing selection | Original intent and any Free target |
+| Resume uncertain | Block | Block | Block opposite mutation | Verify clearance | Block | Last confirmed intent until verified |
+| Required evidence unavailable | Block | Block | Do not claim End | Do not claim clearance | Do not claim selection | Preserve accepted facts; report uncertainty |
+
+Do not initiate another Start while the original obligation can arise. For an identified repeat use [[subscription#Pending payments and unknown outcomes]]. A missing provider response is not a refusal. A known unfinished payment is not the same as unknown execution.
+
+Provider attachment alone requires no Resume. An owned final release phase permits Upgrade under [[stripe#Subscription operations]], even though an attached pending Upgrade limits cancellation. Do not infer withdrawal from detachment.
 
 ## Billing and allowances
 
@@ -96,6 +147,23 @@ Billing follows the accepted agreement. Allowance resets are independent of bill
 | Definitively failed upgrade | Preserve source; no target obligation remains | Preserve |
 | Pending or uncertain upgrade | Continue or verify original obligation | Preserve source |
 | Termination | End agreement; no automatic refund/debt settlement | Fresh Free successor if eligible, otherwise none |
+
+Use [[storage#Acceptance composition]] for atomic acceptance. Read the table below with [[activity#Activity kinds]] and [[entitlement#Grant allocations]]. Activity names omit the `subscription.` prefix. Record each accepted transition once, not each request or delivery.
+
+| Accepted transition | Assignment and allowance effect | Activity for this transition |
+| --- | --- | --- |
+| Start without a source | Activate Fresh | `activated` |
+| Plan replacement, including Free to paid | Replace source and activate Fresh together | `replaced` |
+| Schedule paid terms | No grant | `change_scheduled` |
+| Supersede confirmed paid terms | Keep source and consumption | `intent_cleared` and the new intent |
+| Apply cycle only | Same assignment, consumption and reset anchors | `cycle_changed` |
+| Confirm End | Record cutoff; no grant | `end_scheduled` |
+| Select Free for End | Retain exact version; no grant | `change_scheduled` |
+| Resume a confirmed intent | Withdraw intent; do not refill or infer restoration | `intent_cleared` |
+| Verified eligibility change | Block or restore use of the same grants | `eligibility_changed` |
+| Terminate with selected Free | Replace with exact Free version, Fresh | `replaced` only |
+| Terminate without selected Free | End; activate eligible default Fresh if present | `ended`, then `activated` if applicable |
+| Repeat acceptance or close unconfirmed work | No new grant or refill | None for the repeat or closure |
 
 ## New subscriptions
 

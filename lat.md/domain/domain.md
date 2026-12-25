@@ -10,7 +10,7 @@ The topic contracts own business rules.
 - [Payment responsibilities](#payment-responsibilities)
 - [[customer|Customers]] — Save, local reads, Free defaults, optional provider synchronization, and Delete.
 - [[catalog|Plans and Features]] — Define offers, prices, Groups, and defaults; publish and select matching versions.
-- [[subscription|Subscriptions]] — Start, renewal, mapped trial access, Change, End/Free fallback, Resume, and payment continuation.
+- [[subscription|Subscriptions]] — [[subscription#Assignment, commitment and decision|Commercial model]], [[subscription#Subscription command decisions|transition matrices]] and [[subscription#Billing and allowances|accounting effects]].
 - [[purchase|One-time purchases]] — Acquire a one-time Plan and grant its benefits.
 - [Automatic recharge](#automatic-recharge) — Planned capability that uses Purchase.
 - [[entitlement|Entitlements and usage]] — Check access, report usage, combine recurring and purchased units, and reset allowances.

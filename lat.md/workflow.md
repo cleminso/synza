@@ -2,6 +2,8 @@
 
 This reference summarizes outcomes. Linked contracts define execution and failure handling.
 
+For a Subscription, read the [[subscription#Assignment, commitment and decision|commercial model]], then both [[subscription#Subscription command decisions|decision matrices]]. Compare [[customer#Customer summaries]] with [[subscription#Billing and allowances|accounting effects]].
+
 See these scenarios for billing outcomes and related activity:
 
 - [[customer#Acceptance scenarios|Customer Save and Delete]]

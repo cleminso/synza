@@ -172,9 +172,12 @@ Billing-period dates are the last accepted observation for the Stripe item corre
 
 | Confirmed action | Subscription summary |
 | --- | --- |
+| Paid Plan Change scheduled | Assigned source and scheduled target with the selected cycle and boundary. |
+| Cycle Change scheduled | Two entries for the same Plan: assigned cycle and scheduled cycle. |
+| Replacement requested but unconfirmed | Keep the last confirmed intent. Do not show the proposed replacement. |
 | End without a target | Paid assignment with `cancellationScheduledFor`. No Free entry, even with a default. |
 | End with a Free target | Also show Free as `scheduled`, with `scheduledFor` equal to the cutoff. |
-| [Resume](subscription.md#resume) | Clear the cutoff and omit the withdrawn target. |
+| [Resume](subscription.md#resume) | Clear the cutoff and omit only the withdrawn target. An applied Change awaiting eligibility is not withdrawn. |
 
 Return currently eligible Entitlements from subscriptions and accepted purchases, including exhausted metered allocations with zero remaining. Exclude superseded, previous-period, and not-yet-active allocations. Apply [[entitlement|eligibility rules]], not membership in the returned subscription list alone.
 

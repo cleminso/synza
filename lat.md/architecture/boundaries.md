@@ -149,6 +149,8 @@ A local read model can serve provider-owned facts without making Core the author
 | Invoice facts | Provider | Serve local summaries as defined in [[invoice]]. They do not prove payment. |
 | Uncertain payment outcomes | Provider for execution, Core for acceptance | The integration reconciles provider evidence with local intent. |
 
+Use [[subscription#Subscription command decisions]] to distinguish admission from continuation. [[stripe#Operation identity and correlation|Discovery]] finds candidates for reconciliation. It cannot repair missing authorization or establish commercial acceptance.
+
 For each retained observation, define its source, how it is updated and what invalidates it. Reuse it when it meets the decision's evidence and freshness requirements. If evidence is missing, insufficient, conflicting or stale, obtain fresh evidence before relying on it. Local-only reads must not trigger reconciliation.
 
 For [[webhook#customer.updated]], reuse accepted facts only when they establish the complete summary and the original Customer's continued existence. Otherwise read local state by native Customer ID after acceptance. Never resolve a replacement Customer by public ID or make billing acceptance depend on notification enrichment.
