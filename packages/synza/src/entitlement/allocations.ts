@@ -1,5 +1,6 @@
 /* Read accepted grants and calculate their spendable balances without writing resets. */
 import { Data, Effect, Result } from "effect";
+import type { RowOf } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import type {
@@ -7,8 +8,6 @@ import type {
   SynzaEntitlement,
   SynzaEntitlementResetInterval,
   SynzaFeature,
-  SynzaPurchase,
-  SynzaSubscription,
 } from "#jazz/bindings/jazz.generated.ts";
 
 import { currentPeriod } from "./period.ts";
@@ -16,16 +15,12 @@ import { currentPeriod } from "./period.ts";
 // @lat: [[entitlement#Check Feature access]]
 export const featureAllocations = Effect.fnUntraced(function* (
   tx: JazzTransaction,
-  tables: Tables & Pick<typeof app, "synza_subscription">,
+  tables: AssignmentTables,
   customerId: string,
   feature: SynzaFeature,
   now: Date,
 ) {
-  const assignments = yield* tx.all(
-    tables.synza_subscription
-      .where({ customerId, phase: "accepted", endedAt: null })
-      .include({ allocations: tables.synza_entitlement.where({ featureId: feature.id }) }),
-  );
+  const assignments = yield* tx.all(featureAssignments(tables, customerId, feature.id));
   return yield* resolveAllocations(tx, tables, [customerId], assignments, now, feature);
 });
 
@@ -66,15 +61,7 @@ const resolveAllocations = Effect.fnUntraced(function* (
   now: Date,
   feature?: SynzaFeature,
 ) {
-  const purchases = yield* tx.all(
-    tables.synza_entitlement
-      .where({
-        customerId: { in: customerIds },
-        subscriptionId: null,
-        ...(feature && { featureId: feature.id }),
-      })
-      .include({ purchase: true }),
-  );
+  const purchases = yield* tx.all(purchasedAllocations(tables, customerIds, feature));
   const eligible = yield* Effect.fromResult(selectEligibleGrants(assignments, purchases, now));
   if (!eligible.length) return [];
   let byId: Map<string, SynzaFeature> | undefined;
@@ -96,9 +83,28 @@ const resolveAllocations = Effect.fnUntraced(function* (
   return rows;
 });
 
+type AssignmentTables = Tables & Pick<typeof app, "synza_subscription">;
+type Assignment = RowOf<ReturnType<typeof featureAssignments>>;
+
+function featureAssignments(tables: AssignmentTables, customerId: string, featureId: string) {
+  return tables.synza_subscription
+    .where({ customerId, phase: "accepted", endedAt: null })
+    .include({ allocations: tables.synza_entitlement.where({ featureId }) });
+}
+
+function purchasedAllocations(tables: Tables, customerIds: string[], feature?: SynzaFeature) {
+  return tables.synza_entitlement
+    .where({
+      customerId: { in: customerIds },
+      subscriptionId: null,
+      ...(feature && { featureId: feature.id }),
+    })
+    .include({ purchase: true });
+}
+
 function selectEligibleGrants(
   assignments: readonly Assignment[],
-  purchases: readonly (SynzaEntitlement & { purchase: SynzaPurchase | null })[],
+  purchases: readonly RowOf<ReturnType<typeof purchasedAllocations>>[],
   now: Date,
 ) {
   return Result.gen(function* () {
@@ -194,7 +200,6 @@ export function isValidMeteredLimit(limit: bigint): boolean {
 
 type Tables = Pick<typeof app, "synza_entitlement" | "synza_feature">;
 export type Allocation = Result.Result.Success<ReturnType<typeof calculateBalance>>;
-type Assignment = SynzaSubscription & { readonly allocations: readonly SynzaEntitlement[] };
 interface Units {
   readonly featureId: string;
   readonly kind: "metered";
