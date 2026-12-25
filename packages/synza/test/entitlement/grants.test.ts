@@ -81,6 +81,67 @@ it.effect("a duplicate purchased allocation cannot increase access or fund a ded
   }),
 );
 
+// @lat: [[allowance#Atomic acceptance]]
+it.effect("a competing deduction changes recurring-only funding to mixed funding on retry", () =>
+  Effect.gen(function* () {
+    const { left, right } = yield* authorityClients({ app, permissions });
+    const catalog = prepareCatalog([free, pack], "usd");
+    const [, version] = yield* Effect.forEach(catalog.entries, (entry) =>
+      acceptVersion(left, app, entry, catalog.currency),
+    );
+    const { id: customerId } = yield* saveCustomer(left, app, { id: "org" }, catalog);
+    yield* billingTransaction(left, (tx) =>
+      Effect.gen(function* () {
+        const purchase = yield* tx.insert(app.synza_purchase, {
+          customerId,
+          planVersionId: version.planVersionId,
+          quantity: 1n,
+          interaction: "interactive",
+          route: "direct",
+        });
+        yield* acceptPayment(tx, app, {
+          terms: yield* purchaseTerms(tx, app, purchase),
+          state: { status: "settled" },
+          record: () => Effect.void,
+        });
+      }),
+    );
+    const target = { customerId: "org", featureId: "credits" };
+    const ctx = { db: right, tables: app, plans: [] };
+    const rows = right.all(app.synza_entitlement.orderBy("id"));
+    const before = yield* rows;
+    assert.sameMembers(
+      before.map((row) => row.limit),
+      [10n, 5n, null, null],
+    );
+    const expected = before.map((row) => ({
+      ...row,
+      balance: row.limit === null ? null : row.subscriptionId ? 0n : 1n,
+    }));
+    const compete = Effect.gen(function* () {
+      assert.deepStrictEqual(yield* report(ctx, { ...target, amount: 8 }), {
+        success: true,
+        consumed: 8n,
+      });
+    });
+    const result = yield* report(
+      { ...ctx, db: beforeFirstCommit(left, compete) },
+      { ...target, amount: 6 },
+    );
+    assert.deepStrictEqual(result, { success: true, consumed: 6n });
+    assert.deepStrictEqual(yield* rows, expected);
+    assert.deepStrictEqual(yield* report(ctx, { ...target, amount: 2 }), {
+      success: false,
+      consumed: 0n,
+    });
+    assert.deepStrictEqual(yield* check(ctx, target), {
+      allowed: true,
+      balance: { remaining: 1n },
+    });
+    assert.deepStrictEqual(yield* rows, expected);
+  }),
+);
+
 // @lat: [[purchase#Grant access or units]]
 it.effect(
   "rejects conflicting settlement quantity and duplicate inclusions without partial acceptance",

@@ -31,6 +31,74 @@ const setup = Effect.gen(function* () {
   return db;
 });
 
+// @lat: [[allowance#Decision evidence]]
+it.effect("uses recurring access and funding without evaluating unrelated Purchase claims", () =>
+  Effect.gen(function* () {
+    const db = yield* setup;
+    const ctx = { db, tables: app, plans: [] };
+    const flag = { ...target, featureId: "access" };
+    const [{ customerId }] = yield* db.all(app.synza_entitlement);
+    const pack = plan({
+      id: "pack",
+      prices: [{ amount: 1 }],
+      includes: [credits({ limit: 5 }), access()],
+    });
+    const catalog = prepareCatalog([pack], "usd");
+    const { planVersionId } = yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
+    const features = yield* db.all(app.synza_feature);
+    yield* db.serializableTransaction((tx) =>
+      Effect.gen(function* () {
+        const { id: purchaseId } = yield* tx.insert(app.synza_purchase, {
+          customerId,
+          planVersionId,
+          quantity: 1n,
+          interaction: "interactive",
+          route: "direct",
+          acceptedAt: new Date(0),
+        });
+        for (const feature of features) {
+          const limit = feature.kind === "metered" ? 5n : null;
+          const grant = { customerId, featureId: feature.id, limit, balance: limit };
+          yield* tx.insert(app.synza_entitlement, { ...grant, purchaseId });
+          // A missing source must fail only when purchased evidence is needed.
+          yield* tx.insert(app.synza_entitlement, grant);
+        }
+      }),
+    );
+    const read = db.all(app.synza_entitlement.orderBy("id"));
+    const purchases = db.all(app.synza_purchase);
+    const before = yield* read;
+    const originalPurchases = yield* purchases;
+    const recurring = before.find((row) => row.subscriptionId !== null && row.limit !== null);
+    assert.isDefined(recurring);
+    const expected = (balance: bigint, nextResetAt: Date | null) =>
+      before.map((row) => (row.id === recurring.id ? { ...row, balance, nextResetAt } : row));
+    assert.deepStrictEqual(yield* check(ctx, flag), { allowed: true, balance: null });
+    assert.deepStrictEqual(yield* report(ctx, flag), { success: true, consumed: null });
+    assert.deepStrictEqual(yield* read, before);
+    assert.deepStrictEqual(yield* report(ctx, { ...target, amount: 10 }), {
+      success: true,
+      consumed: 10n,
+    });
+    const exhausted = yield* read;
+    assert.deepStrictEqual(exhausted, expected(0n, recurring.nextResetAt));
+    assert.deepStrictEqual(yield* purchases, originalPurchases);
+    assert.deepStrictEqual(
+      exhausted.filter((row) => row.limit === 10n).map((row) => row.balance),
+      [0n],
+    );
+    assert.strictEqual((yield* Effect.flip(report(ctx, target)))._tag, "InvalidEntitlementSource");
+    assert.deepStrictEqual(yield* read, exhausted);
+    yield* TestClock.adjust("1 day");
+    assert.strictEqual((yield* Effect.flip(check(ctx, target)))._tag, "InvalidEntitlementSource");
+    assert.deepStrictEqual(yield* report(ctx, target), { success: true, consumed: 1n });
+    const afterReset = yield* read;
+    assert.strictEqual(afterReset.find((row) => row.limit === 10n)?.balance, 9n);
+    assert.deepStrictEqual(afterReset, expected(9n, new Date(2 * 86400000)));
+    assert.deepStrictEqual(yield* purchases, originalPurchases);
+  }),
+);
+
 // @lat: [[allowance#Allocation ordering]]
 it.effect("spends by reset and start, then by Entitlement ID for ties and purchases", () =>
   Effect.gen(function* () {

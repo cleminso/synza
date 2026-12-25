@@ -6,12 +6,24 @@ Jazz accepts allowance decisions against current eligibility, allocation balance
 
 The domain owns decisions; this topic owns their local acceptance.
 
+- [Decision evidence](#decision-evidence)
 - [Atomic acceptance](#atomic-acceptance)
 - [Allocation ordering](#allocation-ordering)
 - [Uncertain acceptance](#uncertain-acceptance)
 - [Reset and lifecycle ordering](#reset-and-lifecycle-ordering)
 - [Stored period marker](#stored-period-marker)
 - [Compatibility boundary](#compatibility-boundary)
+
+## Decision evidence
+
+Establish the evidence needed for each decision. Authorized writers preserve [[entitlement#Grant allocations|grant invariants]]. Ordinary evaluation is not a complete historical audit.
+
+- Eligible Subscription access establishes Boolean access. Sufficient recurring units fund a Report without reading Purchases.
+- A metered Check needs the exact combined balance. Distinguish eligible zero allowance from absence. A refused Report needs proof of insufficient funding, not this distinction.
+- A successful Report needs sufficient funding in [[allowance#Allocation ordering|spending order]]. Evaluate recurring resets even when stored balances are zero.
+- [[customer#Customer summaries]] require all eligible allocations, including exhausted purchases.
+
+Reject invalid selected evidence and competing claims that can affect the decision. Do not treat a missing or invalid metered balance as exhaustion or absence. Reject duplicate claims on a selected source and Feature even when one balance is zero. Unrelated exhausted purchases need not be inspected.
 
 ## Atomic acceptance
 

@@ -95,6 +95,9 @@ Use the [configured API and webhook versions](../lat.md/interfaces/stripe.md#int
 
 - [x] Expose [Check and Report](../lat.md/domain/entitlement.md) for Boolean and metered Features. Apply eligibility, spending order, recurring resets and all-or-nothing deductions.
 - [x] [Evaluate accepted limits and reset intervals](../packages/synza/src/entitlement/allocations.ts) without rereading Plan inclusions. Exclude ended assignments. See [grant checks](#entitlement-integration).
+- [x] Select [decision evidence](../lat.md/architecture/allowance.md#decision-evidence) for Check and Report. [Local Jazz tests](../packages/synza/test/entitlement/allocations.test.ts) distinguish zero from absence and reject invalid balances and competing claims. [Retries](../packages/synza/test/entitlement/grants.test.ts) can switch to mixed funding.
+
+Memory cost still grows with exhausted purchases despite fewer returned rows. A future-dated first zero balance can require all matching exhausted grants. Customer summaries retain all eligible allocations.
 
 ### Invoices
 

@@ -1,5 +1,5 @@
 /* Read accepted grants and calculate their spendable balances without writing resets. */
-import { Data, Effect, Result } from "effect";
+import { Data, Effect, Option, Result } from "effect";
 import type { RowOf } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
 
@@ -12,16 +12,76 @@ import type {
 
 import { currentPeriod } from "./period.ts";
 
-// @lat: [[entitlement#Check Feature access]]
+export type UsageDecision = "check" | { readonly report: bigint };
+
+// Report receives a complete funding set or no grants. Check receives all contributors.
+// @lat: [[allowance#Decision evidence]]
 export const featureAllocations = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: AssignmentTables,
   customerId: string,
   feature: SynzaFeature,
   now: Date,
+  decision: UsageDecision,
 ) {
   const assignments = yield* tx.all(featureAssignments(tables, customerId, feature.id));
-  return yield* resolveAllocations(tx, tables, [customerId], assignments, now, feature);
+  const recurring = yield* resolveAllocations(tx, tables, { assignments }, now, feature);
+  if (feature.kind === "boolean" && recurring.length) return recurring;
+  const needed = decision === "check" ? null : shortfall(decision.report, recurring);
+  if (needed === 0n) return recurring;
+
+  const query = purchasedAllocations(tables, [customerId], feature);
+  // Exclude only zero. Jazz also returns null and negative balances for validation.
+  const purchases = yield* tx.all(
+    feature.kind === "boolean" ? query : query.where({ balance: { ne: 0n } }),
+  );
+  const purchased = yield* resolveAllocations(tx, tables, { purchases }, now, feature);
+  if (feature.kind === "boolean") return purchased;
+  if (needed !== null) return shortfall(needed, purchased) > 0n ? [] : recurring.concat(purchased);
+  if (recurring.length || purchased.length) return recurring.concat(purchased);
+
+  // Only Check distinguishes an exhausted allowance from absence.
+  const exhausted = query.where({ balance: 0n });
+  const first = yield* tx.one(exhausted);
+  if (Option.isNone(first)) return [];
+  // A future Purchase cannot establish absence of an earlier eligible grant.
+  const acceptedAt = first.value.purchase?.acceptedAt;
+  const evidence = acceptedAt && acceptedAt > now ? yield* tx.all(exhausted) : [first.value];
+  return yield* resolveAllocations(tx, tables, { purchases: evidence }, now, feature);
+});
+
+function shortfall(amount: bigint, grants: readonly Allocation[]) {
+  for (const grant of grants) {
+    amount -= grant.remaining ?? 0n;
+    if (amount <= 0n) return 0n;
+  }
+  return amount;
+}
+
+// @lat: [[entitlement#Grant allocations]]
+const rejectCompetingClaims = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  tables: Tables,
+  featureId: string,
+  selected: readonly PurchasedAllocation[],
+) {
+  const purchaseIds = selected.flatMap(({ purchaseId }) =>
+    purchaseId === null ? [] : [purchaseId],
+  );
+  // With a Feature predicate here, Jazz beta.11 read cost grows with unrelated Purchases.
+  const otherClaims = yield* tx.all(
+    tables.synza_entitlement
+      .where({
+        purchaseId: { in: purchaseIds },
+        id: { notIn: selected.map((row) => row.id) },
+      })
+      .select("id", "featureId"),
+  );
+  const claim = otherClaims.find((row) => row.featureId === featureId);
+  if (claim)
+    return yield* Effect.fromResult(
+      invalid(claim, "featureId", "Keep one allocation per source and Feature."),
+    );
 });
 
 // @lat: [[customer#Customer summaries]]
@@ -32,7 +92,8 @@ export const entitlementSummaries = Effect.fnUntraced(function* (
   assignments: readonly Assignment[],
   now: Date,
 ) {
-  const grants = yield* resolveAllocations(tx, tables, customerIds, assignments, now);
+  const purchases = yield* tx.all(purchasedAllocations(tables, customerIds));
+  const grants = yield* resolveAllocations(tx, tables, { assignments, purchases }, now);
   const summaries = new Map<string, EntitlementSummary[]>();
   for (const { customerId, featureId, limit, remaining, period } of grants) {
     const summary: EntitlementSummary =
@@ -56,13 +117,18 @@ export const entitlementSummaries = Effect.fnUntraced(function* (
 const resolveAllocations = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: Tables,
-  customerIds: string[],
-  assignments: readonly Assignment[],
+  {
+    assignments = [],
+    purchases = [],
+  }: {
+    readonly assignments?: readonly Assignment[];
+    readonly purchases?: readonly PurchasedAllocation[];
+  },
   now: Date,
   feature?: SynzaFeature,
 ) {
-  const purchases = yield* tx.all(purchasedAllocations(tables, customerIds, feature));
   const eligible = yield* Effect.fromResult(selectEligibleGrants(assignments, purchases, now));
+  if (feature && purchases.length) yield* rejectCompetingClaims(tx, tables, feature.id, purchases);
   if (!eligible.length) return [];
   let byId: Map<string, SynzaFeature> | undefined;
   if (!feature) {
@@ -85,6 +151,7 @@ const resolveAllocations = Effect.fnUntraced(function* (
 
 type AssignmentTables = Tables & Pick<typeof app, "synza_subscription">;
 type Assignment = RowOf<ReturnType<typeof featureAssignments>>;
+type PurchasedAllocation = RowOf<ReturnType<typeof purchasedAllocations>>;
 
 function featureAssignments(tables: AssignmentTables, customerId: string, featureId: string) {
   return tables.synza_subscription
@@ -104,7 +171,7 @@ function purchasedAllocations(tables: Tables, customerIds: string[], feature?: S
 
 function selectEligibleGrants(
   assignments: readonly Assignment[],
-  purchases: readonly RowOf<ReturnType<typeof purchasedAllocations>>[],
+  purchases: readonly PurchasedAllocation[],
   now: Date,
 ) {
   return Result.gen(function* () {
@@ -216,7 +283,7 @@ export type EntitlementSummary =
   | Recurring;
 
 function invalid(
-  grant: SynzaEntitlement,
+  grant: Pick<SynzaEntitlement, "id">,
   field: string,
   message = `Restore the allocation's ${field}.`,
 ) {

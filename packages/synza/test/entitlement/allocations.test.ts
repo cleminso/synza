@@ -5,6 +5,7 @@ import { feature, plan } from "synza/catalog";
 
 import { acceptVersion, prepareCatalog } from "#catalog/versions.ts";
 import { entitlementSummaries } from "#entitlement/allocations.ts";
+import { check, report } from "#entitlement/usage.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 
 import { app, database } from "../jazz/memory.ts";
@@ -40,7 +41,28 @@ const fixture = Effect.gen(function* () {
       return summaries.get(customerId) ?? [];
     }),
   );
+  const grantCredits = (acceptedAt: Date, balance: bigint | null) =>
+    billingTransaction(db, (tx) =>
+      Effect.gen(function* () {
+        const { id: purchaseId } = yield* tx.insert(app.synza_purchase, {
+          customerId,
+          planVersionId: purchase.planVersionId,
+          acceptedAt,
+          quantity: 1n,
+          interaction: "interactive",
+          route: "direct",
+        });
+        return yield* tx.insert(app.synza_entitlement, {
+          customerId,
+          purchaseId,
+          featureId: credit.id,
+          balance,
+          limit: 10n,
+        });
+      }),
+    );
   return {
+    grantCredits,
     db,
     customerId,
     read,
@@ -51,6 +73,128 @@ const fixture = Effect.gen(function* () {
     paidId: monthly.planVersionId,
   };
 });
+
+// @lat: [[allowance#Decision evidence]]
+it.effect("distinguishes future and exhausted purchases without auditing unrelated history", () =>
+  Effect.gen(function* () {
+    const { db, grantCredits, read } = yield* fixture;
+    const ctx = { db, tables: app, plans: [] };
+    const target = { customerId: "alice", featureId: "credits" };
+    const access = check(ctx, target);
+    yield* grantCredits(now, 0n);
+    assert.deepStrictEqual(yield* access, { allowed: false, balance: null });
+    const exhausted = yield* grantCredits(new Date(0), 0n);
+    assert.deepStrictEqual(yield* access, { allowed: false, balance: { remaining: 0n } });
+    yield* grantCredits(new Date(0), 3n);
+    yield* billingTransaction(db, (tx) =>
+      tx.update(app.synza_entitlement, exhausted.id, { limit: 0n }),
+    );
+    assert.deepStrictEqual(yield* access, { allowed: true, balance: { remaining: 3n } });
+    assert.deepStrictEqual(yield* report(ctx, target), { success: true, consumed: 1n });
+    assert.deepStrictEqual(yield* access, { allowed: true, balance: { remaining: 2n } });
+    assert.include(yield* Effect.flip(read), {
+      _tag: "InvalidEntitlementAccounting",
+      entitlementId: exhausted.id,
+    });
+  }),
+);
+
+// @lat: [[allowance#Decision evidence]]
+for (const balance of [null, -1n, 11n, 5n, 0n]) {
+  const duplicate = balance === 5n || balance === 0n;
+  it.effect(
+    `rejects purchased balance ${balance}${duplicate ? " with a duplicate zero claim" : ""}`,
+    () =>
+      Effect.gen(function* () {
+        const { db, grantCredits } = yield* fixture;
+        const ctx = { db, tables: app, plans: [] };
+        const target = { customerId: "alice", featureId: "credits" };
+        const { id, ...terms } = yield* grantCredits(new Date(0), balance);
+        if (duplicate)
+          yield* billingTransaction(db, (tx) =>
+            tx.insert(app.synza_entitlement, { ...terms, balance: 0n }),
+          );
+        const rows = db.all(app.synza_entitlement.orderBy("id"));
+        const before = yield* rows;
+        const expected = duplicate
+          ? ({ _tag: "InvalidEntitlementSource", field: "featureId" } as const)
+          : ({
+              _tag: "InvalidEntitlementAccounting",
+              field: "balance",
+              entitlementId: id,
+            } as const);
+        assert.include(yield* Effect.flip(check(ctx, target)), expected);
+        if (balance === 0n)
+          assert.deepStrictEqual(yield* report(ctx, target), { success: false, consumed: 0n });
+        else assert.include(yield* Effect.flip(report(ctx, target)), expected);
+        assert.deepStrictEqual(yield* rows, before);
+      }),
+  );
+}
+
+// @lat: [[allowance#Decision evidence]]
+it.effect("distinguishes another Feature from a foreign claim on the same purchased units", () =>
+  Effect.gen(function* () {
+    const { db, grantCredits, flag } = yield* fixture;
+    const ctx = { db, tables: app, plans: [] };
+    const target = { customerId: "alice", featureId: "credits" };
+    const { customerId, purchaseId, featureId, limit } = yield* grantCredits(new Date(0), 2n);
+    yield* billingTransaction(db, (tx) =>
+      tx.insert(app.synza_entitlement, { customerId, purchaseId, featureId: flag.id }),
+    );
+    assert.deepStrictEqual(yield* check(ctx, target), {
+      allowed: true,
+      balance: { remaining: 2n },
+    });
+    const competing = yield* billingTransaction(db, (tx) =>
+      Effect.gen(function* () {
+        const other = yield* tx.insert(app.synza_customer, { customerId: "bob" });
+        return yield* tx.insert(app.synza_entitlement, {
+          customerId: other.id,
+          purchaseId,
+          featureId,
+          limit,
+          balance: 0n,
+        });
+      }),
+    );
+    const rows = db.all(app.synza_entitlement.orderBy("id"));
+    const before = yield* rows;
+    const expected = { _tag: "InvalidEntitlementSource", entitlementId: competing.id } as const;
+    assert.include(yield* Effect.flip(check(ctx, target)), expected);
+    assert.include(yield* Effect.flip(report(ctx, target)), expected);
+    assert.deepStrictEqual(yield* rows, before);
+  }),
+);
+
+// @lat: [[allowance#Decision evidence]]
+it.effect("rejects another Customer's claim on the same purchased Boolean Feature", () =>
+  Effect.gen(function* () {
+    const { db, grantCredits, flag } = yield* fixture;
+    const ctx = { db, tables: app, plans: [] };
+    const target = { customerId: "alice", featureId: "access" };
+    const { customerId, purchaseId } = yield* grantCredits(new Date(0), 2n);
+    const claim = { purchaseId, featureId: flag.id };
+    yield* billingTransaction(db, (tx) =>
+      tx.insert(app.synza_entitlement, { ...claim, customerId }),
+    );
+    assert.deepStrictEqual(yield* check(ctx, target), { allowed: true, balance: null });
+    assert.deepStrictEqual(yield* report(ctx, target), { success: true, consumed: null });
+
+    const competing = yield* billingTransaction(db, (tx) =>
+      Effect.gen(function* () {
+        const other = yield* tx.insert(app.synza_customer, { customerId: "bob" });
+        return yield* tx.insert(app.synza_entitlement, { ...claim, customerId: other.id });
+      }),
+    );
+    const rows = db.all(app.synza_entitlement.orderBy("id"));
+    const before = yield* rows;
+    const expected = { _tag: "InvalidEntitlementSource", entitlementId: competing.id } as const;
+    assert.include(yield* Effect.flip(check(ctx, target)), expected);
+    assert.include(yield* Effect.flip(report(ctx, target)), expected);
+    assert.deepStrictEqual(yield* rows, before);
+  }),
+);
 
 // @lat: [[customer#Customer summaries]]
 it.effect(

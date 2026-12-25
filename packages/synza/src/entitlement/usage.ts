@@ -18,7 +18,7 @@ import { billingTransaction } from "#jazz/billingTransaction.ts";
 import type { BillingContext } from "#setup/context.ts";
 
 import { featureAllocations } from "./allocations.ts";
-import type { Allocation } from "./allocations.ts";
+import type { Allocation, UsageDecision } from "./allocations.ts";
 
 type Context = Pick<BillingContext, "db" | "tables" | "plans">;
 const target = { customerId: Schema.NonEmptyString, featureId: Schema.NonEmptyString };
@@ -29,10 +29,12 @@ const quantity = Schema.Int.check(Schema.isGreaterThan(0)).pipe(
 // @lat: [[entitlement#Check Feature access]]
 export const check = defineOperation(input({ ...target, required: quantity }))(
   Effect.fnUntraced(function* (ctx: Context, request) {
-    const { kind, present, remaining } = yield* billingTransaction(ctx.db, (tx) =>
-      allowance(tx, ctx, request),
+    const { kind, grants } = yield* billingTransaction(ctx.db, (tx) =>
+      allowance(tx, ctx, request, "check"),
     );
-    if (!present || kind === "boolean") return { allowed: present, balance: null };
+    if (!grants.length || kind === "boolean") return { allowed: grants.length > 0, balance: null };
+    let remaining = 0n;
+    for (const grant of grants) remaining += grant.remaining ?? 0n;
     return { allowed: remaining >= BigInt(request.required), balance: { remaining } };
   }),
 );
@@ -42,10 +44,10 @@ export const report = defineOperation(input({ ...target, amount: quantity }))(
   (ctx: Context, request) =>
     billingTransaction(ctx.db, (tx) =>
       Effect.gen(function* () {
-        const { kind, present, remaining, grants } = yield* allowance(tx, ctx, request);
-        if (kind === "boolean") return { success: present, consumed: null };
         const amount = BigInt(request.amount);
-        if (remaining < amount) return { success: false, consumed: 0n } as const;
+        const { kind, grants } = yield* allowance(tx, ctx, request, { report: amount });
+        if (kind === "boolean") return { success: grants.length > 0, consumed: null };
+        if (!grants.length) return { success: false, consumed: 0n } as const;
         const spendable = [];
         for (const grant of grants) {
           if (grant.remaining !== null && grant.remaining > 0n) spendable.push(grant);
@@ -70,6 +72,7 @@ const allowance = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   { tables, plans }: Context,
   request: { customerId: string; featureId: string },
+  decision: UsageDecision,
 ) {
   const now = yield* DateTime.nowAsDate;
   const customerId = yield* requireCustomerId(tx, tables, request.customerId);
@@ -78,13 +81,11 @@ const allowance = Effect.fnUntraced(function* (
   if (Option.isNone(stored)) {
     const declared = declaredFeature(plans, featureId);
     if (Option.isNone(declared)) return yield* new UnknownFeature({ featureId });
-    return { kind: declared.value.kind, present: false, remaining: 0n, grants: [] };
+    return { kind: declared.value.kind, grants: [] };
   }
   const feature = stored.value;
-  const grants = yield* featureAllocations(tx, tables, customerId, feature, now);
-  let remaining = 0n;
-  for (const grant of grants) remaining += grant.remaining ?? 0n;
-  return { kind: feature.kind, present: grants.length > 0, remaining, grants };
+  const grants = yield* featureAllocations(tx, tables, customerId, feature, now, decision);
+  return { kind: feature.kind, grants };
 });
 
 // @lat: [[allowance#Allocation ordering]]
