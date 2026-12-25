@@ -122,9 +122,12 @@ Use the [configured API and webhook versions](../lat.md/interfaces/stripe.md#int
 
 - [x] Acquire Memory, SQLite, Remote or host-managed [Jazz storage](../lat.md/interfaces/runtime.md). Check [provider definitions against Core and host definitions against the provider](../packages/stripe/test/setup/runtime.test.ts). Await readiness. Leave host stores open.
 - [x] Use one initial snapshot per package for fresh stores. This baseline does not migrate earlier development stores.
-- [ ] Enforce and verify [native permissions](../lat.md/architecture/authorization.md#native-data-access) and [authority acceptance](../lat.md/architecture/storage.md#jazz-transaction-acceptance) across public operations.
-- [ ] Preserve accepted state and unfinished work across upgrades. Review accounting and provider query plans.
-- [ ] Verify Customer operations on SQLite and Remote. Verify Plan version retention on Remote. Live Remote acquisition remains unverified.
+- [x] Deny [native billing access](../lat.md/architecture/authorization.md#native-data-access). Check [billing policies and restricted access](../packages/stripe/test/setup/permissions.test.ts) with an accessible host table.
+- [x] Require [authority acceptance](../lat.md/architecture/storage.md#jazz-transaction-acceptance) before dependent work. Check [conflict retries](../packages/synza/test/jazz/billingTransaction.test.ts) and [paid Start dispatch](../packages/stripe/test/subscription/start.test.ts).
+- [x] Reopen SQLite with the same release. Verify [Customer operations](../packages/stripe/test/setup/runtime.test.ts), [Purchase terms and balances](../packages/stripe/test/purchase/payment.test.ts) and [Checkout continuation and receipt replay](../packages/stripe/test/subscription/start.test.ts) with simulated Stripe.
+- [ ] Verify [accepted state and unfinished work across supported release upgrades](../lat.md/interfaces/runtime.md#upgrade-preservation).
+- [ ] Review [accounting and provider query plans](../lat.md/architecture/storage.md#accounting-query-constraints).
+- [ ] Verify live Remote acquisition, Customer operations and Plan version retention.
 
 ### Stripe
 

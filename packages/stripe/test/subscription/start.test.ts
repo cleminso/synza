@@ -1,5 +1,10 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { assert, expect, expectTypeOf, it } from "@effect/vitest";
-import { Effect, Option } from "effect";
+import { Effect, Fiber, Latch, Option } from "effect";
+import { createJazz, sqlite } from "jazz-tools/backend";
 import type { JazzDb } from "jazz-tools/effect";
 import { Jazz, JazzError, JazzWriteRejected } from "jazz-tools/effect";
 import { vi } from "vitest";
@@ -649,6 +654,48 @@ it.effect("retries a Free Report against the paid assignment when activation com
   }),
 );
 
+// @lat: [[storage#Jazz transaction acceptance]]
+it.effect("dispatches Direct only after Jazz confirms the reservation", () =>
+  Effect.gen(function* () {
+    const db = yield* memoryDatabase({ app, permissions });
+    const { options, calls } = checkout();
+    const catalog = prepareCatalog(options.plans, "usd");
+    const ctx = authorityContext(db, catalog, options);
+    yield* syncCatalog(ctx);
+    yield* upsertCustomer(ctx, { id: "org", upsertProviderCustomer: true });
+    calls.length = 0;
+    const reserved = yield* Latch.make();
+    const confirm = yield* Latch.make();
+    // Withhold the accepted result at the Jazz Effect boundary.
+    const delayed: JazzDb = {
+      ...db,
+      serializableTransaction: (body) =>
+        db.serializableTransaction(body).pipe(
+          Effect.tap(() =>
+            Effect.gen(function* () {
+              if (Option.isSome(yield* db.one(app.synza_stripe_subscription))) {
+                yield* reserved.open;
+                yield* confirm.await;
+              }
+            }),
+          ),
+        ),
+    };
+    const pending = yield* Effect.forkChild(
+      subscribe(authorityContext(delayed, catalog, options), direct),
+    );
+    yield* reserved.await;
+    assert.isUndefined(pending.pollUnsafe());
+    assert.isEmpty(calls.filter((call) => call.startsWith("POST")));
+    yield* confirm.open;
+    assert.deepStrictEqual(yield* Fiber.join(pending), accepted);
+    assert.deepStrictEqual(
+      calls.filter((call) => call.startsWith("POST")),
+      ["POST /v1/subscriptions"],
+    );
+  }),
+);
+
 // @lat: [[subscription#Pending payments and unknown outcomes]]
 for (const stage of ["reservation", "activation"]) {
   it.effect(`never dispatches again after losing the ${stage} verdict`, () =>
@@ -724,6 +771,101 @@ for (const stage of ["reservation", "activation"]) {
     }),
   );
 }
+
+// @lat: [[storage#Billing state]]
+// @lat: [[webhookProcessing#Receipt and effect acceptance]]
+it("continues the same Checkout and failed delivery after reopening SQLite", async () => {
+  const path = await mkdtemp(join(tmpdir(), "synza-start-"));
+  const { options, calls, event, pay, state } = checkout();
+  const notices: string[] = [];
+  const open = () => {
+    const jazz = createJazz({ app, permissions, store: sqlite({ path, blobs: "sqlite" }) });
+    const billing = createSynza({
+      ...options,
+      storage: { type: "host", load: () => ({ jazz, app }) },
+      on: {
+        "*": ({ event }) => {
+          notices.push(event.name);
+        },
+      },
+    });
+    return {
+      jazz,
+      billing,
+      async close() {
+        try {
+          await billing.close();
+        } finally {
+          await jazz.close();
+        }
+      },
+    };
+  };
+  let host = open();
+  try {
+    await host.billing.syncCatalog();
+    await host.billing.upsertCustomer({ id: "org" });
+    calls.length = 0;
+    await host.billing.subscribe(input);
+    const session = pay();
+    notices.length = 0;
+    state.failSubscription = true;
+    expect((await host.billing.handler(event())).ok).toBe(false);
+    const { db } = await host.jazz.createClient();
+    const [receipt] = await db.all(app.synza_stripe_webhook_event);
+    expect(receipt).toMatchObject({
+      status: "failed",
+      attemptCount: 1,
+      lastFailureCode: "PROVIDER_READ",
+    });
+    const [binding] = await db.all(app.synza_stripe_subscription);
+    expect(binding).toMatchObject({ id: session.client_reference_id, currentAssignmentId: null });
+    expect(notices).toEqual([]);
+    await host.close();
+
+    host = open();
+    const { db: reopened } = await host.jazz.createClient();
+    expect(await reopened.all(app.synza_stripe_webhook_event)).toEqual([receipt]);
+    expect(await reopened.all(app.synza_stripe_subscription)).toEqual([binding]);
+    state.failSubscription = false;
+    expect((await host.billing.handler(event())).status).toBe(204);
+    expect(await reopened.all(app.synza_stripe_webhook_event)).toMatchObject([
+      { id: receipt.id, status: "processed", attemptCount: 2, lastFailureCode: null },
+    ]);
+    const replacements = app.synza_activity_log.where({ kind: "subscription.replaced" });
+    const activity = await reopened.all(replacements);
+    expect(activity).toMatchObject([{ subscriptionId: binding.id }]);
+    expect(notices).toEqual(["customer.updated"]);
+    expect(await host.billing.report({ ...usage, amount: 3 })).toEqual({
+      success: true,
+      consumed: 3n,
+    });
+    const paid = app.synza_entitlement.where({ subscriptionId: binding.id });
+    const grants = await reopened.all(paid);
+    expect(grants).toMatchObject([{ balance: 97n, nextResetAt: expect.any(Date) }]);
+    expect(calls.filter((call) => call.startsWith("POST"))).toEqual([
+      "POST /v1/customers",
+      "POST /v1/checkout/sessions",
+    ]);
+    await host.close();
+
+    host = open();
+    calls.length = 0;
+    expect((await host.billing.handler(event())).status).toBe(204);
+    const { db: settled } = await host.jazz.createClient();
+    expect(await settled.all(paid)).toEqual(grants);
+    expect(await settled.all(replacements)).toEqual(activity);
+    expect((await host.billing.check(usage)).balance).toEqual({ remaining: 97n });
+    expect(calls).toEqual([]);
+    expect(notices).toEqual(["customer.updated"]);
+  } finally {
+    try {
+      await host.close();
+    } finally {
+      await rm(path, { recursive: true, force: true });
+    }
+  }
+});
 
 // @lat: [[subscription#New subscriptions#Activation]]
 // @lat: [[webhookProcessing#Receipt and effect acceptance]]

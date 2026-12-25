@@ -1,4 +1,7 @@
 import { deepStrictEqual } from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { assert, it } from "@effect/vitest";
 import { Cause, Deferred, Effect, Exit, Fiber, Predicate, Redacted, Schema } from "effect";
@@ -29,6 +32,7 @@ import { check, report } from "../../../synza/src/entitlement/usage.ts";
 import type { PurchaseInput, PurchaseKey } from "../../../synza/src/purchase/contracts.ts";
 import { purchase } from "../../../synza/src/purchase/operations.ts";
 import { getPurchase, listPurchases } from "../../../synza/src/purchase/read.ts";
+import { free } from "../../../synza/test/customer/free.ts";
 import { localSubscriptions, saveCustomer } from "../../../synza/test/customer/save.ts";
 import { authorityClients } from "../../../synza/test/jazz/authority.ts";
 import { beforeFirstCommit } from "../../../synza/test/jazz/beforeFirstCommit.ts";
@@ -2464,6 +2468,65 @@ it.effect.each(["direct", "hosted"] as const)(
       assert.lengthOf(yield* activity, 1);
       assert.lengthOf(shop.payments, 1);
     }),
+);
+
+// @lat: [[storage#Billing state]]
+// @lat: [[purchase#Accept payment]]
+it.effect("preserves a spent Purchase and its original terms across SQLite reopening", () =>
+  Effect.gen(function* () {
+    const path = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "synza-purchase-"))),
+      (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
+    );
+    const { shop, connect } = stripeShop();
+    const open = (limit: number) =>
+      createSynza({
+        storage: { type: "sqlite", path },
+        plans: [
+          free,
+          plan({ id: "pack", prices: [{ amount: 2 }], includes: [credits({ limit })] }),
+        ],
+        provider: stripe({
+          client: connect(),
+          account: "acct_shop",
+          livemode: false,
+          webhookSecret: "whsec_shop",
+        }),
+      });
+    const billing = yield* open(1000);
+    yield* billing.syncCatalog();
+    const customer = { id: buyer.customerId };
+    yield* billing.upsertCustomer(customer);
+    yield* billing.upsertCustomer({ ...customer, name: "Updated" });
+    Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
+    const { purchaseId } = yield* billing.purchase(buy);
+    const key = { ...buyer, purchaseId };
+    const original = yield* billing.getPurchase(key);
+    assert.deepInclude(original, {
+      amount: 200n,
+      includes: [{ featureId: "credits", limit: 1000n }],
+    });
+    assert.instanceOf(original?.acceptedAt, Date);
+    // Spend the Free allowance and part of the purchased grant.
+    assert.deepStrictEqual(yield* billing.report({ ...usage, amount: 40 }), {
+      success: true,
+      consumed: 40n,
+    });
+    yield* billing.close();
+
+    const reopened = yield* open(2000);
+    const profile = yield* reopened.getCustomer(customer);
+    assert.strictEqual(profile?.name, "Updated");
+    assert.deepStrictEqual(
+      profile?.subscriptions.map((row) => row.planId),
+      ["free"],
+    );
+    assert.deepStrictEqual(yield* reopened.getPurchase(key), original);
+    assert.deepStrictEqual((yield* reopened.check(usage)).balance, { remaining: 970n });
+    assert.strictEqual((yield* reopened.purchase(key)).status, "accepted");
+    assert.deepStrictEqual((yield* reopened.check(usage)).balance, { remaining: 970n });
+    assert.lengthOf(shop.payments, 1);
+  }),
 );
 
 // @lat: [[purchase#Accept payment]]

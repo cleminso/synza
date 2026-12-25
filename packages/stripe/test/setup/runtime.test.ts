@@ -47,6 +47,7 @@ it("keeps one SQLite owner until release and reopens the same Customer", async (
   const first = open(path);
   const competing = open(`${path}/.`);
   const next = open(path);
+  const afterDelete = open(path);
   try {
     await first.upsertCustomer({ id: "owner", name: "Retained" });
     await expect(competing.ready()).rejects.toMatchObject({ code: "CONFLICT" });
@@ -54,8 +55,12 @@ it("keeps one SQLite owner until release and reopens the same Customer", async (
     expect(await first.getCustomer({ id: "owner" })).toMatchObject({ name: "Retained" });
     await first.close();
     expect(await next.getCustomer({ id: "owner" })).toMatchObject({ name: "Retained" });
+    // @lat: [[customerLifecycle#Delete acceptance]]
+    await next.deleteCustomer({ id: "owner" });
+    await next.close();
+    expect(await afterDelete.getCustomer({ id: "owner" })).toBeNull();
   } finally {
-    await Promise.all([first.close(), competing.close(), next.close()]);
+    await Promise.all([first.close(), competing.close(), next.close(), afterDelete.close()]);
     await rm(path, { recursive: true, force: true });
   }
 });
