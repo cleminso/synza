@@ -1,8 +1,38 @@
-/* Synchronize and remove Stripe Customers. */
+/* Synchronize Stripe Customers, open billing management and confirm deletion. */
 import { Data, Effect, Redacted, Result, Schema } from "effect";
 import type Stripe from "stripe";
 
 import { options, stripeError } from "#setup/protocol.ts";
+import { paymentUrl, validId } from "#setup/read.ts";
+
+// @lat: [[openCustomerPortal#Failures and retries]]
+export const openPortal = Effect.fnUntraced(function* (
+  client: Stripe,
+  customer: string,
+  returnUrl: string,
+) {
+  const session = yield* Effect.tryPromise({
+    try: () => client.billingPortal.sessions.create({ customer, return_url: returnUrl }, options),
+    catch: (cause) => {
+      const error = stripeError(cause);
+      const details = { cause: Redacted.make(error) };
+      return [400, 401, 403, 404].some((status) => status === error.statusCode) &&
+        error.type !== "StripeIdempotencyError"
+        ? new PortalUnavailable(details)
+        : new OutcomeUnknown(details);
+    },
+  });
+  if (
+    session?.object !== "billing_portal.session" ||
+    !validId(session.id) ||
+    session.customer !== customer ||
+    session.return_url !== returnUrl
+  )
+    return yield* new OutcomeUnknown({});
+  const url = paymentUrl(session.url);
+  if (!url) return yield* new OutcomeUnknown({});
+  return url;
+});
 
 // @lat: [[stripe#Customer synchronization]]
 export const synchronize = Effect.fnUntraced(function* (
@@ -114,6 +144,9 @@ const decodeMetadata = Schema.decodeUnknownEffect(Schema.Record(Schema.String, S
 class InvalidMetadata extends Data.TaggedError("InvalidMetadata")<{
   customerId: string;
   message: string;
+}> {}
+class PortalUnavailable extends Data.TaggedError("PortalUnavailable")<{
+  cause: Redacted.Redacted<unknown>;
 }> {}
 export class OutcomeUnknown extends Data.TaggedError("StripeCustomerOutcomeUnknown")<{
   cause?: Redacted.Redacted<unknown>;

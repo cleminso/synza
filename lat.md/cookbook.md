@@ -146,9 +146,9 @@ Compare complete paths with equivalent inputs. Report what disappeared, what mov
 
 ## Reference operations
 
-Follow the production path for the decision in question. The Portal example is a contract, not implementation evidence.
+Follow the production path for the decision in question.
 
 - [Report](../packages/synza/src/entitlement/usage.ts): evaluate and deduct together. Never call `check` first. Compare summaries, Check and Report on the same allocations at reset, exhaustion and concurrent spending of the last unit. See [[allowance#Uncertain acceptance]] before repeating a call.
 - [Purchase](../packages/synza/src/purchase/operations.ts): compare new intent, request replay and continuation by Purchase ID across direct, hosted and unattended routes. Commands and [verified deliveries](../packages/stripe/src/purchase/provider.ts) share [acceptance](../packages/synza/src/purchase/acceptance.ts), not payment dispatch.
-- [[openCustomerPortal|Customer Portal]] (planned): reuse an accepted association without updating the remote Customer. Each session is independent. Navigation proves no billing change.
+- [[openCustomerPortal|Customer Portal]]: reuse an accepted association without updating the remote Customer. Each session is independent. Navigation proves no billing change.
 - [Catalog publication](../packages/synza/src/catalog/publication.ts): isolate the approval preview from mutation, recheck after approval and preserve individual outcomes. Compare unchanged terms, display changes and a changed billing choice under [[catalogPublication]].

@@ -5,9 +5,8 @@ import { commands } from "#api/commands.ts";
 import { approveCheckout } from "#api/destinations.ts";
 import type { CheckoutDestinations } from "#api/destinations.ts";
 import { SynzaError } from "#api/error.ts";
-import { failure } from "#api/failure.ts";
 import { defineEndpoint } from "#api/http.ts";
-import { defineOperation } from "#api/operation.ts";
+import { decode, defineOperation } from "#api/operation.ts";
 import { requireCustomerId } from "#customer/read.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 import type { BillingContext } from "#setup/context.ts";
@@ -98,10 +97,4 @@ function linkedCustomer(ctx: BillingContext, customerId: string, nativeId?: stri
       return link.value.providerId;
     }),
   );
-}
-
-function decode<A>(schema: Schema.Decoder<A>) {
-  const read = Schema.decodeUnknownEffect(schema, { onExcessProperty: "error" });
-  return (input: unknown) =>
-    read(input).pipe(Effect.mapError((cause) => failure("INVALID_INPUT", cause)));
 }

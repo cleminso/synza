@@ -7,7 +7,7 @@ import type { Customer } from "#customer/read.ts";
 import type { BillingContext } from "#setup/context.ts";
 
 import type { Command } from "./commands.ts";
-import { approveCheckout } from "./destinations.ts";
+import { approveCheckout, approvePortal } from "./destinations.ts";
 import { SynzaError } from "./error.ts";
 import { failure } from "./failure.ts";
 
@@ -26,8 +26,13 @@ export const resolveCommand = Effect.fnUntraced(function* (
     command.action === "purchase" ||
     command.action === "addPaymentMethod";
   const destinations = yield* approveCheckout(ctx.destinations, checkout ? command.input : {});
+  const returnUrl =
+    command.action === "customerPortal"
+      ? yield* approvePortal(ctx.destinations, command.input.returnUrl)
+      : undefined;
   // Decide from the validated request before the host can mutate its copy.
   const mode =
+    command.action === "customerPortal" ||
     command.action === "subscribe" ||
     (command.action === "purchase" && command.input.purchaseId === undefined)
       ? "upsert"
@@ -38,6 +43,7 @@ export const resolveCommand = Effect.fnUntraced(function* (
   const customer = yield* acceptCustomer(ctx, profile, mode);
   return {
     destinations,
+    returnUrl,
     caller: {
       customer,
       // @lat: [[billingApi#Customer resolution]]

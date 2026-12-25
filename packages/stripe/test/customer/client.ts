@@ -1,7 +1,12 @@
 import Stripe from "stripe";
 
 export function stripeClient(
-  respond: (method: string, path: string, body: URLSearchParams) => Response | Promise<Response>,
+  respond: (
+    method: string,
+    path: string,
+    body: URLSearchParams,
+    headers: Headers,
+  ) => Response | Promise<Response>,
 ): Stripe {
   return new Stripe("sk_test_local", {
     maxNetworkRetries: 0,
@@ -12,6 +17,7 @@ export function stripeClient(
         request.method,
         url.pathname,
         request.method === "GET" ? url.searchParams : new URLSearchParams(await request.text()),
+        request.headers,
       );
     }),
   });

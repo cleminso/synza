@@ -114,7 +114,7 @@ Reject client roots with queries, fragments, credentials, whitespace, controls, 
 | One-time purchase | POST   | `/synza/api/purchase`        |
 | Add payment method | POST | `/synza/api/addPaymentMethod` |
 | Set Customer default | POST | `/synza/api/setDefaultPaymentMethod` |
-| Customer portal   | POST   | `/synza/api/customer-portal` |
+| Customer portal   | POST   | `/synza/api/customerPortal` |
 | Stripe webhook    | POST   | `/synza/webhook`             |
 
 All routes use `billing.handler(request)` with the configured root. The host handles CORS preflight. [[authorization]] owns request-origin and cookie-request controls, separately from return destinations.
@@ -158,7 +158,9 @@ Configured instances use `returnUrlBase` and `approvedReturnOrigins`. Accept app
 
 Require HTTPS, except HTTP for loopback development. Reject credentials, controls, unsupported schemes, `//` forms, and backslash variants. Resolve, validate, and approve effective destination origins before Customer writes or provider work.
 
-[[stripe#Payment route selection]] owns when Checkout requires `successUrl` and `cancelUrl`. No Checkout destinations are required for an operation that cannot use Checkout. Supplied destinations still require validation and approval even when unused. Portal calls use an approved supplied `returnUrl` or configured default.
+[[stripe#Payment route selection]] owns when Checkout requires `successUrl` and `cancelUrl`. No Checkout destinations are required for an operation that cannot use Checkout. Supplied destinations still require validation and approval even when unused.
+
+Portal calls use the supplied `returnUrl`. If omitted, use the complete `returnUrlBase`, including its path. Reject a missing, invalid or unapproved destination. Do not replace a rejected override with the default.
 
 Pass approved absolute destinations to Stripe. New `successUrl` or `cancelUrl` inputs do not change an existing Session. See [[stripe#Operation identity and correlation]] for Checkout attribution.
 

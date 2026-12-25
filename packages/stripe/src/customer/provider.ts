@@ -10,11 +10,12 @@ import { openSetup, setDefault } from "#payment-method/management.ts";
 import type { StripeContext } from "#setup/context.ts";
 import type { StripeFailure } from "#setup/error.ts";
 
-import { remove, synchronize } from "./requests.ts";
+import { openPortal, remove, synchronize } from "./requests.ts";
 
 export function customerProvider(ctx: Pick<StripeContext, "db" | "tables" | "stripe">) {
   const { tables, stripe } = ctx;
   return {
+    openPortal: (id, returnUrl) => openPortal(stripe, id, returnUrl),
     preparePaymentMethod: (id, destinations) => openSetup(stripe, id, destinations),
     setDefaultPaymentMethod: (id, method) => setDefault(stripe, id, method),
     associate: (customer) => createAndBind(ctx, customer),

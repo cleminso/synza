@@ -11,7 +11,7 @@ it("exposes only browser commands and sends each selection to its own route", as
   const client = createSynzaClient({ baseURL: "https://shop.test/billing" });
   const actions = ["cancel", "purchase", "resume", "subscribe"] as const;
   expect(Object.keys(client).sort()).toEqual(
-    [...actions, "addPaymentMethod", "setDefaultPaymentMethod"].sort(),
+    [...actions, "addPaymentMethod", "customerPortal", "setDefaultPaymentMethod"].sort(),
   );
   const request = vi
     .fn<typeof fetch>()
@@ -198,6 +198,7 @@ it("sends credentialed POSTs without exposing server operations", async () => {
   expect(Object.keys(client).sort()).toEqual([
     "addPaymentMethod",
     "cancel",
+    "customerPortal",
     "purchase",
     "resume",
     "setDefaultPaymentMethod",

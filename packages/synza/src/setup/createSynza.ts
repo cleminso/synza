@@ -13,6 +13,7 @@ import { previewCatalog, syncCatalog } from "#catalog/publication.ts";
 import type { CustomerIdInput } from "#customer/input.ts";
 import { deleteCustomer, upsertCustomer } from "#customer/operations.ts";
 import type { CustomerInput } from "#customer/operations.ts";
+import { customerPortal } from "#customer/portal.ts";
 import { getCustomer, listCustomers } from "#customer/read.ts";
 import { check, report } from "#entitlement/usage.ts";
 import { listInvoices } from "#invoice/list.ts";
@@ -33,6 +34,7 @@ import { createRuntime } from "./runtime.ts";
 
 // @lat: [[billingApi#Client commands]]
 const commands = {
+  customerPortal,
   purchase,
   subscribe,
   cancel,

@@ -138,7 +138,7 @@ Memory cost still grows with exhausted purchases despite fewer returned rows. A 
 - [ ] Before adding Charge events, identify the operation and the evidence it lacks.
 - [x] Open [hosted card setup](../lat.md/domain/customer.md#prepare-a-payment-method) for a linked Customer and authorize default selection separately. [Local tests](../packages/stripe/test/payment-method/management.test.ts) use Jazz and a Stripe transport double.
 - [ ] Verify first-card setup, mandates, off-session use and default changes with and without a Subscription override against live Stripe.
-- [ ] Expose [Customer Portal](../lat.md/journeys/openCustomerPortal.md) through both server APIs and HTTP. Handle competing first use. Verify authorization, return URLs and independent sessions on retry.
+- [x] Open [Customer Portal](../lat.md/journeys/openCustomerPortal.md) through Promise, Effect, HTTP and the browser SDK. [Local tests](../packages/stripe/test/customer/portal.test.ts) cover authorization, return URLs, competing first use and independent retries with Jazz and a Stripe transport double.
 - [ ] Verify Portal sessions, payment preferences and automatic card updates against live Stripe. Reassess the Direct card-only restriction if payment types or settlement rules change.
 
 ### HTTP and browser SDK

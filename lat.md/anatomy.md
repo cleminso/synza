@@ -156,7 +156,7 @@ Local · Report
   ↓
   Confirm → Return usage result
 
-Remote · Customer Portal (planned)
+Remote · Customer Portal
   Approve destination and access
   ↓
   Resolve Customer and provider association
@@ -204,7 +204,7 @@ Stop on required failure. Keep accepted work. Preview again to see missing choic
 
 Similar method calls can involve different systems. This comparison includes conditional work, not a list of mandatory stages.
 
-| Concern          | Report                    | Portal (planned)                    | Purchase                                          | Publication                      |
+| Concern          | Report                    | Portal                              | Purchase                                          | Publication                      |
 | ---------------- | ------------------------- | ----------------------------------- | ------------------------------------------------- | -------------------------------- |
 | Caller           | Server                    | Server or browser                   | Server or browser                                 | Server or planned CLI            |
 | Customer         | Existing                  | HTTP can initialize                 | HTTP can initialize for new work                  | None                             |

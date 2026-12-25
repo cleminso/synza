@@ -1,4 +1,4 @@
-/* Check where the Customer can return after payment. */
+/* Check where the Customer can return from hosted billing. */
 import { Data, Effect, Option, Schema } from "effect";
 
 export interface Destinations {
@@ -9,6 +9,13 @@ export interface Destinations {
 export interface CheckoutDestinations {
   readonly successUrl: string;
   readonly cancelUrl: string;
+}
+
+type DestinationField = keyof CheckoutDestinations | "returnUrl";
+
+// @lat: [[billingApi#Return destinations]]
+export function approvePortal(policy: Destinations, returnUrl: string | undefined) {
+  return approve(policy, returnUrl ?? policy.returnUrlBase ?? "", "returnUrl");
 }
 
 // @lat: [[billingApi#Return destinations]]
@@ -29,7 +36,7 @@ export const approveCheckout = Effect.fnUntraced(function* (
 export const approve = Effect.fnUntraced(function* (
   policy: Destinations,
   value: string,
-  field: keyof CheckoutDestinations,
+  field: DestinationField,
 ) {
   const url = parseDestination(value, policy.returnUrlBase);
   if (typeof url === "string") return yield* new InvalidDestination({ reason: url, field });
@@ -68,9 +75,9 @@ function isLoopback(hostname: string) {
 
 class InvalidDestination extends Data.TaggedError("InvalidDestination")<{
   reason: "Destination" | "MissingBase" | "Credentials" | "Protocol";
-  field: keyof CheckoutDestinations;
+  field: DestinationField;
 }> {}
 class ReturnOriginDenied extends Data.TaggedError("ReturnOriginDenied")<{
-  field: keyof CheckoutDestinations;
+  field: DestinationField;
   origin: string;
 }> {}

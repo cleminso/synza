@@ -96,6 +96,7 @@ export interface CustomerDeletion<E> {
 }
 
 export interface CustomerProvider<E extends Failure = Failure> extends CustomerDeletion<E> {
+  readonly openPortal: (providerId: string, returnUrl: string) => Effect.Effect<string, E>;
   readonly preparePaymentMethod: (
     providerId: string,
     destinations: CheckoutDestinations,

@@ -1,4 +1,5 @@
 /* Share browser command paths, wire types and result checks without loading server code. */
+import type { CustomerPortalInput, CustomerPortalRequest } from "#customer/portal.ts";
 import type {
   AddPaymentMethodInput,
   AddPaymentMethodRequest,
@@ -35,6 +36,7 @@ interface Contract<Request, Input, Result, BrowserInput = Omit<Input, "customerI
 }
 
 interface Contracts<Id extends string = string, Action = BrowserAction> {
+  customerPortal: Contract<CustomerPortalRequest, CustomerPortalInput, { readonly url: string }>;
   addPaymentMethod: Contract<
     AddPaymentMethodRequest,
     AddPaymentMethodInput,
@@ -69,14 +71,8 @@ export type Command = {
 
 // @lat: [[billingApi#Client commands]]
 export const commands = {
-  addPaymentMethod: defineCommand(
-    "addPaymentMethod",
-    (value): value is AddPaymentMethodResult =>
-      record(value) &&
-      only(value, "url") &&
-      hostedUrl(value.url) &&
-      !value.url.includes("_secret_"),
-  ),
+  customerPortal: defineCommand("customerPortal", isNavigation),
+  addPaymentMethod: defineCommand("addPaymentMethod", isNavigation),
   setDefaultPaymentMethod: defineCommand(
     "setDefaultPaymentMethod",
     (value): value is SetDefaultPaymentMethodResult =>
@@ -166,6 +162,12 @@ function isPurchase(value: unknown): value is PurchaseResult<BrowserAction> {
 function interaction(value: Record<string, unknown>) {
   if (hostedUrl(value.paymentUrl)) return !("requiredAction" in value);
   return value.paymentUrl === null && isBrowserAction(value.requiredAction);
+}
+
+function isNavigation(value: unknown): value is { readonly url: string } {
+  return (
+    record(value) && only(value, "url") && hostedUrl(value.url) && !value.url.includes("_secret_")
+  );
 }
 
 function hostedUrl(value: unknown): value is string {

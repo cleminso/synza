@@ -34,14 +34,14 @@ const setup = {
 };
 
 function options(respond: Parameters<typeof stripeClient>[0]) {
-  const client = stripeClient((method, path, body) => {
+  const client = stripeClient((method, path, body, headers) => {
     if (method === "POST" && path === "/v1/customers")
       return Response.json({
         object: "customer",
         id: "cus_org",
         metadata: { synza_customer_id: body.get("metadata[synza_customer_id]") },
       });
-    return respond(method, path, body);
+    return respond(method, path, body, headers);
   });
   return {
     plans: [],
