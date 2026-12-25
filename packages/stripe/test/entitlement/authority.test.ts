@@ -189,7 +189,7 @@ it.effect.each(["replacement", "report"] as const)(
             const activatedAt = yield* DateTime.nowAsDate;
             yield* tx.update(app.synza_subscription, source.id, { endedAt: activatedAt });
             const assignment = yield* tx.insert(app.synza_subscription, {
-              customerId: source.customerId,
+              synzaCustomerId: source.synzaCustomerId,
               planVersionId,
               activatedAt,
               phase: "accepted",

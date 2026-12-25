@@ -71,12 +71,16 @@ it.effect("only finalized snapshots advance display, including unchanged newer v
     yield* deliver("invoice.updated", 5, { total: 15 });
     yield* deliver("invoice.updated", 7, { status: "draft" });
     const [row] = yield* db.all(invoices);
-    assert.deepInclude(row, { amount: -100n, status: "open", observedAt: new Date(6000) });
+    assert.deepInclude(row, {
+      totalAmountMinorUnits: -100n,
+      status: "open",
+      observedAt: new Date(6000),
+    });
     yield* deliver("invoice.paid", 6, { status: "paid", total: 40 });
     yield* deliver("invoice.finalized", 3);
     const rows = yield* db.all(invoices);
     assert.lengthOf(rows, 1);
-    assert.deepInclude(rows[0], { amount: 40n, status: "paid" });
+    assert.deepInclude(rows[0], { totalAmountMinorUnits: 40n, status: "paid" });
     assert.lengthOf(yield* db.all(receipts.where({ status: "processed" })), 7);
     assert.isEmpty(yield* db.all(app.synza_subscription));
     assert.isEmpty(yield* db.all(app.synza_entitlement));
@@ -87,17 +91,17 @@ it.effect("only finalized snapshots advance display, including unchanged newer v
 // @lat: [[stripe#Verification by operation#Invoice evidence]]
 it.effect("preserves historical receipts and orders legacy rows by the first known event", () =>
   Effect.gen(function* () {
-    const { db, customerId, deliver } = yield* setup();
+    const { db, synzaCustomerId, deliver } = yield* setup();
     const legacy = yield* db.serializableTransaction((tx) =>
       Effect.gen(function* () {
         yield* tx.insert(invoices, {
-          customerId,
+          synzaCustomerId,
           stripeInvoiceId: "in_one",
           status: "open",
           currency: "usd",
-          amount: 1n,
-          amountPaid: 0n,
-          amountRemaining: 1n,
+          totalAmountMinorUnits: 1n,
+          paidAmountMinorUnits: 0n,
+          remainingAmountMinorUnits: 1n,
           createdAt: new Date(9000),
           periodStartAt: new Date(0),
           periodEndAt: new Date(9000),
@@ -120,7 +124,7 @@ it.effect("preserves historical receipts and orders legacy rows by the first kno
     yield* deliver("invoice.updated", 5);
     yield* deliver("invoice.updated", 4, { total: 2 });
     const [row] = yield* db.all(invoices);
-    assert.deepInclude(row, { amount: -100n, observedAt: new Date(5000) });
+    assert.deepInclude(row, { totalAmountMinorUnits: -100n, observedAt: new Date(5000) });
   }),
 );
 
@@ -135,7 +139,7 @@ it.effect("a competing newer observation wins across two Jazz clients", () =>
     assert.deepStrictEqual(accepted, [{ name: "invoice.updated", payload: expectedUpdate(30n) }]);
     const rows = yield* right.all(invoices);
     assert.lengthOf(rows, 1);
-    assert.strictEqual(rows[0].amount, 30n);
+    assert.strictEqual(rows[0].totalAmountMinorUnits, 30n);
     assert.lengthOf(yield* right.all(receipts.where({ status: "processed" })), 2);
   }),
 );
@@ -143,14 +147,14 @@ it.effect("a competing newer observation wins across two Jazz clients", () =>
 // @lat: [[invoice#Invoice summaries]]
 it.effect("keeps independent amounts and replaces nullable facts only on coherent snapshots", () =>
   Effect.gen(function* () {
-    const { db, customerId, deliver } = yield* setup();
+    const { db, synzaCustomerId, deliver } = yield* setup();
     yield* deliver("invoice.finalized", 1);
     const [row] = yield* db.all(invoices);
     assert.deepInclude(row, {
-      customerId,
-      amount: -100n,
-      amountPaid: 20n,
-      amountRemaining: 5n,
+      synzaCustomerId,
+      totalAmountMinorUnits: -100n,
+      paidAmountMinorUnits: 20n,
+      remainingAmountMinorUnits: 5n,
       createdAt: new Date(1700000000000),
       periodStartAt: new Date(1699000000000),
       periodEndAt: new Date(1700000000000),
@@ -188,7 +192,7 @@ it.effect("keeps independent amounts and replaces nullable facts only on coheren
         number: null,
         description: null,
         status: null,
-        amount: 0n,
+        totalAmountMinorUnits: 0n,
         hostedUrl: null,
         observedAt: new Date(time * 1000),
       },
@@ -206,7 +210,7 @@ it.effect("an unknown owner is skipped and replay cannot follow a later associat
     assert.lengthOf(yield* db.all(app.synza_customer), 1);
     yield* db.serializableTransaction((tx) =>
       tx.insert(app.synza_stripe_customer, {
-        customerId: mapping.customerId,
+        synzaCustomerId: mapping.synzaCustomerId,
         stripeCustomerId: "cus_one",
       }),
     );
@@ -228,7 +232,7 @@ it.effect("conflicting owners cannot transfer an Invoice", () =>
     );
     for (const stripeCustomerId of ["cus_other", "cus_one"]) {
       yield* db.serializableTransaction((tx) =>
-        tx.insert(app.synza_stripe_customer, { customerId: other.id, stripeCustomerId }),
+        tx.insert(app.synza_stripe_customer, { synzaCustomerId: other.id, stripeCustomerId }),
       );
       yield* Effect.flip(deliver("invoice.updated", 2, { customer: stripeCustomerId }));
       assert.deepStrictEqual(yield* db.all(invoices), original);
@@ -239,7 +243,7 @@ it.effect("conflicting owners cannot transfer an Invoice", () =>
 // @lat: [[webhookProcessing#Receipt and effect acceptance]]
 it.effect("lost acceptance preserves the observation and its completed receipt", () =>
   Effect.gen(function* () {
-    const { db, customerId, deliver } = yield* setup();
+    const { db, synzaCustomerId, deliver } = yield* setup();
     const lost: JazzDb = {
       ...db,
       serializableTransaction: (body) =>
@@ -259,14 +263,14 @@ it.effect("lost acceptance preserves the observation and its completed receipt",
     const accepted = yield* db.all(invoices);
     assert.lengthOf(accepted, 1);
     assert.deepInclude(accepted[0], {
-      customerId,
+      synzaCustomerId,
       stripeInvoiceId: "in_one",
       observedAt: new Date(1000),
       status: "open",
       currency: "usd",
-      amount: -100n,
-      amountPaid: 20n,
-      amountRemaining: 5n,
+      totalAmountMinorUnits: -100n,
+      paidAmountMinorUnits: 20n,
+      remainingAmountMinorUnits: 5n,
       number: "A",
       description: "Credit",
       hostedUrl: "https://invoice.test/a",
@@ -307,7 +311,7 @@ it.effect("does not acknowledge a linked invoice payment as display-only", () =>
       tx.insert(app.synza_stripe_subscription, {
         stripeCustomerMappingId: mapping.id,
         paymentRoute: "direct",
-        stripeInvoiceId: "in_one",
+        stripeStartInvoiceId: "in_one",
       }),
     );
     yield* Effect.flip(deliver("invoice.paid", 2));
@@ -470,15 +474,15 @@ it.effect(
       yield* billing.ready();
       const observer = yield* Effect.promise(() => jazz.createClient());
       const db = Jazz.fromDb(observer.db);
-      const { customerId } = yield* setup(db);
+      const { synzaCustomerId } = yield* setup(db);
       yield* db.serializableTransaction((tx) =>
         tx.insert(invoices, {
-          customerId,
+          synzaCustomerId,
           stripeInvoiceId: "in_one",
           status: "draft",
-          amount: -100n,
-          amountPaid: 20n,
-          amountRemaining: 5n,
+          totalAmountMinorUnits: -100n,
+          paidAmountMinorUnits: 20n,
+          remainingAmountMinorUnits: 5n,
           currency: "usd",
           createdAt: new Date(0),
           periodStartAt: new Date(0),
@@ -551,11 +555,14 @@ function expectedUpdate(total: bigint) {
 
 const setup = Effect.fnUntraced(function* (provided?: JazzDb) {
   const db = provided ?? (yield* memoryDatabase({ app, permissions }));
-  const { id: customerId } = yield* db.serializableTransaction((tx) =>
+  const { id: synzaCustomerId } = yield* db.serializableTransaction((tx) =>
     tx.insert(app.synza_customer, { customerId: "org" }),
   );
   const mapping = yield* db.serializableTransaction((tx) =>
-    tx.insert(app.synza_stripe_customer, { customerId, stripeCustomerId: "cus_one" }),
+    tx.insert(app.synza_stripe_customer, {
+      synzaCustomerId,
+      stripeCustomerId: "cus_one",
+    }),
   );
   const accepted: unknown[] = [];
   const deliver = (type: string, created: number, changes: object = {}, storage = db) =>
@@ -574,7 +581,7 @@ const setup = Effect.fnUntraced(function* (provided?: JazzDb) {
           accepted.push(invoice);
         }),
     );
-  return { db, customerId, mapping, deliver, accepted };
+  return { db, synzaCustomerId, mapping, deliver, accepted };
 });
 
 function request(type: string, created: number, changes: object = {}) {

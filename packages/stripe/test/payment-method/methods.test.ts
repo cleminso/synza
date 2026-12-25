@@ -132,7 +132,7 @@ it.effect(
     Effect.gen(function* () {
       const { db, send, list, requests, preference } = yield* observed();
       const owners = yield* db.all(app.synza_customer.orderBy("customerId", "asc"));
-      const links = db.all(app.synza_stripe_customer.orderBy("customerId", "asc"));
+      const links = db.all(app.synza_stripe_customer.orderBy("synzaCustomerId", "asc"));
       const methods = db.all(
         app.synza_stripe_payment_method.orderBy("stripePaymentMethodId", "asc"),
       );
@@ -154,7 +154,7 @@ it.effect(
       const beforeMethods = yield* methods;
       const [org, other] = owners;
       assert.deepStrictEqual(
-        beforeMethods.map((row) => [row.stripePaymentMethodId, row.customerId]),
+        beforeMethods.map((row) => [row.stripePaymentMethodId, row.synzaCustomerId]),
         [
           ["pm_a", org.id],
           ["pm_other", other.id],
@@ -162,7 +162,7 @@ it.effect(
         ],
       );
       assert.sameDeepMembers(
-        beforeLinks.map((row) => [row.customerId, row.observedDefaultMethodId]),
+        beforeLinks.map((row) => [row.synzaCustomerId, row.observedDefaultStripePaymentMethodId]),
         [
           [org.id, "pm_a"],
           [other.id, "pm_other"],
@@ -239,8 +239,13 @@ it.effect(
         { db: beforeFirstCommit(left, preference(10, "pm_a")), tables: app, stripe },
         org,
       );
-      const [mapping] = yield* right.all(app.synza_stripe_customer.where({ customerId: org.id }));
-      assert.deepInclude(mapping, { stripeCustomerId: "cus_org", observedDefaultMethodId: "pm_a" });
+      const [mapping] = yield* right.all(
+        app.synza_stripe_customer.where({ synzaCustomerId: org.id }),
+      );
+      assert.deepInclude(mapping, {
+        stripeCustomerId: "cus_org",
+        observedDefaultStripePaymentMethodId: "pm_a",
+      });
       yield* deleteCustomer(
         {
           db: left,
@@ -252,7 +257,7 @@ it.effect(
       const replacement = yield* saveCustomer(left, app, { id: "org" });
       yield* preference(20, "pm_late");
       assert.isEmpty(
-        yield* right.all(app.synza_stripe_customer.where({ customerId: replacement.id })),
+        yield* right.all(app.synza_stripe_customer.where({ synzaCustomerId: replacement.id })),
       );
       assert.isEmpty(
         yield* right.all(app.synza_stripe_customer.where({ stripeCustomerId: "cus_org" })),
@@ -267,10 +272,10 @@ it.effect("rejects competing Stripe owners and ignores a link without a native C
   Effect.gen(function* () {
     const { db, send, org, requests } = yield* observed();
     const links = app.synza_stripe_customer;
-    const [owner] = yield* db.all(links.where({ customerId: org.id }));
+    const [owner] = yield* db.all(links.where({ synzaCustomerId: org.id }));
     const [other] = yield* db.all(app.synza_customer.where({ customerId: "other" }));
     const duplicate = yield* billingTransaction(db, (tx) =>
-      tx.insert(links, { customerId: other.id, stripeCustomerId: card.customer }),
+      tx.insert(links, { synzaCustomerId: other.id, stripeCustomerId: card.customer }),
     );
     const failure = yield* Effect.flip(send("payment_method.attached", 1, card));
     if (failure._tag !== "CustomerMappingConflict")
@@ -285,7 +290,7 @@ it.effect("rejects competing Stripe owners and ignores a link without a native C
     );
     yield* send("payment_method.attached", 2, card);
     assert.isEmpty(yield* db.all(app.synza_stripe_payment_method));
-    assert.deepStrictEqual(yield* db.all(links.where({ customerId: org.id })), [owner]);
+    assert.deepStrictEqual(yield* db.all(links.where({ synzaCustomerId: org.id })), [owner]);
     assert.isEmpty(requests);
   }),
 );
@@ -303,7 +308,10 @@ it.effect("counts all methods and checks preference conflicts even past the last
     assert.deepInclude(second.data[0], { paymentMethodId: "pm_b", isDefault: true });
     assert.deepStrictEqual(yield* page(1, 2), { data: [], total: 2 });
     yield* billingTransaction(db, (tx) =>
-      tx.insert(app.synza_stripe_customer, { customerId: org.id, stripeCustomerId: "cus_extra" }),
+      tx.insert(app.synza_stripe_customer, {
+        synzaCustomerId: org.id,
+        stripeCustomerId: "cus_extra",
+      }),
     );
     assert.strictEqual((yield* Effect.flip(page(1, 2)))._tag, "PaymentMethodConflict");
     assert.isEmpty(requests);
@@ -325,7 +333,7 @@ const observed = Effect.fnUntraced(function* (provided?: JazzDb) {
   for (const owner of owners)
     yield* billingTransaction(db, (tx) =>
       tx.insert(app.synza_stripe_customer, {
-        customerId: owner.id,
+        synzaCustomerId: owner.id,
         stripeCustomerId: `cus_${owner.customerId}`,
       }),
     );

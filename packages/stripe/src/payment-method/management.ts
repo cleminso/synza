@@ -11,7 +11,7 @@ import { id, invalidResponse, paymentUrl, read, validId } from "#setup/read.ts";
 // @lat: [[stripe#Manage saved cards]]
 export const openSetup = Effect.fnUntraced(function* (
   stripe: Stripe,
-  customer: string,
+  stripeCustomerId: string,
   destinations: CheckoutDestinations,
 ) {
   const session = yield* Effect.tryPromise({
@@ -19,7 +19,7 @@ export const openSetup = Effect.fnUntraced(function* (
       stripe.checkout.sessions.create(
         {
           mode: "setup",
-          customer,
+          customer: stripeCustomerId,
           allowed_payment_method_types: ["card"],
           success_url: destinations.successUrl,
           cancel_url: destinations.cancelUrl,
@@ -33,23 +33,23 @@ export const openSetup = Effect.fnUntraced(function* (
     !validId(session.id) ||
     session.mode !== "setup" ||
     session.status !== "open" ||
-    id(session.customer) !== customer
+    id(session.customer) !== stripeCustomerId
   )
-    return yield* invalidResponse(customer, "setup session");
+    return yield* invalidResponse(stripeCustomerId, "setup session");
   const url = paymentUrl(session.url);
-  if (!url) return yield* invalidResponse(customer, "setup url");
+  if (!url) return yield* invalidResponse(stripeCustomerId, "setup url");
   return url;
 });
 
 // @lat: [[stripe#Manage saved cards]]
 export const setDefault = Effect.fnUntraced(function* (
   stripe: Stripe,
-  customer: string,
-  paymentMethodId: string,
+  stripeCustomerId: string,
+  stripePaymentMethodId: string,
 ) {
-  if (!validId(paymentMethodId)) return yield* new CardUnavailable();
-  const method = yield* read(paymentMethodId, "read Customer card", () =>
-    stripe.customers.retrievePaymentMethod(customer, paymentMethodId, {}, options),
+  if (!validId(stripePaymentMethodId)) return yield* new CardUnavailable();
+  const method = yield* read(stripePaymentMethodId, "read Customer card", () =>
+    stripe.customers.retrievePaymentMethod(stripeCustomerId, stripePaymentMethodId, {}, options),
   ).pipe(
     Effect.mapError((error) => {
       if (error._tag !== "StripeReadFailed") return error;
@@ -59,17 +59,21 @@ export const setDefault = Effect.fnUntraced(function* (
         : error;
     }),
   );
-  if (method?.object !== "payment_method" || method.id !== paymentMethodId || !validId(method.type))
-    return yield* invalidResponse(paymentMethodId, "payment_method");
-  if (method.type !== "card" || id(method.customer) !== customer)
+  if (
+    method?.object !== "payment_method" ||
+    method.id !== stripePaymentMethodId ||
+    !validId(method.type)
+  )
+    return yield* invalidResponse(stripePaymentMethodId, "payment_method");
+  if (method.type !== "card" || id(method.customer) !== stripeCustomerId)
     return yield* new CardUnavailable();
 
   const updated = yield* Effect.tryPromise({
     try: () =>
       stripe.customers.update(
-        customer,
+        stripeCustomerId,
         {
-          invoice_settings: { default_payment_method: paymentMethodId },
+          invoice_settings: { default_payment_method: stripePaymentMethodId },
         },
         options,
       ),
@@ -78,8 +82,8 @@ export const setDefault = Effect.fnUntraced(function* (
   if (
     updated?.object !== "customer" ||
     updated.deleted ||
-    updated.id !== customer ||
-    id(updated.invoice_settings?.default_payment_method) !== paymentMethodId
+    updated.id !== stripeCustomerId ||
+    id(updated.invoice_settings?.default_payment_method) !== stripePaymentMethodId
   )
     return yield* new OutcomeUnknown({});
 });

@@ -32,7 +32,7 @@ export const readAgreement = Effect.fnUntraced(function* (
   // The command's approved assignment predates this transaction.
   const table = tables.synza_stripe_subscription;
   const stripeCustomerMapping = tables.synza_stripe_customer.select(
-    "customerId",
+    "synzaCustomerId",
     "stripeCustomerId",
   );
   const rows = yield* tx.all(
@@ -59,21 +59,21 @@ export const readAgreement = Effect.fnUntraced(function* (
     !owner ||
     !source ||
     !validId(stripeSubscriptionId) ||
-    source.customerId !== owner.customerId ||
+    source.synzaCustomerId !== owner.synzaCustomerId ||
     source.phase !== "accepted" ||
     !source.billingInterval
   )
     return yield* new SubscriptionUnknown();
   if (
     typeof reference !== "string" &&
-    (source.customerId !== reference.customerId ||
+    (source.synzaCustomerId !== reference.synzaCustomerId ||
       source.planVersionId !== reference.planVersionId ||
       source.billingInterval !== reference.billingInterval ||
       source.billingIntervalCount !== reference.billingIntervalCount ||
       source.endedAt ||
       source.accessEndsAt?.getTime() !== reference.accessEndsAt?.getTime())
   )
-    return yield* new SubscriptionConflict({ selectionId: reference.id });
+    return yield* new SubscriptionConflict({ assignmentId: reference.id });
   return {
     ...row,
     mutation: mutation(row.pendingMutation),
@@ -169,17 +169,18 @@ export const checkInvoiceClaim = Effect.fnUntraced(function* (
   ctx: StripeContext,
   tx: JazzTransaction,
   binding: SynzaStripeSubscription,
-  invoiceId: string,
-  role: "stripeInvoiceId" | "replacementInvoiceId" = "stripeInvoiceId",
+  stripeInvoiceId: string,
+  role: "stripeStartInvoiceId" | "stripeReplacementInvoiceId" = "stripeStartInvoiceId",
 ) {
   const retained = binding[role];
-  const otherRole = role === "stripeInvoiceId" ? "replacementInvoiceId" : "stripeInvoiceId";
-  if (retained && retained !== invoiceId) return yield* new SubscriptionUnknown();
-  const [claim, other] = yield* invoiceClaims(ctx, tx, invoiceId);
+  const otherRole =
+    role === "stripeStartInvoiceId" ? "stripeReplacementInvoiceId" : "stripeStartInvoiceId";
+  if (retained && retained !== stripeInvoiceId) return yield* new SubscriptionUnknown();
+  const [claim, other] = yield* invoiceClaims(ctx, tx, stripeInvoiceId);
   if (
     other ||
-    claim?.[otherRole] === invoiceId ||
-    (retained ? claim?.id !== binding.id || claim[role] !== invoiceId : claim)
+    claim?.[otherRole] === stripeInvoiceId ||
+    (retained ? claim?.id !== binding.id || claim[role] !== stripeInvoiceId : claim)
   )
     return yield* new SubscriptionUnknown();
 });
@@ -188,13 +189,15 @@ export const checkInvoiceClaim = Effect.fnUntraced(function* (
 export const invoiceClaims = Effect.fnUntraced(function* (
   { tables }: StripeContext,
   tx: JazzTransaction,
-  invoiceId: string,
+  stripeInvoiceId: string,
 ) {
   const table = tables.synza_stripe_subscription;
   // Read both roles to detect concurrent first claims. A Jazz union can
   // still report conflicts after another client deletes a claim.
-  const original = yield* tx.all(table.where({ stripeInvoiceId: invoiceId }).limit(2));
-  const replacement = yield* tx.all(table.where({ replacementInvoiceId: invoiceId }).limit(2));
+  const original = yield* tx.all(table.where({ stripeStartInvoiceId: stripeInvoiceId }).limit(2));
+  const replacement = yield* tx.all(
+    table.where({ stripeReplacementInvoiceId: stripeInvoiceId }).limit(2),
+  );
   return [...original, ...replacement];
 });
 
@@ -276,7 +279,7 @@ export const observe = Effect.fnUntraced(function* (
     item.quantity === 1 &&
     validId(item.price?.id) &&
     (item.price.currency === undefined || item.price.currency === sub.currency)
-      ? { priceId: item.price.id, currency: sub.currency }
+      ? { stripePriceId: item.price.id, currency: sub.currency }
       : undefined;
   return {
     binding,
@@ -375,7 +378,7 @@ export const ownedSchedule = Effect.fnUntraced(function* (
   response?: Stripe.SubscriptionSchedule,
 ) {
   const key = binding.stripeSubscriptionScheduleId;
-  const conflict = new SubscriptionConflict({ selectionId: binding.currentAssignment.id });
+  const conflict = new SubscriptionConflict({ assignmentId: binding.currentAssignment.id });
   if (!validId(key) || id(sub.schedule) !== key) return yield* conflict;
   const schedule =
     response ??
@@ -482,13 +485,13 @@ export const recordAgreement = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   delivery: {
     readonly observation: Observation;
-    readonly invoiceId: string | undefined;
+    readonly stripeInvoiceId: string | undefined;
     readonly withdrawnId: string | undefined;
     readonly detached: boolean;
     readonly renewalOnly: boolean;
   },
 ) {
-  const { observation, invoiceId, withdrawnId, detached, renewalOnly } = delivery;
+  const { observation, stripeInvoiceId, withdrawnId, detached, renewalOnly } = delivery;
   const { binding, terminated, cutoff } = observation;
   const intent = confirmedIntent(observation);
   const current = yield* checkAgreement(ctx, tx, binding);
@@ -498,11 +501,14 @@ export const recordAgreement = Effect.fnUntraced(function* (
     const terms = yield* resolveTerms(ctx, tx, source).pipe(
       Effect.mapError((error) => (error._tag === "JazzError" ? error : new SubscriptionUnknown())),
     );
-    if (restore.priceId !== terms.price.priceId || restore.currency !== terms.price.currency)
+    if (
+      restore.stripePriceId !== terms.price.providerPriceId ||
+      restore.currency !== terms.price.currency
+    )
       return yield* new SubscriptionUnknown();
   }
   const facts: AgreementFacts = {
-    customerId: source.customerId,
+    synzaCustomerId: source.synzaCustomerId,
     assignmentId: source.id,
     terminated,
     condition:
@@ -512,8 +518,8 @@ export const recordAgreement = Effect.fnUntraced(function* (
     clearChangeId: withdrawnId,
   };
   const result = yield* acceptAgreement(ctx, tx, facts);
-  if (invoiceId) yield* checkInvoiceClaim(ctx, tx, current, invoiceId);
-  yield* persistAgreement(ctx, tx, observation, { ...intent, invoiceId, detached });
+  if (stripeInvoiceId) yield* checkInvoiceClaim(ctx, tx, current, stripeInvoiceId);
+  yield* persistAgreement(ctx, tx, observation, { ...intent, stripeInvoiceId, detached });
   return result;
 });
 
@@ -523,7 +529,7 @@ export function persistAgreement(
   { binding: row, status, period, endedAt }: Observation,
   intent?: {
     clear?: boolean;
-    invoiceId?: string | undefined;
+    stripeInvoiceId?: string | undefined;
     itemId?: string | undefined;
     currentAssignmentId?: string | undefined;
     pendingAnchor?: Date | undefined;
@@ -539,7 +545,7 @@ export function persistAgreement(
     // End and delayed Start evidence can already show the unaccepted target period.
     ...(!row.replacementSubscriptionId && period),
     ...(endedAt && { endedAt }),
-    ...(intent?.invoiceId && { stripeInvoiceId: intent.invoiceId }),
+    ...(intent?.stripeInvoiceId && { stripeStartInvoiceId: intent.stripeInvoiceId }),
     ...((status === "canceled" || intent?.clear) && { pendingMutation: null }),
   });
 }

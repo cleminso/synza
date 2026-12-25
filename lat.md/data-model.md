@@ -79,7 +79,17 @@ erDiagram
 
 Each edge shows an `s.rel` declaration. On the left, `||` means required and `|o` means optional. On the right, `o{` means zero or more rows can refer to the same row. These declarations do not prove uniqueness or acceptance.
 
-Each row has a native UUID (`id`). Public IDs are strings. For example, `synza_customer.customerId` holds the host's public ID. `synza_subscription.customerId` holds the native `synza_customer.id`. The same distinction applies to `synza_feature.featureId` and `synza_entitlement.featureId`.
+Each row has a native UUID (`id`). `synza_customer.customerId` holds the host identifier. `synzaCustomerId` refers to the original `synza_customer.id`, including in retained Activity. Reuse of a host identifier does not transfer ownership.
+
+Core uses `providerCustomerId` for the provider's Customer identifier. The Stripe adapter uses `stripeCustomerId` for the same identifier. It does not identify a Synza Customer lifetime.
+
+`synza_feature.featureId` holds the host identifier. Plan inclusions and Entitlements refer to `synza_feature.id` as `synzaFeatureId`.
+
+`subscriptionId` identifies a Synza Subscription row. `selectionId` identifies selected terms. `assignmentId` identifies an accepted assignment. The same row can serve both roles. `stripeSubscriptionId` identifies the external Subscription.
+
+Core names external Price and Payment Method references `providerPriceId` and `providerPaymentMethodId`. The adapter uses `stripePriceId` and `stripePaymentMethodId` for Stripe records. A binding retains the original `stripeStartInvoiceId` separately from a pending `stripeReplacementInvoiceId`.
+
+Configured prices use `amount`. Declared and stored Plan prices retain `amountCents`. Internal offers and Purchase terms use `unitAmountCents` and `totalAmountCents`. Invoice observations use the currency's minor units. Usage consumes Feature units, not money.
 
 - `synza_purchase` stores Customer and Plan-version UUIDs without declaring those relations.
 - `synza_stripe_purchase` stores a Purchase UUID and provider payment references without declaring relations.
@@ -134,7 +144,7 @@ Stripe `status` and item period dates record observations. Synza applies [[subsc
 
 `synza_stripe_plan` maps an exact Plan version and price choice to a Stripe Price. Recurring choices include the interval and count. A shared Stripe Price does not identify local inclusion terms.
 
-`synza_stripe_customer` requires `stripeCustomerId`. `preferenceObservedAt` is absent until Stripe reports a preference. A cleared preference retains its timestamp without `observedDefaultMethodId`. Each `synza_stripe_payment_method` requires its own `observedAt`. Reads derive `isDefault` for display only.
+`synza_stripe_customer` requires `stripeCustomerId`. `preferenceObservedAt` is absent until Stripe reports a preference. A cleared preference retains its timestamp without `observedDefaultStripePaymentMethodId`. Each `synza_stripe_payment_method` requires its own `observedAt`. Reads derive `isDefault` for display only.
 
 [[webhookDelivery#Stored delivery authentication]] owns authenticated request bytes for relay delivery and replay.
 

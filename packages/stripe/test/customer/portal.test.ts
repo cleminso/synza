@@ -104,7 +104,7 @@ it("binds an existing Customer once and opens independent sessions without finan
     expect(await db.all(app.synza_entitlement)).toEqual([]);
     const [owner] = await db.all(app.synza_customer);
     db.insert(app.synza_stripe_customer, {
-      customerId: owner.id,
+      synzaCustomerId: owner.id,
       stripeCustomerId: "cus_other",
     });
     await expect(billing.customerPortal({ customerId })).rejects.toMatchObject({

@@ -58,52 +58,54 @@ export const deleteCustomer = defineOperation(decodeCustomerId)(
           Pick<CustomerDeletion<Local>, "removeRecords">;
       };
     },
-    { id }: CustomerIdInput,
+    { id: customerId }: CustomerIdInput,
   ) {
-    const target = tables.synza_customer.where({ customerId: id }).select("id");
+    const target = tables.synza_customer.where({ customerId }).select("id", "customerId");
     let bound: DeleteTarget | undefined;
-    let attemptedId: string | undefined;
+    let attemptedSynzaCustomerId: string | undefined;
     const deletion = Effect.gen(function* () {
       const link = yield* billingTransaction(db, (tx) =>
         Effect.gen(function* () {
-          attemptedId = undefined;
+          attemptedSynzaCustomerId = undefined;
           const customer = yield* tx.one(target);
-          if (Option.isNone(customer)) return yield* new MissingCustomer({ customerId: id });
-          const customerId = customer.value.id;
-          if (bound && customerId !== bound.customerId) return yield* new ChangedCustomer();
-          const association = yield* provider.readAssociation(tx, customerId);
+          if (Option.isNone(customer)) return yield* new MissingCustomer({ customerId });
+          const synzaCustomerId = customer.value.id;
+          if (bound && synzaCustomerId !== bound.customer.id) return yield* new ChangedCustomer();
+          const association = yield* provider.readAssociation(tx, synzaCustomerId);
           if (bound && !Equal.equals(bound.association, association))
             return yield* new ChangedCustomer();
-          bound = { customerId, association };
+          bound = { customer: customer.value, association };
           if (Option.isNone(association)) {
             yield* removeLocal(tx, tables, bound, provider);
-            attemptedId = customerId;
+            attemptedSynzaCustomerId = synzaCustomerId;
           }
           return bound;
         }),
       );
-      const { customerId, association } = link;
+      const { association } = link;
+      const synzaCustomerId = link.customer.id;
       if (Option.isNone(association)) return;
-      yield* provider.deleteRemote(association.value.providerId);
+      yield* provider.deleteRemote(association.value.providerCustomerId);
       yield* billingTransaction(db, (tx) =>
         Effect.gen(function* () {
-          attemptedId = undefined;
+          attemptedSynzaCustomerId = undefined;
           const customer = yield* tx.one(target);
-          if (Option.isNone(customer) || customer.value.id !== customerId)
+          if (Option.isNone(customer) || customer.value.id !== synzaCustomerId)
             return yield* new ChangedCustomer();
           yield* removeLocal(tx, tables, link, provider);
-          attemptedId = customerId;
+          attemptedSynzaCustomerId = synzaCustomerId;
         }),
       );
     });
     const result = yield* Effect.result(deletion);
     if (Result.isFailure(result)) {
       const cause = result.failure;
-      const customerId = attemptedId;
-      if (!(cause instanceof AcceptanceUnknown) || !customerId) return yield* Effect.fail(cause);
+      const synzaCustomerId = attemptedSynzaCustomerId;
+      if (!(cause instanceof AcceptanceUnknown) || !synzaCustomerId)
+        return yield* Effect.fail(cause);
       const confirmation = yield* Effect.result(
         billingTransaction(db, (tx) =>
-          tx.one(tables.synza_customer.where({ id: customerId }).select("id")),
+          tx.one(tables.synza_customer.where({ id: synzaCustomerId }).select("id")),
         ),
       );
       if (Result.isFailure(confirmation))
@@ -147,7 +149,7 @@ export const acceptCustomer = Effect.fnUntraced(function* (
       const recordedAt = yield* DateTime.nowAsDate;
       yield* tx.insert(tables.synza_activity_log, {
         kind: "customer.created",
-        customerId: customer.id,
+        synzaCustomerId: customer.id,
         recordedAt,
         details: {},
       });
@@ -182,25 +184,26 @@ function profileFields(input: Customer, previous?: SynzaCustomer) {
 const removeLocal = Effect.fnUntraced(function* <E>(
   tx: JazzTransaction,
   tables: DeleteTables,
-  { customerId, association }: DeleteTarget,
+  { customer, association }: DeleteTarget,
   provider: Pick<CustomerDeletion<E>, "removeRecords">,
 ) {
-  const grants = yield* tx.all(tables.synza_entitlement.where({ customerId }).select("id"));
-  const selections = yield* tx.all(tables.synza_subscription.where({ customerId }).select("id"));
-  const purchases = yield* tx.all(tables.synza_purchase.where({ customerId }).select("id"));
+  const owner = { synzaCustomerId: customer.id };
+  const grants = yield* tx.all(tables.synza_entitlement.where(owner).select("id"));
+  const selections = yield* tx.all(tables.synza_subscription.where(owner).select("id"));
+  const purchases = yield* tx.all(tables.synza_purchase.where(owner).select("id"));
   yield* provider.removeRecords(
     tx,
-    customerId,
+    customer.id,
     association,
     purchases.map((row) => row.id),
   );
   for (const row of grants) yield* tx.delete(tables.synza_entitlement, row.id);
   for (const row of selections) yield* tx.delete(tables.synza_subscription, row.id);
   for (const row of purchases) yield* tx.delete(tables.synza_purchase, row.id);
-  yield* tx.delete(tables.synza_customer, customerId);
+  yield* tx.delete(tables.synza_customer, customer.id);
   const recordedAt = yield* DateTime.nowAsDate;
   yield* tx.insert(tables.synza_activity_log, {
-    customerId,
+    synzaCustomerId: customer.id,
     kind: "customer.deleted",
     recordedAt,
     details: {},
@@ -215,7 +218,7 @@ class UncertainSave extends Data.TaggedError("UncertainSave")<{
 class ChangedCustomer extends Data.TaggedError("ChangedCustomer") {}
 
 interface DeleteTarget {
-  readonly customerId: string;
+  readonly customer: Pick<SynzaCustomer, "id" | "customerId">;
   readonly association: Option.Option<CustomerAssociation>;
 }
 type DeleteTables = Pick<

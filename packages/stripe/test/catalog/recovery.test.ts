@@ -305,7 +305,7 @@ it.effect("keeps confirmed monthly readiness when annual creation and verificati
     );
     assert(offer.kind === "recurring");
     assert.strictEqual(offer.version.id, version.id);
-    assert.strictEqual(offer.priceId, "monthly");
+    assert.strictEqual(offer.providerPriceId, "monthly");
   }),
 );
 

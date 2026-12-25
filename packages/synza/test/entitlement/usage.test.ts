@@ -37,7 +37,7 @@ it.effect("uses recurring access and funding without evaluating unrelated Purcha
     const db = yield* setup;
     const ctx = { db, tables: app, plans: [] };
     const flag = { ...target, featureId: "access" };
-    const [{ customerId }] = yield* db.all(app.synza_entitlement);
+    const [{ synzaCustomerId }] = yield* db.all(app.synza_entitlement);
     const pack = plan({
       id: "pack",
       prices: [{ amount: 1 }],
@@ -49,7 +49,7 @@ it.effect("uses recurring access and funding without evaluating unrelated Purcha
     yield* db.serializableTransaction((tx) =>
       Effect.gen(function* () {
         const { id: purchaseId } = yield* tx.insert(app.synza_purchase, {
-          customerId,
+          synzaCustomerId,
           planVersionId,
           quantity: 1n,
           interaction: "interactive",
@@ -58,7 +58,12 @@ it.effect("uses recurring access and funding without evaluating unrelated Purcha
         });
         for (const feature of features) {
           const limit = feature.kind === "metered" ? 5n : null;
-          const grant = { customerId, featureId: feature.id, limit, balance: limit };
+          const grant = {
+            synzaCustomerId,
+            synzaFeatureId: feature.id,
+            limit,
+            balance: limit,
+          };
           yield* tx.insert(app.synza_entitlement, { ...grant, purchaseId });
           // A missing source must fail only when purchased evidence is needed.
           yield* tx.insert(app.synza_entitlement, grant);
@@ -124,8 +129,8 @@ it.effect("spends by reset and start, then by Entitlement ID for ties and purcha
     const customer = yield* saveCustomer(db, app, { id: "org" });
     yield* seedAllocation(db, app, customer.id, free.id);
     yield* seedAllocation(db, app, customer.id, extra.id);
-    const customerId = customer.id;
-    const [{ id: featureId }] = yield* db.all(app.synza_feature);
+    const synzaCustomerId = customer.id;
+    const [{ id: synzaFeatureId }] = yield* db.all(app.synza_feature);
     const day = 86400000;
     // The earlier period must win even when both ID and insertion order favor the daily grants.
     const earlier = "ffffffff-ffff-4fff-8fff-ffffffffffff";
@@ -137,7 +142,7 @@ it.effect("spends by reset and start, then by Entitlement ID for ties and purcha
           [paid.planVersionId, new Date(0), earlier],
         ] as const) {
           const assignment = yield* tx.insert(app.synza_subscription, {
-            customerId,
+            synzaCustomerId,
             planVersionId,
             phase: "accepted",
             eligibility: "eligible",
@@ -148,9 +153,9 @@ it.effect("spends by reset and start, then by Entitlement ID for ties and purcha
           yield* tx.insert(
             app.synza_entitlement,
             {
-              customerId,
+              synzaCustomerId,
               subscriptionId: assignment.id,
-              featureId,
+              synzaFeatureId,
               limit: 2n,
               balance: 2n,
               resetInterval: "week",
@@ -167,7 +172,7 @@ it.effect("spends by reset and start, then by Entitlement ID for ties and purcha
           yield* tx.insert(
             app.synza_purchase,
             {
-              customerId,
+              synzaCustomerId,
               planVersionId: purchase.planVersionId,
               quantity: 1n,
               interaction: "interactive",
@@ -178,7 +183,13 @@ it.effect("spends by reset and start, then by Entitlement ID for ties and purcha
           );
           yield* tx.insert(
             app.synza_entitlement,
-            { customerId, purchaseId, featureId, limit: BigInt(max), balance: BigInt(max) },
+            {
+              synzaCustomerId,
+              purchaseId,
+              synzaFeatureId,
+              limit: BigInt(max),
+              balance: BigInt(max),
+            },
             { id },
           );
         }
@@ -286,11 +297,11 @@ it.effect("rejects a grant linked to another Customer's assignment without deduc
   Effect.gen(function* () {
     const db = yield* setup;
     const [credit] = yield* db.all(app.synza_feature.where({ featureId: "credits" }));
-    const [grant] = yield* db.all(app.synza_entitlement.where({ featureId: credit.id }));
+    const [grant] = yield* db.all(app.synza_entitlement.where({ synzaFeatureId: credit.id }));
     yield* db.serializableTransaction((tx) =>
       Effect.gen(function* () {
         const other = yield* tx.insert(app.synza_customer, { customerId: "other" });
-        yield* tx.update(app.synza_entitlement, grant.id, { customerId: other.id });
+        yield* tx.update(app.synza_entitlement, grant.id, { synzaCustomerId: other.id });
       }),
     );
     const foreign = yield* check(
@@ -301,7 +312,7 @@ it.effect("rejects a grant linked to another Customer's assignment without deduc
     const expected = {
       _tag: "InvalidEntitlementSource",
       entitlementId: grant.id,
-      field: "customerId",
+      field: "synzaCustomerId",
     } as const;
     const checkError = yield* Effect.flip(check({ db, tables: app, plans: [] }, target));
     const reportError = yield* Effect.flip(report({ db, tables: app, plans: [] }, target));
@@ -364,7 +375,7 @@ for (const defect of ["missing inclusion", "duplicate inclusion"]) {
           else
             yield* tx.insert(app.synza_plan_feature, {
               planVersionId,
-              featureId: inclusion.featureId,
+              synzaFeatureId: inclusion.synzaFeatureId,
               limit: 10n,
               resetInterval: "day",
             });
@@ -452,7 +463,7 @@ it.effect(
     Effect.gen(function* () {
       const db = yield* setup;
       const [credit] = yield* db.all(app.synza_feature.where({ featureId: "credits" }));
-      const [row] = yield* db.all(app.synza_entitlement.where({ featureId: credit.id }));
+      const [row] = yield* db.all(app.synza_entitlement.where({ synzaFeatureId: credit.id }));
       assert.isNotNull(row.subscriptionId);
       const subscriptionId = row.subscriptionId;
       const future = { balance: 4n, nextResetAt: new Date(2 * 86400000) };
@@ -472,7 +483,9 @@ it.effect(
       yield* eligibility("ineligible");
       const ineligibleReport = yield* spend;
       assert.deepStrictEqual(ineligibleReport, { success: false, consumed: 0n });
-      const entitlements = yield* db.all(app.synza_entitlement.where({ featureId: credit.id }));
+      const entitlements = yield* db.all(
+        app.synza_entitlement.where({ synzaFeatureId: credit.id }),
+      );
       assert.deepStrictEqual(entitlements, [{ ...row, ...future }]);
       yield* TestClock.adjust("1 day");
       yield* eligibility("eligible");

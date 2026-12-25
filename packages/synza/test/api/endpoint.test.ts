@@ -35,7 +35,7 @@ it.effect("passes the persisted Customer to the command after accepting initial 
         });
         const grants = yield* db.all(app.synza_entitlement);
         assert.lengthOf(grants, 1);
-        assert.include(grants[0], { customerId: customers[0].id, balance: 10n });
+        assert.include(grants[0], { synzaCustomerId: customers[0].id, balance: 10n });
         return { purchaseId, status: "accepted", paymentUrl: null } as const;
       }),
     });

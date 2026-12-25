@@ -38,11 +38,11 @@ it.effect("a duplicate purchased allocation cannot increase access or fund a ded
     const db = yield* database;
     const catalog = prepareCatalog([pack], "usd");
     const { planVersionId } = yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
-    const { id: customerId } = yield* saveCustomer(db, app, { id: "org" });
+    const { id: synzaCustomerId } = yield* saveCustomer(db, app, { id: "org" });
     yield* billingTransaction(db, (tx) =>
       Effect.gen(function* () {
         const purchase = yield* tx.insert(app.synza_purchase, {
-          customerId,
+          synzaCustomerId,
           planVersionId,
           quantity: 1n,
           interaction: "interactive",
@@ -73,7 +73,7 @@ it.effect("a duplicate purchased allocation cannot increase access or fund a ded
       yield* Effect.flip(getCustomer(customers, { id: "org" })),
       yield* Effect.flip(listCustomers(customers)),
     ]) {
-      assert.include(error, { _tag: "InvalidEntitlementSource", field: "featureId" });
+      assert.include(error, { _tag: "InvalidEntitlementSource", field: "synzaFeatureId" });
       assert.ok("entitlementId" in error);
       assert.include([id, copy.id], error.entitlementId);
     }
@@ -89,11 +89,11 @@ it.effect("a competing deduction changes recurring-only funding to mixed funding
     const [, version] = yield* Effect.forEach(catalog.entries, (entry) =>
       acceptVersion(left, app, entry, catalog.currency),
     );
-    const { id: customerId } = yield* saveCustomer(left, app, { id: "org" }, catalog);
+    const { id: synzaCustomerId } = yield* saveCustomer(left, app, { id: "org" }, catalog);
     yield* billingTransaction(left, (tx) =>
       Effect.gen(function* () {
         const purchase = yield* tx.insert(app.synza_purchase, {
-          customerId,
+          synzaCustomerId,
           planVersionId: version.planVersionId,
           quantity: 1n,
           interaction: "interactive",
@@ -150,11 +150,11 @@ it.effect(
       const db = yield* database;
       const catalog = prepareCatalog([pack], "usd");
       const { planVersionId } = yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
-      const { id: customerId } = yield* saveCustomer(db, app, { id: "org" });
+      const { id: synzaCustomerId } = yield* saveCustomer(db, app, { id: "org" });
       const terms = yield* billingTransaction(db, (tx) =>
         Effect.gen(function* () {
           const purchase = yield* tx.insert(app.synza_purchase, {
-            customerId,
+            synzaCustomerId,
             planVersionId,
             quantity: 2n,
             interaction: "interactive",
@@ -170,7 +170,7 @@ it.effect(
             tx,
             app,
             {
-              terms: { ...terms, quantity, amount: (terms.amount / terms.quantity) * quantity },
+              terms: { ...terms, quantity, totalAmountCents: terms.unitAmountCents * quantity },
               state: { status: "settled" },
               record: () => Effect.void,
             },
@@ -194,19 +194,23 @@ it.effect("a duplicate inclusion rolls back activation and all grants", () =>
     const db = yield* database;
     const catalog = prepareCatalog([free], "usd");
     const { planVersionId } = yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
-    yield* billingTransaction(db, (tx) =>
+    const duplicate = yield* billingTransaction(db, (tx) =>
       Effect.gen(function* () {
         const [term] = yield* tx.all(app.synza_plan_feature.where({ planVersionId }));
-        yield* tx.insert(app.synza_plan_feature, {
+        return yield* tx.insert(app.synza_plan_feature, {
           planVersionId,
-          featureId: term.featureId,
+          synzaFeatureId: term.synzaFeatureId,
           limit: term.limit,
           resetInterval: term.resetInterval,
         });
       }),
     );
     const error = yield* Effect.flip(saveCustomer(db, app, { id: "org" }, catalog));
-    assert.include(error, { _tag: "InvalidGrant", planVersionId });
+    assert.include(error, {
+      _tag: "InvalidGrant",
+      planVersionId,
+      synzaFeatureId: duplicate.synzaFeatureId,
+    });
     assert.isEmpty(yield* db.all(app.synza_customer));
     assert.isEmpty(yield* db.all(app.synza_subscription));
     assert.isEmpty(yield* db.all(app.synza_entitlement));
@@ -228,10 +232,10 @@ for (const offer of [free, pack]) {
       );
       const recurring = offer === free;
       const reservePurchase = Effect.gen(function* () {
-        const { id: customerId } = yield* saveCustomer(left, app, { id: "org" });
+        const { id: synzaCustomerId } = yield* saveCustomer(left, app, { id: "org" });
         return yield* billingTransaction(left, (tx) =>
           tx.insert(app.synza_purchase, {
-            customerId,
+            synzaCustomerId,
             planVersionId,
             quantity: 2n,
             interaction: "interactive",
@@ -261,7 +265,7 @@ for (const offer of [free, pack]) {
       const winner = Effect.gen(function* () {
         yield* accept(right);
         for (const row of yield* right.all(app.synza_entitlement))
-          acceptedIds.set(row.featureId, row.id);
+          acceptedIds.set(row.synzaFeatureId, row.id);
         assert.deepStrictEqual(
           yield* report(
             { db: right, tables: app, plans: [] },
@@ -271,16 +275,19 @@ for (const offer of [free, pack]) {
         );
       });
       yield* accept(beforeFirstCommit(left, winner));
-      const { id, customerId } =
+      const { id, synzaCustomerId } =
         reserved ?? Option.getOrThrow(yield* left.one(app.synza_subscription));
       assert.lengthOf(yield* left.all(app.synza_customer), 1);
       assert.lengthOf(yield* left.all(app.synza_subscription), recurring ? 1 : 0);
       const grants = yield* left.all(app.synza_entitlement.include({ feature: true }));
       assert.lengthOf(grants, 2);
-      assert.deepStrictEqual(new Map(grants.map((row) => [row.featureId, row.id])), acceptedIds);
+      assert.deepStrictEqual(
+        new Map(grants.map((row) => [row.synzaFeatureId, row.id])),
+        acceptedIds,
+      );
       for (const row of grants)
         assert.include(row, {
-          customerId,
+          synzaCustomerId,
           subscriptionId: recurring ? id : null,
           purchaseId: recurring ? null : id,
         });

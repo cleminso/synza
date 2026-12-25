@@ -7,7 +7,7 @@ import type { CheckoutDestinations } from "#api/destinations.ts";
 import { SynzaError } from "#api/error.ts";
 import { defineEndpoint } from "#api/http.ts";
 import { decode, defineOperation } from "#api/operation.ts";
-import { requireCustomerId } from "#customer/read.ts";
+import { requireSynzaCustomerId } from "#customer/read.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 import type { BillingContext } from "#setup/context.ts";
 
@@ -29,26 +29,26 @@ export const addPaymentMethod = Object.assign(
   defineOperation(decode(prepare))(
     Effect.fn("addPaymentMethod")(function* (ctx: BillingContext, input: AddPaymentMethodInput) {
       const approved = yield* approveCheckout(ctx.destinations, input);
-      return yield* openSetup(ctx, input.customerId, approved);
+      return yield* openSetup(ctx, input, approved);
     }),
   ),
   defineEndpoint({
     command: commands.addPaymentMethod,
     input: decode(prepareRequest),
     execute: (ctx, input, { caller, destinations }) =>
-      openSetup(ctx, input.customerId, destinations, caller.customer.id),
+      openSetup(ctx, input, destinations, caller.customer.id),
   }),
 );
 
 const openSetup = Effect.fnUntraced(function* (
   ctx: BillingContext,
-  customerId: string,
+  input: AddPaymentMethodInput,
   approved: Option.Option<CheckoutDestinations>,
-  nativeId?: string,
+  synzaCustomerId?: string,
 ) {
   if (Option.isNone(approved)) return yield* Effect.fail(new SynzaError("INVALID_INPUT"));
-  const owner = yield* linkedCustomer(ctx, customerId, nativeId);
-  const url = yield* ctx.provider.customer.preparePaymentMethod(owner, approved.value);
+  const providerCustomerId = yield* linkedCustomer(ctx, input, synzaCustomerId);
+  const url = yield* ctx.provider.customer.preparePaymentMethod(providerCustomerId, approved.value);
   return { url };
 });
 
@@ -77,24 +77,27 @@ export const setDefaultPaymentMethod = Object.assign(
 function selectDefault(
   ctx: BillingContext,
   input: SetDefaultPaymentMethodInput,
-  nativeId?: string,
+  synzaCustomerId?: string,
 ) {
   return Effect.gen(function* () {
-    const owner = yield* linkedCustomer(ctx, input.customerId, nativeId);
-    yield* ctx.provider.customer.setDefaultPaymentMethod(owner, input.paymentMethodId);
+    const providerCustomerId = yield* linkedCustomer(ctx, input, synzaCustomerId);
+    yield* ctx.provider.customer.setDefaultPaymentMethod(providerCustomerId, input.paymentMethodId);
     return { status: "accepted" } as const;
   });
 }
 
 // @lat: [[customerLifecycle#Provider association]]
-function linkedCustomer(ctx: BillingContext, customerId: string, nativeId?: string) {
-  let bound = nativeId;
+function linkedCustomer(
+  ctx: BillingContext,
+  { customerId }: AddPaymentMethodInput | SetDefaultPaymentMethodInput,
+  synzaCustomerId?: string,
+) {
   return billingTransaction(ctx.db, (tx) =>
     Effect.gen(function* () {
-      bound ??= yield* requireCustomerId(tx, ctx.tables, customerId);
-      const link = yield* ctx.provider.customer.readAssociation(tx, bound);
+      synzaCustomerId ??= yield* requireSynzaCustomerId(tx, ctx.tables, customerId);
+      const link = yield* ctx.provider.customer.readAssociation(tx, synzaCustomerId);
       if (Option.isNone(link)) return yield* Effect.fail(new SynzaError("NOT_FOUND"));
-      return link.value.providerId;
+      return link.value.providerCustomerId;
     }),
   );
 }

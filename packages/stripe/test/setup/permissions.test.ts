@@ -55,7 +55,7 @@ it("allows host data but hides billing records and rejects native billing writes
       .wait(global);
     const removed = await db.insert(customers, { customerId: "deleted" }).wait(global);
     const link = await db
-      .insert(links, { customerId: customer.id, stripeCustomerId: "cus_org" })
+      .insert(links, { synzaCustomerId: customer.id, stripeCustomerId: "cus_org" })
       .wait(global);
     const note = await db.insert(app.notes, { text: "public" }).wait(global);
     const history = app.$history.synza_customer.where({ id: customer.id });

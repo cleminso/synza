@@ -56,9 +56,9 @@ export const subscriptionSummaries = Effect.fnUntraced(function* (
       intervalCount: row.billingIntervalCount,
       cancellationScheduledFor: assigned ? row.accessEndsAt : null,
     };
-    const group = summaries.get(row.customerId);
+    const group = summaries.get(row.synzaCustomerId);
     if (group) group.push(summary);
-    else summaries.set(row.customerId, [summary]);
+    else summaries.set(row.synzaCustomerId, [summary]);
   }
   return summaries;
 });

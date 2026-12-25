@@ -49,7 +49,7 @@ export const notifyCustomer = Effect.fnUntraced(function* (
     readonly on?: Handlers | undefined;
     readonly provider: { readonly subscription: { readonly observations: Observations } };
   },
-  id: string,
+  synzaCustomerId: string,
 ) {
   const { db, tables, on } = ctx;
   if (!on?.["customer.updated"] && !on?.["*"]) return;
@@ -57,7 +57,7 @@ export const notifyCustomer = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       const owner = yield* tx.one(
         tables.synza_customer
-          .where({ id })
+          .where({ id: synzaCustomerId })
           .select("customerId")
           .include({ subscriptions: currentSelections(tables) }),
       );
@@ -67,7 +67,10 @@ export const notifyCustomer = Effect.fnUntraced(function* (
         tx,
         ctx.provider.subscription.observations,
       );
-      return { customerId: owner.value.customerId, subscriptions: summaries.get(id) ?? [] };
+      return {
+        customerId: owner.value.customerId,
+        subscriptions: summaries.get(synzaCustomerId) ?? [],
+      };
     }),
   ).pipe(Effect.catch(() => Effect.logWarning("Customer notification read failed")));
   if (payload) yield* notify(on, { name: "customer.updated", payload });

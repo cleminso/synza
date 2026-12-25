@@ -3,7 +3,7 @@ import { Effect } from "effect";
 
 import { defineOperation } from "#api/operation.ts";
 import { pageResult, readPage } from "#api/pagination.ts";
-import { requireCustomerId } from "#customer/read.ts";
+import { requireSynzaCustomerId } from "#customer/read.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 import type { BillingContext } from "#setup/context.ts";
 
@@ -15,8 +15,8 @@ export const listPaymentMethods = defineOperation(readPage)((
   const { offset, limit } = page;
   return billingTransaction(db, (tx) =>
     Effect.gen(function* () {
-      const ownerId = yield* requireCustomerId(tx, tables, page.customerId);
-      const { data, total } = yield* provider.paymentMethods(tx, ownerId, limit, offset);
+      const synzaCustomerId = yield* requireSynzaCustomerId(tx, tables, page.customerId);
+      const { data, total } = yield* provider.paymentMethods(tx, synzaCustomerId, limit, offset);
       return pageResult(data, total, page);
     }),
   );

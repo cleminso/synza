@@ -20,21 +20,21 @@ export const readPriceMappings = Effect.fnUntraced(function* (
       billingInterval: interval,
       billingIntervalCount: count,
       stripeProductId: productId,
-      stripePriceId: priceId,
+      stripePriceId,
     } = row;
 
     if (!productId.trim() || productId !== rows[0].stripeProductId)
       return yield* conflict("stripeProductId");
-    if (!priceId.trim()) return yield* conflict("stripePriceId");
+    if (!stripePriceId.trim()) return yield* conflict("stripePriceId");
     if (storedReference(mappings, interval, count))
       return yield* conflict("duplicate billing cycle");
 
     if (interval === "once") {
       if (count !== null) return yield* conflict("billingIntervalCount");
-      mappings.push({ productId, priceId, interval });
+      mappings.push({ productId, providerPriceId: stripePriceId, interval });
     } else {
       if (!count || count < 1) return yield* conflict("billingIntervalCount");
-      mappings.push({ productId, priceId, interval, intervalCount: count });
+      mappings.push({ productId, providerPriceId: stripePriceId, interval, intervalCount: count });
     }
   }
 
@@ -55,7 +55,7 @@ export const acceptMapping = Effect.fnUntraced(function* (
 
   const existing = storedReference(current, mapping.interval, mapping.intervalCount ?? null);
   if (existing) {
-    if (existing.priceId !== mapping.priceId)
+    if (existing.providerPriceId !== mapping.providerPriceId)
       return yield* new PriceReferenceConflict({ planVersionId, field: "stripePriceId" });
     return;
   }
@@ -63,7 +63,7 @@ export const acceptMapping = Effect.fnUntraced(function* (
   yield* tx.insert(tables.synza_stripe_plan, {
     planVersionId,
     stripeProductId: productId,
-    stripePriceId: mapping.priceId,
+    stripePriceId: mapping.providerPriceId,
     billingInterval: mapping.interval,
     billingIntervalCount: mapping.intervalCount ?? null,
   });

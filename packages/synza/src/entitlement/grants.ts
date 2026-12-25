@@ -19,24 +19,24 @@ export const grantSubscription = Effect.fnUntraced(function* (
   activatedAt: Date,
   inclusions: readonly SynzaPlanFeature[],
 ) {
-  const { customerId, id: subscriptionId, planVersionId } = assignment;
+  const { synzaCustomerId, id: subscriptionId, planVersionId } = assignment;
   const seen = new Set<string>();
-  for (const { featureId, limit, resetInterval, planVersionId: version } of inclusions) {
+  for (const { synzaFeatureId, limit, resetInterval, planVersionId: version } of inclusions) {
     if (
       version !== planVersionId ||
-      seen.has(featureId) ||
+      seen.has(synzaFeatureId) ||
       (limit === null) !== (resetInterval === null) ||
       (limit !== null && !isValidMeteredLimit(limit))
     )
-      return yield* new InvalidGrant({ planVersionId, featureId });
-    seen.add(featureId);
+      return yield* new InvalidGrant({ planVersionId, synzaFeatureId });
+    seen.add(synzaFeatureId);
     const nextResetAt = resetInterval
       ? yield* Effect.fromResult(firstResetAt(activatedAt, resetInterval))
       : null;
     yield* tx.insert(tables.synza_entitlement, {
-      customerId,
+      synzaCustomerId,
       subscriptionId,
-      featureId,
+      synzaFeatureId,
       limit,
       balance: limit,
       resetInterval,
@@ -52,23 +52,23 @@ export const grantPurchase = Effect.fnUntraced(function* (
   terms: PurchaseTerms,
   inclusions: readonly SynzaPlanFeature[],
 ) {
-  const { customerId, purchaseId, planVersionId, quantity } = terms;
+  const { synzaCustomerId, purchaseId, planVersionId, quantity } = terms;
   const seen = new Set<string>();
   for (const inclusion of inclusions) {
-    const { featureId } = inclusion;
+    const { synzaFeatureId } = inclusion;
     const limit = purchaseLimit(inclusion.limit, quantity);
     if (
       inclusion.planVersionId !== planVersionId ||
-      seen.has(featureId) ||
+      seen.has(synzaFeatureId) ||
       inclusion.resetInterval !== null ||
       (limit !== null && !isValidMeteredLimit(limit))
     )
-      return yield* new InvalidGrant({ planVersionId, featureId });
-    seen.add(featureId);
+      return yield* new InvalidGrant({ planVersionId, synzaFeatureId });
+    seen.add(synzaFeatureId);
     yield* tx.insert(tables.synza_entitlement, {
-      customerId,
+      synzaCustomerId,
       purchaseId,
-      featureId,
+      synzaFeatureId,
       limit,
       balance: limit,
     });
@@ -77,7 +77,7 @@ export const grantPurchase = Effect.fnUntraced(function* (
 
 export class InvalidGrant extends Data.TaggedError("InvalidGrant")<{
   planVersionId: string;
-  featureId: string;
+  synzaFeatureId: string;
 }> {
   override readonly message =
     "Check the accepted Plan version for duplicate or invalid Feature terms.";

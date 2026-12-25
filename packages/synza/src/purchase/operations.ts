@@ -46,9 +46,9 @@ const executePurchase = Effect.fnUntraced(function* <A, E>(
   ctx: PurchaseContext<A, E>,
   input: PurchaseCommand,
   destinations: Destinations,
-  nativeId?: string,
+  synzaCustomerId?: string,
 ) {
-  const work = yield* preparePurchase(ctx, input, destinations, nativeId);
+  const work = yield* preparePurchase(ctx, input, destinations, synzaCustomerId);
   const { purchaseId } = work;
   if (work.kind === "accepted") return acceptedResult(purchaseId);
 
@@ -65,7 +65,7 @@ const preparePurchase = Effect.fnUntraced(function* <A, E>(
   ctx: PurchaseContext<A, E>,
   input: PurchaseCommand,
   destinations: Destinations,
-  nativeId?: string,
+  synzaCustomerId?: string,
 ) {
   const { db, tables, provider } = ctx;
   const { customerId, requestId, interaction = "interactive" } = input;
@@ -84,7 +84,7 @@ const preparePurchase = Effect.fnUntraced(function* <A, E>(
         customer,
         interaction,
         destinations,
-        amount: totalCents(offer.amountCents, quantity),
+        totalAmountCents: totalCents(offer.unitAmountCents, quantity),
       });
       if ("resolve" in selection)
         return { kind: "eligibility", offer, resolve: selection.resolve } as const;
@@ -108,15 +108,15 @@ const preparePurchase = Effect.fnUntraced(function* <A, E>(
     const customer = Option.getOrUndefined(
       yield* tx.one(tables.synza_customer.where({ customerId })),
     );
-    nativeId ??= customer?.id;
-    if (customer?.id !== nativeId) return yield* new ChangedCustomer({ customerId });
+    synzaCustomerId ??= customer?.id;
+    if (customer?.id !== synzaCustomerId) return yield* new ChangedCustomer({ customerId });
     if (!customer) return yield* new PurchaseResourceNotFound({ customerId });
 
     const { purchaseId, planId } = input;
     if (purchaseId || requestId) {
       const key = purchaseId ? { id: purchaseId } : { requestId };
       const existing = yield* tx.one(
-        tables.synza_purchase.where({ customerId: customer.id, ...key }),
+        tables.synza_purchase.where({ synzaCustomerId: customer.id, ...key }),
       );
       if (Option.isSome(existing))
         return yield* continuePurchase(tx, ctx, existing.value, input, quantity);
@@ -144,7 +144,7 @@ const preparePurchase = Effect.fnUntraced(function* <A, E>(
       return yield* new PaymentRequired({});
 
     const row = yield* tx.insert(tables.synza_purchase, {
-      customerId: customer.id,
+      synzaCustomerId: customer.id,
       requestId: requestId ?? null,
       planVersionId: offer.planVersionId,
       quantity,
@@ -158,7 +158,11 @@ const preparePurchase = Effect.fnUntraced(function* <A, E>(
       selection.route === "unavailable"
         ? Effect.fail(new PaymentRequired({ purchaseId }))
         : Effect.suspend(() =>
-            provider.purchase.pay(purchaseAgreement(row, planId, offer), selection, offer.priceId),
+            provider.purchase.pay(
+              purchaseAgreement(row, planId, offer),
+              selection,
+              offer.providerPriceId,
+            ),
           );
     return { kind: "payment", purchaseId, payment, inclusions: offer.inclusions } as const;
   }
@@ -265,12 +269,16 @@ type PurchaseContext<A, E> = Pick<BillingContext, "db" | "tables" | "catalog" | 
 type Destinations = Option.Option<CheckoutDestinations>;
 export type PaymentRoute =
   | { readonly route: "unavailable" }
-  | { readonly route: "direct"; readonly customerRef: string; readonly methodId: string }
-  | (CheckoutDestinations & { readonly route: "hosted"; readonly customerRef: string });
+  | {
+      readonly route: "direct";
+      readonly providerCustomerId: string;
+      readonly providerPaymentMethodId: string;
+    }
+  | (CheckoutDestinations & { readonly route: "hosted"; readonly providerCustomerId: string });
 type EligibilityRequest = {
   customer: SynzaCustomer;
   /** Commercial total in cents. */
-  amount: bigint;
+  totalAmountCents: bigint;
   interaction: SynzaPurchaseInteraction;
   destinations: Destinations;
 };
@@ -284,7 +292,7 @@ export interface PurchaseProvider<Action, E> {
   readonly pay: (
     terms: PurchaseTerms,
     route: Exclude<PaymentRoute, { route: "unavailable" }>,
-    priceId: string,
+    providerPriceId: string,
   ) => Effect.Effect<Payment<Action, E>, E>;
   /** Read local references in tx. The returned Effect runs outside tx and must not collect. */
   readonly inspect: (

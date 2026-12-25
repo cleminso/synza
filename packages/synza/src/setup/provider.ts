@@ -47,13 +47,13 @@ interface ProviderOperations<Action extends PaymentAction, E extends Failure> {
   readonly customer: CustomerProvider<E>;
   readonly invoices: (
     tx: JazzTransaction,
-    customerId: string,
+    synzaCustomerId: string,
     limit: number,
     offset: number,
   ) => Effect.Effect<{ readonly data: ReadonlyArray<InvoiceSummary>; readonly total: number }, E>;
   readonly paymentMethods: (
     tx: JazzTransaction,
-    customerId: string,
+    synzaCustomerId: string,
     limit: number,
     offset: number,
   ) => Effect.Effect<{ readonly data: PaymentMethodSummary[]; readonly total: number }, E>;
@@ -78,32 +78,32 @@ export interface SubscriptionOperations<Action, E> {
 
 export interface CustomerAssociation {
   readonly mappingId: string;
-  readonly providerId: string;
+  readonly providerCustomerId: string;
 }
 
 export interface CustomerDeletion<E> {
   readonly readAssociation: (
     tx: JazzTransaction,
-    customerId: string,
+    synzaCustomerId: string,
   ) => Effect.Effect<Option.Option<CustomerAssociation>, E>;
-  readonly deleteRemote: (providerId: string) => Effect.Effect<void, E>;
+  readonly deleteRemote: (providerCustomerId: string) => Effect.Effect<void, E>;
   readonly removeRecords: (
     tx: JazzTransaction,
-    customerId: string,
+    synzaCustomerId: string,
     association: Option.Option<CustomerAssociation>,
     purchaseIds: readonly string[],
   ) => Effect.Effect<void, E>;
 }
 
 export interface CustomerProvider<E extends Failure = Failure> extends CustomerDeletion<E> {
-  readonly openPortal: (providerId: string, returnUrl: string) => Effect.Effect<string, E>;
+  readonly openPortal: (providerCustomerId: string, returnUrl: string) => Effect.Effect<string, E>;
   readonly preparePaymentMethod: (
-    providerId: string,
+    providerCustomerId: string,
     destinations: CheckoutDestinations,
   ) => Effect.Effect<string, E>;
   readonly setDefaultPaymentMethod: (
-    providerId: string,
-    paymentMethodId: string,
+    providerCustomerId: string,
+    providerPaymentMethodId: string,
   ) => Effect.Effect<void, E>;
   readonly associate: (customer: SynzaCustomer) => Effect.Effect<CustomerAssociation, E>;
   readonly sync: (customer: SynzaCustomer) => Effect.Effect<void, E>;

@@ -30,10 +30,10 @@ it.effect("never reports a partial applied billing cycle on Get or List", () =>
     const paid = plan({ id: "pro", prices: [{ amount: 2, interval: "month" }] });
     const catalog = prepareCatalog([paid], "usd");
     const { planVersionId } = yield* acceptVersion(db, app, catalog.entries[0], catalog.currency);
-    const { id: customerId } = yield* saveCustomer(db, app, { id: "org" });
+    const { id: synzaCustomerId } = yield* saveCustomer(db, app, { id: "org" });
     const row = yield* db.serializableTransaction((tx) =>
       tx.insert(app.synza_subscription, {
-        customerId,
+        synzaCustomerId,
         planVersionId,
         phase: "accepted",
         activatedAt: new Date(0),
@@ -126,7 +126,7 @@ it.effect("filters on current assignments before counting and paging by public I
     assert.strictEqual(page.total, 3);
     assert.isTrue(page.hasMore);
     const [org] = yield* db.all(app.synza_customer.where({ customerId: "m" }));
-    const [grant] = yield* db.all(app.synza_entitlement.where({ customerId: org.id }));
+    const [grant] = yield* db.all(app.synza_entitlement.where({ synzaCustomerId: org.id }));
     yield* db.serializableTransaction((tx) =>
       tx.update(app.synza_entitlement, grant.id, { balance: 2n }),
     );
@@ -167,12 +167,12 @@ it.effect("filters on assigned Plans even when ineligible, not scheduled or pend
     const [source, future, pending] = yield* Effect.forEach(catalog.entries, (entry) =>
       acceptVersion(db, app, entry, catalog.currency),
     );
-    const { id: customerId } = yield* saveCustomer(db, app, { id: "org" });
+    const { id: synzaCustomerId } = yield* saveCustomer(db, app, { id: "org" });
     const cutoff = new Date(3600000);
     yield* db.serializableTransaction((tx) =>
       Effect.gen(function* () {
         const assignment = yield* tx.insert(app.synza_subscription, {
-          customerId,
+          synzaCustomerId,
           phase: "accepted",
           eligibility: "ineligible",
           activatedAt: new Date(0),
@@ -182,14 +182,14 @@ it.effect("filters on assigned Plans even when ineligible, not scheduled or pend
           billingIntervalCount: 1,
         });
         yield* tx.insert(app.synza_subscription, {
-          customerId,
+          synzaCustomerId,
           phase: "scheduled",
           sourceAssignmentId: assignment.id,
           planVersionId: future.planVersionId,
           boundaryAt: cutoff,
         });
         yield* tx.insert(app.synza_subscription, {
-          customerId,
+          synzaCustomerId,
           phase: "pending",
           planVersionId: pending.planVersionId,
           billingInterval: "month",

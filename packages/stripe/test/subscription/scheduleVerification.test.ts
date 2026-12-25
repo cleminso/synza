@@ -15,7 +15,7 @@ const start = Date.UTC(2024, 0, 29, 12) / 1000;
 const target = {
   row: { id: "next" },
   price: {
-    priceId: "price_next",
+    providerPriceId: "price_next",
     currency: "usd",
     interval: "year",
     intervalCount: 1,
@@ -90,7 +90,7 @@ function fixture() {
 // @lat: [[stripe#Subscription operations]]
 it("requires a complete automatic collection with one matching item", () => {
   const { sub } = fixture();
-  const terms = { priceId: "price_now", currency: "usd" };
+  const terms = { providerPriceId: "price_now", currency: "usd" } as const;
   const item = sub.items.data[0]!;
   expect(singleItem(sub, terms)).toBe(item);
   expect(singleItem(sub, target.price)).toBeUndefined();
@@ -204,7 +204,7 @@ it("requires one full target cycle, including leap day adjustment", () => {
   expect(matchesFuture({ ...owned, endBehavior: "cancel" }, target, boundary)).toBe(false);
   expect(matchesFuture(owned, { ...target, row: { id: "other" } }, boundary)).toBe(false);
   for (const change of [
-    { priceId: "price_other" },
+    { providerPriceId: "price_other" },
     { intervalCount: 2 },
     { currency: "eur" },
   ] as const) {

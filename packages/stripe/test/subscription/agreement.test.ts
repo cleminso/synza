@@ -30,12 +30,12 @@ const startPaid = Effect.gen(function* () {
   // Align Core's test clock with the assignment created by the Promise API.
   yield* TestClock.adjust(paid.activatedAt.getTime());
   const accept = (
-    facts: Omit<AgreementFacts, "customerId" | "assignmentId">,
+    facts: Omit<AgreementFacts, "synzaCustomerId" | "assignmentId">,
     catalog = prepareCatalog([free], "usd"),
   ) =>
     db.serializableTransaction((tx) =>
       acceptAgreement({ tables: app, catalog }, tx, {
-        customerId: paid.customerId,
+        synzaCustomerId: paid.synzaCustomerId,
         assignmentId: paid.id,
         ...facts,
       }),
@@ -105,7 +105,7 @@ it.effect(
         );
       assert.deepStrictEqual(yield* confirm(version.id), {
         outcome: "scheduled",
-        changed: paid.customerId,
+        changed: paid.synzaCustomerId,
       });
       const scheduled = db.all(app.synza_subscription.where({ phase: "scheduled" }));
       const [target] = yield* scheduled;
@@ -246,7 +246,7 @@ it.effect(
       const reserve = (planVersionId: string) =>
         db.serializableTransaction((tx) =>
           tx.insert(app.synza_subscription, {
-            customerId: paid.customerId,
+            synzaCustomerId: paid.synzaCustomerId,
             sourceAssignmentId: paid.id,
             planVersionId,
             phase: "pending",
@@ -314,7 +314,7 @@ it.effect(
       const fresh = after.filter((row) => row.subscriptionId === selected.id);
       assert.lengthOf(fresh, 1);
       assert.deepInclude(fresh[0], {
-        featureId: history.find((row) => row.subscriptionId === paid.id)?.featureId,
+        synzaFeatureId: history.find((row) => row.subscriptionId === paid.id)?.synzaFeatureId,
         limit: 10n,
         balance: 9n,
       });

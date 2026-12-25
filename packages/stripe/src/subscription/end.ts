@@ -60,7 +60,7 @@ const end = Effect.fnUntraced(function* (
   const work = yield* billingTransaction(ctx.db, (tx) =>
     Effect.gen(function* () {
       const binding = yield* readAgreement(ctx, tx, request.source);
-      if (!binding) return yield* new SubscriptionConflict({ selectionId: request.source.id });
+      if (!binding) return yield* new SubscriptionConflict({ assignmentId: request.source.id });
       const pending = binding.mutation;
       const unresolved = pending?.action === "attach" ? "unknown" : pending?.action;
       const admission = yield* admitEnd(request, binding.currentAssignment, unresolved);
@@ -98,7 +98,7 @@ const end = Effect.fnUntraced(function* (
     const failure =
       terms._tag === "Failure"
         ? terms.failure
-        : new SubscriptionConflict({ selectionId: source.id });
+        : new SubscriptionConflict({ assignmentId: source.id });
     return yield* failedRenewal(ctx, observed, Cause.fail(failure), anchor);
   }
   const schedule = terms.success;
@@ -211,7 +211,7 @@ const end = Effect.fnUntraced(function* (
   ): Effect.Effect<EndReservation, StripeFailure> {
     return Effect.gen(function* () {
       if ((sub.schedule && !owned) || current.cutoff === undefined)
-        return yield* new SubscriptionConflict({ selectionId: request.source.id });
+        return yield* new SubscriptionConflict({ assignmentId: request.source.id });
       const successor = yield* reserveEnd(ctx, tx, request, row.currentAssignment);
       // A retry of End on an applied target must never become a source withdrawal.
       const appliedId = applied?.change.target.row.id;
@@ -275,7 +275,7 @@ const dispatchEnd = Effect.fnUntraced(function* (
   form: "clear" | "resume" | "end",
 ): Effect.fn.Return<EndResult, StripeFailure> {
   const cancel = request.action === "cancel";
-  const conflict = new SubscriptionConflict({ selectionId: request.source.id });
+  const conflict = new SubscriptionConflict({ assignmentId: request.source.id });
   if (owned) {
     const params = scheduleUpdate(owned.current, request.action);
     const result = yield* updateSchedule(ctx.stripe, owned.id, params, reserved.key);

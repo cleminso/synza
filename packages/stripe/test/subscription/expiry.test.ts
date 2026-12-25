@@ -28,7 +28,7 @@ it("rolls back a recovered creation Invoice link when completion fails", async (
     const [original] = await observer.all(links);
     expect(original).toMatchObject({
       stripeSubscriptionId: subscription.id,
-      stripeInvoiceId: null,
+      stripeStartInvoiceId: null,
     });
     const rejection = new JazzError({ operation: "insert", cause: "receipt rejected" });
     const database: JazzDb = {
@@ -45,7 +45,7 @@ it("rolls back a recovered creation Invoice link when completion fails", async (
               )
                 return tx.one(links.where({ id: original.id })).pipe(
                   Effect.flatMap((row) => {
-                    expect(Option.getOrThrow(row).stripeInvoiceId).toBe(invoice.id);
+                    expect(Option.getOrThrow(row).stripeStartInvoiceId).toBe(invoice.id);
                     return Effect.fail(rejection);
                   }),
                 );
@@ -64,7 +64,7 @@ it("rolls back a recovered creation Invoice link when completion fails", async (
       { status: "failed", processedAt: null },
     ]);
     expect((await billing.handler(send())).status).toBe(204);
-    expect(await observer.all(links)).toEqual([{ ...original, stripeInvoiceId: invoice.id }]);
+    expect(await observer.all(links)).toEqual([{ ...original, stripeStartInvoiceId: invoice.id }]);
     expect(await observer.all(app.synza_stripe_webhook_event)).toMatchObject([
       { status: "processed", attemptCount: 2, lastFailureCode: null },
     ]);
@@ -116,7 +116,7 @@ it.each([direct, input])(
         {
           currentAssignmentId: next.id,
           stripeSubscriptionId: "sub_next",
-          stripeInvoiceId: "in_next",
+          stripeStartInvoiceId: "in_next",
         },
       ]);
       expect((await billing.check(usage)).balance).toEqual({ remaining: 200n });

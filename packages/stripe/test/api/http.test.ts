@@ -441,9 +441,9 @@ it.each(["read", "delete", "replace"])(
         expect(owners).toMatchObject([{ customerId: customer.id, name: "Replacement" }]);
         expect(owners[0].id).not.toBe(originalId);
         const assignments = await observer.all(app.synza_subscription);
-        expect(assignments).toMatchObject([{ customerId: owners[0].id, phase: "accepted" }]);
+        expect(assignments).toMatchObject([{ synzaCustomerId: owners[0].id, phase: "accepted" }]);
         expect(await observer.all(app.synza_entitlement)).toMatchObject([
-          { customerId: owners[0].id, subscriptionId: assignments[0].id, balance: 10n },
+          { synzaCustomerId: owners[0].id, subscriptionId: assignments[0].id, balance: 10n },
         ]);
         expect(calls).toEqual([]);
         return;

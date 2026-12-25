@@ -25,7 +25,7 @@ export const resolvePaymentResource = Effect.fnUntraced(function* (
   source?: PaymentSource,
 ) {
   const { purchaseId, route } = payment.terms;
-  if (!validId(payment.customerRef)) return yield* mismatch(payment, "customer");
+  if (!validId(payment.stripeCustomerId)) return yield* mismatch(payment, "customer");
   if (source?.session || (route === "direct" && source?.intent)) return source;
   const intentId = source?.intentId ?? payment.intentId;
   const sessionId = payment.sessionId;
@@ -48,7 +48,7 @@ export const resolvePaymentResource = Effect.fnUntraced(function* (
     ? yield* retrieveSession(client, sessionId)
     : yield* findSession(
         client,
-        intentId ? { intentId } : { purchaseId, customer: payment.customerRef },
+        intentId ? { intentId } : { purchaseId, stripeCustomerId: payment.stripeCustomerId },
       );
   if (!session) return yield* new PaymentNotLocated({ purchaseId });
   return { ...source, session, sessionId, intentId };
@@ -108,7 +108,7 @@ export const discoverPaymentOrigin = Effect.fnUntraced(function* (
 
 const findSession = Effect.fnUntraced(function* (
   client: Stripe,
-  reference: { purchaseId: string; customer: string } | { intentId: string },
+  reference: { purchaseId: string; stripeCustomerId: string } | { intentId: string },
 ) {
   const key = "intentId" in reference ? reference.intentId : reference.purchaseId;
   const page = yield* read(key, "checkout.sessions.list", () =>
@@ -116,7 +116,7 @@ const findSession = Effect.fnUntraced(function* (
       {
         ...("intentId" in reference
           ? { payment_intent: reference.intentId }
-          : { customer: reference.customer }),
+          : { customer: reference.stripeCustomerId }),
         limit: 100,
         expand: ["data.line_items"],
       },
@@ -148,7 +148,7 @@ const findSession = Effect.fnUntraced(function* (
 const findIntent = Effect.fnUntraced(function* (client: Stripe, payment: StripePayment) {
   const { purchaseId } = payment.terms;
   const page = yield* read(purchaseId, "paymentIntents.list", () =>
-    client.paymentIntents.list({ customer: payment.customerRef, limit: 100 }, options),
+    client.paymentIntents.list({ customer: payment.stripeCustomerId, limit: 100 }, options),
   );
   if (!validPage(page)) return yield* invalidResponse(purchaseId, "PaymentIntents");
   const matches = page.data.filter((row) => row?.metadata?.synza_purchase_id === purchaseId);

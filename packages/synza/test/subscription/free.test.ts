@@ -160,7 +160,7 @@ it.effect("never replaces unfinished paid work with Free", () =>
     for (const phase of ["pending", "scheduled"] as const) {
       const row = yield* db.serializableTransaction((tx) =>
         tx.insert(app.synza_subscription, {
-          customerId: customer.id,
+          synzaCustomerId: customer.id,
           planVersionId: version.id,
           phase,
           billingInterval: "month",

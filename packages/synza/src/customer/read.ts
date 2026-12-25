@@ -68,10 +68,10 @@ export const listCustomers = defineOperation((input: CustomerQuery = {}) => deco
               phase: "accepted",
               endedAt: null,
             })
-            .select("customerId"),
+            .select("synzaCustomerId"),
         );
         if (!current.length) return empty;
-        query = query.where({ id: { in: current.map((row) => row.customerId) } });
+        query = query.where({ id: { in: current.map((row) => row.synzaCustomerId) } });
       }
       // Jazz has no aggregate count. Keep full profiles limited to the requested page.
       const { length: total } = yield* tx.all(query.select("id"));
@@ -122,7 +122,7 @@ export function readSubscriptionOwner(
   return tx.one(tables.synza_customer.where(where).select("id").include({ subscriptions }));
 }
 
-export const requireCustomerId = Effect.fnUntraced(function* (
+export const requireSynzaCustomerId = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: Pick<ReadTables, "synza_customer">,
   customerId: string,
@@ -142,14 +142,14 @@ const summaries = Effect.fnUntraced(function* (
   observations: Observations,
 ) {
   const now = yield* DateTime.nowAsDate;
-  const ids = customers.map((row) => row.id);
+  const synzaCustomerIds = customers.map((row) => row.id);
   const rows = yield* tx.all(
     currentSelections(tables)
-      .where({ customerId: { in: ids } })
+      .where({ synzaCustomerId: { in: synzaCustomerIds } })
       .include({ allocations: true }),
   );
   const subscriptions = yield* subscriptionSummaries(rows, tx, observations);
-  const balances = yield* entitlementSummaries(tx, tables, ids, rows, now);
+  const balances = yield* entitlementSummaries(tx, tables, synzaCustomerIds, rows, now);
   const results: CustomerSummary[] = [];
   for (const customer of customers) {
     const profile = yield* publicCustomer(customer);

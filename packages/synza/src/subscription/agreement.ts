@@ -20,7 +20,7 @@ export interface AgreementEvidence {
 }
 
 export interface AgreementFacts {
-  readonly customerId: string;
+  readonly synzaCustomerId: string;
   readonly assignmentId: string;
   readonly condition?: AgreementEvidence["condition"] | undefined;
   readonly cutoff?: Date | null | undefined;
@@ -41,7 +41,7 @@ export function independentFacts(
   const earlier = cutoff && (!source.accessEndsAt || cutoff < source.accessEndsAt);
   if (!terminated && condition !== "restricted" && !earlier) return;
   return {
-    customerId: source.customerId,
+    synzaCustomerId: source.synzaCustomerId,
     assignmentId: source.id,
     terminated,
     cutoff: earlier ? cutoff : undefined,
@@ -56,18 +56,20 @@ export const acceptAgreement = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   facts: AgreementFacts,
 ) {
-  const position = yield* readAgreement(ctx, tx, facts.customerId, facts.assignmentId);
-  if (!position) return yield* new SubscriptionConflict({ selectionId: facts.assignmentId });
+  const position = yield* readAgreement(ctx, tx, facts.synzaCustomerId, facts.assignmentId);
+  if (!position) return yield* new SubscriptionConflict({ assignmentId: facts.assignmentId });
   return yield* applyAgreement(ctx, tx, facts, position, yield* DateTime.nowAsDate);
 });
 
 export const readAgreement = Effect.fnUntraced(function* (
   { tables }: Pick<Context, "tables">,
   tx: JazzTransaction,
-  customerId: string,
+  synzaCustomerId: string,
   assignmentId: string,
 ) {
-  const owner = Option.getOrUndefined(yield* readSubscriptionOwner(tx, tables, { id: customerId }));
+  const owner = Option.getOrUndefined(
+    yield* readSubscriptionOwner(tx, tables, { id: synzaCustomerId }),
+  );
   if (!owner) return;
   const rows = owner.subscriptions;
   const current = rows.find((row) => row.id === assignmentId);
@@ -88,13 +90,13 @@ export const applyAgreement = Effect.fnUntraced(function* (
 ) {
   const { tables } = ctx;
   const { current: source } = position;
-  const { customerId, assignmentId } = facts;
-  const conflict = new SubscriptionConflict({ selectionId: assignmentId });
+  const { synzaCustomerId, assignmentId } = facts;
+  const conflict = new SubscriptionConflict({ assignmentId });
   if (!source) {
     const original = Option.getOrUndefined(
       yield* tx.one(
         tables.synza_subscription
-          .where({ id: assignmentId, customerId, phase: "accepted" })
+          .where({ id: assignmentId, synzaCustomerId, phase: "accepted" })
           .select("endedAt", "billingInterval"),
       ),
     );
@@ -116,7 +118,7 @@ export const applyAgreement = Effect.fnUntraced(function* (
   if (withdrawn) yield* tx.update(tables.synza_subscription, withdrawn.id, { phase: "closed" });
 
   const activity = {
-    customerId,
+    synzaCustomerId,
     subscriptionId: assignmentId,
     planVersionId: source.planVersionId,
     recordedAt: now,
@@ -148,7 +150,7 @@ export const applyAgreement = Effect.fnUntraced(function* (
 
   if (facts.terminated) {
     yield* terminate(ctx, tx, position, source, target, now);
-    return { changed: customerId };
+    return { changed: synzaCustomerId };
   }
 
   const moved = cutoff?.getTime() !== source.accessEndsAt?.getTime();
@@ -195,7 +197,7 @@ export const applyAgreement = Effect.fnUntraced(function* (
       eligibility,
       accessEndsAt: cutoff,
     });
-  return { changed: transition || moved || selected || cleared ? customerId : undefined };
+  return { changed: transition || moved || selected || cleared ? synzaCustomerId : undefined };
 });
 
 // @lat: [[subscription#Cancel and move to Free]]
@@ -205,7 +207,7 @@ function resolveSuccessor(
   cutoff: Date | null,
   { assignmentId, clearChangeId, confirmFreeId, withdrawFreeId, terminated }: AgreementFacts,
 ) {
-  const conflict = () => Result.fail(new SubscriptionConflict({ selectionId: assignmentId }));
+  const conflict = () => Result.fail(new SubscriptionConflict({ assignmentId }));
   const pending = selections.filter(
     (row) => row.phase === "pending" && row.planVersion && isFreeVersion(row.planVersion),
   );
@@ -253,7 +255,7 @@ const terminate = Effect.fnUntraced(function* (
   now: Date,
 ) {
   const { tables } = ctx;
-  const { customerId, planVersionId } = source;
+  const { synzaCustomerId, planVersionId } = source;
   for (const row of selections)
     if (row.phase === "pending" && row.timing === "periodEnd" && row.billingInterval)
       yield* tx.update(tables.synza_subscription, row.id, { phase: "closed" });
@@ -261,7 +263,7 @@ const terminate = Effect.fnUntraced(function* (
   yield* tx.update(tables.synza_subscription, source.id, { endedAt: now });
   yield* tx.insert(tables.synza_activity_log, {
     kind: "subscription.ended",
-    customerId,
+    synzaCustomerId,
     subscriptionId: source.id,
     planVersionId,
     recordedAt: now,
@@ -279,5 +281,5 @@ const terminate = Effect.fnUntraced(function* (
       row.sourceAssignmentId !== source.id &&
       conflictsWithPlan(row, offer.value.planVersion),
   );
-  if (!occupied) yield* activateFree(ctx, tx, customerId, offer.value, now);
+  if (!occupied) yield* activateFree(ctx, tx, synzaCustomerId, offer.value, now);
 });

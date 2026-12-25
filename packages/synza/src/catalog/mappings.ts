@@ -38,7 +38,7 @@ export const findPriceMapping = Effect.fnUntraced(function* (
   return Array.findFirst(rows, (row) => sameCycle(row, choice));
 });
 
-export type PriceMapping = BillingChoice & { readonly priceId: string };
+export type PriceMapping = BillingChoice & { readonly providerPriceId: string };
 
 export type ReferenceFailure = {
   readonly _tag: "PriceReferenceConflict";

@@ -77,7 +77,7 @@ it.effect("reads only the selected version's accepted mappings in the caller's t
         assert.strictEqual(logicalReads, 3);
         assert.strictEqual(selected.planVersionId, planVersionId);
         assert.deepStrictEqual(loaded, [planVersionId, planVersionId]);
-        assert.strictEqual(selected.priceId, "price");
+        assert.strictEqual(selected.providerPriceId, "price");
 
         // @lat: [[subscription#New subscriptions#Billing cycle selection]]
         logicalReads = 0;

@@ -106,7 +106,7 @@ it.each(["interrupted", "competing recovery", "reused Customer"])(
       expect(await db.all(app.synza_stripe_customer)).toMatchObject([
         {
           id: original.stripeCustomerMappingId,
-          customerId: owner.id,
+          synzaCustomerId: owner.id,
           stripeCustomerId: invoice.customer,
         },
       ]);
@@ -170,12 +170,12 @@ it.each(["interrupted", "competing recovery", "reused Customer"])(
             id: original.id,
             stripeCustomerMappingId: original.stripeCustomerMappingId,
             currentAssignmentId: original.replacementSubscriptionId,
-            stripeInvoiceId: invoice.id,
-            replacementInvoiceId: null,
+            stripeStartInvoiceId: invoice.id,
+            stripeReplacementInvoiceId: null,
           },
         ]);
         expect(await db.all(rows)).toMatchObject([
-          { customerId: owner.id, stripeInvoiceId: invoice.id, status: "paid" },
+          { synzaCustomerId: owner.id, stripeInvoiceId: invoice.id, status: "paid" },
         ]);
         expect(invoice.id).not.toBe(adjustment.id);
         if (path === "competing recovery") expect(await snapshot()).toEqual(before);
@@ -280,7 +280,7 @@ it.each(["original", "replacement"])(
         snapshot = { ...adjustment, parent: undefined };
       }
       const [original] = await db.all(links);
-      const field = claim === "original" ? "stripeInvoiceId" : "replacementInvoiceId";
+      const field = claim === "original" ? "stripeStartInvoiceId" : "stripeReplacementInvoiceId";
       expect(original[field]).toBe(snapshot.id);
       const grants = await db.all(app.synza_entitlement.orderBy("id"));
       calls.length = notices.length = 0;
@@ -292,7 +292,8 @@ it.each(["original", "replacement"])(
         tx.insert(links, {
           stripeCustomerMappingId: original.stripeCustomerMappingId,
           paymentRoute: "direct",
-          [claim === "original" ? "replacementInvoiceId" : "stripeInvoiceId"]: snapshot.id,
+          [claim === "original" ? "stripeReplacementInvoiceId" : "stripeStartInvoiceId"]:
+            snapshot.id,
         }),
       );
       await other.wait();
@@ -312,8 +313,8 @@ it.each(["original", "replacement"])(
       expect(await db.all(links)).toMatchObject([
         {
           status: "unpaid",
-          stripeInvoiceId: invoice.id,
-          replacementInvoiceId: original.replacementInvoiceId,
+          stripeStartInvoiceId: invoice.id,
+          stripeReplacementInvoiceId: original.stripeReplacementInvoiceId,
           replacementSubscriptionId: original.replacementSubscriptionId,
         },
       ]);
@@ -332,12 +333,12 @@ it.each(["original", "replacement"])(
 // @lat: [[stripe#Verification by operation#Invoice evidence]]
 it.each([
   ["subscription_create", "both roles on one binding"],
-  ["subscription_create", "stripeInvoiceId"],
-  ["subscription_create", "replacementInvoiceId"],
-  ["subscription_cycle", "stripeInvoiceId"],
-  ["subscription_cycle", "replacementInvoiceId"],
-  ["subscription_update", "stripeInvoiceId"],
-  ["subscription_update", "replacementInvoiceId"],
+  ["subscription_create", "stripeStartInvoiceId"],
+  ["subscription_create", "stripeReplacementInvoiceId"],
+  ["subscription_cycle", "stripeStartInvoiceId"],
+  ["subscription_cycle", "stripeReplacementInvoiceId"],
+  ["subscription_update", "stripeStartInvoiceId"],
+  ["subscription_update", "stripeReplacementInvoiceId"],
 ] as const)(
   "rejects a %s Invoice with a competing claim through %s during verification",
   async (reason, field) => {
@@ -409,7 +410,7 @@ it.each([
       const same = field === "both roles on one binding";
       const stripeSubscriptionId = same ? subscription.id : "sub_other";
       const [other] = await db.all(links.where({ stripeSubscriptionId }));
-      expect(other[same ? "replacementInvoiceId" : field]).toBe(snapshot.id);
+      expect(other[same ? "stripeReplacementInvoiceId" : field]).toBe(snapshot.id);
       if (!repair) throw new Error("Expected a competing Invoice claim");
       await repair();
       expect((await send()).status).toBe(204);
@@ -503,7 +504,7 @@ it("records the creation Invoice after replacement and termination only with rec
     const [original] = await db.all(links);
     expect(original.id).toBe(session.client_reference_id);
     expect(original.currentAssignmentId).not.toBe(original.id);
-    expect(original.stripeInvoiceId).toBeNull();
+    expect(original.stripeStartInvoiceId).toBeNull();
     const send = () => billing.handler(event("invoice.paid", invoice));
     const receipt = app.synza_stripe_webhook_event.where({ eventType: "invoice.paid" });
     // @lat: [[webhookProcessing#Receipt and effect acceptance]]
@@ -520,7 +521,7 @@ it("records the creation Invoice after replacement and termination only with rec
     await repair.wait();
     expect([(await send()).status, (await send()).status]).toEqual([204, 204]);
     expect(await db.all(receipt)).toMatchObject([{ status: "processed", attemptCount: 2 }]);
-    expect(await db.all(links)).toEqual([{ ...original, stripeInvoiceId: invoice.id }]);
+    expect(await db.all(links)).toEqual([{ ...original, stripeStartInvoiceId: invoice.id }]);
     expect(await snapshot()).toEqual(before);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 9n });
     expect(notices).toEqual(["invoice.updated"]);
@@ -555,7 +556,7 @@ it("checks ownership and excludes other Invoice claims before linking a late Che
     ).toBe(204);
     const [original] = await db.all(links);
     const send = () => billing.handler(event("checkout.session.completed", settled));
-    for (const field of ["stripeInvoiceId", "replacementInvoiceId"] as const) {
+    for (const field of ["stripeStartInvoiceId", "stripeReplacementInvoiceId"] as const) {
       const other = await db.serializableTransaction((tx) =>
         tx.insert(links, {
           stripeCustomerMappingId: original.stripeCustomerMappingId,
@@ -577,7 +578,7 @@ it("checks ownership and excludes other Invoice claims before linking a late Che
     expect((await billing.handler(event("invoice.paid", foreign, "evt_foreign"))).ok).toBe(false);
     expect(await db.all(links)).toEqual([original]);
     expect((await send()).status).toBe(204);
-    expect(await db.all(links)).toEqual([{ ...original, stripeInvoiceId: invoice.id }]);
+    expect(await db.all(links)).toEqual([{ ...original, stripeStartInvoiceId: invoice.id }]);
   } finally {
     await close();
   }
@@ -701,11 +702,11 @@ it("attributes a missing Checkout Invoice link by the retained Subscription", as
     Object.assign(subscription, { latest_invoice: null });
     await billing.subscribe(input);
     const links = () => observer.all(app.synza_stripe_subscription);
-    expect(await links()).toMatchObject([{ stripeInvoiceId: null }]);
+    expect(await links()).toMatchObject([{ stripeStartInvoiceId: null }]);
     const snapshot = structuredClone(invoice);
     Object.assign(snapshot.parent.subscription_details, { metadata: {} });
     expect((await billing.handler(event("invoice.paid", snapshot))).status).toBe(204);
-    expect(await links()).toMatchObject([{ stripeInvoiceId: invoice.id }]);
+    expect(await links()).toMatchObject([{ stripeStartInvoiceId: invoice.id }]);
     expect(
       await observer.all(app.synza_activity_log.where({ kind: "subscription.replaced" })),
     ).toHaveLength(1);

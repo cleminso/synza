@@ -19,18 +19,18 @@ export type UsageDecision = "check" | { readonly report: bigint };
 export const featureAllocations = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: AssignmentTables,
-  customerId: string,
+  synzaCustomerId: string,
   feature: SynzaFeature,
   now: Date,
   decision: UsageDecision,
 ) {
-  const assignments = yield* tx.all(featureAssignments(tables, customerId, feature.id));
+  const assignments = yield* tx.all(featureAssignments(tables, synzaCustomerId, feature.id));
   const recurring = yield* resolveAllocations(tx, tables, { assignments }, now, feature);
   if (feature.kind === "boolean" && recurring.length) return recurring;
   const needed = decision === "check" ? null : shortfall(decision.report, recurring);
   if (needed === 0n) return recurring;
 
-  const query = purchasedAllocations(tables, [customerId], feature);
+  const query = purchasedAllocations(tables, [synzaCustomerId], feature);
   // Exclude only zero. Jazz also returns null and negative balances for validation.
   const purchases = yield* tx.all(
     feature.kind === "boolean" ? query : query.where({ balance: { ne: 0n } }),
@@ -50,19 +50,19 @@ export const featureAllocations = Effect.fnUntraced(function* (
   return yield* resolveAllocations(tx, tables, { purchases: evidence }, now, feature);
 });
 
-function shortfall(amount: bigint, grants: readonly Allocation[]) {
+function shortfall(units: bigint, grants: readonly Allocation[]) {
   for (const grant of grants) {
-    amount -= grant.remaining ?? 0n;
-    if (amount <= 0n) return 0n;
+    units -= grant.remaining ?? 0n;
+    if (units <= 0n) return 0n;
   }
-  return amount;
+  return units;
 }
 
 // @lat: [[entitlement#Grant allocations]]
 const rejectCompetingClaims = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: Tables,
-  featureId: string,
+  synzaFeatureId: string,
   selected: readonly PurchasedAllocation[],
 ) {
   const purchaseIds = selected.flatMap(({ purchaseId }) =>
@@ -75,12 +75,12 @@ const rejectCompetingClaims = Effect.fnUntraced(function* (
         purchaseId: { in: purchaseIds },
         id: { notIn: selected.map((row) => row.id) },
       })
-      .select("id", "featureId"),
+      .select("id", "synzaFeatureId"),
   );
-  const claim = otherClaims.find((row) => row.featureId === featureId);
+  const claim = otherClaims.find((row) => row.synzaFeatureId === synzaFeatureId);
   if (claim)
     return yield* Effect.fromResult(
-      invalid(claim, "featureId", "Keep one allocation per source and Feature."),
+      invalid(claim, "synzaFeatureId", "Keep one allocation per source and Feature."),
     );
 });
 
@@ -88,14 +88,14 @@ const rejectCompetingClaims = Effect.fnUntraced(function* (
 export const entitlementSummaries = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: Tables,
-  customerIds: string[],
+  synzaCustomerIds: string[],
   assignments: readonly Assignment[],
   now: Date,
 ) {
-  const purchases = yield* tx.all(purchasedAllocations(tables, customerIds));
+  const purchases = yield* tx.all(purchasedAllocations(tables, synzaCustomerIds));
   const grants = yield* resolveAllocations(tx, tables, { assignments, purchases }, now);
   const summaries = new Map<string, EntitlementSummary[]>();
-  for (const { customerId, featureId, limit, remaining, period } of grants) {
+  for (const { synzaCustomerId, featureId, limit, remaining, period } of grants) {
     const summary: EntitlementSummary =
       limit === null
         ? { featureId, kind: "boolean" }
@@ -106,9 +106,9 @@ export const entitlementSummaries = Effect.fnUntraced(function* (
             remaining,
             ...(period && { resetInterval: period.resetInterval, resetAt: period.resetAt }),
           };
-    const customer = summaries.get(customerId);
+    const customer = summaries.get(synzaCustomerId);
     if (customer) customer.push(summary);
-    else summaries.set(customerId, [summary]);
+    else summaries.set(synzaCustomerId, [summary]);
   }
   return summaries;
 });
@@ -134,16 +134,16 @@ const resolveAllocations = Effect.fnUntraced(function* (
   if (!feature) {
     const definitions = yield* tx.all(
       tables.synza_feature.where({
-        id: { in: [...new Set(eligible.map(({ grant }) => grant.featureId))] },
+        id: { in: [...new Set(eligible.map(({ grant }) => grant.synzaFeatureId))] },
       }),
     );
     byId = new Map(definitions.map((row) => [row.id, row]));
   }
   const rows = [];
   for (const { grant, anchor } of eligible) {
-    const definition = feature ?? byId?.get(grant.featureId);
-    if (definition?.id !== grant.featureId)
-      return yield* Effect.fromResult(invalid(grant, "featureId"));
+    const definition = feature ?? byId?.get(grant.synzaFeatureId);
+    if (definition?.id !== grant.synzaFeatureId)
+      return yield* Effect.fromResult(invalid(grant, "synzaFeatureId"));
     rows.push(yield* Effect.fromResult(calculateBalance(grant, definition, anchor, now)));
   }
   return rows;
@@ -153,18 +153,22 @@ type AssignmentTables = Tables & Pick<typeof app, "synza_subscription">;
 type Assignment = RowOf<ReturnType<typeof featureAssignments>>;
 type PurchasedAllocation = RowOf<ReturnType<typeof purchasedAllocations>>;
 
-function featureAssignments(tables: AssignmentTables, customerId: string, featureId: string) {
+function featureAssignments(
+  tables: AssignmentTables,
+  synzaCustomerId: string,
+  synzaFeatureId: string,
+) {
   return tables.synza_subscription
-    .where({ customerId, phase: "accepted", endedAt: null })
-    .include({ allocations: tables.synza_entitlement.where({ featureId }) });
+    .where({ synzaCustomerId, phase: "accepted", endedAt: null })
+    .include({ allocations: tables.synza_entitlement.where({ synzaFeatureId }) });
 }
 
-function purchasedAllocations(tables: Tables, customerIds: string[], feature?: SynzaFeature) {
+function purchasedAllocations(tables: Tables, synzaCustomerIds: string[], feature?: SynzaFeature) {
   return tables.synza_entitlement
     .where({
-      customerId: { in: customerIds },
+      synzaCustomerId: { in: synzaCustomerIds },
       subscriptionId: null,
-      ...(feature && { featureId: feature.id }),
+      ...(feature && { synzaFeatureId: feature.id }),
     })
     .include({ purchase: true });
 }
@@ -182,10 +186,15 @@ function selectEligibleGrants(
       for (const grant of source.allocations) {
         if (grant.purchaseId !== null || grant.subscriptionId !== source.id)
           return yield* invalid(grant, "subscriptionId/purchaseId");
-        if (grant.customerId !== source.customerId) return yield* invalid(grant, "customerId");
-        if (seen.has(grant.featureId))
-          return yield* invalid(grant, "featureId", "Keep one allocation per source and Feature.");
-        seen.add(grant.featureId);
+        if (grant.synzaCustomerId !== source.synzaCustomerId)
+          return yield* invalid(grant, "synzaCustomerId");
+        if (seen.has(grant.synzaFeatureId))
+          return yield* invalid(
+            grant,
+            "synzaFeatureId",
+            "Keep one allocation per source and Feature.",
+          );
+        seen.add(grant.synzaFeatureId);
         if (!source.activatedAt) return yield* invalid(grant, "activatedAt");
         if (!source.eligibility) return yield* invalid(grant, "eligibility");
         if (
@@ -201,10 +210,15 @@ function selectEligibleGrants(
       if (grant.purchaseId === null) return yield* invalid(grant, "subscriptionId/purchaseId");
       const { purchase } = grant;
       if (!purchase) return yield* invalid(grant, "purchaseId");
-      if (purchase.customerId !== grant.customerId) return yield* invalid(grant, "customerId");
-      const key = `${grant.purchaseId}:${grant.featureId}`;
+      if (purchase.synzaCustomerId !== grant.synzaCustomerId)
+        return yield* invalid(grant, "synzaCustomerId");
+      const key = `${grant.purchaseId}:${grant.synzaFeatureId}`;
       if (purchasedFeatures.has(key))
-        return yield* invalid(grant, "featureId", "Keep one allocation per source and Feature.");
+        return yield* invalid(
+          grant,
+          "synzaFeatureId",
+          "Keep one allocation per source and Feature.",
+        );
       purchasedFeatures.add(key);
       if (!purchase.acceptedAt) return yield* invalid(grant, "acceptedAt");
       if (purchase.acceptedAt <= now) eligible.push({ grant, anchor: null });
@@ -221,7 +235,7 @@ function calculateBalance(
   now: Date,
 ) {
   return Result.gen(function* () {
-    const { id, customerId, limit, balance, resetInterval, nextResetAt } = grant;
+    const { id, synzaCustomerId, limit, balance, resetInterval, nextResetAt } = grant;
     const invalidAccounting = (field: string, message = `Restore the accepted ${field}.`) =>
       Result.fail(new InvalidEntitlementAccounting({ entitlementId: id, field, message }));
     if (kind === "boolean") {
@@ -229,7 +243,7 @@ function calculateBalance(
       if (balance !== null) return yield* invalidAccounting("balance");
       if (resetInterval !== null) return yield* invalidAccounting("resetInterval");
       if (nextResetAt !== null) return yield* invalidAccounting("nextResetAt");
-      return { id, customerId, featureId, limit, remaining: balance, period: null };
+      return { id, synzaCustomerId, featureId, limit, remaining: balance, period: null };
     }
     if (limit === null || !isValidMeteredLimit(limit)) return yield* invalidAccounting("limit");
     if (balance === null || balance < 0n || balance > limit)
@@ -237,7 +251,7 @@ function calculateBalance(
     if (!anchor) {
       if (resetInterval !== null) return yield* invalidAccounting("resetInterval");
       if (nextResetAt !== null) return yield* invalidAccounting("nextResetAt");
-      return { id, customerId, featureId, limit, remaining: balance, period: null };
+      return { id, synzaCustomerId, featureId, limit, remaining: balance, period: null };
     }
     if (!resetInterval) return yield* invalidAccounting("resetInterval");
     if (!nextResetAt) return yield* invalidAccounting("nextResetAt");
@@ -250,7 +264,7 @@ function calculateBalance(
     );
     return {
       id,
-      customerId,
+      synzaCustomerId,
       featureId,
       limit,
       remaining: resetDue ? limit : balance,

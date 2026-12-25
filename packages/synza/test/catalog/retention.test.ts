@@ -77,11 +77,11 @@ it.effect("retains mixed terms and shares the Feature across versions", () =>
     assert.lengthOf(inclusions, 2);
     assert.deepInclude(
       inclusions.find((i) => i.planVersionId === ready.planVersionId),
-      { featureId: features[0].id, limit: 10n, resetInterval: "month" },
+      { synzaFeatureId: features[0].id, limit: 10n, resetInterval: "month" },
     );
     assert.deepInclude(
       inclusions.find((i) => i.planVersionId === retained.planVersionId),
-      { featureId: features[0].id, limit: 100n, resetInterval: null },
+      { synzaFeatureId: features[0].id, limit: 100n, resetInterval: null },
     );
     const activity = yield* db.all(app.synza_activity_log);
     assert.isEmpty(activity);
@@ -247,7 +247,7 @@ it.effect("rolls back incomplete inclusions but accepts independent paid terms",
     assert.lengthOf(inclusions, 1);
     assert.deepInclude(inclusions[0], {
       planVersionId: retained.planVersionId,
-      featureId: features[0].id,
+      synzaFeatureId: features[0].id,
       limit: 100n,
     });
     const activity = yield* db.all(app.synza_activity_log);
@@ -288,7 +288,7 @@ it.effect.each(["rival", free.id])("rejects a competing Feature unit for Plan %s
     assert.lengthOf(inclusions, 1);
     assert.deepInclude(inclusions[0], {
       planVersionId: ready.planVersionId,
-      featureId: features[0].id,
+      synzaFeatureId: features[0].id,
     });
     const activity = yield* db.all(app.synza_activity_log);
     assert.isEmpty(activity);
@@ -341,7 +341,7 @@ it.effect.each([true, false])(
       const inclusions = yield* db.all(app.synza_plan_feature);
       assert.strictEqual(features[0].featureId, "credits");
       assert.sameDeepMembers(
-        inclusions.map((v) => [v.planVersionId, v.featureId, v.limit, v.resetInterval]),
+        inclusions.map((v) => [v.planVersionId, v.synzaFeatureId, v.limit, v.resetInterval]),
         versions.map((v) => [v.id, features[0].id, 10n, "month"]),
       );
       const activity = yield* db.all(app.synza_activity_log);

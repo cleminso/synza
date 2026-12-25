@@ -36,8 +36,8 @@ export const resolveOffer = Effect.fnUntraced(function* (
   const price = chooseCycle(prices, input);
   if (!price) return yield* new InvalidOfferSelection({ planId });
 
-  const priceId = yield* requirePrice(tx, mappings, version, prices, price);
-  return yield* recurringOffer(version, price, priceId);
+  const providerPriceId = yield* requirePrice(tx, mappings, version, prices, price);
+  return yield* recurringOffer(version, price, providerPriceId);
 });
 
 // @lat: [[purchase#Buy a Plan]]
@@ -62,11 +62,11 @@ export const resolvePurchaseOffer = Effect.fnUntraced(function* (
 
   return {
     planVersionId,
-    priceId: refs[0].priceId,
+    providerPriceId: refs[0].providerPriceId,
     inclusions,
     allowQuantity: allowQuantity ?? false,
     currency: ctx.catalog.currency,
-    amountCents: BigInt(price.amountCents),
+    unitAmountCents: BigInt(price.amountCents),
   } as const;
 });
 
@@ -84,32 +84,32 @@ export const resolveCycle = Effect.fnUntraced(function* (
   const price = chooseCycle(version.prices, input);
   if (!price) return yield* new CycleConflict({ planVersionId: version.id });
 
-  const priceId = yield* requirePrice(tx, mappings, version, version.prices, price);
-  return yield* recurringOffer(version, price, priceId);
+  const providerPriceId = yield* requirePrice(tx, mappings, version, version.prices, price);
+  return yield* recurringOffer(version, price, providerPriceId);
 });
 
 // @lat: [[catalog#Actions]]
 function recurringOffer<V extends Assigned["planVersion"]>(
   version: V,
   price: Extract<Price, BillingCycle>,
-  priceId: string,
+  providerPriceId: string,
 ) {
   const currency = version.priceCurrency;
   if (!currency) return Effect.fail(new InvalidPlanPrices({ planVersionId: version.id }));
   return Effect.succeed({
     kind: "recurring",
     version,
-    ...recurringPrice(version.id, currency, price, priceId),
+    ...recurringPrice(version.id, currency, price, providerPriceId),
   } as const);
 }
 
 function recurringPrice(
   planVersionId: string,
   currency: RecurringPrice["currency"],
-  { interval, intervalCount, amountCents }: Extract<Price, BillingCycle>,
-  priceId: string,
+  { interval, intervalCount, amountCents: unitAmountCents }: Extract<Price, BillingCycle>,
+  providerPriceId: string,
 ): RecurringPrice {
-  return { planVersionId, currency, priceId, interval, intervalCount, amountCents };
+  return { planVersionId, currency, providerPriceId, interval, intervalCount, unitAmountCents };
 }
 
 // @lat: [[catalog#Choose default Plans]]
@@ -160,7 +160,7 @@ const requirePrice = Effect.fnUntraced(function* (
 ) {
   const ref = yield* findPriceMapping(tx, planVersionId, prices, price, mappings);
   if (Option.isNone(ref)) return yield* new OfferUnavailable({ planId });
-  return ref.value.priceId;
+  return ref.value.providerPriceId;
 });
 
 const freeOffer = Effect.fnUntraced(function* (
@@ -220,7 +220,7 @@ export const resolveAssignedPrice = Effect.fnUntraced(function* (
   if (Option.isNone(ref)) return;
   const price = chooseCycle(prices, cycle);
   if (!price) return;
-  return recurringPrice(planVersionId, currency, price, ref.value.priceId);
+  return recurringPrice(planVersionId, currency, price, ref.value.providerPriceId);
 });
 
 export function isFreeEntry(entry: CatalogEntry) {
@@ -232,10 +232,11 @@ export function isFreeVersion(version: Pick<SynzaPlanVersion, "prices" | "priceC
 }
 
 export type PurchaseOffer = Effect.Success<ReturnType<typeof resolvePurchaseOffer>>;
-export interface RecurringPrice extends Extract<Price, BillingCycle> {
+export interface RecurringPrice extends BillingCycle {
   readonly planVersionId: string;
   readonly currency: NonNullable<SynzaPlanVersion["priceCurrency"]>;
-  readonly priceId: string;
+  readonly providerPriceId: string;
+  readonly unitAmountCents: Price["amountCents"];
 }
 export type FreeOffer = Effect.Success<ReturnType<typeof freeOffer>>;
 

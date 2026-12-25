@@ -42,8 +42,8 @@ it.effect("retries creation with the same native correlation, parameters and key
         return Response.json(customer);
       }),
     });
-    const id = yield* synchronize(client, profile, null);
-    assert.equal(id, customer.id);
+    const stripeCustomerId = yield* synchronize(client, profile, null);
+    assert.equal(stripeCustomerId, customer.id);
     const expected = [
       "POST",
       "/v1/customers",
@@ -71,8 +71,8 @@ it.effect("sends every update to the recorded Customer without replacing metadat
       return Response.json({ ...customer, metadata: {} });
     });
     for (const metadata of [profile.metadata, {}, null]) {
-      const id = yield* synchronize(client, { ...profile, metadata }, customer.id);
-      assert.equal(id, customer.id);
+      const stripeCustomerId = yield* synchronize(client, { ...profile, metadata }, customer.id);
+      assert.equal(stripeCustomerId, customer.id);
     }
     const fields = { name: "Acme", email: "" };
     const target = ["POST", "/v1/customers/cus_1"];
@@ -99,8 +99,10 @@ it.effect("refuses invalid and reserved metadata before either mutation", () =>
       { a: { secret: "private-value" } },
       [],
     ]) {
-      for (const id of [null, customer.id]) {
-        const error = yield* Effect.flip(synchronize(client, { ...profile, metadata }, id));
+      for (const stripeCustomerId of [null, customer.id]) {
+        const error = yield* Effect.flip(
+          synchronize(client, { ...profile, metadata }, stripeCustomerId),
+        );
         assert.equal(error._tag, "InvalidMetadata");
         assert.equal(errorCode(error), "INVALID_INPUT");
         assert.notInclude(JSON.stringify(error), "private-value");

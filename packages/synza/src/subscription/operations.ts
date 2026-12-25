@@ -57,7 +57,7 @@ const selectPlan = Effect.fnUntraced(function* <A, E, F = never>(
   destinations: Option.Option<CheckoutDestinations>,
   caller?: Caller<F>,
 ) {
-  const identity: Admission = { nativeId: caller?.customer.id };
+  const identity: Admission = { synzaCustomerId: caller?.customer.id };
   const decision = yield* billingTransaction(ctx.db, (tx) => decide(ctx, tx, input, identity));
   const { planId } = input;
   const conflict = new SubscriptionConflict({ planId });
@@ -128,9 +128,9 @@ const changeRenewal = Effect.fnUntraced(function* <A extends "cancel" | "resume"
   { customerId, planId }: EndInput,
   action: A,
   expected: Results<PaymentAction>[A],
-  nativeId?: string,
+  synzaCustomerId?: string,
 ) {
-  const identity: Admission = { nativeId };
+  const identity: Admission = { synzaCustomerId };
   const { current, paidChange } = yield* billingTransaction(ctx.db, (tx) =>
     Effect.gen(function* () {
       const customer = Option.getOrUndefined(

@@ -62,7 +62,7 @@ it.effect("preserves omitted fields, replaces metadata and clears supplied field
     assert.deepStrictEqual(customers, [cleared]);
     const activity = yield* db.all(app.synza_activity_log);
     assert.lengthOf(activity, 1);
-    assert.deepInclude(activity[0], { kind: "customer.created", customerId: created.id });
+    assert.deepInclude(activity[0], { kind: "customer.created", synzaCustomerId: created.id });
   }),
 );
 

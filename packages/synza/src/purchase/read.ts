@@ -4,7 +4,7 @@ import type { JazzTransaction } from "jazz-tools/effect";
 
 import { defineOperation } from "#api/operation.ts";
 import { pageResult, readPage } from "#api/pagination.ts";
-import { requireCustomerId } from "#customer/read.ts";
+import { requireSynzaCustomerId } from "#customer/read.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 import type { SynzaPurchase } from "#jazz/bindings/jazz.generated.ts";
 import type { BillingContext } from "#setup/context.ts";
@@ -17,8 +17,10 @@ import type { PurchaseTerms } from "./terms.ts";
 export const getPurchase = defineOperation(readKey)(({ db, tables }: Reads, key) =>
   billingTransaction(db, (tx) =>
     Effect.gen(function* () {
-      const customerId = yield* requireCustomerId(tx, tables, key.customerId);
-      const row = yield* tx.one(tables.synza_purchase.where({ id: key.purchaseId, customerId }));
+      const synzaCustomerId = yield* requireSynzaCustomerId(tx, tables, key.customerId);
+      const row = yield* tx.one(
+        tables.synza_purchase.where({ id: key.purchaseId, synzaCustomerId }),
+      );
       if (Option.isNone(row)) return null;
       const [detail] = yield* summaries(tx, tables, [row.value]);
       return detail;
@@ -30,8 +32,11 @@ export const getPurchase = defineOperation(readKey)(({ db, tables }: Reads, key)
 export const listPurchases = defineOperation(readPage)(({ db, tables }: Reads, page) =>
   billingTransaction(db, (tx) =>
     Effect.gen(function* () {
-      const customerId = yield* requireCustomerId(tx, tables, page.customerId);
-      const accepted = tables.synza_purchase.where({ customerId, acceptedAt: { isNull: false } });
+      const synzaCustomerId = yield* requireSynzaCustomerId(tx, tables, page.customerId);
+      const accepted = tables.synza_purchase.where({
+        synzaCustomerId,
+        acceptedAt: { isNull: false },
+      });
       const total = (yield* tx.all(accepted.select("id"))).length;
       const rows =
         page.offset >= total
@@ -62,11 +67,18 @@ const summaries = Effect.fnUntraced(function* <Row extends SynzaPurchase>(
   if (!rows.length) return data;
   const { versions, benefits } = yield* readPurchasedPlans(tx, tables, rows);
   for (const row of rows) {
-    const { purchaseId, planId, planVersionId, unitAmount, quantity, currency, amount } =
-      yield* agreementFromVersion(row, versions.get(row.planVersionId));
+    const {
+      purchaseId,
+      planId,
+      planVersionId,
+      unitAmountCents,
+      quantity,
+      currency,
+      totalAmountCents,
+    } = yield* agreementFromVersion(row, versions.get(row.planVersionId));
     const includes = [];
     for (const { feature, limit } of benefits[planVersionId] ?? []) {
-      if (!feature) return yield* new InvalidPurchase({ purchaseId, field: "featureId" });
+      if (!feature) return yield* new InvalidPurchase({ purchaseId, field: "synzaFeatureId" });
       includes.push({
         featureId: feature.featureId,
         limit: purchaseLimit(limit, quantity),
@@ -76,10 +88,10 @@ const summaries = Effect.fnUntraced(function* <Row extends SynzaPurchase>(
       purchaseId,
       planId,
       planVersionId,
-      unitAmount,
+      unitAmount: unitAmountCents,
       quantity,
       currency,
-      amount,
+      amount: totalAmountCents,
       includes,
       acceptedAt: row.acceptedAt,
       ...(row.requestId ? { requestId: row.requestId } : {}),

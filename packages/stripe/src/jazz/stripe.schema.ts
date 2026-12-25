@@ -7,15 +7,15 @@ export const stripeTables = {
     .table(
       {
         /** Native `synza_customer.id`. */
-        customerId: s.uuid(),
+        synzaCustomerId: s.uuid(),
         stripeCustomerId: s.string(),
         /** Display only. A timestamp with no identifier records explicit clearance. */
-        observedDefaultMethodId: s.string().optional(),
+        observedDefaultStripePaymentMethodId: s.string().optional(),
         preferenceObservedAt: s.timestamp().optional(),
       },
-      { customer: s.rel("synza_customer", "customerId") },
+      { customer: s.rel("synza_customer", "synzaCustomerId") },
     )
-    .indexOnly(["customerId", "stripeCustomerId"]),
+    .indexOnly(["synzaCustomerId", "stripeCustomerId"]),
 
   /**
    * Maps Plan versions to accepted Products and Prices.
@@ -66,7 +66,7 @@ export const stripeTables = {
          */
         replacementSubscriptionId: s.uuid().optional(),
         /** Adjustment for the unresolved replacement, never the Start Invoice. */
-        replacementInvoiceId: s.string().optional(),
+        stripeReplacementInvoiceId: s.string().optional(),
         /** Verified reset anchor of the pending update, if Stripe supplied one. */
         replacementAnchorAt: s.timestamp().optional(),
         /** External ID of the item bound to the accepted terms. */
@@ -95,7 +95,7 @@ export const stripeTables = {
         endedAt: s.timestamp().optional(),
         /** Checkout Session and Invoice IDs for the original Start, retained across activation, upgrades and closure. */
         stripeCheckoutSessionId: s.string().optional(),
-        stripeInvoiceId: s.string().optional(),
+        stripeStartInvoiceId: s.string().optional(),
       },
       {
         stripeCustomerMapping: s.rel("synza_stripe_customer", "stripeCustomerMappingId"),
@@ -108,9 +108,9 @@ export const stripeTables = {
       "stripeSubscriptionId",
       "currentAssignmentId",
       "replacementSubscriptionId",
-      "replacementInvoiceId",
+      "stripeReplacementInvoiceId",
       "stripeCheckoutSessionId",
-      "stripeInvoiceId",
+      "stripeStartInvoiceId",
       "stripeSubscriptionScheduleId",
     ]),
 
@@ -128,7 +128,7 @@ export const stripeTables = {
     .table(
       {
         /** Native `synza_customer.id`. */
-        customerId: s.uuid(),
+        synzaCustomerId: s.uuid(),
         stripeInvoiceId: s.string(),
         /** Provider event time. Earlier summaries have no ordering evidence. */
         observedAt: s.timestamp().optional(),
@@ -140,11 +140,11 @@ export const stripeTables = {
         /** Currency code for all invoice amounts. */
         currency: s.string(),
         /** Invoice total in minor units; credits can make it negative. */
-        amount: s.bigint(),
+        totalAmountMinorUnits: s.bigint(),
         /** Nonnegative paid amount in minor units. */
-        amountPaid: s.bigint(),
+        paidAmountMinorUnits: s.bigint(),
         /** Nonnegative outstanding amount in minor units. */
-        amountRemaining: s.bigint(),
+        remainingAmountMinorUnits: s.bigint(),
         /** Printed invoice label. */
         number: s.string().optional(),
         description: s.string().optional(),
@@ -153,17 +153,17 @@ export const stripeTables = {
         /** Last observed provider status. */
         status: s.string().optional(),
       },
-      { customer: s.rel("synza_customer", "customerId") },
+      { customer: s.rel("synza_customer", "synzaCustomerId") },
     )
-    .indexOnly(["customerId", "stripeInvoiceId"])
-    .compositeIndex(["customerId", "createdAt"]),
+    .indexOnly(["synzaCustomerId", "stripeInvoiceId"])
+    .compositeIndex(["synzaCustomerId", "createdAt"]),
 
   /** Card fields are all present or all absent. */
   synza_stripe_payment_method: s
     .table(
       {
         /** Native `synza_customer.id`. */
-        customerId: s.uuid(),
+        synzaCustomerId: s.uuid(),
         stripePaymentMethodId: s.string(),
         type: s.string(),
         brand: s.string().optional(),
@@ -172,10 +172,10 @@ export const stripeTables = {
         expYear: s.int().optional(),
         observedAt: s.timestamp(),
       },
-      { customer: s.rel("synza_customer", "customerId") },
+      { customer: s.rel("synza_customer", "synzaCustomerId") },
     )
     .indexOnly(["stripePaymentMethodId"])
-    .compositeIndex(["customerId", "stripePaymentMethodId"]),
+    .compositeIndex(["synzaCustomerId", "stripePaymentMethodId"]),
 
   /** Verified Stripe event receipt and outcome. */
   synza_stripe_webhook_event: s

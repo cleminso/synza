@@ -47,11 +47,11 @@ export const acceptPayment = Effect.fnUntraced(function* <E>(
   selected?: readonly SynzaPlanFeature[],
 ) {
   const { terms } = payment;
-  const { purchaseId, customerId, planVersionId, quantity, route, interaction } = terms;
+  const { purchaseId, synzaCustomerId, planVersionId, quantity, route, interaction } = terms;
   const row = yield* tx.one(
     tables.synza_purchase.where({
       id: purchaseId,
-      customerId,
+      synzaCustomerId,
       planVersionId,
       quantity,
       route,
@@ -73,7 +73,7 @@ export const acceptPayment = Effect.fnUntraced(function* <E>(
   yield* grantPurchase(tx, tables, terms, inclusions);
   yield* tx.insert(tables.synza_activity_log, {
     kind: "purchase.accepted",
-    customerId,
+    synzaCustomerId,
     purchaseId,
     planVersionId,
     recordedAt: acceptedAt,

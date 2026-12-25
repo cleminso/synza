@@ -33,8 +33,12 @@ import { stripeClient } from "../customer/client.ts";
 const database = memoryDatabase({ app, permissions });
 const catalog = prepareCatalog([], "usd");
 const profile = { id: "org", name: "Acme", upsertProviderCustomer: true };
-const remote = (id: string, nativeId: string | null) =>
-  Response.json({ object: "customer", id, metadata: { synza_customer_id: nativeId } });
+const remote = (stripeCustomerId: string, synzaCustomerId: string | null) =>
+  Response.json({
+    object: "customer",
+    id: stripeCustomerId,
+    metadata: { synza_customer_id: synzaCustomerId },
+  });
 
 // @lat: [[customerLifecycle#Save acceptance]]
 it.effect("competing creation keeps one activation and the winner's consumption", () =>
@@ -85,10 +89,10 @@ it.effect("competing creation keeps one activation and the winner's consumption"
     const [source] = assignments;
     const owners = yield* left.all(app.synza_customer);
     assert.lengthOf(owners, 1);
-    assert.deepInclude(owners[0], { id: source.customerId, customerId: retried.id });
+    assert.deepInclude(owners[0], { id: source.synzaCustomerId, customerId: retried.id });
     assert.deepInclude(grants[0], {
       subscriptionId: source.id,
-      customerId: source.customerId,
+      synzaCustomerId: source.synzaCustomerId,
       balance: 7n,
       nextResetAt: new Date(86400000),
     });
@@ -98,7 +102,7 @@ it.effect("competing creation keeps one activation and the winner's consumption"
     assert.lengthOf(activity, 1);
     assert.deepInclude(activity[0], {
       subscriptionId: source.id,
-      customerId: source.customerId,
+      synzaCustomerId: source.synzaCustomerId,
       planVersionId: source.planVersionId,
       effectiveAt: source.activatedAt,
     });
@@ -276,7 +280,7 @@ it.effect(
     Effect.gen(function* () {
       const db = yield* database;
       const paths: string[] = [];
-      let nativeId: string | null = null;
+      let synzaCustomerId: string | null = null;
       const provider = stripeClient((method, path, body) => {
         paths.push(`${method} ${path}`);
         if (paths.length === 1)
@@ -284,8 +288,8 @@ it.effect(
             { error: { message: "invalid", type: "invalid_request_error" } },
             { status: 400 },
           );
-        nativeId ??= body.get("metadata[synza_customer_id]");
-        return remote("cus_one", nativeId);
+        synzaCustomerId ??= body.get("metadata[synza_customer_id]");
+        return remote("cus_one", synzaCustomerId);
       });
       const save = (input: CustomerInput) =>
         upsertCustomer(
@@ -316,7 +320,10 @@ it.effect(
       ]);
       const mappings = yield* db.all(app.synza_stripe_customer);
       assert.lengthOf(mappings, 1);
-      assert.deepInclude(mappings[0], { customerId: created.id, stripeCustomerId: "cus_one" });
+      assert.deepInclude(mappings[0], {
+        synzaCustomerId: created.id,
+        stripeCustomerId: "cus_one",
+      });
     }),
 );
 
@@ -347,26 +354,30 @@ it.effect("interruption preserves the profile and prevents a late Stripe binding
         profile,
       ),
     );
-    const id = yield* Deferred.await(started);
+    const synzaCustomerId = yield* Deferred.await(started);
     yield* Fiber.interrupt(pending);
     const exit = yield* Fiber.await(pending);
     assert.isTrue(Exit.hasInterrupts(exit));
-    yield* Deferred.succeed(finish, remote("cus_late", id));
+    yield* Deferred.succeed(finish, remote("cus_late", synzaCustomerId));
     const [request] = create.mock.results;
     if (request.type !== "return") return assert.fail("Expected a Stripe creation promise");
     const late = yield* Effect.promise(() => request.value);
     assert.strictEqual(late.id, "cus_late");
-    if (!id) return assert.fail("Missing native Customer correlation");
+    if (!synzaCustomerId) return assert.fail("Missing native Customer correlation");
     const [saved] = yield* db.all(app.synza_customer);
-    assert.deepInclude(saved, { id, customerId: profile.id, name: profile.name });
+    assert.deepInclude(saved, {
+      id: synzaCustomerId,
+      customerId: profile.id,
+      name: profile.name,
+    });
     assert.isEmpty(yield* db.all(app.synza_stripe_customer));
     yield* syncCustomer(
-      { db, tables: app, stripe: stripeClient(() => remote("cus_retry", id)) },
+      { db, tables: app, stripe: stripeClient(() => remote("cus_retry", synzaCustomerId)) },
       saved,
     );
     const links = yield* db.all(app.synza_stripe_customer);
     assert.lengthOf(links, 1);
-    assert.deepInclude(links[0], { customerId: id, stripeCustomerId: "cus_retry" });
+    assert.deepInclude(links[0], { synzaCustomerId, stripeCustomerId: "cus_retry" });
   }),
 );
 
@@ -454,7 +465,7 @@ it.effect.each(["native", "provider", "replacement"] as const)(
       const links = yield* right.all(app.synza_stripe_customer);
       assert.deepInclude(error, {
         _tag: "CustomerMappingConflict",
-        customerId: original.id,
+        synzaCustomerId: original.id,
         ...(race === "replacement"
           ? { reason: "MissingCustomer" }
           : {
@@ -463,7 +474,7 @@ it.effect.each(["native", "provider", "replacement"] as const)(
             }),
       });
       assert.deepStrictEqual(
-        links.map((row) => [row.customerId, row.stripeCustomerId]),
+        links.map((row) => [row.synzaCustomerId, row.stripeCustomerId]),
         race === "replacement" ? [] : [[winner.id, "cus_winner"]],
       );
       if (race === "replacement") {
@@ -574,16 +585,16 @@ it.effect(
           : Response.json({ id: "cus_a", object: "customer", deleted: true });
       });
       const seed = Effect.fnUntraced(function* (
-        customerId: string,
+        synzaCustomerId: string,
         mappingId: string,
         suffix: string,
       ) {
-        const assignment = yield* seedAllocation(db, app, customerId, free.id);
+        const assignment = yield* seedAllocation(db, app, synzaCustomerId, free.id);
         yield* db.serializableTransaction((tx) =>
           Effect.gen(function* () {
             yield* tx.insert(app.synza_activity_log, {
               kind: "subscription.activated",
-              customerId,
+              synzaCustomerId,
               subscriptionId: assignment.id,
               planVersionId: assignment.planVersionId,
               recordedAt: new Date(0),
@@ -593,7 +604,7 @@ it.effect(
               quantity: 1n,
               interaction: "interactive",
               route: "direct",
-              customerId,
+              synzaCustomerId,
               planVersionId: purchaseVersion.planVersionId,
               acceptedAt: new Date(0),
             });
@@ -607,21 +618,21 @@ it.effect(
               stripeSubscriptionId: `sub_${suffix}`,
             });
             yield* tx.insert(app.synza_stripe_payment_method, {
-              customerId,
+              synzaCustomerId,
               stripePaymentMethodId: `pm_${suffix}`,
               observedAt: new Date(0),
               type: "card",
             });
             yield* tx.insert(app.synza_stripe_invoice, {
-              customerId,
+              synzaCustomerId,
               stripeInvoiceId: `in_${suffix}`,
               createdAt: new Date(0),
               periodStartAt: new Date(0),
               periodEndAt: new Date(1),
               currency: "usd",
-              amountPaid: 0n,
-              amount: 0n,
-              amountRemaining: 0n,
+              paidAmountMinorUnits: 0n,
+              totalAmountMinorUnits: 0n,
+              remainingAmountMinorUnits: 0n,
             });
           }),
         );
@@ -639,7 +650,10 @@ it.effect(
       ]);
       const other = yield* saveCustomer(db, app, { id: "other" });
       const otherLink = yield* db.serializableTransaction((tx) =>
-        tx.insert(app.synza_stripe_customer, { customerId: other.id, stripeCustomerId: "cus_b" }),
+        tx.insert(app.synza_stripe_customer, {
+          synzaCustomerId: other.id,
+          stripeCustomerId: "cus_b",
+        }),
       );
       yield* seed(other.id, otherLink.id, "b");
       const expected = yield* records;
@@ -656,9 +670,11 @@ it.effect(
         },
         profile,
       );
-      const [{ id: customerId }] = yield* db.all(app.synza_customer.where({ customerId: "org" }));
-      const [mapping] = yield* db.all(app.synza_stripe_customer.where({ customerId }));
-      yield* seed(customerId, mapping.id, "a");
+      const [{ id: synzaCustomerId }] = yield* db.all(
+        app.synza_customer.where({ customerId: "org" }),
+      );
+      const [mapping] = yield* db.all(app.synza_stripe_customer.where({ synzaCustomerId }));
+      yield* seed(synzaCustomerId, mapping.id, "a");
       yield* db.serializableTransaction((tx) =>
         tx.insert(app.synza_stripe_webhook_event, {
           stripeEventId: "evt",
@@ -680,7 +696,7 @@ it.effect(
       assert.deepStrictEqual(result, { success: true });
       const remaining = yield* records;
       assert.deepStrictEqual(remaining, expected);
-      const activity = yield* db.all(app.synza_activity_log.where({ customerId }));
+      const activity = yield* db.all(app.synza_activity_log.where({ synzaCustomerId }));
       assert.sameMembers(
         activity.map((row) => row.kind),
         ["customer.created", "subscription.activated", "customer.deleted"],
@@ -712,9 +728,12 @@ it.effect(
       const db = yield* database;
       const owner = yield* saveCustomer(db, app, { id: "owner" });
       const other = yield* saveCustomer(db, app, { id: "other" });
-      const link = (customerId: string) =>
+      const link = (synzaCustomerId: string) =>
         db.serializableTransaction((tx) =>
-          tx.insert(app.synza_stripe_customer, { customerId, stripeCustomerId: "cus_taken" }),
+          tx.insert(app.synza_stripe_customer, {
+            synzaCustomerId,
+            stripeCustomerId: "cus_taken",
+          }),
         );
       const accepted = yield* link(owner.id);
       const requests: string[] = [];
@@ -727,14 +746,14 @@ it.effect(
       assert.deepInclude(rejected, {
         _tag: "CustomerMappingConflict",
         reason: "StripeCustomerAlreadyOwned",
-        customerId: other.id,
+        synzaCustomerId: other.id,
         mappingId: accepted.id,
       });
       const links = yield* db.all(app.synza_stripe_customer);
       assert.deepStrictEqual(links, [accepted]);
       yield* db.serializableTransaction((tx) =>
         tx.insert(app.synza_stripe_customer, {
-          customerId: owner.id,
+          synzaCustomerId: owner.id,
           stripeCustomerId: "cus_other",
         }),
       );
@@ -752,7 +771,7 @@ it.effect(
       assert.deepInclude(sync, {
         _tag: "CustomerMappingConflict",
         reason: "MultipleMappings",
-        customerId: owner.id,
+        synzaCustomerId: owner.id,
       });
       assert.strictEqual(deletion._tag, "CustomerMappingConflict");
       assert.deepStrictEqual(requests, ["POST"]);
@@ -765,7 +784,7 @@ it.effect("refuses a blank Stripe ID without creating a provider Customer", () =
     const db = yield* database;
     const org = yield* saveCustomer(db, app, { id: "org" });
     const incomplete = yield* db.serializableTransaction((tx) =>
-      tx.insert(app.synza_stripe_customer, { customerId: org.id, stripeCustomerId: " " }),
+      tx.insert(app.synza_stripe_customer, { synzaCustomerId: org.id, stripeCustomerId: " " }),
     );
     const calls: string[] = [];
     const client = stripeClient((_, path) => {
@@ -776,7 +795,7 @@ it.effect("refuses a blank Stripe ID without creating a provider Customer", () =
     assert.deepInclude(error, {
       _tag: "CustomerMappingConflict",
       reason: "BlankStripeCustomerId",
-      customerId: org.id,
+      synzaCustomerId: org.id,
       mappingId: incomplete.id,
     });
     assert.deepStrictEqual(yield* db.all(app.synza_stripe_customer), [incomplete]);
@@ -793,7 +812,7 @@ it.effect.each(["failure", "relink", "replacement"] as const)(
       const original = yield* saveCustomer(db, app, { id: "org" });
       const link = yield* db.serializableTransaction((tx) =>
         tx.insert(app.synza_stripe_customer, {
-          customerId: original.id,
+          synzaCustomerId: original.id,
           stripeCustomerId: "cus_a",
         }),
       );
@@ -937,7 +956,7 @@ it.effect.each(["rollback", "response loss", "unlinked response loss"] as const)
         ? undefined
         : yield* db.serializableTransaction((tx) =>
             tx.insert(app.synza_stripe_customer, {
-              customerId: original.id,
+              synzaCustomerId: original.id,
               stripeCustomerId: "cus_a",
             }),
           );
@@ -996,7 +1015,7 @@ it.effect.each(["rollback", "response loss", "unlinked response loss"] as const)
       );
       assert.lengthOf(activations, 1);
       assert.deepInclude(activations[0], {
-        customerId: original.id,
+        synzaCustomerId: original.id,
         subscriptionId: assignments[0].id,
         planVersionId: assignments[0].planVersionId,
       });
@@ -1016,10 +1035,14 @@ it.effect.each(["rollback", "response loss", "unlinked response loss"] as const)
         assert.deepStrictEqual(Result.getOrThrow(result), { success: true });
         assert.notStrictEqual(customers[0].id, original.id);
         assert.isEmpty(links);
-        assert.isEmpty(yield* db.all(app.synza_subscription.where({ customerId: original.id })));
-        assert.isEmpty(yield* db.all(app.synza_entitlement.where({ customerId: original.id })));
+        assert.isEmpty(
+          yield* db.all(app.synza_subscription.where({ synzaCustomerId: original.id })),
+        );
+        assert.isEmpty(
+          yield* db.all(app.synza_entitlement.where({ synzaCustomerId: original.id })),
+        );
         assert.deepStrictEqual(
-          activity.map((row) => row.customerId),
+          activity.map((row) => row.synzaCustomerId),
           [original.id],
         );
       }

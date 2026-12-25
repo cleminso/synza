@@ -10,10 +10,10 @@ import { activateFree } from "#subscription/activation.ts";
 export const activateDefaults = Effect.fnUntraced(function* (
   ctx: Pick<BillingContext, "tables" | "catalog">,
   tx: JazzTransaction,
-  customerId: string,
+  synzaCustomerId: string,
   activatedAt: Date,
 ) {
   const offers = yield* resolveDefaults(tx, ctx);
-  for (const offer of offers) yield* activateFree(ctx, tx, customerId, offer, activatedAt);
+  for (const offer of offers) yield* activateFree(ctx, tx, synzaCustomerId, offer, activatedAt);
   return offers.length > 0;
 });

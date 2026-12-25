@@ -22,7 +22,7 @@ export const customerPortal = Object.assign(
   defineOperation(decode(portal))(
     Effect.fn("customerPortal")(function* (ctx: BillingContext, input: CustomerPortalInput) {
       const approved = yield* approvePortal(ctx.destinations, input.returnUrl);
-      return yield* openPortal(ctx, input.customerId, approved);
+      return yield* openPortal(ctx, input, approved);
     }),
   ),
   defineEndpoint({
@@ -31,31 +31,30 @@ export const customerPortal = Object.assign(
     execute: (ctx, input, { caller, returnUrl }) =>
       returnUrl === undefined
         ? Effect.fail(new SynzaError("INTERNAL_ERROR"))
-        : openPortal(ctx, input.customerId, returnUrl, caller.customer.id),
+        : openPortal(ctx, input, returnUrl, caller.customer.id),
   }),
 );
 
 // @lat: [[customerLifecycle#Provider association]]
 const openPortal = Effect.fnUntraced(function* (
   ctx: BillingContext,
-  customerId: string,
+  { customerId }: CustomerPortalInput,
   approved: string,
-  expectedNativeId?: string,
+  synzaCustomerId?: string,
 ) {
   const provider = ctx.provider.customer;
-  let boundCustomerId = expectedNativeId;
   const { customer, link } = yield* billingTransaction(ctx.db, (tx) =>
     Effect.gen(function* () {
       const current = yield* readCustomerProfile(tx, ctx.tables, customerId);
       if (Option.isNone(current)) return yield* new MissingCustomer({ customerId });
       const customer = current.value;
-      boundCustomerId ??= customer.id;
-      if (customer.id !== boundCustomerId) return yield* Effect.fail(new SynzaError("CONFLICT"));
+      synzaCustomerId ??= customer.id;
+      if (customer.id !== synzaCustomerId) return yield* Effect.fail(new SynzaError("CONFLICT"));
       const link = yield* provider.readAssociation(tx, customer.id);
       return { customer, link };
     }),
   );
   const owner = Option.isSome(link) ? link.value : yield* provider.associate(customer);
-  const url = yield* provider.openPortal(owner.providerId, approved);
+  const url = yield* provider.openPortal(owner.providerCustomerId, approved);
   return { url };
 });

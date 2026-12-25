@@ -192,7 +192,11 @@ it.effect("interprets retained cycles before reading billing references", () =>
     const [other] = yield* ctx.db.all(app.synza_plan_version.where({ planId: go.id, version: 2n }));
     assert.notStrictEqual(other.id, planVersion.id);
     const target = yield* resolveCycle(ctx.db, source, requested, ctx.provider.catalog.mappings);
-    assert.deepInclude(target, { kind: "recurring", priceId: "quarterly", version: planVersion });
+    assert.deepInclude(target, {
+      kind: "recurring",
+      providerPriceId: "quarterly",
+      version: planVersion,
+    });
   }),
 );
 
@@ -480,7 +484,7 @@ it.effect("keeps ready cycles selectable and retries only missing choices", () =
       ctx.provider.catalog.mappings,
     );
     assert(monthly.kind === "recurring");
-    assert.strictEqual(monthly.priceId, "monthly");
+    assert.strictEqual(monthly.providerPriceId, "monthly");
     const preview = yield* previewCatalog(ctx);
     assert.deepStrictEqual(
       preview.plans.map((p) => p.action),

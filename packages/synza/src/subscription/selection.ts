@@ -73,7 +73,7 @@ type Position = Result.Result.Success<ReturnType<typeof assignmentPosition>>;
 
 // Only identity survives a rejected attempt. Never reuse its payment or transaction.
 export interface Admission {
-  nativeId: string | undefined;
+  synzaCustomerId: string | undefined;
   bound?: SelectionIdentity;
   selectedVersion?: string;
 }
@@ -96,7 +96,7 @@ export const decide = Effect.fnUntraced(function* <A, E>(
     yield* readCustomerWithSubscriptions(tx, tables, customerId),
   );
   if (!customer)
-    return yield* identity.nativeId === undefined
+    return yield* identity.synzaCustomerId === undefined
       ? new MissingCustomer({ customerId })
       : new SubscriptionConflict({ planId });
   const entry = findEntry(catalog, planId);
@@ -188,7 +188,7 @@ export const decide = Effect.fnUntraced(function* <A, E>(
     ? existing.timing === "immediate" && existing.phase === "pending"
     : !samePlan &&
       sameCycle(source.price, target) &&
-      BigInt(target.amountCents) > BigInt(source.price.amountCents);
+      BigInt(target.unitAmountCents) > BigInt(source.price.unitAmountCents);
   const selection = existing
     ? ({ continuing: true, source, target: { row: existing, price: target } } as const)
     : ({ continuing: false, source, target } as const);
@@ -230,13 +230,13 @@ function selectionIdentity({ current, pending, scheduled }: Position) {
 type SelectionIdentity = ReturnType<typeof selectionIdentity>;
 export function bindPosition(
   identity: Admission,
-  customerId: string,
+  synzaCustomerId: string,
   position: Position,
   subscribe?: SubscribeInput,
 ) {
   const next = selectionIdentity(position);
-  identity.nativeId ??= customerId;
-  if (identity.nativeId !== customerId) return false;
+  identity.synzaCustomerId ??= synzaCustomerId;
+  if (identity.synzaCustomerId !== synzaCustomerId) return false;
   if (
     identity.bound &&
     !Equal.equals(identity.bound, next) &&

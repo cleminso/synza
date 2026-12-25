@@ -134,7 +134,7 @@ it.effect("cannot overwrite a Checkout Invoice claimed during creation Invoice d
     assert.deepStrictEqual(yield* subscribe(ctx, input), accepted);
     yield* report(ctx, usage);
     const [original] = yield* right.all(app.synza_stripe_subscription);
-    assert.isNull(original.stripeInvoiceId);
+    assert.isNull(original.stripeStartInvoiceId);
     const grants = yield* right.all(app.synza_entitlement.orderBy("id"));
     const activity = yield* right.all(app.synza_activity_log.orderBy("id"));
     const notify = () => Effect.die("Unexpected notification");
@@ -159,7 +159,7 @@ it.effect("cannot overwrite a Checkout Invoice claimed during creation Invoice d
     assert.deepStrictEqual(yield* left.all(app.synza_stripe_subscription), [
       {
         ...original,
-        stripeInvoiceId: invoice.id,
+        stripeStartInvoiceId: invoice.id,
         observationRevision: original.observationRevision + 1,
       },
     ]);
@@ -228,7 +228,7 @@ it("accepts a paid Direct Start, replaces Free once and preserves later usage", 
         id: paid.id,
         currentAssignmentId: paid.id,
         stripeSubscriptionId: "sub_one",
-        stripeInvoiceId: "in_one",
+        stripeStartInvoiceId: "in_one",
       },
     ]);
     expect(await billing.check({ ...usage, required: 100 })).toEqual({
@@ -276,12 +276,12 @@ it("keeps Free spendable until Direct Start has an exclusively owned paid Invoic
     expect(notices).toEqual([]);
     // @lat: [[stripe#Operation identity and correlation]]
     expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
-      { stripeInvoiceId: invoice.id },
+      { stripeStartInvoiceId: invoice.id },
     ]);
     const continuation = calls.length;
     invoice.status = "paid";
     subscription.status = "active";
-    for (const role of ["stripeInvoiceId", "replacementInvoiceId"] as const) {
+    for (const role of ["stripeStartInvoiceId", "stripeReplacementInvoiceId"] as const) {
       const repair = await fixture.claimInvoice(role, invoice.id);
       const disputed = await fixture.subscriptionState();
       await expect(billing.subscribe(direct)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });

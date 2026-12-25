@@ -45,11 +45,11 @@ export function purchaseProvider(
   ctx: StripeContext,
 ): PurchaseProvider<StripeAuthenticationAction, PurchaseFailure> {
   return {
-    eligibleRoute: (tx, { customer, amount: amountCents, interaction, destinations }) =>
-      amountCents < 50n || amountCents > 99_999_999n
-        ? Effect.fail(new InvalidPaymentTotal({ amount: amountCents }))
+    eligibleRoute: (tx, { customer, totalAmountCents, interaction, destinations }) =>
+      totalAmountCents < 50n || totalAmountCents > 99_999_999n
+        ? Effect.fail(new InvalidPaymentTotal({ totalAmountCents }))
         : paymentRoute(tx, ctx, customer, interaction, destinations),
-    pay: (terms, route, priceId) => collectPayment(ctx, terms, route, priceId),
+    pay: (terms, route, stripePriceId) => collectPayment(ctx, terms, route, stripePriceId),
     inspect: (tx, terms) =>
       Effect.map(readPurchasePayment(tx, ctx.tables, terms), (payment) =>
         verifyCommandPayment(ctx, payment),
@@ -77,10 +77,10 @@ const collectPayment = Effect.fnUntraced(function* (
   ctx: StripeContext,
   terms: PurchaseTerms,
   route: Exclude<PaymentRoute, { route: "unavailable" }>,
-  priceId: string,
+  stripePriceId: string,
 ) {
-  const source = yield* createPayment(ctx.stripe, terms, route, priceId);
-  const payment = { terms, customerRef: route.customerRef, priceId };
+  const source = yield* createPayment(ctx.stripe, terms, route, stripePriceId);
+  const payment = { terms, stripeCustomerId: route.providerCustomerId, stripePriceId };
   return yield* verifyCommandPayment(ctx, payment, source);
 });
 
@@ -90,11 +90,15 @@ function retainPayment(
   terms: PurchaseTerms,
   links: PaymentReferences,
 ) {
-  const { purchaseId, customerId, route } = terms;
+  const { purchaseId, synzaCustomerId, route } = terms;
   return billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const row = yield* readPurchaseReservation(tx, tables, purchaseId);
-      if (Option.isNone(row) || row.value.customerId !== customerId || row.value.route !== route)
+      if (
+        Option.isNone(row) ||
+        row.value.synzaCustomerId !== synzaCustomerId ||
+        row.value.route !== route
+      )
         return yield* conflict(links, purchaseId);
       yield* recordPaymentReferences(
         tx,
@@ -175,13 +179,14 @@ const readPurchasePayment = Effect.fnUntraced(function* (
   terms: PurchaseTerms,
   incoming?: PaymentReferences,
 ) {
+  const { synzaCustomerId } = terms;
   const stored = yield* readBinding(tx, tables, terms.purchaseId, incoming);
-  const mapping = yield* customerMapping(tx, tables, terms.customerId);
+  const mapping = yield* customerMapping(tx, tables, synzaCustomerId);
   if (Option.isNone(mapping))
-    return yield* new PurchaseCustomerMappingConflict({ customerId: terms.customerId });
+    return yield* new PurchaseCustomerMappingConflict({ synzaCustomerId });
   const payment = {
     terms,
-    customerRef: mapping.value.providerId,
+    stripeCustomerId: mapping.value.providerCustomerId,
     sessionId: stored?.sessionId,
     intentId: stored?.intentId,
   };
@@ -189,7 +194,7 @@ const readPurchasePayment = Effect.fnUntraced(function* (
   const prices = yield* readPriceMappings(tx, tables, terms.planVersionId);
   if (prices.length !== 1 || prices[0].interval !== "once")
     return yield* new InvalidPurchasePrice({ planVersionId: terms.planVersionId });
-  return { ...payment, priceId: prices[0].priceId };
+  return { ...payment, stripePriceId: prices[0].providerPriceId };
 });
 
 // @lat: [[stripe#Verification by operation#Purchase payments]]
@@ -305,9 +310,11 @@ type PurchaseFailure =
       >
     >;
 
-class InvalidPaymentTotal extends Data.TaggedError("InvalidPaymentTotal")<{ amount: bigint }> {}
+class InvalidPaymentTotal extends Data.TaggedError("InvalidPaymentTotal")<{
+  totalAmountCents: bigint;
+}> {}
 class PurchaseCustomerMappingConflict extends Data.TaggedError("PurchaseCustomerMappingConflict")<{
-  customerId: string;
+  synzaCustomerId: string;
 }> {}
 class InvalidPurchasePrice extends Data.TaggedError("InvalidPurchasePrice")<{
   planVersionId: string;

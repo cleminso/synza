@@ -72,7 +72,7 @@ export function changeProvider(ctx: StripeContext): ChangeProvider<StripeFailure
       });
     }
     const { prior } = selection;
-    const conflict = new SubscriptionConflict({ selectionId: source.id });
+    const conflict = new SubscriptionConflict({ assignmentId: source.id });
     const { status, period, cutoff } = observation;
     if (
       !period ||
@@ -138,11 +138,11 @@ const readSchedule = Effect.fnUntraced(function* (
     !binding ||
     source.endedAt ||
     binding.replacementSubscriptionId ||
-    binding.replacementInvoiceId
+    binding.stripeReplacementInvoiceId
   )
     return yield* new SubscriptionUnknown();
   if (source.accessEndsAt && !binding.stripeSubscriptionScheduleId)
-    return yield* new SubscriptionConflict({ selectionId: source.id });
+    return yield* new SubscriptionConflict({ assignmentId: source.id });
   const mutation = binding.mutation;
   if (mutation && (mutation.action !== "schedule" || mutation.selectionId !== existing?.id))
     return yield* new SubscriptionUnknown();
@@ -385,13 +385,13 @@ export const recordChange = Effect.fnUntraced(function* (
   ctx: StripeContext,
   tx: JazzTransaction,
   evidence: Effect.Success<ReturnType<typeof verifyChange>>,
-  invoiceId?: string,
+  stripeInvoiceId?: string,
 ) {
   const { observation, change, application, detached } = evidence;
   const applied = !!application;
   const { binding } = observation;
   const row = yield* checkAgreement(ctx, tx, binding);
-  if (invoiceId) yield* checkInvoiceClaim(ctx, tx, row, invoiceId);
+  if (stripeInvoiceId) yield* checkInvoiceClaim(ctx, tx, row, stripeInvoiceId);
   const result = yield* acceptChange(
     ctx,
     tx,
@@ -412,7 +412,7 @@ export const recordChange = Effect.fnUntraced(function* (
       itemId: accepted ? application?.item.id : undefined,
       currentAssignmentId: accepted ? result.assignmentId : undefined,
       detached: detached && accepted,
-      invoiceId,
+      stripeInvoiceId,
     },
   );
   return result;

@@ -867,7 +867,7 @@ it.effect("an intent belongs only to the native Customer and quantity survives d
     assert.notStrictEqual(current.id, owner.id);
     assert.notStrictEqual(replacement.purchaseId, original.purchaseId);
     const [stored] = yield* db.all(app.synza_purchase.where({ id: replacement.purchaseId }));
-    assert.deepInclude(stored, { customerId: current.id });
+    assert.deepInclude(stored, { synzaCustomerId: current.id });
     assert.lengthOf(shop.payments, 3);
   }),
 );
@@ -934,7 +934,10 @@ it.effect("an unattended payment uses the current provider default, not stale di
     const { purchase, shop, db, access, deliver } = yield* store();
     const [owner] = yield* db.all(app.synza_customer);
     yield* db.serializableTransaction((tx) =>
-      tx.insert(app.synza_stripe_customer, { customerId: owner.id, stripeCustomerId: "cus_buyer" }),
+      tx.insert(app.synza_stripe_customer, {
+        synzaCustomerId: owner.id,
+        stripeCustomerId: "cus_buyer",
+      }),
     );
     yield* deliver("evt_old", "payment_method.attached", {
       event: {
@@ -1066,12 +1069,12 @@ it.effect("pages accepted purchases by acceptance date and descending ID through
     yield* db.serializableTransaction((tx) =>
       Effect.gen(function* () {
         yield* tx.update(app.synza_stripe_customer, owner.id, {
-          observedDefaultMethodId: "pm_b",
+          observedDefaultStripePaymentMethodId: "pm_b",
           preferenceObservedAt: new Date(0),
         });
         for (const stripePaymentMethodId of ["pm_b", "pm_a"])
           yield* tx.insert(app.synza_stripe_payment_method, {
-            customerId: owner.customerId,
+            synzaCustomerId: owner.synzaCustomerId,
             stripePaymentMethodId,
             type: "card",
             observedAt: new Date(0),
@@ -1185,18 +1188,18 @@ it.effect("a rejected card preserves the original payment without cleanup or sub
   Effect.gen(function* () {
     const { purchase, shop, db } = yield* store();
     const [owner] = yield* db.all(app.synza_customer);
-    const customerId = owner.id;
+    const synzaCustomerId = owner.id;
     const observedAt = new Date(1000);
     yield* db.serializableTransaction((tx) =>
       Effect.gen(function* () {
         yield* tx.insert(app.synza_stripe_customer, {
-          customerId,
+          synzaCustomerId,
           stripeCustomerId: "cus_buyer",
-          observedDefaultMethodId: "pm_card",
+          observedDefaultStripePaymentMethodId: "pm_card",
           preferenceObservedAt: observedAt,
         });
         yield* tx.insert(app.synza_stripe_payment_method, {
-          customerId,
+          synzaCustomerId,
           stripePaymentMethodId: "pm_card",
           type: "card",
           observedAt,

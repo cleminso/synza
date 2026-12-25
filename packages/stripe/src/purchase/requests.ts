@@ -12,10 +12,9 @@ export const createPayment = Effect.fnUntraced(function* (
   stripe: Stripe,
   terms: PurchaseTerms,
   route: Route,
-  priceId: string,
+  stripePriceId: string,
 ) {
-  const { purchaseId, amount, currency, quantity, interaction } = terms;
-  const customer = route.customerRef;
+  const { purchaseId, totalAmountCents, currency, quantity, interaction } = terms;
   const metadata = { synza_purchase_id: purchaseId };
   const request = { ...options, idempotencyKey: `purchase:${purchaseId}` };
   const unknown = (cause: unknown) =>
@@ -25,10 +24,10 @@ export const createPayment = Effect.fnUntraced(function* (
       try: () =>
         stripe.checkout.sessions.create(
           {
-            customer,
+            customer: route.providerCustomerId,
             mode: "payment",
             client_reference_id: purchaseId,
-            line_items: [{ price: priceId, quantity: Number(quantity) }],
+            line_items: [{ price: stripePriceId, quantity: Number(quantity) }],
             payment_intent_data: { metadata },
             success_url: route.successUrl,
             cancel_url: route.cancelUrl,
@@ -49,11 +48,11 @@ export const createPayment = Effect.fnUntraced(function* (
       stripe.paymentIntents
         .create(
           {
-            customer,
+            customer: route.providerCustomerId,
             metadata,
-            amount: Number(amount),
+            amount: Number(totalAmountCents),
             currency,
-            payment_method: route.methodId,
+            payment_method: route.providerPaymentMethodId,
             confirm: true,
             ...(interaction === "unattended" ? { off_session: true } : { use_stripe_sdk: true }),
             automatic_payment_methods: { enabled: true, allow_redirects: "never" },

@@ -31,7 +31,7 @@ export const verifyPayment = Effect.fnUntraced(function* (
   )
     return yield* conflict(links, purchaseId);
 
-  if (!validId(payment.customerRef)) return yield* mismatch(payment, "customer");
+  if (!validId(payment.stripeCustomerId)) return yield* mismatch(payment, "customer");
   if (route === "direct") {
     if (sessionId) return yield* conflict(links, purchaseId);
     const { intent } = source;
@@ -75,16 +75,16 @@ const settled = Result.succeed({ status: "settled" } as const);
 const pending = Result.succeed({ status: "pending" } as const);
 
 const verifyIntent = Effect.fnUntraced(function* (payment: StripePayment, intent: Intent) {
-  const { purchaseId, currency, amount, interaction } = payment.terms;
+  const { purchaseId, currency, totalAmountCents, interaction } = payment.terms;
   const reference = intent.metadata?.synza_purchase_id;
   if (reference !== purchaseId && !(reference === undefined && payment.intentId === intent.id))
     return yield* mismatch(payment, "PaymentIntent purchase reference");
   if (isInvoiceCancellation(intent)) return yield* conflict({ intentId: intent.id }, purchaseId);
-  if (referenceId(intent.customer) !== payment.customerRef)
+  if (referenceId(intent.customer) !== payment.stripeCustomerId)
     return yield* mismatch(payment, "customer");
   if (intent.currency !== currency) return yield* mismatch(payment, "currency");
-  if (BigInt(intent.amount) !== amount) return yield* mismatch(payment, "amount");
-  if (intent.status === "succeeded" && BigInt(intent.amount_received) !== amount)
+  if (BigInt(intent.amount) !== totalAmountCents) return yield* mismatch(payment, "amount");
+  if (intent.status === "succeeded" && BigInt(intent.amount_received) !== totalAmountCents)
     return yield* mismatch(payment, "amount_received");
   if (!hasValidAction(intent)) return Result.fail(mismatch(payment, "next_action"));
   switch (intent.status) {
@@ -120,7 +120,7 @@ const verifySessionOwner = Effect.fnUntraced(function* (
   const { session, intent: incoming } = source;
   const reference = session.client_reference_id;
   if (session.mode !== "payment") return yield* mismatch(payment, "mode");
-  if (referenceId(session.customer) !== payment.customerRef)
+  if (referenceId(session.customer) !== payment.stripeCustomerId)
     return yield* mismatch(payment, "customer");
   if (session.currency !== currency) return yield* mismatch(payment, "currency");
   // An unreadable link supplies no ownership evidence. Never ignore expanded claims.
@@ -204,7 +204,7 @@ const sessionOutcome = Effect.fnUntraced(function* (
 
 const verifyItems = Effect.fnUntraced(function* (items: unknown, payment: StripePayment) {
   const {
-    priceId,
+    stripePriceId,
     terms: { currency, quantity },
   } = payment;
   if (!Predicate.isObject(items)) return false;
@@ -214,8 +214,8 @@ const verifyItems = Effect.fnUntraced(function* (items: unknown, payment: Stripe
   const item = items.data[0];
   const price = Predicate.isObject(item.price) ? item.price : undefined;
   if (
-    !validId(priceId) ||
-    (price?.id !== undefined && price.id !== priceId) ||
+    !validId(stripePriceId) ||
+    (price?.id !== undefined && price.id !== stripePriceId) ||
     (price?.currency !== undefined && price.currency !== currency) ||
     (item.currency !== undefined && item.currency !== currency) ||
     (item.quantity !== undefined &&
@@ -544,8 +544,8 @@ export type PaymentReferences = {
 
 export type StripePayment = PaymentReferences & {
   readonly terms: PurchaseTerms;
-  readonly customerRef: string;
-  readonly priceId?: string | undefined;
+  readonly stripeCustomerId: string;
+  readonly stripePriceId?: string | undefined;
 };
 
 export type PaymentClaim = PaymentReferences & {

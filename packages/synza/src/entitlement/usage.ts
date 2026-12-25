@@ -13,7 +13,7 @@ import type { JazzTransaction } from "jazz-tools/effect";
 
 import { defineOperation } from "#api/operation.ts";
 import { declaredFeature } from "#catalog/declarations.ts";
-import { requireCustomerId } from "#customer/read.ts";
+import { requireSynzaCustomerId } from "#customer/read.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 import type { BillingContext } from "#setup/context.ts";
 
@@ -22,12 +22,12 @@ import type { Allocation, UsageDecision } from "./allocations.ts";
 
 type Context = Pick<BillingContext, "db" | "tables" | "plans">;
 const target = { customerId: Schema.NonEmptyString, featureId: Schema.NonEmptyString };
-const quantity = Schema.Int.check(Schema.isGreaterThan(0)).pipe(
+const usageUnits = Schema.Int.check(Schema.isGreaterThan(0)).pipe(
   Schema.withDecodingDefault(Effect.succeed(1)),
 );
 
 // @lat: [[entitlement#Check Feature access]]
-export const check = defineOperation(input({ ...target, required: quantity }))(
+export const check = defineOperation(input({ ...target, required: usageUnits }))(
   Effect.fnUntraced(function* (ctx: Context, request) {
     const { kind, grants } = yield* billingTransaction(ctx.db, (tx) =>
       allowance(tx, ctx, request, "check"),
@@ -40,19 +40,19 @@ export const check = defineOperation(input({ ...target, required: quantity }))(
 );
 
 // @lat: [[entitlement#Report access or usage]]
-export const report = defineOperation(input({ ...target, amount: quantity }))(
+export const report = defineOperation(input({ ...target, amount: usageUnits }))(
   (ctx: Context, request) =>
     billingTransaction(ctx.db, (tx) =>
       Effect.gen(function* () {
-        const amount = BigInt(request.amount);
-        const { kind, grants } = yield* allowance(tx, ctx, request, { report: amount });
+        const units = BigInt(request.amount);
+        const { kind, grants } = yield* allowance(tx, ctx, request, { report: units });
         if (kind === "boolean") return { success: grants.length > 0, consumed: null };
         if (!grants.length) return { success: false, consumed: 0n } as const;
         const spendable = [];
         for (const grant of grants) {
           if (grant.remaining !== null && grant.remaining > 0n) spendable.push(grant);
         }
-        let needed = amount;
+        let needed = units;
         for (const row of spendable.sort(spendingOrder)) {
           const spend = BigIntMath.min(row.remaining, needed);
           yield* tx.update(ctx.tables.synza_entitlement, row.id, {
@@ -62,7 +62,7 @@ export const report = defineOperation(input({ ...target, amount: quantity }))(
           needed -= spend;
           if (needed === 0n) break;
         }
-        return { success: true, consumed: amount } as const;
+        return { success: true, consumed: units } as const;
       }),
     ),
 );
@@ -75,7 +75,7 @@ const allowance = Effect.fnUntraced(function* (
   decision: UsageDecision,
 ) {
   const now = yield* DateTime.nowAsDate;
-  const customerId = yield* requireCustomerId(tx, tables, request.customerId);
+  const synzaCustomerId = yield* requireSynzaCustomerId(tx, tables, request.customerId);
   const { featureId } = request;
   const stored = yield* tx.one(tables.synza_feature.where({ featureId }));
   if (Option.isNone(stored)) {
@@ -84,7 +84,7 @@ const allowance = Effect.fnUntraced(function* (
     return { kind: declared.value.kind, grants: [] };
   }
   const feature = stored.value;
-  const grants = yield* featureAllocations(tx, tables, customerId, feature, now, decision);
+  const grants = yield* featureAllocations(tx, tables, synzaCustomerId, feature, now, decision);
   return { kind: feature.kind, grants };
 });
 

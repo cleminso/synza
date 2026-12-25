@@ -24,7 +24,7 @@ const quarter = { interval: "month", intervalCount: 3 } as const;
 const year = { interval: "year", intervalCount: 1 } as const;
 const evidence =
   (accepted: ReadonlyMap<string, readonly BillingChoice[]>) => (_tx: unknown, id: string) =>
-    Effect.succeed((accepted.get(id) ?? []).map((choice) => ({ ...choice, priceId: id })));
+    Effect.succeed((accepted.get(id) ?? []).map((choice) => ({ ...choice, providerPriceId: id })));
 const pro = plan({
   id: "pro",
   prices: [
@@ -145,10 +145,13 @@ it.effect("selects an explicit ready cycle without borrowing another version's c
         const absent = yield* select(month);
         assert.isTrue(Option.isNone(absent));
         const quarterly = yield* select(quarter);
-        assert.deepStrictEqual(Option.getOrThrow(quarterly), { ...quarter, priceId: first });
+        assert.deepStrictEqual(Option.getOrThrow(quarterly), {
+          ...quarter,
+          providerPriceId: first,
+        });
         partial.set(first, [month, quarter, year]);
         const monthly = yield* select(month);
-        assert.strictEqual(Option.getOrThrow(monthly).priceId, first);
+        assert.strictEqual(Option.getOrThrow(monthly).providerPriceId, first);
         const wrongCurrency = yield* findMatchingVersion(
           tx,
           app,
@@ -187,8 +190,8 @@ it.effect("selects one-time terms only with an accepted mapping", () =>
         assert.deepStrictEqual(offer, {
           allowQuantity: false,
           planVersionId,
-          priceId: planVersionId,
-          amountCents: 200n,
+          providerPriceId: planVersionId,
+          unitAmountCents: 200n,
           currency: "eur",
           inclusions: [],
         });
@@ -221,7 +224,9 @@ it.effect("assigns only the creating host's matching Free defaults", () =>
       ["disabled", prepareCatalog([{ ...free, default: false }], "usd"), []],
     ] as const) {
       const customer = yield* saveCustomer(db, app, { id }, catalog);
-      const assignments = yield* db.all(app.synza_subscription.where({ customerId: customer.id }));
+      const assignments = yield* db.all(
+        app.synza_subscription.where({ synzaCustomerId: customer.id }),
+      );
       assert.sameMembers(
         assignments.map((row) => row.planVersionId),
         [...expected],

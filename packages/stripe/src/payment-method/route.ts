@@ -27,7 +27,7 @@ export const paymentRoute = Effect.fnUntraced(function* (
   if (Option.isSome(association) && interaction === "hosted" && Option.isSome(destinations))
     return {
       route: "hosted",
-      customerRef: association.value.providerId,
+      providerCustomerId: association.value.providerCustomerId,
       ...destinations.value,
     } as const;
   return {
@@ -35,28 +35,35 @@ export const paymentRoute = Effect.fnUntraced(function* (
       const owner = Option.isSome(association)
         ? association.value
         : yield* createAndBind(ctx, customer);
-      const customerRef = owner.providerId;
+      const { providerCustomerId } = owner;
       if (interaction !== "hosted") {
-        const { card: methodId } = yield* paymentPreference(ctx.stripe, customerRef);
-        if (methodId) return { route: "direct", customerRef, methodId } as const;
+        const { card: providerPaymentMethodId } = yield* paymentPreference(
+          ctx.stripe,
+          providerCustomerId,
+        );
+        if (providerPaymentMethodId)
+          return { route: "direct", providerCustomerId, providerPaymentMethodId } as const;
       }
       if (interaction !== "unattended" && Option.isSome(destinations))
-        return { route: "hosted", customerRef, ...destinations.value } as const;
-      return { route: "unavailable", customerRef } as const;
+        return { route: "hosted", providerCustomerId, ...destinations.value } as const;
+      return { route: "unavailable", providerCustomerId } as const;
     }),
   };
 });
 
-export const paymentPreference = Effect.fnUntraced(function* (stripe: Stripe, customerRef: string) {
-  const customer = yield* read(customerRef, "read payment preference", () =>
+export const paymentPreference = Effect.fnUntraced(function* (
+  stripe: Stripe,
+  stripeCustomerId: string,
+) {
+  const customer = yield* read(stripeCustomerId, "read payment preference", () =>
     stripe.customers.retrieve(
-      customerRef,
+      stripeCustomerId,
       { expand: ["invoice_settings.default_payment_method"] },
       options,
     ),
   );
-  if (customer?.object !== "customer" || customer.deleted || customer.id !== customerRef)
-    return yield* invalidResponse(customerRef, "customer");
+  if (customer?.object !== "customer" || customer.deleted || customer.id !== stripeCustomerId)
+    return yield* invalidResponse(stripeCustomerId, "customer");
   const method = customer.invoice_settings?.default_payment_method;
   if (method === null) return { default_source: customer.default_source, card: undefined };
   if (
@@ -65,9 +72,9 @@ export const paymentPreference = Effect.fnUntraced(function* (stripe: Stripe, cu
     method.object !== "payment_method" ||
     !validId(method.id) ||
     !validId(method.type) ||
-    id(method.customer) !== customerRef
+    id(method.customer) !== stripeCustomerId
   )
-    return yield* invalidResponse(customerRef, "invoice_settings.default_payment_method");
+    return yield* invalidResponse(stripeCustomerId, "invoice_settings.default_payment_method");
   return {
     default_source: customer.default_source,
     card: method.type === "card" ? method.id : undefined,

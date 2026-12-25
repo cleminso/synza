@@ -80,6 +80,7 @@ export type SubscribeResult<Action = PaymentAction> =
 export class SubscriptionConflict extends Data.TaggedError("SubscriptionConflict")<{
   planId?: string;
   selectionId?: string;
+  assignmentId?: string;
 }> {}
 
 export class SubscriptionUnknown extends Data.TaggedError("SubscriptionUnknown")<{

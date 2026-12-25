@@ -122,7 +122,7 @@ export function acceptVersion(
             }));
           yield* tx.insert(tables.synza_plan_feature, {
             planVersionId: row.id,
-            featureId: feature.id,
+            synzaFeatureId: feature.id,
             limit: item.kind === "metered" ? BigInt(item.limit) : null,
             resetInterval: item.reset ?? null,
           });

@@ -13,19 +13,19 @@ export const findStart = Effect.fnUntraced(function* (
   client: Stripe,
   start: {
     readonly binding: StartBinding;
-    readonly subscriptionId?: string | undefined;
+    readonly stripeSubscriptionId?: string | undefined;
     readonly sessionId?: string | undefined;
   },
   need: "terms" | "invoice" | "payment",
 ) {
-  const { subscriptionId, sessionId } = start;
+  const { stripeSubscriptionId, sessionId } = start;
   const {
     id: selectionId,
     paymentRoute: route,
-    stripeCustomerMapping: { stripeCustomerId: customer },
+    stripeCustomerMapping: { stripeCustomerId },
   } = start.binding;
-  if (route === "direct" && subscriptionId)
-    return yield* retrieveSubscription(client, subscriptionId, need);
+  if (route === "direct" && stripeSubscriptionId)
+    return yield* retrieveSubscription(client, stripeSubscriptionId, need);
   if (sessionId)
     return yield* read(sessionId, "checkout.sessions.retrieve", () =>
       client.checkout.sessions.retrieve(sessionId, {}, options),
@@ -41,14 +41,21 @@ export const findStart = Effect.fnUntraced(function* (
             client.checkout.sessions.list(
               {
                 ...params,
-                ...(subscriptionId ? { subscription: subscriptionId } : { customer }),
+                ...(stripeSubscriptionId
+                  ? { subscription: stripeSubscriptionId }
+                  : { customer: stripeCustomerId }),
               },
               options,
             ),
           )
         : yield* read(selectionId, "subscriptions.list", () =>
             client.subscriptions.list(
-              { ...params, customer, status: "all", expand: ["data.latest_invoice"] },
+              {
+                ...params,
+                customer: stripeCustomerId,
+                status: "all",
+                expand: ["data.latest_invoice"],
+              },
               options,
             ),
           );
@@ -58,7 +65,7 @@ export const findStart = Effect.fnUntraced(function* (
       if (
         !validId(row?.id) ||
         seen.has(row.id) ||
-        id(row.customer) !== customer ||
+        id(row.customer) !== stripeCustomerId ||
         row.object !== (route === "checkout" ? "checkout.session" : "subscription")
       )
         return yield* invalidResponse(selectionId, "Start resource");
@@ -80,7 +87,7 @@ export const findStart = Effect.fnUntraced(function* (
 
 export function retrieveSubscription(
   client: Stripe,
-  subscriptionId: string,
+  stripeSubscriptionId: string,
   need: "terms" | "invoice" | "payment" | "upgrade",
 ) {
   const expand =
@@ -89,15 +96,15 @@ export function retrieveSubscription(
       : need === "terms"
         ? {}
         : { expand: [need === "payment" ? "latest_invoice.payments" : "latest_invoice"] };
-  return read(subscriptionId, "subscriptions.retrieve", () =>
-    client.subscriptions.retrieve(subscriptionId, expand, options),
+  return read(stripeSubscriptionId, "subscriptions.retrieve", () =>
+    client.subscriptions.retrieve(stripeSubscriptionId, expand, options),
   );
 }
 
-export function retrieveInvoice(client: Stripe, invoiceId: string, webhook: boolean) {
-  return read(invoiceId, "invoices.retrieve", () =>
+export function retrieveInvoice(client: Stripe, stripeInvoiceId: string, webhook: boolean) {
+  return read(stripeInvoiceId, "invoices.retrieve", () =>
     client.invoices.retrieve(
-      invoiceId,
+      stripeInvoiceId,
       webhook ? {} : { expand: ["payments.data.payment.payment_intent"] },
       options,
     ),
@@ -108,12 +115,12 @@ export function retrieveInvoice(client: Stripe, invoiceId: string, webhook: bool
 export const creationInvoice = Effect.fnUntraced(function* (
   client: Stripe,
   subscription: Stripe.Subscription,
-  invoiceId: string | undefined,
+  stripeInvoiceId: string | undefined,
   origin: "creation" | "recovery",
   webhook: boolean,
 ) {
   const latest = subscription.latest_invoice;
-  const reference = invoiceId ?? id(latest);
+  const reference = stripeInvoiceId ?? id(latest);
   if (reference !== null) {
     if (!validId(reference)) return yield* invalidResponse(subscription.id, "Invoice ID");
     const invoice =
@@ -121,7 +128,11 @@ export const creationInvoice = Effect.fnUntraced(function* (
         ? latest
         : yield* retrieveInvoice(client, reference, webhook);
     if (invoice?.id !== reference) return yield* invalidResponse(reference, "Invoice");
-    if (origin === "creation" || invoiceId || invoice.billing_reason === "subscription_create")
+    if (
+      origin === "creation" ||
+      stripeInvoiceId ||
+      invoice.billing_reason === "subscription_create"
+    )
       return invoice;
   }
   if (origin === "creation") return yield* invalidResponse(subscription.id, "creation Invoice");

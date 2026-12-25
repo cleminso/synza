@@ -378,7 +378,7 @@ it("retains verified restriction if Invoice projection rolls back, then complete
     const [original] = await observer.all(app.synza_stripe_invoice);
     await observer
       .update(app.synza_stripe_invoice, original.id, {
-        customerId: "00000000-0000-4000-8000-000000000001",
+        synzaCustomerId: "00000000-0000-4000-8000-000000000001",
       })
       .wait({ tier: "global" });
     subscription.status = "paused";
@@ -389,7 +389,7 @@ it("retains verified restriction if Invoice projection rolls back, then complete
     expect(notices).toEqual(["customer.updated"]);
     await observer
       .update(app.synza_stripe_invoice, original.id, {
-        customerId: original.customerId,
+        synzaCustomerId: original.synzaCustomerId,
       })
       .wait({ tier: "global" });
     expect((await send()).status).toBe(204);

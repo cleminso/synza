@@ -24,9 +24,9 @@ export function invoiceSnapshot(stripeInvoiceId: string, input: unknown) {
         periodStartAt,
         periodEndAt,
         currency: invoice.currency,
-        amount: BigInt(invoice.total),
-        amountPaid: BigInt(invoice.amount_paid),
-        amountRemaining: BigInt(invoice.amount_remaining),
+        totalAmountMinorUnits: BigInt(invoice.total),
+        paidAmountMinorUnits: BigInt(invoice.amount_paid),
+        remainingAmountMinorUnits: BigInt(invoice.amount_remaining),
         number: invoice.number,
         description: invoice.description,
         hostedUrl: paymentUrl(invoice.hosted_invoice_url),
@@ -37,7 +37,9 @@ export function invoiceSnapshot(stripeInvoiceId: string, input: unknown) {
 }
 
 // @lat: [[invoice#Invoice summaries]]
-export function invoiceSummary(row: Omit<SynzaStripeInvoice, "id" | "customerId" | "observedAt">) {
+export function invoiceSummary(
+  row: Omit<SynzaStripeInvoice, "id" | "synzaCustomerId" | "observedAt">,
+) {
   return {
     invoiceId: row.stripeInvoiceId,
     number: row.number,
@@ -48,9 +50,9 @@ export function invoiceSummary(row: Omit<SynzaStripeInvoice, "id" | "customerId"
     periodStartAt: row.periodStartAt,
     periodEndAt: row.periodEndAt,
     currency: row.currency,
-    total: row.amount,
-    amountPaid: row.amountPaid,
-    amountRemaining: row.amountRemaining,
+    total: row.totalAmountMinorUnits,
+    amountPaid: row.paidAmountMinorUnits,
+    amountRemaining: row.remainingAmountMinorUnits,
   };
 }
 

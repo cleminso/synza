@@ -466,18 +466,20 @@ export async function setupPlanChange(offer = plus) {
 
   // @lat: [[stripe#Operation identity and correlation]]
   async function claimInvoice(
-    field: "stripeInvoiceId" | "replacementInvoiceId" | "both roles on one binding",
-    invoiceId: string,
+    field: "stripeStartInvoiceId" | "stripeReplacementInvoiceId" | "both roles on one binding",
+    stripeInvoiceId: string,
   ) {
     const [owner] = await db.all(links);
     if (field === "both roles on one binding") {
       const claim = await db.serializableTransaction((tx) =>
-        tx.update(links, owner.id, { replacementInvoiceId: invoiceId }),
+        tx.update(links, owner.id, { stripeReplacementInvoiceId: stripeInvoiceId }),
       );
       await claim.wait();
       return async () => {
         const repair = await db.serializableTransaction((tx) =>
-          tx.update(links, owner.id, { replacementInvoiceId: owner.replacementInvoiceId }),
+          tx.update(links, owner.id, {
+            stripeReplacementInvoiceId: owner.stripeReplacementInvoiceId,
+          }),
         );
         await repair.wait();
       };
@@ -487,7 +489,7 @@ export async function setupPlanChange(offer = plus) {
         stripeCustomerMappingId: owner.stripeCustomerMappingId,
         stripeSubscriptionId: "sub_other",
         paymentRoute: "direct",
-        [field]: invoiceId,
+        [field]: stripeInvoiceId,
       }),
     );
     await claim.wait();

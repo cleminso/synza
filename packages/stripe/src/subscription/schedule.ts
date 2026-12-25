@@ -6,8 +6,11 @@ import type { RecurringPrice } from "synza/provider";
 import { id, validId, validPage } from "#setup/read.ts";
 
 type Phase = Stripe.SubscriptionSchedule.Phase;
-type ItemPrice = { readonly priceId: string; readonly currency: string };
-type PhasePrice = Pick<RecurringPrice, "interval" | "intervalCount" | "currency" | "priceId">;
+type ItemPrice = Pick<RecurringPrice, "providerPriceId" | "currency">;
+type PhasePrice = Pick<
+  RecurringPrice,
+  "interval" | "intervalCount" | "currency" | "providerPriceId"
+>;
 type PhaseTarget = { readonly row: { readonly id: string }; readonly price: PhasePrice };
 
 export function singleItem(
@@ -38,7 +41,7 @@ export function matchesTerms(
   item: Stripe.SubscriptionItem,
   terms: ItemPrice,
 ) {
-  return sub.currency === terms.currency && item.price.id === terms.priceId;
+  return sub.currency === terms.currency && item.price.id === terms.providerPriceId;
 }
 
 // @lat: [[stripe#Subscription operations]]
@@ -191,7 +194,7 @@ export function scheduleUpdate(
       start_date: boundary,
       duration: { interval: price.interval, interval_count: price.intervalCount },
       currency: price.currency,
-      items: [{ price: price.priceId, quantity: 1 }],
+      items: [{ price: price.providerPriceId, quantity: 1 }],
       billing_cycle_anchor: "phase_start",
       proration_behavior: "none",
       metadata: { synza_subscription_id: row.id },
@@ -232,7 +235,7 @@ export function matchesFuture(
     future.metadata?.synza_subscription_id === row.id &&
     future.billing_cycle_anchor === "phase_start" &&
     future.proration_behavior === "none" &&
-    id(price) === expected.priceId &&
+    id(price) === expected.providerPriceId &&
     (typeof price === "string" ||
       (!price.deleted &&
         price.recurring?.interval === expected.interval &&

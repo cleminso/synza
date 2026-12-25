@@ -35,7 +35,7 @@ export const agreementFromVersion = Effect.fnUntraced(function* (
   if (!version?.priceCurrency || Option.isNone(price))
     return yield* new InvalidPurchase({ purchaseId: row.id, field: "planVersionId" });
   return purchaseAgreement(row, version.planId, {
-    amountCents: BigInt(price.value.amountCents),
+    unitAmountCents: BigInt(price.value.amountCents),
     currency: version.priceCurrency,
   });
 });
@@ -43,19 +43,19 @@ export const agreementFromVersion = Effect.fnUntraced(function* (
 export function purchaseAgreement(
   row: SynzaPurchase,
   planId: string,
-  { amountCents: unitAmountCents, currency }: Pick<PurchaseOffer, "amountCents" | "currency">,
+  { unitAmountCents, currency }: Pick<PurchaseOffer, "unitAmountCents" | "currency">,
 ) {
-  const { id: purchaseId, customerId, quantity, interaction, route, planVersionId } = row;
+  const { id: purchaseId, quantity, interaction, route, planVersionId } = row;
   return {
     purchaseId,
-    customerId,
+    synzaCustomerId: row.synzaCustomerId,
     quantity,
     interaction,
     route,
     planVersionId,
     planId,
-    unitAmount: unitAmountCents,
-    amount: totalCents(unitAmountCents, quantity),
+    unitAmountCents,
+    totalAmountCents: totalCents(unitAmountCents, quantity),
     currency,
   };
 }

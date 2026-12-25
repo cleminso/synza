@@ -22,25 +22,28 @@ type Tables = Pick<
 export const paymentMethods = Effect.fnUntraced(function* (
   tables: Tables,
   tx: JazzTransaction,
-  customerId: string,
+  synzaCustomerId: string,
   limit: number,
   offset: number,
 ) {
   const rows = yield* tx.all(
     tables.synza_stripe_payment_method
-      .where({ customerId })
+      .where({ synzaCustomerId })
       .orderBy("stripePaymentMethodId", "asc")
       .select("stripePaymentMethodId", "type", "brand", "last4", "expMonth", "expYear"),
   );
   if (!rows.length) return { data: [], total: 0 };
   const links = yield* tx.all(
-    tables.synza_stripe_customer.where({ customerId }).select("observedDefaultMethodId").limit(2),
+    tables.synza_stripe_customer
+      .where({ synzaCustomerId })
+      .select("observedDefaultStripePaymentMethodId")
+      .limit(2),
   );
   if (links.length > 1) return yield* new PaymentMethodConflict();
   const data = rows.slice(offset, offset + limit).map((row) => ({
     paymentMethodId: row.stripePaymentMethodId,
     type: row.type,
-    isDefault: row.stripePaymentMethodId === links[0]?.observedDefaultMethodId,
+    isDefault: row.stripePaymentMethodId === links[0]?.observedDefaultStripePaymentMethodId,
     cardBrand: row.brand,
     cardLast4: row.last4,
     cardExpMonth: row.expMonth,
@@ -73,11 +76,11 @@ const observePreference = Effect.fnUntraced(function* (
   if (Option.isNone(owner)) return;
   const { mappingId, preferenceObservedAt } = owner.value;
   if (preferenceObservedAt && preferenceObservedAt > observedAt) return;
-  const observedDefaultMethodId = id(preference);
-  if (observedDefaultMethodId)
-    yield* ownedMethod(tx, tables, owner.value.customerId, observedDefaultMethodId);
+  const observedDefaultStripePaymentMethodId = id(preference);
+  if (observedDefaultStripePaymentMethodId)
+    yield* ownedMethod(tx, tables, owner.value.customer.id, observedDefaultStripePaymentMethodId);
   yield* tx.update(tables.synza_stripe_customer, mappingId, {
-    observedDefaultMethodId,
+    observedDefaultStripePaymentMethodId,
     preferenceObservedAt: observedAt,
   });
 });
@@ -107,10 +110,10 @@ const observeMethod = Effect.fnUntraced(function* (
   if (detached) return;
   const owner = yield* stripeCustomerOwner(tx, tables, method.customer);
   if (Option.isNone(owner)) return;
-  const { customerId } = owner.value;
+  const synzaCustomerId = owner.value.customer.id;
   const observedAt = new Date(event.created * 1000);
   const methods = tables.synza_stripe_payment_method;
-  const existing = yield* ownedMethod(tx, tables, customerId, method.id);
+  const existing = yield* ownedMethod(tx, tables, synzaCustomerId, method.id);
   if (Option.isSome(existing)) {
     if (existing.value.type !== method.type) return yield* new PaymentMethodConflict();
     if (existing.value.observedAt > observedAt) return;
@@ -126,7 +129,7 @@ const observeMethod = Effect.fnUntraced(function* (
   if (Option.isSome(existing)) yield* tx.update(methods, existing.value.id, fields);
   else
     yield* tx.insert(methods, {
-      customerId,
+      synzaCustomerId,
       stripePaymentMethodId: method.id,
       type: method.type,
       ...fields,
@@ -136,17 +139,20 @@ const observeMethod = Effect.fnUntraced(function* (
 const ownedMethod = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   tables: Tables,
-  customerId: string,
+  synzaCustomerId: string,
   stripePaymentMethodId: string,
 ) {
   const rows = yield* tx.all(
     tables.synza_stripe_payment_method
       .where({ stripePaymentMethodId })
-      .select("id", "customerId", "type", "observedAt")
+      .select("id", "synzaCustomerId", "type", "observedAt")
       .limit(2),
   );
   const existing = Array.head(rows);
-  if (rows.length > 1 || (Option.isSome(existing) && existing.value.customerId !== customerId))
+  if (
+    rows.length > 1 ||
+    (Option.isSome(existing) && existing.value.synzaCustomerId !== synzaCustomerId)
+  )
     return yield* new PaymentMethodConflict();
   return existing;
 });

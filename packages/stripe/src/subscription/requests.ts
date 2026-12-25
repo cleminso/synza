@@ -19,9 +19,9 @@ export const createStart = Effect.fnUntraced(function* (
   const {
     id: selectionId,
     paymentRoute: route,
-    stripeCustomerMapping: { stripeCustomerId: customer },
+    stripeCustomerMapping: { stripeCustomerId },
   } = binding;
-  const { priceId: price, currency } = selected;
+  const { providerPriceId: price, currency } = selected;
   const metadata = { synza_subscription_id: selectionId };
   if (route === "checkout" && !destinations)
     return yield* new StartUnknown({ field: "Checkout destinations" });
@@ -35,7 +35,7 @@ export const createStart = Effect.fnUntraced(function* (
         ? client.checkout.sessions.create(
             {
               mode: "subscription",
-              customer,
+              customer: stripeCustomerId,
               currency,
               client_reference_id: selectionId,
               subscription_data: { metadata },
@@ -48,7 +48,7 @@ export const createStart = Effect.fnUntraced(function* (
           )
         : client.subscriptions.create(
             {
-              customer,
+              customer: stripeCustomerId,
               currency,
               metadata,
               items: [{ price, quantity: 1 }],
@@ -66,11 +66,11 @@ export const createStart = Effect.fnUntraced(function* (
 });
 
 // @lat: [[stripe#Remote execution and local acceptance]]
-export function createSchedule(client: Stripe, subscriptionId: string, selectionId: string) {
+export function createSchedule(client: Stripe, stripeSubscriptionId: string, selectionId: string) {
   return Effect.tryPromise({
     try: () =>
       client.subscriptionSchedules.create(
-        { from_subscription: subscriptionId },
+        { from_subscription: stripeSubscriptionId },
         { ...options, idempotencyKey: `attach:${selectionId}` },
       ),
     catch: (cause) => unknownOutcome(stripeError(cause)),
@@ -144,6 +144,6 @@ export class StartUnknown extends Data.TaggedError("StartUnknown")<{
   readonly blocksActivation?: boolean;
   readonly cause?: Redacted.Redacted<unknown> | undefined;
   readonly sessionId?: string | undefined;
-  readonly subscriptionId?: string | undefined;
-  readonly invoiceId?: string | undefined;
+  readonly stripeSubscriptionId?: string | undefined;
+  readonly stripeInvoiceId?: string | undefined;
 }> {}

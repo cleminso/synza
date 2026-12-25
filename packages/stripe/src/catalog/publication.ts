@@ -41,13 +41,16 @@ const syncPlan = Effect.fnUntraced(function* (ctx: Resources, offer: PaidOffer) 
 
   for (const { price, reuse } of missing) {
     yield* Effect.gen(function* () {
-      const priceId =
+      const stripePriceId =
         reuse?.productId === productId
-          ? reuse.priceId
+          ? reuse.providerPriceId
           : yield* createPrice(stripe, productId, currency, price);
 
       yield* billingTransaction(db, (tx) =>
-        acceptMapping(tx, tables, planVersionId, productId, { ...price, priceId }),
+        acceptMapping(tx, tables, planVersionId, productId, {
+          ...price,
+          providerPriceId: stripePriceId,
+        }),
       );
     }).pipe(
       Effect.mapError((cause) => ({

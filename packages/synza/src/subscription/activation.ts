@@ -31,13 +31,15 @@ type StartReservation =
 export const reserveStart = Effect.fnUntraced(function* (
   ctx: Context,
   tx: JazzTransaction,
-  customerId: string,
+  synzaCustomerId: string,
   source: VersionedSubscription | undefined,
   price: RecurringPrice,
   pendingId: string | undefined,
 ): Effect.fn.Return<StartReservation, JazzError | SubscriptionConflict> {
   const { tables } = ctx;
-  const owner = Option.getOrUndefined(yield* readSubscriptionOwner(tx, tables, { id: customerId }));
+  const owner = Option.getOrUndefined(
+    yield* readSubscriptionOwner(tx, tables, { id: synzaCustomerId }),
+  );
   const version = Option.getOrUndefined(
     yield* tx.one(
       tables.synza_plan_version
@@ -69,7 +71,7 @@ export const reserveStart = Effect.fnUntraced(function* (
     return yield* conflict;
   if (winner) return { kind: "continue", row: winner } as const;
   const row = yield* tx.insert(tables.synza_subscription, {
-    customerId,
+    synzaCustomerId,
     planVersionId: price.planVersionId,
     phase: "pending",
     sourceAssignmentId: source?.id ?? null,
@@ -126,7 +128,7 @@ export const readStart = Effect.fnUntraced(function* (
   }: { readonly payment: "satisfied" | "open" | "closed"; readonly applied: boolean },
 ): Effect.fn.Return<StartDecision, JazzError | SubscriptionConflict> {
   const { tables } = ctx;
-  const { customerId, id: selectionId } = row;
+  const { synzaCustomerId, id: selectionId } = row;
   const activate = payment === "satisfied" && applied;
   const subscriptions = activate
     ? openSubscriptions(tables)
@@ -134,7 +136,7 @@ export const readStart = Effect.fnUntraced(function* (
         planVersion: tables.synza_plan_version.select("id", ...commercialFields),
       });
   const owner = Option.getOrUndefined(
-    yield* readSubscriptionOwner(tx, tables, { id: customerId }, subscriptions),
+    yield* readSubscriptionOwner(tx, tables, { id: synzaCustomerId }, subscriptions),
   );
   const rows = owner?.subscriptions ?? [];
   const target = rows.find((row) => row.id === selectionId);
@@ -183,7 +185,7 @@ export const acceptStart = Effect.fnUntraced(function* (
         yield* DateTime.nowAsDate,
         decision.source,
       );
-      return { status: "active", changed: decision.target.customerId } as const;
+      return { status: "active", changed: decision.target.synzaCustomerId } as const;
   }
 });
 
@@ -191,13 +193,13 @@ export const acceptStart = Effect.fnUntraced(function* (
 export const activateFree = Effect.fnUntraced(function* (
   { tables }: Context,
   tx: JazzTransaction,
-  customerId: string,
+  synzaCustomerId: string,
   { planVersion, inclusions }: FreeOffer,
   activatedAt: Date,
   source?: SynzaSubscription,
 ) {
   const assignment = yield* tx.insert(tables.synza_subscription, {
-    customerId,
+    synzaCustomerId,
     planVersionId: planVersion.id,
     phase: "accepted",
     activatedAt,
@@ -247,13 +249,13 @@ const grantActivation = Effect.fnUntraced(function* (
   inclusions: readonly SynzaPlanFeature[],
   source?: SynzaSubscription,
 ) {
-  const { customerId, planVersionId, billingInterval, billingIntervalCount } = assignment;
+  const { synzaCustomerId, planVersionId, billingInterval, billingIntervalCount } = assignment;
   if (source) yield* tx.update(tables.synza_subscription, source.id, { endedAt: activatedAt });
   yield* grantSubscription(tx, tables, assignment, activatedAt, inclusions);
   // @lat: [[activity#Activity kinds]]
   yield* tx.insert(tables.synza_activity_log, {
     kind: source ? "subscription.replaced" : "subscription.activated",
-    customerId,
+    synzaCustomerId,
     subscriptionId: assignment.id,
     planVersionId,
     recordedAt: activatedAt,

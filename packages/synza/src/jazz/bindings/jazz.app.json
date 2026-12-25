@@ -2,12 +2,12 @@
   "$schema": "https://jazz.tools/schemas/jazz.app.v1.json",
   "$generated": {
     "by": "jazz-tools generate from schema.ts — edit the TypeScript, not this file",
-    "sha256": "2718d5a29bf10f239d06de5b95cef8be7cb4c6e7bd95f4744d2ef2ff82844c56"
+    "sha256": "986d5ee2967b97f7e116fd1583e384d98c194e616b083c3f53fd0aa0a29f3b17"
   },
   "tables": {
     "synza_activity_log": {
       "columns": {
-        "customerId": "uuid?",
+        "synzaCustomerId": "uuid?",
         "subscriptionId": "uuid?",
         "purchaseId": "uuid?",
         "planVersionId": "uuid?",
@@ -16,7 +16,7 @@
         "recordedAt": "timestamp",
         "details": { "json": { "type": "object" } }
       },
-      "indexes": ["customerId", "subscriptionId"]
+      "indexes": ["synzaCustomerId", "subscriptionId"]
     },
     "synza_customer": {
       "columns": {
@@ -30,28 +30,28 @@
     },
     "synza_entitlement": {
       "columns": {
-        "customerId": "uuid",
+        "synzaCustomerId": "uuid",
         "subscriptionId": "uuid?",
         "purchaseId": "uuid?",
-        "featureId": "uuid",
+        "synzaFeatureId": "uuid",
         "limit": "bigint?",
         "balance": "bigint?",
         "resetInterval": { "enum": ["day", "week", "month", "year"], "optional": true },
         "nextResetAt": "timestamp?"
       },
       "relations": {
-        "customer": { "rel": "synza_customer", "column": "customerId" },
-        "feature": { "rel": "synza_feature", "column": "featureId" },
+        "customer": { "rel": "synza_customer", "column": "synzaCustomerId" },
+        "feature": { "rel": "synza_feature", "column": "synzaFeatureId" },
         "purchase": { "rel": "synza_purchase", "column": "purchaseId" },
         "subscription": { "rel": "synza_subscription", "column": "subscriptionId" }
       },
       "indexes": [
-        "customerId",
+        "synzaCustomerId",
         "subscriptionId",
         "purchaseId",
-        ["customerId", "featureId"],
-        ["subscriptionId", "featureId"],
-        ["purchaseId", "featureId"]
+        ["synzaCustomerId", "synzaFeatureId"],
+        ["subscriptionId", "synzaFeatureId"],
+        ["purchaseId", "synzaFeatureId"]
       ]
     },
     "synza_feature": {
@@ -64,13 +64,13 @@
     },
     "synza_plan_feature": {
       "columns": {
-        "featureId": "uuid",
+        "synzaFeatureId": "uuid",
         "planVersionId": "uuid",
         "limit": "bigint?",
         "resetInterval": { "enum": ["day", "week", "month", "year"], "optional": true }
       },
       "relations": {
-        "feature": { "rel": "synza_feature", "column": "featureId" },
+        "feature": { "rel": "synza_feature", "column": "synzaFeatureId" },
         "planVersion": { "rel": "synza_plan_version", "column": "planVersionId" }
       },
       "indexes": ["planVersionId"]
@@ -92,7 +92,7 @@
     },
     "synza_purchase": {
       "columns": {
-        "customerId": "uuid",
+        "synzaCustomerId": "uuid",
         "requestId": "string?",
         "quantity": "bigint",
         "interaction": { "enum": ["interactive", "hosted", "unattended"] },
@@ -101,13 +101,13 @@
         "acceptedAt": "timestamp?"
       },
       "indexes": [
-        ["customerId", "acceptedAt"],
-        ["customerId", "requestId"]
+        ["synzaCustomerId", "acceptedAt"],
+        ["synzaCustomerId", "requestId"]
       ]
     },
     "synza_subscription": {
       "columns": {
-        "customerId": "uuid",
+        "synzaCustomerId": "uuid",
         "planVersionId": "uuid",
         "billingInterval": { "enum": ["month", "year"], "optional": true },
         "billingIntervalCount": "int?",
@@ -122,11 +122,16 @@
       },
       "relations": {
         "allocations": { "reverse": "synza_entitlement", "relation": "subscription" },
-        "customer": { "rel": "synza_customer", "column": "customerId" },
+        "customer": { "rel": "synza_customer", "column": "synzaCustomerId" },
         "planVersion": { "rel": "synza_plan_version", "column": "planVersionId" },
         "sourceAssignment": { "rel": "synza_subscription", "column": "sourceAssignmentId" }
       },
-      "indexes": ["customerId", "planVersionId", "sourceAssignmentId", ["customerId", "phase"]]
+      "indexes": [
+        "synzaCustomerId",
+        "planVersionId",
+        "sourceAssignmentId",
+        ["synzaCustomerId", "phase"]
+      ]
     }
   }
 }

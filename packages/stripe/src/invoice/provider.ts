@@ -19,14 +19,21 @@ import { finalizationReason } from "./payment.ts";
 export const invoices = Effect.fnUntraced(function* (
   tables: StripeContext["tables"],
   tx: JazzTransaction,
-  customerId: string,
+  synzaCustomerId: string,
   limit: number,
   offset: number,
 ) {
   const rows = tables.synza_stripe_invoice;
   // Only finalized snapshots receive an observation timestamp. Legacy rows need a known status.
-  const known = rows.where({ customerId, status: { in: [...finalizedStatuses] } });
-  const unstated = rows.where({ customerId, status: null, observedAt: { isNull: false } });
+  const known = rows.where({
+    synzaCustomerId,
+    status: { in: [...finalizedStatuses] },
+  });
+  const unstated = rows.where({
+    synzaCustomerId,
+    status: null,
+    observedAt: { isNull: false },
+  });
   // Jazz cannot select IDs on a union. Count its disjoint inputs separately.
   const { length: knownCount } = yield* tx.all(known.select("id"));
   const { length: unstatedCount } = yield* tx.all(unstated.select("id"));
@@ -47,7 +54,7 @@ export const invoices = Effect.fnUntraced(function* (
 export const invoiceEvent = Effect.fnUntraced(function* (
   ctx: StripeContext,
   event: Delivery,
-  invoiceId: string,
+  stripeInvoiceId: string,
   operation: "observation" | "lifecycle",
   notify: Notify,
 ) {
@@ -60,7 +67,7 @@ export const invoiceEvent = Effect.fnUntraced(function* (
       ? subscriptionWork(ctx, event, notify)
       : undefined;
   const processing = work
-    ? processWebhook(db, tables, event, invoiceId, {
+    ? processWebhook(db, tables, event, stripeInvoiceId, {
         read: work.read,
         rejected: (evidence, error) =>
           error instanceof InvoiceOwnerConflict
@@ -78,10 +85,10 @@ export const invoiceEvent = Effect.fnUntraced(function* (
         db,
         tables,
         event,
-        invoiceId,
+        stripeInvoiceId,
         Effect.fnUntraced(function* (tx: JazzTransaction) {
           // Never acknowledge outstanding lifecycle work as a display-only observation.
-          if (operation === "lifecycle" && (yield* invoiceClaims(ctx, tx, invoiceId)).length)
+          if (operation === "lifecycle" && (yield* invoiceClaims(ctx, tx, stripeInvoiceId)).length)
             return yield* new UnhandledWebhook({ eventId: event.id, domain: "invoice" });
 
           return { changed: undefined, display: yield* project(tx) };
@@ -95,32 +102,32 @@ export const invoiceEvent = Effect.fnUntraced(function* (
       );
   // @lat: [[webhook#Failure results]]
   const result = yield* processing.pipe(
-    Effect.tapError(() => (blocked ? reportFinalization(event, invoiceId) : Effect.void)),
+    Effect.tapError(() => (blocked ? reportFinalization(event, stripeInvoiceId) : Effect.void)),
   );
   if (Option.isNone(result)) return;
   const { changed, display } = result.value;
-  if (blocked) yield* reportFinalization(event, invoiceId);
+  if (blocked) yield* reportFinalization(event, stripeInvoiceId);
   if (display === "skipped")
-    yield* Effect.logWarning("Skipped optional invoice display", { invoiceId });
+    yield* Effect.logWarning("Skipped optional invoice display", { invoiceId: stripeInvoiceId });
   const invoice = display === "skipped" ? undefined : display;
   if (changed || invoice) yield* notify({ changed, invoice });
 
   // @lat: [[invoice#Synchronize invoice observations]]
   function* project(tx: JazzTransaction) {
     if (blocked) return;
-    const snapshot = invoiceSnapshot(invoiceId, event.data.object);
+    const snapshot = invoiceSnapshot(stripeInvoiceId, event.data.object);
     if (Option.isNone(snapshot)) return "skipped" as const;
     const { stripeCustomerId, summary } = snapshot.value;
     const owner = Option.getOrUndefined(yield* stripeCustomerOwner(tx, tables, stripeCustomerId));
     if (!owner) return;
-    const { customerId, publicCustomerId } = owner;
+    const { id: synzaCustomerId, customerId } = owner.customer;
     const rows = tables.synza_stripe_invoice;
-    const matches = yield* tx.all(rows.where({ stripeInvoiceId: invoiceId }).limit(2));
+    const matches = yield* tx.all(rows.where({ stripeInvoiceId }).limit(2));
     const [existing] = matches;
-    if (matches.length > 1 || (existing && existing.customerId !== customerId))
+    if (matches.length > 1 || (existing && existing.synzaCustomerId !== synzaCustomerId))
       return yield* new InvoiceOwnerConflict();
     if (existing?.observedAt && existing.observedAt > observedAt) return;
-    const values = { customerId, observedAt, ...summary };
+    const values = { synzaCustomerId, observedAt, ...summary };
     if (existing) yield* tx.update(rows, existing.id, values);
     else yield* tx.insert(rows, values);
 
@@ -134,15 +141,19 @@ export const invoiceEvent = Effect.fnUntraced(function* (
       return;
     return {
       name: "invoice.updated" as const,
-      payload: { customerId: publicCustomerId, invoice },
+      payload: { customerId, invoice },
     };
   }
 });
 
 // @lat: [[stripe#Verification by operation#Invoice evidence]]
-function reportFinalization(event: Delivery, invoiceId: string) {
+function reportFinalization(event: Delivery, stripeInvoiceId: string) {
   const reason = finalizationReason(event.data.object);
-  return Effect.logWarning("Invoice finalization failed", { eventId: event.id, invoiceId, reason });
+  return Effect.logWarning("Invoice finalization failed", {
+    eventId: event.id,
+    invoiceId: stripeInvoiceId,
+    reason,
+  });
 }
 
 // @lat: [[stripe#Verification by operation#Invoice evidence]]

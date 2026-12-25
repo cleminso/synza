@@ -64,7 +64,7 @@ export function upgradeProvider(
       !binding ||
       source.endedAt ||
       binding.replacementSubscriptionId !== (pending?.id ?? null) ||
-      (!pending && (binding.mutation || binding.replacementInvoiceId))
+      (!pending && (binding.mutation || binding.stripeReplacementInvoiceId))
     )
       return yield* new SubscriptionUnknown();
     const sub = yield* retrieveSubscription(
@@ -75,7 +75,7 @@ export function upgradeProvider(
     const observation = yield* observe(ctx, binding, sub);
     if (selection.continuing)
       return yield* completeUpgrade(ctx, observation, selection, "continuation", reportChange);
-    const conflict = new SubscriptionConflict({ selectionId: source.id });
+    const conflict = new SubscriptionConflict({ assignmentId: source.id });
     if (
       observation.status !== "active" ||
       !observation.period ||
@@ -175,7 +175,11 @@ function dispatch(stripe: Stripe, binding: Agreement, target: PricedSubscription
         binding.stripeSubscriptionId,
         {
           items: [
-            { id: binding.stripeSubscriptionItemId!, price: target.price.priceId, quantity: 1 },
+            {
+              id: binding.stripeSubscriptionItemId!,
+              price: target.price.providerPriceId,
+              quantity: 1,
+            },
           ],
           metadata: { synza_subscription_id: target.row.id },
           billing_cycle_anchor: { type: "now" },
@@ -209,7 +213,7 @@ const upgradeSchedule = Effect.fnUntraced(function* (
   const owned = verified ?? (yield* ownedSchedule(ctx, binding, sub));
   // A direct update can split the phase without moving the release boundary.
   if (!matchesFinalPhase(owned, null))
-    return yield* new SubscriptionConflict({ selectionId: binding.currentAssignment.id });
+    return yield* new SubscriptionConflict({ assignmentId: binding.currentAssignment.id });
   return false;
 });
 
@@ -282,7 +286,7 @@ export function pendingUpgrade(
     update?.metadata?.synza_subscription_id !== target.row.id ||
     items?.length !== 1 ||
     item?.id !== binding.stripeSubscriptionItemId ||
-    item?.price?.id !== target.price.priceId ||
+    item?.price?.id !== target.price.providerPriceId ||
     item.quantity !== 1 ||
     (item.subscription !== undefined && item.subscription !== sub.id) ||
     !boundItem(binding, sub, source.price)
@@ -389,23 +393,23 @@ const verifyAdjustment = Effect.fnUntraced(function* (
     return { payment: "paid", invoice: undefined } as const;
 
   const adjustment = kind === "delivery" ? verification.adjustment : undefined;
-  const retained = binding.replacementInvoiceId;
-  const reference = retained ?? adjustment ?? id(latest);
+  const retained = binding.stripeReplacementInvoiceId;
+  const stripeInvoiceId = retained ?? adjustment ?? id(latest);
   if (retained && adjustment && adjustment !== retained) return yield* new SubscriptionUnknown();
-  if (!validId(reference)) return yield* new SubscriptionUnknown();
+  if (!validId(stripeInvoiceId)) return yield* new SubscriptionUnknown();
   const invoice =
-    typeof latest === "object" && latest?.id === reference
+    typeof latest === "object" && latest?.id === stripeInvoiceId
       ? latest
       : yield* retrieveInvoice(
           ctx.stripe,
-          reference,
+          stripeInvoiceId,
           kind !== "dispatch" && kind !== "continuation",
         );
   const parent = invoice?.parent?.subscription_details;
   if (
     invoice?.object !== "invoice" ||
-    invoice.id !== reference ||
-    invoice.id === binding.stripeInvoiceId ||
+    invoice.id !== stripeInvoiceId ||
+    invoice.id === binding.stripeStartInvoiceId ||
     invoice.billing_reason !== "subscription_update" ||
     id(invoice.customer) !== binding.stripeCustomerMapping.stripeCustomerId ||
     invoice.currency !== target.price.currency ||
@@ -432,35 +436,42 @@ export const recordUpgrade = Effect.fnUntraced(function* (
   ctx: StripeContext,
   tx: JazzTransaction,
   evidence: UpgradeEvidence,
-  startInvoiceId?: string,
+  stripeStartInvoiceId?: string,
 ) {
   const { terms, observation } = evidence;
-  const invoiceId = evidence.invoice?.id;
+  const stripeInvoiceId = evidence.invoice?.id;
   const { binding, status, period, endedAt } = observation;
   // A webhook can already have accepted this target. Never write a stale observation on replay.
   const current = yield* readAgreement(ctx, tx, binding.stripeSubscriptionId);
   const result = yield* acceptUpgrade(ctx, tx, terms, observation, evidence);
-  if (startInvoiceId && current) yield* checkInvoiceClaim(ctx, tx, current, startInvoiceId);
+  if (stripeStartInvoiceId && current)
+    yield* checkInvoiceClaim(ctx, tx, current, stripeStartInvoiceId);
   if (result.outcome === "alreadyActive") {
-    if (startInvoiceId && current?.stripeInvoiceId !== startInvoiceId)
+    if (stripeStartInvoiceId && current?.stripeStartInvoiceId !== stripeStartInvoiceId)
       return yield* new SubscriptionUnknown();
     return result;
   }
   const row = yield* validateAgreement(binding, current);
   // @lat: [[stripe#Operation identity and correlation]]
   // The original Start and the adjustment cannot claim the same Invoice.
-  if (startInvoiceId && startInvoiceId === invoiceId) return yield* new SubscriptionUnknown();
-  if (invoiceId) yield* checkInvoiceClaim(ctx, tx, row, invoiceId, "replacementInvoiceId");
+  if (stripeStartInvoiceId && stripeStartInvoiceId === stripeInvoiceId)
+    return yield* new SubscriptionUnknown();
+  if (stripeInvoiceId)
+    yield* checkInvoiceClaim(ctx, tx, row, stripeInvoiceId, "stripeReplacementInvoiceId");
   const activated = result.outcome === "activated";
   const resolved = activated || result.outcome === "closed";
   const next = yield* updateAgreement(ctx, tx, row, {
-    ...(startInvoiceId && { stripeInvoiceId: startInvoiceId }),
+    ...(stripeStartInvoiceId && { stripeStartInvoiceId }),
     ...(evidence.detached && { stripeSubscriptionScheduleId: null }),
     ...(activated && { currentAssignmentId: result.assignmentId }),
     ...(resolved
-      ? { replacementSubscriptionId: null, replacementInvoiceId: null, replacementAnchorAt: null }
+      ? {
+          replacementSubscriptionId: null,
+          stripeReplacementInvoiceId: null,
+          replacementAnchorAt: null,
+        }
       : {
-          ...(invoiceId && { replacementInvoiceId: invoiceId }),
+          ...(stripeInvoiceId && { stripeReplacementInvoiceId: stripeInvoiceId }),
           ...(evidence.pendingAnchor && { replacementAnchorAt: evidence.pendingAnchor }),
         }),
     status,

@@ -8,11 +8,15 @@ import { paymentUrl, validId } from "#setup/read.ts";
 // @lat: [[openCustomerPortal#Failures and retries]]
 export const openPortal = Effect.fnUntraced(function* (
   client: Stripe,
-  customer: string,
+  stripeCustomerId: string,
   returnUrl: string,
 ) {
   const session = yield* Effect.tryPromise({
-    try: () => client.billingPortal.sessions.create({ customer, return_url: returnUrl }, options),
+    try: () =>
+      client.billingPortal.sessions.create(
+        { customer: stripeCustomerId, return_url: returnUrl },
+        options,
+      ),
     catch: (cause) => {
       const error = stripeError(cause);
       const details = { cause: Redacted.make(error) };
@@ -25,7 +29,7 @@ export const openPortal = Effect.fnUntraced(function* (
   if (
     session?.object !== "billing_portal.session" ||
     !validId(session.id) ||
-    session.customer !== customer ||
+    session.customer !== stripeCustomerId ||
     session.return_url !== returnUrl
   )
     return yield* new OutcomeUnknown({});
@@ -45,21 +49,24 @@ export const synchronize = Effect.fnUntraced(function* (
   },
   stripeCustomerId: string | null,
 ) {
-  const { id, email, name, metadata } = customer;
+  const { id: synzaCustomerId, email, name, metadata } = customer;
   const entries = yield* decodeMetadata(metadata === null ? {} : metadata).pipe(
     Effect.mapError(
       () =>
-        new InvalidMetadata({ customerId: id, message: "Use a record of string metadata values." }),
+        new InvalidMetadata({
+          synzaCustomerId,
+          message: "Use a record of string metadata values.",
+        }),
     ),
   );
-  const invalid = invalidMetadataKey(id, entries);
+  const invalid = invalidMetadataKey(synzaCustomerId, entries);
   if (invalid) return yield* invalid;
   const fields = { email: email ?? "", name: name ?? "" };
   const result = yield* Effect.tryPromise({
     try: () =>
       stripeCustomerId === null
         ? client.customers.create(
-            { ...fields, metadata: { ...entries, synza_customer_id: id } },
+            { ...fields, metadata: { ...entries, synza_customer_id: synzaCustomerId } },
             options,
           )
         : client.customers.update(stripeCustomerId, { ...fields, metadata: entries }, options),
@@ -71,7 +78,7 @@ export const synchronize = Effect.fnUntraced(function* (
     typeof result.id !== "string" ||
     !result.id.trim() ||
     (stripeCustomerId === null
-      ? result.metadata?.synza_customer_id !== id
+      ? result.metadata?.synza_customer_id !== synzaCustomerId
       : result.id !== stripeCustomerId)
   ) {
     return yield* new OutcomeUnknown({});
@@ -112,23 +119,26 @@ export const remove = Effect.fnUntraced(function* (client: Stripe, stripeCustome
   });
 });
 
-function invalidMetadataKey(customerId: string, entries: Readonly<Record<string, string>>) {
+function invalidMetadataKey(synzaCustomerId: string, entries: Readonly<Record<string, string>>) {
   for (const key of Object.keys(entries)) {
     if (key.startsWith("synza_"))
       return new InvalidMetadata({
-        customerId,
+        synzaCustomerId,
         message: `Rename metadata key ${JSON.stringify(key)}. The synza_ prefix is reserved.`,
       });
     if (!key || key.includes("[") || key.includes("]"))
       return new InvalidMetadata({
-        customerId,
+        synzaCustomerId,
         message: `Replace metadata key ${JSON.stringify(key)} with a nonempty key without square brackets.`,
       });
   }
 }
 
-function confirmedDeletion(result: Stripe.Customer | Stripe.DeletedCustomer, id: string) {
-  return result.object === "customer" && result.id === id && result.deleted === true;
+function confirmedDeletion(
+  result: Stripe.Customer | Stripe.DeletedCustomer,
+  stripeCustomerId: string,
+) {
+  return result.object === "customer" && result.id === stripeCustomerId && result.deleted === true;
 }
 
 function missingCustomer(error: Stripe.errors.StripeError) {
@@ -142,7 +152,7 @@ function missingCustomer(error: Stripe.errors.StripeError) {
 const decodeMetadata = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.String));
 
 class InvalidMetadata extends Data.TaggedError("InvalidMetadata")<{
-  customerId: string;
+  synzaCustomerId: string;
   message: string;
 }> {}
 class PortalUnavailable extends Data.TaggedError("PortalUnavailable")<{

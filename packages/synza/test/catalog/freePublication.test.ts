@@ -91,7 +91,9 @@ it.effect("preview requires billing evidence for each paid choice", () =>
     assert.deepStrictEqual(preview.plans[0].missing, paid.prices);
     const unrelated = yield* Effect.flip(
       inspect(() =>
-        Effect.succeed([{ interval: "month", intervalCount: 2, priceId: "other" }] as const),
+        Effect.succeed([
+          { interval: "month", intervalCount: 2, providerPriceId: "other" },
+        ] as const),
       ),
     );
     assert.deepInclude(unrelated, { planVersionId, field: "billing cycle month/2" });

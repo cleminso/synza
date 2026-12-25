@@ -5,7 +5,7 @@
         "column_type": {
           "type": "Uuid"
         },
-        "name": "customerId",
+        "name": "synzaCustomerId",
         "nullable": true
       },
       {
@@ -61,7 +61,7 @@
         "nullable": false
       }
     ],
-    "indexed_columns": ["customerId", "subscriptionId"]
+    "indexed_columns": ["synzaCustomerId", "subscriptionId"]
   },
   "synza_customer": {
     "columns": [
@@ -109,7 +109,7 @@
         "column_type": {
           "type": "Uuid"
         },
-        "name": "customerId",
+        "name": "synzaCustomerId",
         "nullable": false,
         "references": "synza_customer"
       },
@@ -133,7 +133,7 @@
         "column_type": {
           "type": "Uuid"
         },
-        "name": "featureId",
+        "name": "synzaFeatureId",
         "nullable": false,
         "references": "synza_feature"
       },
@@ -168,16 +168,16 @@
       }
     ],
     "composite_indexes": [
-      ["customerId", "featureId"],
-      ["purchaseId", "featureId"],
-      ["subscriptionId", "featureId"]
+      ["purchaseId", "synzaFeatureId"],
+      ["subscriptionId", "synzaFeatureId"],
+      ["synzaCustomerId", "synzaFeatureId"]
     ],
-    "indexed_columns": ["customerId", "subscriptionId", "purchaseId"],
+    "indexed_columns": ["synzaCustomerId", "subscriptionId", "purchaseId"],
     "relations": {
       "customer": {
         "kind": "forward",
         "table": "synza_customer",
-        "column": "customerId"
+        "column": "synzaCustomerId"
       },
       "subscription": {
         "kind": "forward",
@@ -192,7 +192,7 @@
       "feature": {
         "kind": "forward",
         "table": "synza_feature",
-        "column": "featureId"
+        "column": "synzaFeatureId"
       }
     }
   },
@@ -229,7 +229,7 @@
         "column_type": {
           "type": "Uuid"
         },
-        "name": "featureId",
+        "name": "synzaFeatureId",
         "nullable": false,
         "references": "synza_feature"
       },
@@ -267,7 +267,7 @@
       "feature": {
         "kind": "forward",
         "table": "synza_feature",
-        "column": "featureId"
+        "column": "synzaFeatureId"
       }
     }
   },
@@ -335,7 +335,7 @@
         "column_type": {
           "type": "Uuid"
         },
-        "name": "customerId",
+        "name": "synzaCustomerId",
         "nullable": false
       },
       {
@@ -384,8 +384,8 @@
       }
     ],
     "composite_indexes": [
-      ["customerId", "acceptedAt"],
-      ["customerId", "requestId"]
+      ["synzaCustomerId", "acceptedAt"],
+      ["synzaCustomerId", "requestId"]
     ]
   },
   "synza_subscription": {
@@ -394,7 +394,7 @@
         "column_type": {
           "type": "Uuid"
         },
-        "name": "customerId",
+        "name": "synzaCustomerId",
         "nullable": false,
         "references": "synza_customer"
       },
@@ -482,13 +482,13 @@
         "nullable": true
       }
     ],
-    "composite_indexes": [["customerId", "phase"]],
-    "indexed_columns": ["customerId", "planVersionId", "sourceAssignmentId"],
+    "composite_indexes": [["synzaCustomerId", "phase"]],
+    "indexed_columns": ["synzaCustomerId", "planVersionId", "sourceAssignmentId"],
     "relations": {
       "customer": {
         "kind": "forward",
         "table": "synza_customer",
-        "column": "customerId"
+        "column": "synzaCustomerId"
       },
       "planVersion": {
         "kind": "forward",

@@ -57,7 +57,7 @@ export const billingTables = {
     .table(
       {
         /** Native Feature row ID. */
-        featureId: s.uuid(),
+        synzaFeatureId: s.uuid(),
         /** Native Plan version row ID. */
         planVersionId: s.uuid(),
         /** Granted units, replenished only for recurring allowances; not the remaining balance. */
@@ -67,7 +67,7 @@ export const billingTables = {
       },
       {
         planVersion: s.rel("synza_plan_version", "planVersionId"),
-        feature: s.rel("synza_feature", "featureId"),
+        feature: s.rel("synza_feature", "synzaFeatureId"),
       },
     )
     .indexOnly(["planVersionId"]),
@@ -77,7 +77,7 @@ export const billingTables = {
     .table(
       {
         /** Native `synza_customer.id`. */
-        customerId: s.uuid(),
+        synzaCustomerId: s.uuid(),
 
         planVersionId: s.uuid(),
         /** Selected recurring choice on this exact version; Free selections omit both fields. */
@@ -105,20 +105,20 @@ export const billingTables = {
         endedAt: s.timestamp().optional(),
       },
       {
-        customer: s.rel("synza_customer", "customerId"),
+        customer: s.rel("synza_customer", "synzaCustomerId"),
         planVersion: s.rel("synza_plan_version", "planVersionId"),
         sourceAssignment: s.rel("synza_subscription", "sourceAssignmentId"),
         allocations: s.reverse("synza_entitlement", "subscription"),
       },
     )
-    .indexOnly(["customerId", "planVersionId", "sourceAssignmentId"])
-    .compositeIndex(["customerId", "phase"]),
+    .indexOnly(["synzaCustomerId", "planVersionId", "sourceAssignmentId"])
+    .compositeIndex(["synzaCustomerId", "phase"]),
 
   /** One-time purchases of a Plan version. */
   synza_purchase: s
     .table({
       /** Native `synza_customer.id`. */
-      customerId: s.uuid(),
+      synzaCustomerId: s.uuid(),
       requestId: s.string().optional(),
       quantity: s.bigint(),
       interaction: s.enum("interactive", "hosted", "unattended"),
@@ -126,8 +126,8 @@ export const billingTables = {
       planVersionId: s.uuid(),
       acceptedAt: s.timestamp().optional(),
     })
-    .compositeIndex(["customerId", "acceptedAt"])
-    .compositeIndex(["customerId", "requestId"]),
+    .compositeIndex(["synzaCustomerId", "acceptedAt"])
+    .compositeIndex(["synzaCustomerId", "requestId"]),
 
   /**
    * Feature allocations from one subscription assignment or purchase.
@@ -137,13 +137,13 @@ export const billingTables = {
     .table(
       {
         /** Native `synza_customer.id`. */
-        customerId: s.uuid(),
+        synzaCustomerId: s.uuid(),
         /** Native `synza_subscription.id`. */
         subscriptionId: s.uuid().optional(),
         /** Native `synza_purchase.id`. */
         purchaseId: s.uuid().optional(),
         /** Native `synza_feature.id`. */
-        featureId: s.uuid(),
+        synzaFeatureId: s.uuid(),
         /** Immutable granted units from the source inclusion. */
         limit: s.bigint().optional(),
         /** Remaining units in the stored allowance period, or the purchase balance. */
@@ -154,16 +154,16 @@ export const billingTables = {
         nextResetAt: s.timestamp().optional(),
       },
       {
-        customer: s.rel("synza_customer", "customerId"),
+        customer: s.rel("synza_customer", "synzaCustomerId"),
         subscription: s.rel("synza_subscription", "subscriptionId"),
         purchase: s.rel("synza_purchase", "purchaseId"),
-        feature: s.rel("synza_feature", "featureId"),
+        feature: s.rel("synza_feature", "synzaFeatureId"),
       },
     )
-    .indexOnly(["customerId", "subscriptionId", "purchaseId"])
-    .compositeIndex(["customerId", "featureId"])
-    .compositeIndex(["subscriptionId", "featureId"])
-    .compositeIndex(["purchaseId", "featureId"]),
+    .indexOnly(["synzaCustomerId", "subscriptionId", "purchaseId"])
+    .compositeIndex(["synzaCustomerId", "synzaFeatureId"])
+    .compositeIndex(["subscriptionId", "synzaFeatureId"])
+    .compositeIndex(["purchaseId", "synzaFeatureId"]),
 
   /**
    * Selected activity retained after Customer deletion.
@@ -172,7 +172,7 @@ export const billingTables = {
   synza_activity_log: s
     .table({
       /** Native `synza_customer.id`. */
-      customerId: s.uuid().optional(),
+      synzaCustomerId: s.uuid().optional(),
       /** Native `synza_subscription.id`. */
       subscriptionId: s.uuid().optional(),
       /** Native `synza_purchase.id`. */
@@ -187,5 +187,5 @@ export const billingTables = {
       /** Historical details and correlations. */
       details: s.json({ type: "object" }),
     })
-    .indexOnly(["customerId", "subscriptionId"]),
+    .indexOnly(["synzaCustomerId", "subscriptionId"]),
 };

@@ -31,9 +31,9 @@ export const reserveChange = Effect.fnUntraced(function* (
 ): Effect.fn.Return<Change, JazzError | SubscriptionConflict | SubscriptionUnknown> {
   const { source, target } = request;
   const { tables } = ctx;
-  const conflict = new SubscriptionConflict({ selectionId: source.row.id });
+  const conflict = new SubscriptionConflict({ assignmentId: source.row.id });
   const timing = schedule ? "periodEnd" : "immediate";
-  const position = yield* readAgreement(ctx, tx, source.row.customerId, source.row.id);
+  const position = yield* readAgreement(ctx, tx, source.row.synzaCustomerId, source.row.id);
   const current = position?.current;
   if (
     !position ||
@@ -70,7 +70,7 @@ export const reserveChange = Effect.fnUntraced(function* (
   if (!version || hasCompetingSelection(position.rows, current, previous, version))
     return yield* conflict;
   const selection = yield* tx.insert(tables.synza_subscription, {
-    customerId: source.row.customerId,
+    synzaCustomerId: source.row.synzaCustomerId,
     sourceAssignmentId: current.id,
     phase: "pending",
     timing,
@@ -124,7 +124,7 @@ export const acceptChange = Effect.fnUntraced(function* (
 ) {
   const { tables } = ctx;
   const { source, target, boundary } = change;
-  const { customerId } = source.row;
+  const { synzaCustomerId } = source.row;
   const position = yield* readChange(ctx, tx, change, "periodEnd");
   const { current, selection } = position;
   if (
@@ -142,7 +142,7 @@ export const acceptChange = Effect.fnUntraced(function* (
   const previous = position.scheduled[0];
   const now = yield* DateTime.nowAsDate;
   const activity = {
-    customerId,
+    synzaCustomerId,
     subscriptionId: current.id,
     planVersionId: current.planVersionId,
     recordedAt: now,
@@ -160,7 +160,7 @@ export const acceptChange = Effect.fnUntraced(function* (
     ctx,
     tx,
     {
-      customerId,
+      synzaCustomerId,
       assignmentId: current.id,
       cutoff,
       condition:
@@ -186,7 +186,7 @@ export const acceptChange = Effect.fnUntraced(function* (
       },
     });
   }
-  const changed = confirmed ? customerId : result.changed;
+  const changed = confirmed ? synzaCustomerId : result.changed;
   if (state === "scheduled") return { outcome: "scheduled", changed } as const;
   if (!activate) return { outcome: "unknown", changed } as const;
 
@@ -215,7 +215,7 @@ export const acceptChange = Effect.fnUntraced(function* (
   return {
     outcome: "accepted",
     assignmentId: cycleOnly ? current.id : selection.id,
-    changed: customerId,
+    changed: synzaCustomerId,
   } as const;
 });
 
@@ -263,7 +263,7 @@ export const acceptUpgrade = Effect.fnUntraced(function* (
       return {
         outcome: "activated",
         assignmentId: selection.id,
-        changed: source.row.customerId,
+        changed: source.row.synzaCustomerId,
       } satisfies ReplacementResult;
     outcome = "unknown";
   } else {
@@ -279,7 +279,7 @@ export const acceptUpgrade = Effect.fnUntraced(function* (
     ctx,
     tx,
     {
-      customerId: source.row.customerId,
+      synzaCustomerId: source.row.synzaCustomerId,
       assignmentId: source.row.id,
       terminated,
       // A later target cutoff belongs to activation, not to the still-assigned source.
@@ -311,7 +311,7 @@ const readChange = Effect.fnUntraced(function* (
   { source, target }: Change,
   timing: "periodEnd" | "immediate",
 ) {
-  const position = yield* readAgreement(ctx, tx, source.row.customerId, source.row.id);
+  const position = yield* readAgreement(ctx, tx, source.row.synzaCustomerId, source.row.id);
   const selection = position?.selections.find((row) => row.id === target.row.id);
   if (
     !position ||
@@ -348,7 +348,7 @@ const activateUpgrade = Effect.fnUntraced(function* (
   if (cutoff && cutoff.getTime() !== current.accessEndsAt?.getTime())
     yield* tx.insert(tables.synza_activity_log, {
       kind: "subscription.end_scheduled",
-      customerId: current.customerId,
+      synzaCustomerId: current.synzaCustomerId,
       subscriptionId: selection.id,
       planVersionId: selection.planVersionId,
       recordedAt: activatedAt,
@@ -364,7 +364,7 @@ function matches(
 ): row is VersionedSubscription {
   return (
     row.id === expected.row.id &&
-    row.customerId === expected.row.customerId &&
+    row.synzaCustomerId === expected.row.synzaCustomerId &&
     row.sourceAssignmentId === expected.row.sourceAssignmentId &&
     matchesRecurringTerms(row, expected.price)
   );

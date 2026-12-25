@@ -44,7 +44,7 @@ it.each(["subscribe", "cancel"])(
     const { billing, apply, adjustment, remote, calls, notices, close } = fixture;
     try {
       await billing.subscribe(target);
-      const repair = await fixture.claimInvoice("replacementInvoiceId", adjustment.id);
+      const repair = await fixture.claimInvoice("stripeReplacementInvoiceId", adjustment.id);
       const before = await fixture.subscriptionState();
       calls.length = notices.length = 0;
       apply();
@@ -60,10 +60,10 @@ it.each(["subscribe", "cancel"])(
         before.assignments.map(({ id, phase }) => ({ id, phase })),
       );
       expect(restricted.bindings).toMatchObject(
-        before.bindings.map(({ id, currentAssignmentId, replacementInvoiceId }) => ({
+        before.bindings.map(({ id, currentAssignmentId, stripeReplacementInvoiceId }) => ({
           id,
           currentAssignmentId,
-          replacementInvoiceId,
+          stripeReplacementInvoiceId,
         })),
       );
       expect(restricted.grants).toEqual(before.grants);
@@ -232,7 +232,7 @@ it.each(["changed", "null", "foreign"])(
       const links = app.synza_stripe_subscription;
       const [link] = await observer.all(links);
       if (path === "foreign") {
-        expect(link).toMatchObject({ replacementAnchorAt: null, replacementInvoiceId: null });
+        expect(link).toMatchObject({ replacementAnchorAt: null, stripeReplacementInvoiceId: null });
         return;
       }
       remote.pending_update!.billing_cycle_anchor = 111;
@@ -333,8 +333,8 @@ it.each(["missing adjustment", "unverified target"])(
       expect(await db.all(app.synza_stripe_subscription)).toMatchObject([
         {
           currentAssignmentId: original.id,
-          stripeInvoiceId: invoice.id,
-          replacementInvoiceId: adjustment.id,
+          stripeStartInvoiceId: invoice.id,
+          stripeReplacementInvoiceId: adjustment.id,
           replacementSubscriptionId: original.replacementSubscriptionId,
         },
       ]);
@@ -407,8 +407,8 @@ it.each(
       expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
         {
           currentAssignmentId: binding.id,
-          stripeInvoiceId: invoice.id,
-          replacementInvoiceId: adjustment.id,
+          stripeStartInvoiceId: invoice.id,
+          stripeReplacementInvoiceId: adjustment.id,
           replacementSubscriptionId: binding.replacementSubscriptionId,
         },
       ]);
@@ -471,8 +471,8 @@ it.each(
       expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
         {
           currentAssignmentId: binding.replacementSubscriptionId,
-          stripeInvoiceId: invoice.id,
-          replacementInvoiceId: null,
+          stripeStartInvoiceId: invoice.id,
+          stripeReplacementInvoiceId: null,
           replacementSubscriptionId: null,
         },
       ]);
@@ -556,7 +556,7 @@ it.each(["lifecycle", "lost response", "command"])(
         {
           currentAssignmentId: binding.currentAssignmentId,
           replacementSubscriptionId: binding.replacementSubscriptionId,
-          replacementInvoiceId: path === "lost response" ? null : adjustment.id,
+          stripeReplacementInvoiceId: path === "lost response" ? null : adjustment.id,
         },
       ]);
       expect(notices).toEqual(["customer.updated", "customer.updated"]);
@@ -625,9 +625,9 @@ it.each(["invoice.paid", "customer.subscription.pending_update_applied"])(
       expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
         {
           currentAssignmentId: original.currentAssignmentId,
-          stripeInvoiceId: original.stripeInvoiceId,
+          stripeStartInvoiceId: original.stripeStartInvoiceId,
           replacementSubscriptionId: null,
-          replacementInvoiceId: null,
+          stripeReplacementInvoiceId: null,
         },
       ]);
       expect(
@@ -821,7 +821,7 @@ it("releases an expired obligation after termination without replacing the Free 
     adjustment.status = "void";
     expect((await billing.handler(event("invoice.voided", adjustment))).status).toBe(204);
     expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
-      { replacementInvoiceId: null, replacementSubscriptionId: null },
+      { stripeReplacementInvoiceId: null, replacementSubscriptionId: null },
     ]);
     expect(await observer.all(app.synza_subscription.where({ phase: "closed" }))).toHaveLength(1);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 9n });
@@ -866,7 +866,7 @@ it.each(["creation", "End"])(
       expect(await billing.subscribe(target)).toEqual(accepted);
       expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
         {
-          stripeInvoiceId: invoice.id,
+          stripeStartInvoiceId: invoice.id,
           currentAssignmentId: remote.metadata.synza_subscription_id,
           currentPeriodStartAt: new Date(110000),
         },
@@ -912,7 +912,7 @@ it("retains the adjustment when its payment details cannot be read", async () =>
     payment.invoice = "wrong";
     await expect(billing.subscribe(target)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
     expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
-      { replacementInvoiceId: adjustment.id },
+      { stripeReplacementInvoiceId: adjustment.id },
     ]);
     payment.invoice = adjustment.id;
     expect((await billing.subscribe(target)).status).toBe("interaction_required");
@@ -973,7 +973,7 @@ it("accepts termination and Free fallback independently of unresolved adjustment
     await billing.handler(event("customer.subscription.pending_update_applied", remote));
     expect((await billing.check(usage)).balance).toEqual({ remaining: 9n });
     expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
-      { replacementInvoiceId: "in_change0" },
+      { stripeReplacementInvoiceId: "in_change0" },
     ]);
   } finally {
     await close();
@@ -1010,7 +1010,7 @@ it("recovers a lost adjustment link from a finalized event when renewal supersed
     adjustment.status = "void";
     expect((await billing.handler(event("invoice.voided", adjustment))).status).toBe(204);
     expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
-      { replacementSubscriptionId: null, replacementInvoiceId: null },
+      { replacementSubscriptionId: null, stripeReplacementInvoiceId: null },
     ]);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
   } finally {
@@ -1275,7 +1275,7 @@ it("continues the adjustment and grants Fresh only on verified application", asy
     );
     const [reserved] = await observer.all(app.synza_subscription.where({ phase: "pending" }));
     expect(reserved).toMatchObject({
-      customerId: assigned.customerId,
+      synzaCustomerId: assigned.synzaCustomerId,
       sourceAssignmentId: assigned.id,
       timing: "immediate",
     });
@@ -1289,7 +1289,7 @@ it("continues the adjustment and grants Fresh only on verified application", asy
       proration_behavior: "always_invoice",
     });
     expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
-      { replacementInvoiceId: adjustment.id, stripeInvoiceId: "in_one" },
+      { stripeReplacementInvoiceId: adjustment.id, stripeStartInvoiceId: "in_one" },
     ]);
     state.method = "";
     expect(await billing.subscribe({ ...target, forceCheckout: true })).toEqual(interaction);
@@ -1308,7 +1308,7 @@ it("continues the adjustment and grants Fresh only on verified application", asy
     apply();
     // @lat: [[stripe#Operation identity and correlation]]
     const priorNotices = [...notices];
-    for (const role of ["stripeInvoiceId", "replacementInvoiceId"] as const) {
+    for (const role of ["stripeStartInvoiceId", "stripeReplacementInvoiceId"] as const) {
       const repair = await fixture.claimInvoice(role, adjustment.id);
       const disputed = await fixture.subscriptionState();
       await expect(billing.subscribe(target)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
@@ -1330,7 +1330,7 @@ it("continues the adjustment and grants Fresh only on verified application", asy
     expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
       {
         currentAssignmentId: remote.metadata.synza_subscription_id,
-        replacementInvoiceId: null,
+        stripeReplacementInvoiceId: null,
         replacementSubscriptionId: null,
         currentPeriodStartAt: new Date(110000),
       },
@@ -1421,7 +1421,11 @@ it("requires attributable closure despite disappearance and renewal", async () =
     adjustment.status = "void";
     expect((await send()).status).toBe(204);
     expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
-      { replacementSubscriptionId: null, replacementInvoiceId: null, replacementAnchorAt: null },
+      {
+        replacementSubscriptionId: null,
+        stripeReplacementInvoiceId: null,
+        replacementAnchorAt: null,
+      },
     ]);
     expect(
       await observer.all(app.synza_subscription.where({ phase: "accepted", endedAt: null })),
@@ -1494,10 +1498,10 @@ it("preserves the Checkout Start and two successors across late deliveries", asy
       {
         id: session.client_reference_id,
         stripeCheckoutSessionId: session.id,
-        stripeInvoiceId: invoice.id,
+        stripeStartInvoiceId: invoice.id,
         stripeSubscriptionId: subscription.id,
         currentAssignmentId: current.id,
-        replacementInvoiceId: null,
+        stripeReplacementInvoiceId: null,
       },
     ]);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 199n });

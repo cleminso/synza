@@ -44,8 +44,6 @@ it.effect("both APIs page only the Customer's finalized Invoices, including lega
     assert.isEmpty(yield* db.all(app.synza_customer));
     const fields = {
       currency: "usd",
-      amountPaid: 20n,
-      amountRemaining: 5n,
       periodStartAt: new Date(0),
       periodEndAt: new Date(1000),
     };
@@ -65,10 +63,12 @@ it.effect("both APIs page only the Customer's finalized Invoices, including lega
         ] as const) {
           yield* tx.insert(app.synza_stripe_invoice, {
             ...fields,
-            customerId: id === "foreign" ? other.id : owner.id,
+            synzaCustomerId: id === "foreign" ? other.id : owner.id,
             stripeInvoiceId: id,
             status,
-            amount: total,
+            totalAmountMinorUnits: total,
+            paidAmountMinorUnits: 20n,
+            remainingAmountMinorUnits: 5n,
             createdAt: new Date(created * 1000),
             observedAt: id === "newest" ? new Date(9000) : null,
           });
@@ -80,6 +80,8 @@ it.effect("both APIs page only the Customer's finalized Invoices, including lega
     const first: InvoiceSummary = {
       ...fields,
       invoiceId: "a",
+      amountPaid: 20n,
+      amountRemaining: 5n,
       total,
       status: "open",
       createdAt: new Date(2000),

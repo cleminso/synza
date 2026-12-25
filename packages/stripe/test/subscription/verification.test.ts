@@ -90,7 +90,7 @@ it.each(["command", "delivery"])(
           currentAssignmentId: id,
           stripeCheckoutSessionId: session.id,
           stripeSubscriptionId: session.subscription,
-          stripeInvoiceId: session.invoice,
+          stripeStartInvoiceId: session.invoice,
         },
       ]);
       const receipts = await db.all(app.synza_stripe_webhook_event);
@@ -299,7 +299,7 @@ for (const command of [direct, input]) {
             {
               currentAssignmentId: null,
               stripeSubscriptionId: null,
-              stripeInvoiceId: null,
+              stripeStartInvoiceId: null,
               stripeCheckoutSessionId: command.forceCheckout ? "cs_one" : null,
             },
           ]);
@@ -430,7 +430,7 @@ it.each([
             stripeCustomerMappingId: binding.stripeCustomerMappingId,
             paymentRoute: "direct",
             stripeSubscriptionId: "sub_other",
-            replacementInvoiceId: invoice.id,
+            stripeReplacementInvoiceId: invoice.id,
           }),
         );
         await claim.wait();
@@ -473,7 +473,7 @@ it.each([
         expect((await send()).status).toBe(204);
         expect((await send()).status).toBe(204);
         expect(await db.all(links)).toMatchObject([
-          { stripeInvoiceId: invoice.id, currentAssignmentId: target.id },
+          { stripeStartInvoiceId: invoice.id, currentAssignmentId: target.id },
         ]);
         expect(notices).toEqual(["customer.updated"]);
       }
@@ -516,7 +516,11 @@ it("retains a lost Direct Start when delivery cannot verify the Invoice", async 
       { status: "failed", processedAt: null },
     ]);
     expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
-      { stripeSubscriptionId: subscription.id, stripeInvoiceId: null, currentAssignmentId: null },
+      {
+        stripeSubscriptionId: subscription.id,
+        stripeStartInvoiceId: null,
+        currentAssignmentId: null,
+      },
     ]);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 10n });
     state.hidden = true;
@@ -587,7 +591,7 @@ it.each(["creation", "recovery"])("rejects an adjustment Invoice during Start %s
           stripeCustomerMappingId: start.stripeCustomerMappingId,
           paymentRoute: "direct",
           stripeSubscriptionId: "sub_other",
-          replacementInvoiceId: invoice.id,
+          stripeReplacementInvoiceId: invoice.id,
         }),
       );
       original = await inserted.wait();
@@ -600,8 +604,10 @@ it.each(["creation", "recovery"])("rejects an adjustment Invoice during Start %s
       await claim();
     }
     await expect(billing.subscribe(direct)).rejects.toMatchObject(unknown);
-    expect(await db.all(table.where({ stripeInvoiceId: invoice.id }))).toEqual([]);
-    expect(await db.all(table.where({ replacementInvoiceId: invoice.id }))).toEqual([original]);
+    expect(await db.all(table.where({ stripeStartInvoiceId: invoice.id }))).toEqual([]);
+    expect(await db.all(table.where({ stripeReplacementInvoiceId: invoice.id }))).toEqual([
+      original,
+    ]);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 10n });
     expect(calls.filter((call) => call === "POST /v1/subscriptions")).toHaveLength(1);
   } finally {
@@ -715,7 +721,7 @@ it("uses a retained Invoice to locate the Subscription before listing Customer h
     invoice.status = "open";
     expect((await billing.subscribe(direct)).status).toBe("interaction_required");
     const [binding] = await observer.all(app.synza_stripe_subscription);
-    expect(binding.stripeInvoiceId).toBe(invoice.id);
+    expect(binding.stripeStartInvoiceId).toBe(invoice.id);
     const write = await observer.serializableTransaction((tx) =>
       tx.update(app.synza_stripe_subscription, binding.id, { stripeSubscriptionId: null }),
     );

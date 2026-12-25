@@ -88,7 +88,7 @@ export const resolveChange = Effect.fnUntraced(function* (
   const target = yield* resolveTerms(terms, tx, selection);
   if (
     target.row.sourceAssignmentId !== assignment.id ||
-    target.row.customerId !== assignment.customerId
+    target.row.synzaCustomerId !== assignment.synzaCustomerId
   )
     return yield* new SubscriptionUnknown();
   return { source, target };

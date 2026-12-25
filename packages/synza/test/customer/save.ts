@@ -30,7 +30,7 @@ export const saveCustomer = Effect.fnUntraced(function* (
 export const seedAllocation = Effect.fnUntraced(function* (
   db: JazzDb,
   tables: typeof app,
-  customerId: string,
+  synzaCustomerId: string,
   planId: string,
 ) {
   const activatedAt = yield* DateTime.nowAsDate;
@@ -39,7 +39,7 @@ export const seedAllocation = Effect.fnUntraced(function* (
       const version = Option.getOrThrow(yield* tx.one(tables.synza_plan_version.where({ planId })));
       const planVersionId = version.id;
       const assignment = yield* tx.insert(tables.synza_subscription, {
-        customerId,
+        synzaCustomerId,
         planVersionId,
         activatedAt,
         phase: "accepted",
