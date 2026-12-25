@@ -405,6 +405,7 @@ it.each(["read", "delete", "replace"])(
     const observed: string[][] = [];
     let originalId: string | undefined;
     let completed = false;
+    const observer = (await jazz.createClient()).db;
     const billing = createSynza({
       ...options,
       plans: [...options.plans, other],
@@ -416,7 +417,7 @@ it.each(["read", "delete", "replace"])(
           observed.push(saved?.subscriptions.map((row) => row.planId).sort() ?? []);
           if (observed.length !== 1) return;
           if (action === "delete" || action === "replace") {
-            originalId = (await jazz.db.all(app.synza_customer))[0].id;
+            originalId = (await observer.all(app.synza_customer))[0].id;
             await billing.deleteCustomer(customer);
             if (action === "replace")
               await billing.upsertCustomer({ ...customer, name: "Replacement" });
@@ -435,12 +436,12 @@ it.each(["read", "delete", "replace"])(
         expect(response.status).toBe(409);
         expect(await response.json()).toMatchObject({ code: "CONFLICT" });
         expect(observed).toEqual([["free"], ["free"]]);
-        const owners = await jazz.db.all(app.synza_customer);
+        const owners = await observer.all(app.synza_customer);
         expect(owners).toMatchObject([{ customerId: customer.id, name: "Replacement" }]);
         expect(owners[0].id).not.toBe(originalId);
-        const assignments = await jazz.db.all(app.synza_subscription);
+        const assignments = await observer.all(app.synza_subscription);
         expect(assignments).toMatchObject([{ customerId: owners[0].id, phase: "accepted" }]);
-        expect(await jazz.db.all(app.synza_entitlement)).toMatchObject([
+        expect(await observer.all(app.synza_entitlement)).toMatchObject([
           { customerId: owners[0].id, subscriptionId: assignments[0].id, balance: 10n },
         ]);
         expect(calls).toEqual([]);
@@ -449,11 +450,11 @@ it.each(["read", "delete", "replace"])(
       expect(observed).toEqual([["free"]]);
       expect(response.status).toBe(deleted ? 409 : 400);
       if (deleted) expect(await response.json()).toMatchObject({ code: "CONFLICT" });
-      expect(await jazz.db.all(app.synza_customer)).toHaveLength(deleted ? 0 : 1);
-      expect(await jazz.db.all(app.synza_subscription)).toHaveLength(deleted ? 0 : 1);
-      expect(await jazz.db.all(app.synza_entitlement)).toHaveLength(deleted ? 0 : 1);
+      expect(await observer.all(app.synza_customer)).toHaveLength(deleted ? 0 : 1);
+      expect(await observer.all(app.synza_subscription)).toHaveLength(deleted ? 0 : 1);
+      expect(await observer.all(app.synza_entitlement)).toHaveLength(deleted ? 0 : 1);
       const activations = app.synza_activity_log.where({ kind: "subscription.activated" });
-      expect(await jazz.db.all(activations)).toHaveLength(1);
+      expect(await observer.all(activations)).toHaveLength(1);
       expect(calls).toEqual([]);
     } finally {
       await billing.close();
@@ -527,15 +528,16 @@ it("keeps setup across rejected quantity, provider failure and Purchase retries"
   const send = (body: object) => billing.handler(command("purchase", body));
   const intent = { planId: "pack", requestId: "one" };
   try {
+    const observer = (await jazz.createClient()).db;
     await billing.syncCatalog();
     expect((await send({ ...intent, quantity: 500_000 })).status).toBe(400);
     expect(creates).toBe(0);
     expect(charges).toBe(0);
-    expect(await jazz.db.all(app.synza_purchase)).toEqual([]);
+    expect(await observer.all(app.synza_purchase)).toEqual([]);
     expect(await billing.getCustomer(customer)).toMatchObject({ name, email: "a@example.com" });
-    expect(await jazz.db.all(app.synza_subscription)).toHaveLength(1);
-    expect(await jazz.db.all(app.synza_entitlement)).toHaveLength(1);
-    const activity = await jazz.db.all(app.synza_activity_log);
+    expect(await observer.all(app.synza_subscription)).toHaveLength(1);
+    expect(await observer.all(app.synza_entitlement)).toHaveLength(1);
+    const activity = await observer.all(app.synza_activity_log);
     expect(activity.map((row) => row.kind).sort()).toEqual([
       "customer.created",
       "subscription.activated",
@@ -544,8 +546,8 @@ it("keeps setup across rejected quantity, provider failure and Purchase retries"
     expect(setups).toEqual(["free"]);
     const usage = { customerId: customer.id, featureId: "credits" };
     expect(await billing.report(usage)).toEqual({ success: true, consumed: 1n });
-    const assignments = await jazz.db.all(app.synza_subscription);
-    const grants = await jazz.db.all(app.synza_entitlement);
+    const assignments = await observer.all(app.synza_subscription);
+    const grants = await observer.all(app.synza_entitlement);
     expect(await (await send(intent)).json()).toMatchObject({ code: "OUTCOME_UNKNOWN" });
     expect(await billing.getCustomer(customer)).toMatchObject({ name, email: "a@example.com" });
     expect(charges).toBe(0);
@@ -561,8 +563,8 @@ it("keeps setup across rejected quantity, provider failure and Purchase retries"
     expect(charges).toBe(1);
     expect(setups).toEqual(["free"]);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 9n });
-    expect(await jazz.db.all(app.synza_subscription)).toEqual(assignments);
-    expect(await jazz.db.all(app.synza_entitlement)).toEqual(grants);
+    expect(await observer.all(app.synza_subscription)).toEqual(assignments);
+    expect(await observer.all(app.synza_entitlement)).toEqual(grants);
   } finally {
     await billing.close();
     await jazz.close();
@@ -578,6 +580,7 @@ it("keeps unhandled recurring deliveries retryable without fulfilling a Purchase
     storage: { type: "host", load: () => ({ jazz, app }) },
   });
   try {
+    const observer = (await jazz.createClient()).db;
     pay();
     for (const [type, resource] of [
       ["checkout.session.completed", session],
@@ -587,7 +590,7 @@ it("keeps unhandled recurring deliveries retryable without fulfilling a Purchase
       for (let attempt = 1; attempt <= 2; attempt++) {
         const response = await billing.handler(event(type, resource));
         expect(response.status).toBe(500);
-        const receipts = await jazz.db.all(
+        const receipts = await observer.all(
           app.synza_stripe_webhook_event.where({ eventType: type }),
         );
         expect(receipts).toMatchObject([
@@ -595,8 +598,8 @@ it("keeps unhandled recurring deliveries retryable without fulfilling a Purchase
         ]);
       }
     }
-    expect(await jazz.db.all(app.synza_purchase)).toEqual([]);
-    expect(await jazz.db.all(app.synza_entitlement)).toEqual([]);
+    expect(await observer.all(app.synza_purchase)).toEqual([]);
+    expect(await observer.all(app.synza_entitlement)).toEqual([]);
     expect(calls).toEqual([]);
   } finally {
     await billing.close();

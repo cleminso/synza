@@ -40,12 +40,12 @@ async function setup(source: "go" | "plus" = "go", offer = plusPlan) {
   const fixture = await setupPlanChange(offer);
   onTestFinished(fixture.close);
   const change = simulateSchedule(fixture);
-  const { billing, calls, jazz, item } = fixture;
+  const { billing, calls, observer, item } = fixture;
   if (source === "plus") item.price.id = "price_plus";
   expect(await billing.subscribe(source === "go" ? quarterly : plus)).toEqual(accepted);
   await billing.report(usage);
   calls.length = fixture.notices.length = 0;
-  const grants = () => jazz.db.all(app.synza_entitlement.orderBy("id"));
+  const grants = () => observer.all(app.synza_entitlement.orderBy("id"));
   const writes = () => calls.filter((call) => call.startsWith("POST"));
   const summary = async () => (await billing.getCustomer({ id: "org" }))?.subscriptions;
   const advance = () => {
@@ -63,7 +63,7 @@ const upgradePost = "POST /v1/subscriptions/sub_one";
 it.each(["withdrawal", "replacement"])(
   "does not confirm a stale target when %s resolves during a repeat",
   async (outcome) => {
-    const { billing, jazz, control, options, remote, event, calls, subscriptionState } =
+    const { billing, jazz, observer, control, options, remote, event, calls, subscriptionState } =
       await setup("plus");
     expect(await billing.subscribe(annual)).toEqual(scheduled);
     control.loseEdit = true;
@@ -71,12 +71,12 @@ it.each(["withdrawal", "replacement"])(
       code: "OUTCOME_UNKNOWN",
     });
     control.loseEdit = false;
-    expect(await jazz.db.all(future)).toHaveLength(1);
+    expect(await observer.all(future)).toHaveLength(1);
     let winner: Awaited<ReturnType<typeof subscriptionState>> | undefined;
     const resolveWithdrawal = Effect.promise(async () => {
       const response = await billing.handler(event("customer.subscription.updated", remote));
       expect(response.status).toBe(204);
-      expect(await jazz.db.all(future)).toEqual([]);
+      expect(await observer.all(future)).toEqual([]);
       if (outcome === "replacement") expect(await billing.subscribe(quarterly)).toEqual(scheduled);
       winner = await subscriptionState();
       calls.length = 0;
@@ -161,13 +161,13 @@ it.each(["direct", "delivery", "lost response"])(
       schedule,
       grants,
       writes,
-      jazz,
+      observer,
       notices,
     } = await finalPhase();
     const before = await grants();
-    const [start] = await jazz.db.all(app.synza_stripe_subscription);
+    const [start] = await observer.all(app.synza_stripe_subscription);
     const replaced = app.synza_activity_log.where({ kind: "subscription.replaced" });
-    const prior = await jazz.db.all(replaced);
+    const prior = await observer.all(replaced);
     const update = state.update;
     state.update = async (body) => {
       const response = await update(body);
@@ -193,12 +193,12 @@ it.each(["direct", "delivery", "lost response"])(
     await expect(billing.cancel({ customerId: "org", planId: "plus" })).rejects.toMatchObject({
       code: "OUTCOME_UNKNOWN",
     });
-    expect(await jazz.db.all(current)).toMatchObject([
+    expect(await observer.all(current)).toMatchObject([
       { id: remote.metadata.synza_subscription_id, accessEndsAt: null },
     ]);
     expect((await release()).status).toBe(204);
     expect((await release()).status).toBe(204);
-    expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+    expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
       {
         stripeInvoiceId: start.stripeInvoiceId,
         stripeSubscriptionScheduleId: null,
@@ -208,7 +208,7 @@ it.each(["direct", "delivery", "lost response"])(
     ]);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 199n });
     expect(await grants()).toHaveLength(before.length + 1);
-    expect(await jazz.db.all(replaced)).toHaveLength(prior.length + 1);
+    expect(await observer.all(replaced)).toHaveLength(prior.length + 1);
     expect(notices).toEqual(["customer.updated"]);
     expect(writes()).toEqual([upgradePost]);
   },
@@ -216,7 +216,7 @@ it.each(["direct", "delivery", "lost response"])(
 
 // @lat: [[webhookProcessing#Receipt and effect acceptance]]
 it("reports acceptance when release settles the upgrade before its response", async () => {
-  const { billing, state, split, release, remote, writes, notices, jazz } = await finalPhase();
+  const { billing, state, split, release, remote, writes, notices, observer } = await finalPhase();
   const update = state.update;
   const deliveries: number[] = [];
   state.update = async (body) => {
@@ -229,7 +229,7 @@ it("reports acceptance when release settles the upgrade before its response", as
   };
   expect(await billing.subscribe(plus)).toEqual(accepted);
   expect(deliveries).toEqual([204]);
-  expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+  expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
     {
       currentAssignmentId: remote.metadata.synza_subscription_id,
       stripeSubscriptionScheduleId: null,
@@ -243,7 +243,8 @@ it("reports acceptance when release settles the upgrade before its response", as
 
 // @lat: [[stripe#Subscription operations]]
 it("retains a pending anchor first observed by refused Schedule Cancel", async () => {
-  const { billing, options, jazz, state, remote, split, grants, writes } = await finalPhase();
+  const { billing, options, jazz, observer, state, remote, split, grants, writes } =
+    await finalPhase();
   const before = await grants();
   const update = state.update;
   state.update = async (body) => {
@@ -263,7 +264,7 @@ it("retains a pending anchor first observed by refused Schedule Cancel", async (
   remote.pending_update!.billing_cycle_anchor = anchor + 1;
   split();
   await expect(restarted.subscribe(plus)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
-  expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+  expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
     { replacementAnchorAt: new Date(anchor * 1000), pendingMutation: null },
   ]);
   expect(await grants()).toEqual(before);
@@ -272,18 +273,18 @@ it("retains a pending anchor first observed by refused Schedule Cancel", async (
 
 // @lat: [[stripe#Subscription operations]]
 it("rejects attached pending Cancel and continues only the original adjustment across release", async () => {
-  const { billing, adjustment, apply, jazz, writes, grants, notices, release, event } =
+  const { billing, adjustment, apply, observer, writes, grants, notices, release, event } =
     await finalPhase();
   const before = await grants();
   const payment = await billing.subscribe(plus);
   expect(payment.status).toBe("interaction_required");
-  const source = await jazz.db.all(current);
+  const source = await observer.all(current);
   await expect(billing.cancel(go)).rejects.toMatchObject({ code: "CONFLICT" });
-  expect(await jazz.db.all(current)).toEqual(source);
+  expect(await observer.all(current)).toEqual(source);
   expect(await billing.subscribe(plus)).toEqual(payment);
   expect((await release()).status).toBe(204);
   expect(await billing.subscribe(plus)).toEqual(payment);
-  expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+  expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
     { stripeSubscriptionScheduleId: null, replacementInvoiceId: adjustment.id },
   ]);
   expect(notices).toEqual([]);
@@ -298,10 +299,10 @@ it("rejects attached pending Cancel and continues only the original adjustment a
 it.each(["release", "command"])(
   "verifies early expiry separately from renewal by %s",
   async (path) => {
-    const { billing, remote, item, adjustment, jazz, grants, writes, release, notices } =
+    const { billing, remote, item, adjustment, observer, grants, writes, release, notices } =
       await finalPhase();
     const before = await grants();
-    const [source] = await jazz.db.all(current);
+    const [source] = await observer.all(current);
     await billing.subscribe(plus);
     remote.pending_update = null;
     remote.status = "past_due";
@@ -315,13 +316,13 @@ it.each(["release", "command"])(
     remote.schedule = null;
     if (path === "release") expect((await release()).status).toBe(503);
     else await expect(billing.subscribe(plus)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
-    expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+    expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
       { replacementInvoiceId: adjustment.id },
     ]);
     adjustment.status = "void";
     if (path === "release") expect((await release()).status).toBe(204);
     else await expect(billing.subscribe(plus)).rejects.toMatchObject({ code: "PAYMENT_REQUIRED" });
-    expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+    expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
       {
         currentAssignmentId: source.id,
         status: "past_due",
@@ -341,7 +342,7 @@ it.each(["release", "command"])(
 it.each(["foreign", "future", "discount", "cancel"])(
   "refuses an incompatible final attachment: %s",
   async (reason) => {
-    const { billing, remote, schedule, grants, writes, jazz } = await finalPhase();
+    const { billing, remote, schedule, grants, writes, observer } = await finalPhase();
     const before = await grants();
     const phase = schedule.phases[1];
     if (reason === "foreign") remote.schedule = "sub_sched_other";
@@ -356,13 +357,13 @@ it.each(["foreign", "future", "discount", "cancel"])(
     await expect(billing.subscribe(plus)).rejects.toMatchObject({ code: "CONFLICT" });
     expect(writes()).toEqual([]);
     expect(await grants()).toEqual(before);
-    expect(await jazz.db.all(app.synza_subscription.where({ phase: "pending" }))).toEqual([]);
+    expect(await observer.all(app.synza_subscription.where({ phase: "pending" }))).toEqual([]);
   },
 );
 
 // @lat: [[stripe#Subscription operations]]
 it("preserves the full upgraded period when the final phase matches it", async () => {
-  const { billing, split, schedule, item, jazz, writes } = await finalPhase();
+  const { billing, split, schedule, item, observer, writes } = await finalPhase();
   await billing.subscribe(plus);
   split();
   schedule.current_phase.end_date = schedule.phases[2].end_date = item.current_period_end;
@@ -370,7 +371,7 @@ it("preserves the full upgraded period when the final phase matches it", async (
   expect(await billing.cancel({ customerId: "org", planId: "plus" })).toEqual({
     status: "scheduled",
   });
-  expect(await jazz.db.all(current)).toMatchObject([
+  expect(await observer.all(current)).toMatchObject([
     { accessEndsAt: new Date(item.current_period_end * 1000) },
   ]);
   expect(writes()).toEqual([upgradePost, edit]);
@@ -378,14 +379,14 @@ it("preserves the full upgraded period when the final phase matches it", async (
 
 // @lat: [[stripe#Subscription operations]]
 it("uses Subscription cancellation after detachment without a release event", async () => {
-  const { billing, remote, apply, item, jazz, writes } = await finalPhase();
+  const { billing, remote, apply, item, observer, writes } = await finalPhase();
   await billing.subscribe(plus);
   remote.schedule = null;
   expect(await billing.cancel(go)).toEqual({ status: "scheduled" });
   expect((await billing.subscribe(plus)).status).toBe("interaction_required");
   apply();
   expect(await billing.subscribe(plus)).toEqual(accepted);
-  expect(await jazz.db.all(current)).toMatchObject([
+  expect(await observer.all(current)).toMatchObject([
     { accessEndsAt: new Date(item.current_period_end * 1000) },
   ]);
   expect(writes()).toEqual([upgradePost, upgradePost]);
@@ -399,8 +400,18 @@ it.each([
 ])(
   "preserves access loss on Upgrade Schedule failure: $path, $failure",
   async ({ path, failure }) => {
-    const { billing, state, remote, event, adjustment, schedule, writes, grants, jazz, notices } =
-      await finalPhase();
+    const {
+      billing,
+      state,
+      remote,
+      event,
+      adjustment,
+      schedule,
+      writes,
+      grants,
+      observer,
+      notices,
+    } = await finalPhase();
     const before = await grants();
     const payment = await billing.subscribe(plus);
     const send = () =>
@@ -416,7 +427,7 @@ it.each([
     const receipts = app.synza_stripe_webhook_event;
     if (path !== "command") {
       expect((await send()).status).toBe(503);
-      expect(await jazz.db.all(receipts)).toMatchObject([
+      expect(await observer.all(receipts)).toMatchObject([
         { status: "failed", lastFailureCode: failure },
       ]);
       expect((await billing.check(usage)).allowed).toBe(false);
@@ -430,7 +441,7 @@ it.each([
       });
       expect((await billing.check(usage)).allowed).toBe(false);
     }
-    expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+    expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
       { replacementInvoiceId: adjustment.id, stripeSubscriptionScheduleId: schedule.id },
     ]);
     expect(notices).toEqual(["customer.updated"]);
@@ -439,7 +450,7 @@ it.each([
     schedule.phases[1].discounts = [];
     if (path !== "command") {
       expect((await send()).status).toBe(204);
-      expect(await jazz.db.all(receipts)).toMatchObject([
+      expect(await observer.all(receipts)).toMatchObject([
         { status: "processed", attemptCount: 2, lastFailureCode: null },
       ]);
     }
@@ -452,10 +463,10 @@ it.each([
 
 // @lat: [[stripe#Subscription operations]]
 it("starts an upgrade after verified release without a Schedule event", async () => {
-  const { billing, remote, jazz, writes } = await finalPhase();
+  const { billing, remote, observer, writes } = await finalPhase();
   remote.schedule = null;
   expect((await billing.subscribe(plus)).status).toBe("interaction_required");
-  expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+  expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
     { stripeSubscriptionScheduleId: null },
   ]);
   expect(writes()).toEqual([upgradePost]);
@@ -463,7 +474,7 @@ it("starts an upgrade after verified release without a Schedule event", async ()
 
 // @lat: [[stripe#Subscription operations]]
 it("cancels the attached source only after verifying adjustment expiry", async () => {
-  const { billing, remote, adjustment, writes, jazz, item } = await finalPhase();
+  const { billing, remote, adjustment, writes, observer, item } = await finalPhase();
   await billing.subscribe(plus);
   remote.pending_update = null;
   await expect(billing.cancel(go)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
@@ -471,10 +482,10 @@ it("cancels the attached source only after verifying adjustment expiry", async (
   adjustment.status = "void";
   expect(await billing.cancel(go)).toEqual({ status: "scheduled" });
   expect(writes()).toEqual([upgradePost, edit]);
-  expect(await jazz.db.all(current)).toMatchObject([
+  expect(await observer.all(current)).toMatchObject([
     { accessEndsAt: new Date(item.current_period_end * 1000) },
   ]);
-  expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+  expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
     { replacementSubscriptionId: null },
   ]);
 });
@@ -520,7 +531,7 @@ it.each([
   "schedules Go to Plus without an immediate charge: $reason",
   async ({ amountCents, interval, intervalCount, price }) => {
     const cycle = { ...plus, interval, intervalCount };
-    const { billing, boundary, calls, edits, grants, item, jazz, schedule, summary, writes } =
+    const { billing, boundary, calls, edits, grants, item, observer, schedule, summary, writes } =
       await setup("go", {
         ...plusPlan,
         prices: [
@@ -529,7 +540,7 @@ it.each([
         ],
       });
     const before = await grants();
-    const [source] = await jazz.db.all(current);
+    const [source] = await observer.all(current);
     expect(await billing.subscribe(cycle)).toEqual(scheduled);
     // @lat: [[stripe#Subscription operations]]
     expect(writes()).toEqual([attach, edit]);
@@ -539,7 +550,7 @@ it.each([
       "phases[1][proration_behavior]": "none",
     });
     expect(edits[0].get("phases[1][duration][interval_count]") ?? "1").toBe(String(intervalCount));
-    const targets = await jazz.db.all(future);
+    const targets = await observer.all(future);
     expect(targets).toHaveLength(1);
     const [target] = targets;
     expect(target.planVersionId).not.toBe(source.planVersionId);
@@ -548,7 +559,7 @@ it.each([
       billingInterval: interval,
       billingIntervalCount: intervalCount,
     });
-    expect(await jazz.db.all(app.synza_subscription.where({ phase: "pending" }))).toEqual([]);
+    expect(await observer.all(app.synza_subscription.where({ phase: "pending" }))).toEqual([]);
     expect(schedule.phases).toMatchObject([
       {
         start_date: item.current_period_start,
@@ -571,18 +582,18 @@ it.each([
         scheduledFor: new Date(boundary * 1000),
       }),
     );
-    const subscriptions = await jazz.db.all(app.synza_subscription.orderBy("id"));
-    const history = await jazz.db.all(app.synza_activity_log.orderBy("id"));
+    const subscriptions = await observer.all(app.synza_subscription.orderBy("id"));
+    const history = await observer.all(app.synza_activity_log.orderBy("id"));
     calls.length = 0;
     expect(await billing.subscribe(cycle)).toEqual(scheduled);
     expect(calls).toEqual([]);
-    expect(await jazz.db.all(app.synza_subscription.orderBy("id"))).toEqual(subscriptions);
-    expect(await jazz.db.all(app.synza_activity_log.orderBy("id"))).toEqual(history);
-    expect(await jazz.db.all(current)).toEqual([source]);
+    expect(await observer.all(app.synza_subscription.orderBy("id"))).toEqual(subscriptions);
+    expect(await observer.all(app.synza_activity_log.orderBy("id"))).toEqual(history);
+    expect(await observer.all(current)).toEqual([source]);
     expect(await grants()).toEqual(before);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
     expect(
-      await jazz.db.all(app.synza_activity_log.where({ kind: "subscription.change_scheduled" })),
+      await observer.all(app.synza_activity_log.where({ kind: "subscription.change_scheduled" })),
     ).toHaveLength(1);
   },
 );
@@ -609,7 +620,7 @@ it("edits the owned Schedule directly to replace a cycle switch with a downgrade
 
 // @lat: [[customer#Customer summaries]]
 it("shows only confirmed terms through a lost replacement, continuation and withdrawal", async () => {
-  const { billing, boundary, control, jazz, grants, writes, notices } = await setup("plus");
+  const { billing, boundary, control, observer, grants, writes, notices } = await setup("plus");
   const before = await grants();
   const assigned = expect.objectContaining({
     phase: "assigned",
@@ -643,7 +654,7 @@ it("shows only confirmed terms through a lost replacement, continuation and with
       { ...futureTerms, planId: "plus", interval: "year", intervalCount: 1 },
     ]),
   );
-  const activity = () => jazz.db.all(app.synza_activity_log.orderBy("id"));
+  const activity = () => observer.all(app.synza_activity_log.orderBy("id"));
   const prior = await activity();
   notices.length = 0;
   control.loseEdit = true;
@@ -668,7 +679,7 @@ it("shows only confirmed terms through a lost replacement, continuation and with
   expect(notices).toEqual(["customer.updated"]);
   // @lat: [[activity#Activity kinds]]
   const cleared = () =>
-    jazz.db.all(app.synza_activity_log.where({ kind: "subscription.intent_cleared" }));
+    observer.all(app.synza_activity_log.where({ kind: "subscription.intent_cleared" }));
   expect(await cleared()).toHaveLength(1);
   expect(
     (await activity()).filter((row) => row.kind === "subscription.change_scheduled"),
@@ -685,7 +696,7 @@ it("shows only confirmed terms through a lost replacement, continuation and with
 
 // @lat: [[subscription#Change the billing cycle]]
 it("keeps the assigned version for a cycle change and its repeat after the Plan moves Groups", async () => {
-  const { options, jazz, calls, grants } = await setup("plus");
+  const { options, jazz, observer, calls, grants } = await setup("plus");
   const changed = createSynza({
     ...options,
     plans: [...options.plans, { ...plusPlan, group: "other" }],
@@ -693,7 +704,7 @@ it("keeps the assigned version for a cycle change and its repeat after the Plan 
   });
   onTestFinished(() => changed.close());
   await changed.syncCatalog();
-  const [source] = await jazz.db.all(current);
+  const [source] = await observer.all(current);
   const before = await grants();
   calls.length = 0;
   expect(await changed.subscribe(plus)).toEqual(accepted);
@@ -702,29 +713,29 @@ it("keeps the assigned version for a cycle change and its repeat after the Plan 
   });
   expect(calls).toEqual([]);
   expect(await changed.subscribe(annual)).toEqual(scheduled);
-  const targets = await jazz.db.all(future);
+  const targets = await observer.all(future);
   expect(targets).toMatchObject([
     { sourceAssignmentId: source.id, planVersionId: source.planVersionId, billingInterval: "year" },
   ]);
   calls.length = 0;
   expect(await changed.subscribe({ ...annual, forceCheckout: true })).toEqual(scheduled);
   expect(calls).toEqual([]);
-  expect(await jazz.db.all(future)).toEqual(targets);
-  expect(await jazz.db.all(current)).toEqual([source]);
+  expect(await observer.all(future)).toEqual(targets);
+  expect(await observer.all(current)).toEqual([source]);
   expect(await grants()).toEqual(before);
 });
 
 // @lat: [[subscription#Change the billing cycle]]
 it("applies a new cycle on the same assignment and keeps consumption and reset anchors", async () => {
-  const { billing, apply, advance, grants, jazz, calls, notices } = await setup("plus");
+  const { billing, apply, advance, grants, observer, calls, notices } = await setup("plus");
   const before = await grants();
   const replaced = app.synza_activity_log.where({ kind: "subscription.replaced" }).orderBy("id");
-  const prior = await jazz.db.all(replaced);
-  const [source] = await jazz.db.all(current);
+  const prior = await observer.all(replaced);
+  const [source] = await observer.all(current);
   expect(await billing.subscribe(annual)).toEqual(scheduled);
-  const assignments = await jazz.db.all(app.synza_subscription.orderBy("id"));
-  const [selection] = await jazz.db.all(future);
-  expect(await jazz.db.all(current)).toEqual([source]);
+  const assignments = await observer.all(app.synza_subscription.orderBy("id"));
+  const [selection] = await observer.all(future);
+  expect(await observer.all(current)).toEqual([source]);
   expect(notices).toEqual(["customer.updated"]);
   advance();
   apply();
@@ -733,7 +744,7 @@ it("applies a new cycle on the same assignment and keeps consumption and reset a
   expect(notices).toEqual(["customer.updated", "customer.updated"]);
   expect(calls).toContain("GET /v1/subscriptions/sub_one");
   expect(await billing.subscribe(annual)).toEqual(accepted);
-  expect(await jazz.db.all(app.synza_subscription.orderBy("id"))).toEqual(
+  expect(await observer.all(app.synza_subscription.orderBy("id"))).toEqual(
     assignments.map((row) => {
       if (row.id === source.id)
         return { ...source, billingInterval: "year", billingIntervalCount: 1 };
@@ -744,7 +755,7 @@ it("applies a new cycle on the same assignment and keeps consumption and reset a
   expect(await grants()).toEqual(before);
   expect((await billing.check(usage)).balance).toEqual({ remaining: 199n });
   expect(
-    await jazz.db.all(app.synza_activity_log.where({ kind: "subscription.cycle_changed" })),
+    await observer.all(app.synza_activity_log.where({ kind: "subscription.cycle_changed" })),
   ).toMatchObject([
     {
       subscriptionId: source.id,
@@ -757,7 +768,7 @@ it("applies a new cycle on the same assignment and keeps consumption and reset a
       },
     },
   ]);
-  expect(await jazz.db.all(replaced)).toEqual(prior);
+  expect(await observer.all(replaced)).toEqual(prior);
   // @lat: [[customer#Customer summaries]]
   const customer = await billing.getCustomer({ id: "org" });
   expect(customer?.subscriptions).toMatchObject([
@@ -777,17 +788,17 @@ it.each(["active", "past_due"])(
       apply,
       calls,
       event,
-      jazz,
+      observer,
       remote,
       schedule,
       grants,
       writes,
       invoice,
     } = await setup();
-    const [original] = await jazz.db.all(app.synza_stripe_subscription);
+    const [original] = await observer.all(app.synza_stripe_subscription);
     const before = await grants();
     await billing.subscribe(annual);
-    const [target] = await jazz.db.all(future);
+    const [target] = await observer.all(future);
     advance();
     expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
     apply(status);
@@ -797,13 +808,13 @@ it.each(["active", "past_due"])(
     if (status === "past_due") {
       expect((await send("evt_active")).status).toBe(503);
       expect(calls).toContain("GET /v1/subscriptions/sub_one");
-      expect(await jazz.db.all(future)).toEqual([target]);
+      expect(await observer.all(future)).toEqual([target]);
       expect(await grants()).toEqual(before);
       expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
       remote.status = "active";
     }
     expect((await send("evt_active")).status).toBe(204);
-    expect(await jazz.db.all(current)).toMatchObject([{ id: target.id, billingInterval: "year" }]);
+    expect(await observer.all(current)).toMatchObject([{ id: target.id, billingInterval: "year" }]);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 200n });
     const activated = await grants();
     expect(activated.filter((row) => row.subscriptionId !== target.id)).toEqual(before);
@@ -814,7 +825,7 @@ it.each(["active", "past_due"])(
     expect((await send("evt_repeat")).status).toBe(204);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 199n });
     expect(
-      await jazz.db.all(
+      await observer.all(
         app.synza_activity_log.where({ kind: "subscription.replaced", subscriptionId: target.id }),
       ),
     ).toHaveLength(1);
@@ -826,7 +837,7 @@ it.each(["active", "past_due"])(
     expect((await billing.handler(event("invoice.paid", invoice, "evt_creation"))).status).toBe(
       204,
     );
-    expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+    expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
       {
         id: original.id,
         stripeInvoiceId: invoice.id,
@@ -843,10 +854,10 @@ it.each(["active", "past_due"])(
 
 // @lat: [[webhook#Supported events]]
 it("does not apply a target from a Schedule event when the Subscription still has Go", async () => {
-  const { billing, advance, calls, event, grants, jazz, schedule, writes } = await setup();
+  const { billing, advance, calls, event, grants, observer, schedule, writes } = await setup();
   const before = await grants();
   await billing.subscribe(annual);
-  const [target] = await jazz.db.all(future);
+  const [target] = await observer.all(future);
   advance();
   const { start_date, end_date } = schedule.phases[1];
   const payload = { ...schedule, current_phase: { start_date, end_date } };
@@ -854,7 +865,7 @@ it("does not apply a target from a Schedule event when the Subscription still ha
   await billing.handler(event("subscription_schedule.updated", payload));
   expect(calls).toContain("GET /v1/subscriptions/sub_one");
   expect(writes()).toEqual([]);
-  expect(await jazz.db.all(future)).toEqual([target]);
+  expect(await observer.all(future)).toEqual([target]);
   expect(await grants()).toEqual(before);
   expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
 });
@@ -883,7 +894,7 @@ it.each(["cancel", "free"])("replaces Change with %s and resumes the source", as
 
 // @lat: [[subscription#Subscription command decisions#Assignment and future action]]
 it("keeps End and Free on refusal, then replaces both without restoring renewal first", async () => {
-  const { billing, boundary, control, calls, writes, notices, jazz, grants, remote, schedule } =
+  const { billing, boundary, control, calls, writes, notices, observer, grants, remote, schedule } =
     await setup();
   await billing.subscribe(annual);
   expect(await billing.subscribe({ ...go, planId: "free" })).toEqual(scheduled);
@@ -897,7 +908,7 @@ it("keeps End and Free on refusal, then replaces both without restoring renewal 
     ]),
   );
   const before = await grants();
-  const activity = () => jazz.db.all(app.synza_activity_log.orderBy("id"));
+  const activity = () => observer.all(app.synza_activity_log.orderBy("id"));
   const prior = await activity();
   calls.length = notices.length = 0;
   control.refuseEdit = true;
@@ -951,20 +962,20 @@ it("replaces Schedule-controlled End directly and withdraws the Change on Resume
 
 // @lat: [[subscription#Pending payments and unknown outcomes]]
 it("recovers a lost phase edit without another write", async () => {
-  const { billing, control, jazz, writes, schedule } = await setup();
+  const { billing, control, observer, writes, schedule } = await setup();
   control.loseEdit = true;
   await expect(billing.subscribe(annual)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
   control.loseEdit = false;
   expect(await billing.subscribe(annual)).toEqual(scheduled);
   expect(writes()).toEqual([attach, edit]);
-  expect(await jazz.db.all(future)).toMatchObject([
+  expect(await observer.all(future)).toMatchObject([
     { id: schedule.phases[1].metadata.synza_subscription_id },
   ]);
 });
 
 // @lat: [[stripe#Remote execution and local acceptance]]
 it("keeps the Schedule edit pending when a closed connection retry reports a missing Price", async () => {
-  const { billing, control, jazz, writes, edits } = await setup("plus");
+  const { billing, control, observer, writes, edits } = await setup("plus");
   control.beforeEdit = async () => {
     if (edits.length === 1)
       throw Object.assign(new Error("connection closed"), { code: "ECONNRESET" });
@@ -972,23 +983,23 @@ it("keeps the Schedule edit pending when a closed connection retry reports a mis
   control.refuseEdit = true;
   await expect(billing.subscribe(quarterly)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
   expect(writes()).toEqual([attach, edit, edit]);
-  const pending = await jazz.db.all(app.synza_subscription.where({ phase: "pending" }));
+  const pending = await observer.all(app.synza_subscription.where({ phase: "pending" }));
   expect(pending).toMatchObject([{ timing: "periodEnd" }]);
-  expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+  expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
     { pendingMutation: `schedule:${pending[0].id}` },
   ]);
 });
 
 // @lat: [[stripe#Subscription operations]]
 it("keeps the confirmed target when Stripe refuses a replacement", async () => {
-  const { billing, control, jazz, writes, schedule } = await setup("plus");
+  const { billing, control, observer, writes, schedule } = await setup("plus");
   await billing.subscribe(quarterly);
-  const before = await jazz.db.all(future);
+  const before = await observer.all(future);
   control.refuseEdit = true;
   await expect(billing.subscribe(annual)).rejects.toMatchObject({ code: "CONFLICT" });
   expect(writes()).toEqual([attach, edit, edit]);
   expect(schedule.phases[1].items[0].price).toBe("price_go");
-  expect(await jazz.db.all(future)).toEqual(before);
+  expect(await observer.all(future)).toEqual(before);
   expect(await billing.subscribe(quarterly)).toEqual(scheduled);
 });
 
@@ -1007,8 +1018,8 @@ it.each(["unpaid", "past_due", "discount"])("checks %s before scheduling", async
 
 // @lat: [[subscription#Pending payments and unknown outcomes]]
 it("prevents a competing downgrade while the cycle edit can still apply", async () => {
-  const { billing, control, writes, schedule, jazz } = await setup("plus");
-  const [source] = await jazz.db.all(current);
+  const { billing, control, writes, schedule, observer } = await setup("plus");
+  const [source] = await observer.all(current);
   const entered = gate();
   const resume = gate();
   control.beforeEdit = () => {
@@ -1024,7 +1035,7 @@ it("prevents a competing downgrade while the cycle edit can still apply", async 
     resume.resolve();
     expect(await first).toEqual(scheduled);
   }
-  expect(await jazz.db.all(future)).toMatchObject([
+  expect(await observer.all(future)).toMatchObject([
     { id: schedule.phases[1].metadata.synza_subscription_id, sourceAssignmentId: source.id },
   ]);
   expect(writes()).toEqual([attach, edit]);
@@ -1068,9 +1079,9 @@ it("does not attach when the end of the trial differs from the item boundary", a
 
 // @lat: [[subscription#Scheduled activation]]
 it("requires positive application evidence after release and accepts it once", async () => {
-  const { billing, advance, apply, jazz, remote, schedule, event, calls } = await setup();
+  const { billing, advance, apply, observer, remote, schedule, event, calls } = await setup();
   await billing.subscribe(annual);
-  const [target] = await jazz.db.all(future);
+  const [target] = await observer.all(future);
   advance();
   remote.schedule = null;
   schedule.subscription = null;
@@ -1079,27 +1090,27 @@ it("requires positive application evidence after release and accepts it once", a
   const send = () =>
     billing.handler(event("subscription_schedule.released", schedule, "evt_release"));
   expect((await send()).status).toBe(503);
-  expect(await jazz.db.all(future)).toEqual([target]);
+  expect(await observer.all(future)).toEqual([target]);
   apply();
   expect((await send()).status).toBe(204);
-  expect(await jazz.db.all(current)).toMatchObject([{ id: target.id }]);
+  expect(await observer.all(current)).toMatchObject([{ id: target.id }]);
   calls.length = 0;
   expect((await send()).status).toBe(204);
   expect(calls).toEqual([]);
-  const before = await jazz.db.all(app.synza_entitlement.orderBy("id"));
+  const before = await observer.all(app.synza_entitlement.orderBy("id"));
   expect(
     (await billing.handler(event("subscription_schedule.released", schedule, "evt_late"))).status,
   ).toBe(204);
-  expect(await jazz.db.all(app.synza_entitlement.orderBy("id"))).toEqual(before);
-  expect(await jazz.db.all(current)).toMatchObject([{ id: target.id }]);
+  expect(await observer.all(app.synza_entitlement.orderBy("id"))).toEqual(before);
+  expect(await observer.all(current)).toMatchObject([{ id: target.id }]);
   expect(calls.filter((call) => call.startsWith("POST"))).toEqual([]);
 });
 
 // @lat: [[subscription#Pending payments and unknown outcomes]]
 it("keeps a pending withdrawal until the Schedule proves removal", async () => {
-  const { billing, control, jazz, remote, schedule, event, writes } = await setup();
+  const { billing, control, observer, remote, schedule, event, writes } = await setup();
   await billing.subscribe(annual);
-  const previous = await jazz.db.all(future);
+  const previous = await observer.all(future);
   const phases = schedule.phases;
   control.loseEdit = true;
   await expect(billing.resume(go)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
@@ -1110,10 +1121,10 @@ it("keeps a pending withdrawal until the Schedule proves removal", async () => {
     (await billing.handler(event("customer.subscription.updated", remote, "evt_unpaid"))).status,
   ).toBe(500);
   expect((await billing.check(usage)).allowed).toBe(false);
-  expect(await jazz.db.all(future)).toEqual(previous);
+  expect(await observer.all(future)).toEqual(previous);
   schedule.phases = edited;
   expect(await billing.resume(go)).toEqual({ status: "accepted" });
-  expect(await jazz.db.all(future)).toEqual([]);
+  expect(await observer.all(future)).toEqual([]);
   expect(writes()).toEqual([attach, edit, edit]);
 });
 
@@ -1121,11 +1132,11 @@ it("keeps a pending withdrawal until the Schedule proves removal", async () => {
 it.each(["past_due", "unpaid", "active"])(
   "orders scheduled activation against a competing %s delivery",
   async (status) => {
-    const { billing, state, event, remote, jazz, apply, advance, grants, writes, notices } =
+    const { billing, state, event, remote, observer, apply, advance, grants, writes, notices } =
       await setup();
     await billing.subscribe(annual);
     const before = await grants();
-    const [target] = await jazz.db.all(future);
+    const [target] = await observer.all(future);
     advance();
     apply();
     notices.length = 0;
@@ -1143,7 +1154,7 @@ it.each(["past_due", "unpaid", "active"])(
       expect((await billing.check(usage)).balance).toEqual({ remaining: 199n });
     } else {
       expect(response).toBe(503);
-      expect(await jazz.db.all(future)).toEqual([target]);
+      expect(await observer.all(future)).toEqual([target]);
       expect(await grants()).toEqual(before);
       expect((await billing.check(usage)).allowed).toBe(status === "past_due");
       expect(notices).toEqual(status === "unpaid" ? ["customer.updated"] : []);
@@ -1151,9 +1162,9 @@ it.each(["past_due", "unpaid", "active"])(
       expect((await deliver()).status).toBe(204);
       expect((await billing.check(usage)).balance).toEqual({ remaining: 200n });
     }
-    expect(await jazz.db.all(current)).toMatchObject([{ id: target.id }]);
+    expect(await observer.all(current)).toMatchObject([{ id: target.id }]);
     expect(
-      await jazz.db.all(
+      await observer.all(
         app.synza_activity_log.where({
           kind: "subscription.replaced",
           subscriptionId: target.id,
@@ -1166,7 +1177,8 @@ it.each(["past_due", "unpaid", "active"])(
 
 // @lat: [[stripe#Subscription operations]]
 it("keeps authenticated attachment without editing after an independent restriction", async () => {
-  const { billing, state, event, remote, schedule, writes, jazz, notices, grants } = await setup();
+  const { billing, state, event, remote, schedule, writes, observer, notices, grants } =
+    await setup();
   const before = await grants();
   const transport = state.schedule;
   const delivery = () => billing.handler(event("customer.subscription.updated", remote));
@@ -1181,13 +1193,13 @@ it("keeps authenticated attachment without editing after an independent restrict
   };
   await expect(billing.subscribe(annual)).rejects.toMatchObject({ code: "CONFLICT" });
   expect(status).toBe(500);
-  expect(await jazz.db.all(app.synza_stripe_webhook_event)).toMatchObject([
+  expect(await observer.all(app.synza_stripe_webhook_event)).toMatchObject([
     { status: "failed", processedAt: null },
   ]);
-  expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+  expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
     { stripeSubscriptionScheduleId: schedule.id, pendingMutation: null, status: "unpaid" },
   ]);
-  expect(await jazz.db.all(future)).toEqual([]);
+  expect(await observer.all(future)).toEqual([]);
   expect((await billing.check(usage)).allowed).toBe(false);
   expect(notices).toEqual(["customer.updated"]);
   expect(writes()).toEqual([attach]);
@@ -1201,7 +1213,7 @@ it("keeps authenticated attachment without editing after an independent restrict
 
 // @lat: [[webhookProcessing#Concurrency and ordering]]
 it("rejects the attachment response after termination replaces the source", async () => {
-  const { billing, jazz, state, event, remote, writes, notices } = await setup();
+  const { billing, observer, state, event, remote, writes, notices } = await setup();
   const transport = state.schedule;
   let status: number | undefined;
   state.schedule = async (path, body) => {
@@ -1214,11 +1226,11 @@ it("rejects the attachment response after termination replaces the source", asyn
   };
   await expect(billing.subscribe(annual)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
   expect(status).toBe(204);
-  expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+  expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
     { stripeSubscriptionScheduleId: null, pendingMutation: null, status: "canceled" },
   ]);
-  expect(await jazz.db.all(current)).toMatchObject([{ billingInterval: null }]);
-  expect(await jazz.db.all(future)).toEqual([]);
+  expect(await observer.all(current)).toMatchObject([{ billingInterval: null }]);
+  expect(await observer.all(future)).toEqual([]);
   expect((await billing.check(usage)).balance).toEqual({ remaining: 10n });
   expect(notices).toEqual(["customer.updated"]);
   expect(writes()).toEqual([attach]);
@@ -1250,7 +1262,7 @@ it.each(["active", "past_due"])(
 
 // @lat: [[subscription#Scheduled activation]]
 it("restores a restricted cycle assignment once when its target becomes eligible", async () => {
-  const { billing, jazz, advance, apply, remote, event, grants } = await setup("plus");
+  const { billing, observer, advance, apply, remote, event, grants } = await setup("plus");
   await billing.subscribe(annual);
   const before = await grants();
   advance();
@@ -1264,7 +1276,7 @@ it("restores a restricted cycle assignment once when its target becomes eligible
   expect((await billing.check(usage)).balance).toEqual({ remaining: 199n });
   expect(await grants()).toEqual(before);
   expect(
-    await jazz.db.all(app.synza_activity_log.where({ kind: "subscription.eligibility_changed" })),
+    await observer.all(app.synza_activity_log.where({ kind: "subscription.eligibility_changed" })),
   ).toHaveLength(2);
 });
 
@@ -1345,10 +1357,10 @@ it.effect(
 it.each(["before", "response", "retry", "before and response"])(
   "keeps access loss on failed End verification: %s",
   async (stage) => {
-    const { billing, remote, schedule, control, jazz, grants, notices } = await setup();
+    const { billing, remote, schedule, control, observer, grants, notices } = await setup();
     await billing.subscribe(annual);
     const before = await grants();
-    const previous = await jazz.db.all(future);
+    const previous = await observer.all(future);
     notices.length = 0;
     if (stage === "retry") {
       const phases = schedule.phases;
@@ -1370,7 +1382,7 @@ it.each(["before", "response", "retry", "before and response"])(
       { code: "OUTCOME_UNKNOWN" },
     );
     expect((await billing.check(usage)).allowed).toBe(false);
-    expect(await jazz.db.all(future)).toEqual(previous);
+    expect(await observer.all(future)).toEqual(previous);
     expect(await grants()).toEqual(before);
     expect(notices).toEqual(["customer.updated"]);
   },
@@ -1380,10 +1392,10 @@ it.each(["before", "response", "retry", "before and response"])(
 it.each(["command", "delivery"])(
   "preserves confirmed Free on unresolved replacement: %s",
   async (path) => {
-    const { billing, control, remote, schedule, event, jazz, boundary, writes } = await setup();
+    const { billing, control, remote, schedule, event, observer, boundary, writes } = await setup();
     await billing.subscribe(annual);
     await billing.subscribe({ ...go, planId: "free" });
-    const [selected] = await jazz.db.all(future);
+    const [selected] = await observer.all(future);
     control.loseEdit = true;
     await expect(billing.subscribe(annual)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
     remote.status = "unpaid";
@@ -1395,13 +1407,15 @@ it.each(["command", "delivery"])(
         (await billing.handler(event("customer.subscription.updated", remote))).status,
       ).toBeGreaterThanOrEqual(500);
     expect((await billing.check(usage)).allowed).toBe(false);
-    expect(await jazz.db.all(future)).toEqual([selected]);
-    expect(await jazz.db.all(current)).toMatchObject([{ accessEndsAt: new Date(boundary * 1000) }]);
+    expect(await observer.all(future)).toEqual([selected]);
+    expect(await observer.all(current)).toMatchObject([
+      { accessEndsAt: new Date(boundary * 1000) },
+    ]);
     remote.status = "canceled";
     expect((await billing.handler(event("customer.subscription.deleted", remote))).status).toBe(
       204,
     );
-    expect(await jazz.db.all(current)).toMatchObject([
+    expect(await observer.all(current)).toMatchObject([
       { id: selected.id, planVersionId: selected.planVersionId },
     ]);
     expect(writes()).toEqual([attach, edit, edit, edit]);
@@ -1412,7 +1426,8 @@ it.each(["command", "delivery"])(
 it.each(["Cancel", "selection", "delivery"])(
   "reconciles release without a Schedule event: %s",
   async (path) => {
-    const { billing, remote, event, advance, boundary, item, calls, writes, jazz } = await setup();
+    const { billing, remote, event, advance, boundary, item, calls, writes, observer } =
+      await setup();
     await billing.subscribe(annual);
     await billing.resume(go);
     remote.schedule = null;
@@ -1424,7 +1439,7 @@ it.each(["Cancel", "selection", "delivery"])(
       expect((await billing.handler(event("customer.subscription.updated", remote))).status).toBe(
         204,
       );
-      expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+      expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
         { stripeSubscriptionScheduleId: null },
       ]);
     }
@@ -1440,10 +1455,10 @@ it.each(["Cancel", "selection", "delivery"])(
 
 // @lat: [[subscription#Scheduled activation]]
 it("keeps the receipt retryable when the boundary passes without application", async () => {
-  const { billing, advance, remote, event, apply, jazz, grants } = await setup();
+  const { billing, advance, remote, event, apply, observer, grants } = await setup();
   await billing.subscribe(annual);
   const before = await grants();
-  const [target] = await jazz.db.all(future);
+  const [target] = await observer.all(future);
   advance();
   const send = () => billing.handler(event("customer.subscription.updated", remote));
   await expect(billing.subscribe(annual)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
@@ -1452,20 +1467,21 @@ it("keeps the receipt retryable when the boundary passes without application", a
   expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
   apply();
   expect((await send()).status).toBe(204);
-  expect(await jazz.db.all(current)).toMatchObject([{ id: target.id }]);
+  expect(await observer.all(current)).toMatchObject([{ id: target.id }]);
 });
 
 // @lat: [[webhookProcessing#Receipt and effect acceptance]]
 it("confirms a lost withdrawal by delivery once without another edit", async () => {
-  const { billing, remote, event, jazz, control, writes, notices, grants, calls } = await setup();
+  const { billing, remote, event, observer, control, writes, notices, grants, calls } =
+    await setup();
   await billing.subscribe(annual);
-  const [target] = await jazz.db.all(future);
-  const source = await jazz.db.all(current);
+  const [target] = await observer.all(future);
+  const source = await observer.all(current);
   const before = await grants();
   notices.length = 0;
   control.loseEdit = true;
   await expect(billing.resume(go)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
-  expect(await jazz.db.all(future)).toEqual([target]);
+  expect(await observer.all(future)).toEqual([target]);
   expect(notices).toEqual([]);
   const send = () => billing.handler(event("customer.subscription.updated", remote, "evt_clear"));
   expect((await send()).status).toBe(204);
@@ -1474,20 +1490,20 @@ it("confirms a lost withdrawal by delivery once without another edit", async () 
   expect((await send()).status).toBe(204);
   expect(calls).toEqual([]);
   expect(notices).toEqual(["customer.updated"]);
-  expect(await jazz.db.all(future)).toEqual([]);
-  expect(await jazz.db.all(app.synza_subscription.where({ id: target.id }))).toMatchObject([
+  expect(await observer.all(future)).toEqual([]);
+  expect(await observer.all(app.synza_subscription.where({ id: target.id }))).toMatchObject([
     { phase: "closed" },
   ]);
-  expect(await jazz.db.all(current)).toEqual(source);
+  expect(await observer.all(current)).toEqual(source);
   expect(await grants()).toEqual(before);
 });
 
 // @lat: [[stripe#Subscription operations]]
 it("does not mistake target application on the same item for a lost withdrawal", async () => {
-  const { billing, advance, remote, event, apply, jazz, item, control, schedule, writes } =
+  const { billing, advance, remote, event, apply, observer, item, control, schedule, writes } =
     await setup();
   await billing.subscribe(annual);
-  const target = await jazz.db.all(future);
+  const target = await observer.all(future);
   const phases = schedule.phases;
   control.loseEdit = true;
   await expect(billing.resume(go)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
@@ -1500,14 +1516,14 @@ it("does not mistake target application on the same item for a lost withdrawal",
     (await billing.handler(event("customer.subscription.updated", remote))).status,
   ).toBeGreaterThanOrEqual(500);
   await expect(billing.resume(go)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
-  expect(await jazz.db.all(future)).toEqual(target);
+  expect(await observer.all(future)).toEqual(target);
   expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
   expect(writes()).toEqual([attach, edit, edit]);
 });
 
 // @lat: [[subscription#Scheduled activation]]
 it("keeps verified loss when late application conflicts with a cutoff", async () => {
-  const { billing, control, remote, advance, apply, boundary, jazz } = await setup();
+  const { billing, control, remote, advance, apply, boundary, observer } = await setup();
   control.loseEdit = true;
   await expect(billing.subscribe(annual)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
   advance();
@@ -1515,7 +1531,7 @@ it("keeps verified loss when late application conflicts with a cutoff", async ()
   remote.cancel_at = boundary + 3600;
   await expect(billing.subscribe(annual)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
   expect((await billing.check(usage)).allowed).toBe(false);
-  expect(await jazz.db.all(current)).toMatchObject([
+  expect(await observer.all(current)).toMatchObject([
     { accessEndsAt: new Date(remote.cancel_at * 1000) },
   ]);
 });
@@ -1530,7 +1546,7 @@ it.each(["resume", "recover", "terminate", "detached", "lost"])(
       remote,
       event,
       apply,
-      jazz,
+      observer,
       item,
       control,
       grants,
@@ -1538,7 +1554,7 @@ it.each(["resume", "recover", "terminate", "detached", "lost"])(
       boundary,
     } = await setup();
     await billing.subscribe(annual);
-    const [target] = await jazz.db.all(future);
+    const [target] = await observer.all(future);
     const before = await grants();
     advance();
     apply("past_due");
@@ -1549,7 +1565,7 @@ it.each(["resume", "recover", "terminate", "detached", "lost"])(
     });
     await expect(billing.subscribe(plus)).rejects.toMatchObject({ code: "CONFLICT" });
     expect(writes()).toEqual([attach, edit]);
-    expect(await jazz.db.all(future)).toEqual([target]);
+    expect(await observer.all(future)).toEqual([target]);
     expect(await grants()).toEqual(before);
     if (path === "lost") {
       control.loseEdit = true;
@@ -1561,7 +1577,7 @@ it.each(["resume", "recover", "terminate", "detached", "lost"])(
     }
     expect(await billing.cancel(go)).toEqual({ status: "scheduled" });
     expect(remote.cancel_at).toBe(item.current_period_end);
-    expect(await jazz.db.all(current)).toMatchObject([
+    expect(await observer.all(current)).toMatchObject([
       { accessEndsAt: new Date(item.current_period_end * 1000) },
     ]);
     expect(writes()).toHaveLength(3);
@@ -1587,7 +1603,7 @@ it.each(["resume", "recover", "terminate", "detached", "lost"])(
     if (path === "resume" || path === "detached") {
       expect(await billing.resume(go)).toEqual({ status: "accepted" });
       expect(remote.cancel_at).toBeNull();
-      expect(await jazz.db.all(current)).toMatchObject([{ accessEndsAt: null }]);
+      expect(await observer.all(current)).toMatchObject([{ accessEndsAt: null }]);
       const resumed = await billing.getCustomer({ id: "org" });
       expect(resumed?.subscriptions).toHaveLength(2);
       expect(resumed?.subscriptions).toEqual(
@@ -1602,7 +1618,7 @@ it.each(["resume", "recover", "terminate", "detached", "lost"])(
       );
       expect((await billing.listCustomers()).data).toEqual([resumed]);
     }
-    expect(await jazz.db.all(future)).toEqual([target]);
+    expect(await observer.all(future)).toEqual([target]);
     expect(await grants()).toEqual(before);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
     if (path === "terminate") {
@@ -1613,7 +1629,7 @@ it.each(["resume", "recover", "terminate", "detached", "lost"])(
       expect((await billing.getCustomer({ id: "org" }))?.subscriptions).toMatchObject([
         { planId: "free", phase: "assigned" },
       ]);
-      expect(await jazz.db.all(future)).toEqual([]);
+      expect(await observer.all(future)).toEqual([]);
       return;
     }
     vi.setSystemTime((boundary + 3600) * 1000);
@@ -1621,7 +1637,7 @@ it.each(["resume", "recover", "terminate", "detached", "lost"])(
     expect(
       (await billing.handler(event("customer.subscription.updated", remote, "evt_recover"))).status,
     ).toBe(204);
-    expect(await jazz.db.all(current)).toMatchObject([
+    expect(await observer.all(current)).toMatchObject([
       {
         id: target.id,
         activatedAt: new Date((boundary + 3600) * 1000),
@@ -1698,9 +1714,9 @@ it.effect.each(["verification", "acceptance"] as const)(
 
 // @lat: [[subscription#Scheduled activation]]
 it("Cancel confirms a lost edit without granting the applied active target", async () => {
-  const { billing, control, advance, apply, schedule, jazz, grants, writes, remote } =
+  const { billing, control, advance, apply, schedule, observer, grants, writes, remote } =
     await setup();
-  const [source] = await jazz.db.all(current);
+  const [source] = await observer.all(current);
   const before = await grants();
   control.loseEdit = true;
   await expect(billing.subscribe(annual)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
@@ -1712,17 +1728,17 @@ it("Cancel confirms a lost edit without granting the applied active target", asy
   expect(await billing.cancel(go)).toEqual({ status: "scheduled" });
   expect(remote.cancel_at).toBeGreaterThan(0);
   const accessEndsAt = new Date(remote.cancel_at! * 1000);
-  expect(await jazz.db.all(current)).toEqual([{ ...source, accessEndsAt }]);
-  expect(await jazz.db.all(future)).toMatchObject([{ id, activatedAt: null }]);
+  expect(await observer.all(current)).toEqual([{ ...source, accessEndsAt }]);
+  expect(await observer.all(future)).toMatchObject([{ id, activatedAt: null }]);
   expect(await grants()).toEqual(before);
   expect(await billing.subscribe(annual)).toEqual(accepted);
-  expect(await jazz.db.all(current)).toMatchObject([{ id, accessEndsAt }]);
+  expect(await observer.all(current)).toMatchObject([{ id, accessEndsAt }]);
   expect(writes()).toEqual([attach, edit, edit]);
 });
 
 // @lat: [[subscription#Scheduled activation]]
 it("verifies a lost paid edit before Cancel and retains the applied target", async () => {
-  const { billing, control, remote, advance, apply, schedule, jazz, writes, notices } =
+  const { billing, control, remote, advance, apply, schedule, observer, writes, notices } =
     await setup();
   control.loseEdit = true;
   await expect(billing.subscribe(annual)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
@@ -1734,20 +1750,20 @@ it("verifies a lost paid edit before Cancel and retains the applied target", asy
   apply("past_due");
   expect(await billing.cancel(go)).toEqual({ status: "scheduled" });
   expect(notices).toEqual(["customer.updated"]);
-  expect(await jazz.db.all(future)).toMatchObject([{ id }]);
+  expect(await observer.all(future)).toMatchObject([{ id }]);
   expect(writes()).toEqual([attach, edit, edit]);
   remote.status = "active";
   expect(await billing.subscribe(annual)).toEqual(accepted);
-  expect(await jazz.db.all(current)).toMatchObject([
+  expect(await observer.all(current)).toMatchObject([
     { id, accessEndsAt: new Date(remote.cancel_at! * 1000) },
   ]);
 });
 
 // @lat: [[subscription#Scheduled activation]]
 it("does not clear a confirmed End when the applied Schedule still cancels renewal", async () => {
-  const { billing, advance, apply, remote, jazz, item, event, grants } = await setup();
+  const { billing, advance, apply, remote, observer, item, event, grants } = await setup();
   await billing.subscribe(annual);
-  const [target] = await jazz.db.all(future);
+  const [target] = await observer.all(future);
   const before = await grants();
   advance();
   apply("past_due");
@@ -1756,20 +1772,20 @@ it("does not clear a confirmed End when the applied Schedule still cancels renew
   remote.cancel_at = null;
   const deliver = () => billing.handler(event("customer.subscription.updated", remote));
   expect((await deliver()).status).toBe(503);
-  expect(await jazz.db.all(future)).toEqual([target]);
+  expect(await observer.all(future)).toEqual([target]);
   expect(await grants()).toEqual(before);
   const accessEndsAt = new Date(item.current_period_end * 1000);
-  expect(await jazz.db.all(current)).toMatchObject([{ accessEndsAt }]);
+  expect(await observer.all(current)).toMatchObject([{ accessEndsAt }]);
   remote.cancel_at = item.current_period_end;
   expect((await deliver()).status).toBe(204);
-  expect(await jazz.db.all(current)).toMatchObject([{ id: target.id, accessEndsAt }]);
+  expect(await observer.all(current)).toMatchObject([{ id: target.id, accessEndsAt }]);
 });
 
 // @lat: [[stripe#Verification by operation#Lifecycle changes]]
 it("refreshes a period-end cutoff from the applied item after release", async () => {
-  const { billing, advance, apply, remote, jazz, item, event } = await setup();
+  const { billing, advance, apply, remote, observer, item, event } = await setup();
   await billing.subscribe(annual);
-  const [target] = await jazz.db.all(future);
+  const [target] = await observer.all(future);
   advance();
   apply("past_due");
   remote.schedule = null;
@@ -1778,7 +1794,7 @@ it("refreshes a period-end cutoff from the applied item after release", async ()
   remote.cancel_at = null;
   remote.cancel_at_period_end = true;
   expect((await billing.handler(event("customer.subscription.updated", remote))).status).toBe(204);
-  expect(await jazz.db.all(current)).toMatchObject([
+  expect(await observer.all(current)).toMatchObject([
     { id: target.id, accessEndsAt: new Date(item.current_period_end * 1000) },
   ]);
 });
@@ -1815,9 +1831,9 @@ it("keeps the Free successor when the controlling Schedule contradicts clearance
 it.each(["Change", "Resume"])(
   "records a failed Schedule read during %s and restricts access independently",
   async (action) => {
-    const { billing, state, control, remote, jazz, calls, event } = await setup();
+    const { billing, state, control, remote, observer, calls, event } = await setup();
     await billing.subscribe(annual);
-    const before = await jazz.db.all(future);
+    const before = await observer.all(future);
     if (action === "Resume") {
       control.loseEdit = true;
       await expect(billing.resume(go)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
@@ -1834,14 +1850,14 @@ it.each(["Change", "Resume"])(
       "GET /v1/subscription_schedules/sub_sched_one",
     ]);
     expect((await billing.check(usage)).allowed).toBe(false);
-    expect(await jazz.db.all(future)).toEqual(before);
-    expect(await jazz.db.all(app.synza_stripe_webhook_event)).toMatchObject([
+    expect(await observer.all(future)).toEqual(before);
+    expect(await observer.all(app.synza_stripe_webhook_event)).toMatchObject([
       { status: "failed", lastFailureCode: "PROVIDER_READ" },
     ]);
     state.schedule = retrieve;
     expect((await send()).status).toBe(204);
-    expect(await jazz.db.all(future)).toEqual(action === "Resume" ? [] : before);
-    expect(await jazz.db.all(app.synza_stripe_webhook_event)).toMatchObject([
+    expect(await observer.all(future)).toEqual(action === "Resume" ? [] : before);
+    expect(await observer.all(app.synza_stripe_webhook_event)).toMatchObject([
       { status: "processed", attemptCount: 2, lastFailureCode: null },
     ]);
   },
@@ -1849,9 +1865,9 @@ it.each(["Change", "Resume"])(
 
 // @lat: [[boundaries#Failures and diagnostics]]
 it("retains the private Schedule conflict when End response validation fails", async () => {
-  const { billing, remote, control, writes, jazz } = await setup();
+  const { billing, remote, control, writes, observer } = await setup();
   await billing.subscribe(annual);
-  const before = await jazz.db.all(future);
+  const before = await observer.all(future);
   control.beforeEdit = async () => {
     remote.discounts = ["di_external"];
     remote.status = "unpaid";
@@ -1860,7 +1876,7 @@ it("retains the private Schedule conflict when End response validation fails", a
   expect(error).toMatchObject({ code: "OUTCOME_UNKNOWN" });
   expect(writes()).toEqual([attach, edit, edit]);
   expect((await billing.check(usage)).allowed).toBe(false);
-  expect(await jazz.db.all(future)).toEqual(before);
+  expect(await observer.all(future)).toEqual(before);
   expect(privateCause(privateCause(error))).toMatchObject({ _tag: "SubscriptionConflict" });
 });
 

@@ -439,12 +439,23 @@ export async function setupPlanChange(offer = plus) {
     },
   });
   const close = async () => {
-    await billing.close();
-    await jazz.close();
+    try {
+      await billing.close();
+    } finally {
+      await jazz.close();
+    }
   };
-  await billing.syncCatalog();
-  await billing.upsertCustomer({ id: "org" });
-  const { db } = jazz;
+  const { db } = await open();
+  async function open() {
+    try {
+      await billing.syncCatalog();
+      await billing.upsertCustomer({ id: "org" });
+      return await jazz.createClient();
+    } catch (error) {
+      await close();
+      throw error;
+    }
+  }
   const links = app.synza_stripe_subscription;
   const subscriptionState = async () => ({
     assignments: await db.all(app.synza_subscription.orderBy("id")),
@@ -489,6 +500,7 @@ export async function setupPlanChange(offer = plus) {
     ...fixture,
     billing,
     jazz,
+    observer: db,
     notices,
     customerUpdates,
     close,

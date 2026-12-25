@@ -184,18 +184,19 @@ export const checkInvoiceClaim = Effect.fnUntraced(function* (
     return yield* new SubscriptionUnknown();
 });
 
-// Both roles share one namespace. An empty read fences competing first claims.
-export function invoiceClaims({ tables }: StripeContext, tx: JazzTransaction, invoiceId: string) {
+// @lat: [[stripe#Operation identity and correlation]]
+export const invoiceClaims = Effect.fnUntraced(function* (
+  { tables }: StripeContext,
+  tx: JazzTransaction,
+  invoiceId: string,
+) {
   const table = tables.synza_stripe_subscription;
-  return tx.all(
-    tables
-      .union([
-        table.where({ stripeInvoiceId: invoiceId }),
-        table.where({ replacementInvoiceId: invoiceId }),
-      ])
-      .limit(2),
-  );
-}
+  // Read both roles to detect concurrent first claims. A Jazz union can
+  // still report conflicts after another client deletes a claim.
+  const original = yield* tx.all(table.where({ stripeInvoiceId: invoiceId }).limit(2));
+  const replacement = yield* tx.all(table.where({ replacementInvoiceId: invoiceId }).limit(2));
+  return [...original, ...replacement];
+});
 
 function owns(binding: Agreement, sub: Stripe.Subscription) {
   return (

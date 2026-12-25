@@ -36,7 +36,7 @@ const direct = { customerId: input.customerId, planId: input.planId, intervalCou
 
 // @lat: [[stripe#Remote execution and local acceptance]]
 it.each([false, true])("keeps Checkout open only on uncertain refusal: retry=%s", async (retry) => {
-  const { billing, state, jazz, calls, close } = await setupPlanChange();
+  const { billing, state, observer, calls, close } = await setupPlanChange();
   try {
     state.reject = true;
     state.retry = retry;
@@ -44,7 +44,7 @@ it.each([false, true])("keeps Checkout open only on uncertain refusal: retry=%s"
       code: retry ? "OUTCOME_UNKNOWN" : "CONFLICT",
     });
     expect(
-      await jazz.db.all(app.synza_subscription.where({ billingInterval: "month" })),
+      await observer.all(app.synza_subscription.where({ billingInterval: "month" })),
     ).toMatchObject([{ phase: retry ? "pending" : "closed", activatedAt: null }]);
     expect(calls.filter((call) => call === "POST /v1/checkout/sessions")).toHaveLength(
       retry ? 2 : 1,
@@ -197,7 +197,7 @@ it("reports a safe reason for blocked finalization without starting another paym
 
 // @lat: [[subscription#New subscriptions#Activation]]
 it("accepts a paid Direct Start, replaces Free once and preserves later usage", async () => {
-  const { billing, close, calls, jazz, state, notices } = await setupPlanChange();
+  const { billing, close, calls, observer, state, notices } = await setupPlanChange();
   try {
     await billing.report({ ...usage, amount: 6 });
     calls.length = 0;
@@ -205,7 +205,7 @@ it("accepts a paid Direct Start, replaces Free once and preserves later usage", 
     expect(state.request.get("payment_behavior")).toBe("allow_incomplete");
     expect(state.request.has("default_payment_method")).toBe(false);
     expect(state.request.get("items[0][price]")).toBe("price_go");
-    const rows = await jazz.db.all(app.synza_subscription);
+    const rows = await observer.all(app.synza_subscription);
     expect(rows).toHaveLength(2);
     const paid = rows.find((row) => row.endedAt === null)!;
     expect(paid).toMatchObject({
@@ -218,7 +218,7 @@ it("accepts a paid Direct Start, replaces Free once and preserves later usage", 
     expect(rows.find((row) => row.id === paid.sourceAssignmentId)?.endedAt).toEqual(
       paid.activatedAt,
     );
-    expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+    expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
       {
         id: paid.id,
         currentAssignmentId: paid.id,
@@ -239,7 +239,7 @@ it("accepts a paid Direct Start, replaces Free once and preserves later usage", 
     ]);
     expect((await billing.check({ ...usage, required: 100 })).balance).toEqual({ remaining: 93n });
     expect(
-      await jazz.db.all(app.synza_activity_log.where({ kind: "subscription.replaced" })),
+      await observer.all(app.synza_activity_log.where({ kind: "subscription.replaced" })),
     ).toHaveLength(1);
     expect(notices).toEqual(["customer.updated", "customer.updated"]);
   } finally {
@@ -250,11 +250,11 @@ it("accepts a paid Direct Start, replaces Free once and preserves later usage", 
 // @lat: [[subscription#Subscription command decisions#Eligibility, payment and uncertainty]]
 it("keeps Free spendable until Direct Start has an exclusively owned paid Invoice", async () => {
   const fixture = await setupPlanChange();
-  const { billing, close, calls, subscription, invoice, notices, jazz } = fixture;
+  const { billing, close, calls, subscription, invoice, notices, observer } = fixture;
   try {
     subscription.status = "incomplete";
     invoice.status = "open";
-    const before = await jazz.db.all(app.synza_activity_log.orderBy("id"));
+    const before = await observer.all(app.synza_activity_log.orderBy("id"));
     notices.length = calls.length = 0;
     expect((await billing.subscribe(direct)).status).toBe("interaction_required");
     await expect(
@@ -267,10 +267,10 @@ it("keeps Free spendable until Direct Start has an exclusively owned paid Invoic
     expect(customer?.entitlements).toMatchObject([{ featureId: "credits", remaining: 9n }]);
     expect((await billing.listCustomers({ planIds: ["free"] })).data).toEqual([customer]);
     expect((await billing.listCustomers({ planIds: ["go"] })).total).toBe(0);
-    expect(await jazz.db.all(app.synza_activity_log.orderBy("id"))).toEqual(before);
+    expect(await observer.all(app.synza_activity_log.orderBy("id"))).toEqual(before);
     expect(notices).toEqual([]);
     // @lat: [[stripe#Operation identity and correlation]]
-    expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+    expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
       { stripeInvoiceId: invoice.id },
     ]);
     const continuation = calls.length;
@@ -373,7 +373,7 @@ for (const reason of ["forced", "legacy", "missing"]) {
 
 // @lat: [[runtime#Package-integration interfaces]]
 it("preserves providers with only subscription observations and refuses unsupported paid execution", async () => {
-  const { options, calls, jazz, billing: creator, close } = await setupPlanChange();
+  const { options, calls, jazz, observer, billing: creator, close } = await setupPlanChange();
   const provider: PaymentProvider<StripeAuthenticationAction> = {
     ...options.provider,
     connect(...args) {
@@ -393,10 +393,10 @@ it("preserves providers with only subscription observations and refuses unsuppor
     expect(calls).toEqual([]);
     expect(await creator.subscribe(direct)).toEqual(accepted);
     await creator.report(usage);
-    const grants = await jazz.db.all(app.synza_entitlement.orderBy("id"));
+    const grants = await observer.all(app.synza_entitlement.orderBy("id"));
     calls.length = 0;
     expect(await billing.subscribe(direct)).toEqual(accepted);
-    expect(await jazz.db.all(app.synza_entitlement.orderBy("id"))).toEqual(grants);
+    expect(await observer.all(app.synza_entitlement.orderBy("id"))).toEqual(grants);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
     expect(calls).toEqual([]);
   } finally {
@@ -562,7 +562,7 @@ it("does not dispatch Direct if Checkout replaced the source during routing", as
 
 // @lat: [[subscription#Pending payments and unknown outcomes]]
 it("inspects the winning Checkout instead of dispatching Direct after preference lookup", async () => {
-  const { billing, state, close, session, calls, jazz } = await setupPlanChange();
+  const { billing, state, close, session, calls, observer } = await setupPlanChange();
   try {
     calls.length = 0;
     state.beforePreference = async () => {
@@ -576,7 +576,7 @@ it("inspects the winning Checkout instead of dispatching Direct after preference
       "POST /v1/customers",
       "POST /v1/checkout/sessions",
     ]);
-    expect(await jazz.db.all(app.synza_subscription.where({ phase: "pending" }))).toMatchObject([
+    expect(await observer.all(app.synza_subscription.where({ phase: "pending" }))).toMatchObject([
       { id: session.client_reference_id },
     ]);
   } finally {
@@ -728,35 +728,35 @@ for (const stage of ["reservation", "activation"]) {
 // @lat: [[subscription#New subscriptions#Activation]]
 // @lat: [[webhookProcessing#Receipt and effect acceptance]]
 it("rolls back paid grants and retries from the original reservation after Catalog removal", async () => {
-  const { billing, close, jazz, calls, options, pay, notices, event } = await setupPlanChange();
-  const db = Jazz.fromDb(jazz.db);
+  const { billing, close, observer, calls, options, pay, notices, event } = await setupPlanChange();
+  const db = Jazz.fromDb(observer);
   try {
     calls.length = 0;
     await billing.subscribe(input);
     const session = pay();
     notices.length = 0;
     expect(await billing.report({ ...usage, amount: 3 })).toEqual({ success: true, consumed: 3n });
-    const subscriptions = await jazz.db.all(app.synza_subscription.orderBy("id"));
-    const grants = await jazz.db.all(app.synza_entitlement);
-    const activity = await jazz.db.all(app.synza_activity_log.orderBy("id"));
-    const bindings = await jazz.db.all(app.synza_stripe_subscription);
+    const subscriptions = await observer.all(app.synza_subscription.orderBy("id"));
+    const grants = await observer.all(app.synza_entitlement);
+    const activity = await observer.all(app.synza_activity_log.orderBy("id"));
+    const bindings = await observer.all(app.synza_stripe_subscription);
     expect(activity).toHaveLength(2);
     expect(grants).toMatchObject([{ balance: 7n }]);
     const { id: _id, ...copy } = (
-      await jazz.db.all(app.synza_plan_feature.where({ limit: 100n }))
+      await observer.all(app.synza_plan_feature.where({ limit: 100n }))
     )[0];
     const duplicate = await Effect.runPromise(
       db.serializableTransaction((tx) => tx.insert(app.synza_plan_feature, copy)),
     );
     await expect(billing.subscribe(input)).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
     expect((await billing.handler(event())).ok).toBe(false);
-    expect(await jazz.db.all(app.synza_stripe_webhook_event)).toMatchObject([
+    expect(await observer.all(app.synza_stripe_webhook_event)).toMatchObject([
       { status: "failed", processedAt: null, attemptCount: 1 },
     ]);
-    expect(await jazz.db.all(app.synza_subscription.orderBy("id"))).toEqual(subscriptions);
-    expect(await jazz.db.all(app.synza_entitlement)).toEqual(grants);
-    expect(await jazz.db.all(app.synza_activity_log.orderBy("id"))).toEqual(activity);
-    expect(await jazz.db.all(app.synza_stripe_subscription)).toEqual(bindings);
+    expect(await observer.all(app.synza_subscription.orderBy("id"))).toEqual(subscriptions);
+    expect(await observer.all(app.synza_entitlement)).toEqual(grants);
+    expect(await observer.all(app.synza_activity_log.orderBy("id"))).toEqual(activity);
+    expect(await observer.all(app.synza_stripe_subscription)).toEqual(bindings);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 7n });
     expect(notices).toEqual([]);
     await Effect.runPromise(
@@ -769,19 +769,19 @@ it("rolls back paid grants and retries from the original reservation after Catal
       success: true,
       consumed: 12n,
     });
-    const paid = await jazz.db.all(app.synza_entitlement.orderBy("id"));
+    const paid = await observer.all(app.synza_entitlement.orderBy("id"));
     expect(paid).toHaveLength(2);
     expect(paid).toContainEqual(grants[0]);
     expect(paid.find((row) => row.subscriptionId === session.client_reference_id)?.balance).toBe(
       88n,
     );
     expect((await billing.handler(event())).status).toBe(204);
-    expect(await jazz.db.all(app.synza_stripe_webhook_event)).toMatchObject([
+    expect(await observer.all(app.synza_stripe_webhook_event)).toMatchObject([
       { status: "processed", attemptCount: 2, lastFailureCode: null },
     ]);
-    expect(await jazz.db.all(app.synza_entitlement.orderBy("id"))).toEqual(paid);
+    expect(await observer.all(app.synza_entitlement.orderBy("id"))).toEqual(paid);
     expect(
-      await jazz.db.all(app.synza_activity_log.where({ kind: "subscription.replaced" })),
+      await observer.all(app.synza_activity_log.where({ kind: "subscription.replaced" })),
     ).toMatchObject([{ subscriptionId: session.client_reference_id }]);
     expect(notices).toEqual([]);
     expect(calls.filter((call) => call.startsWith("POST"))).toEqual([

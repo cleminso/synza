@@ -15,7 +15,7 @@ catalog:
   "@types/node": "^26.6.12"
   "@effect/tsgo": "0.79.0"
   "@effect/vitest": 4.2.2
-  "jazz-tools": 2.0.0-beta.10
+  "jazz-tools": 2.0.0-beta.11
   "effect": ^4.2.2
   "stripe": "^23.4.0"
   "lat.md": "0.13.14"

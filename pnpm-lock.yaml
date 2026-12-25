@@ -196,8 +196,8 @@ catalogs:
       specifier: ^4.2.2
       version: 4.2.2
     jazz-tools:
-      specifier: 2.0.0-beta.10
-      version: 2.0.0-beta.10
+      specifier: 2.0.0-beta.11
+      version: 2.0.0-beta.11
     lat.md:
       specifier: 0.13.14
       version: 0.13.14
@@ -254,7 +254,7 @@ importers:
         version: 1.7.22(@opentelemetry/api@1.10.0)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.27.7)(jiti@2.7.0)(typescript@5.9.3)(yaml@2.9.1))(next@16.2.11(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vitest@5.1.2)
       jazz-tools:
         specifier: 'catalog:'
-        version: 2.0.0-beta.10(better-auth@1.7.22(@opentelemetry/api@1.10.0)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.27.7)(jiti@2.7.0)(typescript@5.9.3)(yaml@2.9.1))(next@16.2.11(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vitest@5.1.2))(effect@4.2.2)(react@19.2.4)(ws@8.23.4)
+        version: 2.0.0-beta.11(better-auth@1.7.22(@opentelemetry/api@1.10.0)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.27.7)(jiti@2.7.0)(typescript@5.9.3)(yaml@2.9.1))(next@16.2.11(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vitest@5.1.2))(effect@4.2.2)(react@19.2.4)(ws@8.23.4)
       next:
         specifier: 16.2.11
         version: 16.2.11(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
@@ -291,7 +291,7 @@ importers:
         version: 4.2.2
       jazz-tools:
         specifier: 'catalog:'
-        version: 2.0.0-beta.10(better-auth@1.7.22(@opentelemetry/api@1.10.0)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.27.7)(jiti@2.7.0)(typescript@7.1.2)(yaml@2.9.1))(next@16.2.11(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vitest@5.1.2))(effect@4.2.2)(react@19.2.4)(ws@8.23.4)
+        version: 2.0.0-beta.11(better-auth@1.7.22(@opentelemetry/api@1.10.0)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.27.7)(jiti@2.7.0)(typescript@7.1.2)(yaml@2.9.1))(next@16.2.11(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vitest@5.1.2))(effect@4.2.2)(react@19.2.4)(ws@8.23.4)
       jiti:
         specifier: ^2.6.1
         version: 2.7.0
@@ -310,7 +310,7 @@ importers:
         version: 4.2.2
       jazz-tools:
         specifier: 'catalog:'
-        version: 2.0.0-beta.10(better-auth@1.7.22(@opentelemetry/api@1.10.0)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.27.7)(jiti@2.7.0)(typescript@7.1.2)(yaml@2.9.1))(next@16.2.11(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vitest@5.1.2))(effect@4.2.2)(react@19.2.4)(ws@8.23.4)
+        version: 2.0.0-beta.11(better-auth@1.7.22(@opentelemetry/api@1.10.0)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.27.7)(jiti@2.7.0)(typescript@7.1.2)(yaml@2.9.1))(next@16.2.11(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vitest@5.1.2))(effect@4.2.2)(react@19.2.4)(ws@8.23.4)
       stripe:
         specifier: 'catalog:'
         version: 23.4.0(@types/node@26.6.12)
@@ -322,7 +322,7 @@ importers:
         version: 4.2.2
       jazz-tools:
         specifier: 'catalog:'
-        version: 2.0.0-beta.10(better-auth@1.7.22(@opentelemetry/api@1.10.0)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.27.7)(jiti@2.7.0)(typescript@7.1.2)(yaml@2.9.1))(next@16.2.11(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vitest@5.1.2))(effect@4.2.2)(react@19.2.4)(ws@8.23.4)
+        version: 2.0.0-beta.11(better-auth@1.7.22(@opentelemetry/api@1.10.0)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.27.7)(jiti@2.7.0)(typescript@7.1.2)(yaml@2.9.1))(next@16.2.11(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vitest@5.1.2))(effect@4.2.2)(react@19.2.4)(ws@8.23.4)
 
 packages:
 
@@ -815,30 +815,30 @@ packages:
   '@folder/xdg@4.0.1':
     resolution: {integrity: sha512-mIBEyXvNK6sX341FOR6ZyGBmq84sSSkG2ocwTDmi4kJfAF6z8W//6aeMAi6vD/FuTcd4q0Px0HMVyP3ggOT/bg==}
 
-  '@garden-co/jazz-napi-darwin-arm64@2.0.0-beta.10':
-    resolution: {integrity: sha512-dfsNyXxdYTFHVNsLCe+5ZHnI36ZbgoMOvaxxzLvHHMCfSDkQE/Hm25jZBrWJHS2bpOFHCME9AHNh312w66lJwA==}
+  '@garden-co/jazz-napi-darwin-arm64@2.0.0-beta.11':
+    resolution: {integrity: sha512-/JbzmHGShriX5WcbBpGK5tZutA+oJITix8o9pV32xf0q0nAvGUN7bZ17qw00M5PysqcpoKwLky/unFBc1uk6yA==}
     cpu: [arm64]
     os: [darwin]
 
-  '@garden-co/jazz-napi-darwin-x64@2.0.0-beta.10':
-    resolution: {integrity: sha512-vif2wudmDK/wOgmXUBsu+0AU3JE03Yq9l649EoK1XMZZJnUQndTg2Xf+8JW4IdMOWYDCgRt5hjRmxwo3JR+8jA==}
+  '@garden-co/jazz-napi-darwin-x64@2.0.0-beta.11':
+    resolution: {integrity: sha512-UBjoE6mmhH4Hw8g8esMnCDyo8EY13bRfpBa+RsjOV70NTgTI+q7Hi/FikEPidBcV66wafWtADFkH00Tz3QFldw==}
     cpu: [x64]
     os: [darwin]
 
-  '@garden-co/jazz-napi-linux-arm64-gnu@2.0.0-beta.10':
-    resolution: {integrity: sha512-kVkxOK+cD7w5u236lRrhrtQQ1QS2dcgrJQwjsdjeM0GmKXG5vU7PEeVg9G/Kw1urMQugGFMT789CK7cXNGqL4w==}
+  '@garden-co/jazz-napi-linux-arm64-gnu@2.0.0-beta.11':
+    resolution: {integrity: sha512-FKHJr8Uo1MijDkjTdMqke3ZXZXli1CWccuDPeu0O4k3hipESvxNIBFQ62MHE8vtoTf76xe28p0taMf8GuvxvFA==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@garden-co/jazz-napi-linux-x64-gnu@2.0.0-beta.10':
-    resolution: {integrity: sha512-i1NVQJ2tY9obNMdJf+8/CUbBKAAGlYoAwNuIjE0dfcq68lNbaouMrcDq08jRAOO3/YL7fmMnmpBYhLffyagdKA==}
+  '@garden-co/jazz-napi-linux-x64-gnu@2.0.0-beta.11':
+    resolution: {integrity: sha512-Kp2Sby9jua7D4bdZma01ma25Jowi80voJ/69RWMvNbUpGlBh5q8Oxo7ZQRKq2DnczVpBauwvliJmCO4QGihC6Q==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@garden-co/jazz-napi-win32-x64-msvc@2.0.0-beta.10':
-    resolution: {integrity: sha512-2XfEZb097njtGLatrVYGb/ZzQttrYw9++PUr3eOQmocrMazbjUkZdlZz9SylRcDmfgz3NVUMi+3MrHzmYHHYzQ==}
+  '@garden-co/jazz-napi-win32-x64-msvc@2.0.0-beta.11':
+    resolution: {integrity: sha512-EdYEJ1g6XGdk4qwLj902sScrk34zzyfAlNFOOb9SRFoBsY88XUvYJWdh6IbL/ZTMMlcGtE1Q96c2bw/xZc4qKg==}
     cpu: [x64]
     os: [win32]
 
@@ -1130,6 +1130,10 @@ packages:
 
   '@noble/hashes@2.5.1':
     resolution: {integrity: sha512-mhnBGOEFngMqupzVZ3fN0kiDrb5SMM9mXnG3FE4FlUSR+wRlaUr1P5GGvTc7aaiZfW5ZtDwPMILuy7IyNpIE4g==}
+    engines: {node: '>= 20.19.0'}
+
+  '@noble/post-quantum@0.5.4':
+    resolution: {integrity: sha512-leww0zzIirrvwaYMPI9fj6aRIlA/c6Y0/lifQQ1YOOyHEr0MNH3yYpjXeiVG+tWdPps4XxGclFWX2INPO3Yo5w==}
     engines: {node: '>= 20.19.0'}
 
   '@opentelemetry/api-logs@0.216.0':
@@ -2630,9 +2634,6 @@ packages:
     resolution: {integrity: sha512-Rx/WycZ60HOaqLKAi6cHRKKI7zxWbJ31MhntmtwMoaTeF7XFH9hhBp8vITaMidfljRQ6eYWCKkaTK+ykVJHP2A==}
     engines: {node: '>= 0.8'}
 
-  fs-native-extensions@1.5.0:
-    resolution: {integrity: sha512-nuZLFm9mGCxvyi7Llww/J4OyifKCS21nEUTAmnlTZp3FObPOvA32aCedCmt4Z+8yk+caqfClNaSCfn/P7T7FLQ==}
-
   fs-native-extensions@1.5.1:
     resolution: {integrity: sha512-abjiHKkYdcH5M9ikBEJb0MKb/fEpPtZx/yfLHzTptvUAoiFayX0tIe0BTLBU4SAoRyjZLzA0dP1Rn2p0+QRyVg==}
 
@@ -2792,11 +2793,11 @@ packages:
   isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
 
-  jazz-napi@2.0.0-beta.10:
-    resolution: {integrity: sha512-6duY8cVZ6CZlaj9j7bk7fhj70wYR/bNqECBpje0dCjdSLNg+rp16LcR5BjdUQ7TabFfXlxWQ6iSiQ7MhfUCddQ==}
+  jazz-napi@2.0.0-beta.11:
+    resolution: {integrity: sha512-RaOG9yPTmswWoePbO86KeRT0sxDMH7x1brFY6YVBVHGDYRUZNbJS1IarjzJHkqXnUEuvkoKMYlfbkp7uYGbKuQ==}
 
-  jazz-tools@2.0.0-beta.10:
-    resolution: {integrity: sha512-x3HZuvMy8TCy+SrEWNpH2pXJBkZh/z0d7VB9IHds2/X7R1+CC6oVGI82b87unDENuuwR1bzXTv02ThNblIfZJQ==}
+  jazz-tools@2.0.0-beta.11:
+    resolution: {integrity: sha512-zIsMXKMMV3AfHN4zeaYdBGRafELcCpdClFGBmFb2HL2lPg3ceDtzgDAiZYaXUb7j03DBpjPCFjgckL+uDlUqdg==}
     engines: {node: '>=22.18'}
     hasBin: true
     peerDependencies:
@@ -2807,7 +2808,8 @@ packages:
       expo: '>=54'
       expo-crypto: '>=14.0.0'
       expo-secure-store: '>=14.0.0'
-      jazz-rn: 2.0.0-beta.10
+      jazz-rn: 2.0.0-beta.11
+      nitro-ui-renderer: '>=0.4.0'
       prosemirror-model: ^1.22.0
       prosemirror-state: ^1.4.0
       prosemirror-view: ^1.33.0
@@ -2834,6 +2836,8 @@ packages:
         optional: true
       jazz-rn:
         optional: true
+      nitro-ui-renderer:
+        optional: true
       prosemirror-model:
         optional: true
       prosemirror-state:
@@ -2853,8 +2857,8 @@ packages:
       ws:
         optional: true
 
-  jazz-wasm@2.0.0-beta.10:
-    resolution: {integrity: sha512-1Qzttg8MnLFx0/odY+WiTnyYgdOWgYhNps3PAjPoZ0bVE+ax39jW8d1JxgrqsgCLKFHCxzIWv/aUX/WgXkgecg==}
+  jazz-wasm@2.0.0-beta.11:
+    resolution: {integrity: sha512-KQy/UUalLTJiA/jP7XT8vpg/myBMqjNX64tz5+G6P5Zu8E28bKaW0Zm3w6mWmh+js5QwtFJ2On7nFwhuYtAXdA==}
 
   jiti@2.7.0:
     resolution: {integrity: sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ==}
@@ -4347,19 +4351,19 @@ snapshots:
       write: 2.0.0
       yaml: 2.9.1
 
-  '@garden-co/jazz-napi-darwin-arm64@2.0.0-beta.10':
+  '@garden-co/jazz-napi-darwin-arm64@2.0.0-beta.11':
     optional: true
 
-  '@garden-co/jazz-napi-darwin-x64@2.0.0-beta.10':
+  '@garden-co/jazz-napi-darwin-x64@2.0.0-beta.11':
     optional: true
 
-  '@garden-co/jazz-napi-linux-arm64-gnu@2.0.0-beta.10':
+  '@garden-co/jazz-napi-linux-arm64-gnu@2.0.0-beta.11':
     optional: true
 
-  '@garden-co/jazz-napi-linux-x64-gnu@2.0.0-beta.10':
+  '@garden-co/jazz-napi-linux-x64-gnu@2.0.0-beta.11':
     optional: true
 
-  '@garden-co/jazz-napi-win32-x64-msvc@2.0.0-beta.10':
+  '@garden-co/jazz-napi-win32-x64-msvc@2.0.0-beta.11':
     optional: true
 
   '@hono/node-server@2.1.13(hono@4.13.28)':
@@ -4607,6 +4611,11 @@ snapshots:
   '@noble/hashes@2.0.1': {}
 
   '@noble/hashes@2.5.1': {}
+
+  '@noble/post-quantum@0.5.4':
+    dependencies:
+      '@noble/curves': 2.0.1
+      '@noble/hashes': 2.0.1
 
   '@opentelemetry/api-logs@0.216.0':
     dependencies:
@@ -5906,13 +5915,6 @@ snapshots:
 
   fresh@2.0.0: {}
 
-  fs-native-extensions@1.5.0:
-    dependencies:
-      require-addon: 1.3.0
-      which-runtime: 1.4.0
-    transitivePeerDependencies:
-      - bare-url
-
   fs-native-extensions@1.5.1:
     dependencies:
       require-addon: 1.3.0
@@ -6129,19 +6131,20 @@ snapshots:
 
   isexe@2.0.0: {}
 
-  jazz-napi@2.0.0-beta.10:
+  jazz-napi@2.0.0-beta.11:
     optionalDependencies:
-      '@garden-co/jazz-napi-darwin-arm64': 2.0.0-beta.10
-      '@garden-co/jazz-napi-darwin-x64': 2.0.0-beta.10
-      '@garden-co/jazz-napi-linux-arm64-gnu': 2.0.0-beta.10
-      '@garden-co/jazz-napi-linux-x64-gnu': 2.0.0-beta.10
-      '@garden-co/jazz-napi-win32-x64-msvc': 2.0.0-beta.10
+      '@garden-co/jazz-napi-darwin-arm64': 2.0.0-beta.11
+      '@garden-co/jazz-napi-darwin-x64': 2.0.0-beta.11
+      '@garden-co/jazz-napi-linux-arm64-gnu': 2.0.0-beta.11
+      '@garden-co/jazz-napi-linux-x64-gnu': 2.0.0-beta.11
+      '@garden-co/jazz-napi-win32-x64-msvc': 2.0.0-beta.11
     optional: true
 
-  jazz-tools@2.0.0-beta.10(better-auth@1.7.22(@opentelemetry/api@1.10.0)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.27.7)(jiti@2.7.0)(typescript@5.9.3)(yaml@2.9.1))(next@16.2.11(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vitest@5.1.2))(effect@4.2.2)(react@19.2.4)(ws@8.23.4):
+  jazz-tools@2.0.0-beta.11(better-auth@1.7.22(@opentelemetry/api@1.10.0)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.27.7)(jiti@2.7.0)(typescript@5.9.3)(yaml@2.9.1))(next@16.2.11(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vitest@5.1.2))(effect@4.2.2)(react@19.2.4)(ws@8.23.4):
     dependencies:
       '@noble/curves': 2.0.1
       '@noble/hashes': 2.0.1
+      '@noble/post-quantum': 0.5.4
       '@opentelemetry/api': 1.10.0
       '@opentelemetry/exporter-logs-otlp-http': 0.216.0(@opentelemetry/api@1.10.0)
       '@opentelemetry/exporter-trace-otlp-http': 0.216.0(@opentelemetry/api@1.10.0)
@@ -6151,8 +6154,7 @@ snapshots:
       '@scure/bip39': 2.0.1
       '@standard-schema/spec': 1.1.0
       esbuild: 0.27.7
-      fs-native-extensions: 1.5.0
-      jazz-wasm: 2.0.0-beta.10
+      jazz-wasm: 2.0.0-beta.11
       jose: 6.3.1
       tr46: 5.1.1
       web-streams-polyfill: 4.5.1
@@ -6160,16 +6162,15 @@ snapshots:
     optionalDependencies:
       better-auth: 1.7.22(@opentelemetry/api@1.10.0)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.27.7)(jiti@2.7.0)(typescript@5.9.3)(yaml@2.9.1))(next@16.2.11(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vitest@5.1.2)
       effect: 4.2.2
-      jazz-napi: 2.0.0-beta.10
+      jazz-napi: 2.0.0-beta.11
       react: 19.2.4
       ws: 8.23.4
-    transitivePeerDependencies:
-      - bare-url
 
-  jazz-tools@2.0.0-beta.10(better-auth@1.7.22(@opentelemetry/api@1.10.0)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.27.7)(jiti@2.7.0)(typescript@7.1.2)(yaml@2.9.1))(next@16.2.11(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vitest@5.1.2))(effect@4.2.2)(react@19.2.4)(ws@8.23.4):
+  jazz-tools@2.0.0-beta.11(better-auth@1.7.22(@opentelemetry/api@1.10.0)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.27.7)(jiti@2.7.0)(typescript@7.1.2)(yaml@2.9.1))(next@16.2.11(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vitest@5.1.2))(effect@4.2.2)(react@19.2.4)(ws@8.23.4):
     dependencies:
       '@noble/curves': 2.0.1
       '@noble/hashes': 2.0.1
+      '@noble/post-quantum': 0.5.4
       '@opentelemetry/api': 1.10.0
       '@opentelemetry/exporter-logs-otlp-http': 0.216.0(@opentelemetry/api@1.10.0)
       '@opentelemetry/exporter-trace-otlp-http': 0.216.0(@opentelemetry/api@1.10.0)
@@ -6179,8 +6180,7 @@ snapshots:
       '@scure/bip39': 2.0.1
       '@standard-schema/spec': 1.1.0
       esbuild: 0.27.7
-      fs-native-extensions: 1.5.0
-      jazz-wasm: 2.0.0-beta.10
+      jazz-wasm: 2.0.0-beta.11
       jose: 6.3.1
       tr46: 5.1.1
       web-streams-polyfill: 4.5.1
@@ -6188,13 +6188,11 @@ snapshots:
     optionalDependencies:
       better-auth: 1.7.22(@opentelemetry/api@1.10.0)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(esbuild@0.27.7)(jiti@2.7.0)(typescript@7.1.2)(yaml@2.9.1))(next@16.2.11(@babel/core@7.29.21)(@opentelemetry/api@1.10.0)(react-dom@19.2.4(react@19.2.4))(react@19.2.4))(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(vitest@5.1.2)
       effect: 4.2.2
-      jazz-napi: 2.0.0-beta.10
+      jazz-napi: 2.0.0-beta.11
       react: 19.2.4
       ws: 8.23.4
-    transitivePeerDependencies:
-      - bare-url
 
-  jazz-wasm@2.0.0-beta.10: {}
+  jazz-wasm@2.0.0-beta.11: {}
 
   jiti@2.7.0: {}
 

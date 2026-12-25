@@ -1,6 +1,5 @@
 /* Share storage startup across callers and drain admitted work before releasing Jazz. */
 import { Effect, Exit, Fiber, Latch, Result, Scope } from "effect";
-import { Jazz } from "jazz-tools/effect";
 
 import { SynzaError } from "#api/error.ts";
 import { failure } from "#api/failure.ts";
@@ -9,7 +8,7 @@ import { prepareCatalog } from "#catalog/versions.ts";
 import { createBillingContext } from "./context.ts";
 import type { BillingContext } from "./context.ts";
 import type { ResolvedOptions, SynzaOptions } from "./options.ts";
-import { acquireStorage } from "./storage.ts";
+import { acquireBackend } from "./storage.ts";
 
 // @lat: [[runtime#Runtime lifetime]]
 export function createRuntime<O extends SynzaOptions>(options: ResolvedOptions<O>) {
@@ -17,24 +16,18 @@ export function createRuntime<O extends SynzaOptions>(options: ResolvedOptions<O
   const scope = Scope.makeUnsafe();
   const drained = Latch.makeUnsafe();
   let active = 0;
-  let storage: Effect.Success<ReturnType<typeof acquireStorage>> | undefined;
+  let storage: Effect.Success<ReturnType<typeof acquireBackend>> | undefined;
   let startup: Fiber.Fiber<Result.Result<BillingContext<O>, SynzaError>, SynzaError> | undefined;
   let shutdown: Fiber.Fiber<void, SynzaError> | undefined;
   let releaseFailure: SynzaError | undefined;
 
   const start = Effect.gen(function* () {
-    storage ??= yield* Scope.provide(acquireStorage(options), scope);
-    const { jazz, app } = storage;
-    // Only a failed store open permits another attempt on this same backend.
-    const opened = yield* Effect.result(
-      Effect.tryPromise({
-        try: () => jazz.ready(),
-        catch: (cause) => failure("SERVICE_UNAVAILABLE", cause),
-      }),
-    );
+    storage ??= yield* Scope.provide(acquireBackend(options), scope);
+    const opened = yield* Scope.provide(storage.open, scope);
     if (Result.isFailure(opened)) return Result.fail(opened.failure);
+    const { db, app, appId } = opened.success;
     const context = yield* Effect.try({
-      try: () => createBillingContext(options, catalog, Jazz.fromDb(jazz.db), app, jazz.appId),
+      try: () => createBillingContext(options, catalog, db, app, appId),
       catch: (cause) => failure("INTERNAL_ERROR", cause),
     });
     return Result.succeed(context);

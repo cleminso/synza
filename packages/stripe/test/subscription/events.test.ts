@@ -73,7 +73,7 @@ it.each(["interrupted", "competing recovery", "reused Customer"])(
     const fixture = await setupPlanChange();
     const {
       billing,
-      jazz: { db },
+      observer: db,
       state,
       session,
       customerUpdates,
@@ -124,11 +124,15 @@ it.each(["interrupted", "competing recovery", "reused Customer"])(
         await billing.handler(event("invoice.finalized", { ...invoice, status: "open" }));
         const [{ id: _id, ...copy }] = await db.all(rows);
         const duplicate = await db.serializableTransaction((tx) => tx.insert(rows, copy));
+        await duplicate.wait();
         expect((await send()).ok).toBe(false);
         expect(await snapshot()).toEqual(before);
         expect(await db.all(app.synza_stripe_subscription)).toEqual([original]);
         expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
-        await db.serializableTransaction((tx) => tx.delete(rows, duplicate.value.id));
+        const repair = await db.serializableTransaction((tx) =>
+          tx.delete(rows, duplicate.value.id),
+        );
+        await repair.wait();
       } else {
         state.beforeSubscription = async () => {
           state.beforeSubscription = async () => {};
@@ -193,7 +197,7 @@ it.each(["scheduled", "terminated"])(
   "completes delayed Checkout after End is %s",
   async (phase) => {
     const fixture = await setupPlanChange();
-    const { billing, jazz, item, subscription, pay, event, calls, notices, close } = fixture;
+    const { billing, observer, item, subscription, pay, event, calls, notices, close } = fixture;
     try {
       item.current_period_end = 2100000000;
       await billing.subscribe(input);
@@ -217,7 +221,7 @@ it.each(["scheduled", "terminated"])(
           (await billing.handler(event("checkout.session.completed", conflict, eventId))).ok,
         ).toBe(false);
         expect(
-          await jazz.db.all(app.synza_stripe_webhook_event.where({ stripeEventId: eventId })),
+          await observer.all(app.synza_stripe_webhook_event.where({ stripeEventId: eventId })),
         ).toMatchObject([{ status: "failed", processedAt: null }]);
       }
       expect(calls.filter((call) => call.startsWith("POST"))).toEqual([]);
@@ -226,7 +230,7 @@ it.each(["scheduled", "terminated"])(
         billing.handler(event("checkout.session.completed", session, "evt_delayed"));
       expect([(await send()).status, (await send()).status]).toEqual([204, 204]);
       expect(
-        await jazz.db.all(app.synza_stripe_webhook_event.where({ stripeEventId: "evt_delayed" })),
+        await observer.all(app.synza_stripe_webhook_event.where({ stripeEventId: "evt_delayed" })),
       ).toMatchObject([{ status: "processed", attemptCount: 1, processedAt: expect.any(Date) }]);
       if (phase === "scheduled") before.bindings[0].observationRevision++;
       expect(await fixture.subscriptionState()).toEqual(before);
@@ -246,8 +250,17 @@ it.each(["original", "replacement"])(
   "preserves access loss without accepting a missing %s Invoice relationship",
   async (claim) => {
     const fixture = await setupPlanChange();
-    const { billing, jazz, pay, subscription, invoice, event, calls, notices, close } = fixture;
-    const { db } = jazz;
+    const {
+      billing,
+      observer: db,
+      pay,
+      subscription,
+      invoice,
+      event,
+      calls,
+      notices,
+      close,
+    } = fixture;
     const links = app.synza_stripe_subscription;
     try {
       await billing.subscribe(input);
@@ -282,8 +295,10 @@ it.each(["original", "replacement"])(
           [claim === "original" ? "replacementInvoiceId" : "stripeInvoiceId"]: snapshot.id,
         }),
       );
+      await other.wait();
       expect((await send(snapshot, "evt_shared")).ok).toBe(false);
-      await db.serializableTransaction((tx) => tx.delete(links, other.value.id));
+      const repair = await db.serializableTransaction((tx) => tx.delete(links, other.value.id));
+      await repair.wait();
       expect(calls).toEqual([]);
       expect((await billing.check(usage)).allowed).toBe(true);
       const missing =
@@ -327,9 +342,18 @@ it.each([
   "rejects a %s Invoice with a competing claim through %s during verification",
   async (reason, field) => {
     const fixture = await setupPlanChange();
-    const { billing, jazz, pay, state, subscription, invoice, event, calls, notices, close } =
-      fixture;
-    const { db } = jazz;
+    const {
+      billing,
+      observer: db,
+      pay,
+      state,
+      subscription,
+      invoice,
+      event,
+      calls,
+      notices,
+      close,
+    } = fixture;
     const links = app.synza_stripe_subscription;
     try {
       await billing.subscribe(input);
@@ -406,13 +430,13 @@ it.each([
 
 // @lat: [[stripe#Verification by operation#Lifecycle changes]]
 it("checks current eligibility for distinct settled Checkout deliveries and skips replay", async () => {
-  const { billing, jazz, pay, subscription, event, calls, close } = await setupPlanChange();
+  const { billing, observer, pay, subscription, event, calls, close } = await setupPlanChange();
   try {
     await billing.subscribe(input);
     const session = structuredClone(pay());
     expect(await billing.subscribe(input)).toEqual(accepted);
     await billing.report(usage);
-    const grants = await jazz.db.all(app.synza_entitlement.orderBy("id"));
+    const grants = await observer.all(app.synza_entitlement.orderBy("id"));
     const send = (type: string) => billing.handler(event(type, session));
     calls.length = 0;
     subscription.status = "unpaid";
@@ -427,7 +451,7 @@ it("checks current eligibility for distinct settled Checkout deliveries and skip
     expect((await send("checkout.session.async_payment_succeeded")).status).toBe(204);
     expect(calls).toEqual(["GET /v1/subscriptions/sub_one"]);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
-    expect(await jazz.db.all(app.synza_entitlement.orderBy("id"))).toEqual(grants);
+    expect(await observer.all(app.synza_entitlement.orderBy("id"))).toEqual(grants);
   } finally {
     await close();
   }
@@ -436,9 +460,18 @@ it("checks current eligibility for distinct settled Checkout deliveries and skip
 // @lat: [[stripe#Operation identity and correlation]]
 it("records the creation Invoice after replacement and termination only with receipt completion", async () => {
   const fixture = await setupPlanChange();
-  const { billing, jazz, pay, session, subscription, invoice, event, calls, notices, close } =
-    fixture;
-  const { db } = jazz;
+  const {
+    billing,
+    observer: db,
+    pay,
+    session,
+    subscription,
+    invoice,
+    event,
+    calls,
+    notices,
+    close,
+  } = fixture;
   try {
     await billing.subscribe(input);
     pay();
@@ -478,11 +511,13 @@ it("records the creation Invoice after replacement and termination only with rec
     await billing.handler(event("invoice.finalized", { ...invoice, status: "open" }));
     const [{ id: _id, ...copy }] = await db.all(rows);
     const duplicate = await db.serializableTransaction((tx) => tx.insert(rows, copy));
+    await duplicate.wait();
     calls.length = notices.length = 0;
     expect((await send()).ok).toBe(false);
     expect(await db.all(receipt)).toMatchObject([{ status: "failed", processedAt: null }]);
     expect(await db.all(links)).toEqual([original]);
-    await db.serializableTransaction((tx) => tx.delete(rows, duplicate.value.id));
+    const repair = await db.serializableTransaction((tx) => tx.delete(rows, duplicate.value.id));
+    await repair.wait();
     expect([(await send()).status, (await send()).status]).toEqual([204, 204]);
     expect(await db.all(receipt)).toMatchObject([{ status: "processed", attemptCount: 2 }]);
     expect(await db.all(links)).toEqual([{ ...original, stripeInvoiceId: invoice.id }]);
@@ -497,10 +532,17 @@ it("records the creation Invoice after replacement and termination only with rec
 
 // @lat: [[stripe#Operation identity and correlation]]
 it("checks ownership and excludes other Invoice claims before linking a late Checkout", async () => {
-  const { billing, jazz, pay, session, subscription, invoice, event, close } =
-    await setupPlanChange();
+  const {
+    billing,
+    observer: db,
+    pay,
+    session,
+    subscription,
+    invoice,
+    event,
+    close,
+  } = await setupPlanChange();
   const links = app.synza_stripe_subscription;
-  const { db } = jazz;
   try {
     await billing.subscribe(input);
     const settled = structuredClone(pay());
@@ -521,9 +563,11 @@ it("checks ownership and excludes other Invoice claims before linking a late Che
           [field]: invoice.id,
         }),
       );
+      await other.wait();
       expect((await send()).ok).toBe(false);
       expect((await billing.handler(event("invoice.paid", invoice))).ok).toBe(false);
-      await db.serializableTransaction((tx) => tx.delete(links, other.value.id));
+      const repair = await db.serializableTransaction((tx) => tx.delete(links, other.value.id));
+      await repair.wait();
       expect(await db.all(links)).toEqual([original]);
     }
     const wrong = structuredClone(invoice);
@@ -541,7 +585,7 @@ it("checks ownership and excludes other Invoice claims before linking a late Che
 
 // @lat: [[webhook#Supported events]]
 it("accepts a renewal period update after Start activation", async () => {
-  const { billing, jazz, subscription, item, event, close } = await setupPlanChange();
+  const { billing, observer, subscription, item, event, close } = await setupPlanChange();
   try {
     expect(await billing.subscribe({ ...input, forceCheckout: false })).toEqual(accepted);
     item.current_period_start = 200;
@@ -552,7 +596,7 @@ it("accepts a renewal period update after Start activation", async () => {
     expect((await billing.getCustomer({ id: "org" }))?.subscriptions).toMatchObject([
       { currentPeriodEnd: new Date(300000) },
     ]);
-    expect(await jazz.db.all(app.synza_stripe_webhook_event)).toMatchObject([
+    expect(await observer.all(app.synza_stripe_webhook_event)).toMatchObject([
       { status: "processed" },
     ]);
   } finally {
@@ -583,7 +627,7 @@ it("retries Checkout as lifecycle work if a command activates during verificatio
 
 // @lat: [[webhookProcessing#Concurrency and ordering]]
 it("keeps an update retryable if a command activates during the Stripe read", async () => {
-  const { billing, jazz, state, subscription, invoice, item, event, close } =
+  const { billing, observer, state, subscription, invoice, item, event, close } =
     await setupPlanChange();
   try {
     const direct = { ...input, forceCheckout: false };
@@ -603,7 +647,7 @@ it("keeps an update retryable if a command activates during the Stripe read", as
     const response = await billing.handler(event("customer.subscription.updated", subscription));
     expect(command).toEqual(accepted);
     expect(response.status).toBe(500);
-    expect(await jazz.db.all(app.synza_stripe_webhook_event)).toMatchObject([
+    expect(await observer.all(app.synza_stripe_webhook_event)).toMatchObject([
       { status: "failed", processedAt: null },
     ]);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
@@ -620,7 +664,7 @@ it.each([
   "customer.subscription.updated",
   "customer.subscription.resumed",
 ])("activates Checkout once from %s and skips reads on replay", async (type) => {
-  const { billing, jazz, pay, subscription, event, calls, notices, close } =
+  const { billing, observer, pay, subscription, event, calls, notices, close } =
     await setupPlanChange();
   try {
     await billing.subscribe(input);
@@ -638,7 +682,7 @@ it.each([
     expect(calls).toEqual(before);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
     expect(notices).toEqual(["customer.updated"]);
-    expect(await jazz.db.all(app.synza_stripe_webhook_event)).toMatchObject([
+    expect(await observer.all(app.synza_stripe_webhook_event)).toMatchObject([
       { status: "processed", attemptCount: 1, eventType: type },
     ]);
   } finally {
@@ -648,7 +692,7 @@ it.each([
 
 // @lat: [[stripe#Operation identity and correlation]]
 it("attributes a missing Checkout Invoice link by the retained Subscription", async () => {
-  const { billing, jazz, pay, session, subscription, invoice, event, close } =
+  const { billing, observer, pay, session, subscription, invoice, event, close } =
     await setupPlanChange();
   try {
     await billing.subscribe(input);
@@ -656,14 +700,14 @@ it("attributes a missing Checkout Invoice link by the retained Subscription", as
     session.invoice = null;
     Object.assign(subscription, { latest_invoice: null });
     await billing.subscribe(input);
-    const links = () => jazz.db.all(app.synza_stripe_subscription);
+    const links = () => observer.all(app.synza_stripe_subscription);
     expect(await links()).toMatchObject([{ stripeInvoiceId: null }]);
     const snapshot = structuredClone(invoice);
     Object.assign(snapshot.parent.subscription_details, { metadata: {} });
     expect((await billing.handler(event("invoice.paid", snapshot))).status).toBe(204);
     expect(await links()).toMatchObject([{ stripeInvoiceId: invoice.id }]);
     expect(
-      await jazz.db.all(app.synza_activity_log.where({ kind: "subscription.replaced" })),
+      await observer.all(app.synza_activity_log.where({ kind: "subscription.replaced" })),
     ).toHaveLength(1);
   } finally {
     await close();
@@ -672,7 +716,8 @@ it("attributes a missing Checkout Invoice link by the retained Subscription", as
 
 // @lat: [[stripe#Verification by operation]]
 it("settles a Direct Start and observes a distinct renewal Invoice", async () => {
-  const { billing, jazz, invoice, subscription, event, notices, close } = await setupPlanChange();
+  const { billing, observer, invoice, subscription, event, notices, close } =
+    await setupPlanChange();
   try {
     invoice.status = "open";
     subscription.status = "incomplete";
@@ -690,9 +735,9 @@ it("settles a Direct Start and observes a distinct renewal Invoice", async () =>
     const renewal = { ...invoice, id: "in_renewal", billing_reason: "subscription_cycle" };
     expect((await billing.handler(event("invoice.paid", renewal, "evt_renewal"))).status).toBe(204);
     expect(
-      await jazz.db.all(app.synza_stripe_webhook_event.where({ stripeEventId: "evt_renewal" })),
+      await observer.all(app.synza_stripe_webhook_event.where({ stripeEventId: "evt_renewal" })),
     ).toMatchObject([{ status: "processed" }]);
-    expect(await jazz.db.all(app.synza_stripe_invoice.orderBy("stripeInvoiceId"))).toMatchObject([
+    expect(await observer.all(app.synza_stripe_invoice.orderBy("stripeInvoiceId"))).toMatchObject([
       { stripeInvoiceId: invoice.id, status: "paid" },
       { stripeInvoiceId: renewal.id, status: "paid" },
     ]);
@@ -711,12 +756,12 @@ it("settles a Direct Start and observes a distinct renewal Invoice", async () =>
 it.each(["eligible", "restricted"])(
   "preserves Checkout activation before the open Session response returns: %s",
   async (eligibility) => {
-    const { billing, jazz, state, pay, event, subscription, notices, close } =
+    const { billing, observer, state, pay, event, subscription, notices, close } =
       await setupPlanChange();
     try {
       notices.length = 0;
       let status: number | undefined;
-      const grants = () => jazz.db.all(app.synza_entitlement.orderBy("id"));
+      const grants = () => observer.all(app.synza_entitlement.orderBy("id"));
       let consumed: Awaited<ReturnType<typeof grants>> | undefined;
       state.beforeReturn = async () => {
         pay();
@@ -736,12 +781,12 @@ it.each(["eligible", "restricted"])(
       expect(await grants()).toEqual(consumed);
       if (eligibility === "restricted") {
         expect((await billing.check(usage)).allowed).toBe(false);
-        expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+        expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
           { status: "unpaid" },
         ]);
       } else expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
       expect(
-        await jazz.db.all(app.synza_activity_log.where({ kind: "subscription.replaced" })),
+        await observer.all(app.synza_activity_log.where({ kind: "subscription.replaced" })),
       ).toHaveLength(1);
       expect(notices).toEqual(
         eligibility === "restricted"
@@ -756,8 +801,7 @@ it.each(["eligible", "restricted"])(
 
 // @lat: [[webhookProcessing#Receipt and effect acceptance]]
 it("rolls back activation on conflicting Invoice rows and accepts both changes on retry", async () => {
-  const { billing, jazz, invoice, pay, event, notices, close } = await setupPlanChange();
-  const { db } = jazz;
+  const { billing, observer: db, invoice, pay, event, notices, close } = await setupPlanChange();
   const rows = app.synza_stripe_invoice;
   try {
     await billing.subscribe(input);
@@ -767,6 +811,7 @@ it("rolls back activation on conflicting Invoice rows and accepts both changes o
     ).toBe(204);
     const [{ id: original, ...copy }] = await db.all(rows);
     const duplicate = await db.serializableTransaction((tx) => tx.insert(rows, copy));
+    await duplicate.wait();
     notices.length = 0;
     const send = () => billing.handler(event("invoice.paid", invoice));
     const receipt = app.synza_stripe_webhook_event.where({ eventType: "invoice.paid" });
@@ -776,7 +821,8 @@ it("rolls back activation on conflicting Invoice rows and accepts both changes o
     ]);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 10n });
     expect(notices).toEqual([]);
-    await db.serializableTransaction((tx) => tx.delete(rows, duplicate.value.id));
+    const repair = await db.serializableTransaction((tx) => tx.delete(rows, duplicate.value.id));
+    await repair.wait();
     expect((await send()).status).toBe(204);
     expect((await send()).status).toBe(204);
     expect(await db.all(receipt)).toMatchObject([{ status: "processed", attemptCount: 2 }]);
@@ -790,7 +836,7 @@ it("rolls back activation on conflicting Invoice rows and accepts both changes o
 
 // @lat: [[webhookProcessing#Failure and continuation]]
 it("distinguishes a provider read failure during Start recovery from invalid evidence", async () => {
-  const { billing, jazz, invoice, subscription, state, event, close } = await setupPlanChange();
+  const { billing, observer, invoice, subscription, state, event, close } = await setupPlanChange();
   try {
     invoice.status = "open";
     subscription.status = "incomplete";
@@ -798,7 +844,7 @@ it("distinguishes a provider read failure during Start recovery from invalid evi
     state.failSubscription = true;
     const send = () => billing.handler(event("customer.subscription.updated", subscription));
     expect((await send()).ok).toBe(false);
-    expect(await jazz.db.all(app.synza_stripe_webhook_event)).toMatchObject([
+    expect(await observer.all(app.synza_stripe_webhook_event)).toMatchObject([
       { status: "failed", lastFailureCode: "PROVIDER_READ" },
     ]);
     state.failSubscription = false;

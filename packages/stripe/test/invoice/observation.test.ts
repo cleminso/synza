@@ -345,7 +345,8 @@ it("keeps both accepted notifications when subsequent provider work fails", asyn
   });
   try {
     await billing.ready();
-    const db = Jazz.fromDb(jazz.db);
+    const observer = await jazz.createClient();
+    const db = Jazz.fromDb(observer.db);
     await Effect.runPromise(Effect.scoped(setup(db)));
     for (let attempt = 0; attempt < 2; attempt++) {
       const response = await billing.handler(request("invoice.finalized", 1));
@@ -401,7 +402,8 @@ it("accepts before notification, waits for both handlers and isolates failures",
   });
   try {
     await billing.ready();
-    const db = Jazz.fromDb(jazz.db);
+    const observer = await jazz.createClient();
+    const db = Jazz.fromDb(observer.db);
     await Effect.runPromise(Effect.scoped(setup(db)));
     const send = () => billing.handler(request("invoice.finalized", 1));
     let acknowledged = false;
@@ -436,7 +438,7 @@ it("accepts before notification, waits for both handlers and isolates failures",
     assert.deepStrictEqual((await billing.listInvoices({ customerId: "org" })).data, [
       changed.invoice,
     ]);
-    assert.lengthOf(await jazz.db.all(receipts.where({ status: "processed" })), 2);
+    assert.lengthOf(await observer.db.all(receipts.where({ status: "processed" })), 2);
   } finally {
     release.openUnsafe();
     finish.openUnsafe();
@@ -466,7 +468,8 @@ it.effect(
         },
       });
       yield* billing.ready();
-      const db = Jazz.fromDb(jazz.db);
+      const observer = yield* Effect.promise(() => jazz.createClient());
+      const db = Jazz.fromDb(observer.db);
       const { customerId } = yield* setup(db);
       yield* db.serializableTransaction((tx) =>
         tx.insert(invoices, {

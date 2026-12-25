@@ -177,6 +177,7 @@ it("authorizes setup before profile writes and assigns defaults only once", asyn
     );
   const target = { planId: other.id };
   try {
+    const observer = (await jazz.createClient()).db;
     await billing.syncCatalog();
     for (const body of [
       { planId: "denied" },
@@ -189,7 +190,7 @@ it("authorizes setup before profile writes and assigns defaults only once", asyn
     // Free Plans cannot be purchased. The authorized setup still stands.
     assert.strictEqual(response.status, 400);
     assert.include(await response.json(), { code: "INVALID_INPUT" });
-    assert.lengthOf(await jazz.db.all(app.synza_subscription), 2);
+    assert.lengthOf(await observer.all(app.synza_subscription), 2);
     await billing.report(usage);
     name = "Changed";
     assert.strictEqual((await send({ ...target, timing: "periodEnd" })).status, 400);
@@ -224,6 +225,7 @@ it.each([
     storage: { type: "host", load: () => ({ jazz, app }) },
   });
   try {
+    const observer = (await jazz.createClient()).db;
     const body = JSON.stringify({
       id: "evt_invalid",
       object: "event",
@@ -247,7 +249,7 @@ it.each([
     assert.strictEqual(response.status, 400);
     const error = await response.json();
     assert.strictEqual(error.code, "INVALID_INPUT");
-    const receipts = await jazz.db.all(app.synza_stripe_webhook_event);
+    const receipts = await observer.all(app.synza_stripe_webhook_event);
     assert.lengthOf(receipts, 1);
     assert.deepInclude(receipts[0], {
       stripeEventId: "evt_invalid",
@@ -293,6 +295,7 @@ it("preserves spent units across profile updates through the Promise API", async
     storage: { type: "host", load: () => ({ jazz, app }) },
   });
   try {
+    const observer = (await jazz.createClient()).db;
     assert.isEmpty((await billing.syncCatalog()).warnings);
     const created = await billing.upsertCustomer({ id: customerId, metadata: { tier: "a" } });
     assert.deepStrictEqual(created, { id: customerId, metadata: { tier: "a" } });
@@ -301,12 +304,12 @@ it("preserves spent units across profile updates through the Promise API", async
     await expect(billing.check(unknown)).rejects.toMatchObject({ code: "INVALID_INPUT" });
     await expect(billing.report(unknown)).rejects.toMatchObject({ code: "INVALID_INPUT" });
     await billing.report({ ...usage, amount: 3 });
-    const assignments = await jazz.db.all(app.synza_subscription);
-    const grants = await jazz.db.all(app.synza_entitlement);
+    const assignments = await observer.all(app.synza_subscription);
+    const grants = await observer.all(app.synza_entitlement);
     const updated = await billing.upsertCustomer({ id: customerId, name: "Updated" });
     assert.deepStrictEqual(updated, { ...created, name: "Updated" });
-    assert.deepStrictEqual(await jazz.db.all(app.synza_subscription), assignments);
-    assert.deepStrictEqual(await jazz.db.all(app.synza_entitlement), grants);
+    assert.deepStrictEqual(await observer.all(app.synza_subscription), assignments);
+    assert.deepStrictEqual(await observer.all(app.synza_entitlement), grants);
     assert.deepStrictEqual((await billing.check(usage)).balance, { remaining: 7n });
     assert.strictEqual((await billing.listCustomers()).data[0].name, "Updated");
     await billing.deleteCustomer({ id: customerId });

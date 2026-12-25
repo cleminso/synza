@@ -39,7 +39,8 @@ it.effect("both APIs page only the Customer's finalized Invoices, including lega
     const customerId = "org";
     const missing = yield* Effect.flip(billing.listInvoices({ customerId }));
     assert.strictEqual(missing.code, "NOT_FOUND");
-    const db = Jazz.fromDb(jazz.db);
+    const observer = yield* Effect.promise(() => jazz.createClient());
+    const db = Jazz.fromDb(observer.db);
     assert.isEmpty(yield* db.all(app.synza_customer));
     const fields = {
       currency: "usd",

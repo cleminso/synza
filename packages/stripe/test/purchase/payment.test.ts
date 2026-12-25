@@ -1056,7 +1056,8 @@ it.effect("pages accepted purchases by acceptance date and descending ID through
     assert.strictEqual(canceled.code, "PAYMENT_REQUIRED");
     const requests = shop.requests;
     // @lat: [[customer#List payment methods]]
-    const db = Jazz.fromDb(jazz.db);
+    const observer = yield* Effect.promise(() => jazz.createClient());
+    const db = Jazz.fromDb(observer.db);
     const [owner] = yield* db.all(app.synza_stripe_customer);
     yield* db.serializableTransaction((tx) =>
       Effect.gen(function* () {
@@ -1476,7 +1477,8 @@ it.effect("HTTP redelivery preserves consumption after a lost settlement verdict
       (j) => Effect.promise(() => j.close()),
     );
     yield* Effect.promise(() => jazz.ready());
-    const db = Jazz.fromDb(jazz.db);
+    const observer = yield* Effect.promise(() => jazz.createClient());
+    const db = Jazz.fromDb(observer.db);
     const { shop, connect, purchase, plans, signedRequest, receipts, activity, access, spend } =
       yield* store(undefined, 2, db);
     const { purchaseId } = yield* purchase(checkout);

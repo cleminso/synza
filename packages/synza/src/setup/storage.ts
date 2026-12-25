@@ -1,6 +1,8 @@
-/* Acquire the billing backend and register cleanup only for Synza-owned Jazz. */
-import { Effect, Equal, Predicate, Record } from "effect";
+/* Acquire the billing backend and client. Release only resources owned by Synza. */
+import { Effect, Equal, Predicate, Record, Result } from "effect";
 import { createJazz, memory, remote, sqlite } from "jazz-tools/backend";
+import type { Jazz as Backend } from "jazz-tools/backend";
+import { Jazz } from "jazz-tools/effect";
 
 import { SynzaError } from "#api/error.ts";
 import { failure } from "#api/failure.ts";
@@ -11,7 +13,7 @@ import type { HostApp, ResolvedOptions } from "./options.ts";
 type Storage = ResolvedOptions["storage"];
 
 // @lat: [[storage#Resource ownership and Effect bridges]]
-export const acquireStorage = Effect.fnUntraced(function* ({ storage, provider }: ResolvedOptions) {
+export const acquireBackend = Effect.fnUntraced(function* ({ storage, provider }: ResolvedOptions) {
   const { app, permissions } = provider;
   // @lat: [[runtime#Storage support and compatibility]]
   yield* Effect.tryPromise({
@@ -25,10 +27,11 @@ export const acquireStorage = Effect.fnUntraced(function* ({ storage, provider }
     return yield* Effect.tryPromise({
       try: async () => {
         const { jazz, app: host } = await storage.load();
-        if (typeof jazz.ready !== "function") throw new Error("Invalid host Jazz backend");
-        if (host === app) return { jazz, app };
+        if (typeof jazz.ready !== "function" || typeof jazz.createClient !== "function")
+          throw new Error("Invalid host Jazz backend");
+        if (host === app) return { open: openStorage(jazz, app, storage.type) };
         if (!compatible(host, app)) throw new Error("Incompatible host billing storage");
-        return { jazz, app: host };
+        return { open: openStorage(jazz, host, storage.type) };
       },
       catch: internalError,
     });
@@ -47,19 +50,47 @@ export const acquireStorage = Effect.fnUntraced(function* ({ storage, provider }
       catch: (error) => (error instanceof SynzaError ? error : internalError(error)),
     }),
     ({ jazz, key }) =>
-      Effect.tryPromise({
-        try: async () => {
-          await jazz.close();
-          if (key) owners.delete(key);
-        },
-        catch: internalError,
-      }).pipe(
-        Effect.tapError(() => Effect.logError("Synza could not close Jazz")),
-        Effect.orDie,
-      ),
+      release(async () => {
+        await jazz.close();
+        if (key) owners.delete(key);
+      }),
   );
-  return { jazz, app };
+  return { open: openStorage(jazz, app, storage.type) };
 });
+
+// @lat: [[runtime#Runtime lifetime]]
+const openStorage = Effect.fnUntraced(function* (
+  jazz: Backend,
+  tables: typeof app,
+  type: Storage["type"],
+) {
+  // Only readiness failures allow a retry.
+  const ready = yield* Effect.result(
+    Effect.tryPromise({
+      try: () => jazz.ready(),
+      catch: (cause) => failure("SERVICE_UNAVAILABLE", cause),
+    }),
+  );
+  if (Result.isFailure(ready)) return Result.fail(ready.failure);
+
+  const open = Effect.tryPromise({ try: () => jazz.createClient(), catch: internalError });
+  // Managed backends track pending clients. On a host backend, defer
+  // interruption until the scope owns client cleanup.
+  const client = yield* type === "host"
+    ? Effect.acquireRelease(open, (client) => release(() => client.close()))
+    : open;
+  return yield* Effect.try({
+    try: () => Result.succeed({ db: Jazz.fromDb(client.db), app: tables, appId: jazz.appId }),
+    catch: internalError,
+  });
+});
+
+function release(close: () => Promise<void>) {
+  return Effect.tryPromise({ try: close, catch: internalError }).pipe(
+    Effect.tapError(() => Effect.logError("Synza could not close Jazz")),
+    Effect.orDie,
+  );
+}
 
 // Jazz shares SQLite instances across module copies and hot reloads.
 const ownerKey = Symbol.for("synza.sqlite.owners");

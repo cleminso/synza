@@ -16,7 +16,8 @@ export const memoryDatabase = Effect.fnUntraced(function* (
     (backend) => Effect.promise(() => backend.close()),
   );
   yield* Effect.promise(() => jazz.ready());
-  return Jazz.fromDb(jazz.db);
+  const client = yield* Effect.promise(() => jazz.createClient());
+  return Jazz.fromDb(client.db);
 });
 
 export const database = memoryDatabase({ app, permissions });

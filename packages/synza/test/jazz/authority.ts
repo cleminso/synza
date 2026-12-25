@@ -24,7 +24,8 @@ export const authorityClients = Effect.fnUntraced(function* ({
       (jazz) => Effect.promise(() => jazz.close()),
     );
     yield* Effect.promise(() => backend.ready());
-    return Jazz.fromDb(backend.db);
+    const client = yield* Effect.promise(() => backend.createClient());
+    return Jazz.fromDb(client.db);
   });
   const left = yield* open;
   const right = yield* open;

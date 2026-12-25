@@ -74,6 +74,7 @@ it("shares a failed open and retries only Jazz readiness on a later call", async
   const jazz = memory();
   // The host can inspect its store even while billing admission fails.
   await jazz.ready();
+  const observer = await jazz.createClient();
   const customer = { id: "not-admitted" };
   const open = Latch.makeUnsafe();
   const started = Latch.makeUnsafe();
@@ -91,7 +92,7 @@ it("shares a failed open and retries only Jazz readiness on a later call", async
     const failed = { status: "rejected", reason: { code: "SERVICE_UNAVAILABLE" } };
     expect(await calls).toMatchObject([failed, failed]);
     expect(ready).toHaveBeenCalledTimes(1);
-    expect(await jazz.db.all(app.synza_customer)).toEqual([]);
+    expect(await observer.db.all(app.synza_customer)).toEqual([]);
     await billing.ready();
     expect(await billing.getCustomer(customer)).toBeNull();
     expect(ready).toHaveBeenCalledTimes(2);
@@ -100,6 +101,133 @@ it("shares a failed open and retries only Jazz readiness on a later call", async
     await jazz.ready();
   } finally {
     await jazz.close();
+  }
+});
+
+// @lat: [[runtime#Runtime lifetime#Synza lifecycle]]
+it("shares one billing client and leaves the host client usable across shutdown", async () => {
+  const jazz = memory();
+  const billing = createSynza({
+    ...options,
+    storage: { type: "host", load: () => ({ jazz, app }) },
+  });
+  try {
+    const host = await jazz.createClient();
+    const open = vi.spyOn(jazz, "createClient");
+    await Promise.all([billing.ready(), billing.upsertCustomer({ id: "org", name: "Billing" })]);
+    const [row] = await host.db.all(app.synza_customer);
+    expect(row.name).toBe("Billing");
+    await host.db.update(app.synza_customer, row.id, { name: "Host" }).wait({ tier: "global" });
+    expect(await billing.getCustomer({ id: "org" })).toMatchObject({ name: "Host" });
+    expect(open).toHaveBeenCalledTimes(1);
+    const client = await open.mock.results[0].value;
+    await Promise.all([billing.close(), billing.close()]);
+    expect(client.getSnapshot().status).toBe("closed");
+    await jazz.ready();
+    expect(await host.db.all(app.synza_customer)).toMatchObject([{ name: "Host" }]);
+  } finally {
+    await jazz.close();
+  }
+});
+
+// @lat: [[runtime#Runtime lifetime#Synza lifecycle]]
+it("releases a host billing client that finishes opening during shutdown", async () => {
+  const jazz = memory();
+  const billing = createSynza({
+    ...options,
+    storage: { type: "host", load: () => ({ jazz, app }) },
+  });
+  const gate = Latch.makeUnsafe();
+  const started = Latch.makeUnsafe();
+  try {
+    const client = await jazz.createClient();
+    vi.spyOn(jazz, "createClient").mockImplementationOnce(async () => {
+      started.openUnsafe();
+      await Effect.runPromise(gate.await);
+      return client;
+    });
+    const waiting = expect(billing.ready()).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    await Effect.runPromise(started.await);
+    const closing = billing.close();
+    await expect(billing.ready()).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    gate.openUnsafe();
+    await Promise.all([closing, waiting]);
+    expect(client.getSnapshot().status).toBe("closed");
+    await jazz.ready();
+  } finally {
+    gate.openUnsafe();
+    await jazz.close();
+  }
+});
+
+// @lat: [[runtime#Runtime lifetime]]
+it("does not retry a failed client open or close the host backend", async () => {
+  const jazz = memory();
+  const open = vi.spyOn(jazz, "createClient").mockRejectedValueOnce(new Error("client failed"));
+  const billing = createSynza({
+    ...options,
+    storage: { type: "host", load: () => ({ jazz, app }) },
+  });
+  try {
+    await expect(billing.ready()).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+    await expect(billing.ready()).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+    await billing.close();
+    expect(open).toHaveBeenCalledTimes(1);
+    await jazz.ready();
+  } finally {
+    await jazz.close();
+  }
+});
+
+// @lat: [[runtime#Runtime lifetime#Synza lifecycle]]
+it("reports billing client release failure once without closing the host", async () => {
+  const jazz = memory();
+  try {
+    const client = await jazz.createClient();
+    const close = vi.fn(async () => {
+      await client.close();
+      throw new Error("private");
+    });
+    vi.spyOn(jazz, "createClient").mockResolvedValueOnce(
+      Object.create(client, { close: { value: close } }),
+    );
+    const billing = createSynza({
+      ...options,
+      storage: { type: "host", load: () => ({ jazz, app }) },
+    });
+    await billing.ready();
+    await expect(billing.close()).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+    await expect(billing.close()).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+    expect(close).toHaveBeenCalledTimes(1);
+    await jazz.ready();
+  } finally {
+    await jazz.close();
+  }
+});
+
+// @lat: [[storage#Database sharing and connections]]
+it("keeps a SQLite target protected after failed managed shutdown", async () => {
+  const path = await mkdtemp(join(tmpdir(), "synza-"));
+  const storage = { type: "sqlite", path } as const;
+  const jazz = backend.createJazz({
+    app,
+    permissions,
+    store: backend.sqlite({ path, blobs: "sqlite" }),
+  });
+  vi.mocked(backend.createJazz).mockReturnValueOnce(jazz);
+  const close = vi.spyOn(jazz, "close").mockRejectedValueOnce(new Error("private"));
+  const first = createSynza({ ...options, storage });
+  const next = createSynza({ ...options, storage });
+  try {
+    await first.ready();
+    await expect(first.close()).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+    await expect(next.ready()).rejects.toMatchObject({ code: "CONFLICT" });
+    await next.close();
+    expect(close).toHaveBeenCalledTimes(1);
+  } finally {
+    close.mockRestore();
+    await jazz.close();
+    await rm(path, { recursive: true, force: true });
   }
 });
 

@@ -19,12 +19,12 @@ import { accepted, input, setupPlanChange, usage } from "../api/checkout.ts";
 const direct = { ...input, forceCheckout: false };
 
 const startPaid = Effect.gen(function* () {
-  const { billing, jazz } = yield* Effect.acquireRelease(
+  const { billing, observer } = yield* Effect.acquireRelease(
     Effect.promise(() => setupPlanChange()),
     ({ close }) => Effect.promise(close),
   );
   assert.deepStrictEqual(yield* Effect.promise(() => billing.subscribe(direct)), accepted);
-  const db = Jazz.fromDb(jazz.db);
+  const db = Jazz.fromDb(observer);
   const [paid] = yield* db.all(app.synza_subscription.where({ endedAt: null }));
   assert.isNotNull(paid.activatedAt);
   // Align Core's test clock with the assignment created by the Promise API.
@@ -330,12 +330,12 @@ it.effect(
 
 // @lat: [[subscription#Renewal and payment failure]]
 it("preserves grants through renewal, restriction, recovery and verified restoration", async () => {
-  const { billing, jazz, subscription, item, event, close, notices } = await setupPlanChange();
+  const { billing, observer, subscription, item, event, close, notices } = await setupPlanChange();
   try {
     expect(await billing.subscribe(direct)).toEqual(accepted);
     await billing.report(usage);
-    const grants = await jazz.db.all(app.synza_entitlement.orderBy("id"));
-    const [paid] = await jazz.db.all(app.synza_subscription.where({ endedAt: null }));
+    const grants = await observer.all(app.synza_entitlement.orderBy("id"));
+    const [paid] = await observer.all(app.synza_subscription.where({ endedAt: null }));
     notices.length = 0;
     const update = async (status: string, id: string) => {
       subscription.status = status;
@@ -347,7 +347,7 @@ it("preserves grants through renewal, restriction, recovery and verified restora
     item.current_period_start = 200;
     item.current_period_end = 300;
     await update("active", "evt_renewal");
-    expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+    expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
       { currentPeriodStartAt: new Date(200_000), currentPeriodEndAt: new Date(300_000) },
     ]);
     await update("past_due", "evt_recovery");
@@ -357,18 +357,18 @@ it("preserves grants through renewal, restriction, recovery and verified restora
     expect(await billing.report(usage)).toEqual({ success: false, consumed: 0n });
     await update("past_due", "evt_retry");
     expect((await billing.check(usage)).allowed).toBe(false);
-    expect(await jazz.db.all(app.synza_subscription.where({ endedAt: null }))).toEqual([
+    expect(await observer.all(app.synza_subscription.where({ endedAt: null }))).toEqual([
       { ...paid, eligibility: "ineligible" },
     ]);
-    expect(await jazz.db.all(app.synza_entitlement.orderBy("id"))).toEqual(grants);
+    expect(await observer.all(app.synza_entitlement.orderBy("id"))).toEqual(grants);
     expect(notices).toEqual(["customer.updated"]);
     await update("active", "evt_restore");
     await update("active", "evt_repeat");
-    expect(await jazz.db.all(app.synza_subscription.where({ endedAt: null }))).toEqual([paid]);
+    expect(await observer.all(app.synza_subscription.where({ endedAt: null }))).toEqual([paid]);
     expect(notices).toEqual(["customer.updated", "customer.updated"]);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
-    expect(await jazz.db.all(app.synza_entitlement.orderBy("id"))).toEqual(grants);
-    const transitions = await jazz.db.all(
+    expect(await observer.all(app.synza_entitlement.orderBy("id"))).toEqual(grants);
+    const transitions = await observer.all(
       app.synza_activity_log.where({ kind: "subscription.eligibility_changed" }),
     );
     expect(transitions).toHaveLength(2);
@@ -392,12 +392,12 @@ it("preserves grants through renewal, restriction, recovery and verified restora
 it.each(["active", "trialing"])(
   "restores %s only after checking all item pages",
   async (status) => {
-    const { billing, jazz, subscription, item, state, event, calls, close } =
+    const { billing, observer, subscription, item, state, event, calls, close } =
       await setupPlanChange();
     try {
       expect(await billing.subscribe(direct)).toEqual(accepted);
       await billing.report(usage);
-      const grants = await jazz.db.all(app.synza_entitlement.orderBy("id"));
+      const grants = await observer.all(app.synza_entitlement.orderBy("id"));
       const send = (id: string) =>
         billing.handler(event("customer.subscription.updated", subscription, id));
       subscription.status = "paused";
@@ -420,7 +420,7 @@ it.each(["active", "trialing"])(
       subscription.cancel_at = 200;
       expect((await send("evt_restore")).ok).toBe(false);
       expect((await billing.check(usage)).allowed).toBe(false);
-      expect(await jazz.db.all(app.synza_subscription.where({ endedAt: null }))).toMatchObject([
+      expect(await observer.all(app.synza_subscription.where({ endedAt: null }))).toMatchObject([
         { eligibility: "ineligible", accessEndsAt: new Date(200_000) },
       ]);
       subscription.cancel_at = null;
@@ -433,7 +433,7 @@ it.each(["active", "trialing"])(
       expect(state.itemPage.get("subscription")).toBe(subscription.id);
       expect(state.itemPage.get("starting_after")).toBe(other.id);
       expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
-      expect(await jazz.db.all(app.synza_entitlement.orderBy("id"))).toEqual(grants);
+      expect(await observer.all(app.synza_entitlement.orderBy("id"))).toEqual(grants);
     } finally {
       await close();
     }
@@ -467,7 +467,7 @@ it.each([null, 4_000_000_000])(
 
 // @lat: [[subscription#Cancel and move to Free]]
 it("activates a Fresh default once and keeps it after late paid evidence", async () => {
-  const { billing, jazz, subscription, event, close } = await setupPlanChange();
+  const { billing, observer, subscription, event, close } = await setupPlanChange();
   try {
     await billing.report(usage);
     expect(await billing.subscribe(direct)).toEqual(accepted);
@@ -478,17 +478,17 @@ it("activates a Fresh default once and keeps it after late paid evidence", async
     ).toBe(204);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 10n });
     await billing.report(usage);
-    const assignments = await jazz.db.all(app.synza_subscription.orderBy("id"));
+    const assignments = await observer.all(app.synza_subscription.orderBy("id"));
     expect(assignments).toHaveLength(3);
     expect(assignments.filter((row) => !row.endedAt)).toMatchObject([{ billingInterval: null }]);
     expect((await billing.handler(event("customer.subscription.updated", late))).status).toBe(204);
-    expect(await jazz.db.all(app.synza_subscription.orderBy("id"))).toEqual(assignments);
+    expect(await observer.all(app.synza_subscription.orderBy("id"))).toEqual(assignments);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 9n });
     expect(
-      await jazz.db.all(app.synza_activity_log.where({ kind: "subscription.ended" })),
+      await observer.all(app.synza_activity_log.where({ kind: "subscription.ended" })),
     ).toHaveLength(1);
     expect(
-      await jazz.db.all(app.synza_activity_log.where({ kind: "subscription.activated" })),
+      await observer.all(app.synza_activity_log.where({ kind: "subscription.activated" })),
     ).toHaveLength(2);
   } finally {
     await close();
@@ -497,7 +497,7 @@ it("activates a Fresh default once and keeps it after late paid evidence", async
 
 // @lat: [[stripe#Verification by operation#Lifecycle changes]]
 it("keeps an explicit cutoff when the bound item cannot be retrieved", async () => {
-  const { billing, jazz, subscription, item, state, event, close } = await setupPlanChange();
+  const { billing, observer, subscription, item, state, event, close } = await setupPlanChange();
   try {
     expect(await billing.subscribe(direct)).toEqual(accepted);
     subscription.items = {
@@ -511,10 +511,10 @@ it("keeps an explicit cutoff when the bound item cannot be retrieved", async () 
       false,
     );
     expect((await billing.check(usage)).allowed).toBe(false);
-    expect(await jazz.db.all(app.synza_subscription.where({ endedAt: null }))).toMatchObject([
+    expect(await observer.all(app.synza_subscription.where({ endedAt: null }))).toMatchObject([
       { accessEndsAt: new Date(200_000) },
     ]);
-    expect(await jazz.db.all(app.synza_stripe_webhook_event)).toMatchObject([
+    expect(await observer.all(app.synza_stripe_webhook_event)).toMatchObject([
       { status: "failed", lastFailureCode: "PROVIDER_READ" },
     ]);
   } finally {

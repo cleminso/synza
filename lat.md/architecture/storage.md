@@ -27,14 +27,13 @@ Separate resource management, store choice, and authority acceptance from billin
 
 ## Storage modes
 
-The mode identifies who manages the Jazz instance. It does not change data ownership, store placement, or the billing method contract.
+The mode identifies who manages the Jazz backend. It does not change data ownership, store placement, or the billing method contract.
 
 | Concern               | Host-managed Jazz                                                                                           | Synza-managed Jazz                                                                |
 | --------------------- | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Instance              | Host supplies its existing Jazz instance.                                                                   | Host supplies inline storage options. Synza creates the Jazz instance.            |
+| Backend               | The host supplies and closes its backend. | Synza creates and closes the backend using the host's storage options. |
 | Schema and migrations | Host supplies the complete generated app and owns its whole-app migration history.                          | Synza supplies its complete generated billing app and owns its migration history. |
 | Permissions           | Host composes generated billing deny rules with its app permissions, preserving server-only billing access. | Synza manages server-only billing permissions.                                    |
-| Startup and cleanup   | Host manages the instance lifecycle. Synza does not close it.                                               | Synza initializes and closes the resources it creates.                            |
 
 Both modes keep billing database access server-side. Billing HTTP commands do not require mounting Jazz's browser transport. [[authorization#Native data access]] owns direct-query denials and host exposure of server results.
 
@@ -42,55 +41,57 @@ See [[cli#Setup paths]] for generation and migrations.
 
 ## Resource ownership and Effect bridges
 
-Use a non-owning Effect bridge when Synza manages shutdown. The bridge must not close host-managed Jazz or close a managed instance twice.
+Storage checks the generated billing definitions and waits for backend readiness. It opens one billing client per runtime and returns `{ db, app, appId }`.
+
+Core and the provider share the database and complete generated app. They use the same handle within each transaction. The [Effect adapter](https://github.com/garden-co/jazz/blob/e41a5509ad316229f112e1852217985136c9a494/packages/jazz-tools/src/effect/jazz.ts) (`Jazz.fromDb(client.db)`) does not own the client.
+
+On a host-managed backend, Synza closes only its billing client. On a Synza-managed backend, [backend shutdown](https://github.com/garden-co/jazz/blob/e41a5509ad316229f112e1852217985136c9a494/packages/jazz-tools/src/backend/create-jazz.ts#L4423-L4441) drains and closes the clients before releasing the core.
 
 If native close fails, report a safe diagnostic and fail scope cleanup. Preserve the original failure under [[runtime#Runtime lifetime]].
-
-Pinned Jazz [database bridge](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/src/effect/jazz.ts) and [backend bridge](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/src/effect/jazz-backend.ts) sources explain non-owning adaptation. Check installed API compatibility before using these interfaces; source evidence is not Synza runtime verification.
 
 ## Database sharing and connections
 
 Use host-managed Jazz to share the application's database. Either mode can use a separate billing database.
 
 - A shared app needs one complete schema, permission set, and migration history under [[cli#Setup paths]].
-- Synza-managed Jazz requires a dedicated store for Synza's complete billing app. Never point it at a store used by a separate host instance.
+- Synza-managed Jazz requires a dedicated store for Synza's complete billing app. Never point it at a store used by a separate host backend.
 - Select the intended store and environment. Do not require a universal caller-supplied `appId`: embedded stores manage their identity; remote configuration identifies an existing core.
 - Separate processes reach the same authority through supported Jazz connections. They do not share one JavaScript instance or independently open the same SQLite directory.
 - A second publishing backend must use the same complete app and migration history.
 - Sharing a database does not automatically place host application work and Synza operations in one transaction.
 
-Jazz can reuse and reconfigure an existing instance. Reject known duplicate acquisitions before calling `createJazz`. If close fails, keep the target protected until release is confirmed. Memory configurations create independent stores.
+Jazz can reuse and reconfigure an existing backend. Reject known duplicate acquisitions before calling `createJazz`. If close fails, keep the target protected until release is confirmed. Memory configurations create independent stores.
 
-Process-local protection cannot detect every alias, separately created host Jazz, or other processes. The host must isolate managed targets.
+Process-local protection cannot detect every alias, separate host backend or other process. The host must isolate managed targets.
 
 ### Sharing examples
 
 These server-side examples distinguish database sharing from Jazz lifecycle responsibility. They do not select store placement or establish verified runtime support.
 
-**Host-managed, shared database:** the host creates and closes the supplied Jazz instance.
+**Host-managed, shared database**
 
 ```text
 Host application + Synza
           ↓
-Host-managed Jazz instance
+Host-managed Jazz backend
           ↓
 Shared database
 ├── Application tables
 └── Billing tables
 ```
 
-**Host-managed, separate billing database:** the host creates and closes the supplied billing Jazz instance.
+**Host-managed, separate billing database**
 
 ```text
 Host application → Application database
-Synza → Host-managed Jazz instance → Separate billing database
+Synza → Host-managed Jazz backend → Separate billing database
 ```
 
-**Synza-managed, separate billing database:** Synza creates and closes its billing Jazz instance.
+**Synza-managed, separate billing database**
 
 ```text
 Host application → Application database
-Synza → Synza-managed Jazz instance → Separate billing database
+Synza → Synza-managed Jazz backend → Separate billing database
 ```
 
 The separate billing databases contain billing tables, not the host application's tables. A separate database does not imply a separate service or process.
@@ -174,9 +175,7 @@ Authority acceptance concerns the selected authority, not a replication quorum. 
 
 [[boundaries#Execution layers]] requires the Promise wrapper to await the same operation without a second transaction. [[allowance#Uncertain acceptance]] forbids automatic report resubmission after uncertain acceptance.
 
-Evidence: Jazz's [Promise transaction helper](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/src/runtime/db.ts), [serializable result waiting](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/src/runtime/client.ts), and [Effect transaction helper](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/src/effect/jazz.ts) distinguish these mechanisms. They do not establish verified Synza transaction composition.
-
-The [Better Auth adapter](https://github.com/garden-co/jazz/blob/5eeabfa1033cb57557fee39f4807c41123e25fef/packages/jazz-tools/src/better-auth-adapter/index.ts) retries only those confirmed conflict codes. Its mutation helper synchronizes relevant reads with the core before each attempt, repeats decision reads inside the transaction, and awaits `.wait()`. This is source evidence, not a tested Synza retry implementation.
+The [Jazz Effect transaction helper](https://github.com/garden-co/jazz/blob/e41a5509ad316229f112e1852217985136c9a494/packages/jazz-tools/src/effect/jazz.ts#L306-L346) waits for the authority verdict. [Synza](../../packages/synza/src/jazz/billingTransaction.ts) owns conflict retries. Acceptance does not prove that a different client has observed the write.
 
 ## Acceptance composition
 
