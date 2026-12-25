@@ -7,7 +7,7 @@ import type { Notify } from "synza/provider";
 
 import type { StripeContext } from "#setup/context.ts";
 import { withPrimaryFailure } from "#setup/error.ts";
-import { id, validId } from "#setup/read.ts";
+import { id, invalidResponse, validId } from "#setup/read.ts";
 import { processWebhook, UnhandledWebhook } from "#webhook/processing.ts";
 import type { Delivery } from "#webhook/verification.ts";
 
@@ -355,19 +355,20 @@ const verifyLifecycle = Effect.fnUntraced(function* (
     schedule &&
     schedule.id !== binding.stripeSubscriptionScheduleId &&
     (sub?.schedule === undefined || id(sub.schedule) !== binding.stripeSubscriptionScheduleId);
-  if (foreign || attaching || conflict || (observation.incomplete && !work.scheduled))
-    return yield* unsupported;
+  if (foreign || attaching || conflict) return yield* unsupported;
   // @lat: [[webhook#Supported events]]
   if (work.scheduled && sub && observation.status !== "canceled") {
     const terms = yield* Effect.fromResult(work.scheduled);
     const target = terms?.scheduled;
+    // @lat: [[webhookProcessing#Failure and continuation]]
+    // Keep the webhook's internal error response without reporting contradictory terms as ownership loss.
     const verified = terms?.source
       ? yield* verifyRenewal(ctx, observation, terms).pipe(
-          Effect.mapError((cause) =>
-            cause._tag === "StripeReadFailed" || cause._tag === "InvalidStripeResponse"
-              ? cause
-              : unsupported,
-          ),
+          Effect.mapError((cause) => {
+            if (cause._tag === "SubscriptionConflict") return unsupported;
+            if (cause._tag === "SubscriptionUnknown") return invalidResponse(sub.id, "renewal");
+            return cause;
+          }),
         )
       : undefined;
     if (verified && !verified.applied) {
@@ -384,8 +385,9 @@ const verifyLifecycle = Effect.fnUntraced(function* (
       const change = verified?.applied ?? (yield* verifyChange(ctx, observation, target));
       return { kind: "change", ...change, invoiceId } as const;
     }
-    if (observation.incomplete) return yield* unsupported;
   }
+  if (observation.incomplete)
+    return yield* invalidResponse(binding.stripeSubscriptionId, "Subscription");
   if (work.replacement && sub) {
     const replacement = yield* Effect.fromResult(work.replacement);
     const adjustment =

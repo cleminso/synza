@@ -1263,8 +1263,9 @@ it("keeps authenticated attachment without editing after an independent restrict
   };
   await expect(billing.subscribe(annual)).rejects.toMatchObject({ code: "CONFLICT" });
   expect(status).toBe(500);
+  // @lat: [[webhookProcessing#Failure and continuation]]
   expect(await observer.all(app.synza_stripe_webhook_event)).toMatchObject([
-    { status: "failed", processedAt: null },
+    { status: "failed", processedAt: null, lastFailureCode: "ATTRIBUTION" },
   ]);
   expect(await observer.all(app.synza_stripe_subscription)).toMatchObject([
     { stripeSubscriptionScheduleId: schedule.id, pendingMutation: null, status: "unpaid" },
@@ -1879,7 +1880,7 @@ function gate() {
 
 // @lat: [[stripe#Subscription operations]]
 it("keeps the Free successor when the controlling Schedule contradicts clearance", async () => {
-  const { billing, remote, schedule, event, summary, writes } = await setup();
+  const { billing, remote, schedule, event, summary, writes, observer } = await setup();
   await billing.subscribe(annual);
   await billing.subscribe({ ...go, planId: "free" });
   const before = await summary();
@@ -1889,10 +1890,17 @@ it("keeps the Free successor when the controlling Schedule contradicts clearance
   remote.cancel_at = null;
   remote.cancel_at_period_end = false;
   const send = () => billing.handler(event("customer.subscription.updated", remote));
-  expect((await send()).ok).toBe(false);
+  expect((await send()).status).toBe(500);
+  // @lat: [[webhookProcessing#Failure and continuation]]
+  expect(await observer.all(app.synza_stripe_webhook_event)).toMatchObject([
+    { status: "failed", processedAt: null, lastFailureCode: "INVALID_EVIDENCE" },
+  ]);
   expect(await summary()).toEqual(before);
   schedule.end_behavior = "release";
   expect((await send()).status).toBe(204);
+  expect(await observer.all(app.synza_stripe_webhook_event)).toMatchObject([
+    { status: "processed", attemptCount: 2, lastFailureCode: null },
+  ]);
   expect(await summary()).toMatchObject([{ planId: "go", cancellationScheduledFor: null }]);
   expect(writes()).toEqual(mutations);
 });

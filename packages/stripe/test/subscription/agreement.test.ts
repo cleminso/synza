@@ -405,6 +405,8 @@ it.each(["active", "trialing"])(
       subscription.status = status;
       const other = { ...item, id: "si_other", price: { id: "price_other" } };
       subscription.items = { ...subscription.items, data: [other], has_more: true };
+      // @lat: [[webhookProcessing#Failure and continuation]]
+      const receipt = app.synza_stripe_webhook_event.where({ stripeEventId: "evt_restore" });
       for (const page of [
         [],
         [item, item],
@@ -413,12 +415,18 @@ it.each(["active", "trialing"])(
       ]) {
         state.moreItems = page;
         expect((await send("evt_restore")).ok).toBe(false);
+        expect(await observer.all(receipt)).toMatchObject([
+          { status: "failed", lastFailureCode: "INVALID_EVIDENCE" },
+        ]);
         expect((await billing.check(usage)).allowed).toBe(false);
       }
       subscription.items.data = [item];
       state.failItems = true;
       subscription.cancel_at = 200;
       expect((await send("evt_restore")).ok).toBe(false);
+      expect(await observer.all(receipt)).toMatchObject([
+        { status: "failed", lastFailureCode: "PROVIDER_READ" },
+      ]);
       expect((await billing.check(usage)).allowed).toBe(false);
       expect(await observer.all(app.synza_subscription.where({ endedAt: null }))).toMatchObject([
         { eligibility: "ineligible", accessEndsAt: new Date(200_000) },
