@@ -38,6 +38,7 @@ import {
   checkInvoiceClaim,
   confirmedIntent,
   detachedSchedule,
+  failedRenewal,
   instant,
   itemPeriod,
   observe,
@@ -239,11 +240,16 @@ const completeUpgrade = Effect.fnUntraced(function* (
   reportChange: ReportChange,
 ): Effect.fn.Return<PaymentCompletion<StripeAuthenticationAction>, StripeFailure> {
   const evidence = yield* verifyUpgrade(ctx, observation, terms, { kind });
-  const { changed, outcome } = yield* billingTransaction(ctx.db, (tx) =>
-    recordUpgrade(ctx, tx, evidence),
+  const result = yield* billingTransaction(ctx.db, (tx) => recordUpgrade(ctx, tx, evidence)).pipe(
+    // @lat: [[stripe#Operation identity and correlation]]
+    Effect.catchTag("SubscriptionUnknown", (failure) =>
+      failedRenewal(ctx, observation, failure, evidence.pendingAnchor),
+    ),
   );
   // @lat: [[webhook#When handlers run]]
-  if (changed) yield* reportChange(changed);
+  if (result.changed) yield* reportChange(result.changed);
+  if ("failure" in result) return yield* result.failure;
+  const { outcome } = result;
   const { failure, invoice, payment } = evidence;
   if (outcome === "activated" || outcome === "alreadyActive") return "accepted";
   if (failure)
@@ -448,6 +454,7 @@ export const recordUpgrade = Effect.fnUntraced(function* (
   // A webhook can already have accepted this target. Never write a stale observation on replay.
   const current = yield* readAgreement(ctx, tx, binding.stripeSubscriptionId);
   const result = yield* acceptUpgrade(ctx, tx, terms, observation, evidence);
+  if (startInvoiceId && current) yield* checkInvoiceClaim(ctx, tx, current, startInvoiceId);
   if (result.outcome === "alreadyActive") {
     if (startInvoiceId && current?.stripeInvoiceId !== startInvoiceId)
       return yield* new SubscriptionUnknown();
@@ -457,8 +464,7 @@ export const recordUpgrade = Effect.fnUntraced(function* (
   // @lat: [[stripe#Operation identity and correlation]]
   // The original Start and the adjustment cannot claim the same Invoice.
   if (startInvoiceId && startInvoiceId === invoiceId) return yield* new SubscriptionUnknown();
-  if (startInvoiceId) yield* checkInvoiceClaim(ctx, tx, row.stripeInvoiceId, startInvoiceId);
-  if (invoiceId) yield* checkInvoiceClaim(ctx, tx, row.replacementInvoiceId, invoiceId);
+  if (invoiceId) yield* checkInvoiceClaim(ctx, tx, row, invoiceId, "replacementInvoiceId");
   const activated = result.outcome === "activated";
   const resolved = activated || result.outcome === "closed";
   const next = yield* updateAgreement(ctx, tx, row, {

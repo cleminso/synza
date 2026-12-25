@@ -248,8 +248,9 @@ it("accepts a paid Direct Start, replaces Free once and preserves later usage", 
 });
 
 // @lat: [[subscription#Subscription command decisions#Eligibility, payment and uncertainty]]
-it("keeps Free spendable while Direct Start waits for payment", async () => {
-  const { billing, close, calls, subscription, invoice, notices, jazz } = await setupPlanChange();
+it("keeps Free spendable until Direct Start has an exclusively owned paid Invoice", async () => {
+  const fixture = await setupPlanChange();
+  const { billing, close, calls, subscription, invoice, notices, jazz } = fixture;
   try {
     subscription.status = "incomplete";
     invoice.status = "open";
@@ -268,9 +269,24 @@ it("keeps Free spendable while Direct Start waits for payment", async () => {
     expect((await billing.listCustomers({ planIds: ["go"] })).total).toBe(0);
     expect(await jazz.db.all(app.synza_activity_log.orderBy("id"))).toEqual(before);
     expect(notices).toEqual([]);
+    // @lat: [[stripe#Operation identity and correlation]]
+    expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
+      { stripeInvoiceId: invoice.id },
+    ]);
+    const continuation = calls.length;
     invoice.status = "paid";
     subscription.status = "active";
+    for (const role of ["stripeInvoiceId", "replacementInvoiceId"] as const) {
+      const repair = await fixture.claimInvoice(role, invoice.id);
+      const disputed = await fixture.subscriptionState();
+      await expect(billing.subscribe(direct)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
+      expect(await fixture.subscriptionState()).toEqual(disputed);
+      expect((await billing.check(usage)).balance).toEqual({ remaining: 9n });
+      expect(notices).toEqual([]);
+      await repair();
+    }
     expect(await billing.subscribe(direct)).toEqual(accepted);
+    expect(calls.slice(continuation).filter((call) => call.startsWith("POST"))).toEqual([]);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 100n });
     expect(notices).toEqual(["customer.updated"]);
     expect(
@@ -521,13 +537,8 @@ it.effect("does not turn inspection into creation when the payment closes during
 
 // @lat: [[authorization#Host boundary]]
 it("does not dispatch Direct if Checkout replaced the source during routing", async () => {
-  const { billing, state, close, pay, calls, jazz, session } = await setupPlanChange();
-  const snapshot = async () => ({
-    subscriptions: await jazz.db.all(app.synza_subscription.orderBy("id")),
-    bindings: await jazz.db.all(app.synza_stripe_subscription.orderBy("id")),
-    grants: await jazz.db.all(app.synza_entitlement.orderBy("id")),
-    activity: await jazz.db.all(app.synza_activity_log.orderBy("id")),
-  });
+  const fixture = await setupPlanChange();
+  const { billing, state, close, pay, calls, session, subscriptionState: snapshot } = fixture;
   let winner: Awaited<ReturnType<typeof snapshot>> | undefined;
   try {
     state.beforePreference = async () => {
@@ -541,7 +552,7 @@ it("does not dispatch Direct if Checkout replaced the source during routing", as
     expect(calls).toEqual([]);
     const after = await snapshot();
     expect(after).toEqual(winner);
-    expect(after.subscriptions.filter((row) => !row.endedAt)).toMatchObject([
+    expect(after.assignments.filter((row) => !row.endedAt)).toMatchObject([
       { id: session.client_reference_id, phase: "accepted", billingInterval: "month" },
     ]);
   } finally {

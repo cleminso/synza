@@ -123,8 +123,8 @@ it.each(["interrupted", "competing recovery", "reused Customer"])(
 it.each(["scheduled", "terminated"])(
   "completes delayed Checkout after End is %s",
   async (phase) => {
-    const { billing, jazz, item, subscription, pay, event, calls, notices, close } =
-      await setupPlanChange();
+    const fixture = await setupPlanChange();
+    const { billing, jazz, item, subscription, pay, event, calls, notices, close } = fixture;
     try {
       item.current_period_end = 2100000000;
       await billing.subscribe(input);
@@ -139,13 +139,7 @@ it.each(["scheduled", "terminated"])(
         ).toBe(204);
       }
       await billing.report(usage);
-      const snapshot = async () => ({
-        assignments: await jazz.db.all(app.synza_subscription.orderBy("id")),
-        grants: await jazz.db.all(app.synza_entitlement.orderBy("id")),
-        activity: await jazz.db.all(app.synza_activity_log.orderBy("id")),
-        binding: await jazz.db.all(app.synza_stripe_subscription),
-      });
-      const before = await snapshot();
+      const before = await fixture.subscriptionState();
       calls.length = notices.length = 0;
       for (const field of ["customer", "client_reference_id", "subscription", "id", "invoice"]) {
         const conflict = { ...session, [field]: "other" };
@@ -165,8 +159,8 @@ it.each(["scheduled", "terminated"])(
       expect(
         await jazz.db.all(app.synza_stripe_webhook_event.where({ stripeEventId: "evt_delayed" })),
       ).toMatchObject([{ status: "processed", attemptCount: 1, processedAt: expect.any(Date) }]);
-      if (phase === "scheduled") before.binding[0].observationRevision++;
-      expect(await snapshot()).toEqual(before);
+      if (phase === "scheduled") before.bindings[0].observationRevision++;
+      expect(await fixture.subscriptionState()).toEqual(before);
       expect((await billing.check(usage)).balance).toEqual({
         remaining: phase === "terminated" ? 9n : 99n,
       });
@@ -245,6 +239,87 @@ it.each(["original", "replacement"])(
         await db.all(app.synza_stripe_webhook_event.where({ stripeEventId: "evt_missing" })),
       ).toMatchObject([{ status: "failed", attemptCount: 2, lastFailureCode: "ATTRIBUTION" }]);
       expect(notices).toEqual(["customer.updated"]);
+    } finally {
+      await close();
+    }
+  },
+);
+
+// @lat: [[stripe#Verification by operation#Invoice evidence]]
+it.each([
+  ["subscription_create", "both roles on one binding"],
+  ["subscription_create", "stripeInvoiceId"],
+  ["subscription_create", "replacementInvoiceId"],
+  ["subscription_cycle", "stripeInvoiceId"],
+  ["subscription_cycle", "replacementInvoiceId"],
+  ["subscription_update", "stripeInvoiceId"],
+  ["subscription_update", "replacementInvoiceId"],
+] as const)(
+  "rejects a %s Invoice with a competing claim through %s during verification",
+  async (reason, field) => {
+    const fixture = await setupPlanChange();
+    const { billing, jazz, pay, state, subscription, invoice, event, calls, notices, close } =
+      fixture;
+    const { db } = jazz;
+    const links = app.synza_stripe_subscription;
+    try {
+      await billing.subscribe(input);
+      pay();
+      expect(await billing.subscribe(input)).toEqual(accepted);
+      expect(await billing.report(usage)).toEqual({ success: true, consumed: 1n });
+      const grants = await db.all(app.synza_entitlement.orderBy("id"));
+      const activity = await db.all(app.synza_activity_log.orderBy("id"));
+      const snapshot = {
+        ...invoice,
+        id: reason === "subscription_create" ? invoice.id : "in_other",
+        billing_reason: reason,
+      };
+      const send = () => billing.handler(event("invoice.paid", snapshot, "evt_conflict"));
+      const receipt = app.synza_stripe_webhook_event.where({ stripeEventId: "evt_conflict" });
+      subscription.status = "unpaid";
+      calls.length = notices.length = 0;
+      let repair: (() => Promise<void>) | undefined;
+      state.beforeSubscription = async () => {
+        repair = await fixture.claimInvoice(field, snapshot.id);
+      };
+      expect((await send()).ok).toBe(false);
+      expect(await db.all(receipt)).toMatchObject([
+        { status: "failed", lastFailureCode: "ATTRIBUTION", attemptCount: 1, processedAt: null },
+      ]);
+      expect(calls).toEqual(["GET /v1/subscriptions/sub_one"]);
+      expect(notices).toEqual(["customer.updated"]);
+      expect((await billing.check(usage)).allowed).toBe(false);
+      expect(await db.all(app.synza_entitlement.orderBy("id"))).toEqual(grants);
+      const restricted = await db.all(app.synza_activity_log.orderBy("id"));
+      expect(restricted).toEqual(expect.arrayContaining(activity));
+      expect(
+        restricted.filter((row) => !activity.some((prior) => prior.id === row.id)),
+      ).toMatchObject([
+        { kind: "subscription.eligibility_changed", details: { eligibility: "ineligible" } },
+      ]);
+      state.beforeSubscription = async () => {};
+      subscription.status = "active";
+      expect((await send()).ok).toBe(false);
+      expect((await billing.check(usage)).allowed).toBe(false);
+      expect(await db.all(app.synza_entitlement.orderBy("id"))).toEqual(grants);
+      expect(await db.all(app.synza_activity_log.orderBy("id"))).toEqual(restricted);
+      expect(await db.all(app.synza_stripe_invoice)).toEqual([]);
+      expect(notices).toEqual(["customer.updated"]);
+      const same = field === "both roles on one binding";
+      const stripeSubscriptionId = same ? subscription.id : "sub_other";
+      const [other] = await db.all(links.where({ stripeSubscriptionId }));
+      expect(other[same ? "replacementInvoiceId" : field]).toBe(snapshot.id);
+      if (!repair) throw new Error("Expected a competing Invoice claim");
+      await repair();
+      expect((await send()).status).toBe(204);
+      expect(await db.all(receipt)).toMatchObject([{ status: "processed", attemptCount: 3 }]);
+      const restored = await billing.check(usage);
+      expect(restored.allowed).toBe(true);
+      expect(restored.balance).toEqual({ remaining: 99n });
+      expect(await db.all(app.synza_entitlement.orderBy("id"))).toEqual(grants);
+      expect(await db.all(app.synza_stripe_invoice)).toMatchObject([
+        { stripeInvoiceId: snapshot.id },
+      ]);
     } finally {
       await close();
     }

@@ -139,7 +139,11 @@ const end = Effect.fnUntraced(function* (
   }
   const form = request.action === "cancel" ? "end" : sub.cancel_at_period_end ? "resume" : "clear";
   const nonce = `${form}:${request.source.id}.${yield* Random.nextInt}`;
-  const prior = yield* billingTransaction(ctx.db, prepare);
+  const prior = yield* billingTransaction(ctx.db, prepare).pipe(
+    Effect.catchTag("SubscriptionUnknown", (failure) =>
+      adjustment ? failedRenewal(ctx, current, failure, anchor) : Effect.fail(failure),
+    ),
+  );
   if ("outcome" in prior) return prior;
   const changed = "key" in prior ? undefined : prior.changed;
   const dispatched = yield* Effect.result(

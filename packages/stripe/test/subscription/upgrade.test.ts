@@ -36,6 +36,47 @@ const target = { ...direct, planId: "plus", interval: "month" } as const;
 const post = "POST /v1/subscriptions/sub_one";
 const pending = { status: "pending", paymentUrl: null };
 
+// @lat: [[stripe#Operation identity and correlation]]
+it.each(["subscribe", "cancel"])(
+  "preserves the unpaid restriction when %s cannot accept a disputed adjustment",
+  async (command) => {
+    const fixture = await setup();
+    const { billing, apply, adjustment, remote, calls, notices, close } = fixture;
+    try {
+      await billing.subscribe(target);
+      const repair = await fixture.claimInvoice("replacementInvoiceId", adjustment.id);
+      const before = await fixture.subscriptionState();
+      calls.length = notices.length = 0;
+      apply();
+      remote.status = "unpaid";
+      await expect(
+        command === "subscribe" ? billing.subscribe(target) : billing.cancel(source),
+      ).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
+      expect((await billing.check(usage)).allowed).toBe(false);
+      expect(notices).toEqual(["customer.updated"]);
+      // Restriction can change eligibility and the observation revision, not ownership.
+      const restricted = await fixture.subscriptionState();
+      expect(restricted.assignments).toMatchObject(
+        before.assignments.map(({ id, phase }) => ({ id, phase })),
+      );
+      expect(restricted.bindings).toMatchObject(
+        before.bindings.map(({ id, currentAssignmentId, replacementInvoiceId }) => ({
+          id,
+          currentAssignmentId,
+          replacementInvoiceId,
+        })),
+      );
+      expect(restricted.grants).toEqual(before.grants);
+      remote.status = "active";
+      await repair();
+      expect(await billing.subscribe(target)).toEqual(accepted);
+      expect(calls.filter((call) => call.startsWith("POST"))).toEqual([]);
+    } finally {
+      await close();
+    }
+  },
+);
+
 // @lat: [[subscription#Resume]]
 it.each(["active", "past_due"])(
   "confirms a lost Resume independently of %s upgrade application",
@@ -1171,8 +1212,8 @@ it.effect("serializes Report against paid replacement on two authority clients",
 
 // @lat: [[subscription#Change a Plan#Change charging]]
 it("continues the adjustment and grants Fresh only on verified application", async () => {
-  const { billing, state, calls, jazz, remote, adjustment, apply, notices, event, close } =
-    await setup();
+  const fixture = await setup();
+  const { billing, state, calls, jazz, remote, adjustment, apply, notices, event, close } = fixture;
   try {
     const interaction = await billing.subscribe(target);
     expect(interaction).toMatchObject({
@@ -1215,6 +1256,17 @@ it("continues the adjustment and grants Fresh only on verified application", asy
     expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
     expect(notices).not.toContain("customer.updated");
     apply();
+    // @lat: [[stripe#Operation identity and correlation]]
+    const priorNotices = [...notices];
+    for (const role of ["stripeInvoiceId", "replacementInvoiceId"] as const) {
+      const repair = await fixture.claimInvoice(role, adjustment.id);
+      const disputed = await fixture.subscriptionState();
+      await expect(billing.subscribe(target)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
+      expect(await fixture.subscriptionState()).toEqual(disputed);
+      expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
+      expect(notices).toEqual(priorNotices);
+      await repair();
+    }
     expect(await billing.subscribe(target)).toEqual(accepted);
     await billing.report(usage);
     const deliver = () =>

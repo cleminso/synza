@@ -394,7 +394,7 @@ export const recordChange = Effect.fnUntraced(function* (
   const applied = !!application;
   const { binding } = observation;
   const row = yield* checkAgreement(ctx, tx, binding);
-  if (invoiceId) yield* checkInvoiceClaim(ctx, tx, row.stripeInvoiceId, invoiceId);
+  if (invoiceId) yield* checkInvoiceClaim(ctx, tx, row, invoiceId);
   const result = yield* acceptChange(
     ctx,
     tx,

@@ -393,9 +393,10 @@ const recordReferences = Effect.fnUntraced(function* (
       return yield* new StartUnknown({ field });
     changes[field] = value;
   }
-  if (evidence.invoiceId && evidence.invoiceId !== current.stripeInvoiceId) {
-    yield* checkInvoiceClaim(ctx, tx, current.stripeInvoiceId, evidence.invoiceId);
-    changes.stripeInvoiceId = evidence.invoiceId;
+  if (evidence.invoiceId) {
+    yield* checkInvoiceClaim(ctx, tx, current, evidence.invoiceId);
+    if (evidence.invoiceId !== current.stripeInvoiceId)
+      changes.stripeInvoiceId = evidence.invoiceId;
   }
   // @lat: [[webhookProcessing#Concurrency and ordering]]
   // Only activation depends on the old observation. Retain independent links on failure.

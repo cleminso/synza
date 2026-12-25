@@ -438,7 +438,48 @@ export async function setupPlanChange(offer = plus) {
   };
   await billing.syncCatalog();
   await billing.upsertCustomer({ id: "org" });
-  return { ...fixture, billing, jazz, notices, close };
+  const { db } = jazz;
+  const links = app.synza_stripe_subscription;
+  const subscriptionState = async () => ({
+    assignments: await db.all(app.synza_subscription.orderBy("id")),
+    grants: await db.all(app.synza_entitlement.orderBy("id")),
+    bindings: await db.all(links.orderBy("id")),
+    activity: await db.all(app.synza_activity_log.orderBy("id")),
+  });
+
+  // @lat: [[stripe#Operation identity and correlation]]
+  async function claimInvoice(
+    field: "stripeInvoiceId" | "replacementInvoiceId" | "both roles on one binding",
+    invoiceId: string,
+  ) {
+    const [owner] = await db.all(links);
+    if (field === "both roles on one binding") {
+      const claim = await db.serializableTransaction((tx) =>
+        tx.update(links, owner.id, { replacementInvoiceId: invoiceId }),
+      );
+      await claim.wait();
+      return async () => {
+        const repair = await db.serializableTransaction((tx) =>
+          tx.update(links, owner.id, { replacementInvoiceId: owner.replacementInvoiceId }),
+        );
+        await repair.wait();
+      };
+    }
+    const claim = await db.serializableTransaction((tx) =>
+      tx.insert(links, {
+        stripeCustomerMappingId: owner.stripeCustomerMappingId,
+        stripeSubscriptionId: "sub_other",
+        paymentRoute: "direct",
+        [field]: invoiceId,
+      }),
+    );
+    await claim.wait();
+    return async () => {
+      const repair = await db.serializableTransaction((tx) => tx.delete(links, claim.value.id));
+      await repair.wait();
+    };
+  }
+  return { ...fixture, billing, jazz, notices, close, subscriptionState, claimInvoice };
 }
 
 export function authorityContext(

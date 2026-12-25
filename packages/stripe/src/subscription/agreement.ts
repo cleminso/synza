@@ -169,25 +169,34 @@ export function updateAgreement(
 export const checkInvoiceClaim = Effect.fnUntraced(function* (
   ctx: StripeContext,
   tx: JazzTransaction,
-  retained: string | null,
+  binding: SynzaStripeSubscription,
   invoiceId: string,
+  role: "stripeInvoiceId" | "replacementInvoiceId" = "stripeInvoiceId",
 ) {
-  if (retained === invoiceId) return;
-  const table = ctx.tables.synza_stripe_subscription;
-  // Both roles share one namespace. An empty read fences competing first claims.
+  const retained = binding[role];
+  const otherRole = role === "stripeInvoiceId" ? "replacementInvoiceId" : "stripeInvoiceId";
+  if (retained && retained !== invoiceId) return yield* new SubscriptionUnknown();
+  const [claim, other] = yield* invoiceClaims(ctx, tx, invoiceId);
   if (
-    retained ||
-    (yield* tx.all(
-      ctx.tables
-        .union([
-          table.where({ stripeInvoiceId: invoiceId }),
-          table.where({ replacementInvoiceId: invoiceId }),
-        ])
-        .limit(1),
-    )).length
+    other ||
+    claim?.[otherRole] === invoiceId ||
+    (retained ? claim?.id !== binding.id || claim[role] !== invoiceId : claim)
   )
     return yield* new SubscriptionUnknown();
 });
+
+// Both roles share one namespace. An empty read fences competing first claims.
+export function invoiceClaims({ tables }: StripeContext, tx: JazzTransaction, invoiceId: string) {
+  const table = tables.synza_stripe_subscription;
+  return tx.all(
+    tables
+      .union([
+        table.where({ stripeInvoiceId: invoiceId }),
+        table.where({ replacementInvoiceId: invoiceId }),
+      ])
+      .limit(2),
+  );
+}
 
 function owns(binding: Agreement, sub: Stripe.Subscription) {
   return (
@@ -502,7 +511,7 @@ export const recordAgreement = Effect.fnUntraced(function* (
     clearChangeId: withdrawnId,
   };
   const result = yield* acceptAgreement(ctx, tx, facts);
-  if (invoiceId) yield* checkInvoiceClaim(ctx, tx, current.stripeInvoiceId, invoiceId);
+  if (invoiceId) yield* checkInvoiceClaim(ctx, tx, current, invoiceId);
   yield* persistAgreement(ctx, tx, observation, { ...intent, invoiceId, detached });
   return result;
 });

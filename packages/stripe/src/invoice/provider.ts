@@ -7,6 +7,7 @@ import type { Notify } from "synza/provider";
 import { stripeCustomerOwner } from "#customer/provider.ts";
 import type { StripeContext } from "#setup/context.ts";
 import { withPrimaryFailure } from "#setup/error.ts";
+import { invoiceClaims } from "#subscription/agreement.ts";
 import { preserveInvoiceLoss, subscriptionWork } from "#subscription/events.ts";
 import { processWebhook, UnhandledWebhook } from "#webhook/processing.ts";
 import type { Delivery } from "#webhook/verification.ts";
@@ -79,23 +80,9 @@ export const invoiceEvent = Effect.fnUntraced(function* (
         event,
         invoiceId,
         Effect.fnUntraced(function* (tx: JazzTransaction) {
-          if (operation === "lifecycle") {
-            // Never acknowledge outstanding lifecycle work as a display-only observation.
-            const linked = yield* tx.one(
-              tables.synza_stripe_subscription.where({ stripeInvoiceId: invoiceId }).select("id"),
-            );
-            if (
-              Option.isSome(linked) ||
-              Option.isSome(
-                yield* tx.one(
-                  tables.synza_stripe_subscription
-                    .where({ replacementInvoiceId: invoiceId })
-                    .select("id"),
-                ),
-              )
-            )
-              return yield* new UnhandledWebhook({ eventId: event.id, domain: "invoice" });
-          }
+          // Never acknowledge outstanding lifecycle work as a display-only observation.
+          if (operation === "lifecycle" && (yield* invoiceClaims(ctx, tx, invoiceId)).length)
+            return yield* new UnhandledWebhook({ eventId: event.id, domain: "invoice" });
 
           return { changed: undefined, display: yield* project(tx) };
         }),
