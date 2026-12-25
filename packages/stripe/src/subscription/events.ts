@@ -1,11 +1,12 @@
 /* Route verified deliveries by original payment and current agreement ownership. */
-import { Effect, Option, Predicate, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import { billingTransaction, resolveChange, SubscriptionUnknown } from "synza/provider";
 import type { Notify } from "synza/provider";
 
 import type { StripeContext } from "#setup/context.ts";
+import { withPrimaryFailure } from "#setup/error.ts";
 import { id, validId } from "#setup/read.ts";
 import { processWebhook, UnhandledWebhook } from "#webhook/processing.ts";
 import type { Delivery } from "#webhook/verification.ts";
@@ -43,19 +44,21 @@ export const subscriptionEvent = Effect.fnUntraced(function* (
 });
 
 export function subscriptionWork(ctx: StripeContext, event: Delivery, notify: Notify) {
+  const preserveRestriction = (evidence: Evidence) =>
+    "observation" in evidence
+      ? preserveLoss(
+          ctx,
+          notify,
+          evidence.observation,
+          evidence.kind === "upgrade" ? evidence.pendingAnchor : undefined,
+        )
+      : Effect.void;
   return {
     read: readEvidence(ctx, event, notify),
     accept: (tx: JazzTransaction, evidence: Evidence) => acceptEvidence(ctx, tx, evidence),
+    preserveRestriction,
     rejected: (evidence: Evidence, error: unknown) =>
-      (error instanceof SubscriptionUnknown || Predicate.isTagged(error, "InvoiceOwnerConflict")) &&
-      "observation" in evidence
-        ? preserveLoss(
-            ctx,
-            notify,
-            evidence.observation,
-            evidence.kind === "upgrade" ? evidence.pendingAnchor : undefined,
-          )
-        : Effect.void,
+      error instanceof SubscriptionUnknown ? preserveRestriction(evidence) : Effect.void,
   };
 }
 
@@ -121,6 +124,59 @@ function references(event: Delivery) {
 }
 
 type References = ReturnType<typeof references>;
+
+// @lat: [[stripe#Verification by operation#Invoice evidence]]
+// A retained claim can identify an agreement for restriction only.
+export const preserveInvoiceLoss = Effect.fnUntraced(function* (
+  ctx: StripeContext,
+  event: Delivery,
+  notify: Notify,
+) {
+  const invoice = event.data.object;
+  if (!isInvoice(invoice) || !validId(invoice.id)) return;
+  const customerRef = id(invoice.customer);
+  if (!validId(customerRef)) return;
+  const binding = yield* billingTransaction(ctx.db, (tx) =>
+    retainedAgreement(ctx, tx, invoice.id, customerRef),
+  );
+  if (!binding) return;
+  const sub = yield* retrieveSubscription(ctx.stripe, binding.stripeSubscriptionId, "terms");
+  yield* preserveLoss(ctx, notify, yield* observe(ctx, binding, sub));
+});
+
+const retainedAgreement = Effect.fnUntraced(function* (
+  ctx: StripeContext,
+  tx: JazzTransaction,
+  invoiceId: string,
+  customerRef: string,
+) {
+  const table = ctx.tables.synza_stripe_subscription;
+  const [claim, other] = yield* tx.all(
+    ctx.tables
+      .union([
+        table.where({ stripeInvoiceId: invoiceId }),
+        table.where({ replacementInvoiceId: invoiceId }),
+      ])
+      .limit(2),
+  );
+  if (
+    !claim ||
+    other ||
+    claim.stripeInvoiceId === claim.replacementInvoiceId ||
+    !validId(claim.stripeSubscriptionId)
+  )
+    return;
+  const binding = yield* readAgreement(ctx, tx, claim.stripeSubscriptionId);
+  if (
+    !binding ||
+    binding.id !== claim.id ||
+    binding.currentAssignment.endedAt ||
+    binding.stripeCustomerMapping.stripeCustomerId !== customerRef
+  )
+    return;
+  return binding;
+});
+
 const resolveOperation = Effect.fnUntraced(function* (
   ctx: StripeContext,
   tx: JazzTransaction,
@@ -207,6 +263,11 @@ const readEvidence = Effect.fnUntraced(function* (
   notify: Notify,
 ) {
   const refs = references(event);
+  if (event.type.startsWith("invoice.") && !validId(refs.reference)) {
+    const failure = new UnhandledWebhook({ eventId: event.id, domain: "invoice" });
+    yield* withPrimaryFailure(failure, preserveInvoiceLoss(ctx, event, notify));
+    return yield* failure;
+  }
   const work = yield* billingTransaction(ctx.db, (tx) => resolveOperation(ctx, tx, event, refs));
   if ("start" in work)
     return { kind: "start", start: yield* resolveStart(ctx, work.start) } as const;
@@ -242,9 +303,14 @@ const readEvidence = Effect.fnUntraced(function* (
     observation,
     replacementEvent,
     conflict,
-  ).pipe(Effect.tapError(() => preserveLoss(ctx, notify, observation)));
+  ).pipe(
+    Effect.tapError((error) => withPrimaryFailure(error, preserveLoss(ctx, notify, observation))),
+  );
   if (evidence.kind === "upgrade" && evidence.failure) {
-    yield* preserveLoss(ctx, notify, observation, evidence.pendingAnchor);
+    yield* withPrimaryFailure(
+      evidence.failure,
+      preserveLoss(ctx, notify, observation, evidence.pendingAnchor),
+    );
     return yield* evidence.failure;
   }
   return evidence;
@@ -413,6 +479,9 @@ const isSubscription = Schema.is(
     status: Schema.optional(Schema.String),
     ended_at: Schema.optional(Schema.NullOr(Schema.Finite)),
   }),
+);
+const isInvoice = Schema.is(
+  Schema.Struct({ object: Schema.Literal("invoice"), id: Schema.String, customer: reference }),
 );
 const isLinkedInvoice = Schema.is(
   Schema.Struct({

@@ -31,7 +31,7 @@ Exact list totals require all matching IDs.
 
 ### Subscriptions
 
-- [ ] [Review Paid Start and Upgrade together](../lat.md/cookbook.md#review-the-complete-workflow). Check architectural compliance separately from commercial outcomes.
+- [x] [Paid Start and Upgrade](../lat.md/architecture/boundaries.md#provider-coordination) report confirmed changes before payment interaction. [Core](../packages/synza/src/subscription/operations.ts) maps the result without executing deferred provider work.
 - [x] [Select Free](../packages/synza/src/subscription/operations.ts) through both server APIs, HTTP and the browser SDK. Share [activation](../packages/synza/src/subscription/activation.ts) with Customer defaults. [Local Jazz tests](../packages/synza/test/subscription/free.test.ts) cover preserved consumption, Fresh replacement, rollback and competing Starts.
 - [x] [Start a paid Plan](../packages/stripe/test/subscription/start.test.ts) through Direct or Checkout. Exclude incompatible [currencies](../lat.md/interfaces/stripe.md#currency-changes) across Groups for the same Stripe Customer. [Recover the original payment](../packages/stripe/test/subscription/verification.test.ts) without repeating creation. Commands and [signed deliveries](../packages/stripe/test/subscription/events.test.ts) share activation, grants and Activity. Late deliveries can link the original Invoice after replacement and termination.
 - [x] Verify [Direct and Checkout expiry](../packages/stripe/test/subscription/expiry.test.ts) and independent selection after release. A matching late Direct closure or [delayed Checkout completion](../packages/stripe/test/subscription/events.test.ts) preserves the successor, consumption and Activity.
@@ -149,7 +149,7 @@ Chrome checks used local endpoints for same-origin and cross-origin cookies. The
 - [x] Process [immediate upgrade deliveries](../packages/stripe/src/subscription/events.ts) and preserve original Start attribution across replacements.
 - [x] Process [owned Schedule deliveries](../packages/stripe/src/subscription/events.ts). Keep unverified intent retryable. Local tests use simulated Stripe.
 - [x] Retain bounded diagnostics for unresolved work. Clear diagnostics on resolution. See [host notifications](#host-notifications).
-- [ ] Check [Invoice attribution](../lat.md/interfaces/stripe.md#invoice-evidence) and blocked collection. Do not complete delivery while required payment or lifecycle work remains unresolved.
+- [x] Check [Invoice attribution](../lat.md/interfaces/stripe.md#invoice-evidence) with local Jazz and simulated Stripe. [Missing relationships](../packages/stripe/test/subscription/events.test.ts) permit independent restriction through a unique retained claim, not completion. Report [blocked collection](../packages/stripe/test/invoice/observation.test.ts) even if lifecycle processing fails.
 - [ ] Verify [receipt completion](../lat.md/architecture/webhookProcessing.md#receipt-and-effect-acceptance) with grants and accounting across overlapping deliveries and command retries. Verify rejection and uncertain completion through HTTP.
 - [ ] Authenticate and retain [hosted deliveries](../lat.md/interfaces/webhookDelivery.md). Track attempts and replay results. Verify relay authentication and isolated replay.
 

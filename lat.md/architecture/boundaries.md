@@ -112,7 +112,7 @@ Execution establishes what happened. Core applies the same lifecycle rule to equ
 | What did the provider do? | The integration executes or recovers the original operation, including required checkpoints. | Keep SDK objects and provider protocols outside Core. A displayed `billingStatus` does not decide access. |
 | What does the evidence prove? | The integration verifies ownership, applied terms, attributable payment and lifecycle facts separately. | Do not infer target payment from source renewal or eligibility from payment. |
 | What changes commercially? | Core applies the same acceptance operation for commands and deliveries. | The integration composes Core effects and provider records in one Jazz transaction. Use the supplied transaction for [[webhookProcessing#Receipt and effect acceptance]]. |
-| What does the caller receive? | The integration returns the operation outcome, accepted changes and required interaction. The application notifies and maps the public result. | Follow [[webhook#Handler execution]] even if later work fails. A delivery acknowledges processing, not a replayed command. |
+| What does the caller receive? | The integration returns the outcome or required interaction. It reports accepted changes to the application before further payment interaction, or with the result after dependent renewal work. The application notifies and maps the public result. | Follow [[webhook#Handler execution]] even if later work fails. A delivery acknowledges processing, not a replayed command. |
 
 Reservation, provider checkpoints and final acceptance prove different facts. Preserve [[storage#Acceptance composition|atomic changes]] and independently verified restrictions. An external response cannot confirm local acceptance.
 

@@ -9,6 +9,79 @@ const direct = { ...input, forceCheckout: false };
 const unknown = { code: "OUTCOME_UNKNOWN" };
 type Fixture = Awaited<ReturnType<typeof setupPlanChange>>;
 
+// @lat: [[boundaries#Failures and diagnostics]]
+it("keeps the Invoice read failure when another Start reference wins retention", async () => {
+  const {
+    billing,
+    jazz: { db },
+    state,
+    event,
+    subscription,
+    close,
+  } = await setupPlanChange();
+  try {
+    state.lost = true;
+    await expect(billing.subscribe(direct)).rejects.toMatchObject(unknown);
+    state.failInvoice = true;
+    const links = app.synza_stripe_subscription;
+    const [row] = await db.all(links);
+    state.beforeSubscription = async () => {
+      const write = await db.serializableTransaction((tx) =>
+        tx.update(links, row.id, { stripeSubscriptionId: "sub_other" }),
+      );
+      await write.wait();
+    };
+    const response = await billing.handler(event("customer.subscription.created", subscription));
+    expect(response.ok).toBe(false);
+    expect(await db.all(links)).toMatchObject([
+      { stripeSubscriptionId: "sub_other", currentAssignmentId: null },
+    ]);
+    expect(await db.all(app.synza_stripe_webhook_event)).toMatchObject([
+      { status: "failed", lastFailureCode: "PROVIDER_READ" },
+    ]);
+  } finally {
+    await close();
+  }
+});
+
+// @lat: [[webhookProcessing#Concurrency and ordering]]
+it("keeps attribution failure when restriction evidence becomes stale", async () => {
+  const {
+    billing,
+    jazz: { db },
+    state,
+    event,
+    subscription,
+    invoice,
+    notices,
+    close,
+  } = await setupPlanChange();
+  try {
+    await billing.subscribe(direct);
+    notices.length = 0;
+    subscription.status = "unpaid";
+    const links = app.synza_stripe_subscription;
+    const [row] = await db.all(links);
+    state.beforeSubscription = async () => {
+      const write = await db.serializableTransaction((tx) =>
+        tx.update(links, row.id, { observationRevision: row.observationRevision + 1 }),
+      );
+      await write.wait();
+    };
+    const response = await billing.handler(
+      event("invoice.payment_failed", { ...invoice, id: "in_other", status: "open" }),
+    );
+    expect(response.status).toBe(500);
+    expect(await db.all(app.synza_stripe_webhook_event)).toMatchObject([
+      { status: "failed", lastFailureCode: "ATTRIBUTION" },
+    ]);
+    expect((await billing.check(usage)).allowed).toBe(true);
+    expect(notices).toEqual([]);
+  } finally {
+    await close();
+  }
+});
+
 // @lat: [[webhookProcessing#Concurrency and ordering]]
 for (const command of [direct, input]) {
   const route = command.forceCheckout ? "Checkout" : "Direct";

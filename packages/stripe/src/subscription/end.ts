@@ -34,6 +34,7 @@ import {
   checkAgreement,
   confirmedIntent,
   detachedSchedule,
+  failedRenewal,
   observe,
   ownedSchedule,
   persistAgreement,
@@ -94,19 +95,16 @@ const end = Effect.fnUntraced(function* (
   const pendingPayment = replacement && pendingUpgrade(binding, sub, replacement);
   const anchor = pendingPayment?.anchor;
   if (terms._tag === "Failure" || (pendingPayment && sub.schedule)) {
-    const changed = yield* restrictAgreement(ctx, observed, anchor);
     const failure =
       terms._tag === "Failure"
         ? terms.failure
         : new SubscriptionConflict({ selectionId: source.id });
-    return { outcome: "unknown", changed, failure };
+    return yield* failedRenewal(ctx, observed, failure, anchor);
   }
   const schedule = terms.success;
   const verified = yield* Effect.result(verifyRenewal(ctx, observed, schedule));
-  if (verified._tag === "Failure") {
-    const changed = yield* restrictAgreement(ctx, observed, anchor);
-    return { outcome: "unknown", changed, failure: verified.failure };
-  }
+  if (verified._tag === "Failure")
+    return yield* failedRenewal(ctx, observed, verified.failure, anchor);
   const evidence = verified.success;
   const { current, owned, applied, confirmed, detached } = evidence;
   const adjustment =
@@ -341,8 +339,7 @@ const confirmResponse = Effect.fnUntraced(function* (
     ),
   );
   if (accepted._tag === "Success") return accepted.success;
-  const changed = yield* restrictAgreement(ctx, observed);
-  return { outcome: "unknown", changed, failure: accepted.failure };
+  return yield* failedRenewal(ctx, observed, accepted.failure);
 });
 
 // @lat: [[subscription#Cancel and move to Free]]

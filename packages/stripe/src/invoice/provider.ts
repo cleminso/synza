@@ -6,7 +6,8 @@ import type { Notify } from "synza/provider";
 
 import { stripeCustomerOwner } from "#customer/provider.ts";
 import type { StripeContext } from "#setup/context.ts";
-import { subscriptionWork } from "#subscription/events.ts";
+import { withPrimaryFailure } from "#setup/error.ts";
+import { preserveInvoiceLoss, subscriptionWork } from "#subscription/events.ts";
 import { processWebhook, UnhandledWebhook } from "#webhook/processing.ts";
 import type { Delivery } from "#webhook/verification.ts";
 
@@ -57,9 +58,13 @@ export const invoiceEvent = Effect.fnUntraced(function* (
     operation === "lifecycle" && !standaloneInvoice(event.data.object)
       ? subscriptionWork(ctx, event, notify)
       : undefined;
-  const result = work
-    ? yield* processWebhook(db, tables, event, invoiceId, {
-        ...work,
+  const processing = work
+    ? processWebhook(db, tables, event, invoiceId, {
+        read: work.read,
+        rejected: (evidence, error) =>
+          error instanceof InvoiceOwnerConflict
+            ? work.preserveRestriction(evidence)
+            : work.rejected(evidence, error),
         accept: Effect.fnUntraced(function* (
           tx: JazzTransaction,
           evidence: Effect.Success<typeof work.read>,
@@ -68,7 +73,7 @@ export const invoiceEvent = Effect.fnUntraced(function* (
           return { changed, display: yield* project(tx) };
         }),
       })
-    : yield* processWebhook(
+    : processWebhook(
         db,
         tables,
         event,
@@ -94,7 +99,17 @@ export const invoiceEvent = Effect.fnUntraced(function* (
 
           return { changed: undefined, display: yield* project(tx) };
         }),
+      ).pipe(
+        Effect.tapError((error) =>
+          error instanceof UnhandledWebhook
+            ? withPrimaryFailure(error, preserveInvoiceLoss(ctx, event, notify))
+            : Effect.void,
+        ),
       );
+  // @lat: [[webhook#Failure results]]
+  const result = yield* processing.pipe(
+    Effect.tapError(() => (blocked ? reportFinalization(event, invoiceId) : Effect.void)),
+  );
   if (Option.isNone(result)) return;
   const { changed, display } = result.value;
   if (blocked) yield* reportFinalization(event, invoiceId);

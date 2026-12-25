@@ -100,8 +100,8 @@ export interface CustomerProvider<E extends Failure = Failure> extends CustomerD
 export type { PurchaseProvider, PaymentRoute } from "#purchase/operations.ts";
 export type {
   StartProvider,
-  PaymentOutcome,
-  UpgradeOutcome,
+  PaymentCompletion,
+  ReportChange,
   PaymentInteraction,
   UpgradeProvider,
   ChangeProvider,

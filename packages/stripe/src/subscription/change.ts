@@ -32,7 +32,7 @@ import {
   ownedSchedule,
   updateAgreement,
   persistAgreement,
-  restrictAgreement,
+  failedRenewal,
   updatedSubscription,
   validateAgreement,
 } from "./agreement.ts";
@@ -95,11 +95,7 @@ export function changeProvider(ctx: StripeContext): ChangeProvider<StripeFailure
       (id(sub.schedule) !== binding.stripeSubscriptionScheduleId &&
         !(detachedSchedule(binding, sub) && !prior && !cutoff))
     ) {
-      return {
-        outcome: "unknown",
-        changed: yield* restrictAgreement(ctx, observation),
-        failure: conflict,
-      } as const;
+      return yield* failedRenewal(ctx, observation, conflict);
     }
     const boundary = period.currentPeriodEndAt;
     const seconds = boundary.getTime() / 1000;
@@ -225,11 +221,7 @@ function confirmChange(
     Effect.flatMap((evidence) =>
       billingTransaction(ctx.db, (tx) => recordChange(ctx, tx, evidence)),
     ),
-    Effect.catch((failure) =>
-      restrictAgreement(ctx, observation).pipe(
-        Effect.map((changed) => ({ outcome: "unknown", changed, failure }) as const),
-      ),
-    ),
+    Effect.catch((failure) => failedRenewal(ctx, observation, failure)),
   );
 }
 

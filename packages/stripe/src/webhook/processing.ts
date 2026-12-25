@@ -6,6 +6,7 @@ import type { JazzDb, JazzError, JazzTransaction } from "jazz-tools/effect";
 import { AcceptanceUnknown, billingTransaction } from "synza/provider";
 
 import type { app, SynzaStripeWebhookEvent } from "#jazz/bindings/jazz.generated.ts";
+import { withPrimaryFailure } from "#setup/error.ts";
 
 import { diagnosticPayload } from "./diagnostics.ts";
 import type { Delivery } from "./verification.ts";
@@ -49,7 +50,11 @@ export const processWebhook = Effect.fnUntraced(function* <B, F, A = never, E = 
   if (Option.isSome(prior) && prior.value.status === "processed") return Option.none<B>();
   const evidence = yield* work.read.pipe(Effect.onErrorFilter(Cause.findError, recordFailure));
   return yield* commit((tx) => work.accept(tx, evidence)).pipe(
-    Effect.tapError((error) => work.rejected?.(evidence, error) ?? Effect.void),
+    Effect.tapError((error) =>
+      work.rejected && !(error instanceof UnknownAcceptance) && !(error instanceof InvalidReceipt)
+        ? withPrimaryFailure(error, work.rejected(evidence, error))
+        : Effect.void,
+    ),
   );
 
   function commit(accept: (tx: JazzTransaction) => Effect.Effect<B, F>) {

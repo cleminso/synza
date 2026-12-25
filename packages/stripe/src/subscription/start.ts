@@ -1,5 +1,5 @@
 /* Reserve one Stripe route and verify the same Start for commands and signed deliveries. */
-import { Effect, Option, Redacted, Result, Schema } from "effect";
+import { Effect, Option, Redacted, Schema } from "effect";
 import type { RowOf } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
@@ -26,6 +26,7 @@ import { resolveInvoicePayment } from "#invoice/payment.ts";
 import type { SynzaCustomer, SynzaStripeSubscription } from "#jazz/bindings/jazz.generated.ts";
 import { paymentPreference } from "#payment-method/route.ts";
 import type { StripeContext } from "#setup/context.ts";
+import { withPrimaryFailure } from "#setup/error.ts";
 import type { StripeFailure } from "#setup/error.ts";
 import { id, paymentUrl, invalidResponse, validId } from "#setup/read.ts";
 import { UnhandledWebhook } from "#webhook/processing.ts";
@@ -41,7 +42,7 @@ export function startProvider(
 ): StartProvider<StripeAuthenticationAction, StripeFailure> {
   const { db, tables, stripe } = ctx;
   return Effect.fnUntraced(
-    function* (customer, source, price, pendingId, forceCheckout, destinations) {
+    function* (customer, source, price, pendingId, forceCheckout, destinations, reportChange) {
       const route =
         pendingId !== undefined ? undefined : yield* resolveRoute(ctx, customer, forceCheckout);
       const work = yield* billingTransaction(db, (tx) =>
@@ -87,24 +88,18 @@ export function startProvider(
           } as const;
         }),
       );
-      if (work.kind === "accepted")
-        return { changed: undefined, result: Result.succeed("accepted" as const) };
+      if (work.kind === "accepted") return "accepted" as const;
       const evidence = yield* resolveStart(ctx, work, destinations);
       const { status, changed } = yield* billingTransaction(db, (tx) =>
         recordStart(ctx, tx, evidence),
       );
-      if (status === "active") return { changed, result: Result.succeed("accepted" as const) };
+      if (changed) yield* reportChange(changed);
+      if (status === "active") return "accepted" as const;
       if (status === "closed")
-        return {
-          changed,
-          result: Result.fail(
-            evidence.verified.refused
-              ? new SubscriptionConflict({ selectionId: evidence.binding.id })
-              : new PaymentRequired({}),
-          ),
-        };
-      const result = yield* Effect.result(interaction(stripe, evidence.verified));
-      return { changed, result };
+        return yield* evidence.verified.refused
+          ? new SubscriptionConflict({ selectionId: evidence.binding.id })
+          : new PaymentRequired({});
+      return yield* interaction(stripe, evidence.verified);
     },
   );
 }
@@ -342,7 +337,10 @@ export const resolveStart = Effect.fnUntraced(function* (
         (!error.invoiceId || error.invoiceId === binding.stripeInvoiceId)
       )
         return Effect.void;
-      return billingTransaction(ctx.db, (tx) => recordReferences(tx, ctx, binding, error));
+      return withPrimaryFailure(
+        error,
+        billingTransaction(ctx.db, (tx) => recordReferences(tx, ctx, binding, error)),
+      );
     }),
   );
   return { selection, binding, verified, event } satisfies StartEvidence;

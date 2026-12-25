@@ -178,6 +178,79 @@ it.each(["scheduled", "terminated"])(
   },
 );
 
+// @lat: [[stripe#Verification by operation#Invoice evidence]]
+it.each(["original", "replacement"])(
+  "preserves access loss without accepting a missing %s Invoice relationship",
+  async (claim) => {
+    const fixture = await setupPlanChange();
+    const { billing, jazz, pay, subscription, invoice, event, calls, notices, close } = fixture;
+    const { db } = jazz;
+    const links = app.synza_stripe_subscription;
+    try {
+      await billing.subscribe(input);
+      pay();
+      expect(await billing.subscribe(input)).toEqual(accepted);
+      await billing.report(usage);
+      let snapshot = { ...invoice, parent: undefined };
+      if (claim === "replacement") {
+        const { adjustment, apply } = simulateReplacement(fixture);
+        await billing.subscribe({
+          customerId: "org",
+          planId: "plus",
+          interval: "month",
+          intervalCount: 3,
+        });
+        apply();
+        snapshot = { ...adjustment, parent: undefined };
+      }
+      const [original] = await db.all(links);
+      const field = claim === "original" ? "stripeInvoiceId" : "replacementInvoiceId";
+      expect(original[field]).toBe(snapshot.id);
+      const grants = await db.all(app.synza_entitlement.orderBy("id"));
+      calls.length = notices.length = 0;
+      subscription.status = "unpaid";
+      const send = (object: object, id: string) =>
+        billing.handler(event("invoice.paid", object, id));
+      expect((await send({ ...snapshot, customer: "cus_other" }, "evt_wrong")).ok).toBe(false);
+      const other = await db.serializableTransaction((tx) =>
+        tx.insert(links, {
+          stripeCustomerMappingId: original.stripeCustomerMappingId,
+          paymentRoute: "direct",
+          [claim === "original" ? "replacementInvoiceId" : "stripeInvoiceId"]: snapshot.id,
+        }),
+      );
+      expect((await send(snapshot, "evt_shared")).ok).toBe(false);
+      await db.serializableTransaction((tx) => tx.delete(links, other.value.id));
+      expect(calls).toEqual([]);
+      expect((await billing.check(usage)).allowed).toBe(true);
+      const missing =
+        claim === "original" ? snapshot : { ...snapshot, parent: null, billing_reason: "manual" };
+      expect((await send(missing, "evt_missing")).ok).toBe(false);
+      expect((await billing.check(usage)).allowed).toBe(false);
+      expect(calls).toEqual(["GET /v1/subscriptions/sub_one"]);
+      subscription.status = "active";
+      expect((await send(missing, "evt_missing")).ok).toBe(false);
+      expect((await billing.check(usage)).allowed).toBe(false);
+      expect(await db.all(links)).toMatchObject([
+        {
+          status: "unpaid",
+          stripeInvoiceId: invoice.id,
+          replacementInvoiceId: original.replacementInvoiceId,
+          replacementSubscriptionId: original.replacementSubscriptionId,
+        },
+      ]);
+      expect(await db.all(app.synza_entitlement.orderBy("id"))).toEqual(grants);
+      expect(await db.all(app.synza_stripe_invoice)).toEqual([]);
+      expect(
+        await db.all(app.synza_stripe_webhook_event.where({ stripeEventId: "evt_missing" })),
+      ).toMatchObject([{ status: "failed", attemptCount: 2, lastFailureCode: "ATTRIBUTION" }]);
+      expect(notices).toEqual(["customer.updated"]);
+    } finally {
+      await close();
+    }
+  },
+);
+
 // @lat: [[stripe#Verification by operation#Lifecycle changes]]
 it("checks current eligibility for distinct settled Checkout deliveries and skips replay", async () => {
   const { billing, jazz, pay, subscription, event, calls, close } = await setupPlanChange();

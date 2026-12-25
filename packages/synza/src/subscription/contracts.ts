@@ -1,6 +1,6 @@
 /* Define Subscription command inputs, results and shared failures. */
 import { Data, Effect, Schema } from "effect";
-import type { Redacted, Result } from "effect";
+import type { Redacted } from "effect";
 
 import type { CheckoutDestinations } from "#api/destinations.ts";
 import type { RecurringPrice } from "#catalog/offers.ts";
@@ -123,20 +123,11 @@ export type PaymentInteraction<A> =
   | { status: "invoice"; url: string; invoice?: InteractionInvoice | undefined }
   | { status: "authentication"; action: A };
 
-// @lat: [[webhook#Handler execution]]
-export interface PaymentOutcome<A, E> {
-  readonly changed: string | undefined;
-  readonly result: Result.Result<"accepted" | PaymentInteraction<A>, E>;
-}
+export type PaymentCompletion<A> = "accepted" | PaymentInteraction<A>;
 
-// @lat: [[webhook#When handlers run]]
-// A confirmed restriction must be reported before reading the adjustment interaction.
-export type UpgradeOutcome<A, E> =
-  | PaymentOutcome<A, E>
-  | {
-      readonly changed: string;
-      readonly readInteraction: Effect.Effect<PaymentInteraction<A>, E>;
-    };
+// @lat: [[webhook#Handler execution]]
+/** Report the native Customer ID from confirmed acceptance before reading payment interaction. */
+export type ReportChange = (customerId: string) => Effect.Effect<void>;
 
 export type StartProvider<A, E> = (
   customer: SynzaCustomer,
@@ -145,7 +136,8 @@ export type StartProvider<A, E> = (
   pendingId: string | undefined,
   forceCheckout: boolean,
   destinations: CheckoutDestinations | undefined,
-) => Effect.Effect<PaymentOutcome<A, E>, E>;
+  reportChange: ReportChange,
+) => Effect.Effect<PaymentCompletion<A>, E>;
 
 export interface NewChange {
   readonly source: PricedSubscription;
@@ -156,7 +148,8 @@ type Continuing = Change & { readonly continuing: true };
 
 export type UpgradeProvider<A, E> = (
   selection: Continuing | (NewChange & { readonly continuing: false }),
-) => Effect.Effect<UpgradeOutcome<A, E>, E>;
+  reportChange: ReportChange,
+) => Effect.Effect<PaymentCompletion<A>, E>;
 
 export type ChangeProvider<E> = (
   selection: { readonly previousId: string | undefined } & (

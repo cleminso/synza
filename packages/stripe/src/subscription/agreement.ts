@@ -16,6 +16,7 @@ import type { AgreementFacts } from "synza/provider";
 
 import type { SynzaStripeSubscription, SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
 import type { StripeContext } from "#setup/context.ts";
+import { withPrimaryFailure } from "#setup/error.ts";
 import { options } from "#setup/protocol.ts";
 import { id, read, validId, validPage } from "#setup/read.ts";
 
@@ -403,6 +404,18 @@ export const updatedSubscription = Effect.fnUntraced(function* (
 export function detachedSchedule(binding: Agreement, sub: Stripe.Subscription) {
   return (
     !!binding.stripeSubscriptionScheduleId && sub.schedule === null && !binding.pendingMutation
+  );
+}
+
+// @lat: [[webhook#Handler execution]]
+export function failedRenewal<E>(
+  ctx: StripeContext,
+  observation: Observation,
+  failure: E,
+  pendingAnchor?: Date,
+) {
+  return withPrimaryFailure(failure, restrictAgreement(ctx, observation, pendingAnchor)).pipe(
+    Effect.map((changed) => ({ outcome: "unknown", changed, failure }) as const),
   );
 }
 

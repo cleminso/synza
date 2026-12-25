@@ -14,7 +14,8 @@ import {
   SubscriptionUnknown,
 } from "synza/provider";
 import type {
-  UpgradeOutcome,
+  PaymentCompletion,
+  ReportChange,
   AdjustmentEvidence,
   Change,
   NewChange,
@@ -27,6 +28,7 @@ import type {
 import { resolveInvoicePayment } from "#invoice/payment.ts";
 import { paymentPreference } from "#payment-method/route.ts";
 import type { StripeContext } from "#setup/context.ts";
+import { withPrimaryFailure } from "#setup/error.ts";
 import type { StripeFailure } from "#setup/error.ts";
 import { id, validId } from "#setup/read.ts";
 
@@ -53,7 +55,7 @@ import { matchesFinalPhase, matchesTerms, singleItem } from "./schedule.ts";
 export function upgradeProvider(
   ctx: StripeContext,
 ): UpgradeProvider<StripeAuthenticationAction, StripeFailure> {
-  return Effect.fnUntraced(function* (selection) {
+  return Effect.fnUntraced(function* (selection, reportChange) {
     const { row: source, price: sourcePrice } = selection.source;
     const pending = selection.continuing ? selection.target.row : undefined;
     const binding = yield* billingTransaction(ctx.db, (tx) => readAgreement(ctx, tx, source));
@@ -71,7 +73,7 @@ export function upgradeProvider(
     ).pipe(Effect.mapError((error) => (pending ? unknownOutcome(error) : error)));
     const observation = yield* observe(ctx, binding, sub);
     if (selection.continuing)
-      return yield* completeUpgrade(ctx, observation, selection, "continuation");
+      return yield* completeUpgrade(ctx, observation, selection, "continuation", reportChange);
     const conflict = new SubscriptionConflict({ selectionId: source.id });
     if (
       observation.status !== "active" ||
@@ -81,7 +83,9 @@ export function upgradeProvider(
       sub.pause_collection ||
       !boundItem(binding, sub, sourcePrice)
     ) {
-      return { changed: yield* restrictAgreement(ctx, observation), result: Result.fail(conflict) };
+      const changed = yield* withPrimaryFailure(conflict, restrictAgreement(ctx, observation));
+      if (changed) yield* reportChange(changed);
+      return yield* conflict;
     }
     const detached = yield* upgradeSchedule(ctx, binding, sub);
     yield* checkPaymentRoute(ctx, binding, sub);
@@ -99,6 +103,7 @@ export function upgradeProvider(
         yield* observe(ctx, reserved.binding, latest),
         reserved.change,
         "continuation",
+        reportChange,
       );
     }
     const result = yield* dispatch(ctx.stripe, reserved.binding, reserved.change.target);
@@ -113,6 +118,7 @@ export function upgradeProvider(
       yield* observe(ctx, reserved.binding, result),
       reserved.change,
       "dispatch",
+      reportChange,
     );
   });
 }
@@ -230,34 +236,27 @@ const completeUpgrade = Effect.fnUntraced(function* (
   observation: ObservedSubscription,
   terms: Change,
   kind: "dispatch" | "continuation",
-): Effect.fn.Return<UpgradeOutcome<StripeAuthenticationAction, StripeFailure>, StripeFailure> {
+  reportChange: ReportChange,
+): Effect.fn.Return<PaymentCompletion<StripeAuthenticationAction>, StripeFailure> {
   const evidence = yield* verifyUpgrade(ctx, observation, terms, { kind });
   const { changed, outcome } = yield* billingTransaction(ctx.db, (tx) =>
     recordUpgrade(ctx, tx, evidence),
   );
   // @lat: [[webhook#When handlers run]]
+  if (changed) yield* reportChange(changed);
   const { failure, invoice, payment } = evidence;
-  if (outcome === "activated" || outcome === "alreadyActive")
-    return { changed, result: Result.succeed("accepted") };
+  if (outcome === "activated" || outcome === "alreadyActive") return "accepted";
   if (failure)
-    return {
-      changed,
-      result: Result.fail(
-        failure instanceof SubscriptionUnknown ? failure : unknownOutcome(failure),
-      ),
-    };
-  if (outcome === "unknown") return { changed, result: Result.fail(new SubscriptionUnknown()) };
-  if (outcome === "closed") return { changed, result: Result.fail(new PaymentRequired({})) };
-  if (invoice && payment === "outstanding") {
-    const readInteraction = resolveInvoicePayment(
+    return yield* failure instanceof SubscriptionUnknown ? failure : unknownOutcome(failure);
+  if (outcome === "unknown") return yield* new SubscriptionUnknown();
+  if (outcome === "closed") return yield* new PaymentRequired({});
+  if (invoice && payment === "outstanding")
+    return yield* resolveInvoicePayment(
       ctx.stripe,
       invoice,
       observation.binding.stripeCustomerMapping.stripeCustomerId,
     ).pipe(Effect.mapError(unknownOutcome));
-    if (changed) return { changed, readInteraction };
-    return { changed, result: yield* Effect.result(readInteraction) };
-  }
-  return { changed, result: Result.succeed({ status: "pending" }) };
+  return { status: "pending" };
 });
 
 type UpgradeEvidence = Effect.Success<ReturnType<typeof verifyUpgrade>>;

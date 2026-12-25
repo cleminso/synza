@@ -24,13 +24,7 @@ import {
   SubscriptionConflict,
   SubscriptionUnknown,
 } from "./contracts.ts";
-import type {
-  EndInput,
-  SubscribeInput,
-  PaymentInteraction,
-  UpgradeOutcome,
-  RenewalResult,
-} from "./contracts.ts";
+import type { EndInput, SubscribeInput, PaymentCompletion, RenewalResult } from "./contracts.ts";
 import { assignmentPosition, decide, bindPosition } from "./selection.ts";
 import type { Admission } from "./selection.ts";
 
@@ -67,11 +61,12 @@ const selectPlan = Effect.fnUntraced(function* <A, E, F = never>(
   const decision = yield* billingTransaction(ctx.db, (tx) => decide(ctx, tx, input, identity));
   const { planId } = input;
   const conflict = new SubscriptionConflict({ planId });
+  const reportChange = (id: string) => notifyCustomer(ctx, id);
   switch (decision.kind) {
     case "unchanged":
       return accepted;
     case "free":
-      yield* notifyCustomer(ctx, decision.customerId);
+      yield* reportChange(decision.customerId);
       return accepted;
     case "start": {
       const { start } = ctx.provider.subscription;
@@ -84,14 +79,14 @@ const selectPlan = Effect.fnUntraced(function* <A, E, F = never>(
         decision.pending?.id,
         input.forceCheckout ?? false,
         Option.getOrUndefined(destinations),
+        reportChange,
       );
-      return yield* completePayment(ctx, outcome);
+      return yield* paymentResult(ctx.destinations, outcome);
     }
     case "upgrade": {
       const { upgrade } = ctx.provider.subscription;
       if (!upgrade) return yield* conflict;
-      const outcome = yield* upgrade(decision);
-      return yield* completePayment(ctx, outcome);
+      return yield* paymentResult(ctx.destinations, yield* upgrade(decision, reportChange));
     }
     case "schedule": {
       const { scheduleChange } = ctx.provider.subscription;
@@ -117,19 +112,6 @@ const selectPlan = Effect.fnUntraced(function* <A, E, F = never>(
 const scheduled = { status: "scheduled", paymentUrl: null } as const;
 
 // @lat: [[webhook#Handler execution]]
-const completePayment = Effect.fnUntraced(function* <A, E>(
-  ctx: Context<A, E>,
-  outcome: UpgradeOutcome<A, E>,
-) {
-  if (outcome.changed) yield* notifyCustomer(ctx, outcome.changed);
-  const interaction =
-    "readInteraction" in outcome
-      ? yield* outcome.readInteraction
-      : yield* Effect.fromResult(outcome.result);
-  if (interaction === "accepted") return accepted;
-  return yield* paymentResult(ctx.destinations, interaction);
-});
-
 const renewalOutcome = Effect.fnUntraced(function* <A, E>(
   ctx: Context<A, E>,
   result: RenewalResult<E>,
@@ -182,8 +164,9 @@ const changeRenewal = Effect.fnUntraced(function* <A extends "cancel" | "resume"
 // @lat: [[subscription#Subscription results]]
 const paymentResult = Effect.fnUntraced(function* <A>(
   policy: BillingContext["destinations"],
-  state: PaymentInteraction<A>,
+  state: PaymentCompletion<A>,
 ) {
+  if (state === "accepted") return accepted;
   switch (state.status) {
     case "pending":
       return {

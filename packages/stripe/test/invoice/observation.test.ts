@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Effect, Latch } from "effect";
+import { Effect, Latch, Logger } from "effect";
 import { createJazz, memory } from "jazz-tools/backend";
 import { Jazz, JazzError } from "jazz-tools/effect";
 import type { JazzDb } from "jazz-tools/effect";
@@ -20,6 +20,44 @@ import { stripeClient } from "../customer/client.ts";
 
 const invoices = app.synza_stripe_invoice;
 const receipts = app.synza_stripe_webhook_event;
+
+// @lat: [[webhook#Failure results]]
+it.effect(
+  "reports blocked collection despite unresolved lifecycle work, but not on completed replay",
+  () =>
+    Effect.gen(function* () {
+      const { db, deliver, accepted } = yield* setup();
+      const messages: unknown[] = [];
+      const logger = Logger.layer([
+        Logger.make(({ message }) => {
+          messages.push(message);
+        }),
+      ]);
+      const failed = (id: number, parent: null | undefined) =>
+        deliver("invoice.finalization_failed", id, {
+          parent,
+          status: "draft",
+          last_finalization_error: { code: "customer_tax_location_invalid", message: "private" },
+        }).pipe(Effect.provide(logger));
+      yield* Effect.flip(failed(1, undefined));
+      yield* failed(2, null);
+      yield* failed(2, null);
+      assert.deepStrictEqual(
+        messages,
+        [1, 2].map((id) => [
+          "Invoice finalization failed",
+          {
+            eventId: `evt_invoice_finalization_failed_${id}`,
+            invoiceId: "in_one",
+            reason: "customer_location",
+          },
+        ]),
+      );
+      assert.lengthOf(yield* db.all(receipts.where({ status: "failed" })), 1);
+      assert.isEmpty(yield* db.all(invoices));
+      assert.isEmpty(accepted);
+    }),
+);
 
 // @lat: [[invoice#Synchronize invoice observations]]
 it.effect("only finalized snapshots advance display, including unchanged newer values", () =>

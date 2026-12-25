@@ -1,7 +1,17 @@
 /* Classify Stripe failures before the integration exposes its open provider interface. */
-import { Predicate } from "effect";
+import { Cause, Effect, Predicate } from "effect";
 
 import type { CoreFailureTag, SynzaErrorCode } from "synza/provider";
+
+// @lat: [[boundaries#Failures and diagnostics]]
+/** Keep recovery interruptible and the original failure first for classification. */
+export function withPrimaryFailure<E, A, F>(primary: E, recovery: Effect.Effect<A, F>) {
+  return recovery.pipe(
+    Effect.catch((secondary) =>
+      Effect.failCause(Cause.combine(Cause.fail(primary), Cause.fail(secondary))),
+    ),
+  );
+}
 
 // @lat: [[boundaries#Failures and diagnostics]]
 const codes = {
