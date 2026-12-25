@@ -1,5 +1,6 @@
 /* Reserve one Stripe route and verify the same Start for commands and signed deliveries. */
 import { Effect, Option, Redacted, Result, Schema } from "effect";
+import type { RowOf } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
@@ -78,6 +79,7 @@ export function startProvider(
             binding: {
               ...binding,
               stripeCustomerMapping: {
+                id: route.owner.mappingId,
                 customerId: customer.id,
                 stripeCustomerId: route.owner.providerId,
               },
@@ -124,11 +126,9 @@ const resolveRoute = Effect.fnUntraced(function* (
   return { owner, method: "checkout" } as const;
 });
 
-export type StartBinding = SynzaStripeSubscription & {
-  readonly stripeCustomerMapping: {
-    readonly customerId: string;
-    readonly stripeCustomerId: string;
-  };
+type Binding = RowOf<ReturnType<typeof startBindings>>;
+export type StartBinding = Binding & {
+  readonly stripeCustomerMapping: NonNullable<Binding["stripeCustomerMapping"]>;
 };
 
 interface StartEvidence {
@@ -203,15 +203,14 @@ export const prepareStartEvent = Effect.fnUntraced(function* (
   return { start: yield* readBinding(tx, ctx, selection, event, customerRef) };
 });
 
-function startBinding(ctx: StripeContext, tx: JazzTransaction, selectionId: string) {
-  return tx.one(
-    ctx.tables.synza_stripe_subscription.where({ id: selectionId }).include({
-      stripeCustomerMapping: ctx.tables.synza_stripe_customer.select(
-        "customerId",
-        "stripeCustomerId",
-      ),
-    }),
-  );
+function startBindings({ tables }: StripeContext, selectionId: string) {
+  return tables.synza_stripe_subscription.where({ id: selectionId }).include({
+    stripeCustomerMapping: tables.synza_stripe_customer.select("customerId", "stripeCustomerId"),
+  });
+}
+
+function hasCustomerMapping(binding: Binding): binding is StartBinding {
+  return binding.stripeCustomerMapping !== null;
 }
 
 const readBinding = Effect.fnUntraced(function* (
@@ -221,13 +220,12 @@ const readBinding = Effect.fnUntraced(function* (
   event?: StartEvent,
   customerRef?: string | null,
 ) {
-  const binding = Option.getOrUndefined(yield* startBinding(ctx, tx, selection.row.id));
-  const mapping = binding?.stripeCustomerMapping;
+  const binding = Option.getOrUndefined(yield* tx.one(startBindings(ctx, selection.row.id)));
   if (
     !binding ||
-    !mapping ||
-    mapping.customerId !== selection.row.customerId ||
-    (customerRef !== undefined && customerRef !== mapping.stripeCustomerId)
+    !hasCustomerMapping(binding) ||
+    binding.stripeCustomerMapping.customerId !== selection.row.customerId ||
+    (customerRef !== undefined && customerRef !== binding.stripeCustomerMapping.stripeCustomerId)
   )
     return yield* new StartUnknown({ field: "Start ownership", failureCode: "ATTRIBUTION" });
   // An update after activation can carry lifecycle work that Start cannot accept.
@@ -256,7 +254,7 @@ const readBinding = Effect.fnUntraced(function* (
   return {
     kind: "continue",
     selection,
-    binding: { ...binding, stripeCustomerMapping: mapping },
+    binding,
     event,
   } as const;
 });
@@ -369,7 +367,7 @@ const recordReferences = Effect.fnUntraced(function* (
     )
   )
     return;
-  const current = Option.getOrUndefined(yield* startBinding(ctx, tx, binding.id));
+  const current = Option.getOrUndefined(yield* tx.one(startBindings(ctx, binding.id)));
   if (
     !current ||
     current.stripeCustomerMappingId !== binding.stripeCustomerMappingId ||

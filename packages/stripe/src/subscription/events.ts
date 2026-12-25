@@ -1,7 +1,6 @@
 /* Route verified deliveries by original payment and current agreement ownership. */
 import { Effect, Option, Predicate, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
-import type Stripe from "stripe";
 
 import { billingTransaction, resolveChange, SubscriptionUnknown } from "synza/provider";
 import type { Notify } from "synza/provider";
@@ -241,7 +240,6 @@ const readEvidence = Effect.fnUntraced(function* (
     refs,
     work,
     observation,
-    sub,
     replacementEvent,
     conflict,
   ).pipe(Effect.tapError(() => preserveLoss(ctx, notify, observation)));
@@ -279,11 +277,11 @@ const verifyLifecycle = Effect.fnUntraced(function* (
   refs: References,
   work: Bound,
   observation: Observation,
-  sub: Stripe.Subscription | undefined,
   replacementEvent: boolean,
   conflict: boolean,
 ) {
   const { invoice, invoiceId, schedule, parent, unsupported } = refs;
+  const { subscription: sub } = observation;
   const { binding } = work;
   if (observation.itemFailure) return yield* observation.itemFailure;
   // The creation response is the only ownership proof. Do not supersede its
@@ -302,7 +300,7 @@ const verifyLifecycle = Effect.fnUntraced(function* (
     const terms = yield* Effect.fromResult(work.scheduled);
     const target = terms?.scheduled;
     const verified = terms?.source
-      ? yield* verifyRenewal(ctx, observation, sub, terms).pipe(Effect.mapError(() => unsupported))
+      ? yield* verifyRenewal(ctx, observation, terms).pipe(Effect.mapError(() => unsupported))
       : undefined;
     if (verified && !verified.applied) {
       return {
@@ -315,7 +313,7 @@ const verifyLifecycle = Effect.fnUntraced(function* (
       } as const;
     }
     if (target) {
-      const change = verified?.applied ?? (yield* verifyChange(ctx, observation, sub, target));
+      const change = verified?.applied ?? (yield* verifyChange(ctx, observation, target));
       return { kind: "change", ...change, invoiceId } as const;
     }
     if (observation.incomplete) return yield* unsupported;
@@ -330,7 +328,6 @@ const verifyLifecycle = Effect.fnUntraced(function* (
     const upgrade = yield* verifyUpgrade(
       ctx,
       observation,
-      sub,
       replacement,
       replacementEvent ? { kind: "delivery", adjustment } : { kind: "lifecycle" },
     );

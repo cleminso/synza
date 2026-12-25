@@ -221,7 +221,8 @@ export const observe = Effect.fnUntraced(function* (
 ) {
   if (!owns(binding, sub)) return yield* new SubscriptionUnknown();
   const { status, items, cancel_at, cancel_at_period_end } = sub;
-  if (status === "canceled") return terminal(binding, instant(sub.ended_at), sub);
+  if (status === "canceled")
+    return { ...terminal(binding, instant(sub.ended_at)), subscription: sub };
   if (!currentStatus(status)) return yield* new SubscriptionUnknown();
   const restricted = status === "paused" || status === "unpaid";
   const itemId = binding.stripeSubscriptionItemId;
@@ -324,18 +325,14 @@ const currentStatus = Schema.is(
   Schema.Literals(["active", "trialing", "past_due", "paused", "unpaid"]),
 );
 
-export function terminal(
-  binding: Agreement,
-  endedAt: Date | undefined,
-  subscription?: Stripe.Subscription,
-) {
+export function terminal(binding: Agreement, endedAt: Date | undefined) {
   return {
     binding,
     status: "canceled",
     terminated: true,
     cutoff: undefined,
     period: undefined,
-    subscription,
+    subscription: undefined,
     condition: "unknown",
     restore: undefined,
     itemFailure: undefined,
@@ -343,7 +340,8 @@ export function terminal(
     endedAt,
   } as const;
 }
-export type Observation = Effect.Success<ReturnType<typeof observe>>;
+export type ObservedSubscription = Effect.Success<ReturnType<typeof observe>>;
+export type Observation = ObservedSubscription | ReturnType<typeof terminal>;
 
 // @lat: [[subscription#Pending payments and unknown outcomes]]
 function mutation(key: string | null) {

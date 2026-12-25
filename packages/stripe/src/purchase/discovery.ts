@@ -23,19 +23,19 @@ import type { PaymentSource, StripePayment } from "./verification.ts";
 export const resolvePaymentResource = Effect.fnUntraced(function* (
   client: Stripe,
   payment: StripePayment,
-  source: PaymentSource = {},
+  source?: PaymentSource,
 ) {
   const { purchaseId, route } = payment.terms;
   if (!validId(payment.customerRef)) return yield* mismatch(payment, "customer");
-  if (source.session || (route === "direct" && source.intent)) return source;
-  const intentId = source.intentId ?? payment.intentId;
+  if (source?.session || (route === "direct" && source?.intent)) return source;
+  const intentId = source?.intentId ?? payment.intentId;
   const sessionId = payment.sessionId;
   if (
     (intentId !== undefined && !validId(intentId)) ||
     (sessionId !== undefined && !validId(sessionId)) ||
     (payment.intentId !== undefined && payment.intentId !== intentId) ||
     (route === "direct" && sessionId) ||
-    (source.intent && isInvoiceCancellation(source.intent))
+    (source?.intent && isInvoiceCancellation(source.intent))
   )
     return yield* conflict({ intentId, sessionId }, purchaseId);
   if (route === "direct") {
@@ -53,7 +53,7 @@ export const resolvePaymentResource = Effect.fnUntraced(function* (
       );
   if (!session) return yield* new PaymentNotLocated({ purchaseId });
   // Only continuation needs to distinguish a failed delayed payment from processing.
-  if (!source.intent && isDelayedSession(session) && validId(session.payment_intent)) {
+  if (!source && isDelayedSession(session) && validId(session.payment_intent)) {
     const intent = yield* retrieveIntent(client, session.payment_intent);
     if (!isIntent(intent)) return yield* invalidResponse(session.id, "payment_intent");
     return { session, sessionId, intent, intentId };
@@ -71,7 +71,7 @@ export const discoverPaymentOrigin = Effect.fnUntraced(function* (
   const missing = new PaymentReferenceConflict({ reason: "Missing", links });
   if (!validId(intentId)) return yield* missing;
   if (sessionId) {
-    if (source.intent) return yield* missing;
+    if (source.expanded || source.intent) return yield* missing;
     const intent = yield* retrieveIntent(client, intentId);
     if (!isIntent(intent) || intent.id !== intentId || isInvoiceCancellation(intent))
       return yield* invalidResponse(intentId, "payment_intent");

@@ -237,7 +237,6 @@ export interface RecurringPrice extends Extract<Price, BillingCycle> {
   readonly currency: NonNullable<SynzaPlanVersion["priceCurrency"]>;
   readonly priceId: string;
 }
-export type RecurringOffer = Effect.Success<ReturnType<typeof resolveCycle>>;
 export type FreeOffer = Effect.Success<ReturnType<typeof freeOffer>>;
 
 type Tables = Pick<CatalogTables, "synza_plan_version" | "synza_plan_feature">;

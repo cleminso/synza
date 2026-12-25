@@ -77,18 +77,20 @@ const resolveAllocations = Effect.fnUntraced(function* (
   );
   const eligible = yield* Effect.fromResult(selectEligibleGrants(assignments, purchases, now));
   if (!eligible.length) return [];
-  const definitions = feature
-    ? [feature]
-    : yield* tx.all(
-        tables.synza_feature.where({
-          id: { in: [...new Set(eligible.map(({ grant }) => grant.featureId))] },
-        }),
-      );
-  const byId = new Map(definitions.map((row) => [row.id, row]));
+  let byId: Map<string, SynzaFeature> | undefined;
+  if (!feature) {
+    const definitions = yield* tx.all(
+      tables.synza_feature.where({
+        id: { in: [...new Set(eligible.map(({ grant }) => grant.featureId))] },
+      }),
+    );
+    byId = new Map(definitions.map((row) => [row.id, row]));
+  }
   const rows = [];
   for (const { grant, anchor } of eligible) {
-    const definition = byId.get(grant.featureId);
-    if (!definition) return yield* Effect.fromResult(invalid(grant, "featureId"));
+    const definition = feature ?? byId?.get(grant.featureId);
+    if (definition?.id !== grant.featureId)
+      return yield* Effect.fromResult(invalid(grant, "featureId"));
     rows.push(yield* Effect.fromResult(calculateBalance(grant, definition, anchor, now)));
   }
   return rows;

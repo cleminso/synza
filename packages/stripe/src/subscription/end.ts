@@ -40,7 +40,7 @@ import {
   restrictAgreement,
   updatedSubscription,
 } from "./agreement.ts";
-import type { Agreement, Observation } from "./agreement.ts";
+import type { Agreement, Observation, ObservedSubscription } from "./agreement.ts";
 import { inspectChange, scheduledTerms } from "./change.ts";
 import { retrieveSubscription } from "./discovery.ts";
 import { dispatchMutation, unknownOutcome, updateSchedule } from "./requests.ts";
@@ -102,7 +102,7 @@ const end = Effect.fnUntraced(function* (
     return { outcome: "unknown", changed, failure };
   }
   const schedule = terms.success;
-  const verified = yield* Effect.result(verifyRenewal(ctx, observed, sub, schedule));
+  const verified = yield* Effect.result(verifyRenewal(ctx, observed, schedule));
   if (verified._tag === "Failure") {
     const changed = yield* restrictAgreement(ctx, observed, anchor);
     return { outcome: "unknown", changed, failure: verified.failure };
@@ -111,7 +111,7 @@ const end = Effect.fnUntraced(function* (
   const { current, owned, applied, confirmed, detached } = evidence;
   const adjustment =
     !confirmed && replacement && !pendingPayment
-      ? yield* verifyUpgrade(ctx, current, sub, replacement, { kind: "end", owned })
+      ? yield* verifyUpgrade(ctx, current, replacement, { kind: "end", owned })
       : undefined;
   if (!adjustment) {
     const outcome = reconcileEnd(
@@ -325,7 +325,7 @@ const confirmResponse = Effect.fnUntraced(function* (
   const observed = yield* observe(ctx, binding, latest);
   if (observed.status === "canceled" || !schedule) return yield* recordEnd(ctx, request, observed);
   const accepted = yield* Effect.result(
-    verifyRenewal(ctx, observed, latest, schedule, response).pipe(
+    verifyRenewal(ctx, observed, schedule, response).pipe(
       Effect.mapError(() => new SubscriptionUnknown()),
       Effect.flatMap((after) =>
         after.owned?.current.end_date !== phaseEnd
@@ -375,12 +375,11 @@ function recordEnd(
 // @lat: [[stripe#Subscription operations]]
 export const verifyRenewal = Effect.fnUntraced(function* (
   ctx: StripeContext,
-  observation: Observation,
-  sub: Stripe.Subscription,
+  observation: ObservedSubscription,
   terms: Terms,
   response?: Stripe.SubscriptionSchedule,
 ) {
-  const { binding } = observation;
+  const { binding, subscription: sub } = observation;
   const unknown = new SubscriptionUnknown();
   if (observation.status === "canceled") return yield* unknown;
   const pending = binding.mutation;
@@ -405,7 +404,7 @@ export const verifyRenewal = Effect.fnUntraced(function* (
     (sub.pending_update !== null && !(binding.replacementSubscriptionId && released))
   )
     return yield* unknown;
-  const change = scheduled && (yield* inspectChange(observation, sub, scheduled, owned));
+  const change = scheduled && (yield* inspectChange(observation, scheduled, owned));
   const applied = change?.application ? change : undefined;
   const appliedId = applied?.change.target.row.id;
   const current = change?.observation ?? observation;

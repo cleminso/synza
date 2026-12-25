@@ -90,27 +90,15 @@ const selectPlan = Effect.fnUntraced(function* <A, E, F = never>(
     case "upgrade": {
       const { upgrade } = ctx.provider.subscription;
       if (!upgrade) return yield* conflict;
-      const outcome = yield* upgrade(
-        decision.source,
-        decision.sourcePrice,
-        decision.target,
-        decision.pending,
-      );
+      const outcome = yield* upgrade(decision);
       return yield* completePayment(ctx, outcome);
     }
     case "schedule": {
       const { scheduleChange } = ctx.provider.subscription;
       if (!scheduleChange) return yield* conflict;
       if (caller && decision.withdrawsIntent)
-        yield* caller.authorizeResume(decision.source.planVersion.planId);
-      const result = yield* scheduleChange(
-        decision.source,
-        decision.sourcePrice,
-        decision.target,
-        decision.previousId,
-        decision.prior,
-        decision.existing,
-      );
+        yield* caller.authorizeResume(decision.source.row.planVersion.planId);
+      const result = yield* scheduleChange(decision);
       const outcome = yield* renewalOutcome(ctx, result);
       if (outcome === "accepted") return accepted;
       if (outcome !== "scheduled") return yield* conflict;

@@ -14,7 +14,7 @@ import {
 import type {
   VersionedSubscription,
   ChangeProvider,
-  RecurringPrice,
+  NewChange,
   ScheduledChange as Change,
 } from "synza/provider";
 
@@ -36,7 +36,7 @@ import {
   updatedSubscription,
   validateAgreement,
 } from "./agreement.ts";
-import type { Agreement, Observation } from "./agreement.ts";
+import type { Agreement, ObservedSubscription } from "./agreement.ts";
 import { retrieveSubscription } from "./discovery.ts";
 import { createSchedule, unknownOutcome, updateSchedule } from "./requests.ts";
 import {
@@ -51,7 +51,9 @@ import {
 
 // @lat: [[subscription#Subscription command decisions]]
 export function changeProvider(ctx: StripeContext): ChangeProvider<StripeFailure> {
-  return Effect.fnUntraced(function* (source, sourcePrice, target, previousId, prior, existing) {
+  return Effect.fnUntraced(function* (selection) {
+    const { row: source, price: sourcePrice } = selection.source;
+    const existing = selection.continuing ? selection.target.row : undefined;
     const binding = yield* billingTransaction(ctx.db, (tx) =>
       readSchedule(ctx, tx, source, existing),
     );
@@ -59,7 +61,7 @@ export function changeProvider(ctx: StripeContext): ChangeProvider<StripeFailure
     if (
       existing &&
       !binding.mutation &&
-      existing.id === previousId &&
+      existing.id === selection.previousId &&
       binding.stripeSubscriptionScheduleId &&
       existingBoundary &&
       existingBoundary > (yield* DateTime.nowAsDate)
@@ -69,15 +71,15 @@ export function changeProvider(ctx: StripeContext): ChangeProvider<StripeFailure
       Effect.mapError((error) => (existing ? unknownOutcome(error) : error)),
     );
     const observation = yield* observe(ctx, binding, sub);
-    const original = { row: source, price: sourcePrice };
-    if (existing) {
+    if (selection.continuing) {
       if (!existingBoundary) return yield* new SubscriptionUnknown();
-      return yield* confirmChange(ctx, observation, sub, {
-        source: original,
-        target: { row: existing, price: target },
+      return yield* confirmChange(ctx, observation, {
+        source: selection.source,
+        target: selection.target,
         boundary: existingBoundary,
       });
     }
+    const { prior } = selection;
     const conflict = new SubscriptionConflict({ selectionId: source.id });
     const { status, period, cutoff } = observation;
     if (
@@ -111,43 +113,27 @@ export function changeProvider(ctx: StripeContext): ChangeProvider<StripeFailure
     } else if (prior || cutoff) return yield* conflict;
 
     const reserved = yield* billingTransaction(ctx.db, (tx) =>
-      reserveSchedule(
-        ctx,
-        tx,
-        observation,
-        source,
-        sourcePrice,
-        target,
-        previousId,
-        boundary,
-        owned?.id,
-      ),
+      reserveSchedule(ctx, tx, observation, selection, boundary, owned?.id),
     );
-    const replacement = { row: reserved.row, price: target };
-    const change = { source: original, target: replacement, boundary };
+    const change = { ...reserved.change, boundary };
     if (reserved.kind === "continue") {
       const latest = yield* retrieveSubscription(
         ctx.stripe,
         binding.stripeSubscriptionId,
         "terms",
       ).pipe(Effect.mapError(unknownOutcome));
-      return yield* confirmChange(
-        ctx,
-        yield* observe(ctx, reserved.binding, latest),
-        latest,
-        change,
-      );
+      return yield* confirmChange(ctx, yield* observe(ctx, reserved.binding, latest), change);
     }
     const edit = owned
       ? { ...owned, binding: reserved.binding }
       : yield* attach(ctx, reserved.binding, sub, change);
     if (!edit) return yield* conflict;
-    const update = scheduleUpdate(edit.current, replacement);
+    const update = scheduleUpdate(edit.current, change.target);
     const result = yield* updateSchedule(
       ctx.stripe,
       edit.id,
       update,
-      `schedule:${reserved.row.id}`,
+      `schedule:${change.target.row.id}`,
     );
     if (!result) {
       return yield* billingTransaction(ctx.db, (tx) =>
@@ -158,7 +144,7 @@ export function changeProvider(ctx: StripeContext): ChangeProvider<StripeFailure
     }
     const latest = yield* updatedSubscription(ctx, edit.binding, result);
     const verified = yield* observe(ctx, edit.binding, latest);
-    return yield* confirmChange(ctx, verified, latest, change, result);
+    return yield* confirmChange(ctx, verified, change, result);
   });
 }
 
@@ -187,35 +173,28 @@ const readSchedule = Effect.fnUntraced(function* (
 const reserveSchedule = Effect.fnUntraced(function* (
   ctx: StripeContext,
   tx: JazzTransaction,
-  observation: Observation,
-  source: VersionedSubscription,
-  sourcePrice: RecurringPrice,
-  target: RecurringPrice,
-  previousId: string | undefined,
+  observation: ObservedSubscription,
+  selection: NewChange & { readonly previousId: string | undefined },
   boundary: Date,
   scheduleId: string | undefined,
 ) {
   const current = yield* checkAgreement(ctx, tx, observation.binding);
-  const reservation = yield* reserveChange(
-    ctx,
-    tx,
-    source,
-    sourcePrice,
-    target,
-    observation.condition,
-    { boundary, previousId },
-  );
+  const reservation = yield* reserveChange(ctx, tx, selection, observation.condition, {
+    boundary,
+    previousId: selection.previousId,
+  });
+  const target = reservation.change.target.row;
   if (reservation.kind === "continue") {
     if (
       current.mutation?.action !== "schedule" ||
-      current.mutation.selectionId !== reservation.row.id ||
-      reservation.row.boundaryAt?.getTime() !== boundary.getTime()
+      current.mutation.selectionId !== target.id ||
+      target.boundaryAt?.getTime() !== boundary.getTime()
     )
       return yield* new SubscriptionUnknown();
     return { ...reservation, binding: current };
   }
   const row = yield* updateAgreement(ctx, tx, current, {
-    pendingMutation: `${scheduleId ? "schedule" : "attach"}:${reservation.row.id}`,
+    pendingMutation: `${scheduleId ? "schedule" : "attach"}:${target.id}`,
     stripeSubscriptionScheduleId: scheduleId ?? null,
   });
   return { ...reservation, binding: row };
@@ -238,12 +217,11 @@ const rejectChange = Effect.fnUntraced(function* (
 
 function confirmChange(
   ctx: StripeContext,
-  observation: Observation,
-  sub: Stripe.Subscription,
+  observation: ObservedSubscription,
   change: Change,
   response?: Stripe.SubscriptionSchedule,
 ) {
-  return verifyChange(ctx, observation, sub, change, response).pipe(
+  return verifyChange(ctx, observation, change, response).pipe(
     Effect.flatMap((evidence) =>
       billingTransaction(ctx.db, (tx) => recordChange(ctx, tx, evidence)),
     ),
@@ -323,12 +301,11 @@ export const scheduledTerms = Effect.fnUntraced(function* (
 // @lat: [[stripe#Verification by operation]]
 export const verifyChange = Effect.fnUntraced(function* (
   ctx: StripeContext,
-  observation: Observation,
-  sub: Stripe.Subscription,
+  observation: ObservedSubscription,
   change: Change,
   response?: Stripe.SubscriptionSchedule,
 ) {
-  const { binding } = observation;
+  const { binding, subscription: sub } = observation;
   if (
     !binding.stripeSubscriptionScheduleId ||
     sub.pending_update !== null ||
@@ -339,7 +316,7 @@ export const verifyChange = Effect.fnUntraced(function* (
   const owned = sub.schedule
     ? yield* ownedSchedule(ctx, binding, sub, response).pipe(Effect.mapError(unknownOutcome))
     : undefined;
-  const evidence = yield* inspectChange(observation, sub, change, owned);
+  const evidence = yield* inspectChange(observation, change, owned);
   if (
     !evidence.application &&
     (observation.cutoff !== null ||
@@ -352,13 +329,13 @@ export const verifyChange = Effect.fnUntraced(function* (
 
 // @lat: [[subscription#Scheduled activation]]
 export const inspectChange = Effect.fnUntraced(function* (
-  observation: Exclude<Observation, { status: "canceled" }>,
-  sub: Stripe.Subscription,
+  observation: Exclude<ObservedSubscription, { status: "canceled" }>,
   change: Change,
   owned: Effect.Success<ReturnType<typeof ownedSchedule>> | undefined,
 ) {
   const now = yield* DateTime.nowAsDate;
   const { target, boundary, source } = change;
+  const sub = observation.subscription;
   const item = singleItem(sub);
   if (!item) return yield* new SubscriptionUnknown();
   const period = itemPeriod(item);
@@ -429,7 +406,7 @@ export const recordChange = Effect.fnUntraced(function* (
   const accepted = result.outcome === "accepted";
   const pending = binding.mutation;
   const current = accepted && application ? application.period : observation.period;
-  const next = yield* persistAgreement(
+  yield* persistAgreement(
     ctx,
     tx,
     { ...observation, period: current },
@@ -442,5 +419,5 @@ export const recordChange = Effect.fnUntraced(function* (
       invoiceId,
     },
   );
-  return { ...result, next };
+  return result;
 });

@@ -16,7 +16,8 @@ import {
 import type {
   UpgradeOutcome,
   AdjustmentEvidence,
-  VersionedSubscription,
+  Change,
+  NewChange,
   PricedSubscription,
   RecurringPrice,
   StripeAuthenticationAction,
@@ -43,7 +44,7 @@ import {
   validateAgreement,
   updateAgreement,
 } from "./agreement.ts";
-import type { Agreement, Observation } from "./agreement.ts";
+import type { Agreement, ObservedSubscription } from "./agreement.ts";
 import { retrieveInvoice, retrieveSubscription } from "./discovery.ts";
 import { dispatchMutation, unknownOutcome } from "./requests.ts";
 import { matchesFinalPhase, matchesTerms, singleItem } from "./schedule.ts";
@@ -52,7 +53,9 @@ import { matchesFinalPhase, matchesTerms, singleItem } from "./schedule.ts";
 export function upgradeProvider(
   ctx: StripeContext,
 ): UpgradeProvider<StripeAuthenticationAction, StripeFailure> {
-  return Effect.fnUntraced(function* (source, sourcePrice, target, pending) {
+  return Effect.fnUntraced(function* (selection) {
+    const { row: source, price: sourcePrice } = selection.source;
+    const pending = selection.continuing ? selection.target.row : undefined;
     const binding = yield* billingTransaction(ctx.db, (tx) => readAgreement(ctx, tx, source));
     if (
       !binding ||
@@ -67,15 +70,8 @@ export function upgradeProvider(
       pending ? "payment" : "upgrade",
     ).pipe(Effect.mapError((error) => (pending ? unknownOutcome(error) : error)));
     const observation = yield* observe(ctx, binding, sub);
-    const original = { row: source, price: sourcePrice };
-    if (pending)
-      return yield* completeUpgrade(
-        ctx,
-        observation,
-        sub,
-        { source: original, target: { row: pending, price: target } },
-        "continuation",
-      );
+    if (selection.continuing)
+      return yield* completeUpgrade(ctx, observation, selection, "continuation");
     const conflict = new SubscriptionConflict({ selectionId: source.id });
     if (
       observation.status !== "active" ||
@@ -90,9 +86,8 @@ export function upgradeProvider(
     const detached = yield* upgradeSchedule(ctx, binding, sub);
     yield* checkPaymentRoute(ctx, binding, sub);
     const reserved = yield* billingTransaction(ctx.db, (tx) =>
-      reserveUpgrade(ctx, tx, observation, source, sourcePrice, target, detached),
+      reserveUpgrade(ctx, tx, observation, selection, detached),
     );
-    const replacement = { row: reserved.row, price: target };
     if (reserved.kind === "continue") {
       const latest = yield* retrieveSubscription(
         ctx.stripe,
@@ -102,23 +97,21 @@ export function upgradeProvider(
       return yield* completeUpgrade(
         ctx,
         yield* observe(ctx, reserved.binding, latest),
-        latest,
-        { source: original, target: replacement },
+        reserved.change,
         "continuation",
       );
     }
-    const result = yield* dispatch(ctx.stripe, reserved.binding, replacement);
+    const result = yield* dispatch(ctx.stripe, reserved.binding, reserved.change.target);
     if (!result) {
       yield* billingTransaction(ctx.db, (tx) =>
-        rejectUpgrade(ctx, tx, reserved.binding, original, replacement),
+        rejectUpgrade(ctx, tx, reserved.binding, reserved.change),
       );
       return yield* conflict;
     }
     return yield* completeUpgrade(
       ctx,
       yield* observe(ctx, reserved.binding, result),
-      result,
-      { source: original, target: replacement },
+      reserved.change,
       "dispatch",
     );
   });
@@ -154,30 +147,21 @@ const checkPaymentRoute = Effect.fnUntraced(function* (
 const reserveUpgrade = Effect.fnUntraced(function* (
   ctx: StripeContext,
   tx: JazzTransaction,
-  observation: Observation,
-  source: VersionedSubscription,
-  sourcePrice: RecurringPrice,
-  target: RecurringPrice,
+  observation: ObservedSubscription,
+  selection: NewChange,
   detached: boolean,
 ) {
   const current = yield* checkAgreement(ctx, tx, observation.binding);
-  const reservation = yield* reserveChange(
-    ctx,
-    tx,
-    source,
-    sourcePrice,
-    target,
-    observation.condition,
-  );
+  const reservation = yield* reserveChange(ctx, tx, selection, observation.condition);
+  const targetId = reservation.change.target.row.id;
   if (reservation.kind === "continue") {
-    if (current.replacementSubscriptionId !== reservation.row.id)
-      return yield* new SubscriptionUnknown();
+    if (current.replacementSubscriptionId !== targetId) return yield* new SubscriptionUnknown();
     return { ...reservation, binding: current };
   }
   const binding = yield* updateAgreement(ctx, tx, current, {
     ...(detached && { stripeSubscriptionScheduleId: null }),
     ...observation.period,
-    replacementSubscriptionId: reservation.row.id,
+    replacementSubscriptionId: targetId,
   });
   return { ...reservation, binding };
 });
@@ -186,11 +170,10 @@ const rejectUpgrade = Effect.fnUntraced(function* (
   ctx: StripeContext,
   tx: JazzTransaction,
   binding: Agreement,
-  source: PricedSubscription,
-  target: PricedSubscription,
+  change: Change,
 ) {
   const current = yield* checkAgreement(ctx, tx, binding);
-  yield* refuseChange(ctx, tx, source, target);
+  yield* refuseChange(ctx, tx, change);
   yield* updateAgreement(ctx, tx, current, { replacementSubscriptionId: null });
 });
 
@@ -218,7 +201,6 @@ function dispatch(stripe: Stripe, binding: Agreement, target: PricedSubscription
   ).pipe(Effect.mapError(unknownOutcome));
 }
 
-type Upgrade = { readonly source: PricedSubscription; readonly target: PricedSubscription };
 type OwnedSchedule = Effect.Success<ReturnType<typeof ownedSchedule>>;
 type Verification =
   | { readonly kind: "dispatch" }
@@ -245,12 +227,11 @@ const upgradeSchedule = Effect.fnUntraced(function* (
 
 const completeUpgrade = Effect.fnUntraced(function* (
   ctx: StripeContext,
-  observation: Observation,
-  sub: Stripe.Subscription,
-  terms: Upgrade,
+  observation: ObservedSubscription,
+  terms: Change,
   kind: "dispatch" | "continuation",
 ): Effect.fn.Return<UpgradeOutcome<StripeAuthenticationAction, StripeFailure>, StripeFailure> {
-  const evidence = yield* verifyUpgrade(ctx, observation, sub, terms, { kind });
+  const evidence = yield* verifyUpgrade(ctx, observation, terms, { kind });
   const { changed, outcome } = yield* billingTransaction(ctx.db, (tx) =>
     recordUpgrade(ctx, tx, evidence),
   );
@@ -306,7 +287,7 @@ function resetAnchor(row: Agreement, seconds: number | null) {
 export function pendingUpgrade(
   binding: Agreement,
   sub: Stripe.Subscription,
-  { source, target }: Upgrade,
+  { source, target }: Change,
 ) {
   const update = sub.pending_update;
   const items = update?.subscription_items;
@@ -328,13 +309,12 @@ export function pendingUpgrade(
 // @lat: [[stripe#Operation identity and correlation]]
 export const verifyUpgrade = Effect.fnUntraced(function* (
   ctx: StripeContext,
-  observation: Observation,
-  sub: Stripe.Subscription,
-  terms: Upgrade,
+  observation: ObservedSubscription,
+  terms: Change,
   verification: Verification,
 ) {
   const { kind } = verification;
-  const { binding } = observation;
+  const { binding, subscription: sub } = observation;
   const { source, target } = terms;
   const item = sub.pending_update === null ? boundItem(binding, sub) : undefined;
   const period = observation.period ?? itemPeriod(item);
@@ -468,7 +448,7 @@ export const recordUpgrade = Effect.fnUntraced(function* (
   const { binding, status, period, endedAt } = observation;
   // A webhook can already have accepted this target. Never write a stale observation on replay.
   const current = yield* readAgreement(ctx, tx, binding.stripeSubscriptionId);
-  const result = yield* acceptUpgrade(ctx, tx, terms.source, terms.target, observation, evidence);
+  const result = yield* acceptUpgrade(ctx, tx, terms, observation, evidence);
   if (result.outcome === "alreadyActive") {
     if (startInvoiceId && current?.stripeInvoiceId !== startInvoiceId)
       return yield* new SubscriptionUnknown();

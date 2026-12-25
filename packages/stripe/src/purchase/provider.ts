@@ -33,7 +33,12 @@ import {
   PaymentMismatch,
   PaymentReferenceConflict,
 } from "./verification.ts";
-import type { PaymentReferences, PaymentSource, StripePayment } from "./verification.ts";
+import type {
+  PaymentClaim,
+  PaymentReferences,
+  PaymentSource,
+  StripePayment,
+} from "./verification.ts";
 
 export function purchaseProvider(
   ctx: StripeContext,
@@ -146,16 +151,16 @@ const verifyEvent = Effect.fnUntraced(function* (
   return yield* paymentEvidence(ctx, original, resource);
 });
 
-function readEventPayment({ db, tables }: StripeContext, source: PaymentSource) {
+function readEventPayment({ db, tables }: StripeContext, claim: PaymentClaim) {
   return billingTransaction(db, (tx) =>
     Effect.gen(function* () {
-      const purchaseId = yield* resolvePurchaseId(tx, tables, source, source.purchaseId);
+      const purchaseId = yield* resolvePurchaseId(tx, tables, claim, claim.purchaseId);
       if (!purchaseId) return;
       const row = yield* readPurchaseReservation(tx, tables, purchaseId);
-      if (Option.isNone(row) || (row.value.route === "direct" && source.sessionId))
-        return yield* conflict(source, purchaseId);
+      if (Option.isNone(row) || (row.value.route === "direct" && claim.sessionId))
+        return yield* conflict(claim, purchaseId);
       const terms = yield* purchaseTerms(tx, tables, row.value);
-      return yield* readPurchasePayment(tx, tables, terms, source);
+      return yield* readPurchasePayment(tx, tables, terms, claim);
     }),
   );
 }
@@ -184,8 +189,8 @@ const readPurchasePayment = Effect.fnUntraced(function* (
   const payment = {
     terms,
     customerRef: mapping.value.providerId,
-    sessionId: stored?.stripeCheckoutSessionId ?? undefined,
-    intentId: stored?.stripePaymentIntentId ?? undefined,
+    sessionId: stored?.sessionId,
+    intentId: stored?.intentId,
   };
   if (terms.route !== "hosted") return payment;
   const prices = yield* readPriceMappings(tx, tables, terms.planVersionId);
@@ -225,34 +230,19 @@ const recordPaymentReferences = Effect.fnUntraced(function* (
   preserveReferences: boolean,
 ) {
   const current = yield* readBinding(tx, tables, purchaseId, links);
-  const { sessionId, intentId } = links;
-  const stripeCheckoutSessionId = current?.stripeCheckoutSessionId ?? sessionId ?? null;
-  const stripePaymentIntentId = current?.stripePaymentIntentId ?? intentId ?? null;
-  if (!stripeCheckoutSessionId && !stripePaymentIntentId) return yield* conflict(links, purchaseId);
-  yield* resolvePurchaseId(
-    tx,
-    tables,
-    {
-      sessionId: stripeCheckoutSessionId ?? undefined,
-      intentId: stripePaymentIntentId ?? undefined,
-    },
-    purchaseId,
-  );
+  const sessionId = current?.sessionId ?? links.sessionId;
+  const intentId = current?.intentId ?? links.intentId;
+  if (!sessionId && !intentId) return yield* conflict(links, purchaseId);
+  yield* resolvePurchaseId(tx, tables, { sessionId, intentId }, purchaseId);
   if (preserveReferences) return;
+  const values = {
+    stripeCheckoutSessionId: sessionId ?? null,
+    stripePaymentIntentId: intentId ?? null,
+  };
   if (!current) {
-    yield* tx.insert(tables.synza_stripe_purchase, {
-      purchaseId,
-      stripeCheckoutSessionId,
-      stripePaymentIntentId,
-    });
-  } else if (
-    current.stripeCheckoutSessionId !== stripeCheckoutSessionId ||
-    current.stripePaymentIntentId !== stripePaymentIntentId
-  ) {
-    yield* tx.update(tables.synza_stripe_purchase, current.id, {
-      stripeCheckoutSessionId,
-      stripePaymentIntentId,
-    });
+    yield* tx.insert(tables.synza_stripe_purchase, { purchaseId, ...values });
+  } else if (current.sessionId !== sessionId || current.intentId !== intentId) {
+    yield* tx.update(tables.synza_stripe_purchase, current.id, values);
   }
 });
 
@@ -264,17 +254,17 @@ const readBinding = Effect.fnUntraced(function* (
   incoming: PaymentReferences = {},
 ) {
   const rows = yield* tx.all(tables.synza_stripe_purchase.where({ purchaseId }).limit(2));
-  const current = rows[0];
-  const { sessionId, intentId } = incoming;
+  const row = rows[0];
+  if (!row) return;
+  const sessionId = row.stripeCheckoutSessionId ?? undefined;
+  const intentId = row.stripePaymentIntentId ?? undefined;
   if (
     rows.length > 1 ||
-    (current?.stripeCheckoutSessionId &&
-      sessionId &&
-      current.stripeCheckoutSessionId !== sessionId) ||
-    (current?.stripePaymentIntentId && intentId && current.stripePaymentIntentId !== intentId)
+    (sessionId && incoming.sessionId && sessionId !== incoming.sessionId) ||
+    (intentId && incoming.intentId && intentId !== incoming.intentId)
   )
     return yield* conflict(incoming, purchaseId);
-  return current;
+  return { id: row.id, sessionId, intentId };
 });
 
 // @lat: [[stripe#Operation identity and correlation]]

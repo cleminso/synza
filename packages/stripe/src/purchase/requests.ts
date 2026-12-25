@@ -40,7 +40,7 @@ export const createPayment = Effect.fnUntraced(function* (
     });
     if (session?.object !== "checkout.session" || !validId(session.id))
       return yield* new PaymentDispatchUnknown({ purchaseId });
-    return { session, sessionId: session.id };
+    return { session };
   }
 
   // @lat: [[stripe#Payment route selection]]
@@ -69,7 +69,7 @@ export const createPayment = Effect.fnUntraced(function* (
   });
   if (intent?.object !== "payment_intent" || !validId(intent.id))
     return yield* new PaymentDispatchUnknown({ purchaseId });
-  return { intent, intentId: intent.id };
+  return { intent };
 });
 
 export function retrieveIntent(client: Stripe, intentId: string) {

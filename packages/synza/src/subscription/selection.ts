@@ -172,7 +172,7 @@ export const decide = Effect.fnUntraced(function* <A, E>(
   if (existing && named === paid && existing.planVersionId !== paid.planVersionId)
     return yield* conflict;
   const mappings = changeMappings(ctx.provider.catalog.mappings);
-  const sourcePrice = yield* retainedPrice(tx, paid, mappings);
+  const source = { row: paid, price: yield* retainedPrice(tx, paid, mappings) };
   const samePlan = paid.planVersion.planId === planId;
   let target: RecurringPrice;
   if (existing) target = yield* retainedPrice(tx, existing, mappings);
@@ -187,23 +187,27 @@ export const decide = Effect.fnUntraced(function* <A, E>(
   const immediate = existing
     ? existing.timing === "immediate" && existing.phase === "pending"
     : !samePlan &&
-      sameCycle(sourcePrice, target) &&
-      BigInt(target.amountCents) > BigInt(sourcePrice.amountCents);
+      sameCycle(source.price, target) &&
+      BigInt(target.amountCents) > BigInt(source.price.amountCents);
+  const selection = existing
+    ? ({ continuing: true, source, target: { row: existing, price: target } } as const)
+    : ({ continuing: false, source, target } as const);
   if (immediate) {
     if (scheduled || (!existing && paid.accessEndsAt)) return yield* conflict;
-    return { kind: "upgrade", source: paid, sourcePrice, target, pending } as const;
+    return { kind: "upgrade", ...selection } as const;
   }
-  const prior = !existing && position.paidChange;
-  return {
+  const schedule = {
     kind: "schedule",
-    source: paid,
-    sourcePrice,
-    target,
     previousId: scheduled?.id,
-    prior: prior ? { row: prior, price: yield* retainedPrice(tx, prior, mappings) } : undefined,
-    existing,
     withdrawsIntent: !!(paid.accessEndsAt || (scheduled && scheduled !== existing)),
   } as const;
+  if (selection.continuing) return { ...schedule, ...selection };
+  const prior = position.paidChange;
+  return {
+    ...schedule,
+    ...selection,
+    prior: prior ? { row: prior, price: yield* retainedPrice(tx, prior, mappings) } : undefined,
+  };
 });
 
 function bindVersion(identity: Admission, versionId: string) {

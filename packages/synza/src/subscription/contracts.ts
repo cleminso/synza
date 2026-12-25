@@ -7,7 +7,7 @@ import type { RecurringPrice } from "#catalog/offers.ts";
 import type { SynzaCustomer, SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
 import type { PaymentAction } from "#setup/provider.ts";
 
-import type { PricedSubscription, VersionedSubscription } from "./terms.ts";
+import type { Change, PricedSubscription, VersionedSubscription } from "./terms.ts";
 
 // @lat: [[subscription#New subscriptions#Billing cycle selection]]
 const fields = {
@@ -147,20 +147,22 @@ export type StartProvider<A, E> = (
   destinations: CheckoutDestinations | undefined,
 ) => Effect.Effect<PaymentOutcome<A, E>, E>;
 
+export interface NewChange {
+  readonly source: PricedSubscription;
+  readonly target: RecurringPrice;
+}
+
+type Continuing = Change & { readonly continuing: true };
+
 export type UpgradeProvider<A, E> = (
-  source: VersionedSubscription,
-  sourcePrice: RecurringPrice,
-  target: RecurringPrice,
-  pending: VersionedSubscription | undefined,
+  selection: Continuing | (NewChange & { readonly continuing: false }),
 ) => Effect.Effect<UpgradeOutcome<A, E>, E>;
 
 export type ChangeProvider<E> = (
-  source: VersionedSubscription,
-  sourcePrice: RecurringPrice,
-  target: RecurringPrice,
-  previousId: string | undefined,
-  prior: PricedSubscription | undefined,
-  existing: VersionedSubscription | undefined,
+  selection: { readonly previousId: string | undefined } & (
+    | Continuing
+    | (NewChange & { readonly continuing: false; readonly prior: PricedSubscription | undefined })
+  ),
 ) => Effect.Effect<RenewalResult<E>, E>;
 
 export type EndProvider<E> = (request: EndRequest) => Effect.Effect<RenewalResult<E>, E>;

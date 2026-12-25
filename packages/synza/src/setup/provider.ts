@@ -105,6 +105,7 @@ export type {
   PaymentInteraction,
   UpgradeProvider,
   ChangeProvider,
+  NewChange,
   EndRequest,
   EndProvider,
   RenewalResult,
@@ -112,6 +113,7 @@ export type {
 export {
   resolveTerms,
   resolveChange,
+  type Change,
   resolveScheduledChange,
   commercialFields,
   type SubscriptionWithVersion,

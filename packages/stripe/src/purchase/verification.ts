@@ -39,7 +39,7 @@ export const verifyPayment = Effect.fnUntraced(function* (
     return { intentId: intent.id, state };
   }
   const { session } = source;
-  if (!isSession(session) || !validId(session.id) || session.id !== sessionId)
+  if (!session || !isSession(session) || !validId(session.id) || session.id !== sessionId)
     return yield* mismatch(payment, "Checkout Session");
   const linked = referenceId(session.payment_intent);
   if (session.payment_intent != null && !validId(linked))
@@ -50,7 +50,7 @@ export const verifyPayment = Effect.fnUntraced(function* (
     );
   if ((intentId && intentId !== linked) || (source.intent && source.intent.id !== intentId))
     return yield* conflict(links, purchaseId);
-  const intent = yield* verifySessionOwner(payment, session, source.intent);
+  const intent = yield* verifySessionOwner(payment, source, linked);
   const state = yield* sessionOutcome(client, payment, session, intent);
   return { sessionId: session.id, intentId: linked, state };
 });
@@ -116,13 +116,13 @@ const verifyIntent = Effect.fnUntraced(function* (payment: StripePayment, intent
 // @lat: [[stripe#Verification by operation#Purchase payments]]
 const verifySessionOwner = Effect.fnUntraced(function* (
   payment: StripePayment,
-  session: Session,
-  incoming?: Intent,
+  source: Extract<PaymentSource, { session: Session }>,
+  linked: string | undefined,
 ) {
   const { purchaseId, currency } = payment.terms;
+  const { session, intent: incoming } = source;
   const reference = session.client_reference_id;
-  const linked = referenceId(session.payment_intent);
-  const expanded = yield* expandedIntent(session);
+  const expanded = "expanded" in source ? source.expanded : yield* expandedIntent(session);
   if (session.mode !== "payment") return yield* mismatch(payment, "mode");
   if (referenceId(session.customer) !== payment.customerRef)
     return yield* mismatch(payment, "customer");
@@ -134,7 +134,7 @@ const verifySessionOwner = Effect.fnUntraced(function* (
     expanded?.metadata?.synza_purchase_id === purchaseId;
   if (reference !== purchaseId && !(reference == null && attributed))
     return yield* mismatch(payment, "Checkout Session purchase reference");
-  if (incoming && incoming !== expanded && !compatibleIntent(session, incoming))
+  if (incoming && !compatibleIntent(session, incoming))
     return yield* invalidResponse(session.id, "payment_intent");
   for (const claim of [
     incoming?.metadata?.synza_purchase_id,
@@ -230,7 +230,7 @@ export function signedPurchaseReference(
   kind: "payment_intent" | "checkout.session",
   resourceId: string,
   input: unknown,
-): PaymentSource | undefined {
+): PaymentClaim | undefined {
   if (
     !Predicate.isObject(input) ||
     input.object !== kind ||
@@ -306,7 +306,7 @@ const resolveSessionEvidence = Effect.fnUntraced(function* (
       : session;
   if (
     !compatibleIntent(original, signed) ||
-    (source.intent && contradictsIntent(signed, source.intent))
+    (source.expanded && contradictsIntent(signed, source.expanded))
   )
     return yield* invalidResponse(resourceId, "payment_intent");
   const claim = signed.metadata?.synza_purchase_id;
@@ -411,14 +411,14 @@ const expandedIntent = Effect.fnUntraced(function* (session: Session) {
 });
 
 export const sessionEvidence = Effect.fnUntraced(function* (session: Session) {
-  const intent = yield* expandedIntent(session);
+  const expanded = yield* expandedIntent(session);
   const links = { sessionId: session.id, intentId: referenceId(session.payment_intent) };
-  const claim = intent?.metadata?.synza_purchase_id;
+  const claim = expanded?.metadata?.synza_purchase_id;
   const purchaseId = session.client_reference_id ?? claim;
   if (purchaseId !== undefined && !isPurchaseId(purchaseId))
     return yield* new PaymentReferenceConflict({ reason: "Invalid", links });
   if (claim !== undefined && claim !== purchaseId) return yield* conflict(links, purchaseId);
-  return { ...links, session, intent, purchaseId } satisfies PaymentSource;
+  return { ...links, session, expanded, purchaseId } satisfies PaymentSource;
 });
 
 export function isInvoiceCancellation(intent: Intent) {
@@ -507,11 +507,19 @@ export type StripePayment = PaymentReferences & {
   readonly priceId?: string | undefined;
 };
 
-export type PaymentSource = PaymentReferences & {
+export type PaymentClaim = PaymentReferences & {
   readonly purchaseId?: string | undefined;
-  readonly intent?: Intent | undefined;
-  readonly session?: Session | undefined;
 };
+
+export type PaymentSource = PaymentClaim &
+  (
+    | { readonly intent: Intent; readonly session?: undefined; readonly expanded?: undefined }
+    | {
+        readonly session: Session;
+        readonly expanded?: Intent | undefined;
+        readonly intent?: Intent | undefined;
+      }
+  );
 
 export class PaymentMismatch extends Data.TaggedError("PaymentMismatch")<{
   purchaseId: string;

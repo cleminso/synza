@@ -94,6 +94,8 @@ export const resolveChange = Effect.fnUntraced(function* (
   return { source, target };
 });
 
+export type Change = Effect.Success<ReturnType<typeof resolveChange>>;
+
 // @lat: [[subscription#Pending payments and unknown outcomes]]
 export const resolveTerms = Effect.fnUntraced(function* (
   { tables, mappings }: TermsContext,
