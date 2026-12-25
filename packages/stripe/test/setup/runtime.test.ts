@@ -118,6 +118,32 @@ it("stops a pending host acquisition without waiting for the host promise", asyn
 });
 
 // @lat: [[runtime#Storage support and compatibility]]
+it.each(["memory", "host"] as const)(
+  "rejects a provider that joins Subscriptions to the wrong Customer column (%s)",
+  async (mode) => {
+    // Generated relation types identify the target table, not the source UUID column.
+    const table = app.wasmSchema.synza_subscription;
+    const original = table.relations;
+    table.relations = {
+      ...original,
+      customer: { kind: "forward", table: "synza_customer", column: "planVersionId" },
+    };
+    const jazz = mode === "host" ? memory() : undefined;
+    const billing = createSynza({
+      ...options,
+      storage: jazz ? { type: "host", load: () => ({ jazz, app }) } : { type: "memory" },
+    });
+    try {
+      await expect(billing.ready()).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+    } finally {
+      table.relations = original;
+      await billing.close();
+      await jazz?.close();
+    }
+  },
+);
+
+// @lat: [[runtime#Storage support and compatibility]]
 it.each(["synza_customer", "synza_stripe_purchase"])(
   "rejects a missing %s permanently and leaves host Jazz open",
   async (table) => {

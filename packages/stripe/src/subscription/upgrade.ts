@@ -339,7 +339,12 @@ export const verifyUpgrade = Effect.fnUntraced(function* (
   // A release delivery can already have accepted this update before its response arrives.
   // Keep inconclusive Schedule evidence on the ordinary replacement replay path.
   const schedule = yield* Effect.result(
-    upgradeSchedule(ctx, binding, sub, kind === "end" ? verification.owned : undefined),
+    upgradeSchedule(ctx, binding, sub, kind === "end" ? verification.owned : undefined).pipe(
+      // @lat: [[webhookProcessing#Failure and continuation]]
+      Effect.mapError((error) =>
+        error._tag === "StripeReadFailed" ? error : unknownOutcome(error),
+      ),
+    ),
   );
   const application: AdjustmentEvidence["application"] =
     schedule._tag === "Failure"
@@ -353,7 +358,7 @@ export const verifyUpgrade = Effect.fnUntraced(function* (
             : "unknown";
   const adjustment =
     schedule._tag === "Failure"
-      ? Result.fail(unknownOutcome(schedule.failure))
+      ? Result.fail(schedule.failure)
       : application === "unknown"
         ? Result.fail(new SubscriptionUnknown())
         : yield* Effect.result(

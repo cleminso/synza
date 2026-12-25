@@ -304,6 +304,8 @@ The boundary alone does not end source access. Retain an ineligible applied targ
 
 An identical confirmed selection before its boundary needs no provider request when no mutation is unresolved. At or after the boundary, inconclusive application returns `OUTCOME_UNKNOWN`. Keep deliveries retryable. Preserve confirmed intent until replacement or withdrawal is verified.
 
+If replacement or withdrawal overlaps a repeat, report `scheduled` only if one authoritative decision confirmed the requested target and its agreement together. A later change does not invalidate that decision. Do not combine an earlier target with a successor's agreement.
+
 After verified application but before commercial activation, permit independently verified Cancel against the locally assigned Plan. Resume can clear that End only. Neither command withdraws the applied target. Reject competing changes and explicit Free selection. Preserve the cutoff on activation and apply normal [[subscription#Cancel and move to Free|termination and fallback]].
 
 ## Renewal and payment failure

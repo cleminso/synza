@@ -59,6 +59,63 @@ async function setup(source: "go" | "plus" = "go", offer = plusPlan) {
 
 const upgradePost = "POST /v1/subscriptions/sub_one";
 
+// @lat: [[subscription#Scheduled activation]]
+it.each(["withdrawal", "replacement"])(
+  "does not confirm a stale target when %s resolves during a repeat",
+  async (outcome) => {
+    const { billing, jazz, control, options, remote, event, calls, subscriptionState } =
+      await setup("plus");
+    expect(await billing.subscribe(annual)).toEqual(scheduled);
+    control.loseEdit = true;
+    await expect(billing.resume({ customerId: "org", planId: "plus" })).rejects.toMatchObject({
+      code: "OUTCOME_UNKNOWN",
+    });
+    control.loseEdit = false;
+    expect(await jazz.db.all(future)).toHaveLength(1);
+    let winner: Awaited<ReturnType<typeof subscriptionState>> | undefined;
+    const resolveWithdrawal = Effect.promise(async () => {
+      const response = await billing.handler(event("customer.subscription.updated", remote));
+      expect(response.status).toBe(204);
+      expect(await jazz.db.all(future)).toEqual([]);
+      if (outcome === "replacement") expect(await billing.subscribe(quarterly)).toEqual(scheduled);
+      winner = await subscriptionState();
+      calls.length = 0;
+    });
+    const repeatNotices: string[] = [];
+    const repeat = createSynza({
+      ...options,
+      plans: [...options.plans, plusPlan],
+      storage: { type: "host", load: () => ({ jazz, app }) },
+      on: {
+        "*": ({ event }) => {
+          repeatNotices.push(event.name);
+        },
+      },
+      provider: {
+        ...options.provider,
+        connect(...args) {
+          const connected = options.provider.connect(...args);
+          const scheduleChange = connected.subscription.scheduleChange;
+          if (!scheduleChange) throw Error("Expected Schedule support");
+          return {
+            ...connected,
+            subscription: {
+              ...connected.subscription,
+              scheduleChange: (selection) =>
+                Effect.andThen(resolveWithdrawal, scheduleChange(selection)),
+            },
+          };
+        },
+      },
+    });
+    onTestFinished(() => repeat.close());
+    await expect(repeat.subscribe(annual)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await subscriptionState()).toEqual(winner);
+    expect(calls).toEqual([]);
+    expect(repeatNotices).toEqual([]);
+  },
+);
+
 async function finalPhase() {
   const f = await setup("plus");
   const { billing, schedule, item, calls, notices } = f;
@@ -335,27 +392,57 @@ it("uses Subscription cancellation after detachment without a release event", as
 });
 
 // @lat: [[subscription#Renewal and payment failure]]
-it.each(["command", "delivery"])(
-  "keeps access loss when upgrade phase verification fails by %s",
-  async (path) => {
-    const { billing, remote, event, adjustment, schedule, writes, grants, jazz, notices } =
+it.each([
+  { path: "command", failure: "INVALID_EVIDENCE" },
+  { path: "delivery", failure: "INVALID_EVIDENCE" },
+  { path: "delivery and command", failure: "PROVIDER_READ" },
+])(
+  "preserves access loss on Upgrade Schedule failure: $path, $failure",
+  async ({ path, failure }) => {
+    const { billing, state, remote, event, adjustment, schedule, writes, grants, jazz, notices } =
       await finalPhase();
     const before = await grants();
     const payment = await billing.subscribe(plus);
     const send = () =>
       billing.handler(event("customer.subscription.updated", remote, "evt_restrict"));
+    const retrieve = state.schedule;
     remote.status = "unpaid";
-    schedule.phases[1].discounts.push("di_custom");
-    if (path === "delivery") expect((await send()).status).toBe(503);
-    else await expect(billing.subscribe(plus)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
-    expect((await billing.check(usage)).allowed).toBe(false);
+    if (failure === "PROVIDER_READ") {
+      state.schedule = async () =>
+        Response.json({ error: { type: "invalid_request_error" } }, { status: 400 });
+    } else schedule.phases[1].discounts.push("di_custom");
+
+    // @lat: [[webhookProcessing#Failure and continuation]]
+    const receipts = app.synza_stripe_webhook_event;
+    if (path !== "command") {
+      expect((await send()).status).toBe(503);
+      expect(await jazz.db.all(receipts)).toMatchObject([
+        { status: "failed", lastFailureCode: failure },
+      ]);
+      expect((await billing.check(usage)).allowed).toBe(false);
+    }
+    if (path !== "delivery") {
+      const error = await billing.subscribe(plus).catch((cause: unknown) => cause);
+      expect(error).toMatchObject({ code: "OUTCOME_UNKNOWN" });
+      expect(JSON.stringify(error)).not.toContain(schedule.id);
+      expect(privateCause(privateCause(error))).toMatchObject({
+        _tag: failure === "PROVIDER_READ" ? "StripeReadFailed" : "SubscriptionConflict",
+      });
+      expect((await billing.check(usage)).allowed).toBe(false);
+    }
     expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
       { replacementInvoiceId: adjustment.id, stripeSubscriptionScheduleId: schedule.id },
     ]);
     expect(notices).toEqual(["customer.updated"]);
     remote.status = "active";
+    state.schedule = retrieve;
     schedule.phases[1].discounts = [];
-    if (path === "delivery") expect((await send()).status).toBe(204);
+    if (path !== "command") {
+      expect((await send()).status).toBe(204);
+      expect(await jazz.db.all(receipts)).toMatchObject([
+        { status: "processed", attemptCount: 2, lastFailureCode: null },
+      ]);
+    }
     expect(await billing.subscribe(plus)).toEqual(payment);
     expect(await grants()).toEqual(before);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
@@ -1774,13 +1861,14 @@ it("retains the private Schedule conflict when End response validation fails", a
   expect(writes()).toEqual([attach, edit, edit]);
   expect((await billing.check(usage)).allowed).toBe(false);
   expect(await jazz.db.all(future)).toEqual(before);
-  function privateCause(value: unknown) {
-    if (!Predicate.hasProperty(value, "cause") || !Redacted.isRedacted(value.cause))
-      throw Error("Missing private cause");
-    return Redacted.value(value.cause);
-  }
   expect(privateCause(privateCause(error))).toMatchObject({ _tag: "SubscriptionConflict" });
 });
+
+function privateCause(value: unknown) {
+  if (!Predicate.hasProperty(value, "cause") || !Redacted.isRedacted(value.cause))
+    throw Error("Missing private cause");
+  return Redacted.value(value.cause);
+}
 
 // @lat: [[subscription#Pending payments and unknown outcomes]]
 it.each(["Change", "Resume"])(

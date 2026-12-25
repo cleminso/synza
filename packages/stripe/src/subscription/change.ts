@@ -57,16 +57,8 @@ export function changeProvider(ctx: StripeContext): ChangeProvider<StripeFailure
     const binding = yield* billingTransaction(ctx.db, (tx) =>
       readSchedule(ctx, tx, source, existing),
     );
+    if (binding === "scheduled") return { outcome: binding } as const;
     const existingBoundary = existing?.boundaryAt;
-    if (
-      existing &&
-      !binding.mutation &&
-      existing.id === selection.previousId &&
-      binding.stripeSubscriptionScheduleId &&
-      existingBoundary &&
-      existingBoundary > (yield* DateTime.nowAsDate)
-    )
-      return { outcome: "scheduled" } as const;
     const sub = yield* retrieveSubscription(ctx.stripe, binding.stripeSubscriptionId, "terms").pipe(
       Effect.mapError((error) => (existing ? unknownOutcome(error) : error)),
     );
@@ -163,6 +155,27 @@ const readSchedule = Effect.fnUntraced(function* (
   const mutation = binding.mutation;
   if (mutation && (mutation.action !== "schedule" || mutation.selectionId !== existing?.id))
     return yield* new SubscriptionUnknown();
+  // @lat: [[subscription#Scheduled activation]]
+  if (
+    existing?.phase === "scheduled" &&
+    !mutation &&
+    binding.stripeSubscriptionScheduleId &&
+    existing.boundaryAt &&
+    existing.boundaryAt > (yield* DateTime.nowAsDate)
+  ) {
+    const target = yield* tx.one(
+      ctx.tables.synza_subscription
+        .where({
+          id: existing.id,
+          sourceAssignmentId: source.id,
+          phase: "scheduled",
+          boundaryAt: existing.boundaryAt,
+        })
+        .select("id"),
+    );
+    if (Option.isNone(target)) return yield* new SubscriptionConflict({ selectionId: existing.id });
+    return "scheduled" as const;
+  }
   return binding;
 });
 

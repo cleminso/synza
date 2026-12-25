@@ -13,17 +13,22 @@ type Storage = ResolvedOptions["storage"];
 // @lat: [[storage#Resource ownership and Effect bridges]]
 export const acquireStorage = Effect.fnUntraced(function* ({ storage, provider }: ResolvedOptions) {
   const { app, permissions } = provider;
+  // @lat: [[runtime#Storage support and compatibility]]
+  yield* Effect.tryPromise({
+    try: async () => {
+      const core = await import("#jazz/bindings/jazz.generated.ts");
+      if (!compatible(app, core.app)) throw new Error("Incompatible provider billing storage");
+    },
+    catch: internalError,
+  });
   if (storage.type === "host") {
-    const host = yield* Effect.tryPromise({
-      try: async () => storage.load(),
-      catch: internalError,
-    });
-    return yield* Effect.try({
-      try: () => {
-        const { jazz, app } = host;
-        if (typeof jazz.ready !== "function" || !compatible(app, provider.app))
-          throw new Error("Incompatible host billing storage");
-        return { jazz, app };
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const { jazz, app: host } = await storage.load();
+        if (typeof jazz.ready !== "function") throw new Error("Invalid host Jazz backend");
+        if (host === app) return { jazz, app };
+        if (!compatible(host, app)) throw new Error("Incompatible host billing storage");
+        return { jazz, app: host };
       },
       catch: internalError,
     });

@@ -200,12 +200,12 @@ const store = Effect.fnUntraced(function* (
   const ctx = context(db);
   yield* syncCatalog({ ...ctx, storage: { type: "memory", appId: "shop" }, destination: "shop" });
   yield* saveCustomer(db, app, { id: buyer.customerId });
-  const deliver = (
+  const secret = "whsec_shop";
+  const signedRequest = (
     id: string,
-    type = "payment_intent.succeeded",
-    options: { event?: Record<string, unknown>; signingSecret?: string; database?: JazzDb } = {},
+    type: string,
+    options: { event?: Record<string, unknown>; signingSecret?: string },
   ) => {
-    const secret = "whsec_shop";
     const object = type.startsWith("checkout.") ? shop.session : shop.intent;
     const body = JSON.stringify({
       id,
@@ -221,7 +221,18 @@ const store = Effect.fnUntraced(function* (
       payload: body,
       secret: options.signingSecret ?? secret,
     });
-    return webhookRequest(
+    return new Request("https://shop.test/synza/webhook", {
+      method: "POST",
+      headers: { "stripe-signature": signature },
+      body,
+    });
+  };
+  const deliver = (
+    id: string,
+    type = "payment_intent.succeeded",
+    options: { event?: Record<string, unknown>; signingSecret?: string; database?: JazzDb } = {},
+  ) =>
+    webhookRequest(
       {
         tables: app,
         stripe: client,
@@ -230,15 +241,12 @@ const store = Effect.fnUntraced(function* (
         catalog,
       },
       { secret, livemode: false, account: "acct_shop" },
-      new Request("https://shop.test/synza/webhook", {
-        method: "POST",
-        headers: { "stripe-signature": signature },
-        body,
-      }),
+      signedRequest(id, type, options),
       () => Effect.void,
     );
-  };
   return {
+    signedRequest,
+    plans,
     context,
     connect,
     purchase: (input: PurchaseInput) => purchase(ctx, input),
@@ -1423,7 +1431,7 @@ it.effect(
 );
 
 // @lat: [[webhookProcessing#Failure and continuation]]
-it.effect("a lost verdict does not record failure or delay redelivery", () =>
+it.effect("a lost initial receipt lookup verdict does not record failure or delay redelivery", () =>
   Effect.gen(function* () {
     const { purchase, shop, deliver, db, receipts, access, activity } = yield* store();
     yield* purchase(buy);
@@ -1457,6 +1465,109 @@ it.effect("a lost verdict does not record failure or delay redelivery", () =>
     assert.deepStrictEqual(balance, { remaining: 1000n });
     const events = yield* activity;
     assert.lengthOf(events, 1);
+  }),
+);
+
+// @lat: [[webhookProcessing#Receipt and effect acceptance]]
+it.effect("HTTP redelivery preserves consumption after a lost settlement verdict", () =>
+  Effect.gen(function* () {
+    const jazz = yield* Effect.acquireRelease(
+      Effect.sync(() => createJazz({ app, permissions, store: memory() })),
+      (j) => Effect.promise(() => j.close()),
+    );
+    yield* Effect.promise(() => jazz.ready());
+    const db = Jazz.fromDb(jazz.db);
+    const { shop, connect, purchase, plans, signedRequest, receipts, activity, access, spend } =
+      yield* store(undefined, 2, db);
+    const { purchaseId } = yield* purchase(checkout);
+    const eventId = "evt_lost_settlement";
+    const object = {
+      ...shop.session,
+      status: "complete",
+      payment_status: "paid",
+      payment_intent: shop.intent.id,
+      line_items: shop.items,
+    };
+    const provider = stripe({
+      client: connect(),
+      account: "acct_shop",
+      livemode: false,
+      webhookSecret: "whsec_shop",
+    });
+    let lost = false;
+    const purchases = db.all(app.synza_purchase);
+    const loseCompletionVerdict = Effect.gen(function* () {
+      if (lost) return;
+      const [receipt] = yield* receipts;
+      if (receipt?.stripeEventId !== eventId || receipt.status !== "processed") return;
+      const [payment] = yield* purchases;
+      if (payment?.id !== purchaseId || !payment.acceptedAt) return;
+      lost = true;
+      return yield* new JazzError({ operation: "serializableTransaction", cause: "lost" });
+    });
+    const database: JazzDb = {
+      ...db,
+      serializableTransaction: (body) =>
+        db.serializableTransaction(body).pipe(Effect.tap(() => loseCompletionVerdict)),
+    };
+    const notices: string[] = [];
+    const billing = yield* createSynza({
+      storage: { type: "host", load: () => ({ jazz, app }) },
+      plans,
+      on: {
+        "*": ({ event }) => {
+          notices.push(event.name);
+        },
+      },
+      provider: {
+        ...provider,
+        connect: (_, tables, catalog) => provider.connect(database, tables, catalog),
+      },
+    });
+    const send = () =>
+      billing.handler(
+        signedRequest(eventId, "checkout.session.completed", { event: { data: { object } } }),
+      );
+    const before = shop.requests;
+    const response = yield* send();
+    assert.isTrue(lost);
+    assert.strictEqual(response.status, 503);
+    assert.deepInclude(yield* Effect.promise(() => response.json()), { code: "OUTCOME_UNKNOWN" });
+    const accepted = yield* purchases;
+    const bindings = yield* db.all(app.synza_stripe_purchase);
+    assert.lengthOf(bindings, 1);
+    assert.deepInclude(bindings[0], {
+      purchaseId,
+      stripeCheckoutSessionId: shop.session.id,
+      stripePaymentIntentId: shop.intent.id,
+    });
+    const completed = yield* receipts;
+    assert.lengthOf(completed, 1);
+    assert.deepInclude(completed[0], {
+      status: "processed",
+      attemptCount: 1,
+      lastFailureCode: null,
+    });
+    const events = yield* activity;
+    assert.lengthOf(events, 1);
+    assert.strictEqual(events[0].purchaseId, purchaseId);
+    assert.deepStrictEqual(yield* spend, { success: true, consumed: 30n });
+    assert.deepStrictEqual((yield* access).balance, { remaining: 970n });
+    const grants = yield* db.all(app.synza_entitlement);
+    assert.lengthOf(grants, 1);
+    assert.strictEqual(grants[0].purchaseId, purchaseId);
+    assert.strictEqual((yield* send()).status, 204);
+    assert.deepStrictEqual(yield* purchases, accepted);
+    assert.deepStrictEqual(yield* db.all(app.synza_stripe_purchase), bindings);
+    assert.deepStrictEqual(yield* receipts, completed);
+    assert.deepStrictEqual(yield* activity, events);
+    assert.isEmpty(
+      yield* db.all(app.synza_activity_log.where({ kind: "webhook.processing_failed" })),
+    );
+    assert.deepStrictEqual(yield* db.all(app.synza_entitlement), grants);
+    assert.deepStrictEqual((yield* access).balance, { remaining: 970n });
+    assert.isEmpty(notices);
+    assert.strictEqual(shop.requests, before);
   }),
 );
 
