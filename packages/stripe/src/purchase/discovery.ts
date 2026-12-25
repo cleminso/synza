@@ -8,7 +8,6 @@ import { id, invalidResponse, read, referenceId, validId, validPage } from "#set
 import { retrieveIntent, retrieveSession } from "./requests.ts";
 import {
   conflict,
-  isDelayedSession,
   isInvoiceCancellation,
   isIntent,
   isPurchaseId,
@@ -52,12 +51,6 @@ export const resolvePaymentResource = Effect.fnUntraced(function* (
         intentId ? { intentId } : { purchaseId, customer: payment.customerRef },
       );
   if (!session) return yield* new PaymentNotLocated({ purchaseId });
-  // Only continuation needs to distinguish a failed delayed payment from processing.
-  if (!source && isDelayedSession(session) && validId(session.payment_intent)) {
-    const intent = yield* retrieveIntent(client, session.payment_intent);
-    if (!isIntent(intent)) return yield* invalidResponse(session.id, "payment_intent");
-    return { session, sessionId, intent, intentId };
-  }
   return { ...source, session, sessionId, intentId };
 });
 

@@ -1,5 +1,5 @@
 /* Verify Stripe payment evidence against the original Purchase and its retained links. */
-import { Data, Effect, Predicate, Schema } from "effect";
+import { Data, Effect, Predicate, Result, Schema } from "effect";
 import type Stripe from "stripe";
 
 import type { PaymentState, PurchaseTerms, StripeAuthenticationAction } from "synza/provider";
@@ -10,10 +10,12 @@ import { invalidResponse, paymentUrl, referenceId, validId } from "#setup/read.t
 import { retrieveIntent, retrieveSession, retrieveItems } from "./requests.ts";
 
 // @lat: [[stripe#Verification by operation#Purchase payments]]
+// Contradictions fail verification. An unavailable outcome does not erase ownership.
 export const verifyPayment = Effect.fnUntraced(function* (
   client: Stripe,
   payment: StripePayment,
   source: PaymentSource,
+  continuing: boolean,
 ) {
   const { purchaseId, route } = payment.terms;
   const intentId = source.intentId ?? source.intent?.id ?? payment.intentId;
@@ -33,7 +35,7 @@ export const verifyPayment = Effect.fnUntraced(function* (
   if (route === "direct") {
     if (sessionId) return yield* conflict(links, purchaseId);
     const { intent } = source;
-    if (!isIntent(intent) || !validId(intent.id) || intent.id !== intentId)
+    if (!isIntentPayment(intent) || !validId(intent.id) || intent.id !== intentId)
       return yield* mismatch(payment, "PaymentIntent");
     const state = yield* verifyIntent(payment, intent);
     return { intentId: intent.id, state };
@@ -42,17 +44,11 @@ export const verifyPayment = Effect.fnUntraced(function* (
   if (!session || !isSession(session) || !validId(session.id) || session.id !== sessionId)
     return yield* mismatch(payment, "Checkout Session");
   const linked = referenceId(session.payment_intent);
-  if (session.payment_intent != null && !validId(linked))
-    return yield* mismatch(
-      payment,
-      "payment_intent",
-      invalidResponse(session.id, "payment_intent"),
-    );
   if ((intentId && intentId !== linked) || (source.intent && source.intent.id !== intentId))
     return yield* conflict(links, purchaseId);
   const intent = yield* verifySessionOwner(payment, source, linked);
-  const state = yield* sessionOutcome(client, payment, session, intent);
-  return { sessionId: session.id, intentId: linked, state };
+  const state = yield* sessionOutcome(client, payment, session, intent, continuing);
+  return { sessionId: session.id, intentId: validId(linked) ? linked : undefined, state };
 });
 
 // @lat: [[stripe#Operation identity and correlation]]
@@ -74,9 +70,9 @@ export const resolveEventEvidence = Effect.fnUntraced(function* (
     : resolveSessionEvidence(client, resourceId, input);
 });
 
-const required = { status: "payment_required" } as const;
-const settled = { status: "settled" } as const;
-const pending = { status: "pending" } as const;
+const required = Result.succeed({ status: "payment_required" } as const);
+const settled = Result.succeed({ status: "settled" } as const);
+const pending = Result.succeed({ status: "pending" } as const);
 
 const verifyIntent = Effect.fnUntraced(function* (payment: StripePayment, intent: Intent) {
   const { purchaseId, currency, amount, interaction } = payment.terms;
@@ -88,10 +84,11 @@ const verifyIntent = Effect.fnUntraced(function* (payment: StripePayment, intent
     return yield* mismatch(payment, "customer");
   if (intent.currency !== currency) return yield* mismatch(payment, "currency");
   if (BigInt(intent.amount) !== amount) return yield* mismatch(payment, "amount");
+  if (intent.status === "succeeded" && BigInt(intent.amount_received) !== amount)
+    return yield* mismatch(payment, "amount_received");
+  if (!hasValidAction(intent)) return Result.fail(mismatch(payment, "next_action"));
   switch (intent.status) {
     case "succeeded":
-      if (BigInt(intent.amount_received) !== amount)
-        return yield* mismatch(payment, "amount_received");
       return settled;
     case "processing":
     case "requires_capture":
@@ -100,9 +97,9 @@ const verifyIntent = Effect.fnUntraced(function* (payment: StripePayment, intent
       // @lat: [[stripe#Payment route selection]]
       if (interaction === "unattended") return required;
       const action = authenticationAction(intent);
-      if (action === "invalidSecret") return yield* mismatch(payment, "client_secret");
+      if (action === "invalidSecret") return Result.fail(mismatch(payment, "client_secret"));
       if (!action) return required;
-      return { status: "authentication", action } as const;
+      return Result.succeed({ status: "authentication", action } as const);
     }
     case "canceled":
     case "requires_payment_method":
@@ -122,11 +119,15 @@ const verifySessionOwner = Effect.fnUntraced(function* (
   const { purchaseId, currency } = payment.terms;
   const { session, intent: incoming } = source;
   const reference = session.client_reference_id;
-  const expanded = "expanded" in source ? source.expanded : yield* expandedIntent(session);
   if (session.mode !== "payment") return yield* mismatch(payment, "mode");
   if (referenceId(session.customer) !== payment.customerRef)
     return yield* mismatch(payment, "customer");
   if (session.currency !== currency) return yield* mismatch(payment, "currency");
+  // An unreadable link supplies no ownership evidence. Never ignore expanded claims.
+  const link = session.payment_intent;
+  if (Predicate.isObject(link) && !compatibleIntent(session, link, purchaseId))
+    return yield* invalidResponse(session.id, "payment_intent");
+  const expanded = source.expanded ?? (validId(linked) && isIntent(link) ? link : undefined);
   const attributed =
     payment.sessionId === session.id ||
     (linked !== undefined && payment.intentId === linked) ||
@@ -150,59 +151,81 @@ const sessionOutcome = Effect.fnUntraced(function* (
   client: Stripe,
   payment: StripePayment,
   session: Session,
-  intent?: Intent,
+  intent: Intent | undefined,
+  continuing: boolean,
 ) {
+  const link = session.payment_intent;
+  if (session.line_items !== undefined && !(yield* verifyItems(session.line_items, payment)))
+    return Result.fail(mismatch(payment, "line_items"));
+  if (link != null && !validId(link) && (!isIntent(link) || !validId(link.id)))
+    return Result.fail(invalidResponse(session.id, "payment_intent"));
   if (session.amount_total === null) return yield* mismatch(payment, "amount_total");
   if (session.status === "expired") return required;
-  if (isDelayedSession(session))
+  if (session.status === "complete" && session.payment_status === "unpaid") {
+    // Only continuation needs to distinguish delayed failure from processing.
+    if (continuing && validId(link)) {
+      const read = yield* Effect.result(retrieveIntent(client, link));
+      if (read._tag === "Failure") return Result.fail(read.failure);
+      const current = read.success;
+      if (
+        Predicate.isObject(current) &&
+        !compatibleIntent(session, current, payment.terms.purchaseId)
+      )
+        return yield* invalidResponse(session.id, "payment_intent");
+      if (!isIntent(current) || !validId(current.id))
+        return Result.fail(invalidResponse(session.id, "payment_intent"));
+      intent = current;
+    }
     return intent?.status === "requires_payment_method" || intent?.status === "canceled"
       ? required
       : pending;
-  if (session.status === "open" && session.payment_status === "unpaid") {
+  }
+  let state: PaymentState<StripeAuthenticationAction>;
+  if (isPaidSession(session)) {
+    state = { status: "settled" };
+  } else if (session.status === "open" && session.payment_status === "unpaid") {
     const url = paymentUrl(session.url);
     if (!url || typeof session.success_url !== "string" || typeof session.cancel_url !== "string")
       return required;
-    yield* verifyItems(client, session, payment);
-    return {
+    state = {
       status: "checkout",
       url,
       destinations: { successUrl: session.success_url, cancelUrl: session.cancel_url },
-    } satisfies PaymentState<StripeAuthenticationAction>;
+    };
+  } else return yield* mismatch(payment, "payment_status");
+  if (session.line_items === undefined) {
+    const read = yield* Effect.result(retrieveItems(client, session.id));
+    if (read._tag === "Failure") return Result.fail(read.failure);
+    if (!(yield* verifyItems(read.success, payment)))
+      return Result.fail(mismatch(payment, "line_items"));
   }
-  if (!isPaidSession(session)) return yield* mismatch(payment, "payment_status");
-  yield* verifyItems(client, session, payment);
-  return settled;
+  return Result.succeed(state);
 });
 
-const verifyItems = Effect.fnUntraced(function* (
-  client: Stripe,
-  session: Session,
-  payment: StripePayment,
-) {
+const verifyItems = Effect.fnUntraced(function* (items: unknown, payment: StripePayment) {
   const {
     priceId,
     terms: { currency, quantity },
   } = payment;
-  const items =
-    session.line_items === undefined
-      ? yield* retrieveItems(client, session.id)
-      : session.line_items;
-  if (!isItems(items) || items.has_more || items.data.length !== 1)
+  if (!Predicate.isObject(items)) return false;
+  if (items.has_more === true || (Array.isArray(items.data) && items.data.length !== 1))
     return yield* mismatch(payment, "line_items");
+  if (!Array.isArray(items.data) || !Predicate.isObject(items.data[0])) return false;
   const item = items.data[0];
+  const price = Predicate.isObject(item.price) ? item.price : undefined;
   if (
     !validId(priceId) ||
-    item.price.id !== priceId ||
-    item.price.currency !== currency ||
-    item.currency !== currency ||
-    BigInt(item.quantity) !== quantity
+    (price?.id !== undefined && price.id !== priceId) ||
+    (price?.currency !== undefined && price.currency !== currency) ||
+    (item.currency !== undefined && item.currency !== currency) ||
+    (item.quantity !== undefined &&
+      (typeof item.quantity !== "number" ||
+        !Number.isSafeInteger(item.quantity) ||
+        BigInt(item.quantity) !== quantity))
   )
     return yield* mismatch(payment, "line_items");
+  return isItems(items);
 });
-
-export function isDelayedSession(session: Session) {
-  return session.status === "complete" && session.payment_status === "unpaid";
-}
 
 function isPaidSession(session: Session) {
   return (
@@ -213,15 +236,33 @@ function isPaidSession(session: Session) {
   );
 }
 
-function compatibleIntent(session: Session, intent: Intent) {
+function compatibleIntent(session: Session, input: Record<string, unknown>, purchaseId?: string) {
+  const { metadata, status, amount_received, cancellation_reason } = input;
   return (
-    intent.id === referenceId(session.payment_intent) &&
-    referenceId(intent.customer) === referenceId(session.customer) &&
-    intent.currency === session.currency &&
-    intent.amount === session.amount_total &&
-    !isInvoiceCancellation(intent) &&
+    (input.object === undefined || input.object === "payment_intent") &&
+    (!validId(input.id) || input.id === referenceId(session.payment_intent)) &&
+    !contradictsTerms(input, session.customer, session.currency, session.amount_total) &&
+    (purchaseId === undefined ||
+      metadata == null ||
+      (Predicate.isObject(metadata) &&
+        (metadata.synza_purchase_id === undefined || metadata.synza_purchase_id === purchaseId))) &&
+    !invoiceCancellationReason(cancellation_reason) &&
     (!isPaidSession(session) ||
-      (intent.status === "succeeded" && intent.amount_received === session.amount_total))
+      ((status === undefined || status === "succeeded") &&
+        (amount_received === undefined || amount_received === session.amount_total)))
+  );
+}
+
+function contradictsTerms(
+  input: Record<string, unknown>,
+  customer: unknown,
+  currency: string | null,
+  amount: number | null,
+) {
+  return (
+    (input.customer !== undefined && referenceId(input.customer) !== referenceId(customer)) ||
+    (input.currency !== undefined && input.currency !== currency) ||
+    (input.amount !== undefined && input.amount !== amount)
   );
 }
 
@@ -322,13 +363,7 @@ const resolveSessionEvidence = Effect.fnUntraced(function* (
 });
 
 function contradictsIntent(input: Record<string, unknown>, intent: Intent) {
-  if (
-    (input.customer !== undefined &&
-      referenceId(input.customer) !== referenceId(intent.customer)) ||
-    (input.amount !== undefined && input.amount !== intent.amount) ||
-    (input.currency !== undefined && input.currency !== intent.currency)
-  )
-    return true;
+  if (contradictsTerms(input, intent.customer, intent.currency, intent.amount)) return true;
 
   if (input.amount_received !== undefined && input.amount_received !== intent.amount_received) {
     if (input.amount_received !== 0 || !unfinished(input.status)) return true;
@@ -421,12 +456,10 @@ export const sessionEvidence = Effect.fnUntraced(function* (session: Session) {
   return { ...links, session, expanded, purchaseId } satisfies PaymentSource;
 });
 
+const invoiceCancellationReason = Schema.is(Schema.Literals(["void_invoice", "failed_invoice"]));
+
 export function isInvoiceCancellation(intent: Intent) {
-  return (
-    intent.status === "canceled" &&
-    (intent.cancellation_reason === "void_invoice" ||
-      intent.cancellation_reason === "failed_invoice")
-  );
+  return intent.status === "canceled" && invoiceCancellationReason(intent.cancellation_reason);
 }
 
 export function mismatch(payment: StripePayment, field: string, cause?: unknown) {
@@ -457,11 +490,19 @@ const intentSchema = Schema.Struct({
   status: Schema.String,
   metadata: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   cancellation_reason: Schema.optional(Schema.NullOr(Schema.String)),
-  next_action: Schema.optional(Schema.NullOr(Schema.Struct({ type: Schema.String }))),
+  next_action: Schema.optional(Schema.Unknown),
   client_secret: Schema.optional(Schema.Unknown),
 });
 type Intent = typeof intentSchema.Type;
-export const isIntent = Schema.is(intentSchema);
+const isIntentPayment = Schema.is(intentSchema);
+const hasValidAction = Schema.is(
+  Schema.Struct({
+    next_action: Schema.optional(Schema.NullOr(Schema.Struct({ type: Schema.String }))),
+  }),
+);
+export function isIntent(input: unknown): input is Intent {
+  return isIntentPayment(input) && hasValidAction(input);
+}
 
 const sessionSchema = Schema.Struct({
   object: Schema.Literal("checkout.session"),

@@ -78,7 +78,8 @@ export const acceptPayment = Effect.fnUntraced(function* <E>(
     planVersionId,
     recordedAt: acceptedAt,
     effectiveAt: acceptedAt,
-    details: { quantity: Number(quantity) },
+    // @lat: [[storage#Exact quantity representation]]
+    details: { quantity: quantity.toString() },
   });
   return true;
 });

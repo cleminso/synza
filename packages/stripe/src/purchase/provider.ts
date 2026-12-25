@@ -20,6 +20,7 @@ import { customerMapping } from "#customer/provider.ts";
 import { paymentRoute } from "#payment-method/route.ts";
 import type { RouteFailure } from "#payment-method/route.ts";
 import type { StripeContext } from "#setup/context.ts";
+import { withPrimaryFailure } from "#setup/error.ts";
 import { processWebhook } from "#webhook/processing.ts";
 import type { Delivery } from "#webhook/verification.ts";
 
@@ -30,7 +31,7 @@ import {
   verifyPayment,
   signedPurchaseReference,
   resolveEventEvidence,
-  PaymentMismatch,
+  mismatch,
   PaymentReferenceConflict,
 } from "./verification.ts";
 import type {
@@ -80,29 +81,27 @@ const collectPayment = Effect.fnUntraced(function* (
 ) {
   const source = yield* createPayment(ctx.stripe, terms, route, priceId);
   const payment = { terms, customerRef: route.customerRef, priceId };
-  return yield* verifyCommandPayment(ctx, payment, source).pipe(
-    Effect.tapError((error) => {
-      // A malformed Intent link does not invalidate the returned Session ID.
-      if (!source.session || error._tag !== "PaymentMismatch" || error.field !== "payment_intent")
-        return Effect.void;
-      return retainSession(ctx, terms, source.session.id);
-    }),
-  );
+  return yield* verifyCommandPayment(ctx, payment, source);
 });
 
-function retainSession({ db, tables }: StripeContext, terms: PurchaseTerms, sessionId: string) {
-  const { purchaseId, customerId } = terms;
+// @lat: [[purchase#Handle uncertain payment]]
+function retainPayment(
+  { db, tables }: StripeContext,
+  terms: PurchaseTerms,
+  links: PaymentReferences,
+) {
+  const { purchaseId, customerId, route } = terms;
   return billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const row = yield* readPurchaseReservation(tx, tables, purchaseId);
-      if (Option.isNone(row) || row.value.customerId !== customerId || row.value.route !== "hosted")
-        return yield* conflict({}, purchaseId);
+      if (Option.isNone(row) || row.value.customerId !== customerId || row.value.route !== route)
+        return yield* conflict(links, purchaseId);
       yield* recordPaymentReferences(
         tx,
         tables,
         purchaseId,
-        { sessionId },
-        row.value.acceptedAt !== null,
+        links,
+        row.value.acceptedAt !== null ? "preserve" : "recover",
       );
     }),
   );
@@ -112,16 +111,10 @@ function retainSession({ db, tables }: StripeContext, terms: PurchaseTerms, sess
 function verifyCommandPayment(ctx: StripeContext, payment: StripePayment, created?: PaymentSource) {
   return Effect.gen(function* () {
     const source = created ?? (yield* resolvePaymentResource(ctx.stripe, payment));
-    return yield* paymentEvidence(ctx, payment, source);
+    return yield* paymentEvidence(ctx, payment, source, created ? "create" : "continue");
   }).pipe(
-    Effect.catchTag("InvalidStripeResponse", (cause) =>
-      Effect.fail(
-        new PaymentMismatch({
-          purchaseId: payment.terms.purchaseId,
-          field: cause.field,
-          cause,
-        }),
-      ),
+    Effect.mapError((error) =>
+      error._tag === "InvalidStripeResponse" ? mismatch(payment, error.field, error) : error,
     ),
   );
 }
@@ -201,22 +194,30 @@ const readPurchasePayment = Effect.fnUntraced(function* (
 
 // @lat: [[stripe#Verification by operation#Purchase payments]]
 const paymentEvidence = Effect.fnUntraced(function* (
-  { stripe, tables }: StripeContext,
+  ctx: StripeContext,
   payment: StripePayment,
   source: PaymentSource,
+  origin: "create" | "continue" | "delivery" = "delivery",
 ) {
-  const observation = yield* verifyPayment(stripe, payment, source);
+  const observation = yield* verifyPayment(ctx.stripe, payment, source, origin === "continue");
   const { terms } = payment;
+  if (observation.state._tag === "Failure") {
+    const { failure } = observation.state;
+    if (origin !== "delivery" && !(observation.sessionId ? payment.sessionId : payment.intentId))
+      yield* withPrimaryFailure(failure, retainPayment(ctx, terms, observation));
+    return yield* failure;
+  }
+  const state = observation.state.success;
   return {
     terms,
-    state: observation.state,
+    state,
     record: (tx: JazzTransaction, accepted: boolean) =>
       recordPaymentReferences(
         tx,
-        tables,
+        ctx.tables,
         terms.purchaseId,
         observation,
-        accepted && observation.state.status !== "settled",
+        accepted && state.status !== "settled" ? "preserve" : "accept",
       ),
   };
 });
@@ -227,21 +228,23 @@ const recordPaymentReferences = Effect.fnUntraced(function* (
   tables: Tables,
   purchaseId: string,
   links: PaymentReferences,
-  preserveReferences: boolean,
+  mode: "preserve" | "recover" | "accept",
 ) {
   const current = yield* readBinding(tx, tables, purchaseId, links);
   const sessionId = current?.sessionId ?? links.sessionId;
   const intentId = current?.intentId ?? links.intentId;
   if (!sessionId && !intentId) return yield* conflict(links, purchaseId);
   yield* resolvePurchaseId(tx, tables, { sessionId, intentId }, purchaseId);
-  if (preserveReferences) return;
+  if (mode === "preserve") return;
+  // A linked Intent can exclude the Session without becoming a retained payment.
+  const retainedIntent = mode === "recover" && links.sessionId ? current?.intentId : intentId;
   const values = {
     stripeCheckoutSessionId: sessionId ?? null,
-    stripePaymentIntentId: intentId ?? null,
+    stripePaymentIntentId: retainedIntent ?? null,
   };
   if (!current) {
     yield* tx.insert(tables.synza_stripe_purchase, { purchaseId, ...values });
-  } else if (current.sessionId !== sessionId || current.intentId !== intentId) {
+  } else if (current.sessionId !== sessionId || current.intentId !== retainedIntent) {
     yield* tx.update(tables.synza_stripe_purchase, current.id, values);
   }
 });

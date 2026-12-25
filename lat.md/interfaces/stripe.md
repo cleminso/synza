@@ -157,6 +157,8 @@ Keep earlier `open`, `paid`, `void` and `uncollectible` summaries visible. If th
 
 Verify the intended Stripe Customer, captured currency and [[stripe#Operation identity and correlation|Purchase attribution]].
 
+Keep an independently verified payment reference for continuation if a dependent read or interaction check fails. A malformed Intent link alone neither establishes nor invalidates Session ownership. Do not retain conflicting claims or treat a retained reference as settlement.
+
 | Execution | Request                                                                        | Settlement evidence                                                                                                                                |
 | --------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Direct    | Charge the commercial total in minor units.                                    | The bound PaymentIntent is `succeeded`. Both `amount` and `amount_received` equal the total.                                                       |

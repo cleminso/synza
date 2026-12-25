@@ -87,6 +87,7 @@ Use the [configured API and webhook versions](../lat.md/interfaces/stripe.md#int
 
 - [x] Support [Purchase](../lat.md/domain/purchase.md) by Plan, Customer-scoped request ID or Purchase ID. Support Direct, hosted and server-only unattended payment, quantity, lookup and history.
 - [x] Continue the original payment after interruption. Accept verified settlement and grants once across commands and webhooks.
+- [x] [Retain verified command references](../packages/stripe/test/purchase/payment.test.ts) across failed item and delayed Intent reads, invalid JSON, malformed Intent IDs and unusable authentication evidence. Reject contradictory claims. Preserve both failures if retention fails.
 - [x] Verify [competing first payment claims](../packages/stripe/test/purchase/payment.test.ts) across two Jazz backends on one local authority. Reject conflicting attribution and webhooks for unavailable reservations. Stripe uses a test double.
 - [ ] Verify payment and recovery against live Stripe.
 
@@ -104,6 +105,7 @@ Use the [configured API and webhook versions](../lat.md/interfaces/stripe.md#int
 ### Activity
 
 - [x] Retain [Activity](../lat.md/domain/activity.md) for Customer creation and deletion, Purchase acceptance and Subscription activation under the original native Customer ID.
+- [x] Write [Purchase quantities](../packages/synza/src/purchase/acceptance.ts) as decimal strings. Earlier numeric details remain unchanged. No Activity reader currently decodes them.
 - [ ] Define inspection filters, ordering, pagination, metric populations, sources and windows. Expose authorized server inspection.
 - [ ] Verify historical isolation after public ID reuse. Report missing coverage separately from zero.
 
