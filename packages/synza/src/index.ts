@@ -3,6 +3,7 @@ export { createSynza, type Billing } from "./setup/createSynza.ts";
 export type { CatalogPreview } from "#catalog/publication.ts";
 export { SynzaError, type SynzaErrorCode } from "./api/error.ts";
 export type { SynzaOptions } from "./setup/options.ts";
+export type { BillingEvent } from "./api/notifications.ts";
 export type { PaymentAction, PaymentProvider } from "./setup/provider.ts";
 export type { PurchaseResult } from "./purchase/contracts.ts";
 export type { CancelResult, ResumeResult, SubscribeResult } from "#subscription/contracts.ts";

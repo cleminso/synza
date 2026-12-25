@@ -45,6 +45,41 @@ const startPaid = Effect.gen(function* () {
   return { paid, db, accept, check, report };
 });
 
+// @lat: [[webhook#Commercial occurrences]]
+it.effect("clears a paid selection even when its Plan relation is missing", () =>
+  Effect.gen(function* () {
+    const { paid, db, accept } = yield* startPaid;
+    const grants = db.all(app.synza_entitlement.orderBy("id"));
+    const before = yield* grants;
+    const [version] = yield* db.all(app.synza_plan_version.where({ planId: "plus" }));
+    const boundaryAt = new Date(4_000_000_000_000);
+    const target = yield* db.insert(app.synza_subscription, {
+      synzaCustomerId: paid.synzaCustomerId,
+      sourceAssignmentId: paid.id,
+      planVersionId: version.id,
+      phase: "scheduled",
+      timing: "periodEnd",
+      billingInterval: "month",
+      billingIntervalCount: 3,
+      boundaryAt,
+    });
+    yield* db.delete(app.synza_plan_version, version.id);
+    const result = yield* accept({ clearChangeId: target.id });
+    assert.lengthOf(result.occurrences, 1);
+    const [cleared] = result.occurrences;
+    if (cleared.name !== "subscription.intent_cleared") assert.fail(cleared.name);
+    assert.deepInclude(cleared.payload.target, {
+      subscriptionId: target.id,
+      planId: null,
+      planVersionId: version.id,
+    });
+    assert.deepStrictEqual(cleared.payload.scheduledFor, boundaryAt);
+    const [closed] = yield* db.all(app.synza_subscription.where({ id: target.id }));
+    assert.strictEqual(closed.phase, "closed");
+    assert.deepStrictEqual(yield* grants, before);
+  }),
+);
+
 // @lat: [[subscription#Subscription command decisions]]
 it.effect(
   "admits a Resume no-op only for the current paid source without unresolved End work",
@@ -103,10 +138,11 @@ it.effect(
             confirmFreeId,
           ),
         );
-      assert.deepStrictEqual(yield* confirm(version.id), {
-        outcome: "scheduled",
-        changed: paid.synzaCustomerId,
-      });
+      const result = yield* confirm(version.id);
+      assert.strictEqual(result.outcome, "scheduled");
+      assert.lengthOf(result.occurrences, 1);
+      assert.strictEqual(result.occurrences[0].name, "subscription.change_scheduled");
+      assert.strictEqual(result.occurrences[0].payload.synzaCustomerId, paid.synzaCustomerId);
       const scheduled = db.all(app.synza_subscription.where({ phase: "scheduled" }));
       const [target] = yield* scheduled;
       assert.strictEqual(target.planVersionId, version.id);
@@ -119,7 +155,7 @@ it.effect(
       );
       assert.deepStrictEqual(yield* confirm(version.id, target.id), {
         outcome: "scheduled",
-        changed: undefined,
+        occurrences: [],
       });
       assert.deepStrictEqual(yield* scheduled, [target]);
       assert.deepStrictEqual(yield* db.all(app.synza_activity_log.orderBy("id")), activity);
@@ -275,7 +311,7 @@ it.effect(
       yield* accept({ withdrawFreeId: rejected.id });
       const cutoff = new Date(3_900_000_000_000);
       yield* accept({ cutoff });
-      assert.deepStrictEqual(yield* accept({ cutoff }), { changed: undefined });
+      assert.deepStrictEqual(yield* accept({ cutoff }), { occurrences: [] });
       const afterMove = yield* sourceEvents;
       for (const row of beforeMove) assert.deepInclude(afterMove, row);
       assert.lengthOf(afterMove, beforeMove.length + 1);
@@ -296,7 +332,7 @@ it.effect(
       assert.deepStrictEqual((yield* check).balance, { remaining: 10n });
       yield* report;
       assert.deepStrictEqual(yield* accept({ condition: "active", cutoff: null }), {
-        changed: undefined,
+        occurrences: [],
       });
       const current = yield* db.all(
         app.synza_subscription.where({ phase: "accepted", endedAt: null }),
@@ -475,11 +511,12 @@ it.each([null, 4_000_000_000])(
 
 // @lat: [[subscription#Cancel and move to Free]]
 it("activates a Fresh default once and keeps it after late paid evidence", async () => {
-  const { billing, observer, subscription, event, close } = await setupPlanChange();
+  const { billing, observer, subscription, event, events, close } = await setupPlanChange();
   try {
     await billing.report(usage);
     expect(await billing.subscribe(direct)).toEqual(accepted);
     const late = structuredClone(subscription);
+    events.length = 0;
     subscription.status = "canceled";
     expect(
       (await billing.handler(event("customer.subscription.deleted", subscription))).status,
@@ -492,6 +529,15 @@ it("activates a Fresh default once and keeps it after late paid evidence", async
     expect((await billing.handler(event("customer.subscription.updated", late))).status).toBe(204);
     expect(await observer.all(app.synza_subscription.orderBy("id"))).toEqual(assignments);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 9n });
+    // @lat: [[webhook#Commercial occurrences]]
+    expect(events).toMatchObject([
+      { name: "customer.updated" },
+      {
+        name: "subscription.ended",
+        payload: { assignment: { planId: "go" }, reason: "terminated" },
+      },
+      { name: "subscription.activated", payload: { assignment: { planId: "free" } } },
+    ]);
     expect(
       await observer.all(app.synza_activity_log.where({ kind: "subscription.ended" })),
     ).toHaveLength(1);

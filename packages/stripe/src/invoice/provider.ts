@@ -77,8 +77,8 @@ export const invoiceEvent = Effect.fnUntraced(function* (
           tx: JazzTransaction,
           evidence: Effect.Success<typeof work.read>,
         ) {
-          const { changed } = yield* work.accept(tx, evidence);
-          return { changed, display: yield* project(tx) };
+          const { occurrences } = yield* work.accept(tx, evidence);
+          return { occurrences, display: yield* project(tx) };
         }),
       })
     : processWebhook(
@@ -91,7 +91,7 @@ export const invoiceEvent = Effect.fnUntraced(function* (
           if (operation === "lifecycle" && (yield* invoiceClaims(ctx, tx, stripeInvoiceId)).length)
             return yield* new UnhandledWebhook({ eventId: event.id, domain: "invoice" });
 
-          return { changed: undefined, display: yield* project(tx) };
+          return { occurrences: [] as const, display: yield* project(tx) };
         }),
       ).pipe(
         Effect.tapError((error) =>
@@ -105,12 +105,12 @@ export const invoiceEvent = Effect.fnUntraced(function* (
     Effect.tapError(() => (blocked ? reportFinalization(event, stripeInvoiceId) : Effect.void)),
   );
   if (Option.isNone(result)) return;
-  const { changed, display } = result.value;
+  const { occurrences, display } = result.value;
   if (blocked) yield* reportFinalization(event, stripeInvoiceId);
   if (display === "skipped")
     yield* Effect.logWarning("Skipped optional invoice display", { invoiceId: stripeInvoiceId });
   const invoice = display === "skipped" ? undefined : display;
-  if (changed || invoice) yield* notify({ changed, invoice });
+  if (occurrences.length || invoice) yield* notify({ occurrences, invoice });
 
   // @lat: [[invoice#Synchronize invoice observations]]
   function* project(tx: JazzTransaction) {

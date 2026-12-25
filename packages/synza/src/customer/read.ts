@@ -119,7 +119,9 @@ export function readSubscriptionOwner(
   where: { customerId: string } | { id: string },
   subscriptions = openSubscriptions(tables),
 ) {
-  return tx.one(tables.synza_customer.where(where).select("id").include({ subscriptions }));
+  return tx.one(
+    tables.synza_customer.where(where).select("id", "customerId").include({ subscriptions }),
+  );
 }
 
 export const requireSynzaCustomerId = Effect.fnUntraced(function* (

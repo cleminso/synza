@@ -114,13 +114,11 @@ export const checkpointEnd = Effect.fnUntraced(function* (
   recovered: ScheduledChange | undefined,
 ) {
   if (recovered) {
-    const { changed } = yield* acceptChange(ctx, tx, recovered, "retained", evidence);
-    return { changed };
+    return yield* acceptChange(ctx, tx, recovered, "retained", evidence);
   }
   const loss = independentFacts(source, evidence);
   if (loss && (source.accessEndsAt || loss.condition === "restricted")) {
-    const { changed } = yield* acceptAgreement(ctx, tx, loss);
-    return { changed };
+    return yield* acceptAgreement(ctx, tx, loss);
   }
 });
 

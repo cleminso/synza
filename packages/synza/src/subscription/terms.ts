@@ -17,6 +17,21 @@ export type VersionedSubscription = SubscriptionWithVersion & {
 };
 
 type SubscriptionTables = Pick<typeof app, "synza_subscription" | "synza_plan_version">;
+// @lat: [[webhook#Commercial occurrences]]
+export function assignmentTerms(row: VersionedSubscription) {
+  return selectionTerms(row, row.planVersion.planId);
+}
+
+export function selectionTerms<Id extends string | null>(row: SubscriptionWithVersion, planId: Id) {
+  return {
+    subscriptionId: row.id,
+    planId,
+    planVersionId: row.planVersionId,
+    interval: row.billingInterval,
+    intervalCount: row.billingIntervalCount,
+  };
+}
+
 export function openSubscriptions(tables: SubscriptionTables) {
   return tables.synza_subscription
     .where({ endedAt: null, phase: { in: ["accepted", "scheduled", "pending"] } })

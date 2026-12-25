@@ -1,6 +1,6 @@
 # Webhooks and host handlers
 
-Synza processes Stripe webhooks and notifies hosts of accepted Subscription changes and Invoice summaries.
+Synza processes Stripe webhooks and reports accepted commercial occurrences and state changes to hosts.
 
 ## Contents
 
@@ -8,6 +8,7 @@ Mount the webhook route and register optional host handlers.
 
 - [How it works](#how-it-works)
 - [Register handlers](#register-handlers)
+- [Commercial occurrences](#commercial-occurrences)
 - [customer.updated](#customerupdated)
 - [invoice.updated](#invoiceupdated)
 - [Wildcard handler](#wildcard-handler)
@@ -58,6 +59,27 @@ const on = {
 };
 ```
 
+## Commercial occurrences
+
+For each newly accepted [[activity#Activity kinds|occurrence]], attempt one notification with the same name. Named handlers receive `{ payload }`. A notification describes the accepted facts, not a later snapshot or a Stripe delivery.
+
+Each payload includes `occurrenceId` (Activity ID), `recordedAt`, `customerId` (host identifier) and `synzaCustomerId` (original Customer row ID). Use `synzaCustomerId` to distinguish lifetimes when the host reuses `customerId`. Do not expose raw storage details, credentials or delivery evidence.
+
+| Name | Additional facts |
+| --- | --- |
+| `customer.created`, `customer.deleted` | None. Delete does not imply individual Subscription terminations. |
+| `subscription.activated` | Assignment and activation time |
+| `subscription.replaced` | Source and target assignments and activation time |
+| `subscription.change_scheduled` | Source, selected target terms and scheduled boundary |
+| `subscription.end_scheduled` | Assignment and confirmed cutoff |
+| `subscription.intent_cleared` | Assignment and withdrawn cutoff or selected target, including both when applicable |
+| `subscription.cycle_changed` | Assignment and previous and applied cycles |
+| `subscription.eligibility_changed` | Assignment and previous and accepted eligibility |
+| `subscription.ended` | Assignment, ending time and safe terminal reason |
+| `purchase.accepted` | Purchase ID, Plan ID, version ID, exact `bigint` quantity and acceptance time |
+
+Identify assignments by Subscription ID, Plan ID and exact version. Include applicable cycle terms. A scheduled target ID identifies the selection, not an activation. On clearance, report a missing target Plan ID as null. Keep the version ID. Retain the accepted identities even if a handler deletes the Customer or reuses its public ID.
+
 ## customer.updated
 
 The named handler receives `{ payload }` after an accepted subscription lifecycle change.
@@ -96,7 +118,7 @@ The trigger is the accepted change, not the Stripe event name. For example, `inv
 
 ## Wildcard handler
 
-The catch-all handler (`*`) receives `{ event: { name, payload } }` for every defined Synza notification. Use `event.name` to distinguish the two payloads.
+The catch-all handler (`*`) receives `{ event: { name, payload } }` for all 11 commercial occurrences and both state notifications. Use `event.name` to narrow the payload.
 
 For each dispatch, the named and catch-all handlers receive the same payload values. They need not receive the same object. [[webhook#Handler execution]] defines ordering and waiting.
 
@@ -159,6 +181,10 @@ Report collection blockers such as failed finalization through safe operational 
 
 Invoke handlers after confirmed Jazz acceptance, outside transactions and retry scopes.
 
+At each reporting point attempt `customer.updated`, then `invoice.updated` when applicable, then each occurrence in commercial order. Report creation before its default activations. Preserve one setup refresh for any number of defaults. Preserve separate occurrences across dependent steps even when one refresh suffices.
+
+Skip a missing Customer snapshot without discarding accepted occurrences. Isolate mutable payloads across callbacks. Failure of one handler does not suppress other attempts. Reentrant calls can interleave notifications. A lost verdict or later observation of absence alone does not authorize an occurrence dispatch.
+
 [[webhookProcessing#Receipt and effect acceptance]] defines atomic billing and receipt completion. Handler waiting does not make delivery durable.
 
 Do not place handlers between required provider steps. After accepted cleanup, finish or fail the dependent billing continuation before notification. A later failure does not suppress notification of accepted cleanup.
@@ -193,7 +219,7 @@ Workspace `org_123` pays for Go. These cases distinguish accepted activation fro
 | Backend stops after activation acceptance but before handlers                                | Go remains accepted. The app notification can be lost.                                                             |
 | Stripe redelivers an already processed event                                                 | No second activation or notification attempt is created from that duplicate.                                       |
 | Named handler rejects                                                                        | Billing remains accepted. Synza logs the error without retrying delivery and still attempts the catch-all handler. |
-| One delivery activates a Subscription and changes an Invoice | Attempt both notifications. Neither depends on the other's success. |
+| One delivery activates a Subscription and changes an Invoice | Attempt Customer and Invoice refreshes, then activation. |
 | Named handler never settles                                                                  | The enclosing call and catch-all wait. Synza adds no handler timeout. An active handler can delay disposal.        |
 | Caller cancels while a handler is pending                                                    | Billing remains accepted. Host handler work can continue; remaining delivery is not guaranteed.                    |
 | The host receives a repeated callback                                                        | The host must tolerate the repetition; the callback does not represent another billing acceptance.                 |

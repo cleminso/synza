@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import { expect, it } from "vitest";
 
 import { createSynza } from "synza";
+import type { BillingEvent } from "synza";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
 
@@ -15,22 +16,37 @@ import {
 } from "../api/checkout.ts";
 
 // @lat: [[webhook#customer.updated]]
-it("skips both handlers when the Customer is replaced after webhook acceptance", async () => {
+// @lat: [[webhook#Commercial occurrences]]
+it("skips the old snapshot but reports the original replacement after Customer reuse", async () => {
   const { options, pay, event } = checkout();
   const { provider } = options;
   const calls: string[] = [];
+  const replacements: BillingEvent[] = [];
+  const lifetimes: string[] = [];
+  const acceptedRows: { id: string; synzaCustomerId: string | null }[] = [];
   const billing = createSynza({
     ...options,
     storage: { type: "memory" },
     provider: {
       ...provider,
-      connect(...args: Parameters<typeof provider.connect>) {
-        const operations = provider.connect(...args);
+      connect(db, tables, catalog) {
+        const operations = provider.connect(db, tables, catalog);
         return {
           ...operations,
           webhook: (request, notify) =>
             operations.webhook(request, (changes) =>
-              Effect.andThen(Effect.promise(replaceCustomer), notify(changes)),
+              Effect.gen(function* () {
+                const rows = yield* db
+                  .all(
+                    tables.synza_activity_log
+                      .where({ kind: "subscription.replaced" })
+                      .select("id", "synzaCustomerId"),
+                  )
+                  .pipe(Effect.orDie);
+                acceptedRows.push(...rows);
+                yield* Effect.promise(replaceCustomer);
+                yield* notify(changes);
+              }),
             ),
         };
       },
@@ -41,6 +57,8 @@ it("skips both handlers when the Customer is replaced after webhook acceptance",
       },
       "*": ({ event }) => {
         calls.push(event.name);
+        if (event.name === "customer.created") lifetimes.push(event.payload.synzaCustomerId);
+        if (event.name === "subscription.replaced") replacements.push(event);
       },
     },
   });
@@ -49,7 +67,13 @@ it("skips both handlers when the Customer is replaced after webhook acceptance",
     expect((await billing.check(usage)).balance).toEqual({ remaining: 100n });
     await billing.deleteCustomer(customer);
     await billing.upsertCustomer(customer);
-    expect(calls).toEqual(["named", "customer.updated"]);
+    expect(calls).toEqual([
+      "customer.deleted",
+      "named",
+      "customer.updated",
+      "customer.created",
+      "subscription.activated",
+    ]);
     calls.length = 0;
   }
   try {
@@ -60,7 +84,20 @@ it("skips both handlers when the Customer is replaced after webhook acceptance",
     calls.length = 0;
     expect((await billing.handler(event())).status).toBe(204);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 10n });
-    expect(calls).toEqual([]);
+    expect(calls).toEqual(["subscription.replaced"]);
+    expect(acceptedRows).toHaveLength(1);
+    expect(lifetimes).toHaveLength(2);
+    expect(lifetimes[0]).not.toBe(lifetimes[1]);
+    expect(acceptedRows[0].synzaCustomerId).toBe(lifetimes[0]);
+    expect(replacements).toMatchObject([
+      {
+        payload: {
+          occurrenceId: acceptedRows[0].id,
+          synzaCustomerId: acceptedRows[0].synzaCustomerId,
+          customerId: customer.id,
+        },
+      },
+    ]);
   } finally {
     await billing.close();
   }
@@ -757,10 +794,10 @@ it("settles a Direct Start and observes a distinct renewal Invoice", async () =>
 it.each(["eligible", "restricted"])(
   "preserves Checkout activation before the open Session response returns: %s",
   async (eligibility) => {
-    const { billing, observer, state, pay, event, subscription, notices, close } =
+    const { billing, observer, state, pay, event, subscription, notices, events, close } =
       await setupPlanChange();
     try {
-      notices.length = 0;
+      events.length = notices.length = 0;
       let status: number | undefined;
       const grants = () => observer.all(app.synza_entitlement.orderBy("id"));
       let consumed: Awaited<ReturnType<typeof grants>> | undefined;
@@ -794,6 +831,7 @@ it.each(["eligible", "restricted"])(
           ? ["customer.updated", "customer.updated"]
           : ["customer.updated"],
       );
+      expect(events.filter((event) => event.name === "subscription.replaced")).toHaveLength(1);
     } finally {
       await close();
     }
@@ -802,7 +840,16 @@ it.each(["eligible", "restricted"])(
 
 // @lat: [[webhookProcessing#Receipt and effect acceptance]]
 it("rolls back activation on conflicting Invoice rows and accepts both changes on retry", async () => {
-  const { billing, observer: db, invoice, pay, event, notices, close } = await setupPlanChange();
+  const {
+    billing,
+    observer: db,
+    invoice,
+    pay,
+    event,
+    notices,
+    events,
+    close,
+  } = await setupPlanChange();
   const rows = app.synza_stripe_invoice;
   try {
     await billing.subscribe(input);
@@ -813,7 +860,7 @@ it("rolls back activation on conflicting Invoice rows and accepts both changes o
     const [{ id: original, ...copy }] = await db.all(rows);
     const duplicate = await db.serializableTransaction((tx) => tx.insert(rows, copy));
     await duplicate.wait();
-    notices.length = 0;
+    events.length = notices.length = 0;
     const send = () => billing.handler(event("invoice.paid", invoice));
     const receipt = app.synza_stripe_webhook_event.where({ eventType: "invoice.paid" });
     expect((await send()).ok).toBe(false);
@@ -822,6 +869,7 @@ it("rolls back activation on conflicting Invoice rows and accepts both changes o
     ]);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 10n });
     expect(notices).toEqual([]);
+    expect(events).toEqual([]);
     const repair = await db.serializableTransaction((tx) => tx.delete(rows, duplicate.value.id));
     await repair.wait();
     expect((await send()).status).toBe(204);
@@ -829,7 +877,11 @@ it("rolls back activation on conflicting Invoice rows and accepts both changes o
     expect(await db.all(receipt)).toMatchObject([{ status: "processed", attemptCount: 2 }]);
     expect(await db.all(rows)).toMatchObject([{ id: original, status: "paid" }]);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 100n });
-    expect(notices.sort()).toEqual(["customer.updated", "invoice.updated"]);
+    expect(events.map((event) => event.name)).toEqual([
+      "customer.updated",
+      "invoice.updated",
+      "subscription.replaced",
+    ]);
   } finally {
     await close();
   }

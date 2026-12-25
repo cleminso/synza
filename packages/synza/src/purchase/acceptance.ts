@@ -4,6 +4,8 @@ import type { Redacted } from "effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
 import type { CheckoutDestinations } from "#api/destinations.ts";
+import { occurrenceIdentity } from "#api/notifications.ts";
+import type { BillingEvent } from "#api/notifications.ts";
 import { grantPurchase } from "#entitlement/grants.ts";
 import { AcceptanceUnknown, billingTransaction } from "#jazz/billingTransaction.ts";
 import type { app, SynzaPlanFeature } from "#jazz/bindings/jazz.generated.ts";
@@ -21,7 +23,9 @@ export function acceptCommandPayment<E>(
   }: { purchaseId: string; inclusions: readonly SynzaPlanFeature[] | undefined },
   payment: Payment<unknown, E>,
 ) {
-  return billingTransaction(db, (tx) => acceptPayment(tx, tables, payment, inclusions)).pipe(
+  return billingTransaction(db, (tx) =>
+    acceptPayment(tx, tables, payment, customerId, inclusions),
+  ).pipe(
     Effect.mapError((error) =>
       error instanceof AcceptanceUnknown
         ? new SettlementUnknown({ customerId, purchaseId, cause: error.cause })
@@ -35,8 +39,11 @@ export function acceptProviderPayment<E>(
   tx: JazzTransaction,
   tables: Tables,
   payment: Payment<unknown, E>,
+  customerId: string,
 ) {
-  return acceptPayment(tx, tables, payment);
+  return acceptPayment(tx, tables, payment, customerId).pipe(
+    Effect.map((result) => result.occurrence),
+  );
 }
 
 // @lat: [[purchase#Accept payment]]
@@ -44,6 +51,7 @@ export const acceptPayment = Effect.fnUntraced(function* <E>(
   tx: JazzTransaction,
   tables: Tables,
   payment: Payment<unknown, E>,
+  customerId: string,
   selected?: readonly SynzaPlanFeature[],
 ) {
   const { terms } = payment;
@@ -63,15 +71,14 @@ export const acceptPayment = Effect.fnUntraced(function* <E>(
 
   const accepted = row.value.acceptedAt !== null;
   yield* payment.record(tx, accepted);
-  if (accepted) return true;
-  if (payment.state.status !== "settled") return false;
+  if (accepted || payment.state.status !== "settled") return { accepted, occurrence: undefined };
 
   const acceptedAt = yield* DateTime.nowAsDate;
   const inclusions =
     selected ?? (yield* tx.all(tables.synza_plan_feature.where({ planVersionId })));
   yield* tx.update(tables.synza_purchase, purchaseId, { acceptedAt });
   yield* grantPurchase(tx, tables, terms, inclusions);
-  yield* tx.insert(tables.synza_activity_log, {
+  const activity = yield* tx.insert(tables.synza_activity_log, {
     kind: "purchase.accepted",
     synzaCustomerId,
     purchaseId,
@@ -81,7 +88,19 @@ export const acceptPayment = Effect.fnUntraced(function* <E>(
     // @lat: [[storage#Exact quantity representation]]
     details: { quantity: quantity.toString() },
   });
-  return true;
+  // @lat: [[webhook#Commercial occurrences]]
+  const purchase: BillingEvent = {
+    name: "purchase.accepted",
+    payload: {
+      ...occurrenceIdentity(activity, { id: synzaCustomerId, customerId }),
+      purchaseId,
+      planId: terms.planId,
+      planVersionId,
+      quantity,
+      acceptedAt,
+    },
+  };
+  return { accepted: true, occurrence: purchase };
 });
 
 export type PaymentState<Action> =

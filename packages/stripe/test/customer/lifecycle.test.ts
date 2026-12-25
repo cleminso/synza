@@ -41,6 +41,7 @@ const remote = (stripeCustomerId: string, synzaCustomerId: string | null) =>
   });
 
 // @lat: [[customerLifecycle#Save acceptance]]
+// @lat: [[webhook#Commercial occurrences]]
 it.effect("competing creation keeps one activation and the winner's consumption", () =>
   Effect.gen(function* () {
     const { left, right } = yield* authorityClients({ app, permissions });
@@ -54,8 +55,8 @@ it.effect("competing creation keeps one activation and the winner's consumption"
           tables: app,
           catalog: defaults,
           on: {
-            "customer.updated": ({ payload }) => {
-              calls.push(payload.customerId);
+            "*": ({ event }) => {
+              calls.push(event.name);
             },
           },
           provider: {
@@ -81,7 +82,11 @@ it.effect("competing creation keeps one activation and the winner's consumption"
     });
     const retried = yield* save(beforeFirstCommit(left, compete), { id: "org", name: "Acme" });
     assert.deepStrictEqual(retried, { id: "org", name: "Acme", email: "winner@example.org" });
-    assert.deepStrictEqual(calls, ["org"]);
+    assert.deepStrictEqual(calls, [
+      "customer.updated",
+      "customer.created",
+      "subscription.activated",
+    ]);
     const assignments = yield* left.all(app.synza_subscription);
     const grants = yield* left.all(app.synza_entitlement);
     assert.lengthOf(assignments, 1);
@@ -168,7 +173,7 @@ it.effect("does not synchronize with Stripe when Save acceptance is unknown", ()
           db: lost,
           tables: app,
           catalog: defaults,
-          on: { "customer.updated": notified },
+          on: { "*": notified },
           provider: { customer, subscription: localSubscriptions },
         },
         profile,
@@ -685,10 +690,12 @@ it.effect(
           processedAt: new Date(0),
         }),
       );
+      const deleted = vi.fn();
       const result = yield* deleteCustomer(
         {
           db,
           tables: app,
+          on: { "customer.deleted": deleted },
           provider: { customer: customerProvider({ db, tables: app, stripe: provider }) },
         },
         { id: "org" },
@@ -697,6 +704,20 @@ it.effect(
       const remaining = yield* records;
       assert.deepStrictEqual(remaining, expected);
       const activity = yield* db.all(app.synza_activity_log.where({ synzaCustomerId }));
+      const removal = activity.find((row) => row.kind === "customer.deleted");
+      assert.isDefined(removal);
+      assert.deepStrictEqual(deleted.mock.calls, [
+        [
+          {
+            payload: {
+              occurrenceId: removal.id,
+              recordedAt: removal.recordedAt,
+              customerId: "org",
+              synzaCustomerId,
+            },
+          },
+        ],
+      ]);
       assert.sameMembers(
         activity.map((row) => row.kind),
         ["customer.created", "subscription.activated", "customer.deleted"],
@@ -938,6 +959,7 @@ it.effect.each(["original remains", "confirmation fails"] as const)(
 );
 
 // @lat: [[customerLifecycle#Delete acceptance]]
+// @lat: [[webhook#Handler execution]]
 it.effect.each(["rollback", "response loss", "unlinked response loss"] as const)(
   "checks final local deletion: %s",
   (scenario) =>
@@ -997,16 +1019,19 @@ it.effect.each(["rollback", "response loss", "unlinked response loss"] as const)
               ),
             ),
       };
+      const notified = vi.fn();
       const result = yield* Effect.result(
         deleteCustomer(
           {
             db: fault,
             tables: app,
+            on: { "*": notified },
             provider: { customer: customerProvider({ db: fault, tables: app, stripe: provider }) },
           },
           { id: "org" },
         ),
       );
+      assert.isEmpty(notified.mock.calls);
       const customers = yield* db.all(app.synza_customer);
       const links = yield* db.all(app.synza_stripe_customer);
       const activity = yield* db.all(app.synza_activity_log.where({ kind: "customer.deleted" }));

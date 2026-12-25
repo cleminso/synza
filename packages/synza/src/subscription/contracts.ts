@@ -3,6 +3,7 @@ import { Data, Effect, Schema } from "effect";
 import type { Cause, Redacted } from "effect";
 
 import type { CheckoutDestinations } from "#api/destinations.ts";
+import type { SubscriptionOccurrence } from "#api/notifications.ts";
 import type { RecurringPrice } from "#catalog/offers.ts";
 import type { SynzaCustomer, SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
 import type { PaymentAction } from "#setup/provider.ts";
@@ -113,7 +114,7 @@ export interface EndRequest {
 /** A later failure cannot suppress notification of an accepted change. */
 export interface RenewalResult<E> {
   readonly outcome: "scheduled" | "accepted" | "terminated" | "refused" | "unknown";
-  readonly changed?: string | undefined;
+  readonly occurrences?: readonly SubscriptionOccurrence[] | undefined;
   readonly failure?: Cause.Cause<E> | undefined;
 }
 
@@ -127,8 +128,8 @@ export type PaymentInteraction<A> =
 export type PaymentCompletion<A> = "accepted" | PaymentInteraction<A>;
 
 // @lat: [[webhook#Handler execution]]
-/** Report the native Customer ID from confirmed acceptance before reading payment interaction. */
-export type ReportChange = (customerId: string) => Effect.Effect<void>;
+/** Report confirmed transitions before reading payment interaction. */
+export type ReportChange = (occurrences: readonly SubscriptionOccurrence[]) => Effect.Effect<void>;
 
 export type StartProvider<A, E> = (
   customer: SynzaCustomer,

@@ -9,6 +9,7 @@ import {
   readPurchaseReservation,
 } from "synza/provider";
 import type {
+  Notify,
   PaymentRoute,
   PurchaseProvider,
   PurchaseTerms,
@@ -16,7 +17,7 @@ import type {
 } from "synza/provider";
 
 import { readPriceMappings } from "#catalog/mappings.ts";
-import { customerMapping } from "#customer/provider.ts";
+import { uniqueMapping } from "#customer/provider.ts";
 import { paymentRoute } from "#payment-method/route.ts";
 import type { RouteFailure } from "#payment-method/route.ts";
 import type { StripeContext } from "#setup/context.ts";
@@ -58,19 +59,24 @@ export function purchaseProvider(
 }
 
 // @lat: [[webhookProcessing#Receipt and effect acceptance]]
-export const purchaseEvent = (
+export const purchaseEvent = Effect.fnUntraced(function* (
   ctx: StripeContext,
   event: Delivery,
   kind: "payment_intent" | "checkout.session",
   resourceId: string,
-) =>
-  processWebhook(ctx.db, ctx.tables, event, resourceId, {
+  notify: Notify,
+) {
+  const result = yield* processWebhook(ctx.db, ctx.tables, event, resourceId, {
     read: verifyEvent(ctx, kind, resourceId, event.data.object),
     accept: (tx, payment) =>
       payment
-        ? acceptPayment(tx, ctx.tables, payment)
+        ? acceptPayment(tx, ctx.tables, payment.evidence, payment.customerId)
         : assertNoPurchaseOwner(tx, ctx.tables, resourceId),
-  }).pipe(Effect.asVoid);
+  });
+  // @lat: [[webhook#When handlers run]]
+  const purchase = Option.getOrUndefined(result);
+  if (purchase) yield* notify({ purchase });
+});
 
 // @lat: [[purchase#Handle uncertain payment]]
 const collectPayment = Effect.fnUntraced(function* (
@@ -135,7 +141,8 @@ const verifyEvent = Effect.fnUntraced(function* (
   const payment = retained ?? (yield* readEventPayment(ctx, source));
   if (payment) {
     const resource = yield* resolvePaymentResource(ctx.stripe, payment, source);
-    return yield* paymentEvidence(ctx, payment, resource);
+    const evidence = yield* paymentEvidence(ctx, payment, resource);
+    return { evidence, customerId: payment.customerId };
   }
   const resource = yield* discoverPaymentOrigin(ctx.stripe, source);
   if (!resource) return;
@@ -145,7 +152,8 @@ const verifyEvent = Effect.fnUntraced(function* (
       reason: "Missing",
       links: { intentId: resource.intentId, sessionId: resource.sessionId },
     });
-  return yield* paymentEvidence(ctx, original, resource);
+  const evidence = yield* paymentEvidence(ctx, original, resource);
+  return { evidence, customerId: original.customerId };
 });
 
 function readEventPayment({ db, tables }: StripeContext, claim: PaymentClaim) {
@@ -170,7 +178,7 @@ const assertNoPurchaseOwner = Effect.fnUntraced(function* (
 ) {
   const purchaseId = yield* resolvePurchaseId(tx, tables, { intentId });
   if (purchaseId) return yield* conflict({ intentId }, purchaseId);
-  return false;
+  return undefined;
 });
 
 const readPurchasePayment = Effect.fnUntraced(function* (
@@ -181,12 +189,19 @@ const readPurchasePayment = Effect.fnUntraced(function* (
 ) {
   const { synzaCustomerId } = terms;
   const stored = yield* readBinding(tx, tables, terms.purchaseId, incoming);
-  const mapping = yield* customerMapping(tx, tables, synzaCustomerId);
-  if (Option.isNone(mapping))
-    return yield* new PurchaseCustomerMappingConflict({ synzaCustomerId });
+  const mappings = yield* tx.all(
+    tables.synza_stripe_customer
+      .where({ synzaCustomerId })
+      .select("id", "stripeCustomerId")
+      .include({ customer: tables.synza_customer.select("customerId") })
+      .limit(2),
+  );
+  const mapping = yield* uniqueMapping(mappings, synzaCustomerId);
+  if (!mapping?.customer) return yield* new PurchaseCustomerMappingConflict({ synzaCustomerId });
   const payment = {
     terms,
-    stripeCustomerId: mapping.value.providerCustomerId,
+    stripeCustomerId: mapping.stripeCustomerId,
+    customerId: mapping.customer.customerId,
     sessionId: stored?.sessionId,
     intentId: stored?.intentId,
   };

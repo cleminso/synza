@@ -63,7 +63,7 @@ export const webhookRequest = Effect.fnUntraced(function* (
       return yield* subscriptionEvent(ctx, event, resource.id, notify);
     case "checkout.session":
     case "payment_intent":
-      yield* purchaseEvent(ctx, event, route.kind, resource.id);
+      yield* purchaseEvent(ctx, event, route.kind, resource.id, notify);
       return;
   }
 });

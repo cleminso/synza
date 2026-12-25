@@ -90,10 +90,10 @@ export function startProvider(
       );
       if (work.kind === "accepted") return "accepted" as const;
       const evidence = yield* resolveStart(ctx, work, destinations);
-      const { status, changed } = yield* billingTransaction(db, (tx) =>
+      const { status, occurrences } = yield* billingTransaction(db, (tx) =>
         recordStart(ctx, tx, evidence),
       );
-      if (changed) yield* reportChange(changed);
+      if (occurrences.length) yield* reportChange(occurrences);
       if (status === "active") return "accepted" as const;
       if (status === "closed")
         return yield* evidence.verified.refused

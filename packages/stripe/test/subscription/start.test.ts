@@ -835,7 +835,7 @@ it("continues the same Checkout and failed delivery after reopening SQLite", asy
     const replacements = app.synza_activity_log.where({ kind: "subscription.replaced" });
     const activity = await reopened.all(replacements);
     expect(activity).toMatchObject([{ subscriptionId: binding.id }]);
-    expect(notices).toEqual(["customer.updated"]);
+    expect(notices).toEqual(["customer.updated", "subscription.replaced"]);
     expect(await host.billing.report({ ...usage, amount: 3 })).toEqual({
       success: true,
       consumed: 3n,
@@ -857,7 +857,7 @@ it("continues the same Checkout and failed delivery after reopening SQLite", asy
     expect(await settled.all(replacements)).toEqual(activity);
     expect((await host.billing.check(usage)).balance).toEqual({ remaining: 97n });
     expect(calls).toEqual([]);
-    expect(notices).toEqual(["customer.updated"]);
+    expect(notices).toEqual(["customer.updated", "subscription.replaced"]);
   } finally {
     try {
       await host.close();

@@ -2,7 +2,7 @@
 import { Data, DateTime, Effect, Equal, Option, Record, Redacted, Result, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
-import { notifyCustomer } from "#api/notifications.ts";
+import { notify, notifyCustomer, occurrenceIdentity } from "#api/notifications.ts";
 import type { Handlers } from "#api/notifications.ts";
 import { defineOperation } from "#api/operation.ts";
 import { AcceptanceUnknown, billingTransaction } from "#jazz/billingTransaction.ts";
@@ -50,8 +50,10 @@ export const deleteCustomer = defineOperation(decodeCustomerId)(
     {
       db,
       tables,
+      on,
       provider: { customer: provider },
     }: Pick<BillingContext, "db" | "tables"> & {
+      readonly on?: Handlers | undefined;
       readonly provider: {
         readonly customer: Pick<CustomerDeletion<Read>, "readAssociation"> &
           Pick<CustomerDeletion<Remote>, "deleteRemote"> &
@@ -64,7 +66,7 @@ export const deleteCustomer = defineOperation(decodeCustomerId)(
     let bound: DeleteTarget | undefined;
     let attemptedSynzaCustomerId: string | undefined;
     const deletion = Effect.gen(function* () {
-      const link = yield* billingTransaction(db, (tx) =>
+      const first = yield* billingTransaction(db, (tx) =>
         Effect.gen(function* () {
           attemptedSynzaCustomerId = undefined;
           const customer = yield* tx.one(target);
@@ -75,30 +77,34 @@ export const deleteCustomer = defineOperation(decodeCustomerId)(
           if (bound && !Equal.equals(bound.association, association))
             return yield* new ChangedCustomer();
           bound = { customer: customer.value, association };
-          if (Option.isNone(association)) {
-            yield* removeLocal(tx, tables, bound, provider);
-            attemptedSynzaCustomerId = synzaCustomerId;
-          }
-          return bound;
+          if (Option.isSome(association))
+            return { link: bound, providerCustomerId: association.value.providerCustomerId };
+          const payload = yield* removeLocal(tx, tables, bound, provider);
+          attemptedSynzaCustomerId = synzaCustomerId;
+          return { payload };
         }),
       );
-      const { association } = link;
+      if (first.payload) return first.payload;
+      const { link, providerCustomerId } = first;
       const synzaCustomerId = link.customer.id;
-      if (Option.isNone(association)) return;
-      yield* provider.deleteRemote(association.value.providerCustomerId);
-      yield* billingTransaction(db, (tx) =>
+      yield* provider.deleteRemote(providerCustomerId);
+      return yield* billingTransaction(db, (tx) =>
         Effect.gen(function* () {
           attemptedSynzaCustomerId = undefined;
           const customer = yield* tx.one(target);
           if (Option.isNone(customer) || customer.value.id !== synzaCustomerId)
             return yield* new ChangedCustomer();
-          yield* removeLocal(tx, tables, link, provider);
+          const payload = yield* removeLocal(tx, tables, link, provider);
           attemptedSynzaCustomerId = synzaCustomerId;
+          return payload;
         }),
       );
     });
     const result = yield* Effect.result(deletion);
-    if (Result.isFailure(result)) {
+    // @lat: [[webhook#Handler execution]]
+    if (Result.isSuccess(result)) {
+      yield* notify(on, { name: "customer.deleted", payload: result.success });
+    } else {
       const cause = result.failure;
       const synzaCustomerId = attemptedSynzaCustomerId;
       if (!(cause instanceof AcceptanceUnknown) || !synzaCustomerId)
@@ -127,7 +133,7 @@ export const acceptCustomer = Effect.fnUntraced(function* (
 ) {
   const { db, tables } = ctx;
   let found = false;
-  const { customer, activated } = yield* billingTransaction(db, (tx) =>
+  const { customer, creation } = yield* billingTransaction(db, (tx) =>
     Effect.gen(function* () {
       const previous = Option.getOrUndefined(yield* readCustomerProfile(tx, tables, profile.id));
       if (found && !previous) return yield* new CustomerConflict({ customerId: profile.id });
@@ -138,7 +144,7 @@ export const acceptCustomer = Effect.fnUntraced(function* (
         const customer = { ...previous, ...fields };
         if (!Equal.equals(previous, customer))
           yield* tx.update(tables.synza_customer, previous.id, fields);
-        return { customer, activated: false };
+        return { customer };
       }
       if (mode === "existing") return yield* new MissingCustomer({ customerId: profile.id });
 
@@ -147,22 +153,29 @@ export const acceptCustomer = Effect.fnUntraced(function* (
         ...profileFields(profile),
       });
       const recordedAt = yield* DateTime.nowAsDate;
-      yield* tx.insert(tables.synza_activity_log, {
+      const activity = yield* tx.insert(tables.synza_activity_log, {
         kind: "customer.created",
         synzaCustomerId: customer.id,
         recordedAt,
         details: {},
       });
-      const activated = yield* activateDefaults(ctx, tx, customer.id, recordedAt);
-      return { customer, activated };
+      const activations = yield* activateDefaults(ctx, tx, customer, recordedAt);
+      return { customer, creation: { activity, activations } };
     }),
   ).pipe(
     Effect.catchTag("AcceptanceUnknown", (cause) =>
       Effect.fail(new UncertainSave({ customerId: profile.id, cause })),
     ),
   );
-  // @lat: [[webhook#When handlers run]]
-  if (activated) yield* notifyCustomer(ctx, customer.id);
+  // @lat: [[webhook#Handler execution]]
+  if (creation) {
+    if (creation.activations.length) yield* notifyCustomer(ctx, customer.id);
+    yield* notify(ctx.on, {
+      name: "customer.created",
+      payload: occurrenceIdentity(creation.activity, customer),
+    });
+    for (const activation of creation.activations) yield* notify(ctx.on, activation);
+  }
   return customer;
 });
 
@@ -202,12 +215,13 @@ const removeLocal = Effect.fnUntraced(function* <E>(
   for (const row of purchases) yield* tx.delete(tables.synza_purchase, row.id);
   yield* tx.delete(tables.synza_customer, customer.id);
   const recordedAt = yield* DateTime.nowAsDate;
-  yield* tx.insert(tables.synza_activity_log, {
+  const activity = yield* tx.insert(tables.synza_activity_log, {
     synzaCustomerId: customer.id,
     kind: "customer.deleted",
     recordedAt,
     details: {},
   });
+  return occurrenceIdentity(activity, customer);
 });
 
 class CustomerConflict extends Data.TaggedError("CustomerConflict")<{ customerId: string }> {}

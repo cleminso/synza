@@ -40,8 +40,8 @@ export const subscriptionEvent = Effect.fnUntraced(function* (
 ) {
   const work = subscriptionWork(ctx, event, notify);
   const result = yield* processWebhook(ctx.db, ctx.tables, event, resourceId, work);
-  if (Option.isSome(result) && result.value.changed)
-    yield* notify({ changed: result.value.changed });
+  if (Option.isSome(result) && result.value.occurrences.length)
+    yield* notify({ occurrences: result.value.occurrences });
 });
 
 export function subscriptionWork(ctx: StripeContext, event: Delivery, notify: Notify) {
@@ -72,8 +72,8 @@ const preserveLoss = Effect.fnUntraced(function* (
   observation: Observation,
   anchor?: Date,
 ) {
-  const changed = yield* restrictAgreement(ctx, observation, anchor);
-  if (changed) yield* notify({ changed });
+  const occurrences = yield* restrictAgreement(ctx, observation, anchor);
+  if (occurrences?.length) yield* notify({ occurrences });
 });
 
 // @lat: [[stripe#Operation identity and correlation]]
@@ -456,7 +456,7 @@ const acceptEvidence = Effect.fnUntraced(function* (
             stripeStartInvoiceId: stripeInvoiceId,
           });
       }
-      return { changed: undefined };
+      return { occurrences: [] };
     }
     case "change":
       return yield* recordChange(ctx, tx, evidence, stripeInvoiceId).pipe(
@@ -471,7 +471,7 @@ const acceptEvidence = Effect.fnUntraced(function* (
   }
 });
 
-function confirmed(result: { outcome: string; changed: string | undefined }) {
+function confirmed<T extends { outcome: string }>(result: T) {
   return result.outcome === "unknown"
     ? Effect.fail(new SubscriptionUnknown())
     : Effect.succeed(result);

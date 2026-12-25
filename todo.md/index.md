@@ -73,7 +73,7 @@ Use the [configured API and webhook versions](../lat.md/interfaces/stripe.md#int
 
 #### Host notifications
 
-- [x] Dispatch typed `customer.updated`, `invoice.updated` and wildcard [handlers](../lat.md/interfaces/webhook.md#when-handlers-run) after acceptance.
+- [x] Dispatch `customer.updated` and `invoice.updated` before the 11 typed [commercial occurrences](../lat.md/interfaces/webhook.md#commercial-occurrences). Named handlers precede `*`. Verify [Customer lifetime isolation](../packages/stripe/test/setup/application.test.ts) and [Purchase acceptance](../packages/stripe/test/purchase/payment.test.ts) across commands and deliveries.
 - [x] Share lifecycle dispatch across server calls, HTTP and webhooks. Report independent changes [before payment interaction](../packages/stripe/test/subscription/upgrade.test.ts). Notify once after a [dependent continuation](../packages/stripe/test/subscription/end.test.ts) succeeds or fails. Report [accepted restrictions](../packages/stripe/test/subscription/events.test.ts) even when the receipt remains retryable.
 
 #### Entitlement integration

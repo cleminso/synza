@@ -160,8 +160,15 @@ export const decide = Effect.fnUntraced(function* <A, E>(
     );
     if (offer.kind === "free") {
       if (!bindVersion(identity, offer.planVersion.id)) return yield* conflict;
-      yield* activateFree(ctx, tx, customer.id, offer, yield* DateTime.nowAsDate, current);
-      return { kind: "free", customerId: customer.id } as const;
+      const occurrence = yield* activateFree(
+        ctx,
+        tx,
+        customer,
+        offer,
+        yield* DateTime.nowAsDate,
+        current,
+      );
+      return { kind: "free", occurrence } as const;
     }
     if (!bindVersion(identity, offer.planVersionId)) return yield* conflict;
     return { kind: "start", customer, source: current, price: offer, pending: undefined } as const;

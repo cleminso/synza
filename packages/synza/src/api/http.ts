@@ -9,7 +9,7 @@ import type { BrowserCommand, Command, Requests, Results } from "./commands.ts";
 import { errors, isServerCode, SynzaError } from "./error.ts";
 import { failure } from "./failure.ts";
 import type { ClassifiedFailure } from "./failure.ts";
-import { notify, notifyCustomer } from "./notifications.ts";
+import { notifyAccepted } from "./notifications.ts";
 
 interface Endpoint {
   readonly path: string;
@@ -38,12 +38,7 @@ export const handleRequest = Effect.fnUntraced(function* (
   // @lat: [[webhookProcessing#Delivery verification]]
   if (route === "webhook") {
     // @lat: [[webhook#Handler execution]]
-    yield* ctx.provider.webhook(request, ({ changed, invoice }) =>
-      Effect.gen(function* () {
-        if (changed) yield* notifyCustomer(ctx, changed);
-        if (invoice) yield* notify(ctx.on, invoice);
-      }),
-    );
+    yield* ctx.provider.webhook(request, (accepted) => notifyAccepted(ctx, accepted));
     return new Response(null, { status: 204 });
   }
 

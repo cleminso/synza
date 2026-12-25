@@ -7,6 +7,8 @@ import { approveCheckout } from "#api/destinations.ts";
 import type { CheckoutDestinations } from "#api/destinations.ts";
 import { PaymentRequired } from "#api/failure.ts";
 import { defineEndpoint } from "#api/http.ts";
+import { notify } from "#api/notifications.ts";
+import type { Handlers } from "#api/notifications.ts";
 import { defineOperation } from "#api/operation.ts";
 import { resolvePurchaseOffer } from "#catalog/offers.ts";
 import type { PurchaseOffer } from "#catalog/offers.ts";
@@ -54,7 +56,13 @@ const executePurchase = Effect.fnUntraced(function* <A, E>(
 
   return yield* Effect.gen(function* () {
     const payment = yield* work.payment;
-    const accepted = yield* acceptCommandPayment(ctx, input.customerId, work, payment);
+    const { accepted, occurrence } = yield* acceptCommandPayment(
+      ctx,
+      input.customerId,
+      work,
+      payment,
+    );
+    if (occurrence) yield* notify(ctx.on, occurrence);
     if (accepted) return acceptedResult(purchaseId);
     return yield* paymentResult(ctx.destinations, payment);
   }).pipe(Effect.mapError((error) => withPurchaseId(input, purchaseId, error)));
@@ -264,6 +272,7 @@ function withPurchaseId<E>(input: PurchaseCommand, purchaseId: string, cause: E)
 
 type PurchaseCommand = Effect.Success<ReturnType<typeof readCommand>>;
 type PurchaseContext<A, E> = Pick<BillingContext, "db" | "tables" | "catalog" | "destinations"> & {
+  readonly on?: Handlers | undefined;
   provider: { purchase: PurchaseProvider<A, E>; catalog: Pick<CatalogProvider, "mappings"> };
 };
 type Destinations = Option.Option<CheckoutDestinations>;

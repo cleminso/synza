@@ -112,7 +112,7 @@ For [[subscription#Cancel and move to Free]], distinguish a selected downgrade f
 
 [[webhookProcessing#Failure and continuation|Webhook diagnostics]] are operational state, not Activity.
 
-[[webhook#Register handlers|Host handlers]] are best-effort callbacks. They can be lost and provide no durable history; they are not the activity capture path.
+[[webhook#Commercial occurrences|Host notifications]] use the same accepted facts and occurrence identity. They can be lost and provide no durable history. Capture does not depend on registration or delivery.
 
 Invoice and payment method display updates neither create nor rewrite retained occurrences.
 

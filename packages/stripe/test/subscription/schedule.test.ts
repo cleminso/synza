@@ -621,7 +621,8 @@ it("edits the owned Schedule directly to replace a cycle switch with a downgrade
 
 // @lat: [[customer#Customer summaries]]
 it("shows only confirmed terms through a lost replacement, continuation and withdrawal", async () => {
-  const { billing, boundary, control, observer, grants, writes, notices } = await setup("plus");
+  const { billing, boundary, control, observer, grants, writes, notices, events } =
+    await setup("plus");
   const before = await grants();
   const assigned = expect.objectContaining({
     phase: "assigned",
@@ -657,7 +658,7 @@ it("shows only confirmed terms through a lost replacement, continuation and with
   );
   const activity = () => observer.all(app.synza_activity_log.orderBy("id"));
   const prior = await activity();
-  notices.length = 0;
+  events.length = notices.length = 0;
   control.loseEdit = true;
   await expect(billing.subscribe(quarterly)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
   control.loseEdit = false;
@@ -693,6 +694,30 @@ it("shows only confirmed terms through a lost replacement, continuation and with
   expect(await grants()).toEqual(before);
   expect(writes()).toEqual([attach, edit, edit, edit]);
   expect(notices).toEqual(["customer.updated", "customer.updated"]);
+  // @lat: [[webhook#Commercial occurrences]]
+  expect(events).toMatchObject([
+    { name: "customer.updated" },
+    {
+      name: "subscription.intent_cleared",
+      payload: {
+        target: { planId: "plus", interval: "year" },
+        scheduledFor: futureTerms.scheduledFor,
+      },
+    },
+    {
+      name: "subscription.change_scheduled",
+      payload: {
+        source: { planId: "plus" },
+        target: { planId: "go" },
+        scheduledFor: futureTerms.scheduledFor,
+      },
+    },
+    { name: "customer.updated" },
+    {
+      name: "subscription.intent_cleared",
+      payload: { target: { planId: "go", intervalCount: 3 } },
+    },
+  ]);
 });
 
 // @lat: [[subscription#Change the billing cycle]]
@@ -728,7 +753,8 @@ it("keeps the assigned version for a cycle change and its repeat after the Plan 
 
 // @lat: [[subscription#Change the billing cycle]]
 it("applies a new cycle on the same assignment and keeps consumption and reset anchors", async () => {
-  const { billing, apply, advance, grants, observer, calls, notices } = await setup("plus");
+  const { billing, apply, advance, grants, observer, calls, notices, events } = await setup("plus");
+  events.length = 0;
   const before = await grants();
   const replaced = app.synza_activity_log.where({ kind: "subscription.replaced" }).orderBy("id");
   const prior = await observer.all(replaced);
@@ -753,6 +779,19 @@ it("applies a new cycle on the same assignment and keeps consumption and reset a
       return row;
     }),
   );
+  expect(events).toMatchObject([
+    { name: "customer.updated" },
+    { name: "subscription.change_scheduled" },
+    { name: "customer.updated" },
+    {
+      name: "subscription.cycle_changed",
+      payload: {
+        previousInterval: "month",
+        previousIntervalCount: 3,
+        assignment: { subscriptionId: source.id, interval: "year", intervalCount: 1 },
+      },
+    },
+  ]);
   expect(await grants()).toEqual(before);
   expect((await billing.check(usage)).balance).toEqual({ remaining: 199n });
   expect(
@@ -1774,7 +1813,7 @@ it.effect.each(["verification", "acceptance"] as const)(
       assert.lengthOf(edits, 2);
       assert.strictEqual(rejected, stage === "acceptance" ? 2 : 1);
       assert.isFalse((yield* check(ctx, usage)).allowed);
-      assert.deepStrictEqual(notices, ["customer.updated"]);
+      assert.deepStrictEqual(notices, ["customer.updated", "subscription.eligibility_changed"]);
       const errors = exit.cause.reasons.filter(Cause.isFailReason).map((reason) => reason.error);
       assert.lengthOf(errors, 2);
       if (stage === "verification") assert.strictEqual(errors[0]._tag, "SubscriptionUnknown");

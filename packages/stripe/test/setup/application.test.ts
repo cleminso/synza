@@ -350,7 +350,20 @@ it.effect("runs scoped Effect operations with the same safe failures", () =>
   }),
 );
 
+// @lat: [[webhook#Register handlers]]
+it("rejects a non-function Customer handler at its configuration path", () => {
+  expect(() =>
+    createSynza({
+      ...options,
+      storage: { type: "memory" },
+      // @ts-expect-error Check invalid JavaScript configuration.
+      on: { "customer.deleted": false },
+    }),
+  ).toThrow("Invalid Synza configuration at on.customer.deleted");
+});
+
 // @lat: [[customer#Free defaults]]
+// @lat: [[webhook#Handler execution]]
 it("activates published defaults once per lifetime and isolates setup handlers", async () => {
   const calls: unknown[] = [];
   const billing = createSynza({
@@ -371,10 +384,27 @@ it("activates published defaults once per lifetime and isolates setup handlers",
         calls.push(payload.customerId);
         throw new Error("host failure");
       },
+      "customer.created": async ({ payload }) => {
+        expectTypeOf(payload.occurrenceId).toEqualTypeOf<string>();
+        expectTypeOf(payload.recordedAt).toEqualTypeOf<Date>();
+        calls.push(["created", payload.customerId]);
+        payload.recordedAt.setTime(NaN);
+        throw new Error("host rejection");
+      },
       "*": ({ event }) => {
         if (event.name === "customer.updated") {
           expectTypeOf(event.payload.subscriptions).toEqualTypeOf<readonly EffectSummary[]>();
           calls.push(event.payload.subscriptions.map((row) => row.planId).sort());
+        } else if (event.name === "customer.created") {
+          calls.push([
+            event.name,
+            event.payload.customerId,
+            Number.isFinite(+event.payload.recordedAt),
+          ]);
+        } else if (event.name === "subscription.activated") {
+          calls.push([event.name, event.payload.assignment.planId]);
+        } else {
+          calls.push(event.name);
         }
       },
     },
@@ -384,7 +414,11 @@ it("activates published defaults once per lifetime and isolates setup handlers",
     await billing.syncCatalog();
     await billing.upsertCustomer({ id: "early", name: "Updated" });
     assert.deepStrictEqual((await billing.getCustomer({ id: "early" }))?.subscriptions, []);
-    assert.isEmpty(calls);
+    assert.deepStrictEqual(calls, [
+      ["created", "early"],
+      ["customer.created", "early", true],
+    ]);
+    calls.length = 0;
     const profile = { id: customerId };
     await billing.upsertCustomer(profile);
     await billing.upsertCustomer(profile);
@@ -397,12 +431,61 @@ it("activates published defaults once per lifetime and isolates setup handlers",
       "empty",
       "free",
     ]);
-    assert.deepStrictEqual(calls, [customerId, ["empty", "free"]]);
+    const setup = [
+      customerId,
+      ["empty", "free"],
+      ["created", customerId],
+      ["customer.created", customerId, true],
+      ["subscription.activated", "free"],
+      ["subscription.activated", "empty"],
+    ];
+    assert.deepStrictEqual(calls, setup);
     await billing.report(usage);
     await billing.deleteCustomer(profile);
     await billing.upsertCustomer(profile);
     assert.deepStrictEqual((await billing.check(usage)).balance, { remaining: 10n });
-    assert.lengthOf(calls, 4);
+    assert.deepStrictEqual(calls, [...setup, "customer.deleted", ...setup]);
+  } finally {
+    await billing.close();
+  }
+});
+
+// @lat: [[webhook#Commercial occurrences]]
+it("keeps accepted identities when a setup handler replaces the Customer", async () => {
+  const calls: [string, string][] = [];
+  let replace = true;
+  const profile = { id: customerId };
+  const billing = createSynza({
+    ...options,
+    storage: { type: "memory" },
+    on: {
+      "customer.updated": async (): Promise<void> => {
+        if (!replace) return;
+        replace = false;
+        await billing.deleteCustomer(profile);
+        await billing.upsertCustomer(profile);
+      },
+      "*": ({ event }) => {
+        if (event.name === "customer.updated" || event.name === "invoice.updated") return;
+        expectTypeOf(event.payload.synzaCustomerId).toEqualTypeOf<string>();
+        calls.push([event.name, event.payload.synzaCustomerId]);
+      },
+    },
+  });
+  try {
+    await billing.syncCatalog();
+    await billing.upsertCustomer(profile);
+    assert.lengthOf(calls, 5);
+    const original = calls[0][1];
+    const replacement = calls[1][1];
+    assert.notStrictEqual(original, replacement);
+    assert.deepStrictEqual(calls, [
+      ["customer.deleted", original],
+      ["customer.created", replacement],
+      ["subscription.activated", replacement],
+      ["customer.created", original],
+      ["subscription.activated", original],
+    ]);
   } finally {
     await billing.close();
   }

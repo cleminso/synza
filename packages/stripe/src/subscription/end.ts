@@ -22,6 +22,7 @@ import type {
   EndProvider,
   EndRequest,
   RenewalResult,
+  SubscriptionOccurrence,
   PricedSubscription,
 } from "synza/provider";
 
@@ -125,7 +126,7 @@ const end = Effect.fnUntraced(function* (
       confirmedIntent(current),
     );
     if (outcome === "refused")
-      return { outcome: "refused", changed: yield* restrictAgreement(ctx, current) };
+      return { outcome: "refused", occurrences: yield* restrictAgreement(ctx, current) };
     if (outcome === "unknown") return yield* new SubscriptionUnknown();
     if (outcome === "confirmed")
       return yield* recordEnd(
@@ -145,7 +146,7 @@ const end = Effect.fnUntraced(function* (
     ),
   );
   if ("outcome" in prior) return prior;
-  const changed = "key" in prior ? undefined : prior.changed;
+  const occurrences = "key" in prior ? [] : prior.occurrences;
   const dispatched = yield* Effect.exit(
     Effect.gen(function* () {
       // @lat: [[storage#Acceptance composition]]
@@ -162,10 +163,14 @@ const end = Effect.fnUntraced(function* (
     }),
   );
   if (dispatched._tag === "Failure") {
-    if (!changed || Cause.hasInterrupts(dispatched.cause)) return yield* dispatched;
-    return { outcome: "unknown", changed, failure: dispatched.cause };
+    if (!occurrences.length || Cause.hasInterrupts(dispatched.cause)) return yield* dispatched;
+    return { outcome: "unknown", occurrences, failure: dispatched.cause };
   }
-  return { ...dispatched.value, changed: dispatched.value.changed ?? changed };
+  if (!occurrences.length) return dispatched.value;
+  return {
+    ...dispatched.value,
+    occurrences: [...occurrences, ...(dispatched.value.occurrences ?? [])],
+  };
 
   function prepare(tx: JazzTransaction) {
     return Effect.gen(function* () {
@@ -178,8 +183,8 @@ const end = Effect.fnUntraced(function* (
           current,
           !!mutation && !adjustment.cleared,
         );
-        if (outcome !== "proceed") return { outcome, changed: result.changed } as const;
-        return continuation("binding" in result ? result.binding : undefined, result.changed);
+        if (outcome !== "proceed") return { outcome, occurrences: result.occurrences } as const;
+        return continuation("binding" in result ? result.binding : undefined, result.occurrences);
       }
       const row = yield* checkAgreement(ctx, tx, binding);
       const checkpoint = yield* checkpointEnd(
@@ -194,15 +199,15 @@ const end = Effect.fnUntraced(function* (
         clear: mutation?.action === "schedule",
         pendingAnchor: anchor,
       });
-      return continuation(next, checkpoint.changed);
+      return continuation(next, checkpoint.occurrences);
     });
   }
 
   function continuation(
     next: Agreement | undefined,
-    changed: string | undefined,
-  ): EndResult | { binding: Agreement; changed: string | undefined } {
-    return next ? { binding: next, changed } : { outcome: "refused" as const, changed };
+    occurrences: readonly SubscriptionOccurrence[],
+  ): EndResult | { binding: Agreement; occurrences: readonly SubscriptionOccurrence[] } {
+    return next ? { binding: next, occurrences } : { outcome: "refused" as const, occurrences };
   }
 
   function reserve(

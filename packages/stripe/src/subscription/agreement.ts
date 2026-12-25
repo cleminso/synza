@@ -428,7 +428,7 @@ export function failedRenewal<E>(
 ) {
   return restrictAgreement(ctx, observation, pendingAnchor).pipe(
     Effect.catchCause((recovery) => Effect.failCause(Cause.combine(failure, recovery))),
-    Effect.map((changed) => ({ outcome: "unknown", changed, failure }) as const),
+    Effect.map((occurrences) => ({ outcome: "unknown", occurrences, failure }) as const),
   );
 }
 
@@ -459,9 +459,9 @@ export const restrictAgreement = Effect.fnUntraced(function* (
         yield* updateAgreement(ctx, tx, row, retain ? { replacementAnchorAt: pendingAnchor } : {});
         return;
       }
-      const { changed } = yield* acceptAgreement(ctx, tx, facts);
+      const { occurrences } = yield* acceptAgreement(ctx, tx, facts);
       yield* persistAgreement(ctx, tx, observation, { pendingAnchor });
-      return changed;
+      return occurrences;
     }),
   );
 });

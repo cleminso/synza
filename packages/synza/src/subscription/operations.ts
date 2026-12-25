@@ -7,7 +7,7 @@ import { approveCheckout } from "#api/destinations.ts";
 import type { CheckoutDestinations } from "#api/destinations.ts";
 import { PaymentRequired } from "#api/failure.ts";
 import { defineEndpoint } from "#api/http.ts";
-import { notifyCustomer } from "#api/notifications.ts";
+import { notifyAccepted } from "#api/notifications.ts";
 import { defineOperation } from "#api/operation.ts";
 import { InvalidOfferSelection, isFreeVersion } from "#catalog/offers.ts";
 import { MissingCustomer, readSubscriptionOwner } from "#customer/read.ts";
@@ -24,7 +24,13 @@ import {
   SubscriptionConflict,
   SubscriptionUnknown,
 } from "./contracts.ts";
-import type { EndInput, SubscribeInput, PaymentCompletion, RenewalResult } from "./contracts.ts";
+import type {
+  EndInput,
+  SubscribeInput,
+  PaymentCompletion,
+  RenewalResult,
+  ReportChange,
+} from "./contracts.ts";
 import { assignmentPosition, decide, bindPosition } from "./selection.ts";
 import type { Admission } from "./selection.ts";
 
@@ -61,12 +67,12 @@ const selectPlan = Effect.fnUntraced(function* <A, E, F = never>(
   const decision = yield* billingTransaction(ctx.db, (tx) => decide(ctx, tx, input, identity));
   const { planId } = input;
   const conflict = new SubscriptionConflict({ planId });
-  const reportChange = (id: string) => notifyCustomer(ctx, id);
+  const reportChange: ReportChange = (occurrences) => notifyAccepted(ctx, { occurrences });
   switch (decision.kind) {
     case "unchanged":
       return accepted;
     case "free":
-      yield* reportChange(decision.customerId);
+      yield* reportChange([decision.occurrence]);
       return accepted;
     case "start": {
       const { start } = ctx.provider.subscription;
@@ -116,7 +122,7 @@ const renewalOutcome = Effect.fnUntraced(function* <A, E>(
   ctx: Context<A, E>,
   result: RenewalResult<E>,
 ) {
-  if (result.changed) yield* notifyCustomer(ctx, result.changed);
+  if (result.occurrences?.length) yield* notifyAccepted(ctx, result);
   if (result.failure) return yield* Effect.failCause(result.failure);
   if (result.outcome === "unknown") return yield* new SubscriptionUnknown();
   return result.outcome;

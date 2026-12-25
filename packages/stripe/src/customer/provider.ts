@@ -5,7 +5,7 @@ import type { JazzTransaction } from "jazz-tools/effect";
 import { billingTransaction } from "synza/provider";
 import type { BillingReads, CustomerAssociation, CustomerProvider } from "synza/provider";
 
-import type { app, SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
+import type { app, SynzaCustomer, SynzaStripeCustomer } from "#jazz/bindings/jazz.generated.ts";
 import { openSetup, setDefault } from "#payment-method/management.ts";
 import type { StripeContext } from "#setup/context.ts";
 import type { StripeFailure } from "#setup/error.ts";
@@ -145,18 +145,25 @@ export const customerMapping = Effect.fnUntraced(function* (
       .select("id", "stripeCustomerId")
       .limit(2),
   );
+  const row = yield* uniqueMapping(rows, synzaCustomerId);
+  if (!row) return Option.none<CustomerAssociation>();
+  return Option.some({ mappingId: row.id, providerCustomerId: row.stripeCustomerId });
+});
+
+export const uniqueMapping = Effect.fnUntraced(function* <
+  Row extends Pick<SynzaStripeCustomer, "id" | "stripeCustomerId">,
+>(rows: readonly Row[], synzaCustomerId: string) {
   if (rows.length > 1)
     return yield* new CustomerMappingConflict({ reason: "MultipleMappings", synzaCustomerId });
   const [row] = rows;
-  if (!row) return Option.none<CustomerAssociation>();
-  const { stripeCustomerId } = row;
-  if (!stripeCustomerId.trim())
+  if (!row) return;
+  if (!row.stripeCustomerId.trim())
     return yield* new CustomerMappingConflict({
       reason: "BlankStripeCustomerId",
       synzaCustomerId,
       mappingId: row.id,
     });
-  return Option.some({ mappingId: row.id, providerCustomerId: stripeCustomerId });
+  return row;
 });
 
 // @lat: [[customerLifecycle#Provider association]]

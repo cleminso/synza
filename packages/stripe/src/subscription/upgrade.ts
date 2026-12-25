@@ -84,8 +84,8 @@ export function upgradeProvider(
       sub.pause_collection ||
       !boundItem(binding, sub, sourcePrice)
     ) {
-      const changed = yield* withPrimaryFailure(conflict, restrictAgreement(ctx, observation));
-      if (changed) yield* reportChange(changed);
+      const occurrences = yield* withPrimaryFailure(conflict, restrictAgreement(ctx, observation));
+      if (occurrences?.length) yield* reportChange(occurrences);
       return yield* conflict;
     }
     const detached = yield* upgradeSchedule(ctx, binding, sub);
@@ -232,7 +232,7 @@ const completeUpgrade = Effect.fnUntraced(function* (
     ),
   );
   // @lat: [[webhook#When handlers run]]
-  if (result.changed) yield* reportChange(result.changed);
+  if (result.occurrences?.length) yield* reportChange(result.occurrences);
   if ("failure" in result) return yield* Effect.failCause(result.failure);
   const { outcome } = result;
   const { failure, invoice, payment } = evidence;

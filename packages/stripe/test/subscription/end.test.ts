@@ -548,17 +548,29 @@ it("does not restore from active after an intervening past_due confirmation", as
 it.each(["cancel", "free"])(
   "notifies once for restriction and confirmed End through %s",
   async (action) => {
-    const { billing, subscription, item, notices, close } = await setupPlanChange();
+    const { billing, subscription, item, notices, events, close } = await setupPlanChange();
     try {
       item.current_period_end = boundary;
       await billing.subscribe(direct);
       subscription.status = "unpaid";
-      notices.length = 0;
+      events.length = notices.length = 0;
       const result =
         action === "cancel" ? await billing.cancel(current) : await billing.subscribe(free);
       expect(result.status).toBe("scheduled");
       expect((await billing.check(usage)).allowed).toBe(false);
       expect(notices).toEqual(["customer.updated"]);
+      // @lat: [[webhook#Handler execution]]
+      expect(events).toMatchObject([
+        { name: "customer.updated" },
+        {
+          name: "subscription.eligibility_changed",
+          payload: { previousEligibility: "eligible", eligibility: "ineligible" },
+        },
+        { name: "subscription.end_scheduled", payload: { endsAt: new Date(boundary * 1000) } },
+        ...(action === "free"
+          ? [{ name: "subscription.change_scheduled", payload: { target: { planId: "free" } } }]
+          : []),
+      ]);
     } finally {
       await close();
     }
@@ -567,18 +579,22 @@ it.each(["cancel", "free"])(
 
 // @lat: [[subscription#Renewal and payment failure]]
 it("keeps a verified restriction when Cancel receives no usable response", async () => {
-  const { billing, subscription, state, notices, close } = await setupPlanChange();
+  const { billing, subscription, state, notices, events, close } = await setupPlanChange();
   try {
     await billing.subscribe(direct);
     subscription.status = "unpaid";
     let duringDispatch: string[] | undefined;
     state.update = async () => {
-      duringDispatch = [...notices];
+      duringDispatch = events.map((event) => event.name);
       return Response.json({});
     };
-    notices.length = 0;
+    events.length = notices.length = 0;
     await expect(billing.cancel(current)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
     expect(duringDispatch).toEqual([]);
+    expect(events.map((event) => event.name)).toEqual([
+      "customer.updated",
+      "subscription.eligibility_changed",
+    ]);
     expect((await billing.check(usage)).allowed).toBe(false);
     expect(notices).toEqual(["customer.updated"]);
   } finally {

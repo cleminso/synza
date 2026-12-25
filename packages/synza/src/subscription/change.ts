@@ -2,6 +2,8 @@
 import { DateTime, Effect, Option } from "effect";
 import type { JazzError, JazzTransaction } from "jazz-tools/effect";
 
+import { occurrenceIdentity } from "#api/notifications.ts";
+import type { SubscriptionOccurrence } from "#api/notifications.ts";
 import { readPlanVersion } from "#catalog/offers.ts";
 import type { BillingContext } from "#setup/context.ts";
 
@@ -10,7 +12,8 @@ import { applyAgreement, independentFacts, readAgreement } from "./agreement.ts"
 import type { AgreementEvidence } from "./agreement.ts";
 import { SubscriptionConflict, SubscriptionUnknown } from "./contracts.ts";
 import type { NewChange } from "./contracts.ts";
-import { matchesRecurringTerms } from "./terms.ts";
+import { recordChangeSchedule, recordClearance, recordEndSchedule } from "./intent.ts";
+import { assignmentTerms, matchesRecurringTerms } from "./terms.ts";
 import type {
   VersionedSubscription,
   Change,
@@ -67,7 +70,10 @@ export const reserveChange = Effect.fnUntraced(function* (
     target.planVersionId === current.planVersionId
       ? current.planVersion
       : Option.getOrUndefined(yield* readPlanVersion(tx, tables, target.planVersionId));
-  if (!version || hasCompetingSelection(position.rows, current, previous, version))
+  if (
+    !version ||
+    hasCompetingSelection(position.customer.subscriptions, current, previous, version)
+  )
     return yield* conflict;
   const selection = yield* tx.insert(tables.synza_subscription, {
     synzaCustomerId: source.row.synzaCustomerId,
@@ -124,9 +130,8 @@ export const acceptChange = Effect.fnUntraced(function* (
 ) {
   const { tables } = ctx;
   const { source, target, boundary } = change;
-  const { synzaCustomerId } = source.row;
   const position = yield* readChange(ctx, tx, change, "periodEnd");
-  const { current, selection } = position;
+  const { current, selection, customer } = position;
   if (
     !current ||
     selection.boundaryAt?.getTime() !== boundary.getTime() ||
@@ -136,17 +141,11 @@ export const acceptChange = Effect.fnUntraced(function* (
   if (state === "rejected") {
     if (selection.phase !== "pending") return yield* new SubscriptionUnknown();
     yield* tx.update(tables.synza_subscription, selection.id, { phase: "closed" });
-    return { outcome: "refused", changed: undefined } as const;
+    return { outcome: "refused", occurrences: [] } as const;
   }
   const { condition, cutoff } = evidence;
   const previous = position.scheduled[0];
   const now = yield* DateTime.nowAsDate;
-  const activity = {
-    synzaCustomerId,
-    subscriptionId: current.id,
-    planVersionId: current.planVersionId,
-    recordedAt: now,
-  };
   const confirmed = selection.phase === "pending";
   const cycleOnly = selection.planVersionId === current.planVersionId;
   const activate =
@@ -156,11 +155,11 @@ export const acceptChange = Effect.fnUntraced(function* (
     cutoff !== undefined &&
     (!cutoff || cutoff > now);
   if (confirmed && cutoff !== null) return yield* new SubscriptionUnknown();
-  const result = yield* applyAgreement(
+  const { occurrences } = yield* applyAgreement(
     ctx,
     tx,
     {
-      synzaCustomerId,
+      synzaCustomerId: source.row.synzaCustomerId,
       assignmentId: current.id,
       cutoff,
       condition:
@@ -174,21 +173,12 @@ export const acceptChange = Effect.fnUntraced(function* (
   );
   if (confirmed) {
     yield* tx.update(tables.synza_subscription, selection.id, { phase: "scheduled" });
-    yield* tx.insert(tables.synza_activity_log, {
-      ...activity,
-      kind: "subscription.change_scheduled",
-      effectiveAt: boundary,
-      details: {
-        targetAssignmentId: selection.id,
-        targetPlanVersionId: target.price.planVersionId,
-        interval: target.price.interval,
-        intervalCount: target.price.intervalCount,
-      },
-    });
+    occurrences.push(
+      yield* recordChangeSchedule(tx, tables, customer, current, now, selection, boundary),
+    );
   }
-  const changed = confirmed ? synzaCustomerId : result.changed;
-  if (state === "scheduled") return { outcome: "scheduled", changed } as const;
-  if (!activate) return { outcome: "unknown", changed } as const;
+  if (state === "scheduled") return { outcome: "scheduled", occurrences } as const;
+  if (!activate) return { outcome: "unknown", occurrences } as const;
 
   // @lat: [[subscription#Change the billing cycle]]
   if (cycleOnly) {
@@ -197,8 +187,11 @@ export const acceptChange = Effect.fnUntraced(function* (
       billingIntervalCount: target.price.intervalCount,
     });
     yield* tx.update(tables.synza_subscription, selection.id, { phase: "closed" });
-    yield* tx.insert(tables.synza_activity_log, {
-      ...activity,
+    const activity = yield* tx.insert(tables.synza_activity_log, {
+      synzaCustomerId: source.row.synzaCustomerId,
+      subscriptionId: current.id,
+      planVersionId: current.planVersionId,
+      recordedAt: now,
       kind: "subscription.cycle_changed",
       effectiveAt: now,
       details: {
@@ -208,14 +201,27 @@ export const acceptChange = Effect.fnUntraced(function* (
         intervalCount: target.price.intervalCount,
       },
     });
+    occurrences.push({
+      name: "subscription.cycle_changed",
+      payload: {
+        ...occurrenceIdentity(activity, customer),
+        assignment: {
+          ...assignmentTerms(current),
+          interval: target.price.interval,
+          intervalCount: target.price.intervalCount,
+        },
+        previousInterval: source.price.interval,
+        previousIntervalCount: source.price.intervalCount,
+      },
+    });
   } else {
     // @lat: [[subscription#Change a Plan#Replacement allowances]]
-    yield* activateSelection(ctx, tx, selection, now, current, cutoff);
+    occurrences.push(yield* activateSelection(ctx, tx, customer, selection, now, current, cutoff));
   }
   return {
     outcome: "accepted",
     assignmentId: cycleOnly ? current.id : selection.id,
-    changed: synzaCustomerId,
+    occurrences,
   } as const;
 });
 
@@ -228,7 +234,7 @@ export interface AdjustmentEvidence {
 export interface ReplacementResult {
   readonly assignmentId?: string;
   readonly outcome: "activated" | "alreadyActive" | "closed" | "pending" | "unknown";
-  readonly changed: string | undefined;
+  readonly occurrences: readonly SubscriptionOccurrence[];
 }
 
 // @lat: [[subscription#Pending payments and unknown outcomes]]
@@ -245,7 +251,7 @@ export const acceptUpgrade = Effect.fnUntraced(function* (
   const position = yield* readChange(ctx, tx, change, "immediate");
   const { selection, current } = position;
   if (selection.phase === "accepted")
-    return { outcome: "alreadyActive", changed: undefined } satisfies ReplacementResult;
+    return { outcome: "alreadyActive", occurrences: [] } satisfies ReplacementResult;
 
   if (!current && !terminated) return yield* new SubscriptionUnknown();
 
@@ -259,11 +265,12 @@ export const acceptUpgrade = Effect.fnUntraced(function* (
   } else if (settled && current?.accessEndsAt && cutoff === null && !cleared) {
     outcome = "unknown";
   } else if (settled && condition === "active") {
-    if (yield* activateUpgrade(ctx, tx, position, cutoff, now))
+    const occurrences = yield* activateUpgrade(ctx, tx, position, cutoff, now);
+    if (occurrences)
       return {
         outcome: "activated",
         assignmentId: selection.id,
-        changed: source.row.synzaCustomerId,
+        occurrences,
       } satisfies ReplacementResult;
     outcome = "unknown";
   } else {
@@ -275,7 +282,7 @@ export const acceptUpgrade = Effect.fnUntraced(function* (
   // A verified pending update leaves the source in force, even without its payment details.
   const sourceCurrent = application === "pending" || expired;
   const loss = current && independentFacts(current, agreement);
-  const { changed } = yield* applyAgreement(
+  const { occurrences } = yield* applyAgreement(
     ctx,
     tx,
     {
@@ -289,7 +296,7 @@ export const acceptUpgrade = Effect.fnUntraced(function* (
     position,
     now,
   );
-  return { outcome, changed } satisfies ReplacementResult;
+  return { outcome, occurrences } satisfies ReplacementResult;
 });
 
 // @lat: [[subscription#Pending payments and unknown outcomes]]
@@ -326,13 +333,13 @@ const readChange = Effect.fnUntraced(function* (
   const { current } = position;
   if (current && (!matches(current, source) || current.phase !== "accepted"))
     return yield* new SubscriptionUnknown();
-  return { ...position, selection };
+  return { ...position, current, selection };
 });
 
 const activateUpgrade = Effect.fnUntraced(function* (
   ctx: Pick<Context, "tables">,
   tx: JazzTransaction,
-  { rows, current, selection }: Effect.Success<ReturnType<typeof readChange>>,
+  { customer, current, selection }: Effect.Success<ReturnType<typeof readChange>>,
   cutoff: Date | null | undefined,
   activatedAt: Date,
 ) {
@@ -340,34 +347,23 @@ const activateUpgrade = Effect.fnUntraced(function* (
   if (
     !current ||
     current.planVersion?.groupId !== selection.planVersion.groupId ||
-    hasCompetingSelection(rows, current, selection, selection.planVersion)
+    hasCompetingSelection(customer.subscriptions, current, selection, selection.planVersion)
   )
     return yield* new SubscriptionUnknown();
-  if (cutoff === undefined || (cutoff && cutoff <= activatedAt)) return false;
+  if (cutoff === undefined || (cutoff && cutoff <= activatedAt)) return;
+  const occurrences: SubscriptionOccurrence[] = [];
   // @lat: [[activity#Acceptance scenarios]]
   // Activation bypasses applyAgreement. Preserve a Resume verified with this replacement.
   if (current.accessEndsAt && !cutoff)
-    yield* tx.insert(tables.synza_activity_log, {
-      kind: "subscription.intent_cleared",
-      synzaCustomerId: current.synzaCustomerId,
-      subscriptionId: current.id,
-      planVersionId: current.planVersionId,
-      recordedAt: activatedAt,
-      effectiveAt: activatedAt,
-      details: { cutoff: current.accessEndsAt.toISOString() },
-    });
-  yield* activateSelection(ctx, tx, selection, activatedAt, current, cutoff);
+    occurrences.push(yield* recordClearance(tx, tables, customer, current, activatedAt));
+  occurrences.push(
+    yield* activateSelection(ctx, tx, customer, selection, activatedAt, current, cutoff),
+  );
   if (cutoff && cutoff.getTime() !== current.accessEndsAt?.getTime())
-    yield* tx.insert(tables.synza_activity_log, {
-      kind: "subscription.end_scheduled",
-      synzaCustomerId: current.synzaCustomerId,
-      subscriptionId: selection.id,
-      planVersionId: selection.planVersionId,
-      recordedAt: activatedAt,
-      effectiveAt: cutoff,
-      details: { cutoff: cutoff.toISOString() },
-    });
-  return true;
+    occurrences.push(
+      yield* recordEndSchedule(tx, tables, customer, selection, activatedAt, cutoff),
+    );
+  return occurrences;
 });
 
 function matches(

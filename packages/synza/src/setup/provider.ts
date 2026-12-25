@@ -153,7 +153,7 @@ export {
 } from "#subscription/change.ts";
 export { SubscriptionConflict, SubscriptionUnknown } from "#subscription/contracts.ts";
 export type { ServerErrorCode as SynzaErrorCode } from "#api/error.ts";
-export type { Notify } from "#api/notifications.ts";
+export type { Notify, SubscriptionOccurrence } from "#api/notifications.ts";
 export { billingTransaction, AcceptanceUnknown } from "#jazz/billingTransaction.ts";
 export type { BillingReads } from "#jazz/billingTransaction.ts";
 export { InvalidCatalog } from "#catalog/declarations.ts";

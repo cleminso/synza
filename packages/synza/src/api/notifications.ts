@@ -5,27 +5,34 @@ import { subscriptionSummaries } from "#customer/subscriptions.ts";
 import type { Observations, SubscriptionSummary } from "#customer/subscriptions.ts";
 import type { InvoiceSummary } from "#invoice/list.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
+import type { SynzaActivityLog, SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
 import type { BillingContext } from "#setup/context.ts";
 import { currentSelections } from "#subscription/terms.ts";
 
-interface CustomerUpdated {
-  readonly name: "customer.updated";
-  readonly payload: {
-    readonly customerId: string;
-    readonly subscriptions: readonly SubscriptionSummary[];
-  };
+// @lat: [[webhook#Commercial occurrences]]
+export function occurrenceIdentity(
+  activity: Pick<SynzaActivityLog, "id" | "recordedAt">,
+  customer: Pick<SynzaCustomer, "id" | "customerId">,
+) {
+  return {
+    occurrenceId: activity.id,
+    customerId: customer.customerId,
+    synzaCustomerId: customer.id,
+    recordedAt: activity.recordedAt,
+  } as const;
 }
 
-interface InvoiceUpdated {
-  readonly name: "invoice.updated";
-  readonly payload: { readonly customerId: string; readonly invoice: InvoiceSummary };
+type Identity = ReturnType<typeof occurrenceIdentity>;
+interface Assignment<PlanId = string> {
+  readonly subscriptionId: string;
+  readonly planId: PlanId;
+  readonly planVersionId: string;
+  readonly interval: "month" | "year" | null;
+  readonly intervalCount: number | null;
 }
 
-/** Report each accepted change before further provider work can fail. */
-export type Notify = (changes: {
-  readonly changed?: string | undefined;
-  readonly invoice?: InvoiceUpdated | undefined;
-}) => Effect.Effect<void>;
+type Assigned = Identity & { readonly assignment: Assignment };
+type Eligibility = "eligible" | "ineligible";
 
 function callback<Input>() {
   return Schema.optional(
@@ -36,12 +43,101 @@ function callback<Input>() {
 }
 
 // @lat: [[webhook#Register handlers]]
+function named<Payload>() {
+  return callback<{ readonly payload: Payload }>();
+}
+
+const events = {
+  "customer.created": named<Identity>(),
+  "customer.deleted": named<Identity>(),
+  "customer.updated": named<{
+    readonly customerId: string;
+    readonly subscriptions: readonly SubscriptionSummary[];
+  }>(),
+  "invoice.updated": named<{ readonly customerId: string; readonly invoice: InvoiceSummary }>(),
+  "purchase.accepted": named<
+    Identity & {
+      readonly purchaseId: string;
+      readonly planId: string;
+      readonly planVersionId: string;
+      readonly quantity: bigint;
+      readonly acceptedAt: Date;
+    }
+  >(),
+  "subscription.activated": named<Assigned & { readonly activatedAt: Date }>(),
+  "subscription.replaced": named<
+    Identity & {
+      readonly source: Assignment;
+      readonly target: Assignment;
+      readonly activatedAt: Date;
+    }
+  >(),
+  "subscription.change_scheduled": named<
+    Identity & {
+      readonly source: Assignment;
+      readonly target: Assignment;
+      readonly scheduledFor: Date;
+    }
+  >(),
+  "subscription.end_scheduled": named<Assigned & { readonly endsAt: Date }>(),
+  "subscription.intent_cleared": named<
+    Assigned & {
+      readonly endsAt: Date | null;
+      readonly target: Assignment<string | null> | null;
+      readonly scheduledFor: Date | null;
+    }
+  >(),
+  "subscription.cycle_changed": named<
+    Assigned & {
+      readonly previousInterval: "month" | "year";
+      readonly previousIntervalCount: number;
+    }
+  >(),
+  "subscription.eligibility_changed": named<
+    Assigned & {
+      readonly previousEligibility: Eligibility;
+      readonly eligibility: Eligibility;
+    }
+  >(),
+  "subscription.ended": named<
+    Assigned & { readonly endedAt: Date; readonly reason: "terminated" }
+  >(),
+};
+
+type Payloads = {
+  [K in keyof typeof events]: Parameters<NonNullable<(typeof events)[K]["Type"]>>[0]["payload"];
+};
+type EventOf<K extends keyof Payloads> = {
+  [P in K]: { readonly name: P; readonly payload: Payloads[P] };
+}[K];
+export type BillingEvent = EventOf<keyof Payloads>;
+export type SubscriptionOccurrence = EventOf<Extract<keyof Payloads, `subscription.${string}`>>;
+
 export const handlers = Schema.Struct({
-  "customer.updated": callback<{ readonly payload: CustomerUpdated["payload"] }>(),
-  "invoice.updated": callback<{ readonly payload: InvoiceUpdated["payload"] }>(),
-  "*": callback<{ readonly event: InvoiceUpdated | CustomerUpdated }>(),
+  ...events,
+  "*": callback<{ readonly event: BillingEvent }>(),
 });
 export type Handlers = typeof handlers.Type;
+
+/** Report confirmed work before further provider work can fail. */
+export type Notify = (changes: {
+  readonly occurrences?: readonly SubscriptionOccurrence[] | undefined;
+  readonly invoice?: EventOf<"invoice.updated"> | undefined;
+  readonly purchase?: EventOf<"purchase.accepted"> | undefined;
+}) => Effect.Effect<void>;
+
+// @lat: [[webhook#Handler execution]]
+export const notifyAccepted = Effect.fnUntraced(function* (
+  ctx: Parameters<typeof notifyCustomer>[0],
+  { occurrences, invoice, purchase }: Parameters<Notify>[0],
+) {
+  if (!ctx.on) return;
+  const first = occurrences?.[0];
+  if (first) yield* notifyCustomer(ctx, first.payload.synzaCustomerId);
+  if (invoice) yield* notify(ctx.on, invoice);
+  if (purchase) yield* notify(ctx.on, purchase);
+  if (occurrences) for (const event of occurrences) yield* notify(ctx.on, event);
+});
 
 // @lat: [[webhook#customer.updated]]
 export const notifyCustomer = Effect.fnUntraced(function* (
@@ -77,23 +173,24 @@ export const notifyCustomer = Effect.fnUntraced(function* (
 });
 
 // @lat: [[webhook#Handler execution]]
-export const notify = Effect.fnUntraced(function* (
-  on: Handlers | undefined,
-  event: InvoiceUpdated | CustomerUpdated,
-) {
+export const notify = Effect.fnUntraced(function* (on: Handlers | undefined, event: BillingEvent) {
   if (!on) return;
   const wildcard = on["*"];
-  // Dates remain mutable even in a readonly payload.
-  if (on[event.name]) {
-    const named = wildcard ? structuredClone(event) : event;
-    yield* invoke(named.name, () =>
-      named.name === "invoice.updated"
-        ? on["invoice.updated"]?.({ payload: named.payload })
-        : on["customer.updated"]?.({ payload: named.payload }),
-    );
-  }
-  if (wildcard) yield* invoke("*", () => wildcard({ event }));
+  // Dates can be shared across occurrences and remain mutable in readonly payloads.
+  if (on[event.name]) yield* invoke(event.name, () => callNamed(on, event));
+  if (wildcard) yield* invoke("*", () => wildcard({ event: structuredClone(event) }));
 });
+
+function callNamed<K extends keyof Payloads>(
+  on: {
+    [P in keyof Payloads]?:
+      | ((input: { readonly payload: Payloads[P] }) => void | Promise<void>)
+      | undefined;
+  },
+  event: EventOf<K>,
+) {
+  return on[event.name]?.({ payload: structuredClone(event.payload) });
+}
 
 function invoke(handler: string, run: () => void | Promise<void>) {
   return Effect.tryPromise(async () => run()).pipe(

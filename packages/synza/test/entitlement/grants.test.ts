@@ -49,11 +49,16 @@ it.effect("a duplicate purchased allocation cannot increase access or fund a ded
           route: "direct",
         });
         const terms = yield* purchaseTerms(tx, app, purchase);
-        yield* acceptPayment(tx, app, {
-          terms,
-          state: { status: "settled" },
-          record: () => Effect.void,
-        });
+        yield* acceptPayment(
+          tx,
+          app,
+          {
+            terms,
+            state: { status: "settled" },
+            record: () => Effect.void,
+          },
+          "org",
+        );
       }),
     );
     const ctx = { db, tables: app, plans: [] };
@@ -99,11 +104,16 @@ it.effect("a competing deduction changes recurring-only funding to mixed funding
           interaction: "interactive",
           route: "direct",
         });
-        yield* acceptPayment(tx, app, {
-          terms: yield* purchaseTerms(tx, app, purchase),
-          state: { status: "settled" },
-          record: () => Effect.void,
-        });
+        yield* acceptPayment(
+          tx,
+          app,
+          {
+            terms: yield* purchaseTerms(tx, app, purchase),
+            state: { status: "settled" },
+            record: () => Effect.void,
+          },
+          "org",
+        );
       }),
     );
     const target = { customerId: "org", featureId: "credits" };
@@ -174,6 +184,7 @@ it.effect(
               state: { status: "settled" },
               record: () => Effect.void,
             },
+            "org",
             selected,
           ),
         );
@@ -251,13 +262,17 @@ for (const offer of [free, pack]) {
           Effect.gen(function* () {
             const purchase = Option.getOrThrow(yield* tx.one(app.synza_purchase.where({ id })));
             const terms = yield* purchaseTerms(tx, app, purchase);
-            assert.isTrue(
-              yield* acceptPayment(tx, app, {
+            const result = yield* acceptPayment(
+              tx,
+              app,
+              {
                 terms,
                 state: { status: "settled" },
                 record: () => Effect.void,
-              }),
+              },
+              "org",
             );
+            assert.isTrue(result.accepted);
           }),
         );
       };

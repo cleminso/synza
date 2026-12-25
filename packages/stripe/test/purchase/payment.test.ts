@@ -25,6 +25,8 @@ import { errorCode } from "#setup/error.ts";
 import { apiVersion } from "#setup/protocol.ts";
 import { webhookRequest } from "#webhook/events.ts";
 
+import { notifyAccepted } from "../../../synza/src/api/notifications.ts";
+import type { Handlers } from "../../../synza/src/api/notifications.ts";
 import { syncCatalog } from "../../../synza/src/catalog/publication.ts";
 import { acceptVersion, prepareCatalog } from "../../../synza/src/catalog/versions.ts";
 import { deleteCustomer } from "../../../synza/src/customer/operations.ts";
@@ -180,6 +182,7 @@ const store = Effect.fnUntraced(function* (
   includes = [credits({ limit: 1000 })],
   amount = 2,
   database?: JazzDb,
+  on?: Handlers,
 ) {
   const db = database ?? (yield* memoryDatabase({ app, permissions }));
   const { shop, connect } = stripeShop();
@@ -193,6 +196,7 @@ const store = Effect.fnUntraced(function* (
       db,
       tables: app,
       catalog,
+      on,
       provider: {
         catalog: publication,
         subscription: localSubscriptions,
@@ -246,7 +250,7 @@ const store = Effect.fnUntraced(function* (
       },
       { secret, livemode: false, account: "acct_shop" },
       signedRequest(id, type, options),
-      () => Effect.void,
+      (changes) => notifyAccepted({ ...ctx, db: options.database ?? db }, changes),
     );
   return {
     signedRequest,
@@ -267,12 +271,87 @@ const store = Effect.fnUntraced(function* (
   };
 });
 
+// @lat: [[webhook#Commercial occurrences]]
+it.effect.each(["command", "delivery"])("reports one purchase.accepted from %s", (path) =>
+  Effect.gen(function* () {
+    const jazz = yield* Effect.acquireRelease(
+      Effect.sync(() => createJazz({ app, permissions, store: memory() })),
+      (j) => Effect.promise(() => j.close()),
+    );
+    yield* Effect.promise(() => jazz.ready());
+    const db = Jazz.fromDb((yield* Effect.promise(() => jazz.createClient())).db);
+    const { shop, connect, plans, signedRequest, activity } = yield* store(undefined, 2, db);
+    const named: unknown[] = [];
+    const wildcard: unknown[] = [];
+    const billing = yield* createSynza({
+      storage: { type: "host", load: () => ({ jazz, app }) },
+      plans,
+      on: {
+        "purchase.accepted": ({ payload }) => {
+          named.push(payload);
+        },
+        "*": ({ event }) => {
+          wildcard.push(event);
+        },
+      },
+      provider: stripe({
+        client: connect(),
+        account: "acct_shop",
+        livemode: false,
+        webhookSecret: "whsec_shop",
+      }),
+    });
+    const settle = () => Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
+    if (path === "command") settle();
+    const { purchaseId, status } = yield* billing.purchase(buy);
+    assert.strictEqual(status, path === "command" ? "accepted" : "pending");
+    assert.lengthOf(named, path === "command" ? 1 : 0);
+    settle();
+    const send = (id: string) => billing.handler(signedRequest(id, "payment_intent.succeeded", {}));
+    assert.strictEqual((yield* send("evt_paid")).status, 204);
+    assert.lengthOf(named, 1);
+    assert.strictEqual((yield* send("evt_paid")).status, 204);
+    assert.strictEqual((yield* send("evt_again")).status, 204);
+    assert.strictEqual((yield* billing.purchase({ ...buyer, purchaseId })).status, "accepted");
+    const [customer] = yield* db.all(app.synza_customer);
+    const [row] = yield* db.all(app.synza_purchase);
+    const events = yield* activity;
+    assert.lengthOf(events, 1);
+    const payload = {
+      occurrenceId: events[0].id,
+      recordedAt: events[0].recordedAt,
+      customerId: buyer.customerId,
+      synzaCustomerId: customer.id,
+      purchaseId,
+      planId: buy.planId,
+      planVersionId: row.planVersionId,
+      quantity: 1n,
+      acceptedAt: row.acceptedAt,
+    };
+    assert.deepStrictEqual(named, [payload]);
+    assert.deepStrictEqual(wildcard, [{ name: "purchase.accepted", payload }]);
+  }),
+);
+
+const observedStore = Effect.fnUntraced(function* () {
+  const calls: string[] = [];
+  const on: Handlers = {
+    "purchase.accepted": () => {
+      calls.push("named");
+    },
+    "*": ({ event }) => {
+      calls.push(event.name);
+    },
+  };
+  return { ...(yield* store(undefined, 2, undefined, on)), calls };
+});
+
 // @lat: [[purchase#Payment interaction]]
 it.effect.each(["direct", "hosted", "fallback", "refusal", "continuation"])(
   "Purchase execution costs: %s",
   (path) =>
     Effect.gen(function* () {
-      const { context, db, shop, connect, purchase: start } = yield* store();
+      const { context, db, shop, connect, purchase: start, calls } = yield* observedStore();
       const [customer] = yield* db.all(app.synza_customer);
       yield* customerProvider({ db, tables: app, stripe: connect() }).associate(customer);
       if (path === "fallback" || path === "refusal")
@@ -310,6 +389,10 @@ it.effect.each(["direct", "hosted", "fallback", "refusal", "continuation"])(
             : "direct",
       );
       assert.lengthOf(shop.payments, path === "refusal" ? 0 : 1);
+      assert.deepStrictEqual(
+        calls,
+        path === "direct" || path === "continuation" ? ["named", "purchase.accepted"] : [],
+      );
       if (process.env.SYNZA_PURCHASE_COSTS) console.info(path, { ...costs, requests });
     }),
 );
@@ -360,7 +443,7 @@ it.effect.each(["unavailable", "conflict", "paid", "missing items"])(
   "Purchase webhook costs: %s",
   (path) =>
     Effect.gen(function* () {
-      const { db, purchase, shop, deliver, activity, receipts } = yield* store();
+      const { db, purchase, shop, deliver, activity, receipts, calls } = yield* observedStore();
       const rejected = path === "unavailable" || path === "conflict";
       if (path === "unavailable") {
         shop.preference = () => customerWithDefault("cus_buyer", null);
@@ -407,6 +490,7 @@ it.effect.each(["unavailable", "conflict", "paid", "missing items"])(
         assert.lengthOf(yield* db.all(app.synza_entitlement), 1);
       }
       assert.strictEqual(requests, path === "missing items" ? 1 : 0);
+      assert.deepStrictEqual(calls, rejected ? [] : ["named", "purchase.accepted"]);
     }),
 );
 
@@ -733,7 +817,16 @@ it.effect("settles the original allowance after another version reuses its Check
 // @lat: [[purchase#Grant access or units]]
 it.effect.each(["direct", "checkout"] as const)("captures quantity across %s settlement", (route) =>
   Effect.gen(function* () {
-    const { db, context, shop, activity, access } = yield* store(undefined, 0.01);
+    // @lat: [[webhook#Commercial occurrences]]
+    const quantities: [string, bigint][] = [];
+    const { db, context, shop, activity, access } = yield* store(undefined, 0.01, undefined, {
+      "purchase.accepted": ({ payload }) => {
+        quantities.push(["named", payload.quantity]);
+      },
+      "*": ({ event }) => {
+        if (event.name === "purchase.accepted") quantities.push(["*", event.payload.quantity]);
+      },
+    });
     const ctx = context(db);
     const enabled = {
       ...ctx,
@@ -766,8 +859,13 @@ it.effect.each(["direct", "checkout"] as const)("captures quantity across %s set
     }
     const conflict = yield* Effect.flip(purchase(ctx, { ...input, quantity: 99 }));
     assert.strictEqual(conflict._tag, "PurchaseConflict");
+    assert.isEmpty(quantities);
     const settled = yield* purchase(ctx, input);
     assert.strictEqual(settled.status, "accepted");
+    assert.deepStrictEqual(quantities, [
+      ["named", 100n],
+      ["*", 100n],
+    ]);
     const { balance } = yield* access;
     assert.deepStrictEqual(balance, { remaining: 100000n });
     const before = shop.requests;
@@ -2535,7 +2633,16 @@ it.effect("preserves a spent Purchase and its original terms across SQLite reope
 // @lat: [[purchase#Accept payment]]
 it.effect("a lost settlement verdict cannot refill the grant on continuation", () =>
   Effect.gen(function* () {
-    const { db, context, shop, activity, access, spend, purchase: resume } = yield* store();
+    const {
+      db,
+      context,
+      shop,
+      activity,
+      access,
+      spend,
+      purchase: resume,
+      calls,
+    } = yield* observedStore();
     Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
     const lost = context({
       ...db,
@@ -2561,6 +2668,7 @@ it.effect("a lost settlement verdict cannot refill the grant on continuation", (
     assert.lengthOf(spent, 1);
     const replay = yield* resume({ ...buyer, purchaseId: failure.purchaseId });
     assert.strictEqual(replay.purchaseId, failure.purchaseId);
+    assert.isEmpty(calls);
     assert.deepStrictEqual(yield* grants, spent);
     assert.strictEqual(replay.status, "accepted");
     assert.deepStrictEqual((yield* access).balance, { remaining: 970n });

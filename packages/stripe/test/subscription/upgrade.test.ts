@@ -112,7 +112,7 @@ it.each(["command", "webhook"])(
 
 // @lat: [[activity#Acceptance scenarios]]
 it("records Resume clearance when one delivery also accepts the paid Upgrade", async () => {
-  const { billing, remote, item, apply, state, observer, event, close } = await setup();
+  const { billing, remote, item, apply, state, observer, event, close, events } = await setup();
   try {
     await billing.subscribe(target);
     await billing.cancel(source);
@@ -126,6 +126,7 @@ it("records Resume clearance when one delivery also accepts the paid Upgrade", a
     await expect(billing.resume(source)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
     expect(remote.cancel_at).toBeNull();
     apply();
+    events.length = 0;
     const send = () =>
       billing.handler(event("customer.subscription.pending_update_applied", remote));
     expect((await send()).status).toBe(204);
@@ -145,6 +146,34 @@ it("records Resume clearance when one delivery also accepts the paid Upgrade", a
       {
         subscriptionId: remote.metadata.synza_subscription_id,
         details: { sourceAssignmentId: sourceId },
+      },
+    ]);
+    expect(events).toMatchObject([
+      { name: "customer.updated" },
+      {
+        name: "subscription.intent_cleared",
+        payload: {
+          occurrenceId: clearances[0].id,
+          recordedAt: clearances[0].recordedAt,
+          synzaCustomerId: clearances[0].synzaCustomerId,
+          customerId: "org",
+          endsAt: cutoff,
+          assignment: {
+            subscriptionId: sourceId,
+            planId: "go",
+            planVersionId: clearances[0].planVersionId,
+          },
+        },
+      },
+      {
+        name: "subscription.replaced",
+        payload: {
+          occurrenceId: replacements[0].id,
+          synzaCustomerId: replacements[0].synzaCustomerId,
+          customerId: "org",
+          source: { subscriptionId: sourceId, planId: "go" },
+          target: { subscriptionId: remote.metadata.synza_subscription_id, planId: "plus" },
+        },
       },
     ]);
   } finally {
