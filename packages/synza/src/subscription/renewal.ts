@@ -219,6 +219,7 @@ export const acceptEnd = Effect.fnUntraced(function* (
     if (!scheduled?.billingInterval || scheduled.id !== appliedId || freeVersionId)
       return yield* new SubscriptionUnknown();
   }
+  const now = yield* DateTime.nowAsDate;
   let outcome: "terminated" | "unknown" | "accepted" | "scheduled" | "refused";
   let target: SubscriptionWithVersion | undefined;
   if (terminated) outcome = "terminated";
@@ -230,7 +231,6 @@ export const acceptEnd = Effect.fnUntraced(function* (
     if (reserved?.planVersionId !== freeVersionId) return yield* new SubscriptionUnknown();
     outcome = "scheduled";
   } else {
-    const now = yield* DateTime.nowAsDate;
     if (cutoff <= now || (current.accessEndsAt && current.accessEndsAt <= now)) outcome = "refused";
     else {
       target = yield* selectFree(ctx, tx, position, freeVersionId, scheduledChangeId);
@@ -252,6 +252,6 @@ export const acceptEnd = Effect.fnUntraced(function* (
         : undefined,
   };
   if (target?.phase === "pending") selections.push(target);
-  const accepted = yield* applyAgreement(ctx, tx, facts, position);
+  const accepted = yield* applyAgreement(ctx, tx, facts, position, now);
   return { ...accepted, outcome };
 });

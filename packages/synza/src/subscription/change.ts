@@ -175,6 +175,7 @@ export const acceptChange = Effect.fnUntraced(function* (
       clearChangeId: confirmed && previous?.billingInterval ? previous.id : undefined,
     },
     position,
+    now,
   );
   if (confirmed) {
     yield* tx.update(tables.synza_subscription, selection.id, { phase: "scheduled" });
@@ -253,6 +254,7 @@ export const acceptUpgrade = Effect.fnUntraced(function* (
 
   if (!current && !terminated) return yield* new SubscriptionUnknown();
 
+  const now = yield* DateTime.nowAsDate;
   const settled = application === "applied" && payment === "paid";
   const expired = application === "absent" && payment === "void";
   let outcome: ReplacementResult["outcome"];
@@ -260,7 +262,7 @@ export const acceptUpgrade = Effect.fnUntraced(function* (
     yield* tx.update(tables.synza_subscription, selection.id, { phase: "closed" });
     outcome = "closed";
   } else if (settled && condition === "active") {
-    if (yield* activateUpgrade(ctx, tx, position, cutoff, cleared))
+    if (yield* activateUpgrade(ctx, tx, position, cutoff, cleared, now))
       return {
         outcome: "activated",
         assignmentId: selection.id,
@@ -288,6 +290,7 @@ export const acceptUpgrade = Effect.fnUntraced(function* (
       condition: sourceCurrent && cutoff !== undefined ? condition : loss?.condition,
     },
     position,
+    now,
   );
   return { outcome, changed } satisfies ReplacementResult;
 });
@@ -335,9 +338,9 @@ const activateUpgrade = Effect.fnUntraced(function* (
   { rows, current, selection }: Effect.Success<ReturnType<typeof readChange>>,
   cutoff: Date | null | undefined,
   cleared: boolean,
+  activatedAt: Date,
 ) {
   const { tables } = ctx;
-  const activatedAt = yield* DateTime.nowAsDate;
   if (
     !current ||
     current.planVersion?.groupId !== selection.planVersion.groupId ||

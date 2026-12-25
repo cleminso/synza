@@ -58,7 +58,7 @@ export const acceptAgreement = Effect.fnUntraced(function* (
 ) {
   const position = yield* readAgreement(ctx, tx, facts.customerId, facts.assignmentId);
   if (!position) return yield* new SubscriptionConflict({ selectionId: facts.assignmentId });
-  return yield* applyAgreement(ctx, tx, facts, position);
+  return yield* applyAgreement(ctx, tx, facts, position, yield* DateTime.nowAsDate);
 });
 
 export const readAgreement = Effect.fnUntraced(function* (
@@ -78,11 +78,13 @@ export const readAgreement = Effect.fnUntraced(function* (
 
 type Agreement = NonNullable<Effect.Success<ReturnType<typeof readAgreement>>>;
 
+// @lat: [[allowance#Atomic acceptance]]
 export const applyAgreement = Effect.fnUntraced(function* (
   ctx: Context,
   tx: JazzTransaction,
   facts: AgreementFacts,
   position: Agreement,
+  now: Date,
 ) {
   const { tables } = ctx;
   const { current: source } = position;
@@ -111,7 +113,6 @@ export const applyAgreement = Effect.fnUntraced(function* (
   const { previous, target, withdrawn, cleared } = yield* Effect.fromResult(
     resolveSuccessor(position, groupId, cutoff, facts),
   );
-  const now = yield* DateTime.nowAsDate;
   if (withdrawn) yield* tx.update(tables.synza_subscription, withdrawn.id, { phase: "closed" });
 
   const activity = {

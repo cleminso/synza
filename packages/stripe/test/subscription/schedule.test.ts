@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Predicate, Redacted } from "effect";
 import { TestClock } from "effect/testing";
 import { JazzError } from "jazz-tools/effect";
 import { expect, onTestFinished, vi } from "vitest";
@@ -484,9 +484,13 @@ it.each([
         scheduledFor: new Date(boundary * 1000),
       }),
     );
+    const subscriptions = await jazz.db.all(app.synza_subscription.orderBy("id"));
+    const history = await jazz.db.all(app.synza_activity_log.orderBy("id"));
     calls.length = 0;
     expect(await billing.subscribe(cycle)).toEqual(scheduled);
     expect(calls).toEqual([]);
+    expect(await jazz.db.all(app.synza_subscription.orderBy("id"))).toEqual(subscriptions);
+    expect(await jazz.db.all(app.synza_activity_log.orderBy("id"))).toEqual(history);
     expect(await jazz.db.all(current)).toEqual([source]);
     expect(await grants()).toEqual(before);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 99n });
@@ -631,6 +635,8 @@ it("applies a new cycle on the same assignment and keeps consumption and reset a
   const prior = await jazz.db.all(replaced);
   const [source] = await jazz.db.all(current);
   expect(await billing.subscribe(annual)).toEqual(scheduled);
+  const assignments = await jazz.db.all(app.synza_subscription.orderBy("id"));
+  const [selection] = await jazz.db.all(future);
   expect(await jazz.db.all(current)).toEqual([source]);
   expect(notices).toEqual(["customer.updated"]);
   advance();
@@ -640,14 +646,30 @@ it("applies a new cycle on the same assignment and keeps consumption and reset a
   expect(notices).toEqual(["customer.updated", "customer.updated"]);
   expect(calls).toContain("GET /v1/subscriptions/sub_one");
   expect(await billing.subscribe(annual)).toEqual(accepted);
-  expect(await jazz.db.all(current)).toMatchObject([
-    { id: source.id, billingInterval: "year", billingIntervalCount: 1 },
-  ]);
+  expect(await jazz.db.all(app.synza_subscription.orderBy("id"))).toEqual(
+    assignments.map((row) => {
+      if (row.id === source.id)
+        return { ...source, billingInterval: "year", billingIntervalCount: 1 };
+      if (row.id === selection.id) return { ...selection, phase: "closed" };
+      return row;
+    }),
+  );
   expect(await grants()).toEqual(before);
   expect((await billing.check(usage)).balance).toEqual({ remaining: 199n });
   expect(
     await jazz.db.all(app.synza_activity_log.where({ kind: "subscription.cycle_changed" })),
-  ).toHaveLength(1);
+  ).toMatchObject([
+    {
+      subscriptionId: source.id,
+      planVersionId: source.planVersionId,
+      details: {
+        previousInterval: source.billingInterval,
+        previousIntervalCount: source.billingIntervalCount,
+        interval: "year",
+        intervalCount: 1,
+      },
+    },
+  ]);
   expect(await jazz.db.all(replaced)).toEqual(prior);
   // @lat: [[customer#Customer summaries]]
   const customer = await billing.getCustomer({ id: "org" });
@@ -696,6 +718,11 @@ it.each(["active", "past_due"])(
     expect((await send("evt_active")).status).toBe(204);
     expect(await jazz.db.all(current)).toMatchObject([{ id: target.id, billingInterval: "year" }]);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 200n });
+    const activated = await grants();
+    expect(activated.filter((row) => row.subscriptionId !== target.id)).toEqual(before);
+    expect(activated.filter((row) => row.subscriptionId === target.id)).toMatchObject([
+      { limit: 200n, balance: 200n },
+    ]);
     await billing.report(usage);
     expect((await send("evt_repeat")).status).toBe(204);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 199n });
@@ -706,6 +733,9 @@ it.each(["active", "past_due"])(
     ).toHaveLength(1);
     expect(calls.filter((call) => call.includes("/invoices/"))).toEqual([]);
     const after = await grants();
+    expect(after).toEqual(
+      activated.map((row) => (row.subscriptionId === target.id ? { ...row, balance: 199n } : row)),
+    );
     expect((await billing.handler(event("invoice.paid", invoice, "evt_creation"))).status).toBe(
       204,
     );
@@ -1629,3 +1659,83 @@ it("keeps the Free successor when the controlling Schedule contradicts clearance
   expect(await summary()).toMatchObject([{ planId: "go", cancellationScheduledFor: null }]);
   expect(writes()).toEqual(mutations);
 });
+
+// @lat: [[webhookProcessing#Failure and continuation]]
+it.each(["Change", "Resume"])(
+  "records a failed Schedule read during %s and restricts access independently",
+  async (action) => {
+    const { billing, state, control, remote, jazz, calls, event } = await setup();
+    await billing.subscribe(annual);
+    const before = await jazz.db.all(future);
+    if (action === "Resume") {
+      control.loseEdit = true;
+      await expect(billing.resume(go)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
+    }
+    remote.status = "unpaid";
+    const retrieve = state.schedule;
+    state.schedule = async () =>
+      Response.json({ error: { type: "invalid_request_error" } }, { status: 400 });
+    const send = () => billing.handler(event("customer.subscription.updated", remote));
+    calls.length = 0;
+    expect((await send()).ok).toBe(false);
+    expect(calls).toEqual([
+      "GET /v1/subscriptions/sub_one",
+      "GET /v1/subscription_schedules/sub_sched_one",
+    ]);
+    expect((await billing.check(usage)).allowed).toBe(false);
+    expect(await jazz.db.all(future)).toEqual(before);
+    expect(await jazz.db.all(app.synza_stripe_webhook_event)).toMatchObject([
+      { status: "failed", lastFailureCode: "PROVIDER_READ" },
+    ]);
+    state.schedule = retrieve;
+    expect((await send()).status).toBe(204);
+    expect(await jazz.db.all(future)).toEqual(action === "Resume" ? [] : before);
+    expect(await jazz.db.all(app.synza_stripe_webhook_event)).toMatchObject([
+      { status: "processed", attemptCount: 2, lastFailureCode: null },
+    ]);
+  },
+);
+
+// @lat: [[boundaries#Failures and diagnostics]]
+it("retains the private Schedule conflict when End response validation fails", async () => {
+  const { billing, remote, control, writes, jazz } = await setup();
+  await billing.subscribe(annual);
+  const before = await jazz.db.all(future);
+  control.beforeEdit = async () => {
+    remote.discounts = ["di_external"];
+    remote.status = "unpaid";
+  };
+  const error = await billing.cancel(go).catch((failure: unknown) => failure);
+  expect(error).toMatchObject({ code: "OUTCOME_UNKNOWN" });
+  expect(writes()).toEqual([attach, edit, edit]);
+  expect((await billing.check(usage)).allowed).toBe(false);
+  expect(await jazz.db.all(future)).toEqual(before);
+  function privateCause(value: unknown) {
+    if (!Predicate.hasProperty(value, "cause") || !Redacted.isRedacted(value.cause))
+      throw Error("Missing private cause");
+    return Redacted.value(value.cause);
+  }
+  expect(privateCause(privateCause(error))).toMatchObject({ _tag: "SubscriptionConflict" });
+});
+
+// @lat: [[subscription#Pending payments and unknown outcomes]]
+it.each(["Change", "Resume"])(
+  "keeps %s uncertain when its Schedule cannot be read",
+  async (action) => {
+    const { billing, control, state, calls, remote } = await setup();
+    if (action === "Resume") await billing.subscribe(annual);
+    const command = () => (action === "Resume" ? billing.resume(go) : billing.subscribe(annual));
+    control.loseEdit = true;
+    await expect(command()).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
+    remote.status = "unpaid";
+    state.schedule = async () =>
+      Response.json({ error: { type: "invalid_request_error" } }, { status: 400 });
+    calls.length = 0;
+    await expect(command()).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
+    expect(calls).toEqual([
+      "GET /v1/subscriptions/sub_one",
+      "GET /v1/subscription_schedules/sub_sched_one",
+    ]);
+    expect((await billing.check(usage)).allowed).toBe(false);
+  },
+);

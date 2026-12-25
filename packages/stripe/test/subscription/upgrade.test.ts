@@ -340,6 +340,48 @@ it.each(
       expect((await billing.check(usage)).balance).toEqual({
         remaining: path === "command" ? 200n : 199n,
       });
+      const moved = new Date(item.current_period_end * 1000);
+      expect(moved.getTime()).toBeGreaterThan(cutoff);
+      const current = await jazz.db.all(
+        app.synza_subscription.where({ phase: "accepted", endedAt: null }),
+      );
+      expect(current).toHaveLength(1);
+      const [replacement] = current;
+      expect(replacement).toMatchObject({
+        id: binding.replacementSubscriptionId,
+        sourceAssignmentId: binding.id,
+        accessEndsAt: moved,
+      });
+      expect(await jazz.db.all(app.synza_subscription.where({ id: binding.id }))).toMatchObject([
+        { accessEndsAt: new Date(cutoff), endedAt: replacement.activatedAt },
+      ]);
+      const changes = await jazz.db.all(
+        app.synza_activity_log.where({ subscriptionId: replacement.id }),
+      );
+      expect(changes).toHaveLength(2);
+      expect(changes).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: "subscription.end_scheduled",
+            recordedAt: replacement.activatedAt,
+            effectiveAt: moved,
+            details: { cutoff: moved.toISOString() },
+          }),
+          expect.objectContaining({
+            kind: "subscription.replaced",
+            effectiveAt: replacement.activatedAt,
+          }),
+        ]),
+      );
+      const after = await jazz.db.all(app.synza_entitlement.orderBy("id"));
+      expect(after.filter((row) => row.subscriptionId !== replacement.id)).toEqual(grants);
+      expect(after.filter((row) => row.subscriptionId === replacement.id)).toMatchObject([
+        { limit: 200n, balance: path === "command" ? 200n : 199n },
+      ]);
+      vi.setSystemTime(moved);
+      expect(await billing.check(usage)).toEqual({ allowed: false, balance: null });
+      expect(await billing.report(usage)).toEqual({ success: false, consumed: 0n });
+      expect(await jazz.db.all(app.synza_entitlement.orderBy("id"))).toEqual(after);
       expect(await jazz.db.all(app.synza_stripe_subscription)).toMatchObject([
         {
           currentAssignmentId: binding.replacementSubscriptionId,

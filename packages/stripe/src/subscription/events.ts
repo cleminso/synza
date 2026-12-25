@@ -366,7 +366,13 @@ const verifyLifecycle = Effect.fnUntraced(function* (
     const terms = yield* Effect.fromResult(work.scheduled);
     const target = terms?.scheduled;
     const verified = terms?.source
-      ? yield* verifyRenewal(ctx, observation, terms).pipe(Effect.mapError(() => unsupported))
+      ? yield* verifyRenewal(ctx, observation, terms).pipe(
+          Effect.mapError((cause) =>
+            cause._tag === "StripeReadFailed" || cause._tag === "InvalidStripeResponse"
+              ? cause
+              : unsupported,
+          ),
+        )
       : undefined;
     if (verified && !verified.applied) {
       return {

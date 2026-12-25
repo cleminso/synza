@@ -102,7 +102,11 @@ const end = Effect.fnUntraced(function* (
     return yield* failedRenewal(ctx, observed, failure, anchor);
   }
   const schedule = terms.success;
-  const verified = yield* Effect.result(verifyRenewal(ctx, observed, schedule));
+  const verified = yield* Effect.result(
+    verifyRenewal(ctx, observed, schedule).pipe(
+      Effect.mapError((cause) => (mutation ? unknownOutcome(cause) : cause)),
+    ),
+  );
   if (verified._tag === "Failure")
     return yield* failedRenewal(ctx, observed, verified.failure, anchor);
   const evidence = verified.success;
@@ -324,7 +328,7 @@ const confirmResponse = Effect.fnUntraced(function* (
   if (observed.status === "canceled" || !schedule) return yield* recordEnd(ctx, request, observed);
   const accepted = yield* Effect.result(
     verifyRenewal(ctx, observed, schedule, response).pipe(
-      Effect.mapError(() => new SubscriptionUnknown()),
+      Effect.mapError(unknownOutcome),
       Effect.flatMap((after) =>
         after.owned?.current.end_date !== phaseEnd
           ? Effect.fail(new SubscriptionUnknown())

@@ -601,6 +601,43 @@ it.effect("only the accepted reservation creator dispatches when two clients rac
   }),
 );
 
+// @lat: [[allowance#Reset and lifecycle ordering]]
+it.effect("retries a Free Report against the paid assignment when activation commits first", () =>
+  Effect.gen(function* () {
+    const { left, right } = yield* authorityClients({ app, permissions });
+    const { options, calls, pay } = checkout();
+    const catalog = prepareCatalog(options.plans, "usd");
+    const context = (db: JazzDb) => authorityContext(db, catalog, options);
+    yield* syncCatalog(context(left));
+    yield* upsertCustomer(context(left), { id: "org", upsertProviderCustomer: true });
+    calls.length = 0;
+    yield* subscribe(context(left), input);
+    yield* report(context(left), { ...usage, amount: 6 });
+    const [source] = yield* left.all(app.synza_entitlement);
+    assert.strictEqual(source.balance, 4n);
+    const session = pay();
+    const activate = Effect.gen(function* () {
+      assert.deepStrictEqual(yield* subscribe(context(right), input), accepted);
+    });
+    const result = yield* report(context(beforeFirstCommit(left, activate)), {
+      ...usage,
+      amount: 3,
+    });
+    assert.deepStrictEqual(result, { success: true, consumed: 3n });
+    const grants = yield* right.all(app.synza_entitlement);
+    assert.lengthOf(grants, 2);
+    assert.deepInclude(grants, source);
+    assert.strictEqual(
+      grants.find((row) => row.subscriptionId === session.client_reference_id)?.balance,
+      97n,
+    );
+    assert.deepStrictEqual(
+      calls.filter((call) => call.startsWith("POST")),
+      ["POST /v1/checkout/sessions"],
+    );
+  }),
+);
+
 // @lat: [[subscription#Pending payments and unknown outcomes]]
 for (const stage of ["reservation", "activation"]) {
   it.effect(`never dispatches again after losing the ${stage} verdict`, () =>
@@ -630,10 +667,34 @@ for (const stage of ["reservation", "activation"]) {
       };
       const error = yield* Effect.flip(subscribe(authorityContext(lost, catalog, options), direct));
       assert.strictEqual(error._tag, "AcceptanceUnknown");
-      yield* report(ctx, { ...usage, amount: 3 });
+      assert.deepStrictEqual(yield* report(ctx, { ...usage, amount: 3 }), {
+        success: true,
+        consumed: 3n,
+      });
+      const assignments = yield* db.all(app.synza_subscription.orderBy("id"));
+      const grants = yield* db.all(app.synza_entitlement.orderBy("id"));
+      const activity = yield* db.all(app.synza_activity_log.orderBy("id"));
+      const bindings = yield* db.all(app.synza_stripe_subscription);
+      const before = [...calls];
       if (stage === "reservation")
         assert.strictEqual((yield* Effect.flip(subscribe(ctx, input)))._tag, "StartUnknown");
-      else assert.deepStrictEqual(yield* subscribe(ctx, input), accepted);
+      else {
+        assert.deepStrictEqual(yield* subscribe(ctx, input), accepted);
+        assert.deepStrictEqual(calls, before);
+      }
+      assert.deepStrictEqual(yield* db.all(app.synza_subscription.orderBy("id")), assignments);
+      assert.deepStrictEqual(yield* db.all(app.synza_entitlement.orderBy("id")), grants);
+      assert.deepStrictEqual(yield* db.all(app.synza_activity_log.orderBy("id")), activity);
+      assert.deepStrictEqual(yield* db.all(app.synza_stripe_subscription), bindings);
+      assert.lengthOf(assignments, 2);
+      assert.lengthOf(bindings, 1);
+      assert.lengthOf(grants, stage === "reservation" ? 1 : 2);
+      assert.deepStrictEqual(
+        activity
+          .filter((row) => row.kind === "subscription.replaced")
+          .map((row) => row.subscriptionId),
+        stage === "reservation" ? [] : [bindings[0].id],
+      );
       assert.lengthOf(
         calls.filter((call) => call.startsWith("POST")),
         stage === "reservation" ? 0 : 1,
@@ -645,19 +706,31 @@ for (const stage of ["reservation", "activation"]) {
         yield* db.one(app.synza_entitlement.where({ subscriptionId: current.id })),
       );
       assert.strictEqual(grant.balance, stage === "reservation" ? 7n : 97n);
+      assert.strictEqual(
+        bindings[0].currentAssignmentId,
+        stage === "reservation" ? null : current.id,
+      );
     }),
   );
 }
 
 // @lat: [[subscription#New subscriptions#Activation]]
+// @lat: [[webhookProcessing#Receipt and effect acceptance]]
 it("rolls back paid grants and retries from the original reservation after Catalog removal", async () => {
-  const { billing, close, jazz, calls, options, pay } = await setupPlanChange();
+  const { billing, close, jazz, calls, options, pay, notices, event } = await setupPlanChange();
   const db = Jazz.fromDb(jazz.db);
   try {
+    calls.length = 0;
     await billing.subscribe(input);
-    pay();
+    const session = pay();
+    notices.length = 0;
+    expect(await billing.report({ ...usage, amount: 3 })).toEqual({ success: true, consumed: 3n });
     const subscriptions = await jazz.db.all(app.synza_subscription.orderBy("id"));
     const grants = await jazz.db.all(app.synza_entitlement);
+    const activity = await jazz.db.all(app.synza_activity_log.orderBy("id"));
+    const bindings = await jazz.db.all(app.synza_stripe_subscription);
+    expect(activity).toHaveLength(2);
+    expect(grants).toMatchObject([{ balance: 7n }]);
     const { id: _id, ...copy } = (
       await jazz.db.all(app.synza_plan_feature.where({ limit: 100n }))
     )[0];
@@ -665,16 +738,45 @@ it("rolls back paid grants and retries from the original reservation after Catal
       db.serializableTransaction((tx) => tx.insert(app.synza_plan_feature, copy)),
     );
     await expect(billing.subscribe(input)).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+    expect((await billing.handler(event())).ok).toBe(false);
+    expect(await jazz.db.all(app.synza_stripe_webhook_event)).toMatchObject([
+      { status: "failed", processedAt: null, attemptCount: 1 },
+    ]);
     expect(await jazz.db.all(app.synza_subscription.orderBy("id"))).toEqual(subscriptions);
     expect(await jazz.db.all(app.synza_entitlement)).toEqual(grants);
-    expect(await jazz.db.all(app.synza_activity_log)).toHaveLength(2);
+    expect(await jazz.db.all(app.synza_activity_log.orderBy("id"))).toEqual(activity);
+    expect(await jazz.db.all(app.synza_stripe_subscription)).toEqual(bindings);
+    expect((await billing.check(usage)).balance).toEqual({ remaining: 7n });
+    expect(notices).toEqual([]);
     await Effect.runPromise(
       db.serializableTransaction((tx) => tx.delete(app.synza_plan_feature, duplicate.id)),
     );
     const ctx = authorityContext(db, prepareCatalog([], "usd"), options);
     expect(await Effect.runPromise(subscribe(ctx, direct))).toEqual(accepted);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 100n });
-    expect(calls.filter((call) => call === "POST /v1/checkout/sessions")).toHaveLength(1);
+    expect(await billing.report({ ...usage, amount: 12 })).toEqual({
+      success: true,
+      consumed: 12n,
+    });
+    const paid = await jazz.db.all(app.synza_entitlement.orderBy("id"));
+    expect(paid).toHaveLength(2);
+    expect(paid).toContainEqual(grants[0]);
+    expect(paid.find((row) => row.subscriptionId === session.client_reference_id)?.balance).toBe(
+      88n,
+    );
+    expect((await billing.handler(event())).status).toBe(204);
+    expect(await jazz.db.all(app.synza_stripe_webhook_event)).toMatchObject([
+      { status: "processed", attemptCount: 2, lastFailureCode: null },
+    ]);
+    expect(await jazz.db.all(app.synza_entitlement.orderBy("id"))).toEqual(paid);
+    expect(
+      await jazz.db.all(app.synza_activity_log.where({ kind: "subscription.replaced" })),
+    ).toMatchObject([{ subscriptionId: session.client_reference_id }]);
+    expect(notices).toEqual([]);
+    expect(calls.filter((call) => call.startsWith("POST"))).toEqual([
+      "POST /v1/customers",
+      "POST /v1/checkout/sessions",
+    ]);
   } finally {
     await close();
   }

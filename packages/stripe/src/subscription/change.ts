@@ -218,6 +218,9 @@ function confirmChange(
   response?: Stripe.SubscriptionSchedule,
 ) {
   return verifyChange(ctx, observation, change, response).pipe(
+    Effect.mapError((cause) =>
+      cause._tag === "SubscriptionUnknown" ? cause : unknownOutcome(cause),
+    ),
     Effect.flatMap((evidence) =>
       billingTransaction(ctx.db, (tx) => recordChange(ctx, tx, evidence)),
     ),
@@ -306,7 +309,11 @@ export const verifyChange = Effect.fnUntraced(function* (
   )
     return yield* new SubscriptionUnknown();
   const owned = sub.schedule
-    ? yield* ownedSchedule(ctx, binding, sub, response).pipe(Effect.mapError(unknownOutcome))
+    ? yield* ownedSchedule(ctx, binding, sub, response).pipe(
+        Effect.mapError((cause) =>
+          cause._tag === "SubscriptionConflict" ? unknownOutcome(cause) : cause,
+        ),
+      )
     : undefined;
   const evidence = yield* inspectChange(observation, change, owned);
   if (

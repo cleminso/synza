@@ -7,6 +7,113 @@ import { accepted, input, setupPlanChange, simulateReplacement, usage } from "..
 
 const direct = { ...input, forceCheckout: false };
 const unknown = { code: "OUTCOME_UNKNOWN" };
+
+// @lat: [[subscription#New subscriptions#Activation]]
+// @lat: [[webhookProcessing#Receipt and effect acceptance]]
+it.each(["command", "delivery"])(
+  "preserves paid consumption when the %s wins Checkout activation",
+  async (winner) => {
+    const {
+      billing,
+      jazz: { db },
+      pay,
+      event,
+      state,
+      calls,
+      notices,
+      close,
+    } = await setupPlanChange();
+    try {
+      calls.length = 0;
+      await billing.subscribe(input);
+      const session = pay();
+      expect(await billing.report({ ...usage, amount: 6 })).toEqual({
+        success: true,
+        consumed: 6n,
+      });
+      const [source] = await db.all(app.synza_entitlement);
+      expect(source.balance).toBe(4n);
+      notices.length = 0;
+      const command = async () => {
+        expect(await billing.subscribe(input)).toEqual(accepted);
+      };
+      const delivery = async () => {
+        expect((await billing.handler(event())).status).toBe(204);
+      };
+      const snapshot = async () => ({
+        assignments: await db.all(app.synza_subscription.orderBy("id")),
+        grants: await db.all(app.synza_entitlement.orderBy("id")),
+        activity: await db.all(app.synza_activity_log.orderBy("id")),
+      });
+      let activated: Awaited<ReturnType<typeof snapshot>> | undefined;
+      state.beforeSubscription = async () => {
+        state.beforeSubscription = async () => {};
+        await (winner === "command" ? command() : delivery());
+        expect(await billing.report({ ...usage, amount: 17 })).toEqual({
+          success: true,
+          consumed: 17n,
+        });
+        activated = await snapshot();
+      };
+      if (winner === "command") {
+        // @lat: [[webhookProcessing#Concurrency and ordering]]
+        expect((await billing.handler(event())).ok).toBe(false);
+        expect(await db.all(app.synza_stripe_webhook_event)).toMatchObject([
+          { status: "failed", attemptCount: 1, processedAt: null },
+        ]);
+        expect(await snapshot()).toEqual(activated);
+        await delivery();
+      } else await command();
+      const result = await snapshot();
+      expect(result).toEqual(activated);
+      const id = session.client_reference_id;
+      expect(result.assignments).toHaveLength(2);
+      const paid = result.assignments.find((row) => row.id === id)!;
+      expect(paid).toMatchObject({
+        phase: "accepted",
+        sourceAssignmentId: source.subscriptionId,
+        endedAt: null,
+      });
+      expect(paid.activatedAt).toBeInstanceOf(Date);
+      expect(result.assignments.find((row) => row.id === source.subscriptionId)?.endedAt).toEqual(
+        paid.activatedAt,
+      );
+      expect(result.grants).toHaveLength(2);
+      expect(result.grants).toContainEqual(source);
+      expect(result.grants.find((row) => row.subscriptionId === id)?.balance).toBe(83n);
+      expect(result.activity.filter((row) => row.kind === "subscription.replaced")).toMatchObject([
+        { subscriptionId: id },
+      ]);
+      expect(await db.all(app.synza_stripe_subscription)).toMatchObject([
+        {
+          id,
+          currentAssignmentId: id,
+          stripeCheckoutSessionId: session.id,
+          stripeSubscriptionId: session.subscription,
+          stripeInvoiceId: session.invoice,
+        },
+      ]);
+      const receipts = await db.all(app.synza_stripe_webhook_event);
+      expect(receipts).toMatchObject([
+        { status: "processed", attemptCount: winner === "command" ? 2 : 1, lastFailureCode: null },
+      ]);
+      expect(calls.filter((call) => call.startsWith("POST"))).toEqual([
+        "POST /v1/customers",
+        "POST /v1/checkout/sessions",
+      ]);
+      const before = [...calls];
+      await delivery();
+      await command();
+      expect(calls).toEqual(before);
+      expect(await snapshot()).toEqual(result);
+      expect(await db.all(app.synza_stripe_webhook_event)).toEqual(receipts);
+      expect((await billing.check(usage)).balance).toEqual({ remaining: 83n });
+      expect(notices).toEqual(["customer.updated"]);
+    } finally {
+      await close();
+    }
+  },
+);
 type Fixture = Awaited<ReturnType<typeof setupPlanChange>>;
 
 // @lat: [[boundaries#Failures and diagnostics]]
