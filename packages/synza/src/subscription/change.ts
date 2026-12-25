@@ -256,8 +256,10 @@ export const acceptUpgrade = Effect.fnUntraced(function* (
   if (expired || (terminated && settled)) {
     yield* tx.update(tables.synza_subscription, selection.id, { phase: "closed" });
     outcome = "closed";
+  } else if (settled && current?.accessEndsAt && cutoff === null && !cleared) {
+    outcome = "unknown";
   } else if (settled && condition === "active") {
-    if (yield* activateUpgrade(ctx, tx, position, cutoff, cleared, now))
+    if (yield* activateUpgrade(ctx, tx, position, cutoff, now))
       return {
         outcome: "activated",
         assignmentId: selection.id,
@@ -332,7 +334,6 @@ const activateUpgrade = Effect.fnUntraced(function* (
   tx: JazzTransaction,
   { rows, current, selection }: Effect.Success<ReturnType<typeof readChange>>,
   cutoff: Date | null | undefined,
-  cleared: boolean,
   activatedAt: Date,
 ) {
   const { tables } = ctx;
@@ -342,12 +343,7 @@ const activateUpgrade = Effect.fnUntraced(function* (
     hasCompetingSelection(rows, current, selection, selection.planVersion)
   )
     return yield* new SubscriptionUnknown();
-  if (
-    cutoff === undefined ||
-    (cutoff && cutoff <= activatedAt) ||
-    (current.accessEndsAt && !cutoff && !cleared)
-  )
-    return false;
+  if (cutoff === undefined || (cutoff && cutoff <= activatedAt)) return false;
   yield* activateSelection(ctx, tx, selection, activatedAt, current, cutoff);
   if (cutoff && cutoff.getTime() !== current.accessEndsAt?.getTime())
     yield* tx.insert(tables.synza_activity_log, {

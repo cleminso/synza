@@ -77,6 +77,39 @@ it.each(["subscribe", "cancel"])(
   },
 );
 
+// @lat: [[subscription#Pending payments and unknown outcomes]]
+it.each(["command", "webhook"])(
+  "rejects unapproved End clearance on a settled past_due Upgrade via %s",
+  async (path) => {
+    const { billing, remote, item, apply, event, observer, close } = await setup();
+    try {
+      await billing.subscribe(target);
+      expect(await billing.cancel(source)).toEqual({ status: "scheduled" });
+      const cutoff = new Date(item.current_period_end * 1000);
+      const sourceId = remote.metadata.synza_subscription_id;
+      apply();
+      remote.status = "past_due";
+      remote.cancel_at = null;
+      remote.cancel_at_period_end = false;
+
+      if (path === "command") {
+        await expect(billing.subscribe(target)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
+      } else {
+        const delivery = event("customer.subscription.pending_update_applied", remote);
+        expect((await billing.handler(delivery)).ok).toBe(false);
+        expect(await observer.all(app.synza_stripe_webhook_event)).toMatchObject([
+          { status: "failed", processedAt: null },
+        ]);
+      }
+      expect(await observer.all(app.synza_subscription.where({ id: sourceId }))).toMatchObject([
+        { phase: "accepted", accessEndsAt: cutoff, endedAt: null },
+      ]);
+    } finally {
+      await close();
+    }
+  },
+);
+
 // @lat: [[subscription#Resume]]
 it.each(["active", "past_due"])(
   "confirms a lost Resume independently of %s upgrade application",
