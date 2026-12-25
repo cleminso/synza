@@ -450,9 +450,18 @@ it.effect.each(["native", "provider", "replacement"] as const)(
           original,
         ),
       );
-      assert.strictEqual(error._tag, "CustomerMappingConflict");
       assert.deepStrictEqual(attempts, ["/v1/customers"]);
       const links = yield* right.all(app.synza_stripe_customer);
+      assert.deepInclude(error, {
+        _tag: "CustomerMappingConflict",
+        customerId: original.id,
+        ...(race === "replacement"
+          ? { reason: "MissingCustomer" }
+          : {
+              reason: race === "native" ? "DifferentStripeCustomer" : "StripeCustomerAlreadyOwned",
+              mappingId: links[0].id,
+            }),
+      });
       assert.deepStrictEqual(
         links.map((row) => [row.customerId, row.stripeCustomerId]),
         race === "replacement" ? [] : [[winner.id, "cus_winner"]],
@@ -715,7 +724,12 @@ it.effect(
       });
       const ctx = { db, tables: app, stripe: provider };
       const rejected = yield* Effect.flip(syncCustomer(ctx, other));
-      assert.strictEqual(rejected._tag, "CustomerMappingConflict");
+      assert.deepInclude(rejected, {
+        _tag: "CustomerMappingConflict",
+        reason: "StripeCustomerAlreadyOwned",
+        customerId: other.id,
+        mappingId: accepted.id,
+      });
       const links = yield* db.all(app.synza_stripe_customer);
       assert.deepStrictEqual(links, [accepted]);
       yield* db.serializableTransaction((tx) =>
@@ -735,7 +749,11 @@ it.effect(
           { id: "owner" },
         ),
       );
-      assert.strictEqual(sync._tag, "CustomerMappingConflict");
+      assert.deepInclude(sync, {
+        _tag: "CustomerMappingConflict",
+        reason: "MultipleMappings",
+        customerId: owner.id,
+      });
       assert.strictEqual(deletion._tag, "CustomerMappingConflict");
       assert.deepStrictEqual(requests, ["POST"]);
     }),
@@ -755,7 +773,12 @@ it.effect("refuses a blank Stripe ID without creating a provider Customer", () =
       return remote("cus_new", org.id);
     });
     const error = yield* Effect.flip(syncCustomer({ db, tables: app, stripe: client }, org));
-    assert.strictEqual(error._tag, "CustomerMappingConflict");
+    assert.deepInclude(error, {
+      _tag: "CustomerMappingConflict",
+      reason: "BlankStripeCustomerId",
+      customerId: org.id,
+      mappingId: incomplete.id,
+    });
     assert.deepStrictEqual(yield* db.all(app.synza_stripe_customer), [incomplete]);
     assert.isEmpty(calls);
   }),

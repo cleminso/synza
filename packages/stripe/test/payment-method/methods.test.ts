@@ -262,6 +262,34 @@ it.effect(
     }),
 );
 
+// @lat: [[customerLifecycle#Provider association]]
+it.effect("rejects competing Stripe owners and ignores a link without a native Customer", () =>
+  Effect.gen(function* () {
+    const { db, send, org, requests } = yield* observed();
+    const links = app.synza_stripe_customer;
+    const [owner] = yield* db.all(links.where({ customerId: org.id }));
+    const [other] = yield* db.all(app.synza_customer.where({ customerId: "other" }));
+    const duplicate = yield* billingTransaction(db, (tx) =>
+      tx.insert(links, { customerId: other.id, stripeCustomerId: card.customer }),
+    );
+    const failure = yield* Effect.flip(send("payment_method.attached", 1, card));
+    if (failure._tag !== "CustomerMappingConflict")
+      return assert.fail("Expected ambiguous ownership");
+    assert.strictEqual(failure.reason, "MultipleOwners");
+    assert.sameMembers([...(failure.mappingIds ?? [])], [owner.id, duplicate.id]);
+    yield* billingTransaction(db, (tx) =>
+      Effect.gen(function* () {
+        yield* tx.delete(links, duplicate.id);
+        yield* tx.delete(app.synza_customer, org.id);
+      }),
+    );
+    yield* send("payment_method.attached", 2, card);
+    assert.isEmpty(yield* db.all(app.synza_stripe_payment_method));
+    assert.deepStrictEqual(yield* db.all(links.where({ customerId: org.id })), [owner]);
+    assert.isEmpty(requests);
+  }),
+);
+
 const card = {
   object: "payment_method",
   id: "pm_a",
@@ -319,6 +347,7 @@ const observed = Effect.fnUntraced(function* (provided?: JazzDb) {
   }
   return {
     db,
+    org,
     requests,
     send,
     list: billingTransaction(db, (tx) => paymentMethods(app, tx, org.id)),

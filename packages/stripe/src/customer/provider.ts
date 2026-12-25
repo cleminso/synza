@@ -49,7 +49,12 @@ const removeRecords = Effect.fnUntraced(function* (
 ) {
   if (Option.isSome(association)) {
     const current = yield* customerMapping(tx, tables, customerId);
-    if (!Option.contains(current, association.value)) return yield* new CustomerMappingConflict();
+    if (!Option.contains(current, association.value))
+      return yield* new CustomerMappingConflict({
+        reason: "AssociationChanged",
+        customerId,
+        mappingId: association.value.mappingId,
+      });
   }
   const invoices = yield* tx.all(tables.synza_stripe_invoice.where({ customerId }).select("id"));
   const methods = yield* tx.all(
@@ -85,12 +90,21 @@ export const createAndBind = Effect.fnUntraced(function* (
       const current = yield* liveCustomerMapping(tx, tables, customerId);
       if (Option.isSome(current)) {
         if (current.value.providerId === stripeCustomerId) return current.value;
-        return yield* new CustomerMappingConflict();
+        return yield* new CustomerMappingConflict({
+          reason: "DifferentStripeCustomer",
+          customerId,
+          mappingId: current.value.mappingId,
+        });
       }
       const owner = yield* tx.one(
         tables.synza_stripe_customer.where({ stripeCustomerId }).select("id"),
       );
-      if (Option.isSome(owner)) return yield* new CustomerMappingConflict();
+      if (Option.isSome(owner))
+        return yield* new CustomerMappingConflict({
+          reason: "StripeCustomerAlreadyOwned",
+          customerId,
+          mappingId: owner.value.id,
+        });
       const mapping = yield* tx.insert(tables.synza_stripe_customer, {
         customerId,
         stripeCustomerId,
@@ -106,7 +120,8 @@ const liveCustomerMapping = Effect.fnUntraced(function* (
   customerId: string,
 ) {
   const current = yield* tx.one(tables.synza_customer.where({ id: customerId }).select("id"));
-  if (Option.isNone(current)) return yield* new CustomerMappingConflict();
+  if (Option.isNone(current))
+    return yield* new CustomerMappingConflict({ reason: "MissingCustomer", customerId });
   return yield* customerMapping(tx, tables, customerId);
 });
 
@@ -119,11 +134,17 @@ export const customerMapping = Effect.fnUntraced(function* (
   const rows = yield* tx.all(
     tables.synza_stripe_customer.where({ customerId }).select("id", "stripeCustomerId").limit(2),
   );
-  if (rows.length > 1) return yield* new CustomerMappingConflict();
+  if (rows.length > 1)
+    return yield* new CustomerMappingConflict({ reason: "MultipleMappings", customerId });
   const [row] = rows;
   if (!row) return Option.none<CustomerAssociation>();
   const { stripeCustomerId } = row;
-  if (!stripeCustomerId.trim()) return yield* new CustomerMappingConflict();
+  if (!stripeCustomerId.trim())
+    return yield* new CustomerMappingConflict({
+      reason: "BlankStripeCustomerId",
+      customerId,
+      mappingId: row.id,
+    });
   return Option.some({ mappingId: row.id, providerId: stripeCustomerId });
 });
 
@@ -140,7 +161,11 @@ export const stripeCustomerOwner = Effect.fnUntraced(function* (
       .include({ customer: tables.synza_customer.select("id", "customerId") })
       .limit(2),
   );
-  if (owners.length > 1) return yield* new CustomerMappingConflict();
+  if (owners.length > 1)
+    return yield* new CustomerMappingConflict({
+      reason: "MultipleOwners",
+      mappingIds: owners.map(({ id }) => id),
+    });
   const [owner] = owners;
   if (!owner?.customer) return Option.none();
   const { customerId } = owner;
@@ -153,7 +178,19 @@ export const stripeCustomerOwner = Effect.fnUntraced(function* (
   });
 });
 
-class CustomerMappingConflict extends Data.TaggedError("CustomerMappingConflict") {}
+class CustomerMappingConflict extends Data.TaggedError("CustomerMappingConflict")<{
+  reason:
+    | "AssociationChanged"
+    | "DifferentStripeCustomer"
+    | "StripeCustomerAlreadyOwned"
+    | "MissingCustomer"
+    | "MultipleMappings"
+    | "BlankStripeCustomerId"
+    | "MultipleOwners";
+  customerId?: string;
+  mappingId?: string;
+  mappingIds?: readonly string[];
+}> {}
 type CustomerMappingTable = Pick<typeof app, "synza_stripe_customer">;
 type SyncContext = Pick<StripeContext, "db" | "stripe"> & { readonly tables: SyncTables };
 type SyncTables = Pick<typeof app, "synza_customer" | "synza_stripe_customer">;
