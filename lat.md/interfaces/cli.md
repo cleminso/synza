@@ -29,7 +29,7 @@ Manual integration remains supported.
 | `synza listen retry <deliveryId>` | Deliver one retained delivery once, record its result, then exit.                                                                                                                                                   |
 | `synza listen -- <command...>`    | Run the listener and application command together; stop the other when either exits.                                                                                                                                |
 | `synza listen disable`            | Disable the selected relay and attempt deletion of its dedicated Stripe endpoint; report each result.                                                                                                               |
-| `synza replay`                    | Retrieve and deliver one original test event under [[webhookDelivery#Local test replay]].                                                                                                                           |
+| `synza replay <eventId> --forward-to <url>` | Retrieve and deliver one original test event under [[webhookDelivery#Local test replay]]. |
 
 `init` detects the framework and package manager. Use route templates for supported layouts. Otherwise explain how to mount the handler. Allow `--no-install`. Do not deploy storage or publish the catalog.
 
@@ -98,6 +98,8 @@ See [[runtime#Storage support and compatibility]] for billing checks and storage
 ## Listener configuration
 
 `listen` configures optional hosted forwarding. It does not replace direct host-managed Stripe delivery.
+
+`replay` is independent of the relay. Specify the complete local webhook URL. Use `NODE_ENV=development` or `NODE_ENV=test`, a test `STRIPE_SECRET_KEY` and the local handler's `STRIPE_WEBHOOK_SECRET`. Confirm before retrieval. The CLI does not open billing storage.
 
 `listen enable` performs the same relay and endpoint setup without opening a listener or delivering events. Collection remains active after exit.
 
@@ -169,6 +171,7 @@ Before running `push`, disclose that Jazz can publish the schema, permissions, a
 | ---------------- | ------------------------------------------------------------------------------------------------- |
 | `init --yes`     | Selected dependency installation and scaffold writes, including explicitly approved replacements. |
 | `push --yes`     | Storage preparation and catalog publication. With `--preview`, storage preparation only. |
+| `replay --yes`   | Retrieve one original test event and deliver it once to the specified local webhook. |
 
 `--yes` is optional. It does not replace prior host authorization. No separate approval command or extra prompt is required.
 

@@ -22,6 +22,11 @@ export const verifyDelivery = Effect.fnUntraced(function* (
     },
   });
   if (!verified) return yield* new InvalidWebhookSignature();
+  return yield* validateSnapshot(config, body);
+});
+
+// Validate the same envelope after authenticated retrieval or signature verification.
+export const validateSnapshot = Effect.fnUntraced(function* (config: WebhookConfig, body: string) {
   const event = yield* decodeEvent(body).pipe(
     Effect.mapError(
       (cause) =>

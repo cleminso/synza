@@ -6,7 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
+
+import { stripeClient } from "../../stripe/test/customer/client.ts";
+import { localWebhook } from "../src/replay.ts";
 
 const entry = join(import.meta.dirname, "../src/index.ts");
 
@@ -45,7 +48,7 @@ it("generates a server, client and Next route that type-check against the instal
   }
 }, 30000);
 
-async function project() {
+async function project(env: NodeJS.ProcessEnv = {}) {
   // Resolve the real workspace Stripe package and its peers, without installing a fixture.
   const root = await mkdtemp(join(tmpdir(), "synza-cli-"));
   const cwd = join(root, "app");
@@ -63,24 +66,218 @@ async function project() {
     await symlink(join(stripe, "node_modules", name), join(modules, name), "junction");
   const run = (...args: string[]) =>
     promisify(execFile)(process.execPath, [entry, ...args, "--cwd", cwd], {
-      env: { ...process.env, CLI_INHERITED: "parent" },
+      env: { ...process.env, CLI_INHERITED: "parent", ...env },
     });
   return { cwd, run, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
 
-const config = `
+const config = billingConfig();
+
+function billingConfig(respond = '() => new Response("{}", { status: 403 })') {
+  return `
 import { createSynza } from "synza";
 import { plan } from "synza/catalog";
 import { stripe } from "@synza/stripe";
 import { stripeClient } from ${JSON.stringify(join(import.meta.dirname, "../../stripe/test/customer/client.ts"))};
 const provider = stripe({
   account: "acct_test", webhookSecret: "whsec_test", livemode: false,
-  client: stripeClient(() => new Response("{}", { status: 403 })),
+  client: stripeClient(${respond}),
 });
 export const billing = createSynza({
   provider, plans: [plan({ id: "free" })],
   storage: { type: "sqlite", path: "./store" },
 });`;
+}
+
+const replayEnv = {
+  NODE_ENV: "test",
+  STRIPE_SECRET_KEY: "rk_test_replay",
+  STRIPE_WEBHOOK_SECRET: "whsec_test",
+};
+
+// @lat: [[webhookDelivery#Local test replay]]
+it("accepts only literal HTTP loopback destinations", () => {
+  const url = "http://[::1]:3000/synza/webhook";
+  expect(localWebhook(url)?.href).toBe(url);
+  for (const target of [
+    "https://127.0.0.1",
+    "http://localhost",
+    "http://127.1",
+    "http://0x7f000001",
+    "http://127.0.0.1.example.org",
+    "http://user@127.0.0.1",
+    "http://127.0.0.1@other.test",
+    `${url}?`,
+    `${url}#`,
+    `${url}?secret=query`,
+    `${url}#fragment`,
+    "http://[::2]",
+  ])
+    expect(localWebhook(target), target).toBeUndefined();
+});
+
+// @lat: [[webhookDelivery#Local test replay]]
+it.each([
+  ["production", "http://127.0.0.1", "NODE_ENV"],
+  ["development", "http://localhost", "HTTP loopback"],
+])(
+  "checks replay policy before retrieval in %s",
+  async (NODE_ENV, url, message) => {
+    const { cwd, run, cleanup } = await project({ ...replayEnv, NODE_ENV });
+    try {
+      await writeFile(
+        join(cwd, "billing.ts"),
+        `
+      import { writeFileSync } from "node:fs";
+      ${billingConfig('() => { writeFileSync("retrieved", ""); return new Response("{}", {status:403}); }')}
+    `,
+      );
+      await expect(run("replay", "evt_sample", "--forward-to", url, "--yes")).rejects.toMatchObject(
+        {
+          stderr: expect.stringContaining(message),
+        },
+      );
+      expect(await readdir(cwd)).toEqual(["billing.ts"]);
+    } finally {
+      await cleanup();
+    }
+  },
+  15000,
+);
+
+// @lat: [[webhookDelivery#Local test replay]]
+it("requires confirmation before retrieval", async () => {
+  const { cwd, run, origin, deliveries } = await replayProject();
+  await expect(
+    run("replay", "evt_sample", "--forward-to", `${origin}/synza/webhook`),
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining("Confirmation requires a terminal. Use --yes"),
+  });
+  expect(await readdir(cwd)).toEqual(["billing.ts"]);
+  expect(deliveries).toHaveLength(0);
+}, 15000);
+
+it("reports denied retrieval without sending or printing private data", async () => {
+  const { cwd, run, origin, deliveries } = await replayProject();
+  const denied = run("replay", "evt_denied", "--forward-to", `${origin}/synza/webhook`, "--yes");
+  const privateData = /private-payload|whsec_test|rk_test_replay|acknowledged/;
+  await expect(denied).rejects.toMatchObject({
+    code: 1,
+    stdout: expect.not.stringMatching(privateData),
+    stderr: expect.not.stringMatching(privateData),
+  });
+  await expect(denied).rejects.toMatchObject({
+    stderr: expect.stringContaining("Could not retrieve the Stripe test event"),
+  });
+  expect(deliveries).toHaveLength(0);
+  expect(await readdir(cwd)).not.toContain("store");
+}, 15000);
+
+it("sends one signed snapshot directly without opening storage", async () => {
+  const { cwd, run, origin, deliveries, event } = await replayProject();
+  const { stdout, stderr } = await run(
+    "replay",
+    event.id,
+    "--forward-to",
+    `${origin}/synza/webhook`,
+    "--yes",
+  );
+  expect(stdout).toContain("acknowledged");
+  expect(stdout + stderr).not.toMatch(/private response|whsec_test|rk_test_replay|Élodie/);
+  expect(deliveries).toHaveLength(1);
+  const [delivery] = deliveries;
+  expect(delivery.url).toBe("/synza/webhook");
+  const client = stripeClient(() => {
+    throw Error("No provider requests");
+  });
+  const snapshot = await client.webhooks.constructEventAsync(
+    delivery.body,
+    delivery.signature,
+    "whsec_test",
+  );
+  expect(snapshot).toEqual({ ...event, account: "acct_test", api_version: expect.any(String) });
+  expect(await readdir(cwd)).not.toContain("store");
+}, 15000);
+
+it("rejects a webhook redirect without following it or printing its body", async () => {
+  const { cwd, run, origin, deliveries } = await replayProject();
+  const redirect = run("replay", "evt_sample", "--forward-to", `${origin}/redirect`, "--yes");
+  await expect(redirect).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("307"),
+  });
+  await expect(redirect).rejects.toMatchObject({
+    stderr: expect.not.stringContaining("private response"),
+  });
+  expect(deliveries.map((d) => d.url)).toEqual(["/redirect"]);
+  expect(await readdir(cwd)).not.toContain("store");
+}, 15000);
+
+async function replayProject() {
+  const deliveries: { url?: string; body: string; signature: string }[] = [];
+  const server = createServer((request, response) => {
+    let body = "";
+    request.setEncoding("utf8").on("data", (chunk: string) => {
+      body += chunk;
+    });
+    request.on("end", () => {
+      deliveries.push({
+        url: request.url,
+        body,
+        signature: String(request.headers["stripe-signature"]),
+      });
+      if (request.url === "/redirect") response.writeHead(307, { location: "/unexpected" });
+      else response.writeHead(200);
+      response.end("private response");
+    });
+  }).listen(0, "127.0.0.1");
+  onTestFinished(() => {
+    server.close();
+  });
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Expected TCP");
+  const origin = `http://127.0.0.1:${address.port}`;
+  // A proxy receives an absolute URL, not the expected local request path.
+  const { cwd, run, cleanup } = await project({
+    ...replayEnv,
+    NODE_USE_ENV_PROXY: "1",
+    HTTP_PROXY: origin,
+    http_proxy: origin,
+    NO_PROXY: "",
+    no_proxy: "",
+  });
+  onTestFinished(cleanup);
+  const event = {
+    object: "event",
+    id: "evt_sample",
+    type: "customer.updated",
+    created: 123,
+    livemode: false,
+    account: null,
+    data: { object: { object: "customer", id: "cus_sample", name: "Élodie" } },
+    request: { id: "req_sample", idempotency_key: "original" },
+  };
+  await writeFile(
+    join(cwd, "billing.ts"),
+    `
+      import { apiVersion } from "@synza/stripe";
+      import { writeFileSync } from "node:fs";
+      ${billingConfig(
+        `(method,path,query,headers) => {
+        writeFileSync("retrieved", "");
+        if (method !== "GET" || headers.get("stripe-version") !== apiVersion ||
+          headers.get("authorization") !== "Bearer rk_test_replay") return new Response("{}", {status:403});
+        if (path === "/v1/account") return Response.json({id:"acct_test"});
+        if (path === "/v1/events/evt_sample") return Response.json({ ...${JSON.stringify(event)}, api_version:apiVersion });
+        if (path === "/v1/events/evt_denied") return Response.json({error:{message:"private-payload whsec_test rk_test_replay"}}, {status:403});
+        return new Response("{}", {status:404});
+      }`,
+      )}
+    `,
+  );
+  return { cwd, run, origin, deliveries, event };
+}
 
 // @lat: [[cli#Commands]]
 it("leaves remote migration inspection to Jazz", async () => {

@@ -1,5 +1,5 @@
 /* Expose transaction-local billing operations and the payment provider contract. */
-import type { Effect, Option, Schema } from "effect";
+import type { Effect, Option, Redacted, Schema } from "effect";
 import type { CreateJazzOptions } from "jazz-tools/backend";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
@@ -40,6 +40,14 @@ export interface PaymentProvider<Action extends PaymentAction, E extends Failure
   readonly destination: string;
   /** Read-only configuration checks. Return only values safe to show to an operator. */
   readonly diagnostics?: (() => Effect.Effect<Readonly<Record<string, Diagnostic>>>) | undefined;
+  /** Sign the original test snapshot. The CLI owns local delivery. */
+  readonly prepareTestEvent?: (eventId: string) => Effect.Effect<
+    Redacted.Redacted<{
+      readonly body: string;
+      readonly headers: Readonly<Record<string, string>>;
+    }>,
+    { readonly userMessage: string }
+  >;
   readonly validatePrice: (planId: string, price: Price) => void;
   readonly connect: (
     db: JazzDb,

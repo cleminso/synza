@@ -6,9 +6,10 @@ import { CliError, Command } from "effect/cli";
 
 import { init } from "./init.ts";
 import { push } from "./push.ts";
+import { replay } from "./replay.ts";
 import { status } from "./status.ts";
 
-const synza = Command.make("synza").pipe(Command.withSubcommands([init, push, status]));
+const synza = Command.make("synza").pipe(Command.withSubcommands([init, push, status, replay]));
 Command.run(synza, { version: "0.0.0" }).pipe(
   Effect.provide(NodeServices.layer),
   Effect.catchCause((cause) => {

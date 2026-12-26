@@ -23,6 +23,7 @@ import { endProvider } from "#subscription/end.ts";
 import { startProvider } from "#subscription/start.ts";
 import { upgradeProvider } from "#subscription/upgrade.ts";
 import { webhookRequest } from "#webhook/events.ts";
+import { prepareTestEvent } from "#webhook/replay.ts";
 
 export type { StripeAuthenticationAction };
 export { apiVersion } from "#setup/protocol.ts";
@@ -49,6 +50,7 @@ export function stripe(options: StripeOptions): PaymentProvider<StripeAuthentica
     validatePrice,
     destination: `${account}:${livemode ? "live" : "test"}`,
     diagnostics: () => diagnostics(client, account, livemode),
+    prepareTestEvent: (id) => prepareTestEvent(client, webhook, id),
     connect(db, tables, catalog) {
       if (!isStripeApp(tables)) throw new Error("Expected the Stripe billing app");
       const publication = catalogProvider({ db, tables, stripe: client });

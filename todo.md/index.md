@@ -172,8 +172,9 @@ Chrome checks used local endpoints for same-origin and cross-origin cookies. The
 - [x] [`push` previews and publishes the catalog](../packages/stripe/test/setup/publication.test.ts). It leaves host-supplied Jazz open.
 - [ ] Verify dependency installation and framework routes in host projects. Local tests type-check the Next.js route and use doubles for installation, `jazz-tools generate --check`, and [Stripe requests](../packages/stripe/test/setup/diagnostics.test.ts).
 - [ ] Implement `check` and `check schema` using the [CLI validation rules](../lat.md/interfaces/cli.md#commands).
-- [ ] Implement `listen`, `listen enable`, `listen disable`, `listen retry` and `replay`.
-- [ ] Verify [listener lifecycle and isolated replay](../lat.md/interfaces/cli.md#acceptance-scenarios).
+- [x] [Replay one local test event](../packages/cli/test/commands.test.ts). Local HTTP and [signed ingress tests](../packages/stripe/test/setup/replay.test.ts) use simulated Stripe retrieval. Sandbox retrieval remains unverified.
+- [ ] Implement `listen`, `listen enable`, `listen disable` and `listen retry`.
+- [ ] Verify [listener lifecycle](../lat.md/interfaces/cli.md#acceptance-scenarios).
 
 ### Simulation
 
