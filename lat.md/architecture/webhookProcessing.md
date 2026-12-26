@@ -4,7 +4,7 @@ Synza recognizes completed events. Each billing domain protects its own effects 
 
 ## Contents
 
-[[webhook]] defines event responsibilities and acknowledgment. [[webhookDelivery]] owns hosted transport and replay.
+[[webhook]] defines event responsibilities and acknowledgment. [[webhookDelivery]] owns local listening and replay.
 
 - [Delivery verification](#delivery-verification)
 - [Receipt and effect acceptance](#receipt-and-effect-acceptance)
@@ -17,7 +17,7 @@ Synza recognizes completed events. Each billing domain protects its own effects 
 
 ## Delivery verification
 
-Authenticate every delivery, including duplicates. Verify the signature over the exact raw body with normal timestamp validation. Relay delivery also requires [[webhookDelivery#Stored delivery authentication|protected Stripe-origin evidence]].
+Authenticate every delivery, including duplicates. Verify the signature over the exact raw body with normal timestamp validation.
 
 Check the configured account, mode and supported snapshot version. An omitted or null `account` uses the bound destination. Reject foreign explicit accounts or contexts. [[stripe#Integration scope and API version]] defines the store and client pairing.
 
@@ -89,7 +89,7 @@ Keep compact receipts by event identity without automatic expiry. Retain event t
 
 Preserve completed `payment_method.detached` receipts as terminal evidence even without a prior summary or known owner. Accept removal and its evidence together. Check that evidence when accepting any later observation of the instrument.
 
-Financial attribution belongs to the owning operation. Relay expiry cannot remove financial or terminal evidence. [[webhookDelivery#Stored delivery authentication]] owns replayable content.
+Financial attribution belongs to the owning operation. Transport retention limits cannot remove financial or terminal evidence.
 
 ## Processing protocol
 

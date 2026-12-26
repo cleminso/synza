@@ -1,6 +1,6 @@
 # CLI setup
 
-This contract defines scaffolding, generation, storage preparation, hosted listeners, and test replay. [[runtime]] owns integration configuration and runtime lifetime.
+This contract defines scaffolding, generation, storage preparation, local listening and test replay. [[runtime]] owns integration configuration and runtime lifetime.
 
 ## Contents
 
@@ -24,11 +24,7 @@ Manual integration remains supported.
 | `synza init`                      | Scaffold server, client, catalog, credential placeholders and routes. Offer to install missing dependencies. Explain manual Jazz composition for host-managed storage. |
 | `synza status`                    | Report read-only checks. Use `--json` for structured output. |
 | `synza push`                      | Prepare Jazz storage, preview the catalog, then publish if approved. Use `--preview` to skip publication. |
-| `synza listen`                    | Configure the dedicated Stripe endpoint and receive retained and new deliveries through the hosted relay.                                                                                                           |
-| `synza listen enable`             | Configure collection, then exit without listening.                                                                                                                                                                  |
-| `synza listen retry <deliveryId>` | Deliver one retained delivery once, record its result, then exit.                                                                                                                                                   |
-| `synza listen -- <command...>`    | Run the listener and application command together; stop the other when either exits.                                                                                                                                |
-| `synza listen disable`            | Disable the selected relay and attempt deletion of its dedicated Stripe endpoint; report each result.                                                                                                               |
+| `synza listen --forward-to <url>` | Forward new test events through [[webhookDelivery#Local listening]] using Stripe CLI. |
 | `synza replay <eventId> --forward-to <url>` | Retrieve and deliver one original test event under [[webhookDelivery#Local test replay]]. |
 
 `init` detects the framework and package manager. Use route templates for supported layouts. Otherwise explain how to mount the handler. Allow `--no-install`. Do not deploy storage or publish the catalog.
@@ -97,31 +93,13 @@ See [[runtime#Storage support and compatibility]] for billing checks and storage
 
 ## Listener configuration
 
-`listen` configures optional hosted forwarding. It does not replace direct host-managed Stripe delivery.
+`listen` and `replay` require a complete local webhook URL, `NODE_ENV=development` or `NODE_ENV=test`, and a test `STRIPE_SECRET_KEY`. Neither command opens billing storage.
 
-`replay` is independent of the relay. Specify the complete local webhook URL. Use `NODE_ENV=development` or `NODE_ENV=test`, a test `STRIPE_SECRET_KEY` and the local handler's `STRIPE_WEBHOOK_SECRET`. Confirm before retrieval. The CLI does not open billing storage.
+For `listen`, install Stripe CLI with `--events-from @self` support. Configure the local handler with the signing secret from `stripe listen --print-secret` for the same test key and device. Use `STRIPE_API_KEY` for that Stripe CLI setup command. Do not use a deployed endpoint secret.
 
-`listen enable` performs the same relay and endpoint setup without opening a listener or delivering events. Collection remains active after exit.
+Start the host separately. Run `synza listen --forward-to http://127.0.0.1:3000/synza/webhook` with the host's actual route. Interrupting Synza stops its Stripe CLI process. It does not stop the host. An interrupted delivery can have an unknown outcome.
 
-Load configuration and verify the Stripe account and test/live mode. Reuse a protected persistent device token to find or create that device's authorized relay in the same scope.
-
-Manage only the relay's dedicated Stripe endpoint. Set the [[stripe#Integration scope and API version|snapshot version]] at creation. Update the relay URL and [[webhook#Supported events|required events]] in place. Replace the endpoint if the version changes.
-
-The [Stripe API](https://docs.stripe.com/api/webhook_endpoints/object) returns the signing secret only at creation. If the relay lacks the secret for an existing endpoint, fail setup. The operator must restore the secret before reuse. Show it only in explicit configuration output, never in diagnostics.
-
-[[webhookDelivery#Stored delivery authentication]] owns secret custody and the separate destination transport secret. Protect device tokens and signing credentials from disclosure. Retain no Stripe API credential in the relay merely to forward events.
-
-`listen --retry <window>` defaults to `5m`. `0` or `none` disables automatic failed retry, not missed-delivery replay. [[webhookDelivery#Delivery results and replay]] owns selection and acknowledgment.
-
-`listen retry <deliveryId>` selects one retained delivery, including a previously successful delivery. Use the configured direct handler or `--forward-to` destination through the same authenticated transport.
-
-`listen -- <command...>` coordinates the listener and application command. When either exits, stop the other and follow listener shutdown below. The two processes must not open the same SQLite directory; use `--forward-to` when the application owns that store.
-
-Stopping the listener closes its stream and stops new local deliveries. Wait for active local delivery attempts before closing owned billing resources; do not close a supplied billing instance. Interrupted attempts can remain uncertain.
-
-Stopping leaves the Stripe endpoint and relay collection active. `listen disable` separately attempts endpoint deletion and disables the relay. Report partial failure; do not claim that Stripe delivery stopped if deletion is unconfirmed.
-
-Automatic registration applies only to the explicitly selected relay endpoint. Ordinary host-managed ingress follows [[stripe#Integration scope and API version]].
+`replay` runs independently. Use the local handler's `STRIPE_WEBHOOK_SECRET`. Confirm before retrieval.
 
 ## Setup paths
 
@@ -188,8 +166,6 @@ These scenarios distinguish command boundaries.
 | Setup encounters a host-edited integration file or unchanged generated output   | Preserve the host file without replacement approval. Leave identical generated output unchanged.                                                                                                            |
 | Run catalog-only preview with `--yes` under prior storage authorization         | Make no catalog or Stripe writes. The prepared Jazz schema, permissions, and migrations can still be published.                                                                                             |
 | Decline catalog publication after authorized storage initialization             | Publish no catalog changes. Do not undo the authorized storage initialization.                                                                                                                              |
-| Start `listen` again for the same device, account, and mode                     | Reuse the authorized relay and its compatible endpoint if the relay has the signing secret.                                                                                                                 |
-| Run `listen enable`                                                             | Configure collection and exit without listening or delivering events.                                                                                                                                       |
-| Either process exits during `listen -- <command...>`                            | Stop the other process. Follow listener shutdown without disabling collection.                                                                                                                              |
-| Stop the listener with pending relay deliveries                                 | Stop local delivery and preserve offline collection. Do not delete the Stripe endpoint or close supplied billing resources.                                                                                 |
-| Disable the relay but endpoint deletion fails or is uncertain                   | Report the relay and endpoint results separately. Do not claim complete remote disablement.                                                                                                                 |
+| Start `listen` with an invalid destination or unverified test account | Do not start Stripe CLI. |
+| Stripe CLI cannot start or exits with an error | Report failure without credentials or raw process output. |
+| Interrupt `listen` | Stop the child process. Leave the application and Stripe registrations unchanged. |

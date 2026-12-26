@@ -149,11 +149,11 @@ Mount `billing.handler(request)` through the host's server route. It handles sig
 
 ## Local development and retry
 
-Use `synza listen` for hosted forwarding and `synza replay` for one retrieved test event.
+Use `synza listen` for new local test deliveries and `synza replay` for one retrieved test event.
 
-[[webhookDelivery]] defines delivery paths, authentication, retention limits, and replay restrictions. [[cli#Listener configuration]] defines endpoint setup and shutdown.
+[[webhookDelivery]] defines delivery paths, authentication and replay restrictions. [[cli#Listener configuration]] defines setup and shutdown.
 
-Relay retry repeats delivery, not the billing operation. An unknown provider outcome never authorizes repeating a mutation.
+Replay repeats delivery, not the billing operation. An unknown provider outcome never authorizes repeating a mutation.
 
 ## Duplicates, ordering, and retries
 

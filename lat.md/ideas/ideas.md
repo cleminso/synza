@@ -25,6 +25,8 @@ Operator inspection does not authorize complete telemetry, a compliance audit, o
 
 Deferred scope is not selected for implementation.
 
+- [[hostedRelay]] — Why Synza uses local forwarding, what offline collection would add and which guarantees a relay would need. [[webhookDelivery]] owns current behavior.
+
 ### Deferred usage analytics
 
 Historical usage summaries per Feature, Customer, or selected period remain deferred and separate from current allowance accounting.

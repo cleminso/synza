@@ -44,7 +44,7 @@ These workflows inspect state or evaluate access without consuming units.
 | Testing \[1]             | [Inspect test clock](interfaces/simulation.md#inspect-the-clock)     | Test Customer → clock state without advancing billing time                                |
 | Billing activity \[1]    | [Inspect billing activity and metrics](domain/activity.md#actions)   | Authorized inspection → current billing state, selected activity, and operational metrics |
 
-### Support workflows — \[15]
+### Support workflows — \[14]
 
 These rows summarize reviewed support workflows within their documented limits. Similar labels do not establish equivalent capabilities.
 
@@ -59,9 +59,8 @@ These rows summarize reviewed support workflows within their documented limits. 
 | Provider synchronization \[3]     | [Process webhooks](interfaces/webhook.md)                                                                                                                  | Stripe event → required work complete, no applicable work, or failure reported                  |
 | | [Synchronize invoices](domain/invoice.md#synchronize-invoice-observations) | Finalized Invoice observation → best-effort local display |
 | | [Observe saved payment methods](domain/customer.md#observe-saved-payment-methods) | Verified snapshots → local instrument and preference observations |
-| Event transport and recovery \[2] | [Configure webhook tunnel](interfaces/cli.md#listener-configuration)                                                                                       | `listen` or `listen enable` → collection configured; `listen disable` → disablement results    |
-|                                   | [Deliver or replay events](interfaces/webhookDelivery.md#hosted-delivery)                                                                                  | Live delivery, missed replay, or selected retry → signed delivery attempted; result recorded   |
 | Testing \[1]                      | [Simulate billing progression](interfaces/simulation.md)                                                                                                   | Test-clock operations → Stripe test clock created or advanced; local billing time updated      |
 | Payment continuation \[1]         | [Continue pending payment](domain/subscription.md#pending-payments-and-unknown-outcomes), [one-time purchase](domain/purchase.md#handle-uncertain-payment) | Pending subscription selection or Purchase → same payment continued or current state inspected |
-| Local event delivery \[1]         | [Replay test event](interfaces/webhookDelivery.md#local-test-replay)                                                                                       | `replay` → one retrieved test-mode Stripe event signed and delivered to HTTP loopback          |
+| Local event delivery \[2] | [Listen locally](interfaces/webhookDelivery.md#local-listening) | `listen` → Stripe CLI forwards new signed test events to HTTP loopback |
+| | [Replay test event](interfaces/webhookDelivery.md#local-test-replay) | `replay` → one retrieved test-mode Stripe event signed and delivered to HTTP loopback |
 | Host notifications \[1] | [Notify host handlers](interfaces/webhook.md#when-handlers-run) | Subscription lifecycle or Invoice summary change → best-effort `customer.updated` or `invoice.updated` |

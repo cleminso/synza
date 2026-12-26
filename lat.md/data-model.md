@@ -146,7 +146,7 @@ Stripe `status` and item period dates record observations. Synza applies [[subsc
 
 `synza_stripe_customer` requires `stripeCustomerId`. `preferenceObservedAt` is absent until Stripe reports a preference. A cleared preference retains its timestamp without `observedDefaultStripePaymentMethodId`. Each `synza_stripe_payment_method` requires its own `observedAt`. Reads derive `isDefault` for display only.
 
-[[webhookDelivery#Stored delivery authentication]] owns authenticated request bytes for relay delivery and replay.
+[[webhookDelivery#Local test replay]] retrieves test events from Stripe, not from billing receipts.
 
 ## Activity records
 
