@@ -6,6 +6,7 @@ import { HttpBody, HttpClient } from "effect/http";
 
 import { loadConfiguration, projectFlags } from "./configuration.ts";
 import { confirm, problem } from "./interaction.ts";
+import { forwardTo } from "./localWebhook.ts";
 
 // @lat: [[webhookDelivery#Local test replay]]
 export const replay = Command.make(
@@ -13,9 +14,7 @@ export const replay = Command.make(
   {
     ...projectFlags,
     eventId: Argument.String("eventId"),
-    forwardTo: Flag.String("forward-to").pipe(
-      Flag.withDescription("Local webhook URL, e.g. http://127.0.0.1:3000/api/synza/webhook"),
-    ),
+    forwardTo,
     yes: Flag.Boolean("yes").pipe(
       Flag.withDefault(false),
       Flag.withDescription("Approve retrieval and local delivery."),
@@ -27,9 +26,6 @@ export const replay = Command.make(
     if (!prepareTestEvent) return yield* problem("This provider does not support test replay.");
     if (process.env.NODE_ENV !== "development" && process.env.NODE_ENV !== "test")
       return yield* problem("Replay requires NODE_ENV=development or NODE_ENV=test.");
-    const url = localWebhook(flags.forwardTo);
-    if (!url)
-      return yield* problem("Use an HTTP loopback IP without credentials, query or fragment.");
     if (
       !flags.yes &&
       !(yield* confirm("Retrieve one test event and send it to the local webhook?"))
@@ -39,12 +35,13 @@ export const replay = Command.make(
       Effect.mapError((error) => problem(error.userMessage, error)),
     );
     const { body, headers } = Redacted.value(signed);
-    const response = yield* HttpClient.post(url, {
+    const response = yield* HttpClient.post(flags.forwardTo, {
       headers,
       body: HttpBody.text(body, "application/json"),
     }).pipe(
       // A global fetch dispatcher can proxy even literal loopback addresses.
       Effect.provide(NodeHttpClient.layerNodeHttp),
+      Effect.timeout("10 seconds"),
       Effect.mapError((cause) =>
         problem("No webhook acknowledgment. Check local processing before retrying.", cause),
       ),
@@ -56,10 +53,3 @@ export const replay = Command.make(
     yield* Console.log("Local webhook acknowledged the test event.");
   }),
 ).pipe(Command.withDescription("Replay one original test event through a local HTTP webhook."));
-
-export function localWebhook(input: string) {
-  // URL parsing alone accepts shortened, octal and hexadecimal IPv4 addresses.
-  const url = URL.parse(input);
-  const literal = /^http:\/\/(127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:\/[^\\?#\s]*)?$/.exec(input);
-  return url && literal?.[1] === url.hostname ? url : undefined;
-}

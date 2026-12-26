@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,9 +9,38 @@ import { promisify } from "node:util";
 import { expect, it, onTestFinished } from "vitest";
 
 import { stripeClient } from "../../stripe/test/customer/client.ts";
-import { localWebhook } from "../src/replay.ts";
+import { localWebhook } from "../src/localWebhook.ts";
 
 const entry = join(import.meta.dirname, "../src/index.ts");
+
+// @lat: [[cli#Commands]]
+it("shows implicit help without failing and rejects unknown commands", async () => {
+  const exec = promisify(execFile);
+  expect((await exec(process.execPath, [entry])).stdout).toContain("synza <subcommand>");
+  await expect(exec(process.execPath, [entry, "unknown"])).rejects.toMatchObject({ code: 1 });
+});
+
+it.each(["replay"])("rejects an invalid %s URL before importing project code", async (command) => {
+  const { cwd, run, cleanup } = await project(replayEnv);
+  onTestFinished(cleanup);
+  await writeFile(
+    join(cwd, "billing.ts"),
+    `import { writeFileSync } from "node:fs";
+    writeFileSync("imported", "");`,
+  );
+  await expect(
+    run(
+      command,
+      ...(command === "replay" ? ["evt_sample"] : []),
+      "--forward-to",
+      "http://localhost",
+    ),
+  ).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("HTTP loopback"),
+  });
+  expect(await readdir(cwd)).toEqual(["billing.ts"]);
+});
 
 // @lat: [[cli#Commands]]
 it("generates a server, client and Next route that type-check against the installed SDKs", async () => {
@@ -213,6 +242,18 @@ it("rejects a webhook redirect without following it or printing its body", async
   expect(await readdir(cwd)).not.toContain("store");
 }, 15000);
 
+// @lat: [[webhookDelivery#Local test replay]]
+it("reports missing acknowledgment without retrying a stalled delivery", async () => {
+  const { run, origin, deliveries } = await replayProject();
+  await expect(
+    run("replay", "evt_sample", "--forward-to", `${origin}/stall`, "--yes"),
+  ).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("No webhook acknowledgment"),
+  });
+  expect(deliveries.map((d) => d.url)).toEqual(["/stall"]);
+}, 20000);
+
 async function replayProject() {
   const deliveries: { url?: string; body: string; signature: string }[] = [];
   const server = createServer((request, response) => {
@@ -226,6 +267,7 @@ async function replayProject() {
         body,
         signature: String(request.headers["stripe-signature"]),
       });
+      if (request.url === "/stall") return;
       if (request.url === "/redirect") response.writeHead(307, { location: "/unexpected" });
       else response.writeHead(200);
       response.end("private response");
@@ -233,6 +275,7 @@ async function replayProject() {
   }).listen(0, "127.0.0.1");
   onTestFinished(() => {
     server.close();
+    server.closeAllConnections();
   });
   await once(server, "listening");
   const address = server.address();
@@ -392,26 +435,34 @@ it("discovers separate options and refuses ambiguous imports before executing co
 }, 20000);
 
 // @lat: [[cli#Configuration and files]]
-it("validates raw options once for a standalone preview", async () => {
-  const { cwd, run, cleanup } = await project();
-  try {
-    await writeFile(
-      join(cwd, "billingOptions.ts"),
-      config
-        .replace(
-          "export const billing = createSynza(",
-          `provider.validatePrice = () => console.log("validated price");
-       export const billingOptions = (`,
-        )
-        .replace('id: "free"', 'id: "paid", prices: [{ amount: 1 }]'),
-    );
-    const { stdout } = await run("push", "--preview", "--yes");
-    expect(stdout.match(/validated price/g)).toHaveLength(1);
-    expect(stdout).toContain("create paid");
-  } finally {
-    await cleanup();
-  }
-}, 15000);
+it.each(["raw", "instance"])(
+  "validates %s options once for a standalone preview",
+  async (kind) => {
+    const { cwd, run, cleanup } = await project();
+    try {
+      await writeFile(
+        join(cwd, "billingOptions.ts"),
+        config
+          .replace(
+            "export const billing = createSynza(",
+            `provider.validatePrice = () => console.log("validated price");
+       ${kind === "raw" ? "export const billingOptions = (" : "export const billing = createSynza("}`,
+          )
+          .replace('id: "free"', 'id: "paid", prices: [{ amount: 1 }]'),
+      );
+      const { stdout } = await run("push", "--preview", "--yes");
+      expect(stdout.match(/validated price/g)).toHaveLength(1);
+      expect(stdout).toContain("create paid");
+      expect(stdout).toContain("publishes pending schema, permission and migration changes");
+      expect(stdout).toContain("Preview skips catalog publication only.");
+      expect(stdout).toContain("Failure does not roll back storage changes.");
+      expect(stdout).toContain("Retry interrupted setup with the same bundle.");
+    } finally {
+      await cleanup();
+    }
+  },
+  15000,
+);
 
 // @lat: [[cli#Storage authorization and preview]]
 it("previews without publication and reopens the same SQLite store after push", async () => {
@@ -443,9 +494,22 @@ it("loads the selected project environment before import without opening storage
       ${config}`,
     );
     const { stdout, stderr } = await run("status", "--json");
-    expect(JSON.parse(stdout)).toMatchObject({
+    expect(JSON.parse(stdout)).toEqual({
+      Node: process.version,
+      Project: await realpath(cwd),
+      Module: join(cwd, "billing.ts"),
       Configuration: "valid",
+      Storage: "sqlite",
+      "Provider schema": "compatible with Core",
+      "Jazz generation": "package-managed",
+      "Jazz connectivity": "unavailable (storage not opened)",
+      "Pending migrations": "unavailable (inspect with Jazz tooling)",
+      Plans: 1,
+      Features: 0,
       "Catalog sync": "unavailable",
+      "Stripe account": "unavailable (invalid response)",
+      "Stripe mode": "unavailable (invalid response)",
+      "Stripe webhooks": "unavailable (destination unverified)",
     });
     expect(stdout + stderr).not.toContain("whsec_test");
     expect(await readdir(cwd)).not.toContain("store");

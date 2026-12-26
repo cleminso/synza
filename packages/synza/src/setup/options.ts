@@ -31,6 +31,14 @@ export function configurationFailure(cause: unknown) {
     : Effect.die(cause);
 }
 
+// Host imports and the CLI can load separate copies of Synza. A spread copy must
+// go through validation again, even when it copies every enumerable property.
+const resolved = Symbol.for("synza/ResolvedOptions/v1");
+
+export function isResolvedOptions(value: unknown): value is ResolvedOptions {
+  return Predicate.hasProperty(value, resolved) && value[resolved] === value;
+}
+
 // @lat: [[runtime#Integration configuration and lifecycle#Application configuration]]
 export function resolveOptions<const O extends SynzaOptions>(input: O): ResolvedOptions<O>;
 export function resolveOptions(input: unknown): ResolvedOptions;
@@ -58,14 +66,16 @@ export function resolveOptions(input: unknown) {
       throw new InvalidConfiguration("returnUrlBase");
   }
   const catalog = preparePlans(plans, (id, price) => options.provider.validatePrice(id, price));
-  return Object.freeze({
+  const resultOptions = {
     ...options,
     approvedReturnOrigins,
     approvedRequestOrigins,
     plans: catalog,
     currency,
     basePath: basePath.replace(/\/+$/, "") || "/",
-  });
+  };
+  Object.defineProperty(resultOptions, resolved, { value: resultOptions });
+  return Object.freeze(resultOptions);
 }
 
 const nonBlank = Schema.String.check(Schema.isPattern(/\S/));

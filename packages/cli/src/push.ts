@@ -8,7 +8,9 @@ import { loadConfiguration, projectFlags } from "./configuration.ts";
 import { confirm, problem } from "./interaction.ts";
 
 const preparation =
-  "Jazz may publish the prepared schema, permissions and migrations, even in preview.";
+  "Push prepares Jazz storage and publishes pending schema, permission and migration changes.\n" +
+  "Preview skips catalog publication only. " +
+  "Failure does not roll back storage changes. Retry interrupted setup with the same bundle.";
 
 // @lat: [[cli#Storage authorization and preview]]
 export const push = Command.make(
@@ -46,14 +48,15 @@ export const push = Command.make(
         }
         if (flags.preview) return false;
         return (
-          flags.yes || (yield* confirm("Publish the catalog? This may create provider resources."))
+          flags.yes ||
+          (yield* confirm("Publish the catalog and create missing provider resources?"))
         );
       }),
     ).pipe(
       Effect.mapError((error) =>
         error instanceof SynzaError
           ? problem(
-              `${error.code}: ${error.message} Changes may have been accepted. Preview again before retrying.`,
+              `${error.code}: ${error.message} Run synza push --preview before retrying.`,
               error,
             )
           : error,
@@ -62,9 +65,9 @@ export const push = Command.make(
     for (const warning of result.warnings)
       yield* Console.warn(`${warning.planId}: provider display update ${warning.display}.`);
     yield* Console.log(
-      result.published
-        ? "Catalog published."
-        : "Catalog not published. Storage preparation was not undone.",
+      result.published ? "Catalog published." : "Storage prepared. Catalog not published.",
     );
   }),
-).pipe(Command.withDescription(`Preview and publish the catalog. ${preparation}`));
+).pipe(
+  Command.withDescription("Prepare Jazz storage, preview the catalog and confirm publication."),
+);

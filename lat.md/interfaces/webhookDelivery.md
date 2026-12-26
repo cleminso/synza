@@ -30,6 +30,8 @@ Preserve the original event ID, business snapshot, and request identity. For an 
 
 Sign one serialization and send those exact bytes. Accept only literal HTTP loopback destinations without URL credentials, queries, fragments, or redirects. Keep credentials in the environment, not command arguments or diagnostics. Do not print response bodies.
 
+Limit the wait for local acknowledgment. On timeout, report an unknown outcome. Do not retry automatically.
+
 Authenticated provider retrieval establishes origin for this path; a fresh local signature alone does not. A stale original signature is not reused, and normal ingress timestamp validation remains enabled.
 
 Local test replay cannot deliver live events or recover production processing. [[webhook#Duplicates, ordering, and retries]] defines acknowledgment. Acknowledgment does not prove activation.

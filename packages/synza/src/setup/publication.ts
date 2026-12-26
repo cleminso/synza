@@ -5,7 +5,7 @@ import { failure, toSynzaError } from "#api/failure.ts";
 import { previewCatalog, syncCatalog } from "#catalog/publication.ts";
 import type { CatalogPreview, DisplayWarning } from "#catalog/publication.ts";
 
-import { configurationFailure, resolveOptions } from "./options.ts";
+import { configurationFailure, isResolvedOptions, resolveOptions } from "./options.ts";
 import type { SynzaOptions } from "./options.ts";
 import { createRuntime } from "./runtime.ts";
 
@@ -22,7 +22,7 @@ export const publishCatalog = Effect.fnUntraced(function* <E, R>(
 
 // Keep publication bound to the options inspected before storage approval.
 export function prepareSetup(input: unknown) {
-  const options = resolveOptions(input);
+  const options = isResolvedOptions(input) ? input : resolveOptions(input);
   const publish = Effect.fnUntraced(function* <E, R>(
     approve: (preview: CatalogPreview) => Effect.Effect<boolean, E, R>,
   ) {

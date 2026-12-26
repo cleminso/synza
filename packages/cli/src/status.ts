@@ -27,6 +27,8 @@ export const status = Command.make(
     const provider = options.provider.diagnostics
       ? yield* options.provider.diagnostics()
       : { Provider: { status: "unavailable" } as const };
+    const generation =
+      options.storage.type === "host" ? yield* checkGeneration(flags.schemaDir) : undefined;
     const checks = {
       Node: process.version,
       Project: process.cwd(),
@@ -37,10 +39,9 @@ export const status = Command.make(
         ? { "Host backend": "not loaded (verify storage.load returns { jazz, app })" }
         : {}),
       "Provider schema": format(storage.providerSchema, "compatible with Core"),
-      "Jazz generation":
-        options.storage.type === "host"
-          ? format(yield* checkGeneration(flags.schemaDir), "current (local files only)")
-          : "package-managed",
+      "Jazz generation": generation
+        ? format(generation, "current (local files only)")
+        : "package-managed",
       "Jazz connectivity": format(storage.connectivity),
       "Pending migrations": format(storage.migrations),
       Plans: options.plans.length,
