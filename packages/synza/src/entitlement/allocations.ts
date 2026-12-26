@@ -1,6 +1,5 @@
 /* Read accepted grants and calculate their spendable balances without writing resets. */
 import { Data, Effect, Option, Result } from "effect";
-import type { RowOf } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import type {
@@ -8,6 +7,8 @@ import type {
   SynzaEntitlement,
   SynzaEntitlementResetInterval,
   SynzaFeature,
+  SynzaPurchase,
+  SynzaSubscription,
 } from "#jazz/bindings/jazz.generated.ts";
 
 import { currentPeriod } from "./period.ts";
@@ -24,7 +25,7 @@ export const featureAllocations = Effect.fnUntraced(function* (
   now: Date,
   decision: UsageDecision,
 ) {
-  const assignments = yield* tx.all(featureAssignments(tables, synzaCustomerId, feature.id));
+  const assignments = yield* featureAssignments(tx, tables, synzaCustomerId, feature.id);
   const recurring = yield* resolveAllocations(tx, tables, { assignments }, now, feature);
   if (feature.kind === "boolean" && recurring.length) return recurring;
   const needed = decision === "check" ? null : shortfall(decision.report, recurring);
@@ -32,16 +33,29 @@ export const featureAllocations = Effect.fnUntraced(function* (
 
   const query = purchasedAllocations(tables, [synzaCustomerId], feature);
   // Exclude only zero. Jazz also returns null and negative balances for validation.
-  const purchases = yield* tx.all(
+  const grants = yield* tx.all(
     feature.kind === "boolean" ? query : query.where({ balance: { ne: 0n } }),
   );
+  const purchaseIds = grants.flatMap(({ purchaseId }) => (purchaseId === null ? [] : [purchaseId]));
+  const sources = purchaseIds.length
+    ? yield* tx.all(
+        tables.synza_purchase
+          .where({ id: { in: purchaseIds } })
+          .select("id", "synzaCustomerId", "acceptedAt"),
+      )
+    : [];
+  const byId = new Map(sources.map((purchase) => [purchase.id, purchase]));
+  const purchases = grants.map((grant) => ({
+    ...grant,
+    purchase: grant.purchaseId === null ? null : (byId.get(grant.purchaseId) ?? null),
+  }));
   const purchased = yield* resolveAllocations(tx, tables, { purchases }, now, feature);
   if (feature.kind === "boolean") return purchased;
   if (needed !== null) return shortfall(needed, purchased) > 0n ? [] : recurring.concat(purchased);
   if (recurring.length || purchased.length) return recurring.concat(purchased);
 
   // Only Check distinguishes an exhausted allowance from absence.
-  const exhausted = query.where({ balance: 0n });
+  const exhausted = query.where({ balance: 0n }).include({ purchase: true });
   const first = yield* tx.one(exhausted);
   if (Option.isNone(first)) return [];
   // A future Purchase cannot establish absence of an earlier eligible grant.
@@ -68,16 +82,19 @@ const rejectCompetingClaims = Effect.fnUntraced(function* (
   const purchaseIds = selected.flatMap(({ purchaseId }) =>
     purchaseId === null ? [] : [purchaseId],
   );
-  // With a Feature predicate here, Jazz beta.11 read cost grows with unrelated Purchases.
-  const otherClaims = yield* tx.all(
+  // On Jazz beta.11, ordering by Purchase ID changed the observed SQLite plan
+  // from a Feature-only search to a Purchase/Feature search for multiple Purchases.
+  const [claim] = yield* tx.all(
     tables.synza_entitlement
       .where({
         purchaseId: { in: purchaseIds },
+        synzaFeatureId,
         id: { notIn: selected.map((row) => row.id) },
       })
-      .select("id", "synzaFeatureId"),
+      .orderBy("purchaseId", "asc")
+      .select("id")
+      .limit(1),
   );
-  const claim = otherClaims.find((row) => row.synzaFeatureId === synzaFeatureId);
   if (claim)
     return yield* Effect.fromResult(
       invalid(claim, "synzaFeatureId", "Keep one allocation per source and Feature."),
@@ -92,7 +109,9 @@ export const entitlementSummaries = Effect.fnUntraced(function* (
   assignments: readonly Assignment[],
   now: Date,
 ) {
-  const purchases = yield* tx.all(purchasedAllocations(tables, synzaCustomerIds));
+  const purchases = yield* tx.all(
+    purchasedAllocations(tables, synzaCustomerIds).include({ purchase: true }),
+  );
   const grants = yield* resolveAllocations(tx, tables, { assignments, purchases }, now);
   const summaries = new Map<string, EntitlementSummary[]>();
   for (const { synzaCustomerId, featureId, limit, remaining, period } of grants) {
@@ -149,28 +168,46 @@ const resolveAllocations = Effect.fnUntraced(function* (
   return rows;
 });
 
-type AssignmentTables = Tables & Pick<typeof app, "synza_subscription">;
-type Assignment = RowOf<ReturnType<typeof featureAssignments>>;
-type PurchasedAllocation = RowOf<ReturnType<typeof purchasedAllocations>>;
+type AssignmentTables = Tables & Pick<typeof app, "synza_subscription" | "synza_purchase">;
+type Assignment = SynzaSubscription & { allocations: SynzaEntitlement[] };
+type PurchasedAllocation = SynzaEntitlement & {
+  purchase: Pick<SynzaPurchase, "id" | "synzaCustomerId" | "acceptedAt"> | null;
+};
 
-function featureAssignments(
+const featureAssignments = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
   tables: AssignmentTables,
   synzaCustomerId: string,
   synzaFeatureId: string,
 ) {
-  return tables.synza_subscription
-    .where({ synzaCustomerId, phase: "accepted", endedAt: null })
-    .include({ allocations: tables.synza_entitlement.where({ synzaFeatureId }) });
-}
+  const sources = yield* tx.all(
+    tables.synza_subscription.where({ synzaCustomerId, phase: "accepted", endedAt: null }),
+  );
+  if (!sources.length) return [];
+  // With multiple assignments, SQLite on Jazz beta.11 used the Subscription/Feature
+  // index in this order. Without it, the observed plan searched by Feature alone.
+  const grants = yield* tx.all(
+    tables.synza_entitlement
+      .where({ subscriptionId: { in: sources.map((source) => source.id) }, synzaFeatureId })
+      .orderBy("subscriptionId", "asc"),
+  );
+  const bySubscription = new Map<string, SynzaEntitlement[]>();
+  for (const grant of grants) {
+    if (grant.subscriptionId === null)
+      return yield* Effect.fromResult(invalid(grant, "subscriptionId/purchaseId"));
+    const group = bySubscription.get(grant.subscriptionId);
+    if (group) group.push(grant);
+    else bySubscription.set(grant.subscriptionId, [grant]);
+  }
+  return sources.map((source) => ({ ...source, allocations: bySubscription.get(source.id) ?? [] }));
+});
 
 function purchasedAllocations(tables: Tables, synzaCustomerIds: string[], feature?: SynzaFeature) {
-  return tables.synza_entitlement
-    .where({
-      synzaCustomerId: { in: synzaCustomerIds },
-      subscriptionId: null,
-      ...(feature && { synzaFeatureId: feature.id }),
-    })
-    .include({ purchase: true });
+  return tables.synza_entitlement.where({
+    synzaCustomerId: { in: synzaCustomerIds },
+    subscriptionId: null,
+    ...(feature && { synzaFeatureId: feature.id }),
+  });
 }
 
 function selectEligibleGrants(

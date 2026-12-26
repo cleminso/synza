@@ -93,6 +93,12 @@ Prefer `Effect.fn` or `Effect.fnUntraced` for reusable generators and `Effect.ge
 
 Keep execution, recovery and verification together when they serve the same operation. Do not extract a function only to shorten its caller.
 
+Choose the Jazz read by the guarantee, not the row count:
+
+- Use `db.one` or `db.all` for an independent query. Set `{ tier: "remote" }` when the result must come from the authority.
+- Use [[storage#Jazz transaction acceptance|a serializable transaction]] when queries need one snapshot or the authority must validate the decision at commit. Read the facts that govern a write through the same `tx`.
+- A read cannot reserve state across a provider call. For example, check a [[webhookProcessing#Receipt and effect acceptance|webhook receipt]] before calling Stripe. Recheck it in the transaction that accepts the effects.
+
 | Boundary | Keep together | Keep outside |
 | --- | --- | --- |
 | Paid reservation | Core commercial checks and writes with the integration's binding | Remote calls and host callbacks |

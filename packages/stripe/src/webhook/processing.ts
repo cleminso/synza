@@ -4,6 +4,7 @@ import type { Redacted } from "effect";
 import type { JazzDb, JazzError, JazzTransaction } from "jazz-tools/effect";
 
 import { AcceptanceUnknown, billingTransaction } from "synza/provider";
+import type { BillingReads } from "synza/provider";
 
 import type { app, SynzaStripeWebhookEvent } from "#jazz/bindings/jazz.generated.ts";
 
@@ -27,13 +28,12 @@ export const processWebhook = Effect.fnUntraced(function* <B, F, A = never, E = 
   const receipts = tables.synza_stripe_webhook_event;
   const firstObservedAt = yield* DateTime.nowAsDate;
   const identity = { stripeEventId: event.id, eventType: event.type, stripeResourceId: resourceId };
-  const receipt = Effect.fnUntraced(function* (tx: JazzTransaction) {
-    const rows = yield* tx.all(
-      receipts
-        .where({ stripeEventId: event.id })
-        .select("id", "eventType", "stripeResourceId", "status", "attemptCount")
-        .limit(2),
-    );
+  const receipt = Effect.fnUntraced(function* (reader: BillingReads, options?: { tier: "remote" }) {
+    const query = receipts
+      .where({ stripeEventId: event.id })
+      .select("id", "eventType", "stripeResourceId", "status", "attemptCount")
+      .limit(2);
+    const rows = yield* reader.all(query, options);
     const row = Array.head(rows);
     if (
       rows.length > 1 ||
@@ -45,7 +45,7 @@ export const processWebhook = Effect.fnUntraced(function* <B, F, A = never, E = 
   });
 
   if (typeof work === "function") return yield* commit(work);
-  const prior = yield* billingTransaction(db, receipt).pipe(Effect.mapError(acceptanceError));
+  const prior = yield* receipt(db, { tier: "remote" });
   if (Option.isSome(prior) && prior.value.status === "processed") return Option.none<B>();
   const evidence = yield* work.read.pipe(Effect.onErrorFilter(Cause.findError, recordFailure));
   return yield* commit((tx) => work.accept(tx, evidence)).pipe(

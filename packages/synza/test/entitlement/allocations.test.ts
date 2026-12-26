@@ -431,9 +431,21 @@ for (const [scenario, field] of [
           if (scenario === "dangling") yield* tx.delete(app.synza_purchase, purchase.id);
         }),
       );
-      const error = yield* Effect.flip(read);
-      assert.ok(error._tag === "InvalidEntitlementSource");
-      assert.strictEqual(error.field, field);
+      const rows = db.all(app.synza_entitlement);
+      const before = yield* rows;
+      assert.lengthOf(before, 1);
+      const expected = {
+        _tag: "InvalidEntitlementSource",
+        entitlementId: before[0].id,
+        field,
+      } as const;
+      const ctx = { db, tables: app, plans: [] };
+      const target = { customerId: "alice", featureId: scenario === "dual" ? "access" : "credits" };
+      assert.include(yield* Effect.flip(read), expected);
+      assert.include(yield* Effect.flip(check(ctx, target)), expected);
+      assert.deepStrictEqual(yield* rows, before);
+      assert.include(yield* Effect.flip(report(ctx, target)), expected);
+      assert.deepStrictEqual(yield* rows, before);
     }),
   );
 }

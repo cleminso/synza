@@ -502,6 +502,21 @@ it.effect.each(["unavailable", "conflict", "paid", "missing items"])(
       }
       assert.strictEqual(requests, path === "missing items" ? 1 : 0);
       assert.deepStrictEqual(calls, rejected ? [] : ["named", "purchase.accepted"]);
+      // @lat: [[webhookProcessing#Receipt and effect acceptance]]
+      if (path === "paid") {
+        const replay = measureDatabase(db);
+        const accepted = yield* receipts;
+        yield* deliver("evt_cost", "checkout.session.completed", {
+          database: replay.measured,
+          event: { data: { object } },
+        });
+        assert.deepStrictEqual(replay.costs, { reads: 1, writes: 0, transactions: 0 });
+        const mismatch = yield* Effect.flip(deliver("evt_cost", "payment_intent.succeeded"));
+        assert.strictEqual(mismatch._tag, "InvalidReceipt");
+        assert.deepStrictEqual(yield* receipts, accepted);
+        assert.strictEqual(shop.requests, before);
+        assert.deepStrictEqual(calls, ["named", "purchase.accepted"]);
+      }
     }),
 );
 
@@ -1548,25 +1563,17 @@ it.effect(
 );
 
 // @lat: [[webhookProcessing#Failure and continuation]]
-it.effect("a lost initial receipt lookup verdict does not record failure or delay redelivery", () =>
+it.effect("a failed receipt read does not record failure or delay redelivery", () =>
   Effect.gen(function* () {
     const { purchase, shop, deliver, db, receipts, access, activity } = yield* store();
     yield* purchase(buy);
     Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
     const before = shop.requests;
-    const database: JazzDb = {
-      ...db,
-      serializableTransaction: (body) =>
-        db
-          .serializableTransaction(body)
-          .pipe(
-            Effect.andThen(
-              Effect.fail(new JazzError({ operation: "serializableTransaction", cause: "lost" })),
-            ),
-          ),
-    };
+    const failure = new JazzError({ operation: "all", cause: "unavailable" });
+    const database: JazzDb = { ...db, all: () => Effect.fail(failure) };
     const lost = yield* Effect.flip(deliver("evt_lost", undefined, { database }));
-    assert.deepInclude(lost, { _tag: "WebhookAcceptanceUnknown" });
+    assert.strictEqual(lost, failure);
+    assert.strictEqual(shop.requests, before);
     assert.isEmpty(yield* receipts);
     const failures = yield* db.all(
       app.synza_activity_log.where({ kind: "webhook.processing_failed" }),
