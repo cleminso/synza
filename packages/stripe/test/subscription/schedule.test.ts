@@ -691,6 +691,25 @@ it("shows only confirmed terms through a lost replacement, continuation and with
   });
   expect(await read()).toEqual([assigned]);
   expect(await cleared()).toHaveLength(2);
+  // @lat: [[activity#Activity inspection]]
+  const page = await billing.listActivity({ customerId: "org" });
+  const scheduledGo = page.data.find(
+    (row) => row.name === "subscription.change_scheduled" && row.payload.target.planId === "go",
+  );
+  expect(scheduledGo?.payload).toMatchObject({
+    effectiveAt: futureTerms.scheduledFor,
+    source: { planId: "plus" },
+    target: { planId: "go", interval: "month", intervalCount: 3 },
+  });
+  const clearedGo = page.data.find(
+    (row) => row.name === "subscription.intent_cleared" && row.payload.target?.planId === "go",
+  );
+  expect(clearedGo?.payload).toMatchObject({
+    effectiveAt: expect.any(Date),
+    scheduledFor: null,
+    endsAt: null,
+    target: { planId: "go", interval: null, intervalCount: null },
+  });
   expect(await grants()).toEqual(before);
   expect(writes()).toEqual([attach, edit, edit, edit]);
   expect(notices).toEqual(["customer.updated", "customer.updated"]);
@@ -809,6 +828,20 @@ it("applies a new cycle on the same assignment and keeps consumption and reset a
     },
   ]);
   expect(await observer.all(replaced)).toEqual(prior);
+  // @lat: [[activity#Activity inspection]]
+  const cycles = await billing.listActivity({
+    customerId: "org",
+    kind: "subscription.cycle_changed",
+  });
+  expect(cycles.data).toMatchObject([
+    {
+      payload: {
+        previousInterval: "month",
+        previousIntervalCount: 3,
+        assignment: { subscriptionId: source.id, interval: "year", intervalCount: 1 },
+      },
+    },
+  ]);
   // @lat: [[customer#Customer summaries]]
   const customer = await billing.getCustomer({ id: "org" });
   expect(customer?.subscriptions).toMatchObject([

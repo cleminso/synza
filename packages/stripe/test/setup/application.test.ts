@@ -38,6 +38,51 @@ const options = {
   }),
 } as const;
 
+// @lat: [[activity#Activity inspection]]
+it.effect("requires explicit Activity scope and bounded, valid filters", () =>
+  Effect.gen(function* () {
+    const billing = yield* createEffect({ ...options, storage: { type: "memory" } });
+    yield* billing.upsertCustomer({ id: customerId });
+    const page = yield* billing.listActivity({ scope: "all", kind: "customer.created" });
+    assert.lengthOf(page.data, 1);
+    const { synzaCustomerId, occurrenceId, recordedAt } = page.data[0].payload;
+    const all = { scope: "all" } as const;
+    const unfiltered = yield* billing.listActivity(all);
+    assert.deepStrictEqual(
+      yield* billing.listActivity({
+        ...all,
+        kind: undefined,
+        recordedFrom: undefined,
+        recordedBefore: undefined,
+        limit: undefined,
+        after: undefined,
+      }),
+      unfiltered,
+    );
+    for (const invalid of [
+      {},
+      { customerId: "" },
+      { customerId, synzaCustomerId },
+      { ...all, customerId },
+      { ...all, synzaCustomerId },
+      { synzaCustomerId: "bad" },
+      { ...all, offset: 1 },
+      { ...all, kind: "customer.updated" },
+      { ...all, limit: 0 },
+      { ...all, limit: 101 },
+      { ...all, limit: 1.5 },
+      { ...all, recordedBefore: new Date(NaN) },
+      { ...all, recordedFrom: new Date(1), recordedBefore: new Date(0) },
+      { ...all, after: { recordedAt } },
+      { ...all, after: { occurrenceId, recordedAt: "today" } },
+    ]) {
+      // @ts-expect-error Validate JavaScript callers too.
+      const error = yield* Effect.flip(billing.listActivity(invalid));
+      assert.strictEqual(error.code, "INVALID_INPUT");
+    }
+  }),
+);
+
 // @lat: [[billingApi#Execution surfaces]]
 // @lat: [[billingApi#Customer resolution]]
 it.effect("matches server API keys and rejects unknown fields before HTTP identification", () =>
@@ -364,7 +409,7 @@ it("rejects a non-function Customer handler at its configuration path", () => {
 
 // @lat: [[customer#Free defaults]]
 // @lat: [[webhook#Handler execution]]
-it("activates published defaults once per lifetime and isolates setup handlers", async () => {
+it("activates defaults once per lifetime and isolates setup handlers and Activity", async () => {
   const calls: unknown[] = [];
   const billing = createSynza({
     ...options,
@@ -441,9 +486,47 @@ it("activates published defaults once per lifetime and isolates setup handlers",
     ];
     assert.deepStrictEqual(calls, setup);
     await billing.report(usage);
+    // @lat: [[activity#Activity inspection]]
+    const { data: original } = await billing.listActivity({ customerId });
+    assert.lengthOf(original, 3);
+    const { synzaCustomerId } = original[0].payload;
+    assert.isNotNull(synzaCustomerId);
+    expect(
+      original.find(
+        (row) => row.name === "subscription.activated" && row.payload.assignment.planId === free.id,
+      )?.payload,
+    ).toMatchObject({
+      customerId,
+      effectiveAt: expect.any(Date),
+      assignment: { interval: null, intervalCount: null },
+    });
     await billing.deleteCustomer(profile);
+    await expect(billing.listActivity({ customerId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(
+      billing.listActivity({ customerId, recordedBefore: new Date(-1) }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
     await billing.upsertCustomer(profile);
     assert.deepStrictEqual((await billing.check(usage)).balance, { remaining: 10n });
+    const { data: current } = await billing.listActivity({ customerId });
+    const { data: history } = await billing.listActivity({ synzaCustomerId });
+    assert.lengthOf(current, 3);
+    assert.lengthOf(history, 4);
+    for (const row of current) {
+      assert.strictEqual(row.payload.customerId, customerId);
+      assert.notStrictEqual(row.payload.synzaCustomerId, synzaCustomerId);
+    }
+    for (const row of history) {
+      expect(row.payload).toMatchObject({ customerId: null, synzaCustomerId });
+    }
+    expect(history.filter((row) => row.name !== "customer.deleted")).toEqual(
+      original.map((row) => ({ ...row, payload: { ...row.payload, customerId: null } })),
+    );
+    const { data: all } = await billing.listActivity({ scope: "all" });
+    assert.lengthOf(all, 8);
+    expect(all).toEqual(expect.arrayContaining([...current, ...history]));
+    expect(all.filter((row) => row.payload.customerId === "early")).toMatchObject([
+      { name: "customer.created" },
+    ]);
     assert.deepStrictEqual(calls, [...setup, "customer.deleted", ...setup]);
   } finally {
     await billing.close();

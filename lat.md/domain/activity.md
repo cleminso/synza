@@ -1,6 +1,6 @@
 # Billing activity
 
-Reviewed scope: operator-first inspection, basic activity metrics, and durable activity kinds. Metric definitions, read APIs, and dashboard deployment remain separate decisions.
+Operators inspect selected commercial occurrences. Metric definitions and dashboard deployment remain separate decisions.
 
 ## Contents
 
@@ -46,7 +46,7 @@ These actions select no dashboard layout, method signatures, native browser acce
 
 ## Activity inspection
 
-Inspection reads selected history and operational metrics. Existing Customer and financial query shapes remain unchanged.
+`billing.listActivity(input)` reads retained commercial occurrences on the Promise and Effect servers only. It makes no provider requests, changes no billing records and invokes no handlers.
 
 - A unified inspection view can combine current records and selected activity without one shared table or an event-sourced billing engine. Current records cannot reconstruct overwritten or uncaptured occurrences.
 - Activity inspection includes selected occurrences retained after Customer deletion under [[activity#Retention and deletion]].
@@ -55,7 +55,27 @@ Inspection reads selected history and operational metrics. Existing Customer and
 - Disclose capture coverage, retention limits, and unavailable details. Missing history is not zero.
 - A historical record grants no access or allocation and authorizes no billing replay.
 
-Select event filters, ordering, pagination, and metric definitions before implementing activity reads.
+Require exactly one authorized scope on every call:
+
+| Input | Scope |
+| --- | --- |
+| `customerId` | Resolve the current Customer. Return `NOT_FOUND` if absent. Read only this lifetime. |
+| `synzaCustomerId` | Inspect the original lifetime by UUID, even after deletion. No matches give an empty page. |
+| `scope: "all"` | Inspect the whole billing store, including deleted Customers. Never default to this scope. |
+
+Optionally filter by one [[activity#Activity kinds|kind]] and by `recordedFrom` (inclusive) and `recordedBefore` (exclusive). Treat `undefined` for optional filters, `limit` and `after` as omission. Use valid `Date` values, including dates before the Unix epoch. Reject conflicting scopes, unknown fields, invalid bounds and invalid cursors with `INVALID_INPUT`.
+
+Return `{ data, nextCursor }`. Order by `recordedAt` descending, then `occurrenceId` descending. Ties do not establish commercial order. `limit` defaults to 50 and accepts integers from 1 through 100. No total is implied.
+
+Pass the last returned `{ recordedAt, occurrenceId }` as `after` with the same scope and filters. Resume strictly after this pair. `nextCursor` is null when no further match is visible. Pages do not share a snapshot. Use `synzaCustomerId` to keep the same lifetime across calls.
+
+Each item uses the [[webhook#Commercial occurrences|commercial name and payload]] envelope. Include `occurrenceId`, `recordedAt`, `effectiveAt`, `synzaCustomerId` and `customerId`. Report the host identifier only from the original Customer, or null. Exclude state refreshes and raw storage details.
+
+Report applicable retained assignment, intent, cycle, eligibility, ending and Purchase facts. Use `effectiveAt` for the occurrence's business instant, not a duplicate timestamp. Resolve Plan IDs only from referenced immutable versions. Never infer missing facts from current terms. Use null for unavailable details.
+
+For `subscription.intent_cleared`, `effectiveAt` records clearance. The withdrawn target's `scheduledFor` is null because the clearance record does not retain that boundary.
+
+Return purchased quantity as `bigint` from a positive decimal string or a positive safe legacy integer. An unavailable or inexact quantity is null, not zero.
 
 ## Activity records
 

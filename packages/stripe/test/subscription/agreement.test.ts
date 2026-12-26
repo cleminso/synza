@@ -538,6 +538,13 @@ it("activates a Fresh default once and keeps it after late paid evidence", async
       },
       { name: "subscription.activated", payload: { assignment: { planId: "free" } } },
     ]);
+    // @lat: [[activity#Activity inspection]]
+    const ended = await billing.listActivity({ customerId: "org", kind: "subscription.ended" });
+    expect(ended.data).toMatchObject([
+      {
+        payload: { assignment: { planId: "go" }, reason: "terminated" },
+      },
+    ]);
     expect(
       await observer.all(app.synza_activity_log.where({ kind: "subscription.ended" })),
     ).toHaveLength(1);

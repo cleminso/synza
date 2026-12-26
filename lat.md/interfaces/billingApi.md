@@ -26,6 +26,7 @@ Each host task owns its methods and result shapes.
 | Buy a one-time Plan or read purchases      | [[purchase]]           |
 | Check access or report usage               | [[entitlement]]        |
 | Read invoices                              | [[invoice]]            |
+| Inspect retained commercial history | [[activity#Activity inspection]] |
 | List saved payment methods | [[customer#List payment methods]] |
 | Add a payment method or select a default | [[customer#Prepare a payment method]], [[customer#Set the Customer default payment method]] |
 | Open provider self-service                 | [[openCustomerPortal]] |

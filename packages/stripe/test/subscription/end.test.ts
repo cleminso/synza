@@ -559,14 +559,24 @@ it.each(["cancel", "free"])(
       expect(result.status).toBe("scheduled");
       expect((await billing.check(usage)).allowed).toBe(false);
       expect(notices).toEqual(["customer.updated"]);
+      // @lat: [[activity#Activity inspection]]
+      const restriction = {
+        name: "subscription.eligibility_changed",
+        payload: { previousEligibility: "eligible", eligibility: "ineligible" },
+      };
+      const endsAt = new Date(boundary * 1000);
+      const history = await billing.listActivity({ customerId: "org" });
+      expect(history.data.filter((row) => row.name === restriction.name)).toMatchObject([
+        restriction,
+      ]);
+      expect(history.data.filter((row) => row.name === "subscription.end_scheduled")).toMatchObject(
+        [{ payload: { effectiveAt: endsAt, assignment: { planId: "go" } } }],
+      );
       // @lat: [[webhook#Handler execution]]
       expect(events).toMatchObject([
         { name: "customer.updated" },
-        {
-          name: "subscription.eligibility_changed",
-          payload: { previousEligibility: "eligible", eligibility: "ineligible" },
-        },
-        { name: "subscription.end_scheduled", payload: { endsAt: new Date(boundary * 1000) } },
+        restriction,
+        { name: "subscription.end_scheduled", payload: { endsAt } },
         ...(action === "free"
           ? [{ name: "subscription.change_scheduled", payload: { target: { planId: "free" } } }]
           : []),

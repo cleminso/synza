@@ -2,6 +2,8 @@
 import { Effect, Struct } from "effect";
 import type { Scope } from "effect";
 
+import { listActivity } from "#activity/read.ts";
+import type { ActivityInput, ActivityPage } from "#activity/read.ts";
 import type { Inputs, Requests, Results } from "#api/commands.ts";
 import type { SynzaError } from "#api/error.ts";
 import { failure, toSynzaError } from "#api/failure.ts";
@@ -119,6 +121,7 @@ function application<const O extends SynzaOptions>(input: O) {
     upsertCustomer: (input: CustomerInput) => run((ctx) => upsertCustomer(ctx, input)),
     getCustomer: (input: CustomerIdInput) => run((ctx) => getCustomer(ctx, input)),
     listCustomers: bind(listCustomers),
+    listActivity: bind<[input: ActivityInput], ActivityPage>(listActivity),
     deleteCustomer: (input: CustomerIdInput) => run((ctx) => deleteCustomer(ctx, input)),
     ...methods,
     getPurchase: bind<[input: PurchaseKey], PurchaseSummary | null>(getPurchase),

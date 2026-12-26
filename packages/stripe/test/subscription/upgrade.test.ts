@@ -148,6 +148,25 @@ it("records Resume clearance when one delivery also accepts the paid Upgrade", a
         details: { sourceAssignmentId: sourceId },
       },
     ]);
+    // @lat: [[activity#Activity inspection]]
+    const sourceTerms = {
+      subscriptionId: sourceId,
+      planId: "go",
+      planVersionId: clearances[0].planVersionId,
+    };
+    const targetTerms = { subscriptionId: remote.metadata.synza_subscription_id, planId: "plus" };
+    const page = await billing.listActivity({ customerId: "org" });
+    expect(page.data.find((row) => row.payload.occurrenceId === clearances[0].id)).toMatchObject({
+      name: "subscription.intent_cleared",
+      payload: { endsAt: cutoff, target: null, assignment: sourceTerms },
+    });
+    expect(page.data.find((row) => row.payload.occurrenceId === replacements[0].id)).toMatchObject({
+      name: "subscription.replaced",
+      payload: {
+        source: { ...sourceTerms, interval: null },
+        target: { ...targetTerms, interval: "month", intervalCount: 3 },
+      },
+    });
     expect(events).toMatchObject([
       { name: "customer.updated" },
       {
@@ -158,11 +177,7 @@ it("records Resume clearance when one delivery also accepts the paid Upgrade", a
           synzaCustomerId: clearances[0].synzaCustomerId,
           customerId: "org",
           endsAt: cutoff,
-          assignment: {
-            subscriptionId: sourceId,
-            planId: "go",
-            planVersionId: clearances[0].planVersionId,
-          },
+          assignment: sourceTerms,
         },
       },
       {
@@ -171,8 +186,8 @@ it("records Resume clearance when one delivery also accepts the paid Upgrade", a
           occurrenceId: replacements[0].id,
           synzaCustomerId: replacements[0].synzaCustomerId,
           customerId: "org",
-          source: { subscriptionId: sourceId, planId: "go" },
-          target: { subscriptionId: remote.metadata.synza_subscription_id, planId: "plus" },
+          source: sourceTerms,
+          target: targetTerms,
         },
       },
     ]);

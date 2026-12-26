@@ -330,6 +330,17 @@ it.effect.each(["command", "delivery"])("reports one purchase.accepted from %s",
     };
     assert.deepStrictEqual(named, [payload]);
     assert.deepStrictEqual(wildcard, [{ name: "purchase.accepted", payload }]);
+    // @lat: [[activity#Activity inspection]]
+    const { acceptedAt, ...facts } = payload;
+    const page = yield* billing.listActivity({
+      customerId: buyer.customerId,
+      kind: "purchase.accepted",
+    });
+    assert.deepStrictEqual(page.data, [
+      { name: "purchase.accepted", payload: { ...facts, effectiveAt: acceptedAt } },
+    ]);
+    assert.deepStrictEqual(named, [payload]);
+    assert.lengthOf(wildcard, 1);
   }),
 );
 
