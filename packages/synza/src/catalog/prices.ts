@@ -1,7 +1,13 @@
 /* Convert declared prices to exact cents and identify billing choices. */
 import { BigDecimal, Option, Schema } from "effect";
 
-export type BillingCycle = { readonly interval: "month" | "year"; readonly intervalCount: number };
+// @lat: [[catalog#Set prices and billing cycles]]
+export const BillingCycle = Schema.Struct({
+  interval: Schema.Literals(["month", "year"]),
+  intervalCount: Schema.Int.check(Schema.isGreaterThan(0)),
+});
+export type BillingCycle = typeof BillingCycle.Type;
+export type BillingInterval = typeof BillingCycle.fields.interval.Type;
 
 export type BillingChoice =
   | BillingCycle
@@ -9,7 +15,7 @@ export type BillingChoice =
 
 export type PriceInput = { readonly amount: number } & (
   | { readonly interval?: "once"; readonly intervalCount?: never }
-  | { readonly interval: BillingCycle["interval"]; readonly intervalCount?: number }
+  | { readonly interval: BillingInterval; readonly intervalCount?: number }
 );
 
 const amountCents = Schema.String.check(Schema.isPattern(/^[1-9]\d{0,7}$/));
@@ -21,8 +27,7 @@ export const Price = Schema.Union([
   }),
   Schema.Struct({
     amountCents,
-    interval: Schema.Literals(["month", "year"]),
-    intervalCount: Schema.Int.check(Schema.isGreaterThan(0)),
+    ...BillingCycle.fields,
   }),
 ]);
 export type Price = typeof Price.Type;

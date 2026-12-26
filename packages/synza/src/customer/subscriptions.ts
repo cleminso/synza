@@ -4,6 +4,7 @@ import type { RowOf } from "jazz-tools";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import type { ProviderFailure } from "#api/failure.ts";
+import type { BillingInterval } from "#catalog/prices.ts";
 import { InvalidSubscription, isConfirmedSelection } from "#subscription/terms.ts";
 import type { currentSelections } from "#subscription/terms.ts";
 
@@ -14,7 +15,7 @@ export interface SubscriptionSummary {
   readonly scheduledFor: Date | null;
   readonly currentPeriodStart: Date | null;
   readonly currentPeriodEnd: Date | null;
-  readonly interval: "month" | "year" | null;
+  readonly interval: BillingInterval | null;
   readonly intervalCount: number | null;
   readonly cancellationScheduledFor: Date | null;
 }

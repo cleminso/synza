@@ -7,7 +7,7 @@ import type { SynzaPlanVersion, SynzaSubscription } from "#jazz/bindings/jazz.ge
 import { checkedMappings, findPriceMapping } from "./mappings.ts";
 import type { ReadMappings } from "./mappings.ts";
 import { isPriceList } from "./prices.ts";
-import type { Price, BillingCycle } from "./prices.ts";
+import type { Price, BillingCycle, BillingInterval } from "./prices.ts";
 import { findMatchingVersion } from "./versions.ts";
 import type { Catalog, CatalogEntry, CatalogTables } from "./versions.ts";
 
@@ -244,7 +244,7 @@ type Tables = Pick<CatalogTables, "synza_plan_version" | "synza_plan_feature">;
 type Defaults = { readonly tables: Tables; readonly catalog: Catalog };
 type Billing = { readonly provider: { readonly catalog: { readonly mappings: ReadMappings } } };
 type Choice = {
-  readonly interval?: BillingCycle["interval"] | undefined;
+  readonly interval?: BillingInterval | undefined;
   readonly intervalCount?: number | undefined;
 };
 type Assigned = Pick<SynzaSubscription, "billingInterval" | "billingIntervalCount"> & {

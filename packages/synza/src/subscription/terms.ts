@@ -29,7 +29,7 @@ export function selectionTerms<Id extends string | null>(row: SubscriptionWithVe
     planVersionId: row.planVersionId,
     interval: row.billingInterval,
     intervalCount: row.billingIntervalCount,
-  };
+  } as const;
 }
 
 export function openSubscriptions(tables: SubscriptionTables) {

@@ -5,16 +5,20 @@ import type { Cause, Redacted } from "effect";
 import type { CheckoutDestinations } from "#api/destinations.ts";
 import type { SubscriptionOccurrence } from "#api/notifications.ts";
 import type { RecurringPrice } from "#catalog/offers.ts";
+import { BillingCycle } from "#catalog/prices.ts";
 import type { SynzaCustomer, SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
 import type { PaymentAction } from "#setup/provider.ts";
 
 import type { Change, PricedSubscription, VersionedSubscription } from "./terms.ts";
 
+export const Eligibility = Schema.Literals(["eligible", "ineligible"]);
+export type Eligibility = typeof Eligibility.Type;
+
 // @lat: [[subscription#New subscriptions#Billing cycle selection]]
 const fields = {
   planId: Schema.NonEmptyString,
-  interval: Schema.optional(Schema.Literals(["month", "year"])),
-  intervalCount: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+  interval: Schema.optional(BillingCycle.fields.interval),
+  intervalCount: Schema.optional(BillingCycle.fields.intervalCount),
   forceCheckout: Schema.optional(Schema.Boolean),
   successUrl: Schema.optional(Schema.String),
   cancelUrl: Schema.optional(Schema.String),

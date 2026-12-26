@@ -1,13 +1,16 @@
 /* Await optional host callbacks outside billing acceptance and retries. */
 import { Effect, Option, Schema } from "effect";
 
+import type { BillingInterval } from "#catalog/prices.ts";
 import { subscriptionSummaries } from "#customer/subscriptions.ts";
 import type { Observations, SubscriptionSummary } from "#customer/subscriptions.ts";
 import type { InvoiceSummary } from "#invoice/list.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 import type { SynzaActivityLog, SynzaCustomer } from "#jazz/bindings/jazz.generated.ts";
 import type { BillingContext } from "#setup/context.ts";
+import type { Eligibility } from "#subscription/contracts.ts";
 import { currentSelections } from "#subscription/terms.ts";
+import type { assignmentTerms, selectionTerms } from "#subscription/terms.ts";
 
 // @lat: [[webhook#Commercial occurrences]]
 export function occurrenceIdentity(
@@ -23,16 +26,8 @@ export function occurrenceIdentity(
 }
 
 type Identity = ReturnType<typeof occurrenceIdentity>;
-interface Assignment<PlanId = string> {
-  readonly subscriptionId: string;
-  readonly planId: PlanId;
-  readonly planVersionId: string;
-  readonly interval: "month" | "year" | null;
-  readonly intervalCount: number | null;
-}
-
+type Assignment = ReturnType<typeof assignmentTerms>;
 type Assigned = Identity & { readonly assignment: Assignment };
-type Eligibility = "eligible" | "ineligible";
 
 function callback<Input>() {
   return Schema.optional(
@@ -83,13 +78,13 @@ const events = {
   "subscription.intent_cleared": named<
     Assigned & {
       readonly endsAt: Date | null;
-      readonly target: Assignment<string | null> | null;
+      readonly target: ReturnType<typeof selectionTerms> | null;
       readonly scheduledFor: Date | null;
     }
   >(),
   "subscription.cycle_changed": named<
     Assigned & {
-      readonly previousInterval: "month" | "year";
+      readonly previousInterval: BillingInterval;
       readonly previousIntervalCount: number;
     }
   >(),
