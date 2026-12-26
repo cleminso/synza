@@ -1,17 +1,35 @@
 /* Validate the host configuration and apply Synza defaults. */
-import { Predicate, Result, Schema, SchemaIssue } from "effect";
+import { Effect, Predicate, Result, Schema, SchemaIssue } from "effect";
 import type { BackendCredential, Jazz } from "jazz-tools/backend";
 
 import type { Identify } from "#api/authorization.ts";
 import { destinationOrigin } from "#api/destinations.ts";
+import { failure } from "#api/failure.ts";
 import { handlers } from "#api/notifications.ts";
-import { preparePlans } from "#catalog/declarations.ts";
+import { FeatureConflict, InvalidCatalog, preparePlans } from "#catalog/declarations.ts";
 import type { DecodedPlans, Plan } from "#catalog/declarations.ts";
 import type { app } from "#jazz/bindings/jazz.generated.ts";
 
 import type { PaymentAction, PaymentProvider } from "./provider.ts";
 
-export class InvalidConfiguration extends Error {}
+export class InvalidConfiguration extends Error {
+  // Jiti can load a separate copy of Synza. Identify the field without sharing class identity.
+  readonly _tag = "InvalidSynzaConfiguration";
+  readonly field: string | undefined;
+
+  constructor(field?: string) {
+    super(field ? `Invalid Synza configuration at ${field}` : "Invalid Synza configuration");
+    this.field = field;
+  }
+}
+
+export function configurationFailure(cause: unknown) {
+  return cause instanceof InvalidConfiguration ||
+    cause instanceof InvalidCatalog ||
+    cause instanceof FeatureConflict
+    ? Effect.fail(failure("INVALID_INPUT", cause))
+    : Effect.die(cause);
+}
 
 // @lat: [[runtime#Integration configuration and lifecycle#Application configuration]]
 export function resolveOptions<const O extends SynzaOptions>(input: O): ResolvedOptions<O>;
@@ -23,9 +41,7 @@ export function resolveOptions(input: unknown) {
     const path = formatIssue(result.failure.issue)
       .issues[0]?.path?.map((part) => String(typeof part === "object" ? part.key : part))
       .join(".");
-    throw new InvalidConfiguration(
-      path ? `Invalid Synza configuration at ${path}` : "Invalid Synza configuration",
-    );
+    throw new InvalidConfiguration(path);
   }
   const {
     plans,
@@ -39,7 +55,7 @@ export function resolveOptions(input: unknown) {
   if (options.returnUrlBase !== undefined) {
     const origin = destinationOrigin(options.returnUrlBase);
     if (!origin || !approvedReturnOrigins.includes(origin))
-      throw new InvalidConfiguration("Invalid Synza configuration at returnUrlBase");
+      throw new InvalidConfiguration("returnUrlBase");
   }
   const catalog = preparePlans(plans, (id, price) => options.provider.validatePrice(id, price));
   return Object.freeze({

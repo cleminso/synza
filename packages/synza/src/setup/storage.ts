@@ -15,14 +15,7 @@ type Storage = ResolvedOptions["storage"];
 // @lat: [[storage#Resource ownership and Effect bridges]]
 export const acquireBackend = Effect.fnUntraced(function* ({ storage, provider }: ResolvedOptions) {
   const { app, permissions } = provider;
-  // @lat: [[runtime#Storage support and compatibility]]
-  yield* Effect.tryPromise({
-    try: async () => {
-      const core = await import("#jazz/bindings/jazz.generated.ts");
-      if (!compatible(app, core.app)) throw new Error("Incompatible provider billing storage");
-    },
-    catch: internalError,
-  });
+  yield* checkProviderSchema(provider);
   if (storage.type === "host") {
     return yield* Effect.tryPromise({
       try: async () => {
@@ -110,6 +103,17 @@ function store(storage: Exclude<Storage, { type: "host" }>) {
 }
 
 // @lat: [[runtime#Storage support and compatibility]]
+export function checkProviderSchema(provider: ResolvedOptions["provider"]) {
+  return Effect.tryPromise({
+    try: async () => {
+      const core = await import("#jazz/bindings/jazz.generated.ts");
+      if (!compatible(provider.app, core.app))
+        throw new Error("Incompatible provider billing storage");
+    },
+    catch: internalError,
+  });
+}
+
 function compatible(host: HostApp, requiredApp: typeof app): host is typeof app {
   const handles: Readonly<Record<string, unknown>> = host;
   for (const name of Record.keys(requiredApp.wasmSchema)) {

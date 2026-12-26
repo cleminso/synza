@@ -188,7 +188,7 @@ export interface PaidOffer {
   readonly currency: Catalog["currency"];
 }
 
-type DisplayWarning = { planId: string; display: "failed" | "uncertain" };
+export type DisplayWarning = { readonly planId: string; readonly display: "failed" | "uncertain" };
 type ProviderSyncError =
   | JazzError
   | JazzWriteRejected

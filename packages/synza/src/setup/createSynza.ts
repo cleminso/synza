@@ -10,7 +10,6 @@ import { failure, toSynzaError } from "#api/failure.ts";
 import type { ClassifiedFailure } from "#api/failure.ts";
 import { errorResponse, handleRequest } from "#api/http.ts";
 import type { FinancialPage } from "#api/pagination.ts";
-import { FeatureConflict, InvalidCatalog } from "#catalog/declarations.ts";
 import { previewCatalog, syncCatalog } from "#catalog/publication.ts";
 import type { CustomerIdInput } from "#customer/input.ts";
 import { deleteCustomer, upsertCustomer } from "#customer/operations.ts";
@@ -30,7 +29,7 @@ import type { PurchaseSummary, PurchaseList } from "#purchase/read.ts";
 import { cancel, resume, subscribe } from "#subscription/operations.ts";
 
 import type { BillingContext } from "./context.ts";
-import { InvalidConfiguration, resolveOptions } from "./options.ts";
+import { configurationFailure, resolveOptions } from "./options.ts";
 import type { ActionOf, ResolvedOptions, SynzaOptions } from "./options.ts";
 import { createRuntime } from "./runtime.ts";
 
@@ -64,15 +63,7 @@ export function createScopedSynza<const O extends SynzaOptions>(
   options: O,
 ): Effect.Effect<EffectBilling<O>, SynzaError, Scope.Scope> {
   return Effect.acquireRelease(
-    Effect.sync(() => application(options)).pipe(
-      Effect.catchDefect((cause) =>
-        cause instanceof InvalidConfiguration ||
-        cause instanceof InvalidCatalog ||
-        cause instanceof FeatureConflict
-          ? Effect.fail(failure("INVALID_INPUT", cause))
-          : Effect.die(cause),
-      ),
-    ),
+    Effect.sync(() => application(options)).pipe(Effect.catchDefect(configurationFailure)),
     (billing) => Effect.orDie(billing.close()),
   );
 }
