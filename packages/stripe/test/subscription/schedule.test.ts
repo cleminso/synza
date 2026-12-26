@@ -2013,6 +2013,45 @@ it.each(["Change", "Resume"])(
   },
 );
 
+// @lat: [[webhookProcessing#Failure and continuation]]
+it.each([
+  { action: "Change", phases: undefined, code: "INVALID_EVIDENCE" },
+  { action: "Resume", phases: undefined, code: "INVALID_EVIDENCE" },
+  { action: "Resume", phases: [], code: "INVALID_EVIDENCE" },
+  { action: "Resume", phases: [{}], code: "INVALID_EVIDENCE" },
+  { action: "Resume", phases: [null], code: "INVALID_EVIDENCE" },
+  { action: "Resume", phases: [{}], customer: "cus_other", code: "ATTRIBUTION" },
+  { action: "Resume", phases: undefined, customer: "cus_other", code: "ATTRIBUTION" },
+])("classifies $action Schedule evidence: %j", async ({ action, phases, customer, code }) => {
+  const { billing, state, control, remote, schedule, observer, calls, event } = await setup();
+  await billing.subscribe(annual);
+  if (action === "Resume") {
+    control.loseEdit = true;
+    await expect(billing.resume(go)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
+  }
+  const before = await observer.all(future);
+  const retrieve = state.schedule;
+  state.schedule = async () =>
+    Response.json({ ...schedule, phases, customer: customer ?? schedule.customer });
+  calls.length = 0;
+  const send = () => billing.handler(event("customer.subscription.updated", remote));
+  expect((await send()).ok).toBe(false);
+  expect(calls).toEqual([
+    "GET /v1/subscriptions/sub_one",
+    "GET /v1/subscription_schedules/sub_sched_one",
+  ]);
+  expect(await observer.all(future)).toEqual(before);
+  expect(await observer.all(app.synza_stripe_webhook_event)).toMatchObject([
+    { status: "failed", lastFailureCode: code, processedAt: null },
+  ]);
+  state.schedule = retrieve;
+  expect((await send()).status).toBe(204);
+  expect(await observer.all(future)).toEqual(action === "Resume" ? [] : before);
+  expect(await observer.all(app.synza_stripe_webhook_event)).toMatchObject([
+    { status: "processed", attemptCount: 2, lastFailureCode: null },
+  ]);
+});
+
 // @lat: [[boundaries#Failures and diagnostics]]
 it("retains the private Schedule conflict when End response validation fails", async () => {
   const { billing, remote, control, writes, observer } = await setup();

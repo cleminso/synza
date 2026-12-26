@@ -1,15 +1,14 @@
 /* Accept finalized Stripe Invoice observations and list them by Customer. */
-import { Data, Effect, Equal, Option, Schema } from "effect";
+import { Cause, Data, Effect, Equal, Option, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import type { Notify } from "synza/provider";
 
 import { stripeCustomerOwner } from "#customer/provider.ts";
 import type { StripeContext } from "#setup/context.ts";
-import { withPrimaryFailure } from "#setup/error.ts";
 import { invoiceClaims } from "#subscription/agreement.ts";
 import { preserveInvoiceLoss, subscriptionWork } from "#subscription/events.ts";
-import { processWebhook, UnhandledWebhook } from "#webhook/processing.ts";
+import { preserveWebhookFailure, processWebhook, UnhandledWebhook } from "#webhook/processing.ts";
 import type { Delivery } from "#webhook/verification.ts";
 
 import { finalizedStatuses, invoiceSnapshot, invoiceSummary } from "./display.ts";
@@ -94,9 +93,9 @@ export const invoiceEvent = Effect.fnUntraced(function* (
           return { occurrences: [] as const, display: yield* project(tx) };
         }),
       ).pipe(
-        Effect.tapError((error) =>
+        Effect.tapCauseFilter(Cause.findError, (error, cause) =>
           error instanceof UnhandledWebhook
-            ? withPrimaryFailure(error, preserveInvoiceLoss(ctx, event, notify))
+            ? preserveWebhookFailure(cause, preserveInvoiceLoss(ctx, event, notify))
             : Effect.void,
         ),
       );

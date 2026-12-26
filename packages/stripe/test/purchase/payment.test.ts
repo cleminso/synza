@@ -2641,6 +2641,60 @@ it.effect("preserves a spent Purchase and its original terms across SQLite reope
   }),
 );
 
+// @lat: [[storage#Jazz transaction acceptance]]
+// @lat: [[purchase#Accept payment]]
+it.effect(
+  "interrupting settlement confirmation cannot replay a grant spent by a competing Report",
+  () =>
+    Effect.gen(function* () {
+      const {
+        db,
+        context,
+        shop,
+        activity,
+        access,
+        spend,
+        purchase: resume,
+        calls,
+      } = yield* observedStore();
+      Object.assign(shop.intent, { status: "succeeded", amount_received: 200 });
+      const submitted = yield* Deferred.make<string>();
+      const delayed = context({
+        ...db,
+        serializableTransaction: (body) =>
+          db.serializableTransaction(body).pipe(
+            Effect.tap(() =>
+              Effect.gen(function* () {
+                const [row] = yield* db.all(app.synza_purchase);
+                if (!row?.acceptedAt) return;
+                yield* Deferred.succeed(submitted, row.id);
+                return yield* Effect.never;
+              }),
+            ),
+          ),
+      });
+      const worker = yield* Effect.forkChild(purchase(delayed, buy));
+      const purchaseId = yield* Deferred.await(submitted);
+      assert.isEmpty(calls);
+      assert.deepStrictEqual(yield* spend, { success: true, consumed: 30n });
+      const grants = db.all(app.synza_entitlement.where({ purchaseId }));
+      const spent = yield* grants;
+      assert.lengthOf(spent, 1);
+      yield* Fiber.interrupt(worker);
+      const exit = yield* Fiber.await(worker);
+      assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+      assert.deepInclude(yield* resume({ ...buyer, purchaseId }), {
+        purchaseId,
+        status: "accepted",
+      });
+      assert.deepStrictEqual(yield* grants, spent);
+      assert.deepStrictEqual((yield* access).balance, { remaining: 970n });
+      assert.lengthOf(yield* activity, 1);
+      assert.lengthOf(shop.payments, 1);
+      assert.isEmpty(calls);
+    }),
+);
+
 // @lat: [[purchase#Accept payment]]
 it.effect("a lost settlement verdict cannot refill the grant on continuation", () =>
   Effect.gen(function* () {
@@ -2903,6 +2957,62 @@ it.effect.each(["payment_intent", "JSON"])(
       assert.strictEqual(Redacted.value(secondary.cause), rejection);
       assert.isEmpty(yield* db.all(app.synza_stripe_purchase));
       assert.isEmpty(yield* activity);
+    }),
+);
+
+// @lat: [[purchase#Handle uncertain payment]]
+it.effect(
+  "a rejected Direct checkpoint preserves invalid interaction evidence and permits recovery",
+  () =>
+    Effect.gen(function* () {
+      const { db, context, shop, activity, access, purchase: resume } = yield* store();
+      Object.assign(shop.intent, { status: "requires_action", client_secret: 42 });
+      const rejection = new JazzError({ operation: "insert", cause: "checkpoint rejected" });
+      const result = yield* Effect.exit(
+        purchase(
+          context({
+            ...db,
+            serializableTransaction: (body) =>
+              db.serializableTransaction((tx) =>
+                body({
+                  ...tx,
+                  insert: (table, values) =>
+                    Object.is(table, app.synza_stripe_purchase)
+                      ? Effect.fail(rejection)
+                      : tx.insert(table, values),
+                }),
+              ),
+          }),
+          buy,
+        ),
+      );
+      if (Exit.isSuccess(result)) return assert.fail("Expected invalid interaction");
+      const failures = result.cause.reasons
+        .filter(Cause.isFailReason)
+        .map((reason) => reason.error);
+      const [row] = yield* db.all(app.synza_purchase);
+      assert.lengthOf(failures, 2);
+      assert.deepInclude(failures[0], {
+        _tag: "PaymentMismatch",
+        field: "client_secret",
+        purchaseId: row.id,
+      });
+      const secondary = failures[1];
+      if (secondary._tag !== "PurchaseContinuationFailed")
+        return assert.fail("Expected checkpoint failure");
+      assert.strictEqual(Redacted.value(secondary.cause), rejection);
+      assert.isNull(row.acceptedAt);
+      assert.isEmpty(yield* db.all(app.synza_stripe_purchase));
+      assert.isEmpty(yield* activity);
+      assert.isFalse((yield* access).allowed);
+      Object.assign(shop.intent, { status: "succeeded", amount_received: 200, next_action: null });
+      assert.deepInclude(yield* resume({ ...buyer, purchaseId: row.id }), {
+        purchaseId: row.id,
+        status: "accepted",
+      });
+      assert.lengthOf(shop.payments, 1);
+      assert.lengthOf(yield* activity, 1);
+      assert.deepStrictEqual((yield* access).balance, { remaining: 1000n });
     }),
 );
 

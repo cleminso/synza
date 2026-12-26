@@ -27,7 +27,7 @@ export interface AddPaymentMethodResult {
 // @lat: [[customer#Prepare a payment method]]
 export const addPaymentMethod = Object.assign(
   defineOperation(decode(prepare))(
-    Effect.fn("addPaymentMethod")(function* (ctx: BillingContext, input: AddPaymentMethodInput) {
+    Effect.fnUntraced(function* (ctx: BillingContext, input: AddPaymentMethodInput) {
       const approved = yield* approveCheckout(ctx.destinations, input);
       return yield* openSetup(ctx, input, approved);
     }),

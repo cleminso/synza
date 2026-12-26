@@ -36,7 +36,7 @@ import type { Admission } from "./selection.ts";
 
 export const subscribe = Object.assign(
   defineOperation(readCommand)(
-    Effect.fn("subscribe")(function* <A, E>(ctx: Context<A, E>, input: SubscribeInput) {
+    Effect.fnUntraced(function* <A, E>(ctx: Context<A, E>, input: SubscribeInput) {
       const destinations = yield* approveCheckout(ctx.destinations, input);
       return yield* selectPlan(ctx, input, destinations);
     }),

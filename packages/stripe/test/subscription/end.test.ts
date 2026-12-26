@@ -680,6 +680,82 @@ it.effect("interrupts Cancel during the dependent update without undoing the res
   }),
 );
 
+// @lat: [[webhookProcessing#Failure and continuation]]
+it.effect.each(["standalone", "linked"])(
+  "preserves %s attribution, receipt and restriction failures together",
+  (path) =>
+    Effect.gen(function* () {
+      const { billing, subscription, invoice, event, observer, options } =
+        yield* Effect.acquireRelease(
+          Effect.promise(() => setupPlanChange()),
+          (fixture) => Effect.promise(fixture.close),
+        );
+      const db = Jazz.fromDb(observer);
+      yield* Effect.promise(() => billing.subscribe(direct));
+      if (path === "linked") {
+        const response = yield* Effect.promise(() =>
+          billing.handler(event("invoice.finalized", invoice)),
+        );
+        assert.strictEqual(response.status, 204);
+        const rows = app.synza_stripe_invoice;
+        const [{ id: _id, ...copy }] = yield* db.all(rows);
+        yield* db.serializableTransaction((tx) => tx.insert(rows, copy));
+      }
+      subscription.status = "unpaid";
+      const receipt = new JazzError({ operation: "insert", cause: "receipt rejected" });
+      const restriction = new JazzError({ operation: "update", cause: "restriction rejected" });
+      let rejected = false;
+      const database: JazzDb = {
+        ...db,
+        serializableTransaction: (body) =>
+          db.serializableTransaction((tx) =>
+            body({
+              ...tx,
+              insert: (table, values) => {
+                if (!Object.is(table, app.synza_stripe_webhook_event))
+                  return tx.insert(table, values);
+                rejected = true;
+                return Effect.fail(receipt);
+              },
+              update: (table, id, values) =>
+                rejected ? Effect.fail(restriction) : tx.update(table, id, values),
+            }),
+          ),
+      };
+      const provider = options.provider.connect(
+        database,
+        app,
+        prepareCatalog(options.plans, "usd"),
+      );
+      const send = () =>
+        event("invoice.payment_failed", {
+          ...invoice,
+          status: "open",
+          ...(path === "standalone" ? { parent: null, billing_reason: "manual" } : {}),
+        });
+      const result = yield* Effect.exit(
+        provider.webhook(send(), () => Effect.die("Unexpected notice")),
+      );
+      if (Exit.isSuccess(result)) return assert.fail("Expected attribution failure");
+      assert.lengthOf(result.cause.reasons, 3);
+      const errors = result.cause.reasons.filter(Cause.isFailReason).map((reason) => reason.error);
+      assert.strictEqual(
+        errors[0]._tag,
+        path === "linked" ? "InvoiceOwnerConflict" : "UnhandledWebhook",
+      );
+      assert.strictEqual(errors[1], receipt);
+      assert.strictEqual(errors[2], restriction);
+      assert.isEmpty(
+        yield* db.all(
+          app.synza_stripe_webhook_event.where({ eventType: "invoice.payment_failed" }),
+        ),
+      );
+      assert.isTrue((yield* Effect.promise(() => billing.check(usage))).allowed);
+      assert.isFalse((yield* Effect.promise(() => billing.handler(send()))).ok);
+      assert.isFalse((yield* Effect.promise(() => billing.check(usage))).allowed);
+    }),
+);
+
 // @lat: [[webhookProcessing#Receipt and effect acceptance]]
 it("restricts independently of conflicting Invoice attribution and retries only remaining work", async () => {
   const { billing, subscription, invoice, event, observer, notices, close } =

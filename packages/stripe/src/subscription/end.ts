@@ -389,13 +389,13 @@ export const verifyRenewal = Effect.fnUntraced(function* (
   ctx: StripeContext,
   observation: ObservedSubscription,
   terms: Terms,
-  response?: Stripe.SubscriptionSchedule,
+  sourceSchedule: Stripe.SubscriptionSchedule | "command" | "delivery" = "command",
 ) {
   const { binding, subscription: sub } = observation;
   const unknown = new SubscriptionUnknown();
   if (observation.status === "canceled") return yield* unknown;
   const pending = binding.mutation;
-  const owned = sub.schedule ? yield* ownedSchedule(ctx, binding, sub, response) : undefined;
+  const owned = sub.schedule ? yield* ownedSchedule(ctx, binding, sub, sourceSchedule) : undefined;
   if (!terms) {
     if (owned) return yield* unknown;
     return {

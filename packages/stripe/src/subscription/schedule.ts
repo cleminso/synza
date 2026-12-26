@@ -62,17 +62,22 @@ export function supportsAttachment(sub: Stripe.Subscription, source?: ItemPrice)
   );
 }
 
+export function matchesScheduleOwner(
+  schedule: Stripe.SubscriptionSchedule,
+  sub: Stripe.Subscription,
+) {
+  return (
+    validId(schedule.id) &&
+    id(sub.schedule) === schedule.id &&
+    validId(sub.id) &&
+    id(schedule.subscription) === sub.id &&
+    validId(id(sub.customer)) &&
+    id(schedule.customer) === id(sub.customer)
+  );
+}
+
 export function inspectSchedule(schedule: Stripe.SubscriptionSchedule, sub: Stripe.Subscription) {
-  if (
-    !validId(schedule.id) ||
-    id(sub.schedule) !== schedule.id ||
-    !validId(sub.id) ||
-    id(schedule.subscription) !== sub.id ||
-    !validId(id(sub.customer)) ||
-    id(schedule.customer) !== id(sub.customer) ||
-    !supportsAttachment(sub)
-  )
-    return;
+  if (!matchesScheduleOwner(schedule, sub) || !supportsAttachment(sub)) return;
   const active = schedule.current_phase;
   const phases = schedule.phases;
   const defaults = schedule.default_settings;
@@ -142,12 +147,21 @@ function supportsItem(item: Stripe.SubscriptionItem | Stripe.SubscriptionSchedul
   return !item.billing_thresholds && !item.discounts?.length && !item.tax_rates?.length;
 }
 
+export function validPhase(phase: Phase) {
+  return (
+    Number.isSafeInteger(phase?.start_date) &&
+    Number.isSafeInteger(phase.end_date) &&
+    phase.end_date > phase.start_date &&
+    Array.isArray(phase.items) &&
+    phase.items.length > 0 &&
+    phase.items.every((item) => validId(id(item?.price)))
+  );
+}
+
 function supportsPhase(phase: Phase) {
   const item = phase.items?.[0];
   return (
-    Number.isSafeInteger(phase.start_date) &&
-    Number.isSafeInteger(phase.end_date) &&
-    phase.end_date > phase.start_date &&
+    validPhase(phase) &&
     supportsSettings(phase) &&
     !phase.add_invoice_items?.length &&
     !phase.default_tax_rates?.length &&
@@ -159,7 +173,6 @@ function supportsPhase(phase: Phase) {
     (phase.proration_behavior === "none" || phase.proration_behavior === "create_prorations") &&
     phase.items?.length === 1 &&
     item?.quantity === 1 &&
-    validId(id(item.price)) &&
     (typeof item.price === "string" ||
       (!item.price.deleted && item.price.currency === phase.currency)) &&
     supportsItem(item)

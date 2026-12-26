@@ -364,7 +364,7 @@ const verifyLifecycle = Effect.fnUntraced(function* (
     // @lat: [[webhookProcessing#Failure and continuation]]
     // Keep the webhook's internal error response without reporting contradictory terms as ownership loss.
     const verified = terms?.source
-      ? yield* verifyRenewal(ctx, observation, terms).pipe(
+      ? yield* verifyRenewal(ctx, observation, terms, "delivery").pipe(
           Effect.mapError((cause) => {
             if (cause._tag === "SubscriptionConflict") return unsupported;
             if (cause._tag === "SubscriptionUnknown") return invalidResponse(sub.id, "renewal");

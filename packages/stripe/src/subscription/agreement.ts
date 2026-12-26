@@ -17,11 +17,11 @@ import type { AgreementFacts } from "synza/provider";
 import type { SynzaStripeSubscription, SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
 import type { StripeContext } from "#setup/context.ts";
 import { options } from "#setup/protocol.ts";
-import { id, read, validId, validPage } from "#setup/read.ts";
+import { id, invalidResponse, read, validId, validPage } from "#setup/read.ts";
 
 import { retrieveSubscription } from "./discovery.ts";
 import { unknownOutcome } from "./requests.ts";
-import { inspectSchedule } from "./schedule.ts";
+import { inspectSchedule, matchesScheduleOwner, validPhase } from "./schedule.ts";
 
 // @lat: [[stripe#Verification by operation#Lifecycle changes]]
 export const readAgreement = Effect.fnUntraced(function* (
@@ -375,21 +375,31 @@ export const ownedSchedule = Effect.fnUntraced(function* (
   ctx: StripeContext,
   binding: Agreement,
   sub: Stripe.Subscription,
-  response?: Stripe.SubscriptionSchedule,
+  source: Stripe.SubscriptionSchedule | "command" | "delivery" = "command",
 ) {
   const key = binding.stripeSubscriptionScheduleId;
   const conflict = new SubscriptionConflict({ assignmentId: binding.currentAssignment.id });
   if (!validId(key) || id(sub.schedule) !== key) return yield* conflict;
   const schedule =
-    response ??
-    (yield* read(key, "subscriptionSchedules.retrieve", () =>
-      ctx.stripe.subscriptionSchedules.retrieve(key, {}, options),
-    ));
+    typeof source === "string"
+      ? yield* read(key, "subscriptionSchedules.retrieve", () =>
+          ctx.stripe.subscriptionSchedules.retrieve(key, {}, options),
+        )
+      : source;
   if (schedule?.object !== "subscription_schedule" || schedule.id !== key)
     return yield* new SubscriptionUnknown();
   const owned = inspectSchedule(schedule, sub);
-  if (!owned) return yield* conflict;
-  return owned;
+  if (owned) return owned;
+  // @lat: [[webhookProcessing#Failure and continuation]]
+  if (
+    source === "delivery" &&
+    matchesScheduleOwner(schedule, sub) &&
+    (!Array.isArray(schedule.phases) ||
+      !schedule.phases.length ||
+      !schedule.phases.every(validPhase))
+  )
+    return yield* invalidResponse(key, "phases");
+  return yield* conflict;
 });
 
 // @lat: [[stripe#Subscription operations]]

@@ -32,7 +32,7 @@ type CustomerSetup = Pick<BillingContext, "db" | "tables" | "catalog"> & {
 
 // @lat: [[customer#Create or update a Customer]]
 export const upsertCustomer = defineOperation(decodeUpsert)(
-  Effect.fn("upsertCustomer")(function* <E extends { readonly _tag: string }>(
+  Effect.fnUntraced(function* <E extends { readonly _tag: string }>(
     ctx: CustomerSetup & {
       readonly provider: { readonly customer: Pick<CustomerProvider<E>, "sync"> };
     },

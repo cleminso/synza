@@ -3,12 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { assert, expect, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Latch, Redacted } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Latch, Redacted, Tracer } from "effect";
 import * as backend from "jazz-tools/backend";
 import { vi } from "vitest";
 
 import { stripe } from "@synza/stripe";
 import { createSynza } from "synza";
+import type { BillingEvent, SynzaError, SynzaErrorCode } from "synza";
 import { createSynza as createScopedSynza } from "synza/effect";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
@@ -38,6 +39,70 @@ const options = {
 function memory() {
   return backend.createJazz({ app, permissions, store: backend.memory() });
 }
+
+// @lat: [[boundaries#Failures and diagnostics]]
+it.effect.each(["failure", "defect"])("keeps a private %s out of host traces", (mode) =>
+  Effect.gen(function* () {
+    const spans: Tracer.NativeSpan[] = [];
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options);
+        spans.push(span);
+        return span;
+      },
+    });
+    const marker = "private-billing-marker";
+    const error = Object.assign(new Error(marker), { _tag: "StripeReadFailed" });
+    const provider: typeof options.provider = {
+      ...options.provider,
+      connect(...args) {
+        const operations = options.provider.connect(...args);
+        return {
+          ...operations,
+          customer: {
+            ...operations.customer,
+            sync: () => (mode === "failure" ? Effect.fail(error) : Effect.die(error)),
+          },
+        };
+      },
+    };
+    const billing = yield* createScopedSynza({ ...options, provider, storage: { type: "memory" } });
+    const url = `https://${marker}.test`;
+    const input = { customerId: "org", successUrl: url, cancelUrl: url };
+    const calls: Array<[Effect.Effect<unknown, SynzaError>, SynzaErrorCode]> = [
+      [
+        billing.upsertCustomer({ id: "org", upsertProviderCustomer: true }),
+        mode === "failure" ? "SERVICE_UNAVAILABLE" : "INTERNAL_ERROR",
+      ],
+      [billing.customerPortal({ customerId: "org", returnUrl: url }), "FORBIDDEN"],
+      [billing.addPaymentMethod(input), "FORBIDDEN"],
+      [billing.purchase({ ...input, planId: "pack" }), "FORBIDDEN"],
+      [billing.subscribe({ ...input, planId: "go" }), "FORBIDDEN"],
+    ];
+    for (const [call, code] of calls) {
+      const failure = yield* call.pipe(
+        Effect.withSpan("host"),
+        Effect.withTracer(tracer),
+        Effect.flip,
+      );
+      assert.strictEqual(failure.code, code);
+    }
+    assert.lengthOf(
+      spans.filter((span) => span.name === "host"),
+      calls.length,
+    );
+    for (const { status } of spans) {
+      assert.ok(status._tag === "Ended");
+      if (status.exit._tag === "Success") continue;
+      for (const exception of Cause.prettyErrors(status.exit.cause, {
+        includeCauseInStack: true,
+      })) {
+        assert.notInclude(exception.message, marker);
+        assert.notInclude(exception.stack ?? "", marker);
+      }
+    }
+  }),
+);
 
 // @lat: [[storage#Database sharing and connections]]
 it("keeps one SQLite owner until release and reopens the same Customer", async () => {
@@ -408,6 +473,87 @@ it("shares a failed managed release across concurrent and repeated closes", asyn
     await jazz.close();
   }
 });
+
+// @lat: [[runtime#Runtime lifetime#Synza lifecycle]]
+it.effect("interrupting a public readiness waiter does not cancel shared startup", () =>
+  Effect.gen(function* () {
+    const jazz = yield* Effect.acquireRelease(Effect.sync(memory), (jazz) =>
+      Effect.promise(() => jazz.close()),
+    );
+    const started = yield* Latch.make();
+    const gate = yield* Latch.make();
+    const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+    const load = vi.fn(async () => {
+      started.openUnsafe();
+      await runPromise(gate.await);
+      return { jazz, app };
+    });
+    const billing = yield* createScopedSynza({ ...options, storage: { type: "host", load } });
+    const waiter = yield* Effect.forkChild(billing.ready());
+    yield* started.await;
+    const command = yield* Effect.forkChild(billing.upsertCustomer({ id: "org" }), {
+      startImmediately: true,
+    });
+    yield* Fiber.interrupt(waiter);
+    const exit = yield* Fiber.await(waiter);
+    assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+    assert.isUndefined(command.pollUnsafe());
+    yield* gate.open;
+    assert.strictEqual((yield* Fiber.join(command)).id, "org");
+    assert.lengthOf(load.mock.calls, 1);
+  }),
+);
+
+// @lat: [[runtime#Runtime lifetime#Synza lifecycle]]
+// @lat: [[webhook#Handler execution]]
+it.effect(
+  "caller interruption releases shutdown without undoing creation or retrying its handler",
+  () =>
+    Effect.gen(function* () {
+      const jazz = yield* Effect.acquireRelease(Effect.sync(memory), (jazz) =>
+        Effect.promise(() => jazz.close()),
+      );
+      const host = yield* Effect.promise(() => jazz.createClient());
+      const entered = yield* Latch.make();
+      const gate = yield* Latch.make();
+      const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+      const named = vi.fn(() => {
+        entered.openUnsafe();
+        return runPromise(gate.await);
+      });
+      const wildcard: string[] = [];
+      const config = {
+        ...options,
+        storage: { type: "host" as const, load: () => ({ jazz, app }) },
+        on: {
+          "customer.created": named,
+          "*": ({ event }: { event: BillingEvent }) => {
+            wildcard.push(event.name);
+          },
+        },
+      };
+      const billing = yield* createScopedSynza(config);
+      const worker = yield* Effect.forkChild(billing.upsertCustomer({ id: "org" }));
+      yield* entered.await;
+      const creations = app.synza_activity_log.where({ kind: "customer.created" });
+      const before = yield* Effect.promise(() => host.db.all(creations));
+      assert.lengthOf(before, 1);
+      const closing = yield* Effect.forkChild(billing.close(), { startImmediately: true });
+      assert.strictEqual((yield* Effect.flip(billing.ready())).code, "SERVICE_UNAVAILABLE");
+      assert.isUndefined(closing.pollUnsafe());
+      yield* Fiber.interrupt(worker);
+      const exit = yield* Fiber.await(worker);
+      assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+      yield* Fiber.join(closing);
+      yield* gate.open;
+      const reopened = yield* createScopedSynza(config);
+      assert.strictEqual((yield* reopened.getCustomer({ id: "org" }))?.id, "org");
+      yield* reopened.upsertCustomer({ id: "org" });
+      assert.deepStrictEqual(yield* Effect.promise(() => host.db.all(creations)), before);
+      assert.lengthOf(named.mock.calls, 1);
+      assert.notInclude(wildcard, "customer.created");
+    }),
+);
 
 // @lat: [[runtime#Runtime lifetime#Synza lifecycle]]
 it.effect("cancels one waiter and drains admitted work before shutdown", () =>

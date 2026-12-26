@@ -6,7 +6,6 @@ import type { JazzDb, JazzError, JazzTransaction } from "jazz-tools/effect";
 import { AcceptanceUnknown, billingTransaction } from "synza/provider";
 
 import type { app, SynzaStripeWebhookEvent } from "#jazz/bindings/jazz.generated.ts";
-import { withPrimaryFailure } from "#setup/error.ts";
 
 import { diagnosticPayload } from "./diagnostics.ts";
 import type { Delivery } from "./verification.ts";
@@ -50,9 +49,9 @@ export const processWebhook = Effect.fnUntraced(function* <B, F, A = never, E = 
   if (Option.isSome(prior) && prior.value.status === "processed") return Option.none<B>();
   const evidence = yield* work.read.pipe(Effect.onErrorFilter(Cause.findError, recordFailure));
   return yield* commit((tx) => work.accept(tx, evidence)).pipe(
-    Effect.tapError((error) =>
+    Effect.tapCauseFilter(Cause.findError, (error, cause) =>
       work.rejected && !(error instanceof UnknownAcceptance) && !(error instanceof InvalidReceipt)
-        ? withPrimaryFailure(error, work.rejected(evidence, error))
+        ? preserveWebhookFailure(cause, work.rejected(evidence, error))
         : Effect.void,
     ),
   );
@@ -125,6 +124,17 @@ export const processWebhook = Effect.fnUntraced(function* <B, F, A = never, E = 
       : error;
   }
 });
+
+// @lat: [[webhookProcessing#Failure and continuation]]
+// The acceptance cause can already contain a failed receipt write.
+export function preserveWebhookFailure<E, F>(
+  cause: Cause.Cause<E>,
+  restriction: Effect.Effect<void, F>,
+) {
+  return restriction.pipe(
+    Effect.catchCause((failure) => Effect.failCause(Cause.combine(cause, failure))),
+  );
+}
 
 // @lat: [[webhookProcessing#Retention and removal]]
 export function hasDetachmentReceipt(

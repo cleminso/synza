@@ -20,7 +20,7 @@ export type CustomerPortalRequest = typeof request.Type;
 // @lat: [[openCustomerPortal#Open a session]]
 export const customerPortal = Object.assign(
   defineOperation(decode(portal))(
-    Effect.fn("customerPortal")(function* (ctx: BillingContext, input: CustomerPortalInput) {
+    Effect.fnUntraced(function* (ctx: BillingContext, input: CustomerPortalInput) {
       const approved = yield* approvePortal(ctx.destinations, input.returnUrl);
       return yield* openPortal(ctx, input, approved);
     }),

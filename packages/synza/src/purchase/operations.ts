@@ -30,7 +30,7 @@ import type { PurchaseTerms } from "./terms.ts";
 
 export const purchase = Object.assign(
   defineOperation(readCommand)(
-    Effect.fn("purchase")(function* <A, E>(ctx: PurchaseContext<A, E>, input: PurchaseCommand) {
+    Effect.fnUntraced(function* <A, E>(ctx: PurchaseContext<A, E>, input: PurchaseCommand) {
       const destinations = yield* approveCheckout(ctx.destinations, input);
       return yield* executePurchase(ctx, input, destinations);
     }),
