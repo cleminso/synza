@@ -28,11 +28,18 @@ export { isStripeAuthenticationAction, type StripeAuthenticationAction } from "#
 type Failure = { readonly _tag: string };
 export type { CoreFailureTag } from "#api/failure.ts";
 
+export interface Diagnostic {
+  readonly status: "ok" | "failed" | "unavailable";
+  readonly detail?: string;
+}
+
 export interface PaymentProvider<Action extends PaymentAction, E extends Failure = Failure> {
   readonly actionSchema: Schema.Schema<Action>;
   readonly app: typeof app;
   readonly permissions: CreateJazzOptions["permissions"];
   readonly destination: string;
+  /** Read-only configuration checks. Return only values safe to show to an operator. */
+  readonly diagnostics?: (() => Effect.Effect<Readonly<Record<string, Diagnostic>>>) | undefined;
   readonly validatePrice: (planId: string, price: Price) => void;
   readonly connect: (
     db: JazzDb,

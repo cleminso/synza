@@ -15,6 +15,7 @@ import type { StripeAuthenticationAction } from "#payment-method/authentication.
 import { paymentMethods } from "#payment-method/observations.ts";
 import { purchaseProvider } from "#purchase/provider.ts";
 import type { StripeContext } from "#setup/context.ts";
+import { diagnostics } from "#setup/diagnostics.ts";
 import { errorCode } from "#setup/error.ts";
 import type { StripeFailure } from "#setup/error.ts";
 import { changeProvider } from "#subscription/change.ts";
@@ -47,6 +48,7 @@ export function stripe(options: StripeOptions): PaymentProvider<StripeAuthentica
     errorCode,
     validatePrice,
     destination: `${account}:${livemode ? "live" : "test"}`,
+    diagnostics: () => diagnostics(client, account, livemode),
     connect(db, tables, catalog) {
       if (!isStripeApp(tables)) throw new Error("Expected the Stripe billing app");
       const publication = catalogProvider({ db, tables, stripe: client });
