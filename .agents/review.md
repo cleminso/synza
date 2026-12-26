@@ -10,6 +10,7 @@ Select questions for the affected guarantee. Compare the [complete workflow](../
 
 ## Caller and ownership
 
+- Which existing operations could this change reuse or compose? Which guarantee requires a separate implementation?
 - Trace each affected entry through refusal, success and uncertainty. What must the caller know, construct, coordinate and interpret? Does a helper remove work or just forward arguments?
 - Do trusted, HTTP and delivery paths share the right [decisions](../lat.md/architecture/boundaries.md#application-composition)? Does [authorization](../lat.md/architecture/authorization.md) cover the actual transition before writes? Are reused destinations still permitted?
 - Can inputs contradict one another? Can a retry or late event target a replacement Customer? Are requested, observed and accepted states distinct?
