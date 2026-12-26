@@ -3,7 +3,7 @@ import { Data, DateTime, Effect, Option, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import { defineOperation } from "#api/operation.ts";
-import { paginationFields } from "#api/pagination.ts";
+import { pageResult, paginationFields } from "#api/pagination.ts";
 import { entitlementSummaries } from "#entitlement/allocations.ts";
 import type { EntitlementSummary } from "#entitlement/allocations.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
@@ -56,7 +56,7 @@ export const listCustomers = defineOperation((input: CustomerQuery = {}) => deco
       let query = tables.synza_customer.orderBy("customerId");
       if (planIds?.length) {
         const data: CustomerSummary[] = [];
-        const empty = { data, total: 0, hasMore: false, limit, offset };
+        const empty = pageResult(data, 0, { limit, offset });
         const versions = yield* tx.all(
           tables.synza_plan_version.where({ planId: { in: [...planIds] } }).select("id"),
         );
@@ -82,7 +82,7 @@ export const listCustomers = defineOperation((input: CustomerQuery = {}) => deco
         const page = yield* tx.all(query.limit(Math.min(limit, total - offset)).offset(offset));
         data = yield* summaries(tx, tables, page, provider.subscription.observations);
       }
-      return { data, total, hasMore: offset + data.length < total, limit, offset };
+      return pageResult(data, total, { limit, offset });
     }),
   );
 });
