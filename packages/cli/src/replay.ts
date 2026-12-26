@@ -22,7 +22,7 @@ export const replay = Command.make(
   },
   Effect.fnUntraced(function* (flags) {
     const { options } = yield* loadConfiguration(flags);
-    const { prepareTestEvent } = options.provider;
+    const prepareTestEvent = options.provider.development?.prepareTestEvent;
     if (!prepareTestEvent) return yield* problem("This provider does not support test replay.");
     if (process.env.NODE_ENV !== "development" && process.env.NODE_ENV !== "test")
       return yield* problem("Replay requires NODE_ENV=development or NODE_ENV=test.");

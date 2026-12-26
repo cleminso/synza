@@ -36,8 +36,8 @@ export const webhookRequest = Effect.fnUntraced(function* (
 
   // @lat: [[webhook#Supported events]]
   const eventId = event.id;
-  const route = responsibility(event.type);
-  if (route.kind === "ignore") return;
+  const route = routes.get(event.type);
+  if (!route) return;
   const resource = yield* decodeResource(event.data.object).pipe(
     Effect.mapError(invalidResource(eventId)),
   );
@@ -69,48 +69,40 @@ export const webhookRequest = Effect.fnUntraced(function* (
 });
 
 // @lat: [[webhook#Supported events]]
-function responsibility(type: string) {
-  switch (type) {
-    case "payment_intent.succeeded":
-    case "payment_intent.payment_failed":
-    case "payment_intent.canceled":
-      return { kind: "payment_intent" } as const;
-    case "checkout.session.completed":
-    case "checkout.session.async_payment_succeeded":
-    case "checkout.session.async_payment_failed":
-      return { kind: "checkout.session" } as const;
-    case "customer.subscription.created":
-    case "customer.subscription.updated":
-    case "customer.subscription.pending_update_applied":
-    case "customer.subscription.pending_update_expired":
-    case "customer.subscription.deleted":
-    case "customer.subscription.paused":
-    case "customer.subscription.resumed":
-      return { kind: "subscription" } as const;
-    case "invoice.updated":
-    case "invoice.finalized":
-      return { kind: "invoice", operation: "observation" } as const;
-    case "invoice.paid":
-    case "invoice.payment_failed":
-    case "invoice.voided":
-    case "invoice.marked_uncollectible":
-    case "invoice.payment_action_required":
-    case "invoice.finalization_failed":
-      return { kind: "invoice", operation: "lifecycle" } as const;
-    case "customer.updated":
-      return { kind: "customer" } as const;
-    case "payment_method.attached":
-    case "payment_method.updated":
-    case "payment_method.automatically_updated":
-    case "payment_method.detached":
-      return { kind: "payment_method" } as const;
-    case "subscription_schedule.updated":
-    case "subscription_schedule.released":
-    case "subscription_schedule.completed":
-    case "subscription_schedule.canceled":
-    case "subscription_schedule.aborted":
-      return { kind: "subscription_schedule" } as const;
-    default:
-      return { kind: "ignore" } as const;
-  }
-}
+const routes = new Map(
+  Object.entries({
+    "payment_intent.succeeded": { kind: "payment_intent" },
+    "payment_intent.payment_failed": { kind: "payment_intent" },
+    "payment_intent.canceled": { kind: "payment_intent" },
+    "checkout.session.completed": { kind: "checkout.session" },
+    "checkout.session.async_payment_succeeded": { kind: "checkout.session" },
+    "checkout.session.async_payment_failed": { kind: "checkout.session" },
+    "customer.subscription.created": { kind: "subscription" },
+    "customer.subscription.updated": { kind: "subscription" },
+    "customer.subscription.pending_update_applied": { kind: "subscription" },
+    "customer.subscription.pending_update_expired": { kind: "subscription" },
+    "customer.subscription.deleted": { kind: "subscription" },
+    "customer.subscription.paused": { kind: "subscription" },
+    "customer.subscription.resumed": { kind: "subscription" },
+    "invoice.updated": { kind: "invoice", operation: "observation" },
+    "invoice.finalized": { kind: "invoice", operation: "observation" },
+    "invoice.paid": { kind: "invoice", operation: "lifecycle" },
+    "invoice.payment_failed": { kind: "invoice", operation: "lifecycle" },
+    "invoice.voided": { kind: "invoice", operation: "lifecycle" },
+    "invoice.marked_uncollectible": { kind: "invoice", operation: "lifecycle" },
+    "invoice.payment_action_required": { kind: "invoice", operation: "lifecycle" },
+    "invoice.finalization_failed": { kind: "invoice", operation: "lifecycle" },
+    "customer.updated": { kind: "customer" },
+    "payment_method.attached": { kind: "payment_method" },
+    "payment_method.updated": { kind: "payment_method" },
+    "payment_method.automatically_updated": { kind: "payment_method" },
+    "payment_method.detached": { kind: "payment_method" },
+    "subscription_schedule.updated": { kind: "subscription_schedule" },
+    "subscription_schedule.released": { kind: "subscription_schedule" },
+    "subscription_schedule.completed": { kind: "subscription_schedule" },
+    "subscription_schedule.canceled": { kind: "subscription_schedule" },
+    "subscription_schedule.aborted": { kind: "subscription_schedule" },
+  } as const),
+);
+
+export const supportedEvents = Object.freeze([...routes.keys()]);

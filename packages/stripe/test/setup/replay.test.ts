@@ -35,7 +35,7 @@ function setup(snapshot: unknown = event, account = config.account, livemode = f
     return Response.json(path === "/v1/account" ? { id: account } : snapshot);
   });
   const provider = stripe({ ...config, client, livemode });
-  const { prepareTestEvent } = provider;
+  const prepareTestEvent = provider.development?.prepareTestEvent;
   if (!prepareTestEvent) throw Error("Expected Stripe test replay");
   return { client, prepareTestEvent, reads, provider };
 }

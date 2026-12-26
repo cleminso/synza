@@ -40,14 +40,23 @@ export interface PaymentProvider<Action extends PaymentAction, E extends Failure
   readonly destination: string;
   /** Read-only configuration checks. Return only values safe to show to an operator. */
   readonly diagnostics?: (() => Effect.Effect<Readonly<Record<string, Diagnostic>>>) | undefined;
-  /** Sign the original test snapshot. The CLI owns local delivery. */
-  readonly prepareTestEvent?: (eventId: string) => Effect.Effect<
-    Redacted.Redacted<{
-      readonly body: string;
-      readonly headers: Readonly<Record<string, string>>;
-    }>,
-    { readonly userMessage: string }
-  >;
+  readonly development?: {
+    /** Check the forwarding credential without opening storage or changing endpoints. */
+    readonly prepareTestListener?: (
+      key: Redacted.Redacted<string>,
+    ) => Effect.Effect<
+      { readonly events: ReadonlyArray<string>; readonly apiVersion: string },
+      { readonly userMessage: string }
+    >;
+    /** Sign the original test snapshot. The CLI owns local delivery. */
+    readonly prepareTestEvent?: (eventId: string) => Effect.Effect<
+      Redacted.Redacted<{
+        readonly body: string;
+        readonly headers: Readonly<Record<string, string>>;
+      }>,
+      { readonly userMessage: string }
+    >;
+  };
   readonly validatePrice: (planId: string, price: Price) => void;
   readonly connect: (
     db: JazzDb,

@@ -1,6 +1,15 @@
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,27 +29,30 @@ it("shows implicit help without failing and rejects unknown commands", async () 
   await expect(exec(process.execPath, [entry, "unknown"])).rejects.toMatchObject({ code: 1 });
 });
 
-it.each(["replay"])("rejects an invalid %s URL before importing project code", async (command) => {
-  const { cwd, run, cleanup } = await project(replayEnv);
-  onTestFinished(cleanup);
-  await writeFile(
-    join(cwd, "billing.ts"),
-    `import { writeFileSync } from "node:fs";
+it.each(["replay", "listen"])(
+  "rejects an invalid %s URL before importing project code",
+  async (command) => {
+    const { cwd, run, cleanup } = await project(replayEnv);
+    onTestFinished(cleanup);
+    await writeFile(
+      join(cwd, "billing.ts"),
+      `import { writeFileSync } from "node:fs";
     writeFileSync("imported", "");`,
-  );
-  await expect(
-    run(
-      command,
-      ...(command === "replay" ? ["evt_sample"] : []),
-      "--forward-to",
-      "http://localhost",
-    ),
-  ).rejects.toMatchObject({
-    code: 1,
-    stderr: expect.stringContaining("HTTP loopback"),
-  });
-  expect(await readdir(cwd)).toEqual(["billing.ts"]);
-});
+    );
+    await expect(
+      run(
+        command,
+        ...(command === "replay" ? ["evt_sample"] : []),
+        "--forward-to",
+        "http://localhost",
+      ),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("HTTP loopback"),
+    });
+    expect(await readdir(cwd)).toEqual(["billing.ts"]);
+  },
+);
 
 // @lat: [[cli#Commands]]
 it("generates a server, client and Next route that type-check against the installed SDKs", async () => {
@@ -102,15 +114,16 @@ async function project(env: NodeJS.ProcessEnv = {}) {
 
 const config = billingConfig();
 
-function billingConfig(respond = '() => new Response("{}", { status: 403 })') {
+function billingConfig(respond = '() => new Response("{}", { status: 403 })', scope?: string) {
   return `
+import Stripe from "stripe";
 import { createSynza } from "synza";
 import { plan } from "synza/catalog";
 import { stripe } from "@synza/stripe";
 import { stripeClient } from ${JSON.stringify(join(import.meta.dirname, "../../stripe/test/customer/client.ts"))};
 const provider = stripe({
   account: "acct_test", webhookSecret: "whsec_test", livemode: false,
-  client: stripeClient(${respond}),
+  client: ${scope ? `new Stripe("sk_test_local", { ${scope}: "acct_test", httpClient: stripeClient(${respond}).getApiField("httpClient") })` : `stripeClient(${respond})`},
 });
 export const billing = createSynza({
   provider, plans: [plan({ id: "free" })],
@@ -123,6 +136,176 @@ const replayEnv = {
   STRIPE_SECRET_KEY: "rk_test_replay",
   STRIPE_WEBHOOK_SECRET: "whsec_test",
 };
+
+const listenerUrl = "http://127.0.0.1:3000/synza/webhook";
+const listenerResponse = `async (method, path, _, headers) => {
+  const { appendFileSync } = await import("node:fs");
+  appendFileSync("requests", method + " " + path + "\\n");
+  if (method !== "GET" || headers.get("authorization") !== "Bearer rk_test_replay")
+    return new Response("", { status: 403 });
+  if (path === "/v1/account") return Response.json({ id: "acct_test" });
+  if (path === "/v1/balance") return Response.json({ livemode: false });
+  return new Response("", { status: 404 });
+}`;
+const listenerConfig = billingConfig(listenerResponse);
+
+async function listenerProject(
+  script: string,
+  source = listenerConfig,
+  env: NodeJS.ProcessEnv = {},
+) {
+  const environment = {
+    ...replayEnv,
+    STRIPE_API_KEY: "wrong",
+    STRIPE_DEVICE_NAME: "synza-test-device",
+    XDG_CONFIG_HOME: "/test-config",
+    ...env,
+    PATH: "",
+  };
+  const { cwd, run, cleanup } = await project(environment);
+  onTestFinished(cleanup);
+  environment.PATH = cwd;
+  await writeFile(join(cwd, "billing.ts"), source);
+  await writeFile(
+    join(cwd, "stripe"),
+    `#!${process.execPath}
+    const { writeFileSync } = require("node:fs");
+    writeFileSync("started", JSON.stringify(process.argv.slice(2)));
+    console.error("whsec_hidden");
+    console.log(process.env.STRIPE_API_KEY);
+    ${script}`,
+    { mode: 0o755 },
+  );
+  return { cwd, run };
+}
+
+// @lat: [[webhookDelivery#Local listening]]
+it("starts Stripe CLI with only the verified test key and supported account events", async () => {
+  const { cwd, run } = await listenerProject(`
+    if (process.env.STRIPE_DEVICE_NAME !== "synza-test-device" ||
+        process.env.XDG_CONFIG_HOME !== "/test-config") process.exit(4);
+    if (process.env.STRIPE_API_KEY !== "rk_test_replay" ||
+        process.env.STRIPE_SECRET_KEY || process.env.STRIPE_WEBHOOK_SECRET) process.exit(2);
+  `);
+  const { stdout, stderr } = await run("listen", "--forward-to", listenerUrl);
+  expect(stdout + stderr).not.toMatch(/whsec_hidden|rk_test_replay/);
+  const args: string[] = JSON.parse(await readFile(join(cwd, "started"), "utf8"));
+  expect(args[0]).toBe("listen");
+  expect(args).not.toContain("--live");
+  expect(args).not.toContain("--latest");
+  expect(args.join(" ")).not.toContain("rk_test_replay");
+  expect(args[args.indexOf("--forward-to") + 1]).toBe(listenerUrl);
+  expect(args[args.indexOf("--events-from") + 1]).toBe("@self");
+  const events = args[args.indexOf("--events") + 1]!.split(",");
+  // @lat: [[webhook#Supported events]]
+  expect(events.sort()).toEqual(
+    [
+      "checkout.session.completed",
+      "checkout.session.async_payment_succeeded",
+      "checkout.session.async_payment_failed",
+      "payment_intent.succeeded",
+      "payment_intent.payment_failed",
+      "payment_intent.canceled",
+      "customer.subscription.created",
+      "customer.subscription.updated",
+      "customer.subscription.deleted",
+      "customer.subscription.paused",
+      "customer.subscription.resumed",
+      "customer.subscription.pending_update_applied",
+      "customer.subscription.pending_update_expired",
+      "invoice.finalized",
+      "invoice.updated",
+      "invoice.paid",
+      "invoice.payment_failed",
+      "invoice.voided",
+      "invoice.marked_uncollectible",
+      "invoice.payment_action_required",
+      "invoice.finalization_failed",
+      "customer.updated",
+      "payment_method.attached",
+      "payment_method.updated",
+      "payment_method.automatically_updated",
+      "payment_method.detached",
+      "subscription_schedule.updated",
+      "subscription_schedule.released",
+      "subscription_schedule.completed",
+      "subscription_schedule.canceled",
+      "subscription_schedule.aborted",
+    ].sort(),
+  );
+  const requests = await readFile(join(cwd, "requests"), "utf8");
+  expect(requests.trim().split("\n").sort()).toEqual(["GET /v1/account", "GET /v1/balance"]);
+  expect(await readdir(cwd)).not.toContain("store");
+});
+
+// @lat: [[cli#Listener configuration]]
+it.each([
+  [listenerConfig, { NODE_ENV: "production" }, listenerUrl, "NODE_ENV"],
+  [listenerConfig, {}, "http://example.org", "loopback"],
+  [listenerConfig, { STRIPE_SECRET_KEY: "sk_live_wrong" }, listenerUrl, "test"],
+  [listenerConfig.replace("acct_test", "acct_other"), {}, listenerUrl, "account"],
+  [listenerConfig.replace("livemode: false", "livemode: true"), {}, listenerUrl, "test"],
+  [
+    listenerConfig.replace("json({ livemode: false", "json({ livemode: true"),
+    {},
+    listenerUrl,
+    "mode",
+  ],
+  [config, {}, listenerUrl, "account"],
+] as const)(
+  "refuses unsafe listening %# before starting Stripe CLI",
+  async (source, env, url, reason) => {
+    const { cwd, run } = await listenerProject("", source, env);
+    await expect(run("listen", "--forward-to", url)).rejects.toMatchObject({
+      stderr: expect.stringContaining(reason),
+    });
+    expect(await readdir(cwd)).not.toContain("started");
+  },
+);
+
+// @lat: [[cli#Acceptance scenarios]]
+it.each(["stripeAccount", "stripeContext"])(
+  "rejects a client scoped by %s instead of the key's own account",
+  async (field) => {
+    const source = billingConfig(listenerResponse, field);
+    const { cwd, run } = await listenerProject("", source);
+    await expect(run("listen", "--forward-to", listenerUrl)).rejects.toMatchObject({
+      stderr: expect.stringContaining("account"),
+    });
+    expect(await readdir(cwd)).not.toContain("started");
+  },
+);
+
+// @lat: [[cli#Acceptance scenarios]]
+it("reports a missing Stripe CLI", async () => {
+  const { cwd, run } = await listenerProject("");
+  await rm(join(cwd, "stripe"));
+  await expect(run("listen", "--forward-to", listenerUrl)).rejects.toMatchObject({
+    stderr: expect.stringContaining("Cannot run Stripe CLI"),
+  });
+});
+
+// @lat: [[cli#Acceptance scenarios]]
+it("reports Stripe CLI failure without forwarding its output", async () => {
+  const { run } = await listenerProject("process.exit(3)");
+  const result = run("listen", "--forward-to", listenerUrl);
+  await expect(result).rejects.toMatchObject({
+    stdout: expect.not.stringMatching(/rk_test_replay|whsec_hidden/),
+    stderr: expect.not.stringMatching(/rk_test_replay|whsec_hidden/),
+  });
+  await expect(result).rejects.toMatchObject({ stderr: expect.stringMatching(/Stripe CLI.*3/) });
+});
+
+// @lat: [[cli#Acceptance scenarios]]
+it("stops the active listener on interruption", async () => {
+  const { cwd, run } = await listenerProject(`
+    process.on("SIGTERM", () => { writeFileSync("stopped", ""); process.exit(0); });
+    setTimeout(() => process.exit(1), 5000);
+    process.kill(process.ppid, "SIGINT");
+  `);
+  await run("listen", "--forward-to", listenerUrl).catch(() => undefined);
+  expect(await readdir(cwd)).toContain("stopped");
+}, 10000);
 
 // @lat: [[webhookDelivery#Local test replay]]
 it("accepts only literal HTTP loopback destinations", () => {

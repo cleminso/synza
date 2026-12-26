@@ -163,7 +163,6 @@ Chrome checks used local endpoints for same-origin and cross-origin cookies. The
 - [x] Distinguish [Schedule read failures](../packages/stripe/test/subscription/schedule.test.ts) from invalid evidence and attribution failures during Change, Resume and Upgrade. Keep uncertain commands bound to their original work.
 - [x] Verify [Purchase redelivery after a lost completion verdict](../packages/stripe/test/purchase/payment.test.ts) through HTTP with local Jazz and simulated Stripe. Preserve consumption and the completed receipt.
 - [ ] Verify [receipt completion](../lat.md/architecture/webhookProcessing.md#receipt-and-effect-acceptance) with grants and accounting across overlapping deliveries and command retries. Verify rejection and uncertain completion through HTTP.
-- [ ] Authenticate and retain [hosted deliveries](../lat.md/interfaces/webhookDelivery.md). Track attempts and replay results. Verify relay authentication and isolated replay.
 
 ### CLI
 
@@ -173,8 +172,9 @@ Chrome checks used local endpoints for same-origin and cross-origin cookies. The
 - [ ] Verify dependency installation and framework routes in host projects. Local tests type-check the Next.js route and use doubles for installation, `jazz-tools generate --check`, and [Stripe requests](../packages/stripe/test/setup/diagnostics.test.ts).
 - [ ] Implement `check` and `check schema` using the [CLI validation rules](../lat.md/interfaces/cli.md#commands).
 - [x] [Replay one local test event](../packages/cli/test/commands.test.ts). Local HTTP and [signed ingress tests](../packages/stripe/test/setup/replay.test.ts) use simulated Stripe retrieval. Sandbox retrieval remains unverified.
-- [ ] Implement `listen`, `listen enable`, `listen disable` and `listen retry`.
-- [ ] Verify [listener lifecycle](../lat.md/interfaces/cli.md#acceptance-scenarios).
+- [x] Start and stop [local listening](../lat.md/interfaces/webhookDelivery.md#local-listening) with a verified test key and explicit loopback URL. [CLI tests](../packages/cli/test/commands.test.ts) use a Stripe transport double and a substitute executable.
+- [ ] Verify signed forwarding from Stripe CLI to the host with a compatible sandbox snapshot version.
+- [ ] Deferred: Reconsider the [hosted relay and listener commands](../lat.md/ideas/hostedRelay.md) if developers need automatic offline recovery or retained delivery history. Resolve enrollment, retention limits and command selection before implementation.
 
 ### Simulation
 

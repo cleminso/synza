@@ -1,8 +1,10 @@
 /* Inspect the Stripe destination without opening storage or changing registrations. */
-import { Effect } from "effect";
+import { Data, Effect, Redacted } from "effect";
 import type Stripe from "stripe";
 
 import type { Diagnostic } from "synza/provider";
+
+import { supportedEvents } from "#webhook/events.ts";
 
 import { apiVersion, options } from "./protocol.ts";
 import { read, validId, validPage } from "./read.ts";
@@ -15,9 +17,55 @@ export const diagnostics = Effect.fnUntraced(function* (
   account: string,
   livemode: boolean,
 ) {
-  const [identity, balance] = yield* Effect.all(
+  const [identity, balance] = yield* destination(client, account, livemode, options);
+  return {
+    "Stripe account": identity,
+    "Stripe mode": balance,
+    "Stripe webhooks":
+      identity.status === "ok" && balance.status === "ok"
+        ? yield* registration(client, account, livemode).pipe(recover)
+        : ({ status: "unavailable", detail: "destination unverified" } as const),
+  } as const;
+});
+
+class ListenerFailed extends Data.TaggedError("ListenerFailed")<{ userMessage: string }> {}
+
+// @lat: [[webhookDelivery#Local listening]]
+export const prepareTestListener = Effect.fnUntraced(function* (
+  client: Stripe,
+  account: string,
+  livemode: boolean,
+  key: Redacted.Redacted<string>,
+) {
+  const apiKey = Redacted.value(key);
+  if (livemode || !/^[sr]k_test_\w+$/.test(apiKey))
+    return yield* new ListenerFailed({
+      userMessage: "Listen requires a test provider and a test STRIPE_SECRET_KEY.",
+    });
+  // Stripe CLI listens to @self, not the SDK client's account or context override.
+  if (client.getApiField("stripeAccount") || client.getApiField("stripeContext"))
+    return yield* new ListenerFailed({
+      userMessage: "Listen requires the test key's own Stripe account without a context override.",
+    });
+  const [identity, balance] = yield* destination(client, account, false, { ...options, apiKey });
+  if (identity.status !== "ok")
+    return yield* new ListenerFailed({
+      userMessage: "Cannot verify the configured Stripe account.",
+    });
+  if (balance.status !== "ok")
+    return yield* new ListenerFailed({ userMessage: "Cannot verify Stripe test mode." });
+  return { events: supportedEvents, apiVersion };
+});
+
+function destination(
+  client: Stripe,
+  account: string,
+  livemode: boolean,
+  request: Stripe.RequestOptions,
+) {
+  return Effect.all(
     [
-      read(account, "account", () => client.accounts.retrieve(null, {}, options)).pipe(
+      read(account, "account", () => client.accounts.retrieve(null, {}, request)).pipe(
         Effect.map((response): Diagnostic =>
           response?.lastResponse?.statusCode !== 200 || !validId(response.id)
             ? invalid
@@ -27,7 +75,7 @@ export const diagnostics = Effect.fnUntraced(function* (
         ),
         recover,
       ),
-      read(account, "balance", () => client.balance.retrieve({}, options)).pipe(
+      read(account, "balance", () => client.balance.retrieve({}, request)).pipe(
         Effect.map((response): Diagnostic =>
           response?.lastResponse?.statusCode !== 200 || typeof response.livemode !== "boolean"
             ? invalid
@@ -40,15 +88,7 @@ export const diagnostics = Effect.fnUntraced(function* (
     ],
     { concurrency: 2 },
   );
-  return {
-    "Stripe account": identity,
-    "Stripe mode": balance,
-    "Stripe webhooks":
-      identity.status === "ok" && balance.status === "ok"
-        ? yield* registration(client, account, livemode).pipe(recover)
-        : ({ status: "unavailable", detail: "destination unverified" } as const),
-  } as const;
-});
+}
 
 const recover = Effect.catch((error: Effect.Error<ReturnType<typeof read>>) =>
   Effect.succeed<Diagnostic>(
