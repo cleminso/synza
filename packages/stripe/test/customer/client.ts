@@ -7,8 +7,10 @@ export function stripeClient(
     body: URLSearchParams,
     headers: Headers,
   ) => Response | Promise<Response>,
+  scope?: "stripeAccount" | "stripeContext",
 ): Stripe {
   return new Stripe("sk_test_local", {
+    ...(scope ? { [scope]: "acct_test" } : {}),
     maxNetworkRetries: 0,
     httpClient: Stripe.createFetchHttpClient(async (input, init) => {
       const request = new Request(input, init);

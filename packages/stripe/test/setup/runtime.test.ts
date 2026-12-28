@@ -7,13 +7,13 @@ import { Cause, Deferred, Effect, Exit, Fiber, Latch, Redacted, Tracer } from "e
 import * as backend from "jazz-tools/backend";
 import { vi } from "vitest";
 
-import { stripe } from "@synza/stripe";
 import { createSynza } from "synza";
 import type { BillingEvent, SynzaError, SynzaErrorCode } from "synza";
 import { createSynza as createScopedSynza } from "synza/effect";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
+import { stripeProvider } from "#setup/provider.ts";
 
 import { resolveOptions } from "../../../synza/src/setup/options.ts";
 import { createRuntime } from "../../../synza/src/setup/runtime.ts";
@@ -26,7 +26,7 @@ vi.mock(import("jazz-tools/backend"), async (load) => {
 
 const options = {
   plans: [],
-  provider: stripe({
+  provider: stripeProvider({
     client: stripeClient(() => {
       throw new Error("Unexpected Stripe request");
     }),

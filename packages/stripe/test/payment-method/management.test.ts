@@ -1,10 +1,11 @@
 import { assert, it, expect, expectTypeOf, vi } from "@effect/vitest";
 import { Effect } from "effect";
 
-import { stripe } from "@synza/stripe";
 import { createSynza, SynzaError } from "synza";
 import { createSynzaClient } from "synza/client";
 import { createSynza as createEffect } from "synza/effect";
+
+import { stripeProvider } from "#setup/provider.ts";
 
 import { stripeClient } from "../customer/client.ts";
 
@@ -46,7 +47,7 @@ function options(respond: Parameters<typeof stripeClient>[0]) {
   return {
     plans: [],
     storage: { type: "memory" },
-    provider: stripe({
+    provider: stripeProvider({
       client,
       webhookSecret: "whsec_test",
       account: "acct_test",

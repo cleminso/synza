@@ -55,7 +55,7 @@ it.each(["replay", "listen"])(
 );
 
 // @lat: [[cli#Commands]]
-it("generates a server, client and Next route that type-check against the installed SDKs", async () => {
+it("type-checks a generated Next app without a direct Stripe SDK dependency", async () => {
   const { cwd, run, cleanup } = await project();
   try {
     await mkdir(join(cwd, "app"));
@@ -103,7 +103,7 @@ async function project(env: NodeJS.ProcessEnv = {}) {
     join(modules, "@types"),
     "junction",
   );
-  for (const name of ["synza", "stripe", "effect", "jazz-tools"])
+  for (const name of ["synza", "effect", "jazz-tools"])
     await symlink(join(stripe, "node_modules", name), join(modules, name), "junction");
   const run = (...args: string[]) =>
     promisify(execFile)(process.execPath, [entry, ...args, "--cwd", cwd], {
@@ -116,14 +116,13 @@ const config = billingConfig();
 
 function billingConfig(respond = '() => new Response("{}", { status: 403 })', scope?: string) {
   return `
-import Stripe from "stripe";
 import { createSynza } from "synza";
 import { plan } from "synza/catalog";
-import { stripe } from "@synza/stripe";
+import { stripeProvider } from ${JSON.stringify(join(import.meta.dirname, "../../stripe/src/setup/provider.ts"))};
 import { stripeClient } from ${JSON.stringify(join(import.meta.dirname, "../../stripe/test/customer/client.ts"))};
-const provider = stripe({
+const provider = stripeProvider({
   account: "acct_test", webhookSecret: "whsec_test", livemode: false,
-  client: ${scope ? `new Stripe("sk_test_local", { ${scope}: "acct_test", httpClient: stripeClient(${respond}).getApiField("httpClient") })` : `stripeClient(${respond})`},
+  client: stripeClient(${respond}, ${JSON.stringify(scope)}),
 });
 export const billing = createSynza({
   provider, plans: [plan({ id: "free" })],

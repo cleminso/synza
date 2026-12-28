@@ -72,7 +72,7 @@ it.live("checks all dependency sections by name without comparing versions", () 
     writeFileSync(
       join(cwd, "package.json"),
       JSON.stringify({
-        peerDependencies: { stripe: "1.0.0" },
+        peerDependencies: { synza: "1.0.0" },
         optionalDependencies: { "jazz-tools": "1.0.0" },
         devDependencies: { effect: "catalog:" },
       }),
@@ -80,7 +80,7 @@ it.live("checks all dependency sections by name without comparing versions", () 
     const before = read(cwd, "package.json");
     const output = yield* run(cwd, "--yes", "--no-install");
     assert.notInclude(output, "Incompatible");
-    assert.include(output.split("\n"), "Install dependencies: npm install synza @synza/stripe");
+    assert.include(output.split("\n"), "Install dependencies: npm install @synza/stripe");
     assert.strictEqual(read(cwd, "package.json"), before);
     assert.isEmpty(install.mock.calls);
   }),
@@ -110,6 +110,8 @@ it.live("host scaffolding leaves Jazz, credentials and routes to the host", () =
     assert.strictEqual(read(cwd, ".env"), "STRIPE_SECRET_KEY=private");
     assert.include(read(cwd, ".env.example"), "STRIPE_SECRET_KEY=");
     assert.include(read(cwd, "billing.ts"), 'type: "host"');
+    assert.include(read(cwd, "billing.ts"), 'secretKey: required("STRIPE_SECRET_KEY")');
+    assert.notInclude(read(cwd, "billing.ts"), 'from "stripe"');
     assert.include(read(cwd, "billingClient.ts"), "import type { billing }");
     assert.include(read(cwd, "catalog.ts"), "synza/catalog");
     assert.isFalse(existsSync(join(cwd, "data")));
@@ -299,7 +301,6 @@ it.live("install approval is separate from scaffold approval", () =>
       "@synza/stripe",
       "effect@^4.2.2",
       "jazz-tools@2.0.0-beta.11",
-      "stripe@^23.4.0",
     ]);
     assert.strictEqual(options.cwd, cwd);
   }),

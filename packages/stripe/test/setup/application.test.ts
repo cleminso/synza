@@ -2,7 +2,6 @@ import { assert, it, expect, expectTypeOf } from "@effect/vitest";
 import { Effect } from "effect";
 import { createJazz, memory } from "jazz-tools/backend";
 
-import { stripe } from "@synza/stripe";
 import { apiVersion } from "@synza/stripe";
 import { createSynza, SynzaError } from "synza";
 import type { SubscriptionSummary } from "synza";
@@ -12,6 +11,7 @@ import type { SubscriptionSummary as EffectSummary } from "synza/effect";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
+import { stripeProvider } from "#setup/provider.ts";
 
 import { stripeClient } from "../customer/client.ts";
 import { customerWithDefault } from "../payment-method/card.ts";
@@ -30,7 +30,7 @@ const webhookClient = stripeClient(() => {
 });
 const options = {
   plans: [free],
-  provider: stripe({
+  provider: stripeProvider({
     client: webhookClient,
     account: "acct_test",
     livemode: false,
@@ -629,7 +629,7 @@ it.each(["pending", "unconfirmed"])(
     const billing = createSynza({
       storage: { type: "host", load: () => ({ jazz, app }) },
       plans: [pack],
-      provider: stripe({
+      provider: stripeProvider({
         client,
         webhookSecret: "whsec_test",
         account: "acct_test",

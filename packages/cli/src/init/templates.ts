@@ -20,7 +20,6 @@ const stores = {
 
 export function server(storage: Storage) {
   return `import { stripe } from "@synza/stripe";
-import Stripe from "stripe";
 import { createSynza } from "synza";
 import { plans } from "./catalog";
 
@@ -34,7 +33,7 @@ export const billing = createSynza({
   basePath: "/api/synza",
   plans,
   provider: stripe({
-    client: new Stripe(required("STRIPE_SECRET_KEY")),
+    secretKey: required("STRIPE_SECRET_KEY"),
     account: required("STRIPE_ACCOUNT_ID"),
     webhookSecret: required("STRIPE_WEBHOOK_SECRET"),
     livemode: false,

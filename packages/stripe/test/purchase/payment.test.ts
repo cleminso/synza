@@ -10,7 +10,6 @@ import { createJazz, memory } from "jazz-tools/backend";
 import { Jazz, JazzError, JazzWriteRejected } from "jazz-tools/effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
-import { stripe } from "@synza/stripe";
 import { feature, plan } from "synza/catalog";
 import { createSynza } from "synza/effect";
 
@@ -23,6 +22,7 @@ import { paymentMethods } from "#payment-method/observations.ts";
 import { purchaseProvider } from "#purchase/provider.ts";
 import { errorCode } from "#setup/error.ts";
 import { apiVersion } from "#setup/protocol.ts";
+import { stripeProvider } from "#setup/provider.ts";
 import { webhookRequest } from "#webhook/events.ts";
 
 import { notifyAccepted } from "../../../synza/src/api/notifications.ts";
@@ -294,7 +294,7 @@ it.effect.each(["command", "delivery"])("reports one purchase.accepted from %s",
           wildcard.push(event);
         },
       },
-      provider: stripe({
+      provider: stripeProvider({
         client: connect(),
         account: "acct_shop",
         livemode: false,
@@ -1149,7 +1149,7 @@ it.effect("pages accepted purchases by acceptance date and descending ID through
     const billing = yield* createSynza({
       storage: { type: "host", load: () => ({ jazz, app }) },
       plans: [plan({ id: "pack", prices: [{ amount: 2 }], includes: [] })],
-      provider: stripe({
+      provider: stripeProvider({
         client: connect(),
         account: "acct_shop",
         livemode: false,
@@ -1404,7 +1404,7 @@ it.effect("executes the original Checkout command even if identify changes its c
         });
         return { id: buyer.customerId };
       },
-      provider: stripe({
+      provider: stripeProvider({
         client: connect(),
         account: "acct_shop",
         livemode: false,
@@ -1444,7 +1444,7 @@ it.effect(
       for (const invalid of [false, true]) {
         const { shop, connect } = stripeShop();
         shop.intent.status = "requires_action";
-        const provider = stripe({
+        const provider = stripeProvider({
           client: connect(),
           account: "acct_shop",
           livemode: false,
@@ -1613,7 +1613,7 @@ it.effect("HTTP redelivery preserves consumption after a lost settlement verdict
       payment_intent: shop.intent.id,
       line_items: shop.items,
     };
-    const provider = stripe({
+    const provider = stripeProvider({
       client: connect(),
       account: "acct_shop",
       livemode: false,
@@ -2605,7 +2605,7 @@ it.effect("preserves a spent Purchase and its original terms across SQLite reope
           free,
           plan({ id: "pack", prices: [{ amount: 2 }], includes: [credits({ limit })] }),
         ],
-        provider: stripe({
+        provider: stripeProvider({
           client: connect(),
           account: "acct_shop",
           livemode: false,

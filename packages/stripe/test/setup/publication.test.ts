@@ -6,12 +6,12 @@ import { assert, it } from "@effect/vitest";
 import { Cause, Deferred, Effect, Exit, Fiber, Result } from "effect";
 import { createJazz, memory } from "jazz-tools/backend";
 
-import { stripe } from "@synza/stripe";
 import { plan } from "synza/catalog";
 import { publishCatalog } from "synza/effect";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
+import { stripeProvider } from "#setup/provider.ts";
 
 import { stripeClient } from "../customer/client.ts";
 
@@ -19,7 +19,7 @@ import { stripeClient } from "../customer/client.ts";
 it.effect("does not report a provider validation defect as invalid input", () =>
   Effect.gen(function* () {
     const defect = new TypeError("provider defect");
-    const provider = stripe({
+    const provider = stripeProvider({
       client: stripeClient(() => {
         throw defect;
       }),
@@ -56,7 +56,7 @@ it.live(
       const options = {
         plans: [plan({ id: "pack", prices: [{ amount: 1 }] })],
         storage: { type: "sqlite", path },
-        provider: stripe({
+        provider: stripeProvider({
           client: stripeClient((method, route) => {
             requests.push(`${method} ${route}`);
             return Response.json(
@@ -91,7 +91,7 @@ it.effect("keeps supplied Jazz open across cancellation, interruption and public
     const options = {
       plans: [plan({ id: "free" })],
       storage: { type: "host", load: () => ({ jazz, app }) },
-      provider: stripe({
+      provider: stripeProvider({
         client: stripeClient(() => {
           throw new Error("No Stripe calls for Free");
         }),

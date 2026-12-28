@@ -3,7 +3,6 @@ import { Effect } from "effect";
 import { createJazz, memory } from "jazz-tools/backend";
 import { Jazz } from "jazz-tools/effect";
 
-import { stripe } from "@synza/stripe";
 import { createSynza } from "synza";
 import type { InvoiceList } from "synza";
 import { createSynza as createScopedSynza } from "synza/effect";
@@ -11,6 +10,7 @@ import type { InvoiceSummary } from "synza/effect";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
+import { stripeProvider } from "#setup/provider.ts";
 
 import { stripeClient } from "../customer/client.ts";
 
@@ -24,7 +24,7 @@ it.effect("both APIs page only the Customer's finalized Invoices, including lega
     const options = {
       plans: [],
       storage: { type: "host", load: () => ({ jazz, app }) },
-      provider: stripe({
+      provider: stripeProvider({
         client: stripeClient(() => assert.fail("Unexpected Stripe request")),
         account: "acct_test",
         livemode: false,

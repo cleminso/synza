@@ -1,7 +1,7 @@
 import { createJazz, memory } from "jazz-tools/backend";
 import { expect, expectTypeOf, it, vi } from "vitest";
 
-import { apiVersion, stripe } from "@synza/stripe";
+import { apiVersion } from "@synza/stripe";
 import type { StripeAuthenticationAction } from "@synza/stripe";
 import { createSynza, SynzaError } from "synza";
 import { feature, plan } from "synza/catalog";
@@ -9,6 +9,7 @@ import { createSynzaClient } from "synza/client";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
+import { stripeProvider } from "#setup/provider.ts";
 
 import { free } from "../../../synza/test/customer/free.ts";
 import { stripeClient } from "../customer/client.ts";
@@ -480,7 +481,7 @@ it("keeps setup across rejected quantity, provider failure and Purchase retries"
     status: "succeeded",
     metadata: { synza_purchase_id: "" },
   };
-  const provider = stripe({
+  const provider = stripeProvider({
     account: "acct_test",
     livemode: false,
     webhookSecret,
@@ -652,7 +653,7 @@ const webhookSecret = "whsec_test";
 const config = {
   plans: [],
   storage: { type: "memory" },
-  provider: stripe({ client, webhookSecret, account: "acct_test", livemode: false }),
+  provider: stripeProvider({ client, webhookSecret, account: "acct_test", livemode: false }),
 } as const;
 
 function command(action: string, input: object = selection) {

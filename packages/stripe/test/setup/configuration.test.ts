@@ -16,9 +16,7 @@ const free = plan({ id: "free", includes: [access()] });
 const options = {
   plans: [free],
   provider: stripe({
-    client: stripeClient(() => {
-      throw new Error("Unexpected Stripe request");
-    }),
+    secretKey: "sk_test_local",
     webhookSecret: "whsec_test",
     account: "acct_test",
     livemode: false,
@@ -107,21 +105,31 @@ it("preserves metered Feature units and explicit configuration choices", () => {
 });
 
 // @lat: [[runtime#Integration configuration and lifecycle#Application configuration]]
-it("rejects unusable webhook settings without leaking the secret", () => {
+it("rejects unusable webhook settings without leaking credentials", () => {
   const configure = () =>
     createSynza({
       ...options,
       provider: stripe({
-        client: stripeClient(() => {
-          throw new Error("Unexpected request");
-        }),
+        secretKey: "sk_test_local",
         account: " ",
         webhookSecret: "whsec_test",
         livemode: false,
       }),
     });
   expect(configure).toThrow(/stripe.account/);
+  expect(configure).not.toThrow("sk_test_local");
   expect(configure).not.toThrow("whsec_test");
+});
+
+// @lat: [[runtime#Integration configuration and lifecycle#Application configuration]]
+it("requires a nonblank secret key and rejects a supplied Stripe client", () => {
+  const settings = { account: "acct_test", webhookSecret: "whsec_test", livemode: false };
+  expect(() => stripe({ ...settings, secretKey: " " })).toThrow(/stripe.secretKey/);
+  const client = stripeClient(() => assert.fail("Unexpected request"));
+  const legacy = { ...settings, client };
+  // @ts-expect-error A Stripe client cannot replace the secret key.
+  expect(() => stripe(legacy)).toThrow(/Invalid Stripe configuration/);
+  expect(() => stripe({ ...legacy, secretKey: "sk_test_local" })).toThrow(/stripe.client/);
 });
 
 // @lat: [[runtime#Integration configuration and lifecycle#Application configuration]]

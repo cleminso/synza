@@ -26,7 +26,9 @@ Runtime and publication use one shared configuration. Loading it starts no serve
 
 Configuration includes Plans, one payment provider, optional `on` callbacks, return policy, HTTP settings, and storage selection. Host-managed storage supplies a deferred loader for its backend and complete app. [[catalog]], [[webhook#Register handlers|host handlers]], and [[billingApi]] own their behavior.
 
-The provider supplies a prepared app with billing and provider tables, even for Free Plans. [[publishCatalog|Free-only publication]] creates no provider resources. Stripe uses the client for requests and the webhook secret, account and mode for [[webhookProcessing#Delivery verification]].
+The provider supplies a prepared app with billing and provider tables, even for Free Plans. [[publishCatalog|Free-only publication]] creates no provider resources.
+
+`@synza/stripe` includes the Stripe SDK and creates the client from the host's nonblank `secretKey`. Do not accept a host-supplied `client`. Keep credentials out of configuration errors. The webhook secret, account and mode control [[webhookProcessing#Delivery verification]].
 
 Compose the two sets of declarations without opening storage or requesting provider work. [[boundaries#Application composition]] owns core and integration responsibilities.
 
@@ -46,7 +48,7 @@ import { stripe } from "@synza/stripe";
 
 export const billing = createSynza({
   plans,
-  provider: stripe({ client, webhookSecret, account, livemode }),
+  provider: stripe({ secretKey, webhookSecret, account, livemode }),
   storage: { type: "sqlite", path: "./data/billing" },
 });
 ```

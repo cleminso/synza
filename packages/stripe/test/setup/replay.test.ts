@@ -2,9 +2,11 @@ import { assert, it } from "@effect/vitest";
 import { Effect, Redacted } from "effect";
 import { afterEach, beforeEach, vi } from "vitest";
 
-import { apiVersion, stripe } from "@synza/stripe";
+import { apiVersion } from "@synza/stripe";
 import { createSynza } from "synza";
 import { plan } from "synza/catalog";
+
+import { stripeProvider } from "#setup/provider.ts";
 
 import { stripeClient } from "../customer/client.ts";
 
@@ -34,7 +36,7 @@ function setup(snapshot: unknown = event, account = config.account, livemode = f
     reads.push(path);
     return Response.json(path === "/v1/account" ? { id: account } : snapshot);
   });
-  const provider = stripe({ ...config, client, livemode });
+  const provider = stripeProvider({ ...config, client, livemode });
   const prepareTestEvent = provider.development?.prepareTestEvent;
   if (!prepareTestEvent) throw Error("Expected Stripe test replay");
   return { client, prepareTestEvent, reads, provider };

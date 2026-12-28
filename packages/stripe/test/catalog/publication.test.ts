@@ -1,13 +1,13 @@
 import { assert, it } from "@effect/vitest";
 import { Effect, Redacted } from "effect";
 
-import { stripe } from "@synza/stripe";
 import { plan } from "synza/catalog";
 import { createSynza } from "synza/effect";
 import type { Catalog } from "synza/provider";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
+import { stripeProvider } from "#setup/provider.ts";
 
 import {
   findEntry,
@@ -42,7 +42,7 @@ const quarterly = { ...recurring, unit_amount: "1200", "recurring[interval_count
 it.effect("binds each store and currency independently on a shared provider", () =>
   Effect.gen(function* () {
     const currencies: string[] = [];
-    const provider = stripe({
+    const provider = stripeProvider({
       client: stripeClient((_, path, body) => {
         if (path === "/v1/products") return Response.json({ id: `prod_${currencies.length}` });
         currencies.push(body.get("currency")!);
@@ -90,7 +90,7 @@ const context = Effect.gen(function* () {
       { status },
     );
   });
-  const provider = stripe({
+  const provider = stripeProvider({
     client,
     account: "acct_test",
     livemode: false,

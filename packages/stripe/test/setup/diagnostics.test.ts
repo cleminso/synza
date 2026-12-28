@@ -1,7 +1,10 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import { Effect } from "effect";
+import Stripe from "stripe";
 
 import { apiVersion, stripe } from "@synza/stripe";
+
+import { stripeProvider } from "#setup/provider.ts";
 
 import { stripeClient } from "../customer/client.ts";
 
@@ -14,16 +17,19 @@ const endpoint = {
   url: "https://private.example/secret",
 };
 
-function inspect(provider: ReturnType<typeof stripe>) {
+function inspect(provider: ReturnType<typeof stripeProvider>) {
   assert.isDefined(provider.diagnostics);
   return provider.diagnostics();
 }
 
 // @lat: [[cli#Commands]]
+// @lat: [[runtime#Integration configuration and lifecycle#Application configuration]]
 it.effect("reads the configured destination and reports only webhook evidence across pages", () =>
   Effect.gen(function* () {
     const requests: string[] = [];
+    const secretKey = "sk_test_diagnostics";
     const client = stripeClient((method, path, query, headers) => {
+      assert.isTrue(headers.get("authorization") === `Bearer ${secretKey}`);
       requests.push(`${method} ${path} ${headers.get("stripe-version")}`);
       if (path === "/v1/account") return Response.json({ id: config.account });
       if (path === "/v1/balance") return Response.json({ livemode: false });
@@ -35,7 +41,13 @@ it.effect("reads the configured destination and reports only webhook evidence ac
         has_more: true,
       });
     });
-    const provider = stripe({ ...config, client });
+    // Keep the SDK's authentication and request encoding. Replace only its Node transport.
+    const transport = client.getApiField("httpClient");
+    const request = vi
+      .spyOn(Object.getPrototypeOf(Stripe.createNodeHttpClient()), "makeRequest")
+      .mockImplementation(transport.makeRequest.bind(transport));
+    yield* Effect.addFinalizer(() => Effect.sync(() => request.mockRestore()));
+    const provider = stripe({ ...config, secretKey });
     assert.deepStrictEqual(requests, []);
     assert.deepStrictEqual(yield* inspect(provider), {
       "Stripe account": { status: "ok" },
@@ -63,7 +75,7 @@ it.effect("reports account and mode mismatches without listing webhooks", () =>
       if (path === "/v1/balance") return Response.json({ livemode: true });
       return Response.json({ data: [], has_more: false });
     });
-    assert.deepStrictEqual(yield* inspect(stripe({ ...config, client })), {
+    assert.deepStrictEqual(yield* inspect(stripeProvider({ ...config, client })), {
       "Stripe account": { status: "failed", detail: "account mismatch" },
       "Stripe mode": { status: "failed", detail: "mode mismatch" },
       "Stripe webhooks": { status: "unavailable", detail: "destination unverified" },
@@ -78,7 +90,7 @@ it.effect("keeps independent results when Stripe rejects reads and omits error d
       if (path === "/v1/balance") return Response.json({ livemode: true });
       return Response.json({ error: { message: config.webhookSecret } }, { status: 403 });
     });
-    assert.deepStrictEqual(yield* inspect(stripe({ ...config, client, livemode: true })), {
+    assert.deepStrictEqual(yield* inspect(stripeProvider({ ...config, client, livemode: true })), {
       "Stripe account": { status: "unavailable", detail: "request failed" },
       "Stripe mode": { status: "ok", detail: "live" },
       "Stripe webhooks": { status: "unavailable", detail: "destination unverified" },
@@ -89,7 +101,7 @@ it.effect("keeps independent results when Stripe rejects reads and omits error d
 it.effect("does not diagnose a mismatch from missing account or mode evidence", () =>
   Effect.gen(function* () {
     const client = stripeClient(() => Response.json({}, { status: 403 }));
-    assert.deepStrictEqual(yield* inspect(stripe({ ...config, client })), {
+    assert.deepStrictEqual(yield* inspect(stripeProvider({ ...config, client })), {
       "Stripe account": { status: "unavailable", detail: "invalid response" },
       "Stripe mode": { status: "unavailable", detail: "invalid response" },
       "Stripe webhooks": { status: "unavailable", detail: "destination unverified" },
@@ -104,7 +116,7 @@ it.effect("distinguishes a denied list request from missing registrations", () =
       if (path === "/v1/balance") return Response.json({ livemode: false });
       return Response.json({ error: { message: endpoint.url } }, { status: 403 });
     });
-    const checks = yield* inspect(stripe({ ...config, client }));
+    const checks = yield* inspect(stripeProvider({ ...config, client }));
     assert.deepStrictEqual(checks["Stripe webhooks"], {
       status: "unavailable",
       detail: "request failed",
@@ -121,7 +133,7 @@ it.effect("does not infer a mismatch or missing registration from malformed evid
         if (path === "/v1/balance") return Response.json({ livemode: false });
         return Response.json({ object: "list", data: [{}], has_more: false });
       });
-      const checks = yield* inspect(stripe({ ...config, client }));
+      const checks = yield* inspect(stripeProvider({ ...config, client }));
       assert.strictEqual(
         checks["Stripe account"].status,
         id === config.account ? "ok" : "unavailable",
@@ -146,7 +158,7 @@ it.effect.each(
       if (path === "/v1/balance") return Response.json({ livemode: false });
       return Response.json({ object: "list", data, has_more: false });
     });
-    const checks = yield* inspect(stripe({ ...config, client }));
+    const checks = yield* inspect(stripeProvider({ ...config, client }));
     assert.deepStrictEqual(checks["Stripe webhooks"], {
       status: "failed",
       detail: "no enabled endpoint with pinned version",

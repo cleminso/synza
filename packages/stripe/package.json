@@ -11,16 +11,15 @@
     "./schema": "./src/schema.ts"
   },
   "dependencies": {
+    "stripe": "catalog:",
     "synza": "workspace:*"
   },
   "devDependencies": {
     "effect": "catalog:",
-    "jazz-tools": "catalog:",
-    "stripe": "catalog:"
+    "jazz-tools": "catalog:"
   },
   "peerDependencies": {
     "effect": "catalog:",
-    "jazz-tools": "catalog:",
-    "stripe": "catalog:"
+    "jazz-tools": "catalog:"
   }
 }

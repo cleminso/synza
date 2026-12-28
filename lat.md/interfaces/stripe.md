@@ -39,7 +39,7 @@ Ordinary host-managed ingress uses one snapshot registration, configured signing
 
 The host owns credentials and registration. [[cli#Listener configuration]] does not change registered endpoints.
 
-Stripe credentials scope API access. The host owns correct database/client pairing; credential rotation within that pairing is supported. Synza does not independently detect pairing mistakes or require account/mode fields or verification reads solely for that purpose.
+Stripe credentials scope API access. The host pairs the store with the correct secret key, account and mode. Credential rotation within that pairing is supported. Synza does not independently detect pairing mistakes or add verification reads solely for that purpose.
 
 Ordinary provider work uses the configured Stripe client. Resource ownership, operation correlation, signed-event authentication and explicit test-only checks remain required. Synza manages billing resources, not merchant Stripe accounts.
 

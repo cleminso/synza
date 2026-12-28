@@ -2,13 +2,13 @@ import { assert, expect, expectTypeOf, it, vi } from "@effect/vitest";
 import { Effect, Exit, Fiber } from "effect";
 import { createJazz, memory } from "jazz-tools/backend";
 
-import { stripe } from "@synza/stripe";
 import { createSynza, SynzaError } from "synza";
 import { createSynzaClient } from "synza/client";
 import { createSynza as createEffect } from "synza/effect";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
+import { stripeProvider } from "#setup/provider.ts";
 
 import { free } from "../../../synza/test/customer/free.ts";
 import { setupPlanChange, usage } from "../api/checkout.ts";
@@ -26,7 +26,7 @@ function options(respond: Parameters<typeof stripeClient>[0]) {
   return {
     plans: [],
     storage: { type: "memory" },
-    provider: stripe({
+    provider: stripeProvider({
       client: stripeClient(respond),
       webhookSecret: "whsec_test",
       account: "acct_test",

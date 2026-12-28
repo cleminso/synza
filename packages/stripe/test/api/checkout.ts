@@ -2,13 +2,14 @@
 import { createJazz, memory } from "jazz-tools/backend";
 import type { JazzDb } from "jazz-tools/effect";
 
-import { apiVersion, stripe } from "@synza/stripe";
+import { apiVersion } from "@synza/stripe";
 import { createSynza } from "synza";
 import type { BillingEvent, SubscriptionSummary } from "synza";
 import { feature, plan } from "synza/catalog";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
+import { stripeProvider } from "#setup/provider.ts";
 
 import type { Catalog } from "../../../synza/src/catalog/versions.ts";
 import { createBillingContext } from "../../../synza/src/setup/context.ts";
@@ -315,7 +316,12 @@ function checkout() {
   });
   const options = {
     plans: [free, go],
-    provider: stripe({ client, webhookSecret: secret, account: "acct_test", livemode: false }),
+    provider: stripeProvider({
+      client,
+      webhookSecret: secret,
+      account: "acct_test",
+      livemode: false,
+    }),
     approvedReturnOrigins: [origin],
   } as const;
   const pay = () =>

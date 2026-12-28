@@ -4,13 +4,14 @@ import { createJazz, memory } from "jazz-tools/backend";
 import { Jazz, JazzError } from "jazz-tools/effect";
 import type { JazzDb } from "jazz-tools/effect";
 
-import { apiVersion, stripe } from "@synza/stripe";
+import { apiVersion } from "@synza/stripe";
 import { createSynza } from "synza";
 import { createSynza as createScopedSynza } from "synza/effect";
 
 import { catalogProvider } from "#catalog/publication.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };
+import { stripeProvider } from "#setup/provider.ts";
 import { webhookRequest } from "#webhook/events.ts";
 
 import { authorityClients } from "../../../synza/test/jazz/authority.ts";
@@ -322,7 +323,12 @@ it.effect("does not acknowledge a linked invoice payment as display-only", () =>
 // @lat: [[webhook#Handler execution]]
 it("keeps both accepted notifications when subsequent provider work fails", async () => {
   const jazz = createJazz({ app, permissions, store: memory() });
-  const provider = stripe({ client, account: "acct_one", livemode: false, webhookSecret: secret });
+  const provider = stripeProvider({
+    client,
+    account: "acct_one",
+    livemode: false,
+    webhookSecret: secret,
+  });
   const totals: bigint[] = [];
   const billing = createSynza({
     plans: [],
@@ -381,7 +387,12 @@ it("accepts before notification, waits for both handlers and isolates failures",
   const billing = createSynza({
     plans: [],
     storage: { type: "host", load: () => ({ jazz, app }) },
-    provider: stripe({ client, account: "acct_one", livemode: false, webhookSecret: secret }),
+    provider: stripeProvider({
+      client,
+      account: "acct_one",
+      livemode: false,
+      webhookSecret: secret,
+    }),
     on: {
       "invoice.updated": async ({ payload }) => {
         calls.push(structuredClone(payload));
@@ -464,7 +475,12 @@ it.effect(
       const billing = yield* createScopedSynza({
         plans: [],
         storage: { type: "host", load: () => ({ jazz, app }) },
-        provider: stripe({ client, account: "acct_one", livemode: false, webhookSecret: secret }),
+        provider: stripeProvider({
+          client,
+          account: "acct_one",
+          livemode: false,
+          webhookSecret: secret,
+        }),
         on: {
           "*": ({ event }) => {
             if (event.name === "invoice.updated") changes.push(event.payload.invoice.description);
