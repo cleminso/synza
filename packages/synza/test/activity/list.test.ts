@@ -2,7 +2,7 @@ import { assert, expectTypeOf, it } from "@effect/vitest";
 import { Effect } from "effect";
 
 import type { Activity, ActivityInput, ActivityKind, ActivityScope, BillingEvent } from "synza";
-import { plan } from "synza/catalog";
+import { plan } from "synza";
 import type { Activity as EffectActivity } from "synza/effect";
 
 import { listActivity } from "#activity/read.ts";

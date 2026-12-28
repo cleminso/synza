@@ -116,8 +116,7 @@ const config = billingConfig();
 
 function billingConfig(respond = '() => new Response("{}", { status: 403 })', scope?: string) {
   return `
-import { createSynza } from "synza";
-import { plan } from "synza/catalog";
+import { createSynza, plan } from "synza";
 import { stripeProvider } from ${JSON.stringify(join(import.meta.dirname, "../../stripe/src/setup/provider.ts"))};
 import { stripeClient } from ${JSON.stringify(join(import.meta.dirname, "../../stripe/test/customer/client.ts"))};
 const provider = stripeProvider({

@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 
-import { feature, plan } from "synza/catalog";
+import { feature, plan } from "synza";
 
 import { acceptVersion, prepareCatalog } from "#catalog/versions.ts";
 import { entitlementSummaries } from "#entitlement/allocations.ts";

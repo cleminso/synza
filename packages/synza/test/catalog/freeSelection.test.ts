@@ -2,7 +2,7 @@ import { assert, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { JazzError } from "jazz-tools/effect";
 
-import { feature, plan } from "synza/catalog";
+import { feature, plan } from "synza";
 
 import { findPriceMapping } from "#catalog/mappings.ts";
 import { selectFreeOffer, resolvePurchaseOffer } from "#catalog/offers.ts";

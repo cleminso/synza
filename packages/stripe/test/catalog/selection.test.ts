@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { Effect, Option, Predicate } from "effect";
 
-import { plan } from "synza/catalog";
+import { plan } from "synza";
 import type { BillingReads } from "synza/provider";
 
 import { readPriceMappings } from "#catalog/mappings.ts";

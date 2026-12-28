@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
 
-import { feature, plan } from "synza/catalog";
-import type { Plan } from "synza/catalog";
+import { feature, plan } from "synza";
+import type { Plan } from "synza";
 
 import { prepareCatalog } from "#catalog/versions.ts";
 

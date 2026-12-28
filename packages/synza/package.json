@@ -9,7 +9,6 @@
   "exports": {
     ".": "./src/index.ts",
     "./effect": "./src/effect.ts",
-    "./catalog": "./src/catalog/index.ts",
     "./client": "./src/api/client.ts",
     "./schema": "./src/jazz/schema.ts",
     "./provider": "./src/setup/provider.ts"

@@ -113,7 +113,7 @@ it.live("host scaffolding leaves Jazz, credentials and routes to the host", () =
     assert.include(read(cwd, "billing.ts"), 'secretKey: required("STRIPE_SECRET_KEY")');
     assert.notInclude(read(cwd, "billing.ts"), 'from "stripe"');
     assert.include(read(cwd, "billingClient.ts"), "import type { billing }");
-    assert.include(read(cwd, "catalog.ts"), "synza/catalog");
+    assert.include(read(cwd, "catalog.ts"), 'import { plan } from "synza";');
     assert.isFalse(existsSync(join(cwd, "data")));
     assert.isEmpty(install.mock.calls);
     assert.isEmpty(approve.mock.calls);

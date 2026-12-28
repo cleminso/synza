@@ -1,5 +1,6 @@
 /* Expose the Promise billing application and its public contracts. */
 export { createSynza, type Billing } from "./setup/createSynza.ts";
+export { feature, plan, validatePlans, type Plan } from "#catalog/declarations.ts";
 export type { CatalogPreview } from "#catalog/publication.ts";
 export { SynzaError, type SynzaErrorCode } from "./api/error.ts";
 export type { SynzaOptions } from "./setup/options.ts";

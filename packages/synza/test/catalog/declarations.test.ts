@@ -1,7 +1,7 @@
 import { expect, expectTypeOf, it } from "@effect/vitest";
 import { Schema } from "effect";
 
-import { feature, plan, validatePlans } from "synza/catalog";
+import { feature, plan, validatePlans } from "synza";
 
 const access = feature({ id: "access", kind: "boolean" });
 const credits = feature({ id: "credits", kind: "metered", unit: "credit" });

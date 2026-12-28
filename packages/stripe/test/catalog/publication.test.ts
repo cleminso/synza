@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { Effect, Redacted } from "effect";
 
-import { plan } from "synza/catalog";
+import { plan } from "synza";
 import { createSynza } from "synza/effect";
 import type { Catalog } from "synza/provider";
 

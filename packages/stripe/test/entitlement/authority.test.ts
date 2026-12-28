@@ -3,7 +3,7 @@ import { DateTime, Effect } from "effect";
 import { TestClock } from "effect/testing";
 import type { JazzDb } from "jazz-tools/effect";
 
-import { feature, plan } from "synza/catalog";
+import { feature, plan } from "synza";
 import { billingTransaction } from "synza/provider";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";

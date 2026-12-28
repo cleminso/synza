@@ -2,7 +2,7 @@ import { assert, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import type { JazzDb } from "jazz-tools/effect";
 
-import { feature, plan } from "synza/catalog";
+import { feature, plan } from "synza";
 
 import { acceptVersion, prepareCatalog } from "#catalog/versions.ts";
 import { getCustomer, listCustomers } from "#customer/read.ts";

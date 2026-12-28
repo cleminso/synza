@@ -3,9 +3,8 @@ import { createJazz, memory } from "jazz-tools/backend";
 import type { JazzDb } from "jazz-tools/effect";
 
 import { apiVersion } from "@synza/stripe";
-import { createSynza } from "synza";
+import { createSynza, feature, plan } from "synza";
 import type { BillingEvent, SubscriptionSummary } from "synza";
-import { feature, plan } from "synza/catalog";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };

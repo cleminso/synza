@@ -2,7 +2,7 @@ import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 
-import { plan } from "synza/catalog";
+import { plan } from "synza";
 
 import { acceptVersion, prepareCatalog } from "#catalog/versions.ts";
 import { getCustomer, listCustomers } from "#customer/read.ts";

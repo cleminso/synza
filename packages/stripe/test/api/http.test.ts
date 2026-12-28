@@ -3,8 +3,7 @@ import { expect, expectTypeOf, it, vi } from "vitest";
 
 import { apiVersion } from "@synza/stripe";
 import type { StripeAuthenticationAction } from "@synza/stripe";
-import { createSynza, SynzaError } from "synza";
-import { feature, plan } from "synza/catalog";
+import { createSynza, feature, plan, SynzaError } from "synza";
 import { createSynzaClient } from "synza/client";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";

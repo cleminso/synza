@@ -10,7 +10,7 @@ import { createJazz, memory } from "jazz-tools/backend";
 import { Jazz, JazzError, JazzWriteRejected } from "jazz-tools/effect";
 import type { JazzDb, JazzTransaction } from "jazz-tools/effect";
 
-import { feature, plan } from "synza/catalog";
+import { feature, plan } from "synza";
 import { createSynza } from "synza/effect";
 
 import { catalogProvider } from "#catalog/publication.ts";

@@ -5,8 +5,7 @@ import { createJazz, memory } from "jazz-tools/backend";
 import { JazzError } from "jazz-tools/effect";
 import { vi } from "vitest";
 
-import { createSynza } from "synza";
-import { plan } from "synza/catalog";
+import { createSynza, plan } from "synza";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";
 import permissions from "#jazz/bindings/jazz.permissions.json" with { type: "json" };

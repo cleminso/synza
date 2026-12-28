@@ -10,9 +10,8 @@ import { Jazz, JazzError, JazzWriteRejected } from "jazz-tools/effect";
 import { vi } from "vitest";
 
 import type { StripeAuthenticationAction } from "@synza/stripe";
-import { createSynza } from "synza";
+import { createSynza, plan } from "synza";
 import type { PaymentProvider } from "synza";
-import { plan } from "synza/catalog";
 import { createSynzaClient } from "synza/client";
 import { createSynza as createEffect } from "synza/effect";
 

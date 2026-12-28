@@ -3,8 +3,7 @@ import { Effect, Redacted } from "effect";
 import { afterEach, beforeEach, vi } from "vitest";
 
 import { apiVersion } from "@synza/stripe";
-import { createSynza } from "synza";
-import { plan } from "synza/catalog";
+import { createSynza, plan } from "synza";
 
 import { stripeProvider } from "#setup/provider.ts";
 

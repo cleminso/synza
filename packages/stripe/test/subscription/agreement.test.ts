@@ -4,7 +4,7 @@ import { TestClock } from "effect/testing";
 import { Jazz } from "jazz-tools/effect";
 import { expect } from "vitest";
 
-import { plan } from "synza/catalog";
+import { plan } from "synza";
 import { acceptEnd, acceptAgreement, admitEnd, billingTransaction } from "synza/provider";
 import type { AgreementFacts } from "synza/provider";
 

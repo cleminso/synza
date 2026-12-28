@@ -3,9 +3,8 @@ import { Effect, Exit, Result, Schema } from "effect";
 
 import { stripe } from "@synza/stripe";
 import type { StripeAuthenticationAction } from "@synza/stripe";
-import { createSynza } from "synza";
+import { createSynza, feature, plan } from "synza";
 import type { SynzaOptions } from "synza";
-import { feature, plan } from "synza/catalog";
 import { createSynza as createScopedSynza } from "synza/effect";
 
 import { resolveOptions } from "../../../synza/src/setup/options.ts";

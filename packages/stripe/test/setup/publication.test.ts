@@ -6,7 +6,7 @@ import { assert, it } from "@effect/vitest";
 import { Cause, Deferred, Effect, Exit, Fiber, Result } from "effect";
 import { createJazz, memory } from "jazz-tools/backend";
 
-import { plan } from "synza/catalog";
+import { plan } from "synza";
 import { publishCatalog } from "synza/effect";
 
 import { app } from "#jazz/bindings/jazz.generated.ts";

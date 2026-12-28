@@ -3,7 +3,7 @@ import { Deferred, Effect, Fiber, Redacted } from "effect";
 import { JazzError } from "jazz-tools/effect";
 import type { JazzDb } from "jazz-tools/effect";
 
-import { feature, plan } from "synza/catalog";
+import { feature, plan } from "synza";
 
 import { previewCatalog, syncCatalog } from "#catalog/publication.ts";
 import { acceptVersion, prepareCatalog } from "#catalog/versions.ts";

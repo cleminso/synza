@@ -4,7 +4,7 @@ import { TestClock } from "effect/testing";
 import { JazzError } from "jazz-tools/effect";
 import type { JazzDb } from "jazz-tools/effect";
 
-import { feature, plan } from "synza/catalog";
+import { feature, plan } from "synza";
 
 import { acceptVersion, prepareCatalog } from "#catalog/versions.ts";
 import { getCustomer } from "#customer/read.ts";

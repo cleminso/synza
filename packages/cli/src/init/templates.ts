@@ -50,7 +50,7 @@ export const billingClient = createSynzaClient${manual ? "" : "<typeof billing>"
 `;
 }
 
-export const catalog = `import { plan } from "synza/catalog";
+export const catalog = `import { plan } from "synza";
 
 export const plans = [plan({ id: "free", group: "base", default: true })] as const;
 `;

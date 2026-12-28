@@ -4,8 +4,8 @@ import { JazzError } from "jazz-tools/effect";
 import type { JazzDb } from "jazz-tools/effect";
 import type Stripe from "stripe";
 
-import { plan } from "synza/catalog";
-import type { Plan } from "synza/catalog";
+import { plan } from "synza";
+import type { Plan } from "synza";
 
 import { catalogProvider } from "#catalog/publication.ts";
 import { app } from "#jazz/bindings/jazz.generated.ts";

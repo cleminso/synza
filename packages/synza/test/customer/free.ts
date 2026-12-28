@@ -1,6 +1,6 @@
 import type { JazzDb } from "jazz-tools/effect";
 
-import { feature, plan } from "synza/catalog";
+import { feature, plan } from "synza";
 
 import type { Catalog } from "#catalog/versions.ts";
 import type { app } from "#jazz/bindings/jazz.generated.ts";

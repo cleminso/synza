@@ -4,7 +4,7 @@ import { JazzError } from "jazz-tools/effect";
 import type { JazzDb } from "jazz-tools/effect";
 import { vi } from "vitest";
 
-import { feature, plan } from "synza/catalog";
+import { feature, plan } from "synza";
 import { AcceptanceUnknown } from "synza/provider";
 
 import { createAndBind, customerProvider, syncCustomer } from "#customer/provider.ts";

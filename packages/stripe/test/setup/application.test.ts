@@ -3,9 +3,8 @@ import { Effect } from "effect";
 import { createJazz, memory } from "jazz-tools/backend";
 
 import { apiVersion } from "@synza/stripe";
-import { createSynza, SynzaError } from "synza";
+import { createSynza, feature, plan, SynzaError } from "synza";
 import type { SubscriptionSummary } from "synza";
-import { feature, plan } from "synza/catalog";
 import { createSynza as createEffect } from "synza/effect";
 import type { SubscriptionSummary as EffectSummary } from "synza/effect";
 

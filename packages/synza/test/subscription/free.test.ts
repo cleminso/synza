@@ -3,8 +3,8 @@ import { Effect, Option } from "effect";
 import { TestClock } from "effect/testing";
 import type { JazzDb } from "jazz-tools/effect";
 
-import { feature, plan } from "synza/catalog";
-import type { Plan } from "synza/catalog";
+import { feature, plan } from "synza";
+import type { Plan } from "synza";
 
 import { acceptVersion, prepareCatalog } from "#catalog/versions.ts";
 import { check, report } from "#entitlement/usage.ts";
