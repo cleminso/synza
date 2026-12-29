@@ -1,4 +1,148 @@
 /* Use the default Fumadocs theme. */
 @import "tailwindcss";
-@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/black.css";
 @import "fumadocs-ui/css/preset.css";
+
+@theme {
+  --font-sans: var(--font-geist-sans), system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --color-fd-background: white;
+}
+
+.prose h2 {
+  @apply text-xl font-medium tracking-tight;
+  margin-block: 2rem 1rem;
+}
+
+.fd-step::before {
+  border-radius: 3px;
+}
+
+[data-search-full],
+[data-search-full] kbd {
+  border-radius: 3px;
+}
+
+#nd-subnav > button > svg {
+  @apply size-4 bg-transparent p-0;
+}
+
+#nd-sidebar div:has(> [data-theme-toggle]) {
+  border: none;
+  background: transparent;
+}
+
+#nd-sidebar [data-theme-toggle] {
+  border: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mobile-menu-panel {
+    transition: opacity 150ms ease-out;
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
+
+  #nd-sidebar-mobile > button:focus-visible + .mobile-menu-panel {
+    transition: none;
+  }
+}
+
+html:not(.dark) #nd-subnav [data-theme-toggle] svg:last-child,
+.dark #nd-subnav [data-theme-toggle] svg:first-child {
+  display: none;
+}
+
+html:has(#nd-sidebar-mobile) {
+  overflow: hidden;
+}
+
+#nd-subnav:has(#nd-sidebar-mobile) ~ * {
+  visibility: hidden;
+}
+
+#nd-sidebar-mobile {
+  p:first-child {
+    margin-block-start: 0;
+  }
+
+  a[data-active] {
+    @apply flex items-center gap-2 px-2 text-fd-muted-foreground;
+  }
+
+  a[aria-current="page"] {
+    color: var(--color-fd-primary);
+  }
+}
+
+:is(#nd-sidebar, #nd-sidebar-mobile) {
+  background-color: var(--color-fd-background);
+
+  p {
+    @apply text-fd-muted-foreground uppercase tracking-wide;
+    font-size: 0.6875rem;
+  }
+
+  a[data-active][href^="/docs"] {
+    @apply text-[0.815rem] leading-5;
+    padding-block: 0.25rem;
+    border-radius: 3px;
+  }
+
+  a[aria-current="page"] {
+    @apply bg-fd-primary/5;
+  }
+
+  a[data-active][href^="/docs"] svg {
+    @apply size-3.5;
+  }
+}
+
+.prose table {
+  @apply text-sm;
+}
+
+.prose table,
+figure.shiki,
+[role="tabpanel"]:has(> figure.shiki:only-child),
+div:has(> [role="tabpanel"] > figure.shiki:only-child) {
+  border-radius: 3px;
+}
+
+.prose div:has(> [role="tablist"]),
+.prose [role="tabpanel"] {
+  border-radius: 3px;
+}
+
+.prose [style*="--callout-color"] {
+  border-radius: 3px;
+
+  > svg {
+    display: none;
+  }
+}
+
+.dark figure.shiki,
+.dark div:has(> [role="tabpanel"] > figure.shiki:only-child) {
+  background-color: var(--color-fd-background);
+  border-color: oklch(100% 0 none / 6%);
+}
+
+.dark figure.shiki > div:first-child {
+  border-color: inherit;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  figure.shiki:not(:hover):not(:focus-within)
+    button[aria-live="polite"]:not([data-checked]) {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  figure.shiki button[aria-live="polite"] {
+    transition: opacity 150ms ease-out;
+  }
+}

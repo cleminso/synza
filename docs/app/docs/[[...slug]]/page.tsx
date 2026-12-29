@@ -16,8 +16,8 @@ export default async function Page({ params }: PageProps<"/docs/[[...slug]]">) {
   const { body: Content, title, toc } = page.data;
   return (
     <DocsPage toc={toc}>
-      <DocsTitle>{title}</DocsTitle>
-      <DocsBody>
+      <DocsTitle className="text-3xl tracking-tight">{title}</DocsTitle>
+      <DocsBody className="text-sm/6 text-fd-foreground/80">
         <Content components={components} />
       </DocsBody>
     </DocsPage>
