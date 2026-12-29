@@ -1,0 +1,387 @@
+---
+title: Installation
+description: Learn how to install and set up billing in your app.
+---
+
+import { Step, Steps } from "fumadocs-ui/components/steps";
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+
+<Steps>
+<Step>
+
+### Install the package
+
+Let's start by adding Synza to your project:
+
+<Tabs items={["pnpm", "npm"]}>
+<Tab value="pnpm">
+
+```bash
+pnpm install synza
+```
+
+</Tab>
+<Tab value="npm">
+
+```bash
+npm install synza
+```
+
+</Tab>
+</Tabs>
+
+</Step>
+<Step>
+
+### Create Server instance
+
+Create a file named `billing.ts` in one of these locations:
+
+- Project root
+- `lib/`
+- `server/`
+- `utils/`
+
+You can also use `src/` or nest any of these folders under it, for example `src/lib/billing.ts`.
+
+In this file, import `createSynza` and export your billing instance as `billing`.
+
+```ts title="src/billing.ts"
+import { createSynza } from "synza";
+
+export const billing = createSynza({
+  // ...
+});
+```
+
+</Step>
+<Step>
+
+### Configure Stripe
+
+Synza uses Stripe to collect payments and manage subscriptions. The Stripe integration includes the SDK:
+
+<Tabs items={["pnpm", "npm"]}>
+<Tab value="pnpm">
+
+```bash
+pnpm install @synza/stripe
+```
+
+</Tab>
+<Tab value="npm">
+
+```bash
+npm install @synza/stripe
+```
+
+</Tab>
+</Tabs>
+
+For test mode, pass a Stripe test secret key to `stripe()` and set `livemode` to `false`.
+Use your Stripe endpoint's signing secret for `webhookSecret` so Synza can verify incoming webhooks.
+
+```ts title="src/billing.ts"
+import { stripe } from "@synza/stripe";
+
+export const billing = createSynza({
+  // ...
+  provider: stripe({
+    account: process.env.STRIPE_ACCOUNT_ID!,
+    secretKey: process.env.STRIPE_SECRET_KEY!,
+    webhookSecret: process.env.STRIPE_WEBHOOK_SECRET!,
+    livemode: false,
+  }),
+});
+```
+
+</Step>
+<Step>
+
+### Configure database
+
+You can store billing data in SQLite, connect to a remote Jazz instance, or use your app's existing Jazz backend.
+
+Synza uses [Jazz-tools](https://jazz.tools) to store user data.
+
+<Tabs items={["SQLite", "Remote Jazz", "Existing Jazz backend"]}>
+<Tab value="SQLite">
+
+Use SQLite if your server has persistent local storage. Set `path` to the directory where Synza should store your billing data.
+
+```ts title="src/billing.ts"
+export const billing = createSynza({
+  // ...
+  storage: { type: "sqlite", path: "./data/billing" },
+});
+```
+
+</Tab>
+<Tab value="Remote Jazz">
+
+Use Remote if your Jazz database runs on a separate server.
+
+```ts title="src/billing.ts"
+export const billing = createSynza({
+  // ...
+  storage: {
+    type: "remote",
+    url: process.env.JAZZ_URL!,
+    appId: process.env.JAZZ_APP_ID!,
+    secret: process.env.JAZZ_SECRET!,
+  },
+});
+```
+
+</Tab>
+<Tab value="Existing Jazz backend">
+
+If your app already uses Jazz, you can store billing data in the same database. Synza adds tables prefixed with `synza_`.
+
+Add Synza's tables and permissions to your existing `schema.ts`:
+
+```ts title="src/schema.ts"
+import { schema as s } from "jazz-tools";
+import { tables as billingTables, permissions as billingPermissions } from "@synza/stripe/schema";
+
+export const schema = s.defineSchema({
+  // Your existing tables
+  ...billingTables,
+});
+
+export const permissions = schema.definePermissions({
+  // Your existing permissions
+  ...billingPermissions,
+});
+```
+
+Run this command to record the schema change:
+
+```bash
+npx jazz-tools migrations create --name add-synza
+```
+
+Then regenerate your Jazz bindings:
+
+```bash
+npx jazz-tools generate
+```
+
+Pass your existing Jazz backend and the generated app to Synza. In this example, `src/jazz.ts` exports your backend as `jazz`, and Jazz generates `app` in `src/jazz.generated.ts`.
+
+```ts title="src/billing.ts"
+export const billing = createSynza({
+  // ...
+  storage: {
+    type: "host",
+    async load() {
+      const { jazz } = await import("./jazz");
+      const { app } = await import("./jazz.generated");
+      return { jazz, app };
+    },
+  },
+});
+```
+
+</Tab>
+</Tabs>
+
+</Step>
+<Step>
+
+### Mount request handler
+
+Synza uses one route for client requests and Stripe webhooks. Set `basePath` to the path you want to use:
+
+```ts title="src/billing.ts"
+export const billing = createSynza({
+  // ...
+  basePath: "/api/synza",
+});
+```
+
+Create a catch-all route for `/api/synza/*` in your framework. Pass the original request to `billing.handler` without reading the body or changing the path.
+
+In Stripe, set the webhook endpoint to `https://example.com/api/synza/webhook`. Replace `example.com` with your server's domain.
+
+The examples use `@/billing` for `src/billing.ts`. Adjust the import to match your project.
+
+<Tabs items={["Next.js", "TanStack Start", "Hono", "Effect", "Other"]}>
+<Tab value="Next.js">
+
+In the App Router, create a route handler:
+
+```ts title="src/app/api/synza/[...all]/route.ts"
+import { billing } from "@/billing";
+
+export const POST = billing.handler;
+```
+
+</Tab>
+<Tab value="TanStack Start">
+
+```ts title="src/routes/api/synza/$.ts"
+import { createFileRoute } from "@tanstack/react-router";
+import { billing } from "@/billing";
+
+export const Route = createFileRoute("/api/synza/$")({
+  server: {
+    handlers: {
+      POST: ({ request }) => billing.handler(request),
+    },
+  },
+});
+```
+
+</Tab>
+<Tab value="Hono">
+
+```ts title="src/server.ts"
+import { Hono } from "hono";
+import { billing } from "@/billing";
+
+const app = new Hono();
+
+app.post("/api/synza/*", (c) => billing.handler(c.req.raw));
+
+export default app;
+```
+
+</Tab>
+<Tab value="Effect">
+
+In Effect 4, use `HttpEffect.fromWebHandler` to add Synza to your HTTP router.
+
+```ts title="src/server.ts"
+import { HttpEffect, HttpRouter } from "effect/http";
+import { billing } from "@/billing";
+
+export const BillingRoutes = HttpRouter.add(
+  "POST",
+  "/api/synza/*",
+  HttpEffect.fromWebHandler(billing.handler),
+);
+```
+
+Include `BillingRoutes` in the routes you pass to `HttpRouter.serve`.
+
+</Tab>
+<Tab value="Other">
+
+If your framework uses the Web `Request` and `Response` APIs, register this function for `POST /api/synza/*`:
+
+```ts title="src/server.ts"
+import { billing } from "@/billing";
+
+export function handleBilling(request: Request) {
+  return billing.handler(request);
+}
+```
+
+</Tab>
+</Tabs>
+
+</Step>
+<Step>
+
+### Create Client Instance
+
+The client-side library lets you interact with your billing server from any JavaScript framework.
+
+Create `billingClient.ts` and import `createSynzaClient` from `synza/client`.
+
+Set `baseURL` to the same path as `basePath` on the server.
+
+```ts title="src/billingClient.ts"
+import { createSynzaClient } from "synza/client";
+import type { billing } from "@/billing";
+
+export const billingClient = createSynzaClient<typeof billing>({
+  baseURL: "/api/synza",
+});
+```
+
+To authenticate incoming requests, add `identify` option to your Server instance.
+For example, if you're using Better Auth:
+
+```ts title="src/billing.ts"
+import { auth } from "@/auth";
+
+export const billing = createSynza({
+  // ...
+  async identify({ request }) {
+    const session = await auth.api.getSession({
+      headers: request.headers,
+    });
+
+    if (!session) return null;
+
+    return {
+      id: session.user.id,
+      email: session.user.email,
+      name: session.user.name,
+    };
+  },
+});
+```
+
+</Step>
+<Step>
+
+### Define your plans and features
+
+Create `catalog.ts` next to `billing.ts` and define your plans and features.
+
+```ts title="src/catalog.ts"
+import { feature, plan } from "synza";
+
+const credits = feature({ id: "credits", kind: "metered", unit: "credit" });
+const premiumModels = feature({ id: "premium_models", kind: "boolean" });
+
+export const free = plan({
+  id: "free",
+  group: "base",
+  default: true,
+  includes: [credits({ limit: 100, reset: "day" })],
+});
+
+export const go = plan({
+  id: "go",
+  group: "base",
+  includes: [premiumModels(), credits({ limit: 1_000, reset: "month" })],
+  prices: [{ amount: 10, interval: "month" }],
+});
+```
+
+Pass your plans to `createSynza`:
+
+```ts title="src/billing.ts"
+import { free, go } from "./catalog";
+
+export const billing = createSynza({
+  // ...
+  plans: [free, go],
+});
+```
+
+See [Plans & Features](/docs/plans-and-features) to add more plans, set usage limits, and offer multiple billing cycles.
+
+</Step>
+<Step>
+
+### Push your changes
+
+Synza includes a CLI tool to keep your database in sync with your configuration.
+
+```bash
+npx @synza/cli push
+```
+
+If you use SQLite, run this command before starting your application.
+
+Confirm the database changes, then review your plans. When you approve the preview, Synza publishes your catalog and creates any missing Stripe products and prices.
+
+Use `--preview` to skip publication. The CLI still applies database changes.
+
+</Step>
+</Steps>

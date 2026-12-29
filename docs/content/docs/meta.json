@@ -1,0 +1,11 @@
+{
+  "root": true,
+  "pages": [
+    "---Get Started---",
+    "installation",
+    "---Concepts---",
+    "plans-and-features",
+    "customers",
+    "subscriptions"
+  ]
+}

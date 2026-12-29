@@ -1,0 +1,207 @@
+---
+title: Subscriptions
+description: Start a subscription, change plans or billing cycles, and manage renewal.
+---
+
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+
+Use `subscribe()` to start a subscription or change plans. Use `cancel()` to stop renewal and `resume()` to remove a scheduled change or cancellation.
+
+<Tabs items={["Server", "Client"]}>
+<Tab value="Server">
+
+```ts
+const result = await billing.subscribe({
+  customerId: "user_123",
+  planId: "go",
+  interval: "month",
+  successUrl: "https://myapp.com/billing/success",
+  cancelUrl: "https://myapp.com/billing",
+});
+
+if (result.paymentUrl) {
+  // Redirect the customer to result.paymentUrl.
+}
+```
+
+</Tab>
+<Tab value="Client">
+
+```ts
+const result = await billingClient.subscribe({
+  planId: "go",
+  interval: "month",
+  successUrl: "/billing/success",
+  cancelUrl: "/billing",
+});
+
+if (result.paymentUrl) {
+  window.location.href = result.paymentUrl;
+}
+```
+
+</Tab>
+</Tabs>
+
+## New subscriptions
+
+- **Free plan:** Synza records the plan and grants access immediately. It does not call Stripe.
+- **Paid plan with a payment method:** Synza creates the subscription directly through Stripe when possible. Otherwise, it returns a `paymentUrl` for Checkout.
+- **Paid plan without a payment method:** Synza returns a `paymentUrl`. Redirect the customer to Stripe Checkout.
+
+To always use Checkout for a new paid subscription, set `forceCheckout: true`. Provide both [return URLs](#return-url-security) whenever Synza can use Checkout.
+
+If the customer already has a free plan in the same group, they keep it until the paid plan starts.
+
+## Result shape
+
+`result.status` tells you how Synza handled the request.
+
+| Status                 | Meaning                                                                            |
+| ---------------------- | ---------------------------------------------------------------------------------- |
+| `accepted`             | Synza confirmed the request. This includes requests that need no change.           |
+| `scheduled`            | Synza scheduled a change or cancellation.                                          |
+| `interaction_required` | The customer must complete a payment step.                                         |
+| `pending`              | Synza has not confirmed the outcome. The customer has no payment step to complete. |
+
+For `interaction_required`, check which field has a value:
+
+- `paymentUrl`: Redirect the customer to Stripe Checkout or a hosted invoice.
+- `requiredAction`: Set when the payment requires additional authentication, such as 3D Secure.
+
+The result can include an `invoice` summary with a hosted URL. A redirect or successful authentication does not confirm access. Check the customer's access before you enable paid features.
+
+## Upgrades
+
+The upgrade and billing cycle examples use the catalog from [Plans & Features](/docs/plans-and-features).
+
+Moving to a higher-priced plan in the same group and billing cycle is an upgrade. Synza switches plans as soon as Stripe confirms the change and payment.
+
+Stripe credits the unused portion of the current billing period and charges for a full period on the new plan.
+
+```ts
+await billingClient.subscribe({ planId: "go_plus", interval: "month" });
+```
+
+## Downgrades
+
+Moving to a lower-priced plan in the same group and billing cycle is a downgrade. The current plan stays active until the end of the billing period. Synza schedules the new plan to start at that point.
+
+The same rule applies when switching to a plan at the same price.
+
+```ts
+await billingClient.subscribe({ planId: "go", interval: "month" });
+```
+
+## Change billing cycle
+
+The new cycle starts at the end of the current billing period. This also applies if you switch to a higher-priced plan and change the cycle in the same request.
+
+To switch from monthly to quarterly billing, set `interval` to `"month"` and `intervalCount` to `3`.
+
+```ts
+await billingClient.subscribe({
+  planId: "go",
+  interval: "month",
+  intervalCount: 3,
+});
+```
+
+<Callout type="info">
+  To change currency, cancel the subscription and wait for it to end. Then start a new subscription
+  in the new currency.
+</Callout>
+
+## Cancel a subscription
+
+Call `cancel()` with the current paid plan ID to stop renewal.
+
+```ts
+await billingClient.cancel({ planId: "go" });
+```
+
+Cancellation does not remove access immediately. When the paid subscription ends, Synza uses the group's default free plan if one exists and you did not select a free plan.
+
+## Cancel to free
+
+To specify which free plan follows the paid subscription, select the free plan in the same group. You do not need to call `cancel()` first.
+
+```ts
+await billingClient.subscribe({ planId: "free" });
+```
+
+Synza activates the selected free plan when the paid subscription ends. The free plan does not need to be the default.
+
+## Resume
+
+Call `resume()` with the **current** paid plan ID to keep the current plan and billing cycle. This removes a scheduled cancellation, plan change, or cycle change.
+
+```ts
+await billingClient.resume({ planId: "go" });
+```
+
+If the subscription has ended, use `subscribe()` to start a new one.
+
+## No-op
+
+If the customer already has the requested plan and cycle with no pending changes, `subscribe()` returns `accepted` without a new charge.
+
+If a cancellation or change is scheduled, selecting the current plan and cycle returns `CONFLICT`. Use `resume()` to remove the scheduled cancellation or change.
+
+## Change scheduled target
+
+If a downgrade is already scheduled, call `subscribe()` with a different plan or billing cycle to replace the scheduled change.
+
+```ts
+await billingClient.subscribe({ planId: "go", interval: "year" });
+```
+
+To upgrade immediately instead, call `resume()` first.
+
+## Behavior summary
+
+| Scenario                                             | Behavior                                |
+| ---------------------------------------------------- | --------------------------------------- |
+| New subscription (free)                              | Activates immediately                   |
+| New subscription (paid, eligible for direct payment) | Creates subscription directly           |
+| New subscription (paid, Checkout required)           | Returns `paymentUrl` for Checkout       |
+| Upgrade (higher price, same cycle)                   | Switches after payment confirmation     |
+| Downgrade (lower price, same cycle)                  | Scheduled for period end                |
+| Switch to an equal-priced plan                       | Scheduled for period end                |
+| Change billing cycle                                 | Scheduled for period end                |
+| Cancel subscription                                  | Stops renewal                           |
+| Cancel to free                                       | Scheduled for period end                |
+| Resume subscription                                  | Clears scheduled change or cancellation |
+| Re-subscribe to current plan and cycle (no changes)  | No-op                                   |
+
+## Input fields
+
+`subscribe()` accepts the following fields:
+
+| Field           | Required                               | Description                                                                     |
+| --------------- | -------------------------------------- | ------------------------------------------------------------------------------- |
+| `planId`        | Yes                                    | ID of the plan to select.                                                       |
+| `customerId`    | Server only                            | ID of an existing customer. On the client, Synza uses `identify` to get the ID. |
+| `interval`      | For plans with multiple billing cycles | `"month"` or `"year"`.                                                          |
+| `intervalCount` | For cycles longer than one interval    | Number of intervals per charge. Defaults to `1`.                                |
+| `successUrl`    | For Checkout                           | Where Stripe redirects the customer after Checkout.                             |
+| `cancelUrl`     | For Checkout                           | Where Stripe redirects the customer if they leave Checkout.                     |
+| `forceCheckout` | No                                     | Use Checkout for a new paid subscription. Defaults to `false`.                  |
+
+For free plans, omit `interval`, `intervalCount`, and `forceCheckout`. For `cancel()` and `resume()`, pass only the current paid `planId` and, on the server, `customerId`.
+
+## Return URL security
+
+Add the frontend origin to `approvedReturnOrigins` in `createSynza`. To use paths such as `/billing/success`, also set `returnUrlBase`.
+
+```ts title="src/billing.ts"
+export const billing = createSynza({
+  // ...your existing options
+  returnUrlBase: "https://myapp.com",
+  approvedReturnOrigins: ["https://myapp.com"],
+});
+```
+
+Synza resolves paths against `returnUrlBase`, not the browser or API origin. Without a base, use absolute URLs.
+
+Both server and client calls require an approved destination. Use HTTPS. Synza accepts HTTP only for local development on a loopback address such as `localhost`.

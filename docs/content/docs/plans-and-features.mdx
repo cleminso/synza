@@ -1,0 +1,182 @@
+---
+title: Plans & Features
+description: Learn how to define features, group plans, and set prices for subscriptions and one-time purchases.
+---
+
+Features define what customers can access and how much they can use. Plans bundle features into subscriptions or one-time purchases.
+
+Let's build a subscription offering inspired by [OpenCode](https://opencode.ai/console/go).
+
+## Define features
+
+You can define a feature once and reuse it across multiple plans. Synza supports two types of features:
+
+- **Boolean** features grant access to something, such as premium models.
+- **Metered** features track usage against a limit, such as the number of credits a customer can spend.
+
+Import `feature` and `plan` from `synza`. Give each feature an `id` and a `kind`. For metered features, use `unit` to specify what you measure.
+
+```ts title="src/catalog.ts"
+import { feature, plan } from "synza";
+
+const premiumModels = feature({
+  id: "premium_models",
+  kind: "boolean",
+});
+
+const credits = feature({
+  id: "credits",
+  kind: "metered",
+  unit: "credit",
+});
+```
+
+Plan and feature IDs must contain 1 to 64 characters. Use lowercase letters, digits, hyphens, or underscores.
+
+## Include features in plans
+
+To include a feature in a plan, call it inside the plan's `includes` array. Boolean features take no arguments:
+
+```ts
+premiumModels();
+```
+
+For a metered feature, set the `limit` on each plan. Free and recurring plans also need a `reset` interval: `day`, `week`, `month`, or `year`.
+
+```ts
+credits({ limit: 1_000, reset: "month" });
+```
+
+For a one-time purchase, omit `reset`. Purchased credits do not reset or expire.
+
+## Define plans
+
+Give each plan a unique `id`. Use `includes` to choose its features and `prices` to set how much customers pay.
+
+In this example, Free includes 100 credits per day. Go and Go Plus both include premium models, but they offer different monthly credit limits.
+
+```ts title="src/catalog.ts"
+export const free = plan({
+  id: "free",
+  group: "base",
+  default: true,
+  includes: [credits({ limit: 100, reset: "day" })],
+});
+
+export const go = plan({
+  id: "go",
+  group: "base",
+  includes: [premiumModels(), credits({ limit: 1_000, reset: "month" })],
+  prices: [
+    { amount: 10, interval: "month" },
+    { amount: 28.5, interval: "month", intervalCount: 3 },
+    { amount: 55.5, interval: "month", intervalCount: 6 },
+    { amount: 108, interval: "year" },
+  ],
+});
+
+export const goPlus = plan({
+  id: "go_plus",
+  group: "base",
+  includes: [premiumModels(), credits({ limit: 4_000, reset: "month" })],
+  prices: [
+    { amount: 40, interval: "month" },
+    { amount: 114, interval: "month", intervalCount: 3 },
+    { amount: 222, interval: "month", intervalCount: 6 },
+    { amount: 432, interval: "year" },
+  ],
+});
+```
+
+### Plan groups
+
+Groups let you organize plans that customers can switch between. A customer can have only one active subscription per group.
+
+For example, you can use:
+
+- A `base` group for Free, Go, and Go Plus plans.
+- A `storage` group for additional storage plans.
+
+Customers can subscribe to plans from different groups at the same time.
+
+Groups are optional. However, if you set `default: true`, the plan must be free and belong to a group. Each group can have only one free plan.
+
+### Default plans
+
+Set `default: true` to subscribe new customers to a free plan automatically. In the example above, Synza creates a Free subscription when you create a customer, as long as you've published the plan.
+
+Publishing a default plan does not change existing customers' subscriptions. When Synza confirms that a paid subscription has ended, it assigns the group's published default if no free plan is already scheduled. Scheduling a cancellation alone does not switch the customer to Free.
+
+## Pricing
+
+Omit `prices` for a free plan. For a paid plan, set `amount` in your billing currency. Synza uses USD by default, so `amount: 10` means $10, not 10 cents.
+
+### Recurring prices
+
+Use `interval` to bill monthly or yearly. To bill every three months, set `interval: "month"` and `intervalCount: 3`.
+
+Each price covers the full billing cycle. If a plan has multiple prices, the customer must choose a cycle when they subscribe.
+
+| Billing cycle  |     Go | Go Plus | Savings over monthly billing |
+| -------------- | -----: | ------: | ---------------------------: |
+| Monthly        |    $10 |     $40 |                           0% |
+| Every 3 months | $28.50 |    $114 |                           5% |
+| Every 6 months | $55.50 |    $222 |                         7.5% |
+| Yearly         |   $108 |    $432 |                          10% |
+
+The billing cycle does not control when credits reset. A customer who pays $108 a year for Go still gets 1,000 credits each month.
+
+### One-time prices
+
+To sell a credit pack, set a single price and omit `interval`. Customers can buy the pack without changing their subscription.
+
+```ts title="src/catalog.ts"
+export const creditPack = plan({
+  id: "credit_pack",
+  prices: [{ amount: 10 }],
+  includes: [credits({ limit: 1_000 })],
+});
+```
+
+## Pass the catalog to Synza
+
+Export your plans as a single array. Use `as const` to preserve the plan IDs in TypeScript.
+
+```ts title="src/catalog.ts"
+export const plans = [free, go, goPlus, creditPack] as const;
+```
+
+Import `plans` in `billing.ts` and pass it to `createSynza`. This example uses SQLite and Stripe in test mode.
+
+```ts title="src/billing.ts"
+import { stripe } from "@synza/stripe";
+import { createSynza } from "synza";
+import { plans } from "./catalog";
+
+export const billing = createSynza({
+  plans,
+  basePath: "/api/synza",
+  storage: { type: "sqlite", path: "./data/billing" },
+  provider: stripe({
+    secretKey: process.env.STRIPE_SECRET_KEY!,
+    account: process.env.STRIPE_ACCOUNT_ID!,
+    webhookSecret: process.env.STRIPE_WEBHOOK_SECRET!,
+    livemode: false,
+  }),
+});
+```
+
+After you change your plans or features, [publish your catalog](/docs/installation#push-your-changes).
+
+## Type inference
+
+Synza infers plan and feature IDs from `plans`. For example, your editor suggests `credits` and `premium_models` when you enter a `featureId` in `billing.check()`.
+
+You can also use the inferred IDs in your own code:
+
+```ts title="src/catalog.ts"
+export type PlanId = (typeof plans)[number]["id"];
+export type FeatureId = (typeof plans)[number]["includes"][number]["id"];
+```
+
+If a function takes a `PlanId`, TypeScript accepts `"go_plus"` and rejects `"pro"` because the catalog has no plan with that ID.
