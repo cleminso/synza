@@ -307,7 +307,7 @@ it("rejects mismatches and denied destinations before setup", async () => {
   const frontend = "https://app.example";
   const billing = createSynza({
     ...config,
-    approvedRequestOrigins: [frontend],
+    trustedRequestOrigins: [frontend],
     identify: () => customer,
   });
   try {
@@ -332,7 +332,7 @@ it("keeps setup for an unknown Purchase Plan", async () => {
   const billing = createSynza({
     ...config,
     plans: [free],
-    approvedRequestOrigins: [frontend],
+    trustedRequestOrigins: [frontend],
     identify,
     on: { "customer.updated": updated },
   });

@@ -3,7 +3,7 @@ import { Data, Effect, Option, Schema } from "effect";
 
 export interface Destinations {
   readonly returnUrlBase?: string;
-  readonly approvedReturnOrigins: readonly string[];
+  readonly trustedReturnOrigins: readonly string[];
 }
 
 export interface CheckoutDestinations {
@@ -40,7 +40,7 @@ export const approve = Effect.fnUntraced(function* (
 ) {
   const url = parseDestination(value, policy.returnUrlBase);
   if (typeof url === "string") return yield* new InvalidDestination({ reason: url, field });
-  if (!policy.approvedReturnOrigins.includes(url.origin))
+  if (!policy.trustedReturnOrigins.includes(url.origin))
     return yield* new ReturnOriginDenied({ field, origin: url.origin });
   return url.href;
 });

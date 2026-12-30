@@ -321,7 +321,7 @@ function checkout() {
       account: "acct_test",
       livemode: false,
     }),
-    approvedReturnOrigins: [origin],
+    trustedReturnOrigins: [origin],
   } as const;
   const pay = () =>
     Object.assign(session, {

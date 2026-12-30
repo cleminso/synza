@@ -55,21 +55,21 @@ export function resolveOptions(input: unknown) {
     plans,
     basePath = "/synza",
     currency = "usd",
-    approvedReturnOrigins = [],
-    approvedRequestOrigins = [],
+    trustedReturnOrigins = [],
+    trustedRequestOrigins = [],
     ...options
   } = result.success;
   // @lat: [[billingApi#Return destinations]]
   if (options.returnUrlBase !== undefined) {
     const origin = destinationOrigin(options.returnUrlBase);
-    if (!origin || !approvedReturnOrigins.includes(origin))
+    if (!origin || !trustedReturnOrigins.includes(origin))
       throw new InvalidConfiguration("returnUrlBase");
   }
   const catalog = preparePlans(plans, (id, price) => options.provider.validatePrice(id, price));
   const resultOptions = {
     ...options,
-    approvedReturnOrigins,
-    approvedRequestOrigins,
+    trustedReturnOrigins,
+    trustedRequestOrigins,
     plans: catalog,
     currency,
     basePath: basePath.replace(/\/+$/, "") || "/",
@@ -136,11 +136,11 @@ const Configuration = Schema.Struct({
   identify: Schema.optional(
     Schema.declare((value): value is Identify => typeof value === "function"),
   ),
-  approvedRequestOrigins: Schema.optional(origins),
+  trustedRequestOrigins: Schema.optional(origins),
   storage: Storage,
   // @lat: [[billingApi#Return destinations]]
   returnUrlBase: Schema.optional(Schema.String),
-  approvedReturnOrigins: Schema.optional(origins),
+  trustedReturnOrigins: Schema.optional(origins),
   currency: Schema.optional(Schema.Literals(["usd", "eur"])),
   basePath: Schema.optional(
     Schema.String.check(
@@ -161,8 +161,8 @@ export type ActionOf<O extends SynzaOptions> =
 export interface ResolvedOptions<Options extends SynzaOptions = SynzaOptions> extends SynzaOptions {
   readonly provider: PaymentProvider<ActionOf<Options>>;
   readonly plans: DecodedPlans<Options["plans"]>;
-  readonly approvedRequestOrigins: readonly string[];
-  readonly approvedReturnOrigins: readonly string[];
+  readonly trustedRequestOrigins: readonly string[];
+  readonly trustedReturnOrigins: readonly string[];
   readonly storage: Extract<typeof Storage.Type, { type: Options["storage"]["type"] }>;
   readonly currency: Options extends { readonly currency?: SynzaOptions["currency"] }
     ? Currency<Options["currency"]>

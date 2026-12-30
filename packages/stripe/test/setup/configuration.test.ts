@@ -37,15 +37,15 @@ it.each([
 
 // @lat: [[billingApi#Return destinations]]
 it("requires explicit approval for the frontend base", () => {
-  expect(createSynza(options).options.approvedReturnOrigins).toEqual([]);
+  expect(createSynza(options).options.trustedReturnOrigins).toEqual([]);
   const returnUrlBase = "https://shop.test/app";
   expect(() => createSynza({ ...options, returnUrlBase })).toThrow(/returnUrlBase/);
   expect(() =>
-    createSynza({ ...options, returnUrlBase, approvedReturnOrigins: ["https://other.test"] }),
+    createSynza({ ...options, returnUrlBase, trustedReturnOrigins: ["https://other.test"] }),
   ).toThrow(/returnUrlBase/);
-  const approvedReturnOrigins = ["https://shop.test", "http://localhost:3000"];
-  const billing = createSynza({ ...options, returnUrlBase, approvedReturnOrigins });
-  expect(billing.options).toMatchObject({ returnUrlBase, approvedReturnOrigins });
+  const trustedReturnOrigins = ["https://shop.test", "http://localhost:3000"];
+  const billing = createSynza({ ...options, returnUrlBase, trustedReturnOrigins });
+  expect(billing.options).toMatchObject({ returnUrlBase, trustedReturnOrigins });
   expect(() => resolveOptions(billing.options)).not.toThrow();
 });
 
@@ -57,13 +57,13 @@ it("rejects unsafe bases and URLs that are not origins", () => {
     "https://user@shop.test",
     "/",
   ]) {
-    expect(() => createSynza({ ...options, approvedReturnOrigins: [origin] })).toThrow(
-      /approvedReturnOrigins/,
+    expect(() => createSynza({ ...options, trustedReturnOrigins: [origin] })).toThrow(
+      /trustedReturnOrigins/,
     );
   }
-  const approvedReturnOrigins = ["https://shop.test"];
+  const trustedReturnOrigins = ["https://shop.test"];
   for (const returnUrlBase of ["https://user@shop.test", "https://shop.test/\\bad", "/app"]) {
-    expect(() => createSynza({ ...options, approvedReturnOrigins, returnUrlBase })).toThrow(
+    expect(() => createSynza({ ...options, trustedReturnOrigins, returnUrlBase })).toThrow(
       /returnUrlBase/,
     );
   }

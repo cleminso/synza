@@ -202,7 +202,7 @@ const store = Effect.fnUntraced(function* (
         subscription: localSubscriptions,
         purchase: purchaseProvider({ ...resources, mappings: publication.mappings }),
       },
-      destinations: { approvedReturnOrigins: ["https://shop.test"], returnUrlBase: undefined },
+      destinations: { trustedReturnOrigins: ["https://shop.test"], returnUrlBase: undefined },
     } as const;
   };
   const ctx = context(db);
@@ -1395,7 +1395,7 @@ it.effect("executes the original Checkout command even if identify changes its c
     const billing = yield* createSynza({
       storage: { type: "memory" },
       plans: [plan({ id: "pack", prices: [{ amount: 2 }], allowQuantity: true })],
-      approvedReturnOrigins: ["https://shop.test"],
+      trustedReturnOrigins: ["https://shop.test"],
       identify: ({ input }) => {
         Object.assign(input, {
           quantity: 2,

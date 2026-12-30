@@ -27,13 +27,13 @@ The host obtains and retains consent for the intended use. Neither preparation n
 
 For interactive payments, communicate the amount, currency and payment method policy. Explicit permission to charge the current Customer default suffices unless disclosure or provider rules require more. Use Checkout if the Customer wants to inspect or change the method or the host cannot provide suitable disclosure.
 
-| Action | Explain before consent |
-| --- | --- |
-| Immediate upgrade | Explain [[subscription#Change a Plan#Change charging]], delayed access, retained eligible source access and Fresh activation. |
-| Scheduled Change | Boundary, new price and cycle. A cycle switch alone preserves usage. |
-| Replace End or Change | Every changed commitment, even with one mutation. Explicit Resume is independent of the later purchase's success. |
-| [Cancel](../domain/subscription.md#cancel-and-move-to-free) | Outstanding payment remains. An upgrade can complete and move the cutoff to the resulting agreement's period end. |
-| Select Free from paid | Name the selected Plan. Paid access stops at cutoff. Free starts on verified termination. |
+| Action                                                      | Explain before consent                                                                                                        |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Immediate upgrade                                           | Explain [[subscription#Change a Plan#Change charging]], delayed access, retained eligible source access and Fresh activation. |
+| Scheduled Change                                            | Boundary, new price and cycle. A cycle switch alone preserves usage.                                                          |
+| Replace End or Change                                       | Every changed commitment, even with one mutation. Explicit Resume is independent of the later purchase's success.             |
+| [Cancel](../domain/subscription.md#cancel-and-move-to-free) | Outstanding payment remains. An upgrade can complete and move the cutoff to the resulting agreement's period end.             |
+| Select Free from paid                                       | Name the selected Plan. Paid access stops at cutoff. Free starts on verified termination.                                     |
 
 The host owns the accuracy and freshness of the billed Customer's [[billingApi#Customer resolution|identified profile]]. Only the host enforces public ID stability during authorization and outstanding local requests. Do not reuse an ID until deletion is confirmed and all prior requests and retries have stopped.
 
@@ -43,14 +43,14 @@ Local retries can resolve the public ID again. Premature reuse can apply a profi
 
 HTTP controls apply independently of Jazz data permissions.
 
-| Control               | Question                                                   | Responsibility                                                                                                          |
-| --------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `baseURL`             | Where does the request go?                                 | [[billingApi#Client commands]] defines client routing and mounting.                                                     |
-| Authentication        | Who sent the request?                                      | The host verifies the Caller's identity.                                                                               |
-| Authorization         | May the Caller take this action for this Customer?          | The host checks permission for each action.                                                                            |
-| CORS                  | May browser code from another origin read the response?    | The host configures allowed origins explicitly and handles credentials and preflight responses.                          |
-| CSRF protection       | Does the request come from an approved origin?             | Synza checks `Origin` on billing mutations that include cookies.                                                        |
-| Return-URL validation | Where may payment navigation send the user?                | The host approves destinations under [[billingApi#Return destinations]].                                                |
+| Control               | Question                                                | Responsibility                                                                                  |
+| --------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `baseURL`             | Where does the request go?                              | [[billingApi#Client commands]] defines client routing and mounting.                             |
+| Authentication        | Who sent the request?                                   | The host verifies the Caller's identity.                                                        |
+| Authorization         | May the Caller take this action for this Customer?      | The host checks permission for each action.                                                     |
+| CORS                  | May browser code from another origin read the response? | The host configures allowed origins explicitly and handles credentials and preflight responses. |
+| CSRF protection       | Does the request come from an approved origin?          | Synza checks `Origin` on billing mutations that include cookies.                                |
+| Return-URL validation | Where may payment navigation send the user?             | The host approves destinations under [[billingApi#Return destinations]].                        |
 
 Synza does not handle CORS. CORS does not authorize actions or prevent all unwanted requests that include cookies.
 
@@ -58,7 +58,7 @@ Synza does not handle CORS. CORS does not authorize actions or prevent all unwan
 
 For billing mutations that include cookies, Synza checks `Origin` before any Customer write or provider effect. The host must pass Synza a request URL with the intended API origin.
 
-- Accept only the request URL's origin or an origin the host lists in `approvedRequestOrigins`.
+- Accept only the request URL's origin or an origin the host lists in `trustedRequestOrigins`.
 - Reject missing, malformed, or `null` values. Never use `Referer` as a fallback.
 
 Origin approval grants no billing permission. The host selects the frontend base and approves Checkout destinations separately under [[billingApi]].

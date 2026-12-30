@@ -19,10 +19,10 @@ export function createBillingContext<O extends SynzaOptions>(
   const {
     provider,
     plans,
-    approvedReturnOrigins,
+    trustedReturnOrigins,
     returnUrlBase,
     basePath,
-    approvedRequestOrigins,
+    trustedRequestOrigins,
     identify,
   } = options;
   // Mark only the provider's open error channel. Preserve the original values for recovery.
@@ -38,7 +38,7 @@ export function createBillingContext<O extends SynzaOptions>(
     catalog,
     // Request URLs expose the encoded pathname. Keep the host option unencoded.
     basePath: new URL(basePath, "https://synza.invalid").pathname,
-    approvedRequestOrigins,
+    trustedRequestOrigins,
     identify,
     on: options.on,
     validateAction: Schema.decodeUnknownEffect(Schema.toType(provider.actionSchema), {
@@ -47,7 +47,7 @@ export function createBillingContext<O extends SynzaOptions>(
     storage: { type: options.storage.type, appId },
     provider: connected,
     destination: provider.destination,
-    destinations: { approvedReturnOrigins, returnUrlBase },
+    destinations: { trustedReturnOrigins, returnUrlBase },
   };
   return ctx;
 }

@@ -19,18 +19,18 @@ Use the operation's guide for its inputs, results, and business rules. This refe
 
 Each host task owns its methods and result shapes.
 
-| Host task                                  | Contract               |
-| ------------------------------------------ | ---------------------- |
-| Create, update, read, or delete Customers  | [[customer]]           |
-| Start, change, cancel, or resume a subscription | [[subscription]]       |
-| Buy a one-time Plan or read purchases      | [[purchase]]           |
-| Check access or report usage               | [[entitlement]]        |
-| Read invoices                              | [[invoice]]            |
-| Inspect retained commercial history | [[activity#Activity inspection]] |
-| List saved payment methods | [[customer#List payment methods]] |
-| Add a payment method or select a default | [[customer#Prepare a payment method]], [[customer#Set the Customer default payment method]] |
-| Open provider self-service                 | [[openCustomerPortal]] |
-| Process webhooks or register host handlers | [[webhook]]            |
+| Host task                                       | Contract                                                                                    |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Create, update, read, or delete Customers       | [[customer]]                                                                                |
+| Start, change, cancel, or resume a subscription | [[subscription]]                                                                            |
+| Buy a one-time Plan or read purchases           | [[purchase]]                                                                                |
+| Check access or report usage                    | [[entitlement]]                                                                             |
+| Read invoices                                   | [[invoice]]                                                                                 |
+| Inspect retained commercial history             | [[activity#Activity inspection]]                                                            |
+| List saved payment methods                      | [[customer#List payment methods]]                                                           |
+| Add a payment method or select a default        | [[customer#Prepare a payment method]], [[customer#Set the Customer default payment method]] |
+| Open provider self-service                      | [[openCustomerPortal]]                                                                      |
+| Process webhooks or register host handlers      | [[webhook]]                                                                                 |
 
 Trusted `subscribe`, `cancel`, `resume`, `purchase`, `customerPortal`, `check`, and `report` calls require an existing Customer and an explicit authorized `customerId`.
 
@@ -38,10 +38,10 @@ For [[entitlement#Check Feature access|Check and Report]], a missing Customer is
 
 Use the assigned paid `planId` without a cycle for both commands. See [[subscription#Subscription command decisions]].
 
-| Command | Effect | Success |
-| --- | --- | --- |
-| `cancel` | Request End | `{ status: "scheduled" }` |
-| `resume` | Withdraw End or a scheduled Change | `{ status: "accepted" }` |
+| Command  | Effect                             | Success                   |
+| -------- | ---------------------------------- | ------------------------- |
+| `cancel` | Request End                        | `{ status: "scheduled" }` |
+| `resume` | Withdraw End or a scheduled Change | `{ status: "accepted" }`  |
 
 ## Execution surfaces
 
@@ -66,7 +66,12 @@ const billingClient = createSynzaClient({ baseURL: "/synza" });
 Call the command for the selected action:
 
 ```ts
-await billingClient.subscribe({ planId: "go", interval: "month", successUrl, cancelUrl });
+await billingClient.subscribe({
+  planId: "go",
+  interval: "month",
+  successUrl,
+  cancelUrl,
+});
 ```
 
 Request cancellation or withdraw confirmed future intent:
@@ -107,16 +112,16 @@ The server type also narrows supported payment actions. HTTP and the client chec
 
 Reject client roots with queries, fragments, credentials, whitespace, controls, backslashes, protocol-relative forms, or unsupported schemes. Remove trailing slashes.
 
-| Surface           | Method | Default path                 |
-| ----------------- | ------ | ---------------------------- |
-| Subscribe         | POST   | `/synza/api/subscribe`       |
-| Cancel            | POST   | `/synza/api/cancel`          |
-| Resume            | POST   | `/synza/api/resume`          |
-| One-time purchase | POST   | `/synza/api/purchase`        |
-| Add payment method | POST | `/synza/api/addPaymentMethod` |
-| Set Customer default | POST | `/synza/api/setDefaultPaymentMethod` |
-| Customer portal   | POST   | `/synza/api/customerPortal` |
-| Stripe webhook    | POST   | `/synza/webhook`             |
+| Surface              | Method | Default path                         |
+| -------------------- | ------ | ------------------------------------ |
+| Subscribe            | POST   | `/synza/api/subscribe`               |
+| Cancel               | POST   | `/synza/api/cancel`                  |
+| Resume               | POST   | `/synza/api/resume`                  |
+| One-time purchase    | POST   | `/synza/api/purchase`                |
+| Add payment method   | POST   | `/synza/api/addPaymentMethod`        |
+| Set Customer default | POST   | `/synza/api/setDefaultPaymentMethod` |
+| Customer portal      | POST   | `/synza/api/customerPortal`          |
+| Stripe webhook       | POST   | `/synza/webhook`                     |
 
 All routes use `billing.handler(request)` with the configured root. The host handles CORS preflight. [[authorization]] owns request-origin and cookie-request controls, separately from return destinations.
 
@@ -139,11 +144,11 @@ HTTP identification resolves and authorizes the Customer. Trusted server calls b
 
 Changes that `identify` makes to its input do not change the validated command. Apply [[authorization#Host boundary]] to the actual transition. Authorize Cancel and Resume independently. An allowed `subscribe` request cannot bypass a denied cancellation.
 
-| Request | Required `identify` actions |
-| --- | --- |
-| Cancel, including replacement of a scheduled Change | `cancel` only |
-| Select Free from paid, including replacement of a scheduled Change | `subscribe` → `cancel` |
-| Direct scheduled replacement of End or a Change | `subscribe` → `resume` authorization within this request |
+| Request                                                            | Required `identify` actions                              |
+| ------------------------------------------------------------------ | -------------------------------------------------------- |
+| Cancel, including replacement of a scheduled Change                | `cancel` only                                            |
+| Select Free from paid, including replacement of a scheduled Change | `subscribe` → `cancel`                                   |
+| Direct scheduled replacement of End or a Change                    | `subscribe` → `resume` authorization within this request |
 
 The second callback uses the assigned paid `planId` and must identify the same Customer. Only the first supplies the profile and authorizes setup. Additional authorization does not execute Resume. Conflicting immediate upgrades require explicit [[subscription#Subscription command decisions|Resume]].
 
@@ -155,7 +160,7 @@ Apply [[customer#Identify HTTP requests|first-use and profile refresh rules]] af
 
 The host approves a frontend base and destination origins. The API root, request Origin, and Referer do not select that base or authorize navigation.
 
-Configured instances use `returnUrlBase` and `approvedReturnOrigins`. Accept approved absolute URLs or root-relative paths. Resolve a root-relative path against the explicitly selected approved frontend base. Without a base, require absolute URLs, including for trusted server calls.
+Configured instances use `returnUrlBase` and `trustedReturnOrigins`. Accept approved absolute URLs or root-relative paths. Resolve a root-relative path against the explicitly selected approved frontend base. Without a base, require absolute URLs, including for trusted server calls.
 
 Require HTTPS, except HTTP for loopback development. Reject credentials, controls, unsupported schemes, `//` forms, and backslash variants. Resolve, validate, and approve effective destination origins before Customer writes or provider work.
 
@@ -220,29 +225,29 @@ For [[subscription#Pending payments and unknown outcomes|Subscription commands]]
 
 For example, a verified End can return `scheduled` while an Upgrade still needs payment. An unconfirmed Cancel does not establish End. See [[subscription#Subscription results]] and [[selectPlan#Commitments through interruption]].
 
-| HTTP status | Code                     | Meaning                                                                    |
-| ----------- | ------------------------ | -------------------------------------------------------------------------- |
-| 400         | `INVALID_INPUT`          | Invalid shape or value, including malformed JSON.                          |
-| 401         | `UNAUTHENTICATED`        | Missing or invalid authentication.                                         |
+| HTTP status | Code                     | Meaning                                                                          |
+| ----------- | ------------------------ | -------------------------------------------------------------------------------- |
+| 400         | `INVALID_INPUT`          | Invalid shape or value, including malformed JSON.                                |
+| 401         | `UNAUTHENTICATED`        | Missing or invalid authentication.                                               |
 | 402         | `PAYMENT_REQUIRED`       | Payment requires Customer action, but no usable, permitted continuation remains. |
-| 403         | `FORBIDDEN`              | Action or request origin denied.                                           |
-| 404         | `NOT_FOUND`              | Unknown path or missing required resource.                                 |
-| 405         | `METHOD_NOT_ALLOWED`     | Unsupported method on a known path; include `Allow: POST`.                 |
-| 409         | `CONFLICT`               | Conflicting work or changed pending intent.                                |
-| 415         | `UNSUPPORTED_MEDIA_TYPE` | Missing or unsupported command media type.                                 |
-| 500         | `INTERNAL_ERROR`         | Unexpected failure with a safe message.                                    |
-| 503         | `SERVICE_UNAVAILABLE`    | Required service unavailable or billing admission closed.                  |
-| 503         | `OUTCOME_UNKNOWN`        | Execution or acceptance is uncertain.                                      |
+| 403         | `FORBIDDEN`              | Action or request origin denied.                                                 |
+| 404         | `NOT_FOUND`              | Unknown path or missing required resource.                                       |
+| 405         | `METHOD_NOT_ALLOWED`     | Unsupported method on a known path; include `Allow: POST`.                       |
+| 409         | `CONFLICT`               | Conflicting work or changed pending intent.                                      |
+| 415         | `UNSUPPORTED_MEDIA_TYPE` | Missing or unsupported command media type.                                       |
+| 500         | `INTERNAL_ERROR`         | Unexpected failure with a safe message.                                          |
+| 503         | `SERVICE_UNAVAILABLE`    | Required service unavailable or billing admission closed.                        |
+| 503         | `OUTCOME_UNKNOWN`        | Execution or acceptance is uncertain.                                            |
 
 Select server status from the code mapping, not an arbitrary supplied status. Command bodies require `application/json`; normal parameters such as `charset=utf-8` are accepted. These rules do not replace raw-body webhook verification.
 
 Successful commands return HTTP 200. `pending` and `interaction_required` are ordinary results. No error status proves rollback. Keep available selection and provider links for diagnosis.
 
-| Example | Result |
-| --- | --- |
-| An open Go Checkout conflicts with a new Go Plus selection. | `CONFLICT`. Keep the original Checkout. |
-| Storage is unavailable before the command starts. | `SERVICE_UNAVAILABLE`. The command did not run. |
-| A write was submitted, but Synza cannot confirm acceptance or rejection. | `OUTCOME_UNKNOWN`. Do not assume the write failed. |
-| Stripe confirms a credit pack payment is processing. No Customer action is required. | `pending`. Do not grant credits yet. |
+| Example                                                                              | Result                                             |
+| ------------------------------------------------------------------------------------ | -------------------------------------------------- |
+| An open Go Checkout conflicts with a new Go Plus selection.                          | `CONFLICT`. Keep the original Checkout.            |
+| Storage is unavailable before the command starts.                                    | `SERVICE_UNAVAILABLE`. The command did not run.    |
+| A write was submitted, but Synza cannot confirm acceptance or rejection.             | `OUTCOME_UNKNOWN`. Do not assume the write failed. |
+| Stripe confirms a credit pack payment is processing. No Customer action is required. | `pending`. Do not grant credits yet.               |
 
 SDK-only `TRANSPORT_ERROR` and `RESPONSE_ERROR` follow [[billingApi#Client commands]]. Webhook acknowledgments follow [[webhook#Duplicates, ordering, and retries]], not command success semantics.

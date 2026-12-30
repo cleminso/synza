@@ -53,7 +53,7 @@ function options(respond: Parameters<typeof stripeClient>[0]) {
       account: "acct_test",
       livemode: false,
     }),
-    approvedReturnOrigins: [origin],
+    trustedReturnOrigins: [origin],
     returnUrlBase: origin,
   } as const;
 }

@@ -32,7 +32,7 @@ The provider supplies a prepared app with billing and provider tables, even for 
 
 Compose the two sets of declarations without opening storage or requesting provider work. [[boundaries#Application composition]] owns core and integration responsibilities.
 
-HTTP configuration uses `basePath`, `identify`, and `approvedRequestOrigins`. `basePath` defaults to `/synza`; require a root-relative path without query, fragment, encoded segments, or dot segments. Remove trailing slashes. `/` mounts commands below `/api` and webhooks at `/webhook`.
+HTTP configuration uses `basePath`, `identify`, and `trustedRequestOrigins`. `basePath` defaults to `/synza`; require a root-relative path without query, fragment, encoded segments, or dot segments. Remove trailing slashes. `/` mounts commands below `/api` and webhooks at `/webhook`.
 
 `billing.handler(request)` is the sole host-facing billing HTTP entry point, including webhook ingress. No host enqueue callback, consumer method, standalone webhook handler, or queue-provider configuration is required. Identification is optional for trusted-server and webhook-only use.
 
@@ -62,10 +62,10 @@ export const billing = createSynza({
 
 Choose one credential for Remote. See [[storage#Store options]] for defaults and store constraints.
 
-| Mode          | When Synza needs storage                                                                                            |
-| ------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Mode          | When Synza needs storage                                                                                           |
+| ------------- | ------------------------------------------------------------------------------------------------------------------ |
 | Host-managed  | Resolve the host's Jazz backend and complete generated app. Defer imports of modules that require generated files. |
-| Synza-managed | Create Jazz with the configured store and the shipped billing app.                                                  |
+| Synza-managed | Create Jazz with the configured store and the shipped billing app.                                                 |
 
 ### Catalog publication configuration
 
@@ -99,13 +99,13 @@ Binding and runtime internals remain private. Test aliases are not package APIs 
 
 Checking the generated app does not prove that the store is ready.
 
-| Check                   | Owner | Responsibility                                                                                                                                |
-| ----------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Billing declarations    | Synza | Validate Plans and the provider contract. Each provider validates its own settings. |
+| Check                   | Owner | Responsibility                                                                                                                                           |
+| ----------------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Billing declarations    | Synza | Validate Plans and the provider contract. Each provider validates its own settings.                                                                      |
 | Billing definitions     | Synza | Check required billing tables, columns and relationships in the generated app. Extra billing columns must allow inserts through nullability or defaults. |
-| Schema and migrations   | Jazz  | Apply the prepared app and its migrations during initialization.                                                                              |
-| Storage readiness       | Jazz  | Report when the store is ready. Synza waits for readiness before accepting calls.                                                             |
-| Host application tables | Host  | Check tables unrelated to billing and supply the generated app that matches the Jazz backend. |
+| Schema and migrations   | Jazz  | Apply the prepared app and its migrations during initialization.                                                                                         |
+| Storage readiness       | Jazz  | Report when the store is ready. Synza waits for readiness before accepting calls.                                                                        |
+| Host application tables | Host  | Check tables unrelated to billing and supply the generated app that matches the Jazz backend.                                                            |
 
 Reject incompatible billing definitions before accepting calls. Synza does not verify the identity of the whole app or audit permissions at runtime.
 
@@ -155,7 +155,7 @@ Concurrent calls share one startup attempt. Cancelling a caller stops only that 
 
 | Situation                                                                | Synza behavior                                                                                                                        |
 | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Jazz fails to open the store | Report the error to waiting callers. Keep the same backend. Do not run or replay their billing operations. |
+| Jazz fails to open the store                                             | Report the error to waiting callers. Keep the same backend. Do not run or replay their billing operations.                            |
 | A later `billing.ready()`, billing method, or HTTP request needs storage | Await `jazz.ready()` again. Jazz decides whether to retry or return the error. Synza adds no retry loop.                              |
 | Other startup failure or interruption                                    | Release resources Synza acquired. Preserve the original failure and report any release failure. Do not restart this billing instance. |
 
@@ -169,13 +169,13 @@ For graceful shutdown, await `billing.close()` unless the host closes the owning
 
 Once shutdown starts, the instance rejects new calls permanently. Await `billing.close()` outside billing operations so shutdown cannot wait for itself.
 
-| When `billing.close()` runs  | Host-managed Jazz                                                   | Synza-managed Jazz                                                                        |
-| ---------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| Before startup | Do not load the backend. | Do not create the backend. |
-| During startup | Interrupt startup and wait for it to stop. Close any billing client, not the backend. | Interrupt startup and wait for it to stop. Close any backend Synza created. |
-| After a failed store open | Leave the backend open. | Await `jazz.close()` without retrying the open. |
-| Ready or serving calls | Finish active local work. Close only the billing client. | Finish active local work. Await `jazz.close()` to drain clients and release the backend. |
-| Concurrent or repeated calls | Share the first close result, including failure. | Share the first close result, including failure. Never close the backend twice. |
+| When `billing.close()` runs  | Host-managed Jazz                                                                     | Synza-managed Jazz                                                                       |
+| ---------------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Before startup               | Do not load the backend.                                                              | Do not create the backend.                                                               |
+| During startup               | Interrupt startup and wait for it to stop. Close any billing client, not the backend. | Interrupt startup and wait for it to stop. Close any backend Synza created.              |
+| After a failed store open    | Leave the backend open.                                                               | Await `jazz.close()` without retrying the open.                                          |
+| Ready or serving calls       | Finish active local work. Close only the billing client.                              | Finish active local work. Await `jazz.close()` to drain clients and release the backend. |
+| Concurrent or repeated calls | Share the first close result, including failure.                                      | Share the first close result, including failure. Never close the backend twice.          |
 
 Idle storage stays open. Synza installs no process handlers. Report client or backend cleanup failures. A failed managed close does not release the SQLite target for [[storage#Database sharing and connections|reuse]].
 

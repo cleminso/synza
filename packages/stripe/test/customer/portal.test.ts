@@ -33,7 +33,7 @@ function options(respond: Parameters<typeof stripeClient>[0]) {
       livemode: false,
     }),
     returnUrlBase,
-    approvedReturnOrigins: [origin],
+    trustedReturnOrigins: [origin],
   } as const;
 }
 

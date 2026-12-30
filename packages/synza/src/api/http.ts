@@ -48,7 +48,7 @@ export const handleRequest = Effect.fnUntraced(function* (
     if (
       !origin ||
       origin === "null" ||
-      (origin !== url.origin && !ctx.approvedRequestOrigins.includes(origin))
+      (origin !== url.origin && !ctx.trustedRequestOrigins.includes(origin))
     )
       return yield* Effect.fail(new SynzaError("FORBIDDEN"));
   }

@@ -26,14 +26,14 @@ export function freeSelectionContext(
     plans: catalog.entries.map((entry) => entry.plan),
     storage: { type: "host", appId: "test" },
     basePath: "/synza",
-    approvedRequestOrigins: [],
+    trustedRequestOrigins: [],
     identify: undefined,
     destination: "test",
     get validateAction(): never {
       throw Error("Free selection must not require a payment action");
     },
     on: undefined,
-    destinations: { approvedReturnOrigins: [], returnUrlBase: undefined },
+    destinations: { trustedReturnOrigins: [], returnUrlBase: undefined },
     get provider(): never {
       throw new Error("Free selection must not contact a provider");
     },
