@@ -90,8 +90,8 @@ it.live("rejects a hard-linked scaffold even with explicit replacement", () =>
   Effect.gen(function* () {
     const cwd = project();
     writeFileSync(join(cwd, "original"), "preserve");
-    linkSync(join(cwd, "original"), join(cwd, "catalog.ts"));
-    yield* Effect.flip(run(cwd, "--yes", "--no-install", "--replace", "catalog.ts"));
+    linkSync(join(cwd, "original"), join(cwd, "plans.ts"));
+    yield* Effect.flip(run(cwd, "--yes", "--no-install", "--replace", "plans.ts"));
     assert.strictEqual(read(cwd, "original"), "preserve");
     assert.isFalse(existsSync(join(cwd, "billing.ts")));
   }),
@@ -113,7 +113,10 @@ it.live("host scaffolding leaves Jazz, credentials and routes to the host", () =
     assert.include(read(cwd, "billing.ts"), 'secretKey: required("STRIPE_SECRET_KEY")');
     assert.notInclude(read(cwd, "billing.ts"), 'from "stripe"');
     assert.include(read(cwd, "billingClient.ts"), "import type { billing }");
-    assert.include(read(cwd, "catalog.ts"), 'import { plan } from "synza";');
+    assert.include(read(cwd, "billing.ts"), 'import { plans } from "./plans";');
+    assert.include(read(cwd, "plans.ts"), "export const plans =");
+    assert.include(read(cwd, "plans.ts"), 'import { plan } from "synza";');
+    assert.isFalse(existsSync(join(cwd, "catalog.ts")));
     assert.isFalse(existsSync(join(cwd, "data")));
     assert.isEmpty(install.mock.calls);
     assert.isEmpty(approve.mock.calls);

@@ -2,33 +2,26 @@
 import { Console, Effect } from "effect";
 import { Command, Flag } from "effect/cli";
 
-import { SynzaError } from "synza/effect";
-
 import { loadConfiguration, projectFlags } from "./configuration.ts";
 import { confirm, problem } from "./interaction.ts";
 
 const preparation =
   "Push prepares Jazz storage and publishes pending schema, permission and migration changes.\n" +
-  "Preview skips catalog publication only. " +
-  "Failure does not roll back storage changes. Retry interrupted setup with the same bundle.";
+  "Cancellation or failure does not roll back storage changes. Retry interrupted setup with the same bundle.";
 
 // @lat: [[cli#Storage authorization and preview]]
 export const push = Command.make(
   "push",
   {
     ...projectFlags,
-    preview: Flag.Boolean("preview").pipe(
-      Flag.withDefault(false),
-      Flag.withDescription("Prepare storage but do not publish the catalog"),
-    ),
     yes: Flag.Boolean("yes").pipe(
       Flag.withAlias("y"),
       Flag.withDefault(false),
-      Flag.withDescription("Approve the selected mode"),
+      Flag.withDescription("Approve storage preparation and catalog publication"),
     ),
   },
   Effect.fnUntraced(function* (flags) {
-    const { options, path, publishCatalog } = yield* loadConfiguration(flags);
+    const { options, path, publishCatalog, runtime } = yield* loadConfiguration(flags);
     if (options.storage.type === "memory")
       return yield* problem("Publish Memory catalogs through the running billing instance.");
     yield* Console.log(`${path} (${options.storage.type})\n${preparation}`);
@@ -46,7 +39,6 @@ export const push = Command.make(
             `${action} ${plan.id}${version === undefined ? "" : ` v${version}`} ${JSON.stringify({ plan, missing })}`,
           );
         }
-        if (flags.preview) return false;
         return (
           flags.yes ||
           (yield* confirm("Publish the catalog and create missing provider resources?"))
@@ -54,11 +46,8 @@ export const push = Command.make(
       }),
     ).pipe(
       Effect.mapError((error) =>
-        error instanceof SynzaError
-          ? problem(
-              `${error.code}: ${error.message} Run synza push --preview before retrying.`,
-              error,
-            )
+        error instanceof runtime.SynzaError
+          ? problem(`${error.code}: ${error.message}`, error)
           : error,
       ),
     );

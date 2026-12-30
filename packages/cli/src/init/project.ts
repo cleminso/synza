@@ -57,7 +57,7 @@ export const project = Effect.fnUntraced(function* (
   const files = [
     ...(manual ? [] : [{ path, content }]),
     { path: join(directory, "billingClient.ts"), content: client(!!manual) },
-    { path: join(directory, "catalog.ts"), content: catalog },
+    { path: join(directory, "plans.ts"), content: catalog },
     { path: ".env.example", content: credentials(storage) },
     ...(endpoint ? [endpoint] : []),
   ];

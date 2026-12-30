@@ -2,6 +2,13 @@
   "name": "synza",
   "version": "0.0.0",
   "private": true,
+  "bin": {
+    "synza": "./dist/cli/index.mjs"
+  },
+  "files": [
+    "src",
+    "dist/cli"
+  ],
   "type": "module",
   "imports": {
     "#*": "./src/*"
@@ -12,6 +19,10 @@
     "./client": "./src/api/client.ts",
     "./schema": "./src/jazz/schema.ts",
     "./provider": "./src/setup/provider.ts"
+  },
+  "scripts": {
+    "build": "pnpm --dir ../cli run build --out-dir ../synza/dist/cli",
+    "prepack": "pnpm run build"
   },
   "devDependencies": {
     "effect": "catalog:",

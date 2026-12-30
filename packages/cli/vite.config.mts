@@ -8,6 +8,11 @@ export default defineConfig({
     format: ["esm"],
     dts: false,
     clean: true,
+    // Ship the CLI with the SDK without a dependency back to @synza/cli.
+    deps: {
+      alwaysBundle: ["synza/effect", "@effect/platform-node", "jiti/static"],
+      neverBundle: [/^(effect|jazz-tools)(\/|$)/],
+    },
     define: { SYNZA_REQUIREMENTS: JSON.stringify(requirements) },
   },
 });

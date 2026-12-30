@@ -23,6 +23,39 @@ import { localWebhook } from "../src/localWebhook.ts";
 const entry = join(import.meta.dirname, "../src/index.ts");
 
 // @lat: [[cli#Commands]]
+it("scaffolds a project with the executable shipped in synza", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "synza-packed-"));
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+  const exec = promisify(execFile);
+  const sdk = join(import.meta.dirname, "../../synza");
+  const modules = join(cwd, "node_modules");
+  const installed = join(modules, "synza");
+  await mkdir(installed, { recursive: true });
+  await writeFile(join(cwd, "package.json"), "{}");
+  const archive = join(cwd, "synza.tgz");
+  await exec("pnpm", ["pack", "--out", archive], { cwd: sdk });
+  await exec("tar", ["-xzf", archive, "--strip-components=1", "-C", installed]);
+  const manifest = JSON.parse(await readFile(join(installed, "package.json"), "utf8"));
+  expect(manifest.name).toBe("synza");
+  expect({
+    ...manifest.dependencies,
+    ...manifest.optionalDependencies,
+    ...manifest.peerDependencies,
+  }).not.toHaveProperty("@synza/cli");
+  expect(manifest.bin?.synza).toBeTypeOf("string");
+  const executable = join(installed, manifest.bin.synza);
+  // Scaffolding must not load Jazz or a provider from the workspace.
+  await symlink(join(sdk, "node_modules/effect"), join(modules, "effect"), "junction");
+  await exec(executable, ["init", "--yes", "--no-install"], { cwd });
+  expect(await readFile(join(cwd, "billing.ts"), "utf8")).toContain("createSynza(");
+
+  await symlink(join(sdk, "node_modules/jazz-tools"), join(modules, "jazz-tools"), "junction");
+  await writeFile(join(cwd, "billing.ts"), config);
+  const { stdout } = await exec(executable, ["status", "--json"], { cwd });
+  expect(JSON.parse(stdout)).toMatchObject({ Configuration: "valid", Storage: "sqlite" });
+}, 30000);
+
+// @lat: [[cli#Commands]]
 it("shows implicit help without failing and rejects unknown commands", async () => {
   const exec = promisify(execFile);
   expect((await exec(process.execPath, [entry])).stdout).toContain("synza <subcommand>");
@@ -617,7 +650,7 @@ it("discovers separate options and refuses ambiguous imports before executing co
 
 // @lat: [[cli#Configuration and files]]
 it.each(["raw", "instance"])(
-  "validates %s options once for a standalone preview",
+  "validates %s options once and shows pending changes before a failed publication",
   async (kind) => {
     const { cwd, run, cleanup } = await project();
     try {
@@ -631,12 +664,16 @@ it.each(["raw", "instance"])(
           )
           .replace('id: "free"', 'id: "paid", prices: [{ amount: 1 }]'),
       );
-      const { stdout } = await run("push", "--preview", "--yes");
+      const publication = run("push", "--yes");
+      await expect(publication).rejects.toMatchObject({
+        code: 1,
+        stderr: expect.not.stringContaining("--preview"),
+        stdout: expect.stringContaining("create paid"),
+      });
+      const { stdout } = await publication.catch((error: { stdout: string }) => error);
       expect(stdout.match(/validated price/g)).toHaveLength(1);
-      expect(stdout).toContain("create paid");
       expect(stdout).toContain("publishes pending schema, permission and migration changes");
-      expect(stdout).toContain("Preview skips catalog publication only.");
-      expect(stdout).toContain("Failure does not roll back storage changes.");
+      expect(stdout).toContain("Cancellation or failure does not roll back storage changes.");
       expect(stdout).toContain("Retry interrupted setup with the same bundle.");
     } finally {
       await cleanup();
@@ -646,16 +683,33 @@ it.each(["raw", "instance"])(
 );
 
 // @lat: [[cli#Storage authorization and preview]]
-it("previews without publication and reopens the same SQLite store after push", async () => {
+it("rejects push --preview even with --yes before importing configuration", async () => {
+  const { cwd, run, cleanup } = await project();
+  try {
+    await writeFile(
+      join(cwd, "billing.ts"),
+      `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(join(cwd, "opened"))}, "");\n${config}`,
+    );
+    await expect(run("push", "--preview", "--yes")).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("--preview"),
+    });
+    expect(await readdir(cwd)).toEqual(["billing.ts"]);
+  } finally {
+    await cleanup();
+  }
+});
+
+// @lat: [[cli#Storage authorization and preview]]
+it("shows pending changes and reopens the same SQLite store after push", async () => {
   const { cwd, run, cleanup } = await project();
   try {
     await writeFile(join(cwd, "billing.ts"), config);
     await expect(run("push")).rejects.toMatchObject({ code: 1 });
     expect(await readdir(cwd)).toEqual(["billing.ts"]);
-    expect((await run("push", "--preview", "--yes")).stdout).toContain("create");
+    expect((await run("push", "--yes")).stdout).toContain("create free");
     expect(await readdir(cwd)).toContain("store");
-    expect((await run("push", "--yes")).stdout).toContain("create");
-    expect((await run("push", "--preview", "--yes")).stdout).toContain("unchanged");
+    expect((await run("push", "-y")).stdout).toContain("unchanged free");
   } finally {
     await cleanup();
   }

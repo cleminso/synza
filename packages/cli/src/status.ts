@@ -5,7 +5,6 @@ import { Console, Effect, FileSystem, Option, Path } from "effect";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { inspectStorage } from "synza/effect";
 import type { Diagnostic } from "synza/provider";
 
 import { loadConfiguration, projectFlags } from "./configuration.ts";
@@ -22,8 +21,8 @@ export const status = Command.make(
     ),
   },
   Effect.fnUntraced(function* (flags) {
-    const { path, options } = yield* loadConfiguration(flags);
-    const storage = yield* inspectStorage(options);
+    const { path, options, runtime } = yield* loadConfiguration(flags);
+    const storage = yield* runtime.inspectStorage(options);
     const provider = options.provider.diagnostics
       ? yield* options.provider.diagnostics()
       : { Provider: { status: "unavailable" } as const };

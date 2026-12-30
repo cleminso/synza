@@ -19,15 +19,19 @@ Read the command boundaries before selecting a setup path.
 
 Manual integration remains supported. Running `synza` without a command shows help and succeeds. Reject invalid `--forward-to` URLs before configuration import.
 
+The `synza` package supplies the `synza` executable. Support `npx synza init` and `pnpm dlx synza init` without a separate CLI installation.
+
 | Command                           | Responsibility                                                                                                                                                                                                      |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `synza init`                      | Scaffold server, client, catalog, credential placeholders and routes. Offer to install missing dependencies. Explain manual Jazz composition for host-managed storage. |
 | `synza status`                    | Report read-only checks. Use `--json` for structured output. |
-| `synza push`                      | Prepare Jazz storage, preview the catalog, then publish if approved. Use `--preview` to skip publication. |
+| `synza push`                      | Prepare Jazz storage, show pending catalog changes, then publish if approved. |
 | `synza listen --forward-to <url>` | Forward new test events through [[webhookDelivery#Local listening]] using Stripe CLI. |
 | `synza replay <eventId> --forward-to <url>` | Retrieve and deliver one original test event under [[webhookDelivery#Local test replay]]. |
 
 `init` detects the framework and package manager. Use route templates for supported layouts. Otherwise explain how to mount the handler. Allow `--no-install`. Do not deploy storage or publish the catalog.
+
+Generate plan declarations in `plans.ts`. Import `plans` from `./plans` in the generated `billing.ts`.
 
 Offer only missing dependencies for the selected integration. Use the package peer requirements. Check production, development, peer and optional declarations by name. Do not check or change declared versions.
 
@@ -135,7 +139,7 @@ Ordinary catalog changes require `push`, not schema generation, unless table def
 
 ## Storage authorization and preview
 
-Authorize storage deployment before initialization, including for `push --preview`. Catalog approval does not authorize storage changes.
+Authorize storage deployment before initialization. Catalog approval does not authorize storage changes.
 
 `push` uses the prepared Jazz bundle. It does not create host migrations. For Memory, use [[runtime#Integration configuration and lifecycle#Catalog publication configuration|programmatic publication]].
 
@@ -150,7 +154,7 @@ Before running `push`, disclose that Jazz can publish the schema, permissions, a
 | Command          | Approval covers                                                                                   |
 | ---------------- | ------------------------------------------------------------------------------------------------- |
 | `init --yes`     | Selected dependency installation and scaffold writes, including explicitly approved replacements. |
-| `push --yes`     | Storage preparation and catalog publication. With `--preview`, storage preparation only. |
+| `push --yes`     | Storage preparation and catalog publication. |
 | `replay --yes`   | Retrieve one original test event and deliver it once to the specified local webhook. |
 
 `--yes` is optional. It does not replace prior host authorization. No separate approval command or extra prompt is required.
@@ -166,7 +170,7 @@ These scenarios distinguish command boundaries.
 | Run `status` before storage is ready                                            | Report what can be checked without preparing storage. Do not report unverified catalog sync as success.                                                                                                     |
 | The same variable exists in the inherited environment, `.env.local`, and `.env` | Configuration imports see the inherited value. Without an inherited value, `.env.local` wins.                                                                                                               |
 | Setup encounters a host-edited integration file or unchanged generated output   | Preserve the host file without replacement approval. Leave identical generated output unchanged.                                                                                                            |
-| Run catalog-only preview with `--yes` under prior storage authorization         | Make no catalog or Stripe writes. The prepared Jazz schema, permissions, and migrations can still be published.                                                                                             |
+| Run `push --preview --yes` | Reject the unsupported flag before loading configuration or preparing storage. |
 | Decline catalog publication after authorized storage initialization             | Publish no catalog changes. Do not undo the authorized storage initialization.                                                                                                                              |
 | Start `listen` with an invalid destination or unverified test account | Do not start Stripe CLI. |
 | Stripe CLI cannot start or exits with an error | Report failure without credentials or raw process output. |

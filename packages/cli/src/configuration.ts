@@ -3,9 +3,7 @@ import { parseEnv } from "node:util";
 
 import { Effect, FileSystem, Option, Path, Predicate } from "effect";
 import { Flag } from "effect/cli";
-import { createJiti } from "jiti";
-
-import { prepareSetup } from "synza/effect";
+import { createJiti } from "jiti/static";
 
 import { problem } from "./interaction.ts";
 
@@ -36,6 +34,12 @@ export const loadConfiguration = Effect.fnUntraced(function* ({
     : yield* discover(directory, "Select one with --config.");
   if (!path || !(yield* fs.exists(path)))
     return yield* problem("Billing configuration not found. Use --config or run synza init.");
+
+  // Help and init must work before the project has a native Jazz backend.
+  const runtime = yield* Effect.tryPromise({
+    try: () => import("synza/effect"),
+    catch: (error) => problem("Cannot load the Synza billing runtime.", error),
+  });
 
   const inherited = { ...process.env };
   for (const name of [".env", ".env.local"]) {
@@ -85,7 +89,7 @@ export const loadConfiguration = Effect.fnUntraced(function* ({
         Predicate.hasProperty(selected, "options") && !("billingOptions" in module)
           ? selected.options
           : selected;
-      return { path, ...prepareSetup(options) };
+      return { path, runtime, ...runtime.prepareSetup(options) };
     },
     catch: (error) =>
       invalid(error, `Invalid billing configuration in ${path}. Check the exported options.`),

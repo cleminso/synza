@@ -21,7 +21,7 @@ const stores = {
 export function server(storage: Storage) {
   return `import { stripe } from "@synza/stripe";
 import { createSynza } from "synza";
-import { plans } from "./catalog";
+import { plans } from "./plans";
 
 function required(name: string) {
   const value = process.env[name];
