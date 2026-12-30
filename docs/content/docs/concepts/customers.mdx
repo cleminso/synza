@@ -1,0 +1,85 @@
+---
+title: Customers
+description: Create and manage customers on the server and identify them in client requests.
+---
+
+A customer is the user or organization you bill. Use a stable, unique ID from your app, such as a user ID or an organization ID. Synza keeps track of the corresponding Stripe customer ID.
+
+## Create a customer
+
+Call `upsertCustomer()` on the server to create a customer or update an existing profile. Only `id` is required.
+
+```ts
+const customer = await billing.upsertCustomer({
+  id: "user_123",
+  email: "jane@example.com",
+  name: "Jane Doe",
+});
+```
+
+Synza returns the saved profile. It keeps any fields you omit. If you pass `metadata`, it replaces the customer's previous metadata.
+
+Synza automatically subscribes new customers to each published [default plan](/docs/concepts/plans-and-features#default-plans). You do not need to call `subscribe()` separately.
+
+By default, Synza saves the profile locally. Pass `upsertProviderCustomer: true` to `upsertCustomer()` to also create or update the customer in Stripe. If synchronization fails, Synza keeps the local changes.
+
+## Get a customer
+
+`getCustomer()` returns the customer's profile, subscriptions, and entitlements, or `null` if the customer does not exist.
+
+```ts
+const customer = await billing.getCustomer({ id: "user_123" });
+
+// customer.subscriptions: current and scheduled plans
+// customer.entitlements: feature access and balances
+```
+
+## List customers
+
+`listCustomers()` returns a page of customer summaries. Use `planIds` to filter by current plans. Scheduled changes do not count.
+
+```ts
+const { data, total, hasMore } = await billing.listCustomers({
+  planIds: ["go", "go_plus"],
+  limit: 50,
+  offset: 0,
+});
+```
+
+## Delete a customer
+
+Before you delete a customer, stop new billing requests for that customer and resolve outstanding payments. Deletion does not issue refunds.
+
+```ts
+await billing.deleteCustomer({ id: "user_123" });
+```
+
+If Synza has linked the customer to Stripe, it deletes the Stripe customer first. Stripe cancels the customer's active subscriptions. Synza removes the local customer records only after it confirms deletion in Stripe.
+
+## Client identification
+
+For client requests, configure `identify` in `createSynza`. Use the authenticated session to [authorize the requested action](/docs/reference/security#customer-identification). Return `null` to reject an unauthenticated request.
+
+For example, with Better Auth:
+
+```ts title="src/billing.ts"
+import { auth } from "@/auth";
+
+export const billing = createSynza({
+  // ...
+  async identify({ request }) {
+    const session = await auth.api.getSession({ headers: request.headers });
+    if (!session) return null;
+
+    return {
+      id: session.user.id,
+      email: session.user.email,
+      name: session.user.name,
+    };
+  },
+});
+```
+
+Synza creates a missing customer when the client subscribes, purchases a plan by `planId`, or opens the customer portal. For existing customers, Synza updates the profile fields you return.
+
+Server calls such as `billing.subscribe()` do not use `identify`. Create the customer first, then pass their ID as `customerId`.

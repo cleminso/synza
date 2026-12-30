@@ -1,0 +1,161 @@
+---
+title: "Purchases"
+description: Sell credit packs, prevent duplicate charges, and view purchase history.
+---
+
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+
+Use `purchase()` to sell a [one-time plan](/docs/concepts/plans-and-features#one-time-prices) without changing the customer's subscription.
+
+<Tabs items={["Server", "Client"]}>
+<Tab value="Server">
+
+```ts
+const result = await billing.purchase({
+  customerId: "user_123",
+  planId: "credit_pack",
+  successUrl: "https://myapp.com/billing/success",
+  cancelUrl: "https://myapp.com/billing",
+});
+
+if (result.paymentUrl) {
+  // Redirect the customer to result.paymentUrl.
+}
+```
+
+</Tab>
+<Tab value="Client">
+
+```ts
+const result = await billingClient.purchase({
+  planId: "credit_pack",
+  successUrl: "/billing/success",
+  cancelUrl: "/billing",
+});
+
+if (result.paymentUrl) {
+  window.location.href = result.paymentUrl;
+}
+```
+
+</Tab>
+</Tabs>
+
+## New purchases
+
+Synza charges the customer's saved payment method when possible. Otherwise, it returns a `paymentUrl` for Stripe Checkout. Provide both [return URLs](/docs/reference/security#return-urls) whenever Synza can use Checkout.
+
+## Result shape
+
+`purchase()` returns a `purchaseId`, a `status`, and a `paymentUrl` that can be `null`.
+
+| Status                 | Meaning                                                                                   |
+| ---------------------- | ----------------------------------------------------------------------------------------- |
+| `accepted`             | Synza verified payment and granted the included features.                                 |
+| `interaction_required` | Redirect the customer to `paymentUrl` or use `requiredAction` to complete authentication. |
+| `pending`              | Payment is not yet confirmed. No customer action is available.                            |
+
+A redirect does not confirm payment. If your app delivers a product, wait for `accepted` and deliver it only once per `purchaseId`.
+
+## Payment methods
+
+Set `interaction` to control how the customer pays.
+
+| Mode                    | Behavior                                                                     |
+| ----------------------- | ---------------------------------------------------------------------------- |
+| `interactive` (default) | Use a saved payment method when possible. Otherwise, use Checkout.           |
+| `hosted`                | Always use Checkout.                                                         |
+| `unattended`            | Charge the default payment method without customer interaction. Server only. |
+
+Use `unattended` only with the customer's consent. If the payment requires customer action, Synza returns `PAYMENT_REQUIRED` instead of opening Checkout.
+
+## Quantity
+
+By default, customers buy one unit at a time. Set `allowQuantity: true` on the plan to let customers buy multiple units.
+
+```ts title="src/plans.ts"
+export const creditPack = plan({
+  id: "credit_pack",
+  allowQuantity: true,
+  prices: [{ amount: 10 }],
+  includes: [credits({ limit: 1_000 })],
+});
+```
+
+With `quantity: 3`, the customer pays $30 and receives 3,000 credits.
+
+## Entitlements
+
+Purchased credits add to the customer's balance. They never reset or expire. Synza uses [subscription credits first](/docs/concepts/entitlements#combined-balances).
+
+For boolean features, a purchase grants access regardless of quantity.
+
+## Prevent duplicate purchases
+
+Pass an optional `requestId` to `purchase()` so you can retry without charging the customer twice. Generate it once per purchase or use an existing order ID.
+
+```ts
+const requestId = crypto.randomUUID();
+
+const result = await billingClient.purchase({
+  planId: "credit_pack",
+  requestId,
+  successUrl: "/billing/success",
+  cancelUrl: "/billing",
+});
+
+if (result.paymentUrl) {
+  window.location.href = result.paymentUrl;
+}
+```
+
+Save the `requestId` before the first call. If you lose the response, retry with the same `requestId`, customer, plan, and quantity. Use a new ID only for a new purchase.
+
+If Synza returned a `purchaseId`, you can continue the purchase with that ID instead. Omit `planId`, `requestId`, and `quantity`.
+
+```ts
+const result = await billingClient.purchase({ purchaseId });
+```
+
+<Callout type="warn">
+  If you have neither ID, do not retry with `planId` alone. This starts a new purchase and can
+  charge the customer twice.
+</Callout>
+
+## Get a purchase
+
+On the server, `getPurchase()` returns the customer's purchase or `null` if it does not exist.
+
+```ts
+const purchase = await billing.getPurchase({
+  customerId: "user_123",
+  purchaseId,
+});
+```
+
+If `acceptedAt` is `null`, Synza has not confirmed the purchase. Use `purchase()` to continue it.
+
+## List purchases
+
+On the server, `listPurchases()` returns accepted purchases only, most recent first.
+
+```ts
+const { data, total, hasMore } = await billing.listPurchases({
+  customerId: "user_123",
+  limit: 50,
+  offset: 0,
+});
+```
+
+## Input fields
+
+| Field         | Required                   | Description                                                  |
+| ------------- | -------------------------- | ------------------------------------------------------------ |
+| `customerId`  | Server only                | ID of an existing customer.                                  |
+| `planId`      | For a new purchase         | ID of a one-time plan.                                       |
+| `requestId`   | No                         | Your app's unique ID for this purchase. Reuse it on retries. |
+| `purchaseId`  | To continue by purchase ID | The ID Synza returned for the original purchase.             |
+| `quantity`    | No                         | Positive integer. Defaults to `1`.                           |
+| `interaction` | No                         | `interactive`, `hosted`, or `unattended`.                    |
+| `successUrl`  | For Checkout               | Where Stripe redirects the customer after Checkout.          |
+| `cancelUrl`   | For Checkout               | Where Stripe redirects the customer if they leave Checkout.  |

@@ -2,10 +2,21 @@
   "root": true,
   "pages": [
     "---Get Started---",
-    "installation",
+    "get-started/installation",
     "---Concepts---",
-    "plans-and-features",
-    "customers",
-    "subscriptions"
+    "concepts/plans-and-features",
+    "concepts/customers",
+    "concepts/subscriptions",
+    "concepts/purchases",
+    "concepts/entitlements",
+    "concepts/webhook-events",
+    "concepts/database-and-storage",
+    "concepts/client",
+    "concepts/cli",
+    "---Recipes---",
+    "recipes/subscription-lifecycle",
+    "---Reference---",
+    "reference/security",
+    "reference/typescript"
   ]
 }

@@ -79,7 +79,7 @@ npm install @synza/stripe
 </Tabs>
 
 For test mode, pass a Stripe test secret key to `stripe()` and set `livemode` to `false`.
-Use your Stripe endpoint's signing secret for `webhookSecret` so Synza can verify incoming webhooks.
+Use your Stripe endpoint's signing secret for `webhookSecret` so Synza can [verify incoming webhooks](/docs/reference/security#webhook-verification).
 
 ```ts title="src/billing.ts"
 import { stripe } from "@synza/stripe";
@@ -102,7 +102,7 @@ export const billing = createSynza({
 
 You can store billing data in SQLite, connect to a remote Jazz instance, or use your app's existing Jazz backend.
 
-Synza uses [Jazz-tools](https://jazz.tools) to store user data.
+For more details, see [Database & Storage](/docs/concepts/database-and-storage).
 
 <Tabs items={["SQLite", "Remote Jazz", "Existing Jazz backend"]}>
 <Tab value="SQLite">
@@ -191,12 +191,16 @@ export const billing = createSynza({
 
 ### Mount request handler
 
-Synza uses one route for client requests and Stripe webhooks. Set `basePath` to the path you want to use:
+Synza uses one route for client requests and Stripe webhooks. Set `basePath` to the path you want to use.
+
+Configure [return URLs](/docs/reference/security#return-urls) for Checkout and the customer portal. Replace `https://myapp.com` with your frontend origin. Set `returnUrlBase` to use paths such as `/billing`.
 
 ```ts title="src/billing.ts"
 export const billing = createSynza({
   // ...
   basePath: "/api/synza",
+  trustedReturnOrigins: ["https://myapp.com"],
+  returnUrlBase: "https://myapp.com",
 });
 ```
 
@@ -330,9 +334,9 @@ export const billing = createSynza({
 
 ### Define your plans and features
 
-Create `catalog.ts` next to `billing.ts` and define your plans and features.
+Create `plans.ts` next to `billing.ts` and define your plans and features.
 
-```ts title="src/catalog.ts"
+```ts title="src/plans.ts"
 import { feature, plan } from "synza";
 
 const credits = feature({ id: "credits", kind: "metered", unit: "credit" });
@@ -356,7 +360,7 @@ export const go = plan({
 Pass your plans to `createSynza`:
 
 ```ts title="src/billing.ts"
-import { free, go } from "./catalog";
+import { free, go } from "./plans";
 
 export const billing = createSynza({
   // ...
@@ -364,7 +368,7 @@ export const billing = createSynza({
 });
 ```
 
-See [Plans & Features](/docs/plans-and-features) to add more plans, set usage limits, and offer multiple billing cycles.
+See [Plans & Features](/docs/concepts/plans-and-features) to add more plans, set usage limits, and offer multiple billing cycles.
 
 </Step>
 <Step>
@@ -374,14 +378,12 @@ See [Plans & Features](/docs/plans-and-features) to add more plans, set usage li
 Synza includes a CLI tool to keep your database in sync with your configuration.
 
 ```bash
-npx @synza/cli push
+npx synza push
 ```
 
 If you use SQLite, run this command before starting your application.
 
-Confirm the database changes, then review your plans. When you approve the preview, Synza publishes your catalog and creates any missing Stripe products and prices.
-
-Use `--preview` to skip publication. The CLI still applies database changes.
+Confirm the database changes, then review your plans. When you approve the preview, Synza publishes your plans and creates any missing Stripe products and prices.
 
 </Step>
 </Steps>

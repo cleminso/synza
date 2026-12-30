@@ -84,7 +84,7 @@ function MobileMenu() {
             <Link className="px-5 py-4" href="/">
               README
             </Link>
-            <Link className="bg-fd-primary/5 px-5 py-4" href="/docs/installation">
+            <Link className="bg-fd-primary/5 px-5 py-4" href="/docs/get-started/installation">
               Docs
             </Link>
           </div>

@@ -1,0 +1,53 @@
+---
+title: Security
+description: Authorize billing requests, restrict redirects, and verify Stripe webhooks.
+---
+
+## Customer identification
+
+For client requests, Synza calls [`identify()`](/docs/concepts/customers#client-identification) with `request`, `action`, and `input`. Use the session to identify the customer and check that the caller can perform the requested action.
+
+For example, a member of an organization may have access to paid features without permission to cancel the subscription. Synza can call `identify()` again if a plan change requires permission to cancel or resume.
+
+Return the customer's `id` and any profile fields you want to update. Synza rejects the request if `identify()` returns `null` or if a supplied `customerId` differs from the returned `id`.
+
+Direct server calls bypass `identify()`. Authorize the caller before passing a `customerId` to Synza.
+
+## Trusted origins
+
+When a client request includes cookies, Synza checks the `Origin` header. By default, the origin must match the API origin. Synza rejects requests with a missing or `null` origin.
+
+If your frontend and API share an origin, you need no CORS configuration.
+
+If they use different origins, configure CORS on your API server to allow requests with credentials from the frontend origin and handle `OPTIONS` preflight requests. Add the same origin to `trustedRequestOrigins`.
+
+```ts title="src/billing.ts"
+export const billing = createSynza({
+  // ...
+  trustedRequestOrigins: ["https://myapp.com"],
+});
+```
+
+Approving an origin for requests does not approve it for redirects.
+
+## Return URLs
+
+Add the origins that customers can return to after Checkout or a customer portal session to `trustedReturnOrigins`. To use paths such as `/billing/success`, also set `returnUrlBase`.
+
+```ts title="src/billing.ts"
+export const billing = createSynza({
+  // ...
+  returnUrlBase: "https://myapp.com",
+  trustedReturnOrigins: ["https://myapp.com"],
+});
+```
+
+Synza resolves paths against `returnUrlBase`, not the browser or API origin. Without a base, use absolute URLs.
+
+These rules apply to `successUrl`, `cancelUrl`, and `returnUrl` on both the server and the client. Use HTTPS. Synza accepts HTTP only for loopback addresses such as `localhost`.
+
+## Webhook verification
+
+Synza uses the Stripe endpoint's signing secret to verify the `Stripe-Signature` header against the original request body.
+
+Set `webhookSecret` when you [configure Stripe](/docs/get-started/installation#configure-stripe). Pass the original request to `billing.handler` without parsing or changing the body.

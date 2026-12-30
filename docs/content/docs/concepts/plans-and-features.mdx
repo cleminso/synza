@@ -16,7 +16,7 @@ You can define a feature once and reuse it across multiple plans. Synza supports
 
 Import `feature` and `plan` from `synza`. Give each feature an `id` and a `kind`. For metered features, use `unit` to specify what you measure.
 
-```ts title="src/catalog.ts"
+```ts title="src/plans.ts"
 import { feature, plan } from "synza";
 
 const premiumModels = feature({
@@ -55,7 +55,7 @@ Give each plan a unique `id`. Use `includes` to choose its features and `prices`
 
 In this example, Free includes 100 credits per day. Go and Go Plus both include premium models, but they offer different monthly credit limits.
 
-```ts title="src/catalog.ts"
+```ts title="src/plans.ts"
 export const free = plan({
   id: "free",
   group: "base",
@@ -130,7 +130,7 @@ The billing cycle does not control when credits reset. A customer who pays $108 
 
 To sell a credit pack, set a single price and omit `interval`. Customers can buy the pack without changing their subscription.
 
-```ts title="src/catalog.ts"
+```ts title="src/plans.ts"
 export const creditPack = plan({
   id: "credit_pack",
   prices: [{ amount: 10 }],
@@ -138,11 +138,11 @@ export const creditPack = plan({
 });
 ```
 
-## Pass the catalog to Synza
+## Pass the plans to Synza
 
-Export your plans as a single array. Use `as const` to preserve the plan IDs in TypeScript.
+Export your plans as a single array. See [TypeScript](/docs/reference/typescript) for how Synza infers plan and feature IDs.
 
-```ts title="src/catalog.ts"
+```ts title="src/plans.ts"
 export const plans = [free, go, goPlus, creditPack] as const;
 ```
 
@@ -151,7 +151,7 @@ Import `plans` in `billing.ts` and pass it to `createSynza`. This example uses S
 ```ts title="src/billing.ts"
 import { stripe } from "@synza/stripe";
 import { createSynza } from "synza";
-import { plans } from "./catalog";
+import { plans } from "./plans";
 
 export const billing = createSynza({
   plans,
@@ -166,17 +166,4 @@ export const billing = createSynza({
 });
 ```
 
-After you change your plans or features, [publish your catalog](/docs/installation#push-your-changes).
-
-## Type inference
-
-Synza infers plan and feature IDs from `plans`. For example, your editor suggests `credits` and `premium_models` when you enter a `featureId` in `billing.check()`.
-
-You can also use the inferred IDs in your own code:
-
-```ts title="src/catalog.ts"
-export type PlanId = (typeof plans)[number]["id"];
-export type FeatureId = (typeof plans)[number]["includes"][number]["id"];
-```
-
-If a function takes a `PlanId`, TypeScript accepts `"go_plus"` and rejects `"pro"` because the catalog has no plan with that ID.
+After you change your plans or features, [publish your plans](/docs/get-started/installation#push-your-changes).

@@ -1,0 +1,73 @@
+---
+title: TypeScript
+description: Infer plan and feature IDs from your Synza configuration and reuse them in your app.
+---
+
+## Inferred plan and feature IDs
+
+Synza infers IDs from the plans you pass to `createSynza`. Your editor suggests these IDs when you call billing methods.
+
+```ts title="src/billing.ts"
+import { free, go } from "./plans";
+
+export const billing = createSynza({
+  // ...
+  plans: [free, go],
+});
+```
+
+```ts
+// Suggested plan IDs: "free" and "go"
+await billing.subscribe({ customerId: "user_123", planId: "free" });
+
+// Suggested feature IDs: "credits" and "premium_models"
+await billing.check({ customerId: "user_123", featureId: "credits" });
+```
+
+Server methods also accept other strings so you can reference plans and features you no longer offer. TypeScript does not catch typos in these calls.
+
+## The $infer helper
+
+Use `typeof billing.$infer` to reuse the plan and feature IDs from your configuration.
+
+```ts
+type PlanId = typeof billing.$infer.planId;
+// "free" | "go"
+
+type FeatureId = typeof billing.$infer.featureId;
+// "credits" | "premium_models"
+```
+
+Use `$infer` only in type declarations. It has no runtime value.
+
+## Client type safety
+
+Pass `typeof billing` to `createSynzaClient` to restrict `planId` to the plans in your server configuration. Use `import type` to keep server code out of the browser bundle.
+
+```ts title="src/billingClient.ts"
+import { createSynzaClient } from "synza/client";
+import type { billing } from "@/billing";
+
+export const billingClient = createSynzaClient<typeof billing>({
+  baseURL: "/api/synza",
+});
+```
+
+```ts
+await billingClient.subscribe({ planId: "free" });
+
+// Type error: "typo" is not a configured plan ID.
+await billingClient.subscribe({ planId: "typo" });
+```
+
+Without `typeof billing`, the client accepts any string as a plan ID.
+
+## Plan arrays
+
+You can pass plans directly to `createSynza` or export an array from `plans.ts`. Use `as const` to preserve the exact types of the array entries.
+
+```ts title="src/plans.ts"
+export const plans = [free, go, goPlus, creditPack] as const;
+```
+
+Avoid annotating the array as `Plan[]`. This widens the IDs to `string`.

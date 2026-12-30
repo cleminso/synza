@@ -1,0 +1,158 @@
+---
+title: "CLI"
+description: Set up Synza, publish plans, test Stripe webhooks, and check your configuration.
+---
+
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+
+## Init
+
+The `init` command creates `billing.ts`, `billingClient.ts`, `plans.ts`, and `.env.example`. It also adds a route handler for supported frameworks.
+
+<Tabs items={["pnpm", "npm"]}>
+<Tab value="pnpm">
+
+```bash
+pnpm dlx synza init
+```
+
+</Tab>
+<Tab value="npm">
+
+```bash
+npx synza init
+```
+
+</Tab>
+</Tabs>
+
+Set your credentials and [configure client identification](/docs/concepts/customers#client-identification) before you use the client.
+
+### Options
+
+- `--cwd <path>`: Set the project directory. Defaults to the current directory.
+- `--storage <type>`: Choose `sqlite` (default), `remote`, or `host`. See [Database & Storage](/docs/concepts/database-and-storage).
+- `--no-install`: Skip dependency installation.
+- `--replace <path>`: Replace one generated file. Use a path relative to the project directory.
+- `--yes`: Approve file changes and dependency installation without prompts.
+
+## Push
+
+The `push` command applies approved database changes, then shows pending plan changes. If you approve publication, Synza creates missing Stripe products and prices. Existing subscriptions keep their original terms.
+
+If you use SQLite, stop your app before you run `push`.
+
+<Tabs items={["pnpm", "npm"]}>
+<Tab value="pnpm">
+
+```bash
+pnpm synza push
+```
+
+</Tab>
+<Tab value="npm">
+
+```bash
+npx synza push
+```
+
+</Tab>
+</Tabs>
+
+Run `push` before starting your app for the first time or deploying changes to plans or features.
+
+### Options
+
+- `-y`, `--yes`: Prepare the database and publish plans without prompts.
+
+## Listen
+
+The `listen` command uses the Stripe CLI to forward new test events to your local webhook. Start your app separately.
+
+<Tabs items={["pnpm", "npm"]}>
+<Tab value="pnpm">
+
+```bash
+pnpx synza listen --forward-to http://127.0.0.1:3000/api/synza/webhook
+```
+
+</Tab>
+<Tab value="npm">
+
+```bash
+npx synza listen --forward-to http://127.0.0.1:3000/api/synza/webhook
+```
+
+</Tab>
+</Tabs>
+
+For `listen` and `replay`, set `NODE_ENV` to `development` or `test` and `STRIPE_SECRET_KEY` to your Stripe test key.
+
+For `listen`, install the Stripe CLI and set `STRIPE_API_KEY` to the same test key. Run `stripe listen --print-secret` and set `STRIPE_WEBHOOK_SECRET` in your local app to the returned signing secret.
+
+### Options
+
+- `--forward-to <url>`: Required. Use the full HTTP webhook URL with a loopback IP address such as `127.0.0.1`, not `localhost`.
+
+## Replay
+
+The `replay` command retrieves one Stripe test event and sends it to your local webhook. It uses the same signing secret as your local app. You do not need to run `listen`.
+
+<Tabs items={["pnpm", "npm"]}>
+<Tab value="pnpm">
+
+```bash
+pnpx synza replay evt_123 --forward-to http://127.0.0.1:3000/api/synza/webhook
+```
+
+</Tab>
+<Tab value="npm">
+
+```bash
+npx synza replay evt_123 --forward-to http://127.0.0.1:3000/api/synza/webhook
+```
+
+</Tab>
+</Tabs>
+
+Replace `evt_123` with the Stripe event ID.
+
+### Options
+
+- `--forward-to <url>`: Required. Use the same URL format as [Listen](#listen).
+- `--yes`: Skip the confirmation prompt.
+
+## Status
+
+The `status` command checks your configuration, storage type, and Stripe account without changing your database or Stripe resources.
+
+<Tabs items={["pnpm", "npm"]}>
+<Tab value="pnpm">
+
+```bash
+pnpm synza status
+```
+
+</Tab>
+<Tab value="npm">
+
+```bash
+npx synza status
+```
+
+</Tab>
+</Tabs>
+
+`Jazz connectivity`, `Pending migrations`, and `Catalog sync` appear as `unavailable` because `status` does not open the database.
+
+### Options
+
+- `--json`: Print the results as JSON.
+- `--schema-dir <path>`: Check the generated bindings for an existing Jazz backend.
+
+## Shared options
+
+`push`, `listen`, `replay`, and `status` accept these options:
+
+- `--cwd <path>`: Set the project directory. Defaults to the current directory.
+- `--config <path>`: Load a billing configuration file relative to `--cwd`.

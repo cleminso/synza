@@ -1,0 +1,153 @@
+---
+title: Client
+description: Call Synza from the browser with a typed HTTP client.
+---
+
+## Setup
+
+Import `createSynzaClient` from `synza/client`. Use `import type` to [infer plan IDs](/docs/reference/typescript#client-type-safety) from your server configuration without bundling server code.
+
+```ts title="src/billingClient.ts"
+import { createSynzaClient } from "synza/client";
+import type { billing } from "@/billing";
+
+export const billingClient = createSynzaClient<typeof billing>({
+  baseURL: "/api/synza",
+});
+```
+
+Set `baseURL` to match the `basePath` you configured during [Installation](/docs/get-started/installation#mount-request-handler).
+
+## Available methods
+
+The client exposes `subscribe()`, `cancel()`, `resume()`, `purchase()`, `addPaymentMethod()`, `setDefaultPaymentMethod()`, and `customerPortal()`.
+
+Configure [`identify()`](/docs/concepts/customers#client-identification) on the server to resolve the customer for each request. The client does not accept `customerId`.
+
+Use the server to read customer data, check feature access, and report usage.
+
+## subscribe
+
+`subscribe()` starts a subscription or changes plans. If it returns a `paymentUrl`, redirect the customer to complete payment.
+
+```tsx
+<button
+  type="button"
+  onClick={async () => {
+    const { paymentUrl } = await billingClient.subscribe({
+      planId: "go",
+      interval: "month",
+      successUrl: "/billing/success",
+      cancelUrl: "/billing",
+    });
+
+    if (paymentUrl) window.location.href = paymentUrl;
+  }}
+>
+  Subscribe to Go
+</button>
+```
+
+For additional authentication or pending payments, see [Subscription results](/docs/concepts/subscriptions#result-shape).
+
+## cancel
+
+`cancel()` stops renewal of the current paid plan. It returns `{ status: "scheduled" }`.
+
+```ts
+await billingClient.cancel({ planId: "go" });
+```
+
+## resume
+
+`resume()` removes a scheduled cancellation, plan change, or billing cycle change. Pass the current paid plan ID. It returns `{ status: "accepted" }`.
+
+```ts
+await billingClient.resume({ planId: "go" });
+```
+
+## purchase
+
+`purchase()` buys a [one-time plan](/docs/concepts/plans-and-features#one-time-prices) without changing the customer's subscription. It returns a `purchaseId`, `status`, and `paymentUrl`.
+
+```ts
+const { paymentUrl } = await billingClient.purchase({
+  planId: "credit_pack",
+  successUrl: "/billing/success",
+  cancelUrl: "/billing",
+});
+
+if (paymentUrl) window.location.href = paymentUrl;
+```
+
+Before you retry a payment, see [Prevent duplicate purchases](/docs/concepts/purchases#prevent-duplicate-purchases).
+
+## addPaymentMethod
+
+`addPaymentMethod()` returns a Stripe URL where the customer can save a card without making a payment. The customer must already be linked to Stripe.
+
+```ts
+const { url } = await billingClient.addPaymentMethod({
+  successUrl: "/billing/success",
+  cancelUrl: "/billing",
+});
+
+window.location.href = url;
+```
+
+Adding a card does not make it the default.
+
+## setDefaultPaymentMethod
+
+`setDefaultPaymentMethod()` sets a saved card as the customer's default payment method. It returns `{ status: "accepted" }`.
+
+```ts
+await billingClient.setDefaultPaymentMethod({ paymentMethodId: "pm_123" });
+```
+
+Use `billing.listPaymentMethods()` on the server to get the customer's saved payment method IDs. This setting does not override a payment method set on a subscription.
+
+## customerPortal
+
+`customerPortal()` returns a URL for the Stripe customer portal. Set `returnUrl` to specify where the customer returns when they leave the portal.
+
+```ts
+const { url } = await billingClient.customerPortal({ returnUrl: "/billing" });
+window.location.href = url;
+```
+
+## Custom base URL
+
+The client and server default to `/synza`. If you change `basePath` on the server, pass the same path as `baseURL` on the client.
+
+```ts
+export const billingClient = createSynzaClient<typeof billing>({
+  baseURL: "/custom",
+});
+```
+
+The client appends `/api` automatically. For example, `subscribe()` sends a request to `/custom/api/subscribe`.
+
+## Separate frontend and API origins
+
+If your frontend and API use different origins, set `baseURL` to the absolute URL of the Synza route.
+
+```ts title="src/billingClient.ts"
+export const billingClient = createSynzaClient<typeof billing>({
+  baseURL: "https://api.example.com/api/synza",
+});
+```
+
+On the server, add the frontend origin to `trustedRequestOrigins` and [configure CORS](/docs/reference/security#trusted-origins).
+
+```ts title="src/billing.ts"
+export const billing = createSynza({
+  // ...
+  basePath: "/api/synza",
+  trustedRequestOrigins: ["https://app.example.com"],
+  returnUrlBase: "https://app.example.com",
+  trustedReturnOrigins: ["https://app.example.com"],
+});
+```
+
+Configure [return URLs](/docs/reference/security#return-urls) separately, even if the frontend and API share an origin. Synza resolves paths such as `/billing` against `returnUrlBase`.

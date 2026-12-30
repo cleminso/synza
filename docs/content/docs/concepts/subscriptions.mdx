@@ -49,7 +49,7 @@ if (result.paymentUrl) {
 - **Paid plan with a payment method:** Synza creates the subscription directly through Stripe when possible. Otherwise, it returns a `paymentUrl` for Checkout.
 - **Paid plan without a payment method:** Synza returns a `paymentUrl`. Redirect the customer to Stripe Checkout.
 
-To always use Checkout for a new paid subscription, set `forceCheckout: true`. Provide both [return URLs](#return-url-security) whenever Synza can use Checkout.
+To always use Checkout for a new paid subscription, set `forceCheckout: true`. Provide both [return URLs](/docs/reference/security#return-urls) whenever Synza can use Checkout.
 
 If the customer already has a free plan in the same group, they keep it until the paid plan starts.
 
@@ -73,7 +73,7 @@ The result can include an `invoice` summary with a hosted URL. A redirect or suc
 
 ## Upgrades
 
-The upgrade and billing cycle examples use the catalog from [Plans & Features](/docs/plans-and-features).
+The upgrade and billing cycle examples use the plans from [Plans & Features](/docs/concepts/plans-and-features).
 
 Moving to a higher-priced plan in the same group and billing cycle is an upgrade. Synza switches plans as soon as Stripe confirms the change and payment.
 
@@ -189,19 +189,3 @@ To upgrade immediately instead, call `resume()` first.
 | `forceCheckout` | No                                     | Use Checkout for a new paid subscription. Defaults to `false`.                  |
 
 For free plans, omit `interval`, `intervalCount`, and `forceCheckout`. For `cancel()` and `resume()`, pass only the current paid `planId` and, on the server, `customerId`.
-
-## Return URL security
-
-Add the frontend origin to `approvedReturnOrigins` in `createSynza`. To use paths such as `/billing/success`, also set `returnUrlBase`.
-
-```ts title="src/billing.ts"
-export const billing = createSynza({
-  // ...your existing options
-  returnUrlBase: "https://myapp.com",
-  approvedReturnOrigins: ["https://myapp.com"],
-});
-```
-
-Synza resolves paths against `returnUrlBase`, not the browser or API origin. Without a base, use absolute URLs.
-
-Both server and client calls require an approved destination. Use HTTPS. Synza accepts HTTP only for local development on a loopback address such as `localhost`.

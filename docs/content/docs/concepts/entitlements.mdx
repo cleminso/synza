@@ -1,0 +1,116 @@
+---
+title: "Entitlements"
+description: Check feature access, report usage, and combine subscription and purchased credits.
+---
+
+Entitlements determine which features a customer can use and how much they can use. Synza grants them through subscriptions and one-time purchases.
+
+## Checking access
+
+Call `check()` on the server to see if a customer can use a feature. It returns `allowed` and `balance` without deducting or reserving units.
+
+```ts
+const { allowed, balance } = await billing.check({
+  customerId: "user_123",
+  featureId: "credits",
+});
+// allowed: true
+// balance: { remaining: 847n }
+```
+
+## Boolean features
+
+For boolean features, `check()` returns `allowed: true` if a subscription or purchase grants access.
+
+```ts
+const { allowed } = await billing.check({
+  customerId: "user_123",
+  featureId: "premium_models",
+});
+// allowed: true (balance is null for boolean features)
+```
+
+If no subscription or purchase grants access, `allowed` is `false`.
+
+## Metered features
+
+For metered features, `check()` returns a `balance` object alongside `allowed`.
+
+```ts
+const balance = {
+  remaining: 847n, // Units left across subscriptions and purchases
+};
+```
+
+`allowed` is `true` when the balance covers the requested amount. Use `required` to specify how many units you need. It defaults to `1`.
+
+If the customer has used all their units, `balance.remaining` is `0n`. If the customer has no allowance for the feature, `balance` is `null`.
+
+Use [`getCustomer()`](/docs/concepts/customers#get-a-customer) to see each allowance's `limit` and, if it resets, `resetAt` in `customer.entitlements`.
+
+## Reporting usage
+
+Call `report()` after the customer uses a metered feature. It returns `success` and the number of units deducted (`consumed`).
+
+```ts
+const { success, consumed } = await billing.report({
+  customerId: "user_123",
+  featureId: "credits",
+  amount: 5,
+});
+
+// success: true
+// consumed: 5n
+```
+
+`amount` defaults to `1`. Synza deducts the full amount or nothing. If the customer has fewer than five credits, this call returns `{ success: false, consumed: 0n }`.
+
+For boolean features, `report()` checks access without recording usage. It returns `consumed: null`.
+
+<Callout type="info">
+  Pass `required` and `amount` as positive safe integers of type `number`. Synza returns metered
+  quantities (`balance.remaining` and `consumed`) as `bigint` to preserve precision. Convert these
+  values to strings before sending them as JSON.
+</Callout>
+
+## Combined balances
+
+`check()` adds the remaining units from subscriptions and one-time purchases. `report()` uses subscription units first, starting with those that reset soonest.
+
+For example, a customer has 2 subscription credits and 100 purchased credits. If you report 5 credits, Synza deducts 2 from the subscription and 3 from the purchase. The customer has 97 purchased credits left.
+
+## Balance resets
+
+Set `reset` to `day`, `week`, `month`, or `year` when you [include a metered feature in a free or recurring plan](/docs/concepts/plans-and-features#include-features-in-plans).
+
+The reset schedule starts when the plan becomes active and follows UTC. It is independent of the billing cycle. For example, an annual subscription can include credits that reset monthly.
+
+Synza applies resets when you call `check()` or `report()`. Unused subscription credits do not carry over. Purchased credits never reset or expire.
+
+## Practical pattern
+
+Check access before you run an operation. Report usage only if the operation succeeds.
+
+```ts
+async function reply(customerId: string, input: string) {
+  const usage = { customerId, featureId: "credits" } as const;
+  const { allowed } = await billing.check(usage);
+
+  if (!allowed) {
+    return Response.json({ error: "Not enough credits" }, { status: 403 });
+  }
+
+  const result = await generateChatResponse(input);
+  const { success } = await billing.report(usage);
+
+  if (!success) {
+    return Response.json({ error: "Not enough credits" }, { status: 403 });
+  }
+
+  return Response.json(result);
+}
+```
+
+Another request can spend the last credit after `check()` succeeds. Check `success` before you return the result.
+
+If `report()` times out, do not retry it automatically. The first call may already have deducted the credits.

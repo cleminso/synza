@@ -1,0 +1,79 @@
+---
+title: "Database & Storage"
+description: Choose where Synza stores billing data and learn how it stays in sync with Stripe.
+---
+
+You can store billing data on your server with SQLite. When you call `check()`, Synza reads feature access and balances from the database without calling Stripe.
+
+## Storage options
+
+| Storage                        | When to use it                                                                            |
+| ------------------------------ | ----------------------------------------------------------------------------------------- |
+| SQLite (`sqlite`)              | You want to store billing data on one server without running a separate database service. |
+| Remote Jazz (`remote`)         | You want several app servers to share one billing database.                               |
+| Existing Jazz backend (`host`) | Your app already uses Jazz and you want to add billing to the same database.              |
+| In-memory (`memory`)           | You want to test billing without saving data between runs.                                |
+
+Synza uses [Jazz](https://jazz.tools) to manage billing data. With SQLite and remote Jazz, use a dedicated billing database.
+
+## Configuration
+
+Pass `storage` to `createSynza`. For SQLite, set `path` to a directory, not a file.
+
+```ts title="src/billing.ts"
+export const billing = createSynza({
+  // ...
+  storage: { type: "sqlite", path: "./data/billing" },
+});
+```
+
+For remote Jazz or an existing backend, see [Configure database](/docs/get-started/installation#configure-database).
+
+## Tables
+
+### Billing
+
+| Table                | What it stores                                    |
+| -------------------- | ------------------------------------------------- |
+| `synza_customer`     | Customer IDs and profiles                         |
+| `synza_plan_version` | Published versions of each plan                   |
+| `synza_feature`      | Feature definitions                               |
+| `synza_plan_feature` | Features and limits included in each plan version |
+| `synza_subscription` | Current, scheduled, and past subscriptions        |
+| `synza_purchase`     | One-time purchases                                |
+| `synza_entitlement`  | Feature access and usage balances                 |
+| `synza_activity_log` | Selected billing activity                         |
+
+### Stripe
+
+| Table                         | What it stores                                                |
+| ----------------------------- | ------------------------------------------------------------- |
+| `synza_stripe_customer`       | Links between Synza and Stripe customers                      |
+| `synza_stripe_plan`           | Stripe product and price IDs for each plan version            |
+| `synza_stripe_subscription`   | Stripe subscription, schedule, and invoice IDs                |
+| `synza_stripe_purchase`       | Checkout Session and PaymentIntent IDs for one-time purchases |
+| `synza_stripe_invoice`        | Invoice details from Stripe                                   |
+| `synza_stripe_payment_method` | Saved payment method IDs and display details                  |
+| `synza_stripe_webhook_event`  | Webhook receipts used to detect duplicate events              |
+
+<Callout type="warn">
+  Use the Synza API to update billing data. Do not write to these tables directly.
+</Callout>
+
+## Migrations
+
+Synza manages migrations for SQLite and remote Jazz. Run `push` during setup and whenever you change your plans or features.
+
+<Callout type="warn">If you use SQLite, stop your app before you run `push`.</Callout>
+
+```bash
+npx synza push
+```
+
+If you use an existing Jazz backend, manage migrations through your app's Jazz schema.
+
+## What gets synced
+
+**From your configuration:** `synza push` publishes your plans and features and creates missing Stripe products and prices. When you change a plan's terms, Synza keeps the previous version for existing subscriptions.
+
+**From Stripe:** Synza processes webhooks to update subscription status, invoices, and saved payment methods. A customer can complete Checkout before Synza receives the webhook. Use `check()` to verify access before you enable a feature.
