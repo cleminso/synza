@@ -82,6 +82,23 @@ it.effect("requires explicit Activity scope and bounded, valid filters", () =>
   }),
 );
 
+// @lat: [[catalog#Register Plans]]
+it.effect("exposes configured IDs on both server interfaces", () =>
+  Effect.gen(function* () {
+    const access = feature({ id: "access", kind: "boolean" });
+    const config = {
+      ...options,
+      plans: [free, plan({ id: "plus", includes: [access()] }), plan({ id: "empty" })],
+      storage: { type: "memory" },
+    } as const;
+    const billing = createSynza(config);
+    const scoped = yield* createEffect(config);
+    expectTypeOf<typeof billing.$infer.planId>().toEqualTypeOf<"free" | "plus" | "empty">();
+    expectTypeOf<typeof billing.$infer.featureId>().toEqualTypeOf<"credits" | "access">();
+    expectTypeOf<typeof scoped.$infer>().toEqualTypeOf<typeof billing.$infer>();
+  }),
+);
+
 // @lat: [[billingApi#Execution surfaces]]
 // @lat: [[billingApi#Customer resolution]]
 it.effect("matches server API keys and rejects unknown fields before HTTP identification", () =>

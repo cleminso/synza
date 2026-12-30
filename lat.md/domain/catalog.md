@@ -177,7 +177,9 @@ Supply the declared Plans through the shared configuration's `plans` field. [[ru
 const plans = [free, go, goPlus, creditPack];
 ```
 
-Synza infers Plan and Feature IDs from declarations. Use `createSynzaClient<typeof billing>()` with a type-only server import for typed browser calls.
+Synza infers Plan and Feature IDs from declarations. On both Promise and Effect instances, `typeof billing.$infer.planId` and `typeof billing.$infer.featureId` expose only configured IDs. Use `$infer` in types only. Direct server calls still accept historical IDs.
+
+Use `createSynzaClient<typeof billing>()` with a type-only server import for typed browser calls.
 
 ## Validate declarations
 

@@ -76,8 +76,14 @@ export interface EffectBilling<O extends SynzaOptions = SynzaOptions> extends Re
 
 function application<const O extends SynzaOptions>(input: O) {
   type Plan = O["plans"][number];
-  type PlanId = CatalogId<Plan["id"]>;
-  type FeatureId = CatalogId<Plan["includes"][number]["id"]>;
+  // @lat: [[catalog#Register Plans]]
+  // Type-only IDs exclude the historical strings accepted by server methods.
+  const $infer: {
+    readonly planId: Plan["id"];
+    readonly featureId: Plan["includes"][number]["id"];
+  } = undefined as never;
+  type PlanId = CatalogId<typeof $infer.planId>;
+  type FeatureId = CatalogId<typeof $infer.featureId>;
   const options = resolveOptions(input);
   const runtime = createRuntime(options);
   function run<A>(body: (ctx: BillingContext<O>) => Effect.Effect<A, ClassifiedFailure>) {
@@ -104,6 +110,7 @@ function application<const O extends SynzaOptions>(input: O) {
 
   // @lat: [[billingApi#Execution surfaces]]
   return {
+    $infer,
     options,
     ready: () => runtime.ready,
     close: () => runtime.close,
@@ -143,8 +150,9 @@ interface BoundMethod<O extends SynzaOptions> extends Struct.Lambda {
 }
 
 function promises<O extends SynzaOptions>(billing: EffectBilling<O>) {
-  const { options, handler, ...operations } = billing;
+  const { $infer, options, handler, ...operations } = billing;
   return {
+    $infer,
     options,
     ...Struct.map(operations, promise),
     handler: (request: Request) => Effect.runPromise(handler(request), { signal: request.signal }),
