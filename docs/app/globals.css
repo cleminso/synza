@@ -1,4 +1,4 @@
-/* Use the default Fumadocs theme. */
+/* Style documentation content and navigation on top of the Fumadocs theme. */
 @import "tailwindcss";
 @import "fumadocs-ui/css/black.css";
 @import "fumadocs-ui/css/preset.css";
@@ -14,7 +14,56 @@
   margin-block: 2rem 1rem;
 }
 
+.prose h3 {
+  @apply mt-8 mb-4 text-base font-medium tracking-tight;
+}
+
+.prose h2 + h3 {
+  @apply mt-6;
+}
+
+.prose p {
+  @apply leading-relaxed;
+}
+
+.prose > p {
+  @apply my-0 not-first:mt-4;
+}
+
+.prose :is(ul, ol) {
+  @apply my-4;
+}
+
+.prose li {
+  @apply mt-2 mb-0;
+}
+
+.prose a:not(:is(h1, h2, h3, h4, h5, h6) a) {
+  @apply font-normal;
+}
+
+.prose code:not(pre code) {
+  @apply px-[0.75px] py-px text-xs;
+}
+
+figure.shiki pre {
+  @apply leading-normal;
+}
+
+.fd-steps {
+  @apply ms-3 ps-6;
+}
+
+.prose .fd-step > h3 {
+  @apply mt-0 text-[0.9375rem];
+}
+
+.fd-step + .fd-step {
+  @apply mt-6;
+}
+
 .fd-step::before {
+  @apply -inset-s-3 size-6 font-mono text-xs;
   border-radius: 3px;
 }
 
@@ -104,6 +153,38 @@ html:has(#nd-sidebar-mobile) {
   @apply text-sm;
 }
 
+.prose th {
+  @apply font-medium;
+}
+
+.prose :is(th, td) {
+  @apply px-4 py-2;
+}
+
+.prose [role="tablist"] {
+  @apply gap-3 px-3;
+}
+
+.prose [role="tab"] {
+  @apply py-2 text-xs font-medium;
+}
+
+.prose [role="tabpanel"] {
+  @apply text-sm;
+}
+
+.docs-pagination a {
+  @apply min-w-0 text-[0.8125rem];
+}
+
+.docs-pagination p {
+  @apply truncate;
+}
+
+.docs-pagination a > p {
+  @apply text-xs;
+}
+
 .prose table,
 figure.shiki,
 [role="tabpanel"]:has(> figure.shiki:only-child),
@@ -135,8 +216,7 @@ div:has(> [role="tabpanel"] > figure.shiki:only-child) {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  figure.shiki:not(:hover):not(:focus-within)
-    button[aria-live="polite"]:not([data-checked]) {
+  figure.shiki:not(:hover):not(:focus-within) button[aria-live="polite"]:not([data-checked]) {
     opacity: 0;
   }
 }
