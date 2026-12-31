@@ -1,3 +1,159 @@
 ---
 title: Subscription lifecycle
+description: Start a customer on a free plan, upgrade and downgrade their subscription, then cancel and resume renewal.
 ---
+
+import { Step, Steps } from "fumadocs-ui/components/steps";
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+
+This recipe follows one customer from signup to a paid subscription. It uses the monthly prices from [Plans & Features](/docs/concepts/plans-and-features#define-plans).
+
+Publish the plans and configure [client identification](/docs/concepts/customers#client-identification) and [return URLs](/docs/reference/security#return-urls). Use `billing` on the server and `billingClient` in the browser.
+
+<Steps>
+<Step>
+
+### Create a customer
+
+When a user signs up, create a customer with their user ID.
+
+<Tabs groupId="synza-server" items={["Promise", "Effect"]}>
+<Tab value="Promise">
+
+```ts
+await billing.upsertCustomer({ id: user.id, email: user.email });
+```
+
+</Tab>
+<Tab value="Effect">
+
+```ts
+const signup = billing.upsertCustomer({ id: user.id, email: user.email });
+```
+
+Run `yield* signup` inside your signup program.
+
+</Tab>
+</Tabs>
+
+Synza assigns Free, the default plan. The customer gets 100 credits per day.
+
+</Step>
+<Step>
+
+### Subscribe to a paid plan
+
+When the customer selects Go ($10/month), send them to Stripe Checkout.
+
+```ts
+const result = await billingClient.subscribe({
+  planId: "go",
+  interval: "month",
+  forceCheckout: true,
+  successUrl: "/billing/success",
+  cancelUrl: "/billing",
+});
+
+if (result.paymentUrl) window.location.href = result.paymentUrl;
+```
+
+The customer keeps Free until Go starts. If `result.status` is `pending`, wait for confirmation. Do not start another subscription.
+
+</Step>
+<Step>
+
+### Check access after Checkout
+
+Stripe can redirect the customer before Synza receives the [webhook](/docs/concepts/webhook-events). On the server, check access before you enable premium models.
+
+<Tabs groupId="synza-server" items={["Promise", "Effect"]}>
+<Tab value="Promise">
+
+```ts
+const { allowed } = await billing.check({
+  customerId: user.id,
+  featureId: "premium_models",
+});
+```
+
+</Tab>
+<Tab value="Effect">
+
+```ts
+const checkModels = billing.check({
+  customerId: user.id,
+  featureId: "premium_models",
+});
+```
+
+Use `const { allowed } = yield* checkModels` inside `Effect.gen`.
+
+</Tab>
+</Tabs>
+
+If `allowed` is `false`, keep premium models disabled. Once Go starts, `allowed` is `true` and the customer gets 1,000 credits per month.
+
+</Step>
+<Step>
+
+### Upgrade
+
+The customer needs more credits. Switch to Go Plus ($40/month).
+
+```ts
+const upgrade = await billingClient.subscribe({
+  planId: "go_plus",
+  interval: "month",
+});
+
+if (upgrade.paymentUrl) window.location.href = upgrade.paymentUrl;
+```
+
+If `upgrade.paymentUrl` is `null`, check [`upgrade.status`](/docs/concepts/subscriptions#result-shape). For `interaction_required`, use `upgrade.requiredAction` to complete authentication with Stripe.js. For `pending`, wait for confirmation.
+
+Use [`getCustomer()`](/docs/concepts/customers#get-a-customer) on the server to confirm that Go Plus is active. Both plans include premium models, so `check()` for `premium_models` cannot confirm the upgrade. Go Plus includes 4,000 credits per month.
+
+</Step>
+<Step>
+
+### Downgrade
+
+The customer wants to switch back to Go.
+
+```ts
+const downgrade = await billingClient.subscribe({ planId: "go", interval: "month" });
+// downgrade.status: "scheduled"
+```
+
+The customer keeps Go Plus until the billing period ends. Go starts at the next renewal.
+
+</Step>
+<Step>
+
+### Cancel renewal
+
+After the downgrade takes effect, pass the current plan ID to `cancel()`.
+
+```ts
+await billingClient.cancel({ planId: "go" });
+// { status: "scheduled" }
+```
+
+The customer keeps paid access until the subscription ends. Synza then assigns Free.
+
+</Step>
+<Step>
+
+### Resume renewal
+
+If the customer changes their mind before the subscription ends, call `resume()`.
+
+```ts
+await billingClient.resume({ planId: "go" });
+// { status: "accepted" }
+```
+
+Go renews as usual. If the subscription has already ended, start a new one with [`subscribe()`](/docs/concepts/subscriptions#new-subscriptions).
+
+</Step>
+</Steps>

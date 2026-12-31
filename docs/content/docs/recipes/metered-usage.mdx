@@ -1,0 +1,116 @@
+---
+title: Metered usage
+description: Charge credits for each chat response and let customers buy more when they reach their limit.
+---
+
+import { Step, Steps } from "fumadocs-ui/components/steps";
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+
+In this recipe, each chat response costs 5 credits. Customers can buy more credits without changing their subscription.
+
+<Steps>
+<Step>
+
+### Set credit limits
+
+Publish the plans from [Plans & Features](/docs/concepts/plans-and-features). Free includes 100 credits per day. Go ($10/month) includes 1,000 credits per month.
+
+The [credit pack](/docs/concepts/plans-and-features#one-time-prices) adds 1,000 credits for $10. Purchased credits never reset or expire.
+
+</Step>
+<Step>
+
+### Charge credits for a response
+
+In your chat handler, get the customer ID from the authenticated session. Call `check()` on the server before you generate a response. If the customer has fewer than 5 credits, return an error.
+
+`check()` doesn't reserve or deduct credits. After generation succeeds, call `report()` to deduct the same 5 credits. Another request may have spent them, so check `success` before you return the reply.
+
+<Tabs groupId="synza-server" items={["Promise", "Effect"]}>
+<Tab value="Promise">
+
+```ts
+async function replyTo(input: string) {
+  const usage = { customerId: user.id, featureId: "credits" } as const;
+  const cost = 5;
+  const { allowed } = await billing.check({ ...usage, required: cost });
+
+  if (!allowed) {
+    return Response.json({ error: "Not enough credits" }, { status: 403 });
+  }
+
+  const reply = await generateChatResponse(input);
+  const { success } = await billing.report({ ...usage, amount: cost });
+
+  if (!success) {
+    return Response.json({ error: "Not enough credits" }, { status: 403 });
+  }
+
+  return Response.json({ reply });
+}
+```
+
+</Tab>
+<Tab value="Effect">
+
+```ts
+import { Effect } from "effect";
+
+const replyTo = Effect.fn(function* (input: string) {
+  const usage = { customerId: user.id, featureId: "credits" } as const;
+  const cost = 5;
+  const { allowed } = yield* billing.check({ ...usage, required: cost });
+
+  if (!allowed) {
+    return Response.json({ error: "Not enough credits" }, { status: 403 });
+  }
+
+  const reply = yield* Effect.tryPromise(() => generateChatResponse(input));
+  const { success } = yield* billing.report({ ...usage, amount: cost });
+
+  if (!success) {
+    return Response.json({ error: "Not enough credits" }, { status: 403 });
+  }
+
+  return Response.json({ reply });
+});
+```
+
+</Tab>
+</Tabs>
+
+If the customer starts with 7 credits, a successful reply leaves 2. If `report()` times out, [do not retry it automatically](/docs/concepts/entitlements#concurrent-requests-and-retries).
+
+</Step>
+<Step>
+
+### Offer more credits
+
+If the customer has fewer than 5 credits, offer a credit pack. Configure [client identification](/docs/concepts/customers#client-identification) and [return URLs](/docs/reference/security#return-urls) before you call `purchase()` in the browser.
+
+Save a unique `orderId` before the first call. [Reuse it on retries](/docs/concepts/purchases#prevent-duplicate-purchases). In this example, `savePurchaseId()` is your app's function for storing the purchase ID with the order.
+
+```ts
+const result = await billingClient.purchase({
+  planId: "credit_pack",
+  requestId: orderId,
+  successUrl: "/billing/success",
+  cancelUrl: "/billing",
+});
+
+await savePurchaseId(orderId, result.purchaseId);
+if (result.paymentUrl) window.location.href = result.paymentUrl;
+```
+
+If `paymentUrl` is `null`, check [`result.status`](/docs/concepts/purchases#result-shape):
+
+- `interaction_required`: Use `result.requiredAction` to complete authentication with Stripe.js.
+- `pending`: Wait for payment confirmation. Do not start another purchase.
+- `accepted`: Synza has added the credits.
+
+After a redirect or authentication, [check the purchase on the server](/docs/concepts/purchases#get-a-purchase) with the saved ID. Once Synza confirms payment, check the balance again.
+
+In this example, the customer now has 1,002 credits. The next reply uses the 2 remaining subscription credits and 3 purchased credits.
+
+</Step>
+</Steps>

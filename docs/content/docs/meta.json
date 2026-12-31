@@ -17,6 +17,7 @@
     "concepts/cli",
     "---Recipes---",
     "recipes/subscription-lifecycle",
+    "recipes/metered-usage",
     "---Reference---",
     "reference/security",
     "reference/typescript"
