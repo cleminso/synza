@@ -1,10 +1,12 @@
 import { assert, expect, expectTypeOf, it } from "@effect/vitest";
 import { Effect, Exit, Result, Schema } from "effect";
+import type { Scope } from "effect";
 
 import { stripe } from "@synza/stripe";
 import type { StripeAuthenticationAction } from "@synza/stripe";
 import { createSynza, feature, plan } from "synza";
 import type { SynzaOptions } from "synza";
+import { createSynzaClient } from "synza/client";
 import { createSynza as createScopedSynza } from "synza/effect";
 
 import { resolveOptions } from "../../../synza/src/setup/options.ts";
@@ -22,6 +24,21 @@ const options = {
   }),
   storage: { type: "memory" },
 } as const;
+
+// @lat: [[runtime#Integration configuration and lifecycle#Application configuration]]
+it.effect("shares one Effect export with the CLI and typed client before acquisition", () =>
+  Effect.gen(function* () {
+    const billing = createScopedSynza({ ...options, basePath: "/billing/" });
+    expectTypeOf<Effect.Services<typeof billing>>().toEqualTypeOf<Scope.Scope>();
+    assert.strictEqual(billing.options.basePath, "/billing/");
+    assert.isFalse(Object.keys(billing).includes("options"));
+    assert.isFalse(Reflect.set(billing, "options", options));
+    const client = createSynzaClient<typeof billing>();
+    expectTypeOf(client.subscribe).parameter(0).toHaveProperty("planId").toEqualTypeOf<"free">();
+    const instance = yield* billing;
+    assert.strictEqual(instance.options.basePath, "/billing");
+  }),
+);
 
 // @lat: [[stripe#Catalog publication]]
 it.each([

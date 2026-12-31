@@ -24,6 +24,10 @@ For Synza-managed storage, pass an inline configuration object. The host imports
 
 Runtime and publication use one shared configuration. Loading it starts no server or storage and does not require generated artifacts. Resolve host-managed app artifacts only when acquiring storage.
 
+Both server APIs support one `billing` export for [[cli#Configuration and files|CLI discovery]] and `createSynzaClient<typeof billing>`. A separate `billingOptions` export is optional.
+
+The Effect returned by `createSynza` exposes the supplied configuration as a read-only, non-enumerable `options` property. Reading it does not execute the Effect. The CLI validates the input independently. The scoped instance exposes resolved options after acquisition.
+
 Configuration includes Plans, one payment provider, optional `on` callbacks, return policy, HTTP settings, and storage selection. Host-managed storage supplies a deferred loader for its backend and complete app. [[catalog]], [[webhook#Register handlers|host handlers]], and [[billingApi]] own their behavior.
 
 The provider supplies a prepared app with billing and provider tables, even for Free Plans. [[publishCatalog|Free-only publication]] creates no provider resources.
@@ -40,7 +44,7 @@ Server routes use the created instance, not only its configuration. Forward the 
 
 ### Store examples
 
-Both modes can export one `billing` instance. A separate `billingOptions` export is optional. This example uses Synza-managed SQLite.
+This example uses Synza-managed SQLite.
 
 ```ts
 import { createSynza } from "synza";

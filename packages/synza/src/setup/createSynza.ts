@@ -1,5 +1,5 @@
 /* Bind both server interfaces to the same scoped billing operations. */
-import { Effect, Struct } from "effect";
+import { Effect, Effectable, Struct } from "effect";
 import type { Scope } from "effect";
 
 import { listActivity } from "#activity/read.ts";
@@ -58,14 +58,34 @@ export interface Billing<O extends SynzaOptions = SynzaOptions> extends ReturnTy
   readonly options: ResolvedOptions<O>;
 }
 
-// @lat: [[runtime#Runtime lifetime]]
-export function createScopedSynza<const O extends SynzaOptions>(
-  options: O,
-): Effect.Effect<EffectBilling<O>, SynzaError, Scope.Scope> {
-  return Effect.acquireRelease(
-    Effect.sync(() => application(options)).pipe(Effect.catchDefect(configurationFailure)),
-    (billing) => Effect.orDie(billing.close()),
-  );
+// @lat: [[runtime#Integration configuration and lifecycle#Application configuration]]
+export function createScopedSynza<const O extends SynzaOptions>(options: O): BillingEffect<O> {
+  return new BillingEffect(options);
+}
+
+export class BillingEffect<O extends SynzaOptions> extends Effectable.Class<
+  EffectBilling<O>,
+  SynzaError,
+  Scope.Scope
+> {
+  readonly #options: O;
+
+  constructor(options: O) {
+    super();
+    this.#options = options;
+  }
+
+  // The CLI reads the input without acquiring the server. Keep credentials out of spreads.
+  get options() {
+    return this.#options;
+  }
+
+  asEffect(): Effect.Effect<EffectBilling<O>, SynzaError, Scope.Scope> {
+    return Effect.acquireRelease(
+      Effect.sync(() => application(this.#options)).pipe(Effect.catchDefect(configurationFailure)),
+      (billing) => Effect.orDie(billing.close()),
+    );
+  }
 }
 
 export interface EffectBilling<O extends SynzaOptions = SynzaOptions> extends ReturnType<

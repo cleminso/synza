@@ -147,9 +147,14 @@ async function project(env: NodeJS.ProcessEnv = {}) {
 
 const config = billingConfig();
 
-function billingConfig(respond = '() => new Response("{}", { status: 403 })', scope?: string) {
+function billingConfig(
+  respond = '() => new Response("{}", { status: 403 })',
+  scope?: string,
+  server = "synza",
+) {
   return `
-import { createSynza, plan } from "synza";
+import { createSynza } from "${server}";
+import { plan } from "synza";
 import { stripeProvider } from ${JSON.stringify(join(import.meta.dirname, "../../stripe/src/setup/provider.ts"))};
 import { stripeClient } from ${JSON.stringify(join(import.meta.dirname, "../../stripe/test/customer/client.ts"))};
 const provider = stripeProvider({
@@ -649,14 +654,14 @@ it("discovers separate options and refuses ambiguous imports before executing co
 }, 20000);
 
 // @lat: [[cli#Configuration and files]]
-it.each(["raw", "instance"])(
+it.each(["raw", "instance", "effect"])(
   "validates %s options once and shows pending changes before a failed publication",
   async (kind) => {
     const { cwd, run, cleanup } = await project();
     try {
       await writeFile(
-        join(cwd, "billingOptions.ts"),
-        config
+        join(cwd, kind === "effect" ? "billing.ts" : "billingOptions.ts"),
+        (kind === "effect" ? billingConfig(undefined, undefined, "synza/effect") : config)
           .replace(
             "export const billing = createSynza(",
             `provider.validatePrice = () => console.log("validated price");

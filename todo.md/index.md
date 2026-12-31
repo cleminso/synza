@@ -168,6 +168,7 @@ Chrome checks used local endpoints for same-origin and cross-origin cookies. The
 
 - [x] [`init` scaffolds both Jazz setup paths](../packages/cli/test/init.test.ts). Host-managed projects compose tables and permissions manually.
 - [x] [`status` finds and checks configuration without opening storage](../packages/cli/test/commands.test.ts). Jazz connectivity, pending migrations, and catalog sync remain unavailable.
+- [x] Use one `billing` export for [CLI publication](../packages/cli/test/commands.test.ts) and [client type inference](../packages/stripe/test/setup/configuration.test.ts) with either server API. The CLI reads Effect options without acquiring the server.
 - [x] [`push` previews and publishes the catalog](../packages/stripe/test/setup/publication.test.ts). It leaves host-supplied Jazz open.
 - [ ] Verify dependency installation and framework routes in host projects. Local tests type-check the Next.js route and use doubles for installation, `jazz-tools generate --check`, and [Stripe requests](../packages/stripe/test/setup/diagnostics.test.ts).
 - [ ] Implement `check` and `check schema` using the [CLI validation rules](../lat.md/interfaces/cli.md#commands).

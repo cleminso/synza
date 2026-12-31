@@ -49,7 +49,7 @@ Load environment files from the selected project working directory before import
 
 Read `.env`, then `.env.local`. Resolve values with this precedence: inherited environment > `.env.local` > `.env`.
 
-Resolve `--config` relative to `--cwd`. Otherwise discover `billing.ts` or separate `billingOptions.ts` in conventional project directories. Prefer the server when both files are together. Report ambiguous locations before import. Select named `billingOptions`, named `billing`, then default. Read the instance's options without starting it. Never fall back after a load or validation failure.
+Resolve `--config` relative to `--cwd`. Otherwise discover `billing.ts` or separate `billingOptions.ts` in conventional project directories. Prefer the server when both files are together. Report ambiguous locations before import. Select named `billingOptions`, named `billing`, then default. Read [[runtime#Integration configuration and lifecycle#Application configuration|billing options]] without starting the server or executing the Effect. Never fall back after a load or validation failure.
 
 Validate raw options. Reuse the configuration validated by a Synza instance without repeating provider price checks.
 

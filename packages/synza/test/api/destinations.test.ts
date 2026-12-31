@@ -23,10 +23,7 @@ it.effect("allows HTTP only for approved loopback origins", () =>
   Effect.gen(function* () {
     for (const origin of ["http://localhost", "http://127.1.2.3", "http://[::1]"]) {
       const url = `${origin}/ok`;
-      assert.strictEqual(
-        yield* approve({ trustedReturnOrigins: [origin] }, url, "cancelUrl"),
-        url,
-      );
+      assert.strictEqual(yield* approve({ trustedReturnOrigins: [origin] }, url, "cancelUrl"), url);
     }
     for (const origin of ["http://127.example.com", "http://128.0.0.1", "http://[::2]"]) {
       const error = yield* Effect.flip(
