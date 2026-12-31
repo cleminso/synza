@@ -82,13 +82,15 @@ Identify assignments by Subscription ID, Plan ID and exact version. Include appl
 
 ## customer.updated
 
-The named handler receives `{ payload }` after an accepted subscription lifecycle change.
+The named handler receives `{ payload }` after a subscription lifecycle change or a newly accepted Purchase.
 
 The payload contains `readonly customerId: string` and `readonly subscriptions: ReadonlyArray<SubscriptionSummary>`, using the public [[customer#Customer summaries|SubscriptionSummary]] type. It contains no raw provider objects or delivery identity.
 
-The payload reflects accepted local state for the original Customer, including the triggering change or a later accepted state. It uses the same current assignments, confirmed future-purchase projections, and nullable provider observations as Customer reads. Pending replacements are not confirmed future summaries.
+The payload reflects accepted local state for the original Customer, including the triggering subscription change or a later accepted state. It uses the same current assignments, confirmed future-purchase projections, and nullable provider observations as Customer reads. Pending replacements are not confirmed future summaries.
 
-An existing Customer with no selected subscriptions receives `subscriptions: []`. If the Customer is missing, Synza skips both handlers.
+A Purchase does not add a subscription. Use `purchase.accepted` for Purchase details.
+
+An existing Customer with no selected subscriptions receives `subscriptions: []`. If the Customer is missing, Synza skips only the `customer.updated` notification.
 
 The payload proves neither payment nor access. Use [[customer#Get a Customer]] for a fuller summary; that read can return missing or later state. Use [[entitlement#Check Feature access|allowance checks]] for current access decisions.
 
@@ -124,7 +126,9 @@ For each dispatch, the named and catch-all handlers receive the same payload val
 
 ## When handlers run
 
-Evaluate [[webhook#invoice.updated]] independently. Attempt `customer.updated` after a newly accepted subscription lifecycle change and its related Entitlement changes, regardless of the operation's entry point.
+Evaluate [[webhook#invoice.updated]] independently. Attempt `customer.updated` after a subscription lifecycle change or Purchase acceptance, regardless of the operation's entry point.
+
+Attempt `customer.updated` before `purchase.accepted` even when subscriptions are unchanged. Pending, failed and previously accepted Purchases do not trigger another refresh.
 
 Notify for accepted assignments, replacements, eligibility changes, cycle changes, changes to confirmed future intent and termination. A pending selection or intermediate provider step alone does not qualify. See [[subscription]].
 
@@ -137,7 +141,7 @@ Do not dispatch `customer.updated` for:
 - Unchanged setup, profile-only edits, or provider Customer synchronization.
 - Usage deductions, allowance reads, or lazy renewal maintenance.
 - Provider-summary refreshes, including invoices.
-- No-ops or duplicate deliveries that accept no new lifecycle change.
+- No-ops or duplicate deliveries that accept no new change.
 
 Handlers do not report every access or balance change. Access cutoffs and lazy allowance resets can take effect without a lifecycle write.
 

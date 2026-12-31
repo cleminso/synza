@@ -272,7 +272,8 @@ const store = Effect.fnUntraced(function* (
 });
 
 // @lat: [[webhook#Commercial occurrences]]
-it.effect.each(["command", "delivery"])("reports one purchase.accepted from %s", (path) =>
+// @lat: [[webhook#When handlers run]]
+it.effect.each(["command", "delivery"])("reports a new Purchase once via %s", (path) =>
   Effect.gen(function* () {
     const jazz = yield* Effect.acquireRelease(
       Effect.sync(() => createJazz({ app, permissions, store: memory() })),
@@ -283,10 +284,14 @@ it.effect.each(["command", "delivery"])("reports one purchase.accepted from %s",
     const { shop, connect, plans, signedRequest, activity } = yield* store(undefined, 2, db);
     const named: unknown[] = [];
     const wildcard: unknown[] = [];
+    const refresh = { customerId: buyer.customerId, subscriptions: [] };
     const billing = yield* createSynza({
       storage: { type: "host", load: () => ({ jazz, app }) },
       plans,
       on: {
+        "customer.updated": ({ payload }) => {
+          named.push(payload);
+        },
         "purchase.accepted": ({ payload }) => {
           named.push(payload);
         },
@@ -305,11 +310,13 @@ it.effect.each(["command", "delivery"])("reports one purchase.accepted from %s",
     if (path === "command") settle();
     const { purchaseId, status } = yield* billing.purchase(buy);
     assert.strictEqual(status, path === "command" ? "accepted" : "pending");
-    assert.lengthOf(named, path === "command" ? 1 : 0);
+    assert.lengthOf(named, path === "command" ? 2 : 0);
+    assert.lengthOf(wildcard, named.length);
     settle();
     const send = (id: string) => billing.handler(signedRequest(id, "payment_intent.succeeded", {}));
     assert.strictEqual((yield* send("evt_paid")).status, 204);
-    assert.lengthOf(named, 1);
+    assert.lengthOf(named, 2);
+    assert.lengthOf(wildcard, 2);
     assert.strictEqual((yield* send("evt_paid")).status, 204);
     assert.strictEqual((yield* send("evt_again")).status, 204);
     assert.strictEqual((yield* billing.purchase({ ...buyer, purchaseId })).status, "accepted");
@@ -328,8 +335,11 @@ it.effect.each(["command", "delivery"])("reports one purchase.accepted from %s",
       quantity: 1n,
       acceptedAt: row.acceptedAt,
     };
-    assert.deepStrictEqual(named, [payload]);
-    assert.deepStrictEqual(wildcard, [{ name: "purchase.accepted", payload }]);
+    assert.deepStrictEqual(named, [refresh, payload]);
+    assert.deepStrictEqual(wildcard, [
+      { name: "customer.updated", payload: refresh },
+      { name: "purchase.accepted", payload },
+    ]);
     // @lat: [[activity#Activity inspection]]
     const { acceptedAt, ...facts } = payload;
     const page = yield* billing.listActivity({
@@ -339,8 +349,8 @@ it.effect.each(["command", "delivery"])("reports one purchase.accepted from %s",
     assert.deepStrictEqual(page.data, [
       { name: "purchase.accepted", payload: { ...facts, effectiveAt: acceptedAt } },
     ]);
-    assert.deepStrictEqual(named, [payload]);
-    assert.lengthOf(wildcard, 1);
+    assert.deepStrictEqual(named, [refresh, payload]);
+    assert.lengthOf(wildcard, 2);
   }),
 );
 
@@ -402,7 +412,9 @@ it.effect.each(["direct", "hosted", "fallback", "refusal", "continuation"])(
       assert.lengthOf(shop.payments, path === "refusal" ? 0 : 1);
       assert.deepStrictEqual(
         calls,
-        path === "direct" || path === "continuation" ? ["named", "purchase.accepted"] : [],
+        path === "direct" || path === "continuation"
+          ? ["customer.updated", "named", "purchase.accepted"]
+          : [],
       );
       if (process.env.SYNZA_PURCHASE_COSTS) console.info(path, { ...costs, requests });
     }),
@@ -501,7 +513,10 @@ it.effect.each(["unavailable", "conflict", "paid", "missing items"])(
         assert.lengthOf(yield* db.all(app.synza_entitlement), 1);
       }
       assert.strictEqual(requests, path === "missing items" ? 1 : 0);
-      assert.deepStrictEqual(calls, rejected ? [] : ["named", "purchase.accepted"]);
+      assert.deepStrictEqual(
+        calls,
+        rejected ? [] : ["customer.updated", "named", "purchase.accepted"],
+      );
       // @lat: [[webhookProcessing#Receipt and effect acceptance]]
       if (path === "paid") {
         const replay = measureDatabase(db);
@@ -515,7 +530,7 @@ it.effect.each(["unavailable", "conflict", "paid", "missing items"])(
         assert.strictEqual(mismatch._tag, "InvalidReceipt");
         assert.deepStrictEqual(yield* receipts, accepted);
         assert.strictEqual(shop.requests, before);
-        assert.deepStrictEqual(calls, ["named", "purchase.accepted"]);
+        assert.deepStrictEqual(calls, ["customer.updated", "named", "purchase.accepted"]);
       }
     }),
 );

@@ -469,7 +469,7 @@ it("keeps setup across rejected quantity, provider failure and Purchase retries"
   let name = "First";
   let creates = 0;
   let charges = 0;
-  const setups: string[] = [];
+  const updates: string[][] = [];
   const payment = {
     object: "payment_intent",
     id: "pi_org",
@@ -517,7 +517,7 @@ it("keeps setup across rejected quantity, provider failure and Purchase retries"
     plans: [plan({ id: "pack", allowQuantity: true, prices: [{ amount: 2 }] }), free],
     on: {
       "customer.updated": ({ payload }) => {
-        setups.push(...payload.subscriptions.map((row) => row.planId));
+        updates.push(payload.subscriptions.map((row) => row.planId));
       },
     },
     identify: () => ({
@@ -544,7 +544,7 @@ it("keeps setup across rejected quantity, provider failure and Purchase retries"
       "subscription.activated",
     ]);
     // @lat: [[customer#Free defaults]]
-    expect(setups).toEqual(["free"]);
+    expect(updates).toEqual([["free"]]);
     const usage = { customerId: customer.id, featureId: "credits" };
     expect(await billing.report(usage)).toEqual({ success: true, consumed: 1n });
     const assignments = await observer.all(app.synza_subscription);
@@ -552,7 +552,10 @@ it("keeps setup across rejected quantity, provider failure and Purchase retries"
     expect(await (await send(intent)).json()).toMatchObject({ code: "OUTCOME_UNKNOWN" });
     expect(await billing.getCustomer(customer)).toMatchObject({ name, email: "a@example.com" });
     expect(charges).toBe(0);
+    // @lat: [[webhook#When handlers run]]
+    expect(updates).toEqual([["free"]]);
     expect((await send(intent)).status).toBe(200);
+    expect(updates).toEqual([["free"], ["free"]]);
     expect(await billing.getCustomer(customer)).toMatchObject({ name, email: "a@example.com" });
     name = "Second";
     for (const body of [intent, { purchaseId: payment.metadata.synza_purchase_id }]) {
@@ -562,7 +565,7 @@ it("keeps setup across rejected quantity, provider failure and Purchase retries"
     }
     expect(creates).toBe(2);
     expect(charges).toBe(1);
-    expect(setups).toEqual(["free"]);
+    expect(updates).toEqual([["free"], ["free"]]);
     expect((await billing.check(usage)).balance).toEqual({ remaining: 9n });
     expect(await observer.all(app.synza_subscription)).toEqual(assignments);
     expect(await observer.all(app.synza_entitlement)).toEqual(grants);

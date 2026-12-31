@@ -127,7 +127,7 @@ export const notifyAccepted = Effect.fnUntraced(function* (
   { occurrences, invoice, purchase }: Parameters<Notify>[0],
 ) {
   if (!ctx.on) return;
-  const first = occurrences?.[0];
+  const first = occurrences?.[0] ?? purchase;
   if (first) yield* notifyCustomer(ctx, first.payload.synzaCustomerId);
   if (invoice) yield* notify(ctx.on, invoice);
   if (purchase) yield* notify(ctx.on, purchase);

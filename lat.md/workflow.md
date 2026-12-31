@@ -63,4 +63,4 @@ These rows summarize reviewed support workflows within their documented limits. 
 | Payment continuation \[1]         | [Continue pending payment](domain/subscription.md#pending-payments-and-unknown-outcomes), [one-time purchase](domain/purchase.md#handle-uncertain-payment) | Pending subscription selection or Purchase → same payment continued or current state inspected |
 | Local event delivery \[2] | [Listen locally](interfaces/webhookDelivery.md#local-listening) | `listen` → Stripe CLI forwards new signed test events to HTTP loopback |
 | | [Replay test event](interfaces/webhookDelivery.md#local-test-replay) | `replay` → one retrieved test-mode Stripe event signed and delivered to HTTP loopback |
-| Host notifications \[1] | [Notify host handlers](interfaces/webhook.md#when-handlers-run) | Subscription lifecycle or Invoice summary change → best-effort `customer.updated` or `invoice.updated` |
+| Host notifications \[1] | [Notify host handlers](interfaces/webhook.md#when-handlers-run) | Subscription lifecycle change, Purchase acceptance or Invoice summary change → best-effort `customer.updated` or `invoice.updated` |
