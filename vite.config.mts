@@ -1,7 +1,10 @@
-// Configure formatting and linting for the workspace.
+// Configure tests, formatting and linting for the workspace.
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
+  test: {
+    maxWorkers: process.env.CI ? undefined : 2,
+  },
   fmt: {
     ignorePatterns: ["**/*.md", "pnpm-lock.yaml"],
     printWidth: 100,

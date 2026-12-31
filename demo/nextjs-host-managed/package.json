@@ -12,17 +12,17 @@
     "typecheck": "next typegen && tsrs --noEmit"
   },
   "dependencies": {
-    "better-auth": "1.7.22",
+    "better-auth": "1.7.32",
     "jazz-tools": "catalog:",
-    "next": "16.2.11",
-    "react": "19.2.4",
-    "react-dom": "19.2.4"
+    "next": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:"
   },
   "devDependencies": {
     "@types/node": "catalog:",
-    "@types/react": "^19.2.0",
-    "@types/react-dom": "^19.2.0",
-    "auth": "1.7.22",
-    "typescript": "5.9.3"
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "auth": "1.7.32",
+    "typescript": "catalog:"
   }
 }

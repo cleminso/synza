@@ -1,5 +1,5 @@
 {
-  "name": "synza",
+  "name": "synza-workspace",
   "private": true,
   "description": "",
   "author": "cleminso",
@@ -29,7 +29,7 @@
     "effect": "catalog:",
     "lat.md": "catalog:",
     "tsrs": "7.1.0",
-    "typescript": "^7.1.2",
+    "typescript": "catalog:",
     "vite-plus": "catalog:",
     "vitest": "catalog:"
   },
@@ -40,5 +40,5 @@
       "onFail": "error"
     }
   },
-  "packageManager": "pnpm@12.30.1"
+  "packageManager": "pnpm@12.31.0"
 }

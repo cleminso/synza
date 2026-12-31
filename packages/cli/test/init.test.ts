@@ -302,7 +302,7 @@ it.live("install approval is separate from scaffold approval", () =>
     assert.strictEqual(args[0], "add");
     assert.sameMembers(args.slice(1), [
       "@synza/stripe",
-      "effect@^4.2.2",
+      "effect@^4.2.3",
       "jazz-tools@2.0.0-beta.11",
     ]);
     assert.strictEqual(options.cwd, cwd);

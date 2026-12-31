@@ -14,31 +14,22 @@ allowBuilds:
   sharp: false
 catalog:
   "@types/node": "^26.6.12"
-  "@effect/tsgo": "0.79.0"
-  "@effect/vitest": 4.2.2
+  "@types/react": "^19.3.4"
+  "@types/react-dom": "^19.3.0"
+  next: 16.5.3
+  react: 19.3.1
+  react-dom: 19.3.1
+  typescript: ^7.1.2
+  "@effect/tsgo": "0.81.1"
+  "@effect/vitest": 4.2.3
   "jazz-tools": 2.0.0-beta.11
-  "effect": ^4.2.2
+  "effect": ^4.2.3
   "stripe": "^23.4.0"
   "lat.md": "0.13.14"
-  "vite": npm:@voidzero-dev/vite-plus-core@8.4.4001
-  vite-plus: 1.11.1
+  "vite": npm:@voidzero-dev/vite-plus-core@8.4.5000
+  vite-plus: 1.12.0
   vitest: 5.1.2
 overrides:
   vite@*: "catalog:"
   vitest@*: "catalog:"
   "@opentelemetry/api": "1.10.0"
-peerDependencyRules:
-  allowAny:
-    - vite
-  allowedVersions:
-    vite: "*"
-minimumReleaseAgeExclude:
-  - "@effect/tsgo-darwin-arm64@0.73.7"
-  - "@effect/tsgo-darwin-x64@0.73.7"
-  - "@effect/tsgo-linux-arm64@0.73.7"
-  - "@effect/tsgo-linux-arm@0.73.7"
-  - "@effect/tsgo-linux-x64@0.73.7"
-  - "@effect/tsgo-win32-arm64@0.73.7"
-  - "@effect/tsgo-win32-x64@0.73.7"
-  - "@effect/tsgo@0.73.7"
-  - effect@4.1.6

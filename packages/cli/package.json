@@ -10,10 +10,10 @@
     "build": "vp pack"
   },
   "dependencies": {
-    "@effect/platform-node": "4.1.6",
+    "@effect/platform-node": "4.2.3",
     "effect": "catalog:",
     "jazz-tools": "catalog:",
-    "jiti": "^2.6.1",
+    "jiti": "^2.7.0",
     "synza": "workspace:*"
   }
 }
