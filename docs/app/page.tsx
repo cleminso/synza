@@ -1,4 +1,6 @@
-// Leave the home page empty below the shared header.
+// Keep the development entry point aligned with the static host.
+import { redirect } from "next/navigation";
+
 export default function Home() {
-  return <main />;
+  redirect("/readme");
 }

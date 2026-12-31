@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const sections = [
-  { label: "README", href: "/" },
+  { label: "README", href: "/readme" },
   { label: "DOCS", href: "/docs" },
 ];
 
@@ -13,10 +13,10 @@ export function SiteHeader() {
   const pathname = usePathname();
   return (
     <header
-      data-home={pathname === "/"}
+      data-home={pathname === "/readme"}
       className="sticky top-0 z-40 flex h-12 shrink-0 items-center gap-4 border-b bg-fd-background px-4 max-md:data-[home=false]:hidden md:fixed md:inset-x-0 md:justify-between"
     >
-      <Link href="/" className="py-1 text-[0.9375rem] font-semibold">
+      <Link href="/readme" className="py-1 text-[0.9375rem] font-semibold">
         Synza
       </Link>
       <nav aria-label="Site" className="flex items-center gap-4 text-sm font-medium">

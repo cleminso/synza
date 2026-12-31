@@ -37,7 +37,7 @@ export function MobileHeader() {
       id="nd-subnav"
       className="sticky top-(--fd-docs-row-1) z-40 flex h-(--fd-header-height) items-center border-b bg-fd-background ps-4 pe-2 [grid-area:header] max-md:layout:[--fd-header-height:3rem] md:hidden"
     >
-      <Link href="/" className="me-auto font-semibold">
+      <Link href="/readme" className="me-auto font-semibold">
         Synza
       </Link>
       {slots.searchTrigger && <slots.searchTrigger.sm hideIfDisabled className="size-10" />}

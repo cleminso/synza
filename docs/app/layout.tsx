@@ -4,6 +4,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import type { ReactNode } from "react";
 
 import { SiteHeader } from "./siteNavigation";
+import { StaticSearch } from "./staticSearch";
 import "./globals.css";
 
 const sans = Geist({ subsets: ["latin"], variable: "--font-geist-sans" });
@@ -19,7 +20,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       suppressHydrationWarning
     >
       <body className="flex min-h-dvh flex-col font-sans antialiased md:pt-(--fd-banner-height) md:[--fd-banner-height:3rem]">
-        <RootProvider>
+        <RootProvider search={{ SearchDialog: StaticSearch }}>
           <SiteHeader />
           {children}
         </RootProvider>

@@ -5,9 +5,13 @@ import { notFound, redirect } from "next/navigation";
 
 import { source } from "../../../lib/source";
 
+export function generateStaticParams() {
+  return [{ slug: [] }, ...source.generateParams()];
+}
+
 export default async function Page({ params }: PageProps<"/docs/[[...slug]]">) {
   const { slug } = await params;
-  if (!slug) redirect("/docs/get-started/introduction");
+  if (!slug?.length) redirect("/docs/get-started/introduction");
 
   const page = source.getPage(slug);
   if (!page) notFound();
