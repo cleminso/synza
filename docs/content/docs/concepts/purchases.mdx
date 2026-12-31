@@ -7,8 +7,8 @@ import { Tab, Tabs } from "fumadocs-ui/components/tabs";
 
 Use `purchase()` to sell a [one-time plan](/docs/concepts/plans-and-features#one-time-prices) without changing the customer's subscription.
 
-<Tabs items={["Server", "Client"]}>
-<Tab value="Server">
+<Tabs items={["Promise", "Effect", "Client"]}>
+<Tab value="Promise">
 
 ```ts
 const result = await billing.purchase({
@@ -22,6 +22,20 @@ if (result.paymentUrl) {
   // Redirect the customer to result.paymentUrl.
 }
 ```
+
+</Tab>
+<Tab value="Effect">
+
+```ts
+const purchase = billing.purchase({
+  customerId: "user_123",
+  planId: "credit_pack",
+  successUrl: "https://myapp.com/billing/success",
+  cancelUrl: "https://myapp.com/billing",
+});
+```
+
+Use `const result = yield* purchase` inside `Effect.gen`. If `result.paymentUrl` is set, redirect the customer to it.
 
 </Tab>
 <Tab value="Client">
@@ -67,7 +81,7 @@ Set `interaction` to control how the customer pays.
 | `hosted`                | Always use Checkout.                                                         |
 | `unattended`            | Charge the default payment method without customer interaction. Server only. |
 
-Use `unattended` only with the customer's consent. If the payment requires customer action, Synza returns `PAYMENT_REQUIRED` instead of opening Checkout.
+Use `unattended` only with the customer's consent. If the payment requires customer action, Synza returns a payment error without opening Checkout.
 
 ## Quantity
 
@@ -109,7 +123,7 @@ if (result.paymentUrl) {
 }
 ```
 
-Save the `requestId` before the first call. If you lose the response, retry with the same `requestId`, customer, plan, and quantity. Use a new ID only for a new purchase.
+Save the `requestId` before the first call. If you lose the response or Synza can't confirm the outcome, the customer may already have paid. Retry with the same `requestId`, customer, plan, and quantity. Use a new ID only for a new purchase.
 
 If Synza returned a `purchaseId`, you can continue the purchase with that ID instead. Omit `planId`, `requestId`, and `quantity`.
 
@@ -126,6 +140,9 @@ const result = await billingClient.purchase({ purchaseId });
 
 On the server, `getPurchase()` returns the customer's purchase or `null` if it does not exist.
 
+<Tabs groupId="synza-server" items={["Promise", "Effect"]}>
+<Tab value="Promise">
+
 ```ts
 const purchase = await billing.getPurchase({
   customerId: "user_123",
@@ -133,11 +150,27 @@ const purchase = await billing.getPurchase({
 });
 ```
 
+</Tab>
+<Tab value="Effect">
+
+```ts
+const getPurchase = billing.getPurchase({
+  customerId: "user_123",
+  purchaseId,
+});
+```
+
+</Tab>
+</Tabs>
+
 If `acceptedAt` is `null`, Synza has not confirmed the purchase. Use `purchase()` to continue it.
 
 ## List purchases
 
 On the server, `listPurchases()` returns accepted purchases only, most recent first.
+
+<Tabs groupId="synza-server" items={["Promise", "Effect"]}>
+<Tab value="Promise">
 
 ```ts
 const { data, total, hasMore } = await billing.listPurchases({
@@ -146,6 +179,20 @@ const { data, total, hasMore } = await billing.listPurchases({
   offset: 0,
 });
 ```
+
+</Tab>
+<Tab value="Effect">
+
+```ts
+const listPurchases = billing.listPurchases({
+  customerId: "user_123",
+  limit: 50,
+  offset: 0,
+});
+```
+
+</Tab>
+</Tabs>
 
 ## Input fields
 

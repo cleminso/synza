@@ -1,3 +1,153 @@
 ---
-title: "Webhook Events"
+title: Webhook events
+description: Configure Stripe webhooks and respond to billing changes in your app.
 ---
+
+Stripe sends webhooks to Synza. Synza verifies each signature and updates your billing data. Your app receives Synza events, not raw Stripe events.
+
+## Configure the webhook endpoint
+
+In Stripe, create an event destination for your account. Use snapshot events and API version `2026-11-18.endive`. Synza rejects thin events and snapshots from other API versions.
+
+Select the events below and choose a webhook endpoint. Append `/synza/webhook` to your server origin. If you followed the [Installation guide](/docs/get-started/installation#mount-request-handler), use `/api/synza/webhook` instead.
+
+Set `webhookSecret` to the [signing secret for that endpoint](/docs/reference/security#webhook-verification).
+
+### Supported Stripe events
+
+Select these events in the Stripe Dashboard. Synza processes them automatically.
+
+```text
+checkout.session.completed
+checkout.session.async_payment_succeeded
+checkout.session.async_payment_failed
+customer.updated
+customer.subscription.created
+customer.subscription.updated
+customer.subscription.deleted
+customer.subscription.paused
+customer.subscription.resumed
+customer.subscription.pending_update_applied
+customer.subscription.pending_update_expired
+invoice.finalized
+invoice.finalization_failed
+invoice.updated
+invoice.paid
+invoice.payment_failed
+invoice.payment_action_required
+invoice.voided
+invoice.marked_uncollectible
+payment_intent.succeeded
+payment_intent.payment_failed
+payment_intent.canceled
+payment_method.attached
+payment_method.updated
+payment_method.automatically_updated
+payment_method.detached
+subscription_schedule.updated
+subscription_schedule.released
+subscription_schedule.completed
+subscription_schedule.canceled
+subscription_schedule.aborted
+```
+
+## App-level events
+
+Use the `on` option to register server handlers. For example, log the plan and purchase IDs when Synza confirms a purchase:
+
+```ts title="src/billing.ts"
+export const billing = createSynza({
+  // ...
+  on: {
+    "purchase.accepted": ({ payload }) => {
+      console.log("Purchase accepted", payload.planId, payload.purchaseId);
+    },
+  },
+});
+```
+
+Billing calls can trigger events without a webhook. For example, starting a free subscription triggers `customer.updated`.
+
+## Choose an event
+
+### customer.updated
+
+Use `customer.updated` to refresh a billing page when a subscription changes or Synza accepts a purchase.
+
+Stripe also has an event named `customer.updated`. It can update the saved payment preference in Synza. It does not trigger your `customer.updated` handler.
+
+| Payload field   | Type                             | Description                          |
+| --------------- | -------------------------------- | ------------------------------------ |
+| `customerId`    | `string`                         | The customer ID in your app.         |
+| `subscriptions` | `readonly SubscriptionSummary[]` | Current and scheduled subscriptions. |
+
+Purchases do not change `subscriptions`. Use `purchase.accepted` for purchase details. Do not assume that `customer.updated` ran first.
+
+Profile edits, usage reports, and credit resets do not trigger `customer.updated`. Use [`check()`](/docs/concepts/entitlements#checking-access) to verify access.
+
+### invoice.updated
+
+Use `invoice.updated` to refresh the customer's invoice list when Synza saves a finalized invoice or updates its summary.
+
+| Payload field | Type             | Description                  |
+| ------------- | ---------------- | ---------------------------- |
+| `customerId`  | `string`         | The customer ID in your app. |
+| `invoice`     | `InvoiceSummary` | The updated invoice summary. |
+
+An invoice update doesn't mean the customer has paid.
+
+### Subscription, purchase, and customer events
+
+Choose the event that describes the change you need to track.
+
+| Event                              | Trigger                                                   |
+| ---------------------------------- | --------------------------------------------------------- |
+| `subscription.activated`           | A subscription starts.                                    |
+| `subscription.replaced`            | One subscription replaces another.                        |
+| `subscription.change_scheduled`    | A plan or billing cycle change is scheduled.              |
+| `subscription.end_scheduled`       | Synza confirms the subscription's end date.               |
+| `subscription.intent_cleared`      | A scheduled change or cancellation is removed.            |
+| `subscription.cycle_changed`       | A new billing cycle takes effect.                         |
+| `subscription.eligibility_changed` | Synza blocks or restores access to plan benefits.         |
+| `subscription.ended`               | A subscription ends.                                      |
+| `purchase.accepted`                | Synza confirms payment and grants the purchased features. |
+| `customer.created`                 | Synza creates a customer.                                 |
+| `customer.deleted`                 | Synza deletes a customer.                                 |
+
+Each event in this table includes `customerId`, `synzaCustomerId`, `occurrenceId`, and `recordedAt` in its payload.
+
+## Wildcard handler
+
+Use `"*"` to log event names. If you also register a handler for a specific event, Synza runs that handler first.
+
+```ts title="src/billing.ts"
+export const billing = createSynza({
+  // ...
+  on: {
+    "*": ({ event }) => {
+      console.log(event.name);
+    },
+  },
+});
+```
+
+## Handle duplicate deliveries
+
+Stripe can send webhooks more than once or out of order. Synza skips completed events. If Stripe sends an unfinished event again, Synza retries the remaining work.
+
+Synza waits for each handler. If a handler fails, Synza logs the error and runs the other handlers. It does not retry the failed handler or undo billing changes.
+
+<Callout type="warn">
+  A handler can run more than once or not at all. Do not rely on handlers alone to grant access or
+  fulfill orders.
+</Callout>
+
+## Test webhooks locally
+
+Follow the [Stripe CLI setup instructions](/docs/concepts/cli#listen). Start your app, then run this command in a separate terminal:
+
+```bash
+npx synza listen --forward-to http://127.0.0.1:3000/api/synza/webhook
+```
+
+Use [`synza replay`](/docs/concepts/cli#replay) to resend a test event. Replaying a completed event does not run its handlers again.

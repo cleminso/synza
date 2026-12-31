@@ -44,7 +44,10 @@ Create a file named `billing.ts` in one of these locations:
 
 You can also use `src/` or nest any of these folders under it, for example `src/lib/billing.ts`.
 
-In this file, import `createSynza` and export your billing instance as `billing`.
+<Tabs groupId="synza-server" items={["Promise", "Effect"]}>
+<Tab value="Promise">
+
+Import `createSynza` from `synza` and export your billing instance as `billing`.
 
 ```ts title="src/billing.ts"
 import { createSynza } from "synza";
@@ -53,6 +56,26 @@ export const billing = createSynza({
   // ...
 });
 ```
+
+</Tab>
+<Tab value="Effect">
+
+For Effect 4, import `createSynza` from `synza/effect` and export the Effect as `billing`.
+
+```ts title="src/billing.ts"
+import { createSynza } from "synza/effect";
+
+export const billing = createSynza({
+  // ...
+});
+```
+
+The CLI reads `billing.options` without running the Effect. You do not need a separate `billingOptions` export.
+
+The [Effect route](#mount-request-handler) runs the Effect once in the application scope. In the other examples, `billing` refers to the resulting instance.
+
+</Tab>
+</Tabs>
 
 </Step>
 <Step>
@@ -206,7 +229,7 @@ export const billing = createSynza({
 
 Create a catch-all route for `/api/synza/*` in your framework. Pass the original request to `billing.handler` without reading the body or changing the path.
 
-In Stripe, set the webhook endpoint to `https://example.com/api/synza/webhook`. Replace `example.com` with your server's domain.
+In Stripe, set the webhook endpoint to `https://example.com/api/synza/webhook`. Replace `example.com` with your server's domain. Select snapshot events, set the API version to `2026-11-18.endive`, and select the [supported Stripe events](/docs/concepts/webhook-events#supported-stripe-events).
 
 The examples use `@/billing` for `src/billing.ts`. Adjust the import to match your project.
 
@@ -254,16 +277,24 @@ export default app;
 </Tab>
 <Tab value="Effect">
 
-In Effect 4, use `HttpEffect.fromWebHandler` to add Synza to your HTTP router.
+Create the billing instance when you register the route, not inside the request handler.
 
 ```ts title="src/server.ts"
-import { HttpEffect, HttpRouter } from "effect/http";
-import { billing } from "@/billing";
+import { Effect } from "effect";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { billing as createBilling } from "@/billing";
 
-export const BillingRoutes = HttpRouter.add(
-  "POST",
-  "/api/synza/*",
-  HttpEffect.fromWebHandler(billing.handler),
+export const BillingRoutes = HttpRouter.use((router) =>
+  Effect.gen(function* () {
+    const billing = yield* createBilling;
+
+    yield* router.add("POST", "/api/synza/*", (request) =>
+      HttpServerRequest.toWeb(request).pipe(
+        Effect.flatMap(billing.handler),
+        Effect.map(HttpServerResponse.fromWeb),
+      ),
+    );
+  }),
 );
 ```
 
@@ -288,13 +319,13 @@ export function handleBilling(request: Request) {
 </Step>
 <Step>
 
-### Create Client Instance
+### Create Client instance
 
 The client-side library lets you interact with your billing server from any JavaScript framework.
 
 Create `billingClient.ts` and import `createSynzaClient` from `synza/client`.
 
-Set `baseURL` to the same path as `basePath` on the server.
+Set `baseURL` to the same path as `basePath` on the server. Both server APIs support `typeof billing`.
 
 ```ts title="src/billingClient.ts"
 import { createSynzaClient } from "synza/client";
@@ -305,7 +336,7 @@ export const billingClient = createSynzaClient<typeof billing>({
 });
 ```
 
-To authenticate incoming requests, add `identify` option to your Server instance.
+Use `identify` to map the authenticated session to a customer and [authorize billing requests](/docs/reference/security#customer-identification).
 For example, if you're using Better Auth:
 
 ```ts title="src/billing.ts"

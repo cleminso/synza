@@ -3,11 +3,16 @@ title: Customers
 description: Create and manage customers on the server and identify them in client requests.
 ---
 
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+
 A customer is the user or organization you bill. Use a stable, unique ID from your app, such as a user ID or an organization ID. Synza keeps track of the corresponding Stripe customer ID.
 
 ## Create a customer
 
 Call `upsertCustomer()` on the server to create a customer or update an existing profile. Only `id` is required.
+
+<Tabs groupId="synza-server" items={["Promise", "Effect"]}>
+<Tab value="Promise">
 
 ```ts
 const customer = await billing.upsertCustomer({
@@ -16,6 +21,22 @@ const customer = await billing.upsertCustomer({
   name: "Jane Doe",
 });
 ```
+
+</Tab>
+<Tab value="Effect">
+
+```ts
+const saveCustomer = billing.upsertCustomer({
+  id: "user_123",
+  email: "jane@example.com",
+  name: "Jane Doe",
+});
+```
+
+Run `yield* saveCustomer` inside [`Effect.gen`](/docs/reference/typescript#inferred-plan-and-feature-ids).
+
+</Tab>
+</Tabs>
 
 Synza returns the saved profile. It keeps any fields you omit. If you pass `metadata`, it replaces the customer's previous metadata.
 
@@ -27,6 +48,9 @@ By default, Synza saves the profile locally. Pass `upsertProviderCustomer: true`
 
 `getCustomer()` returns the customer's profile, subscriptions, and entitlements, or `null` if the customer does not exist.
 
+<Tabs groupId="synza-server" items={["Promise", "Effect"]}>
+<Tab value="Promise">
+
 ```ts
 const customer = await billing.getCustomer({ id: "user_123" });
 
@@ -34,9 +58,22 @@ const customer = await billing.getCustomer({ id: "user_123" });
 // customer.entitlements: feature access and balances
 ```
 
+</Tab>
+<Tab value="Effect">
+
+```ts
+const getCustomer = billing.getCustomer({ id: "user_123" });
+```
+
+</Tab>
+</Tabs>
+
 ## List customers
 
 `listCustomers()` returns a page of customer summaries. Use `planIds` to filter by current plans. Scheduled changes do not count.
+
+<Tabs groupId="synza-server" items={["Promise", "Effect"]}>
+<Tab value="Promise">
 
 ```ts
 const { data, total, hasMore } = await billing.listCustomers({
@@ -46,13 +83,40 @@ const { data, total, hasMore } = await billing.listCustomers({
 });
 ```
 
+</Tab>
+<Tab value="Effect">
+
+```ts
+const listCustomers = billing.listCustomers({
+  planIds: ["go", "go_plus"],
+  limit: 50,
+  offset: 0,
+});
+```
+
+</Tab>
+</Tabs>
+
 ## Delete a customer
 
 Before you delete a customer, stop new billing requests for that customer and resolve outstanding payments. Deletion does not issue refunds.
 
+<Tabs groupId="synza-server" items={["Promise", "Effect"]}>
+<Tab value="Promise">
+
 ```ts
 await billing.deleteCustomer({ id: "user_123" });
 ```
+
+</Tab>
+<Tab value="Effect">
+
+```ts
+const deleteCustomer = billing.deleteCustomer({ id: "user_123" });
+```
+
+</Tab>
+</Tabs>
 
 If Synza has linked the customer to Stripe, it deletes the Stripe customer first. Stripe cancels the customer's active subscriptions. Synza removes the local customer records only after it confirms deletion in Stripe.
 

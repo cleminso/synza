@@ -1,0 +1,119 @@
+---
+title: Payment methods
+description: Save a card, list saved payment methods, and set a customer's default card.
+---
+
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+
+Customers can save a card without starting a subscription or making a purchase.
+
+For browser calls, configure [client identification](/docs/concepts/customers#client-identification) and [return URLs](/docs/reference/security#return-urls).
+
+For server calls, [authorize the request](/docs/reference/security#customer-identification), use `billing` instead of `billingClient`, and pass `customerId`. Send any redirect URL to the browser.
+
+## Save a card
+
+`addPaymentMethod()` returns a URL where the customer can save a card in Stripe.
+
+The customer must already be linked to Stripe. If they aren't, call [`upsertCustomer()`](/docs/concepts/customers#create-a-customer) on the server with `upsertProviderCustomer: true`.
+
+<Tabs groupId="synza-server" items={["Promise", "Effect"]}>
+<Tab value="Promise">
+
+```ts
+await billing.upsertCustomer({
+  id: "user_123",
+  upsertProviderCustomer: true,
+});
+```
+
+</Tab>
+<Tab value="Effect">
+
+```ts
+const linkCustomer = billing.upsertCustomer({
+  id: "user_123",
+  upsertProviderCustomer: true,
+});
+```
+
+Run `yield* linkCustomer` inside `Effect.gen` before you open the card setup page.
+
+</Tab>
+</Tabs>
+
+In the browser, call `addPaymentMethod()` and redirect the customer to Stripe:
+
+```ts
+const { url } = await billingClient.addPaymentMethod({
+  successUrl: "/billing/success",
+  cancelUrl: "/billing",
+});
+
+window.location.href = url;
+```
+
+Saving a card doesn't charge the customer or make the card their default.
+
+## List payment methods
+
+Call `listPaymentMethods()` on the server to get a page of saved payment methods.
+
+<Tabs groupId="synza-server" items={["Promise", "Effect"]}>
+<Tab value="Promise">
+
+```ts
+const { data, total, hasMore } = await billing.listPaymentMethods({
+  customerId: "user_123",
+});
+```
+
+</Tab>
+<Tab value="Effect">
+
+```ts
+const listCards = billing.listPaymentMethods({ customerId: "user_123" });
+```
+
+</Tab>
+</Tabs>
+
+Example entry in `data`:
+
+```json
+{
+  "paymentMethodId": "pm_123",
+  "type": "card",
+  "cardBrand": "visa",
+  "cardLast4": "4242",
+  "cardExpMonth": 12,
+  "cardExpYear": 2030,
+  "isDefault": true
+}
+```
+
+`isDefault` shows whether the card is the customer's default. Card details can be `null`. Use `limit` and `offset` to paginate. They default to `50` and `0`.
+
+Synza reads your database, not Stripe. The list can be incomplete or out of date. For example, a new card may not appear when the customer returns from Stripe.
+
+## Set the default card
+
+Pass the selected card's `paymentMethodId` to `setDefaultPaymentMethod()`. It returns `accepted` when Stripe confirms the change.
+
+```ts
+await billingClient.setDefaultPaymentMethod({ paymentMethodId: "pm_123" });
+// { status: "accepted" }
+```
+
+The card must be attached to the customer. Changing the customer's default card doesn't override a payment method set on a subscription.
+
+## Open the customer portal
+
+To let customers manage billing in Stripe, call `customerPortal()` and redirect them to the returned URL.
+
+```ts
+const { url } = await billingClient.customerPortal({ returnUrl: "/billing" });
+window.location.href = url;
+```
+
+`returnUrl` specifies where customers go when they leave the portal. If you omit it, Synza uses `returnUrlBase`.

@@ -3,11 +3,17 @@ title: TypeScript
 description: Infer plan and feature IDs from your Synza configuration and reuse them in your app.
 ---
 
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+
 ## Inferred plan and feature IDs
 
 Synza infers IDs from the plans you pass to `createSynza`. Your editor suggests these IDs when you call billing methods.
 
+<Tabs groupId="synza-server" items={["Promise", "Effect"]}>
+<Tab value="Promise">
+
 ```ts title="src/billing.ts"
+import { createSynza } from "synza";
 import { free, go } from "./plans";
 
 export const billing = createSynza({
@@ -24,11 +30,42 @@ await billing.subscribe({ customerId: "user_123", planId: "free" });
 await billing.check({ customerId: "user_123", featureId: "credits" });
 ```
 
+</Tab>
+<Tab value="Effect">
+
+```ts title="src/billing.ts"
+import { createSynza } from "synza/effect";
+import { free, go } from "./plans";
+
+export const billing = createSynza({
+  // ...
+  plans: [free, go],
+});
+```
+
+```ts
+import { Effect } from "effect";
+import { billing as createBilling } from "./billing";
+
+const program = Effect.gen(function* () {
+  const billing = yield* createBilling;
+
+  // Suggested plan IDs: "free" and "go"
+  yield* billing.subscribe({ customerId: "user_123", planId: "free" });
+
+  // Suggested feature IDs: "credits" and "premium_models"
+  return yield* billing.check({ customerId: "user_123", featureId: "credits" });
+});
+```
+
+</Tab>
+</Tabs>
+
 Server methods also accept other strings so you can reference plans and features you no longer offer. TypeScript does not catch typos in these calls.
 
 ## The $infer helper
 
-Use `typeof billing.$infer` to reuse the plan and feature IDs from your configuration.
+Use `typeof billing.$infer` to reuse the plan and feature IDs from your configuration. For Effect, use the instance you get from `yield* createBilling`, not the exported Effect.
 
 ```ts
 type PlanId = typeof billing.$infer.planId;
@@ -42,7 +79,7 @@ Use `$infer` only in type declarations. It has no runtime value.
 
 ## Client type safety
 
-Pass `typeof billing` to `createSynzaClient` to restrict `planId` to the plans in your server configuration. Use `import type` to keep server code out of the browser bundle.
+Pass `typeof billing` to `createSynzaClient` to restrict `planId` to your configured plans. This works with both the Promise instance and the exported Effect. Use `import type` to keep server code out of the browser bundle.
 
 ```ts title="src/billingClient.ts"
 import { createSynzaClient } from "synza/client";
@@ -60,7 +97,7 @@ await billingClient.subscribe({ planId: "free" });
 await billingClient.subscribe({ planId: "typo" });
 ```
 
-Without `typeof billing`, the client accepts any string as a plan ID.
+Without a server type, the client accepts any string as a plan ID.
 
 ## Plan arrays
 

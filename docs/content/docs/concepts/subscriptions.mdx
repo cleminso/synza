@@ -7,8 +7,8 @@ import { Tab, Tabs } from "fumadocs-ui/components/tabs";
 
 Use `subscribe()` to start a subscription or change plans. Use `cancel()` to stop renewal and `resume()` to remove a scheduled change or cancellation.
 
-<Tabs items={["Server", "Client"]}>
-<Tab value="Server">
+<Tabs items={["Promise", "Effect", "Client"]}>
+<Tab value="Promise">
 
 ```ts
 const result = await billing.subscribe({
@@ -23,6 +23,21 @@ if (result.paymentUrl) {
   // Redirect the customer to result.paymentUrl.
 }
 ```
+
+</Tab>
+<Tab value="Effect">
+
+```ts
+const subscribe = billing.subscribe({
+  customerId: "user_123",
+  planId: "go",
+  interval: "month",
+  successUrl: "https://myapp.com/billing/success",
+  cancelUrl: "https://myapp.com/billing",
+});
+```
+
+Use `const result = yield* subscribe` inside `Effect.gen`. If `result.paymentUrl` is set, redirect the customer to it.
 
 </Tab>
 <Tab value="Client">
@@ -146,7 +161,7 @@ If the subscription has ended, use `subscribe()` to start a new one.
 
 If the customer already has the requested plan and cycle with no pending changes, `subscribe()` returns `accepted` without a new charge.
 
-If a cancellation or change is scheduled, selecting the current plan and cycle returns `CONFLICT`. Use `resume()` to remove the scheduled cancellation or change.
+If a cancellation or change is scheduled, you can't select the current plan and cycle again. Use `resume()` to remove the scheduled cancellation or change.
 
 ## Change scheduled target
 

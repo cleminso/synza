@@ -1,17 +1,16 @@
-// Keep the docs root empty until an index page exists.
+// Open the introduction at the docs root and render published pages.
 import { DocsBody, DocsDescription, DocsPage, DocsTitle } from "fumadocs-ui/layouts/docs/page";
 import components from "fumadocs-ui/mdx";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 
 import { source } from "../../../lib/source";
 
 export default async function Page({ params }: PageProps<"/docs/[[...slug]]">) {
   const { slug } = await params;
+  if (!slug) redirect("/docs/get-started/introduction");
+
   const page = source.getPage(slug);
-  if (!page) {
-    if (slug) notFound();
-    return <main id="nd-page" className="[grid-area:main]" />;
-  }
+  if (!page) notFound();
 
   const { body: Content, title, description, toc } = page.data;
   return (

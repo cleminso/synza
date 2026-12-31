@@ -3,11 +3,16 @@ title: "Entitlements"
 description: Check feature access, report usage, and combine subscription and purchased credits.
 ---
 
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+
 Entitlements determine which features a customer can use and how much they can use. Synza grants them through subscriptions and one-time purchases.
 
 ## Checking access
 
 Call `check()` on the server to see if a customer can use a feature. It returns `allowed` and `balance` without deducting or reserving units.
+
+<Tabs groupId="synza-server" items={["Promise", "Effect"]}>
+<Tab value="Promise">
 
 ```ts
 const { allowed, balance } = await billing.check({
@@ -18,9 +23,27 @@ const { allowed, balance } = await billing.check({
 // balance: { remaining: 847n }
 ```
 
+</Tab>
+<Tab value="Effect">
+
+```ts
+const checkCredits = billing.check({
+  customerId: "user_123",
+  featureId: "credits",
+});
+```
+
+Use `const { allowed, balance } = yield* checkCredits` inside `Effect.gen`.
+
+</Tab>
+</Tabs>
+
 ## Boolean features
 
 For boolean features, `check()` returns `allowed: true` if a subscription or purchase grants access.
+
+<Tabs groupId="synza-server" items={["Promise", "Effect"]}>
+<Tab value="Promise">
 
 ```ts
 const { allowed } = await billing.check({
@@ -29,6 +52,19 @@ const { allowed } = await billing.check({
 });
 // allowed: true (balance is null for boolean features)
 ```
+
+</Tab>
+<Tab value="Effect">
+
+```ts
+const checkModels = billing.check({
+  customerId: "user_123",
+  featureId: "premium_models",
+});
+```
+
+</Tab>
+</Tabs>
 
 If no subscription or purchase grants access, `allowed` is `false`.
 
@@ -52,6 +88,9 @@ Use [`getCustomer()`](/docs/concepts/customers#get-a-customer) to see each allow
 
 Call `report()` after the customer uses a metered feature. It returns `success` and the number of units deducted (`consumed`).
 
+<Tabs groupId="synza-server" items={["Promise", "Effect"]}>
+<Tab value="Promise">
+
 ```ts
 const { success, consumed } = await billing.report({
   customerId: "user_123",
@@ -62,6 +101,20 @@ const { success, consumed } = await billing.report({
 // success: true
 // consumed: 5n
 ```
+
+</Tab>
+<Tab value="Effect">
+
+```ts
+const reportUsage = billing.report({
+  customerId: "user_123",
+  featureId: "credits",
+  amount: 5,
+});
+```
+
+</Tab>
+</Tabs>
 
 `amount` defaults to `1`. Synza deducts the full amount or nothing. If the customer has fewer than five credits, this call returns `{ success: false, consumed: 0n }`.
 
@@ -87,30 +140,10 @@ The reset schedule starts when the plan becomes active and follows UTC. It is in
 
 Synza applies resets when you call `check()` or `report()`. Unused subscription credits do not carry over. Purchased credits never reset or expire.
 
-## Practical pattern
+## Concurrent requests and retries
 
-Check access before you run an operation. Report usage only if the operation succeeds.
-
-```ts
-async function reply(customerId: string, input: string) {
-  const usage = { customerId, featureId: "credits" } as const;
-  const { allowed } = await billing.check(usage);
-
-  if (!allowed) {
-    return Response.json({ error: "Not enough credits" }, { status: 403 });
-  }
-
-  const result = await generateChatResponse(input);
-  const { success } = await billing.report(usage);
-
-  if (!success) {
-    return Response.json({ error: "Not enough credits" }, { status: 403 });
-  }
-
-  return Response.json(result);
-}
-```
-
-Another request can spend the last credit after `check()` succeeds. Check `success` before you return the result.
+`check()` does not reserve credits. Another request can spend them before you call `report()`. Check `success` before you return the result.
 
 If `report()` times out, do not retry it automatically. The first call may already have deducted the credits.
+
+See [Metered usage](/docs/recipes/metered-usage) to charge credits for each chat response.

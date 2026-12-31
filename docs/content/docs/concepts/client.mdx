@@ -80,7 +80,7 @@ const { paymentUrl } = await billingClient.purchase({
 if (paymentUrl) window.location.href = paymentUrl;
 ```
 
-Before you retry a payment, see [Prevent duplicate purchases](/docs/concepts/purchases#prevent-duplicate-purchases).
+If you lose the response, the customer may already have paid. Without a saved `requestId` or `purchaseId`, do not retry. See [Prevent duplicate purchases](/docs/concepts/purchases#prevent-duplicate-purchases).
 
 ## addPaymentMethod
 
