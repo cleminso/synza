@@ -1,3 +1,4 @@
+// Render documentation navigation below the site header or in the mobile menu.
 "use client";
 
 import * as base from "fumadocs-ui/components/sidebar/base";
@@ -8,11 +9,18 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { ComponentProps } from "react";
 
+import { SectionLinks } from "../siteNavigation";
+
 const PageTree = createPageTreeRenderer(base);
 
 export function DesktopSidebar(props: ComponentProps<typeof Sidebar>) {
   const { mode } = useSidebar();
   return mode === "full" ? <Sidebar {...props} /> : null;
+}
+
+// The default slot would add a second home link above search.
+export function SidebarTitle() {
+  return null;
 }
 
 export function MobileHeader() {
@@ -29,7 +37,9 @@ export function MobileHeader() {
       id="nd-subnav"
       className="sticky top-(--fd-docs-row-1) z-40 flex h-(--fd-header-height) items-center border-b bg-fd-background ps-4 pe-2 [grid-area:header] max-md:layout:[--fd-header-height:3rem] md:hidden"
     >
-      <slots.navTitle className="me-auto font-semibold" />
+      <Link href="/" className="me-auto font-semibold">
+        Synza
+      </Link>
       {slots.searchTrigger && <slots.searchTrigger.sm hideIfDisabled className="size-10" />}
       {slots.themeSwitch && <slots.themeSwitch className="size-10 justify-center border-0" />}
       <SidebarTrigger ref={trigger} className="grid size-10 place-items-center">
@@ -81,12 +91,7 @@ function MobileMenu() {
       <div key={site ? "site" : "docs"} className="mobile-menu-panel">
         {site ? (
           <div className="flex flex-col divide-y border-b font-mono uppercase">
-            <Link className="px-5 py-4" href="/">
-              README
-            </Link>
-            <Link className="bg-fd-primary/5 px-5 py-4" href="/docs/get-started/installation">
-              Docs
-            </Link>
+            <SectionLinks className="px-5 py-4 aria-[current=location]:bg-fd-primary/5" />
           </div>
         ) : (
           <div className="flex flex-col gap-0.5 p-3">

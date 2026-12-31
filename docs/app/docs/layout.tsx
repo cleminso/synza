@@ -7,20 +7,21 @@ import {
 } from "fumadocs-ui/layouts/docs/slots/sidebar";
 import type { ReactNode } from "react";
 
-import { layout } from "../../lib/layout";
 import { source } from "../../lib/source";
-import { DesktopSidebar, MobileHeader } from "./navigation";
+import { DesktopSidebar, MobileHeader, SidebarTitle } from "./navigation";
 
 export default function Layout({ children }: { children: ReactNode }) {
   const tree = source.pageTree;
 
   return (
     <DocsLayout
-      {...layout}
+      githubUrl="https://github.com/cleminso/synza"
+      containerProps={{ className: "md:min-h-[calc(100dvh-var(--fd-banner-height))]" }}
       tree={{ ...tree }}
       sidebar={{ collapsible: false }}
       slots={{
         header: MobileHeader,
+        navTitle: SidebarTitle,
         sidebar: {
           provider: SidebarProvider,
           root: DesktopSidebar,

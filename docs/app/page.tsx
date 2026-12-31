@@ -1,8 +1,4 @@
-// Render the empty home shell.
-import { HomeLayout } from "fumadocs-ui/layouts/home";
-
-import { layout } from "../lib/layout";
-
+// Leave the home page empty below the shared header.
 export default function Home() {
-  return <HomeLayout {...layout} />;
+  return <main />;
 }
