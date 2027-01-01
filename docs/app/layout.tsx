@@ -19,7 +19,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       className={`${sans.variable} ${mono.variable} max-md:overscroll-y-none md:[scrollbar-gutter:stable]`}
       suppressHydrationWarning
     >
-      <body className="flex min-h-dvh flex-col font-sans antialiased md:pt-(--fd-banner-height) md:[--fd-banner-height:3rem]">
+      <body className="flex min-h-dvh flex-col font-sans antialiased md:pt-(--fd-banner-height) md:[--fd-banner-height:3.5rem]">
         <RootProvider search={{ SearchDialog: StaticSearch }}>
           <SiteHeader />
           {children}
