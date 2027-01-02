@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
+import type { JazzDb } from "jazz-tools/effect";
 
 import { plan } from "synza";
 
@@ -102,6 +103,45 @@ it.effect("get and list show the same effective allowance without writing a rese
     });
     const rows = yield* db.all(app.synza_entitlement);
     assert.deepStrictEqual(rows, [{ ...allocation, balance: 0n }]);
+  }),
+);
+
+// @lat: [[customer#List Customers]]
+it.effect("counts past a batch boundary without loading the full Customer list", () =>
+  Effect.gen(function* () {
+    const db = yield* database;
+    yield* db.serializableTransaction((tx) =>
+      Effect.gen(function* () {
+        for (let i = 0; i < 513; i++)
+          yield* tx.insert(app.synza_customer, { customerId: String(i).padStart(3, "0") });
+      }),
+    );
+    let largest = 0;
+    const observed: JazzDb = {
+      ...db,
+      serializableTransaction: (body) =>
+        db.serializableTransaction((tx) =>
+          body({
+            ...tx,
+            all: (query, options) =>
+              Effect.map(tx.all(query, options), (rows) => {
+                largest = Math.max(largest, rows.length);
+                return rows;
+              }),
+          }),
+        ),
+    };
+    const page = yield* listCustomers(customerReadContext(observed, app), {
+      limit: 2,
+      offset: 511,
+    });
+    assert.strictEqual(page.total, 513);
+    assert.deepStrictEqual(
+      page.data.map((row) => row.id),
+      ["511", "512"],
+    );
+    assert.isFalse(page.hasMore);
+    assert.isAtMost(largest, 256);
   }),
 );
 

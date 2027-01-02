@@ -1,7 +1,7 @@
 /* Retain each distinct commercial agreement once, including its Feature terms. */
 import { hash } from "node:crypto";
 
-import { Effect, Option } from "effect";
+import { Array, Effect, Option } from "effect";
 import type { JsonValue } from "jazz-tools";
 import type { JazzDb } from "jazz-tools/effect";
 
@@ -9,6 +9,7 @@ import { billingTransaction } from "#jazz/billingTransaction.ts";
 import type { BillingReads } from "#jazz/billingTransaction.ts";
 import type {
   app,
+  SynzaPlanVersion,
   SynzaPlanVersionPriceCurrency as Currency,
 } from "#jazz/bindings/jazz.generated.ts";
 
@@ -46,13 +47,31 @@ export function findMatchingVersion(
   tables: Pick<CatalogTables, "synza_plan_version">,
   entry: CatalogEntry,
 ) {
-  return tx.one(
-    tables.synza_plan_version.where({
-      planId: entry.plan.id,
-      commercialHash: entry.commercialHash,
-    }),
-  );
+  return tx.one(matchingVersion(tables, entry));
 }
+
+function matchingVersion(tables: Pick<CatalogTables, "synza_plan_version">, entry: CatalogEntry) {
+  return tables.synza_plan_version.where({
+    planId: entry.plan.id,
+    commercialHash: entry.commercialHash,
+  });
+}
+
+// Keep each Plan ID paired with its hash. Separate IN filters also match
+// retained versions whose terms happen to match another declared Plan.
+export const matchingVersions = Effect.fnUntraced(function* (
+  tx: BillingReads,
+  tables: Pick<typeof app, "union" | "synza_plan_version">,
+  entries: readonly CatalogEntry[],
+) {
+  const versions = new Map<string, SynzaPlanVersion>();
+  for (const batch of Array.chunksOf(entries, 32)) {
+    const queries = batch.map((entry) => matchingVersion(tables, entry));
+    const rows = yield* tx.all(queries.length === 1 ? queries[0] : tables.union(queries));
+    for (const row of rows) versions.set(row.planId, row);
+  }
+  return versions;
+});
 
 // @lat: [[catalogPublication#Acceptance boundaries]]
 export function acceptVersion(

@@ -6,12 +6,13 @@ import type { CatalogProvider, PaidOffer, Price } from "synza/provider";
 
 import type { StripeContext } from "#setup/context.ts";
 
-import { acceptMapping, readPriceMappings } from "./mappings.ts";
+import { acceptMapping, previewMappings, readPriceMappings } from "./mappings.ts";
 import { createPrice, createProduct, updateProductName } from "./requests.ts";
 
 export function catalogProvider(ctx: Resources): CatalogProvider {
   return {
     mappings: (tx, id) => readPriceMappings(tx, ctx.tables, id),
+    previewMappings: (tx, ids) => previewMappings(tx, ctx.tables, ids),
     syncPlan: (offer) => syncPlan(ctx, offer),
   };
 }

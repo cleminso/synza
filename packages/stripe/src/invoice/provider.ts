@@ -2,6 +2,7 @@
 import { Cause, Data, Effect, Equal, Option, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
+import { countIds } from "synza/provider";
 import type { Notify } from "synza/provider";
 
 import { stripeCustomerOwner } from "#customer/provider.ts";
@@ -34,8 +35,8 @@ export const invoices = Effect.fnUntraced(function* (
     observedAt: { isNull: false },
   });
   // Jazz cannot select IDs on a union. Count its disjoint inputs separately.
-  const { length: knownCount } = yield* tx.all(known.select("id"));
-  const { length: unstatedCount } = yield* tx.all(unstated.select("id"));
+  const knownCount = yield* countIds(tx, known.select("id"));
+  const unstatedCount = yield* countIds(tx, unstated.select("id"));
   const total = knownCount + unstatedCount;
   if (offset >= total) return { data: [], total };
   const page = yield* tx.all(

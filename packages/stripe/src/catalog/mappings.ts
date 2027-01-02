@@ -1,10 +1,10 @@
 /* Preserve the accepted Stripe Product and Price for each version and billing choice. */
-import { Data, Effect } from "effect";
+import { Array, Data, Effect } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import type { BillingReads, PriceMapping } from "synza/provider";
 
-import type { app } from "#jazz/bindings/jazz.generated.ts";
+import type { app, SynzaStripePlan } from "#jazz/bindings/jazz.generated.ts";
 
 export const readPriceMappings = Effect.fnUntraced(function* (
   tx: BillingReads,
@@ -12,6 +12,29 @@ export const readPriceMappings = Effect.fnUntraced(function* (
   planVersionId: string,
 ) {
   const rows = yield* tx.all(tables.synza_stripe_plan.where({ planVersionId }));
+  return yield* validateMappings(planVersionId, rows);
+});
+
+export const previewMappings = Effect.fnUntraced(function* (
+  tx: BillingReads,
+  tables: Tables,
+  planVersionIds: string[],
+) {
+  const rows = yield* tx.all(
+    tables.synza_stripe_plan.where({ planVersionId: { in: planVersionIds } }),
+  );
+  const byVersion = Array.groupBy(rows, (row) => row.planVersionId);
+  const mappings = new Map<string, readonly PriceMapping[]>();
+  for (const id of planVersionIds) {
+    mappings.set(id, yield* validateMappings(id, byVersion[id] ?? []));
+  }
+  return mappings;
+});
+
+const validateMappings = Effect.fnUntraced(function* (
+  planVersionId: string,
+  rows: SynzaStripePlan[],
+) {
   const mappings: Array<PriceMapping & { productId: string }> = [];
   const conflict = (field: string) => new PriceReferenceConflict({ planVersionId, field });
 

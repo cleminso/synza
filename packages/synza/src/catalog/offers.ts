@@ -1,14 +1,14 @@
 /* Resolve new offers from published declarations and cycle changes from assigned terms. */
-import { Data, Effect, Option } from "effect";
+import { Array, Data, Effect, Option } from "effect";
 
 import type { BillingReads } from "#jazz/billingTransaction.ts";
-import type { SynzaPlanVersion, SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
+import type { app, SynzaPlanVersion, SynzaSubscription } from "#jazz/bindings/jazz.generated.ts";
 
 import { checkedMappings, findPriceMapping } from "./mappings.ts";
 import type { ReadMappings } from "./mappings.ts";
 import { isPriceList } from "./prices.ts";
 import type { Price, BillingCycle, BillingInterval } from "./prices.ts";
-import { findMatchingVersion } from "./versions.ts";
+import { findMatchingVersion, matchingVersions } from "./versions.ts";
 import type { Catalog, CatalogEntry, CatalogTables } from "./versions.ts";
 
 export function findEntry(catalog: Catalog, planId: string) {
@@ -118,12 +118,24 @@ export function resolveDefault(tx: BillingReads, ctx: Defaults, group: string) {
   return selectFreeOffer(tx, ctx.tables, entry);
 }
 
-export const resolveDefaults = Effect.fnUntraced(function* (tx: BillingReads, ctx: Defaults) {
+export const resolveDefaults = Effect.fnUntraced(function* (
+  tx: BillingReads,
+  ctx: Defaults & { tables: Pick<typeof app, "union"> },
+) {
+  const entries = ctx.catalog.entries.filter((entry) => entry.plan.default && isFreeEntry(entry));
+  const versions = yield* matchingVersions(tx, ctx.tables, entries);
+  if (!versions.size) return [];
+  const rows = yield* tx.all(
+    ctx.tables.synza_plan_feature.where({
+      planVersionId: { in: [...versions.values()].map((version) => version.id) },
+    }),
+  );
+  const inclusions = Array.groupBy(rows, (row) => row.planVersionId);
   const offers: FreeOffer[] = [];
-  for (const entry of ctx.catalog.entries) {
-    if (!entry.plan.default) continue;
-    const offer = yield* selectFreeOffer(tx, ctx.tables, entry);
-    if (Option.isSome(offer)) offers.push(offer.value);
+  for (const { plan } of entries) {
+    const planVersion = versions.get(plan.id);
+    if (planVersion)
+      offers.push({ kind: "free", planVersion, inclusions: inclusions[planVersion.id] ?? [] });
   }
   return offers;
 });

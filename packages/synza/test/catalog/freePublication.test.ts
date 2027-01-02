@@ -5,6 +5,7 @@ import { JazzError } from "jazz-tools/effect";
 import { feature, plan } from "synza";
 
 import type { ReadMappings } from "#catalog/mappings.ts";
+import { resolveDefaults } from "#catalog/offers.ts";
 import { previewCatalog, syncCatalog } from "#catalog/publication.ts";
 import { acceptVersion, prepareCatalog } from "#catalog/versions.ts";
 
@@ -27,6 +28,49 @@ const context = Effect.gen(function* () {
     storage: { type: "memory", appId: "test" },
   };
 });
+
+// @lat: [[catalog#Choose default Plans]]
+it.effect("batches default lookups without mixing retained terms between Plans", () =>
+  Effect.gen(function* () {
+    const { db } = yield* context;
+    const credits = feature({ id: "credits", kind: "metered", unit: "credit" });
+    const make = (id: string, limit: number, group = id) =>
+      plan({ id, group, default: true, includes: [credits({ limit, reset: "day" })] });
+    const catalog = prepareCatalog([make("b", 2), make("a", 1), make("c", 1)], "usd");
+    // Old C shares current B's terms. Independent ID and hash filters would include C.
+    const old = prepareCatalog([make("a", 2), make("c", 2, "b")], "usd");
+    assert.strictEqual(old.entries[1].commercialHash, catalog.entries[0].commercialHash);
+    for (const entry of [...old.entries, catalog.entries[1], catalog.entries[0]])
+      yield* acceptVersion(db, app, entry, "usd");
+    let reads = 0;
+    const offers = yield* db.serializableTransaction((tx) =>
+      resolveDefaults(
+        {
+          all: (query) => {
+            reads++;
+            return tx.all(query);
+          },
+          one: (query) => {
+            reads++;
+            return tx.one(query);
+          },
+        },
+        { tables: app, catalog },
+      ),
+    );
+    assert.deepStrictEqual(
+      offers.map(({ planVersion, inclusions }) => [
+        planVersion.planId,
+        inclusions.map((item) => item.limit),
+      ]),
+      [
+        ["b", [2n]],
+        ["a", [1n]],
+      ],
+    );
+    assert.isBelow(reads, catalog.entries.length);
+  }),
+);
 
 // @lat: [[publishCatalog#Before push]]
 it.effect("previews and reuses Free terms without provider calls", () =>

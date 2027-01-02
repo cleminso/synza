@@ -2,6 +2,8 @@
 import { Array, Data, Effect, Option, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
+import { countIds } from "synza/provider";
+
 import { stripeCustomerOwner } from "#customer/provider.ts";
 import type { app } from "#jazz/bindings/jazz.generated.ts";
 import type { StripeContext } from "#setup/context.ts";
@@ -26,13 +28,9 @@ export const paymentMethods = Effect.fnUntraced(function* (
   limit: number,
   offset: number,
 ) {
-  const rows = yield* tx.all(
-    tables.synza_stripe_payment_method
-      .where({ synzaCustomerId })
-      .orderBy("stripePaymentMethodId", "asc")
-      .select("stripePaymentMethodId", "type", "brand", "last4", "expMonth", "expYear"),
-  );
-  if (!rows.length) return { data: [], total: 0 };
+  const methods = tables.synza_stripe_payment_method.where({ synzaCustomerId });
+  const total = yield* countIds(tx, methods.select("id"));
+  if (!total) return { data: [], total };
   const links = yield* tx.all(
     tables.synza_stripe_customer
       .where({ synzaCustomerId })
@@ -40,7 +38,15 @@ export const paymentMethods = Effect.fnUntraced(function* (
       .limit(2),
   );
   if (links.length > 1) return yield* new PaymentMethodConflict();
-  const data = rows.slice(offset, offset + limit).map((row) => ({
+  if (offset >= total) return { data: [], total };
+  const rows = yield* tx.all(
+    methods
+      .orderBy("stripePaymentMethodId", "asc")
+      .select("stripePaymentMethodId", "type", "brand", "last4", "expMonth", "expYear")
+      .offset(offset)
+      .limit(Math.min(limit, total - offset)),
+  );
+  const data = rows.map((row) => ({
     paymentMethodId: row.stripePaymentMethodId,
     type: row.type,
     isDefault: row.stripePaymentMethodId === links[0]?.observedDefaultStripePaymentMethodId,
@@ -49,7 +55,7 @@ export const paymentMethods = Effect.fnUntraced(function* (
     cardExpMonth: row.expMonth,
     cardExpYear: row.expYear,
   }));
-  return { data, total: rows.length };
+  return { data, total };
 });
 
 // @lat: [[customer#Observe saved payment methods]]

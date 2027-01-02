@@ -179,6 +179,7 @@ export { SubscriptionConflict, SubscriptionUnknown } from "#subscription/contrac
 export type { ServerErrorCode as SynzaErrorCode } from "#api/error.ts";
 export type { Notify, SubscriptionOccurrence } from "#api/notifications.ts";
 export { billingTransaction, AcceptanceUnknown } from "#jazz/billingTransaction.ts";
+export { countIds } from "#api/pagination.ts";
 export type { BillingReads } from "#jazz/billingTransaction.ts";
 export { InvalidCatalog } from "#catalog/declarations.ts";
 export type { PriceMapping } from "#catalog/mappings.ts";

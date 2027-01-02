@@ -3,7 +3,7 @@ import { Array, Effect, Option } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import { defineOperation } from "#api/operation.ts";
-import { pageResult, readPage } from "#api/pagination.ts";
+import { countIds, pageResult, readPage } from "#api/pagination.ts";
 import { requireSynzaCustomerId } from "#customer/read.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
 import type { SynzaPurchase } from "#jazz/bindings/jazz.generated.ts";
@@ -37,7 +37,7 @@ export const listPurchases = defineOperation(readPage)(({ db, tables }: Reads, p
         synzaCustomerId,
         acceptedAt: { isNull: false },
       });
-      const total = (yield* tx.all(accepted.select("id"))).length;
+      const total = yield* countIds(tx, accepted.select("id"));
       const rows =
         page.offset >= total
           ? []

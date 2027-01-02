@@ -318,6 +318,49 @@ it.effect("counts all methods and checks preference conflicts even past the last
   }),
 );
 
+// @lat: [[billingApi#Financial query pagination]]
+it.effect("pages method details in Jazz when the total fills two count batches", () =>
+  Effect.gen(function* () {
+    const { db, org, requests } = yield* observed();
+    yield* billingTransaction(db, (tx) =>
+      Effect.gen(function* () {
+        for (let i = 0; i < 512; i++)
+          yield* tx.insert(app.synza_stripe_payment_method, {
+            synzaCustomerId: org.id,
+            stripePaymentMethodId: `pm_${String(i).padStart(3, "0")}`,
+            type: "card",
+            observedAt: new Date(0),
+          });
+      }),
+    );
+    let details = 0;
+    const page = yield* billingTransaction(db, (tx) =>
+      paymentMethods(
+        app,
+        {
+          ...tx,
+          all: (query, options) =>
+            Effect.map(tx.all(query, options), (rows) => {
+              for (const row of rows)
+                if (typeof row === "object" && row && "stripePaymentMethodId" in row) details++;
+              return rows;
+            }),
+        },
+        org.id,
+        2,
+        511,
+      ),
+    );
+    assert.strictEqual(page.total, 512);
+    assert.deepStrictEqual(
+      page.data.map((row) => row.paymentMethodId),
+      ["pm_511"],
+    );
+    assert.strictEqual(details, 1);
+    assert.isEmpty(requests);
+  }),
+);
+
 const card = {
   object: "payment_method",
   id: "pm_a",

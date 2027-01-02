@@ -3,32 +3,42 @@ import { Data, Effect, Option, Redacted } from "effect";
 import type { JazzDb, JazzError, JazzWriteRejected } from "jazz-tools/effect";
 
 import { billingTransaction } from "#jazz/billingTransaction.ts";
-import type { AcceptanceUnknown } from "#jazz/billingTransaction.ts";
+import type { AcceptanceUnknown, BillingReads } from "#jazz/billingTransaction.ts";
+import type { app } from "#jazz/bindings/jazz.generated.ts";
 
 import type { Plan } from "./declarations.ts";
 import { checkedMappings } from "./mappings.ts";
 import type { ReadMappings, MappingConflict, PriceMapping, ReferenceFailure } from "./mappings.ts";
 import { isPriceList, sameCycle } from "./prices.ts";
 import type { BillingChoice, Price } from "./prices.ts";
-import { acceptVersion, findMatchingVersion } from "./versions.ts";
+import { acceptVersion, matchingVersions } from "./versions.ts";
 import type { Catalog, CatalogTables } from "./versions.ts";
 
 // @lat: [[publishCatalog#Before push]]
-export const previewCatalog = Effect.fnUntraced(function* (ctx: Resources) {
+export const previewCatalog = Effect.fnUntraced(function* (
+  ctx: Resources & { tables: Pick<typeof app, "union"> },
+) {
   const { catalog, tables, storage, destination, provider } = ctx;
 
   const plans = yield* billingTransaction(ctx.db, (tx) =>
     Effect.gen(function* () {
+      const versions = yield* matchingVersions(tx, tables, catalog.entries);
+      const paidIds = catalog.entries.flatMap(({ plan }) => {
+        const version = versions.get(plan.id);
+        return version && plan.prices?.length ? [version.id] : [];
+      });
+      const mappings =
+        paidIds.length > 1 && provider.catalog.previewMappings
+          ? yield* provider.catalog.previewMappings(tx, paidIds)
+          : provider.catalog.mappings;
       const plans: PlanPreview[] = [];
       for (const entry of catalog.entries) {
         const { plan } = entry;
-        const version = Option.getOrUndefined(yield* findMatchingVersion(tx, tables, entry));
+        const version = versions.get(plan.id);
 
         const prices = plan.prices ?? [];
         const refs =
-          version && prices.length
-            ? yield* checkedMappings(tx, version.id, prices, provider.catalog.mappings)
-            : [];
+          version && prices.length ? yield* checkedMappings(tx, version.id, prices, mappings) : [];
         const missing = missingPrices(prices, refs);
 
         const action = previewAction(plan, version, missing);
@@ -212,6 +222,11 @@ class CatalogSyncFailed extends Data.TaggedError("CatalogSyncFailed")<{
 
 export interface CatalogProvider {
   readonly mappings: ReadMappings;
+  /** Group local price references by requested Plan version ID. */
+  readonly previewMappings?: (
+    tx: BillingReads,
+    planVersionIds: string[],
+  ) => Effect.Effect<ReadonlyMap<string, readonly PriceMapping[]>, JazzError | ReferenceFailure>;
   readonly syncPlan: (
     offer: PaidOffer,
   ) => Effect.Effect<DisplayWarning["display"] | undefined, ProviderSyncError | ChoiceFailure>;

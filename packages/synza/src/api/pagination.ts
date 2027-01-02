@@ -1,5 +1,7 @@
 /* Apply list defaults and validate Customer-scoped financial reads. */
 import { Data, Effect, Redacted, Schema } from "effect";
+import type { QueryBuilder } from "jazz-tools";
+import type { JazzTransaction } from "jazz-tools/effect";
 
 export const paginationFields = {
   limit: Schema.Int.check(Schema.isGreaterThan(0)).pipe(
@@ -16,6 +18,25 @@ export const readPage = (raw: unknown) =>
   decodePage(raw).pipe(
     Effect.mapError((cause) => new InvalidFinancialPage({ cause: Redacted.make(cause) })),
   );
+
+type IdPage = QueryBuilder<{ id: string }>;
+
+// Jazz has no aggregate count. Page the ID projection in its default ID order,
+// independently of the display order, inside the same serializable snapshot.
+export const countIds = Effect.fnUntraced(function* (
+  tx: JazzTransaction,
+  ids: { limit(size: number): IdPage & { after(row: { id: string }): IdPage } },
+) {
+  const size = 256;
+  const page = ids.limit(size);
+  let total = 0;
+  let rows = yield* tx.all(page);
+  while (rows.length === size) {
+    total += size;
+    rows = yield* tx.all(page.after(rows[size - 1]));
+  }
+  return total + rows.length;
+});
 
 export function pageResult<Rows extends readonly unknown[]>(
   data: Rows,

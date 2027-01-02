@@ -3,7 +3,7 @@ import { Data, DateTime, Effect, Option, Schema } from "effect";
 import type { JazzTransaction } from "jazz-tools/effect";
 
 import { defineOperation } from "#api/operation.ts";
-import { pageResult, paginationFields } from "#api/pagination.ts";
+import { countIds, pageResult, paginationFields } from "#api/pagination.ts";
 import { entitlementSummaries } from "#entitlement/allocations.ts";
 import type { EntitlementSummary } from "#entitlement/allocations.ts";
 import { billingTransaction } from "#jazz/billingTransaction.ts";
@@ -53,7 +53,7 @@ export const listCustomers = defineOperation((input: CustomerQuery = {}) => deco
 ) => {
   return billingTransaction(db, (tx) =>
     Effect.gen(function* () {
-      let query = tables.synza_customer.orderBy("customerId");
+      let query = tables.synza_customer.where({});
       if (planIds?.length) {
         const data: CustomerSummary[] = [];
         const empty = pageResult(data, 0, { limit, offset });
@@ -73,13 +73,17 @@ export const listCustomers = defineOperation((input: CustomerQuery = {}) => deco
         if (!current.length) return empty;
         query = query.where({ id: { in: current.map((row) => row.synzaCustomerId) } });
       }
-      // Jazz has no aggregate count. Keep full profiles limited to the requested page.
-      const { length: total } = yield* tx.all(query.select("id"));
+      const total = yield* countIds(tx, query.select("id"));
       let data: CustomerSummary[];
       if (offset >= total) {
         data = [];
       } else {
-        const page = yield* tx.all(query.limit(Math.min(limit, total - offset)).offset(offset));
+        const page = yield* tx.all(
+          query
+            .orderBy("customerId")
+            .limit(Math.min(limit, total - offset))
+            .offset(offset),
+        );
         data = yield* summaries(tx, tables, page, provider.subscription.observations);
       }
       return pageResult(data, total, { limit, offset });

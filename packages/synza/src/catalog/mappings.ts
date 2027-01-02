@@ -12,9 +12,12 @@ export const checkedMappings = Effect.fnUntraced(function* <M extends PriceMappi
   tx: BillingReads,
   planVersionId: string,
   prices: readonly BillingChoice[],
-  read: ReadMappings<M>,
+  mappings: ReadMappings<M> | ReadonlyMap<string, readonly M[]>,
 ) {
-  const rows = yield* read(tx, planVersionId);
+  const rows =
+    typeof mappings === "function"
+      ? yield* mappings(tx, planVersionId)
+      : (mappings.get(planVersionId) ?? []);
 
   for (const row of rows) {
     if (!prices.some((p) => sameCycle(p, row)))

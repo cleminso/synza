@@ -269,6 +269,31 @@ it.effect("publishes both cycles and the pack, then reuses the same offers", () 
   }),
 );
 
+// @lat: [[catalogPublication#Acceptance boundaries]]
+it.effect("batched preview rejects conflicting references on the second paid Plan", () =>
+  Effect.gen(function* () {
+    const { ctx, requests } = yield* context;
+    yield* syncCatalog(ctx);
+    requests.length = 0;
+    const [packMapping] = yield* ctx.db.all(app.synza_stripe_plan.where({ stripePriceId: "pack" }));
+    yield* ctx.db.serializableTransaction((tx) =>
+      tx.insert(app.synza_stripe_plan, {
+        planVersionId: packMapping.planVersionId,
+        stripeProductId: packMapping.stripeProductId,
+        stripePriceId: "duplicate",
+        billingInterval: "once",
+      }),
+    );
+    const error = yield* Effect.flip(previewCatalog(ctx));
+    assert.deepInclude(error, {
+      _tag: "PriceReferenceConflict",
+      planVersionId: packMapping.planVersionId,
+      field: "duplicate billing cycle",
+    });
+    assert.isEmpty(requests);
+  }),
+);
+
 // @lat: [[stripe#Catalog publication]]
 it.effect("creates a new Price when only the billing cycle count changes", () =>
   Effect.gen(function* () {
